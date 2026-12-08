@@ -191,25 +191,25 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Substituir os workbenches MVP atuais pelos componentes completos do Orca.
 
-- [ ] **P5.1 - `CommentMarkdown` Renderer Completo (`components/comment-markdown/*`)** `[L]`
+- [x] **P5.1 - `CommentMarkdown` Renderer Completo (`components/comment-markdown/*`)** `[L]`
   - GFM, syntax highlighting com botao copy, KaTeX math, diagramas Mermaid, GitHub callouts, lightbox de imagens com zoom/fallback, streaming com word-fade, RTL/LTR, `@mentions` e links clicaveis de arquivos do workspace.
-- [ ] **P5.2 - Native Chat Timeline, Tools, Approvals, Subagents & Composer Rico (`components/native-chat/*`, `agent*`, `native-chat-recovery`)** `[XL]`
+- [x] **P5.2 - Native Chat Timeline, Tools, Approvals, Subagents & Composer Rico (`components/native-chat/*`, `agent*`, `native-chat-recovery`)** `[XL]`
   - Timeline estruturada: `NativeChatToolRun`, `NativeChatToolLine`, `NativeChatDiffCard`, `NativeChatTurnDiffRollup`, `NativeChatTaskList`, reasoning disclosure, `NativeChatSubagentSheet` / `NativeChatStructuredDock`, inline visuals.
   - Cards interativos: `NativeChatApprovalCard` (command/path/plan/URL + decline-with-note), `NativeChatQuestionCard`, `NativeChatContextUsageRing`, `NativeChatUsageLimitDock` + countdown auto-continue, `NativeChatInterruptedContinue`, per-turn rewind dialog, MCP tray.
   - Composer rico: inline pills (`@file`, `@chat`, `@bot`, `/skill`), autocomplete menus, drag-drop/paste de imagens e arquivos, reply/selection-quote chips, historico de prompt (`Up`/`Down`), fila editavel/reordenavel com "Send Now" e drafts persistentes.
   - Auxiliares: `AgentLaunchPicker` omnibox, `AgentCliUpdateCard`, `AgentCommandFailedDialog`, `AgentSessionContinuationDialog`, workspace trust prompt, crash/restart recovery toast + resume tree e `SessionSearch` UI (ligado a `chat.search`).
-- [ ] **P5.3 - Terminal Workbench Completo (`terminal`, `terminal-pane`, `floating-terminal`, `standalone-terminal`, `plain-ssh-terminal`, `terminal-quick-commands`, `ports`)** `[L]`
+- [x] **P5.3 - Terminal Workbench Completo (`terminal`, `terminal-pane`, `floating-terminal`, `standalone-terminal`, `plain-ssh-terminal`, `terminal-quick-commands`, `ports`)** `[L]`
   - Barra `TerminalSearch` (`Ctrl+F` ligado ao `@xterm/addon-search`), `TerminalContextMenu`, tab strip com drag-reorder/bulk-close/reopen-closed, banners `SessionRestoredBanner` e process-exit, seletor de shell, indicadores de status/conclusao de agente, drag handles de resize.
   - `TerminalQuickCommandDialog` (CRUD de comandos rapidos por escopo global/projeto/agente).
   - Floating terminal redimensionavel/arrastavel independente de aba, standalone pop-out terminal e `PlainSshTerminalView`.
   - `PortsPanel` dedicado (portas locais + SSH, detalhes de PID, abrir no Browser/copiar URL, proxy `.harpia.localhost`, dialog de SSH port-forward).
-- [ ] **P5.4 - Monaco Editor, File Explorer Recursivo, Specialized Viewers & Combined Diff (`editor`, `diff-comments`, `notes`, `script-editor`, `artifacts`)** `[XL]`
+- [x] **P5.4 - Monaco Editor, File Explorer Recursivo, Specialized Viewers & Combined Diff (`editor`, `diff-comments`, `notes`, `script-editor`, `artifacts`)** `[XL]`
   - Integrar `@monaco-editor/react` multi-tab (syntax highlighting, minimap, find/replace, view-state persistence, inline git blame por linha, gutter context menu, autosave recovery, `ExternalFileChangeBanner` + compare).
   - `FileExplorer` recursivo virtualizado (criar/renomear/deletar com undo, drag-and-drop).
   - Viewers especializados: Markdown preview completo (TOC/frontmatter/Mermaid/PDF export), `PdfViewer` (`pdf.js`), `MermaidViewer` + `DiagramViewerModal`, Jupyter Notebook com execucao de celulas, Media/Video/Audio/SVG viewer, `ScriptEditor` auto-sizing.
   - `CombinedDiffViewer` virtualizado multi-arquivo + threads persistentes de `diff-comments` com drag de range de linhas + `SendNotesButton`/`NotesSendMenu` para enviar notas direto ao agente.
   - `ArtifactsPage` completa (busca, filtro, paginacao, exclusao em lote, drawer de detalhes, compartilhamento).
-- [ ] **P5.5 - Source Control Completo, Dictation UI, Link Actions & Clipboard (`source-control`, `dictation`, `link-actions`, `clipboard`)** `[L]`
+- [x] **P5.5 - Source Control Completo, Dictation UI, Link Actions & Clipboard (`source-control`, `dictation`, `link-actions`, `clipboard`)** `[L]`
   - Source Control completo: `BaseRefPicker`, `DetachedHeadBadge`, branch switcher/create/delete, amend/push/pull/fetch/sync/stash/discard-hunk/discard-file, gerador de commit IA, rebase/conflict operation row, multi-repo `TaskFolder` unificado, grafo SVG de commits com lanes e `ChecksPanel`.
   - `Dictation` UI completa (botao mic no composer, AudioWorklet capture + resampler, hold-to-dictate, `DictationIndicator` volume meter, download de modelo, retry/failure pills).
   - `LinkActionPopover` + `LinkRoutingPreferenceDialog`, `SelectedTextCopyMenu` e `CopyTextButton`.

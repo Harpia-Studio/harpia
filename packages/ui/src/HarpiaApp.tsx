@@ -53,6 +53,15 @@ import {
   ZoomOverlay,
   type RailDestinationId,
 } from "./components/shell";
+import { BrowserPane, EmulatorPane } from "./components/panes/BrowserAndEmulatorPanes";
+import {
+  AiMemoryRailPage,
+  AutomationsRailPage,
+  MobilePairingRailPage,
+  PluginsRailPage,
+  SkillsRailPage,
+  TasksRailPage,
+} from "./components/pages/RailPages";
 import { useAppearanceStore } from "./store/slices/appearanceSlice";
 import { useLayoutStore } from "./store/slices/layoutSlice";
 import { useTabsStore } from "./store/slices/tabsSlice";
@@ -165,6 +174,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
   const [setupGuideOpen, setSetupGuideOpen] = useState(false);
   const [cleanupDialogOpen, setCleanupDialogOpen] = useState(false);
   const [splitTabsEnabled, setSplitTabsEnabled] = useState(true);
+  const [railPage, setRailPage] = useState<RailDestinationId | null>(null);
 
   const appearancePrefs = useAppearanceStore((s) => s.preferences);
   const hydrateAppearance = useAppearanceStore((s) => s.hydrateFromTransport);
@@ -401,24 +411,15 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
         {/* Optional Left App Rail */}
         {appRailVisible ? (
           <AppRail
-            activeView={activeView as RailDestinationId}
+            activeView={railPage ?? (activeView as RailDestinationId)}
             onSelectView={(dest) => {
               if (dest === "workspace" || dest === "dashboard" || dest === "diagnostics") {
+                setRailPage(null);
                 setActiveView(dest);
               } else if (dest === "settings") {
                 openSettings("agents");
-              } else if (dest === "automations") {
-                openSettings("automations");
-              } else if (dest === "memory") {
-                openSettings("memory");
-              } else if (dest === "plugins") {
-                openSettings("plugins");
-              } else if (dest === "tasks") {
-                openSettings("connectors");
-              } else if (dest === "mobile") {
-                openSettings("remote");
               } else {
-                setActiveView("dashboard");
+                setRailPage(dest);
               }
             }}
             onOpenSettings={() => openSettings("agents")}
@@ -924,7 +925,19 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
               </div>
             ) : null}
 
-            {activeView === "dashboard" ? (
+            {railPage === "tasks" ? (
+              <TasksRailPage transport={transport} />
+            ) : railPage === "automations" ? (
+              <AutomationsRailPage transport={transport} />
+            ) : railPage === "skills" ? (
+              <SkillsRailPage transport={transport} />
+            ) : railPage === "memory" ? (
+              <AiMemoryRailPage transport={transport} />
+            ) : railPage === "plugins" ? (
+              <PluginsRailPage transport={transport} />
+            ) : railPage === "mobile" || railPage === "artifacts" ? (
+              <MobilePairingRailPage transport={transport} />
+            ) : activeView === "dashboard" ? (
               <ErrorBoundary
                 key={`dashboard:${selectedWorkspaceId ?? "none"}`}
                 title="Agent Dashboard failed to render"
@@ -994,6 +1007,26 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
                                 isGitWorkspace={selectedWorkspace.kind === "worktree"}
                               />
                             </div>
+                          </ErrorBoundary>
+                        );
+                      }
+                      if (tab.kind === "browser") {
+                        return (
+                          <ErrorBoundary
+                            key={`browser:${selectedWorkspace.id}:${tab.id}`}
+                            title="Browser Pane failed to render"
+                          >
+                            <BrowserPane transport={transport} workspaceId={selectedWorkspace.id} />
+                          </ErrorBoundary>
+                        );
+                      }
+                      if (tab.kind === "emulator") {
+                        return (
+                          <ErrorBoundary
+                            key={`emulator:${selectedWorkspace.id}:${tab.id}`}
+                            title="Emulator Pane failed to render"
+                          >
+                            <EmulatorPane transport={transport} workspaceId={selectedWorkspace.id} />
                           </ErrorBoundary>
                         );
                       }

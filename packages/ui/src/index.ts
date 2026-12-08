@@ -21,6 +21,9 @@ export {
 } from "./appearance/themeEngine";
 export { ErrorBoundary } from "./components/ErrorBoundary";
 export { AgentDashboard } from "./components/AgentDashboard";
+export { CommentMarkdown } from "./components/markdown/CommentMarkdown";
+export { BrowserPane, EmulatorPane } from "./components/panes/BrowserAndEmulatorPanes";
+export * from "./components/pages/RailPages";
 export * from "./components/ui";
 export * from "./components/shell";
 export {
