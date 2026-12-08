@@ -18,6 +18,7 @@ import {
   MessageSquare,
   Moon,
   PanelLeft,
+  PanelRight,
   Pin,
   Plus,
   RefreshCw,
@@ -40,6 +41,22 @@ import { AgentDashboard } from "./components/AgentDashboard";
 import { StatusBar } from "./components/StatusBar";
 import { SettingsModal } from "./components/SettingsModal";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { ConfirmationDialogProvider, Toaster } from "./components/ui";
+import {
+  AppRail,
+  QuickOpenModal,
+  RightSidebar,
+  SetupGuideModal,
+  TabGroupSplitLayout,
+  WorkspaceCleanupDialog,
+  WorkspaceSpacePanel,
+  ZoomOverlay,
+  type RailDestinationId,
+} from "./components/shell";
+import { useAppearanceStore } from "./store/slices/appearanceSlice";
+import { useLayoutStore } from "./store/slices/layoutSlice";
+import { useTabsStore } from "./store/slices/tabsSlice";
+import { watchSystemTheme, applyDocumentTheme } from "./appearance/themeEngine";
 import { translate } from "./i18n";
 
 export interface HarpiaAppProps {
@@ -144,11 +161,39 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
   const [confirmRemoveProjectId, setConfirmRemoveProjectId] = useState<string | null>(null);
   const [isDraggingSidebar, setIsDraggingSidebar] = useState(false);
   const draggingSidebarRef = useRef(false);
+  const [quickOpenVisible, setQuickOpenVisible] = useState(false);
+  const [setupGuideOpen, setSetupGuideOpen] = useState(false);
+  const [cleanupDialogOpen, setCleanupDialogOpen] = useState(false);
+  const [splitTabsEnabled, setSplitTabsEnabled] = useState(true);
+
+  const appearancePrefs = useAppearanceStore((s) => s.preferences);
+  const hydrateAppearance = useAppearanceStore((s) => s.hydrateFromTransport);
+  const stepZoom = useAppearanceStore((s) => s.stepZoom);
+  const setZoomPercent = useAppearanceStore((s) => s.setZoomPercent);
+
+  const rightSidebarOpen = useLayoutStore((s) => s.rightSidebarOpen);
+  const rightSidebarWidth = useLayoutStore((s) => s.rightSidebarWidth);
+  const rightSidebarTab = useLayoutStore((s) => s.rightSidebarTab);
+  const rightSidebarActivityPosition = useLayoutStore((s) => s.rightSidebarActivityPosition);
+  const appRailAutoHide = useLayoutStore((s) => s.appRailAutoHide);
+  const hydrateLayout = useLayoutStore((s) => s.hydrateLayout);
+  const patchLayout = useLayoutStore((s) => s.patchLayout);
+  const toggleRightSidebar = useLayoutStore((s) => s.toggleRightSidebar);
+  const setRightSidebarTab = useLayoutStore((s) => s.setRightSidebarTab);
+  const cycleRecentTab = useTabsStore((s) => s.cycleRecentTab);
 
   useEffect(() => {
     resetForTransport();
     void refreshAll(transport);
-  }, [resetForTransport, refreshAll, transport]);
+    void hydrateAppearance(transport);
+    void hydrateLayout(transport);
+  }, [resetForTransport, refreshAll, hydrateAppearance, hydrateLayout, transport]);
+
+  useEffect(() => {
+    return watchSystemTheme(() => {
+      applyDocumentTheme(useAppearanceStore.getState().preferences);
+    });
+  }, []);
 
   useEffect(() => {
     if (!selectedWorkspaceId) return;
@@ -212,7 +257,32 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
       }
       if (mod && key === "p") {
         event.preventDefault();
-        openCommandPalette("workspaces");
+        setQuickOpenVisible(true);
+        return;
+      }
+      if (mod && event.altKey && key === "b" && !isEditable) {
+        event.preventDefault();
+        toggleRightSidebar(transport);
+        return;
+      }
+      if (mod && (event.key === "=" || event.key === "+")) {
+        event.preventDefault();
+        stepZoom(10, transport);
+        return;
+      }
+      if (mod && event.key === "-") {
+        event.preventDefault();
+        stepZoom(-10, transport);
+        return;
+      }
+      if (mod && event.key === "0") {
+        event.preventDefault();
+        setZoomPercent(100, transport);
+        return;
+      }
+      if (event.ctrlKey && !event.metaKey && event.key === "Tab" && selectedWorkspaceId) {
+        event.preventDefault();
+        cycleRecentTab(selectedWorkspaceId, event.shiftKey);
         return;
       }
       if (mod && event.key === ",") {
@@ -330,55 +400,35 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
       <div className="flex min-h-0 flex-1">
         {/* Optional Left App Rail */}
         {appRailVisible ? (
-          <nav
-            aria-label="Primary app navigation"
-            className="flex w-[52px] shrink-0 flex-col items-center justify-between border-r border-harpia-border bg-[#0c0e12] py-2.5"
-          >
-            <div className="flex flex-col items-center gap-2">
-              <div
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-harpia-accent/15 text-harpia-accent ring-1 ring-harpia-accent/40"
-                title={systemInfo?.appName ?? "Harpia Studio"}
-              >
-                <Terminal className="h-4 w-4" />
-              </div>
-
-              <div className="my-1 h-px w-6 bg-harpia-border" />
-
-              <RailButton
-                active={activeView === "workspace"}
-                label={translate(locale, "nav.workspaces")}
-                icon={FolderGit2}
-                onClick={() => setActiveView("workspace")}
-              />
-              <RailButton
-                active={activeView === "dashboard"}
-                label={translate(locale, "nav.dashboard")}
-                icon={LayoutGrid}
-                onClick={() => setActiveView("dashboard")}
-              />
-              <RailButton
-                active={activeView === "diagnostics"}
-                label={translate(locale, "nav.diagnostics")}
-                icon={Activity}
-                onClick={() => setActiveView("diagnostics")}
-              />
-            </div>
-
-            <div className="flex flex-col items-center gap-1.5">
-              <RailButton
-                active={settingsOpen}
-                label="Settings (Ctrl+,)"
-                icon={Settings}
-                onClick={() => openSettings("agents")}
-              />
-              <RailButton
-                active={licensesOpen}
-                label="Open Source Licenses"
-                icon={Scale}
-                onClick={() => setLicensesOpen(true)}
-              />
-            </div>
-          </nav>
+          <AppRail
+            activeView={activeView as RailDestinationId}
+            onSelectView={(dest) => {
+              if (dest === "workspace" || dest === "dashboard" || dest === "diagnostics") {
+                setActiveView(dest);
+              } else if (dest === "settings") {
+                openSettings("agents");
+              } else if (dest === "automations") {
+                openSettings("automations");
+              } else if (dest === "memory") {
+                openSettings("memory");
+              } else if (dest === "plugins") {
+                openSettings("plugins");
+              } else if (dest === "tasks") {
+                openSettings("connectors");
+              } else if (dest === "mobile") {
+                openSettings("remote");
+              } else {
+                setActiveView("dashboard");
+              }
+            }}
+            onOpenSettings={() => openSettings("agents")}
+            onOpenLicenses={() => setLicensesOpen(true)}
+            onOpenSetupGuide={() => setSetupGuideOpen(true)}
+            autoHide={appRailAutoHide}
+            onToggleAutoHide={() =>
+              patchLayout({ appRailAutoHide: !appRailAutoHide }, transport)
+            }
+          />
         ) : null}
 
         {/* Collapsible & Resizable Left Sidebar: Projects, Workspaces & Trash */}
@@ -816,6 +866,34 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
                 />
               </button>
 
+              <button
+                type="button"
+                aria-label="Toggle Split Tab Groups"
+                onClick={() => setSplitTabsEnabled((v) => !v)}
+                className={`rounded-md border px-2 py-1 text-[11px] ${
+                  splitTabsEnabled
+                    ? "border-harpia-accent/50 bg-harpia-accent/15 text-harpia-accent"
+                    : "border-harpia-border bg-harpia-elevated text-harpia-muted hover:text-harpia-text"
+                }`}
+                title="Toggle Split Tab Groups"
+              >
+                Splits
+              </button>
+
+              <button
+                type="button"
+                aria-label="Toggle Right Sidebar"
+                onClick={() => toggleRightSidebar(transport)}
+                className={`rounded-md border p-1.5 ${
+                  rightSidebarOpen
+                    ? "border-harpia-accent/50 bg-harpia-accent/15 text-harpia-accent"
+                    : "border-harpia-border bg-harpia-elevated text-harpia-muted hover:border-harpia-accent/60 hover:text-harpia-text"
+                }`}
+                title="Toggle Right Sidebar (Ctrl+Alt+B)"
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+              </button>
+
               {!appRailVisible ? (
                 <button
                   type="button"
@@ -862,7 +940,74 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
               </ErrorBoundary>
             ) : activeView === "workspace" ? (
               selectedWorkspace ? (
-                activeWorkbenchTab === "chat" ? (
+                splitTabsEnabled ? (
+                  <TabGroupSplitLayout
+                    workspaceId={selectedWorkspace.id}
+                    renderTabContent={(tab) => {
+                      if (tab.kind === "chat") {
+                        return (
+                          <ErrorBoundary
+                            key={`chat:${selectedWorkspace.id}:${tab.id}`}
+                            title="Agent Chat failed to render"
+                          >
+                            <div className="h-full overflow-y-auto p-3">
+                              <AgentChatWorkbench
+                                transport={transport}
+                                workspaceId={selectedWorkspace.id}
+                                isGitWorkspace={selectedWorkspace.kind === "worktree"}
+                                isSleeping={selectedWorkspace.isSleeping}
+                                onLaunchedTerminal={() => setActiveWorkbenchTab("terminal")}
+                                onCheckpointRestored={() =>
+                                  void refreshGitStatus(transport, selectedWorkspace.id)
+                                }
+                              />
+                            </div>
+                          </ErrorBoundary>
+                        );
+                      }
+                      if (tab.kind === "terminal") {
+                        return (
+                          <ErrorBoundary
+                            key={`term:${selectedWorkspace.id}:${tab.id}`}
+                            title="Terminal failed to render"
+                          >
+                            <div className="h-full overflow-y-auto p-3">
+                              <TerminalWorkbench
+                                transport={transport}
+                                workspaceId={selectedWorkspace.id}
+                                workspacePath={selectedWorkspace.path}
+                              />
+                            </div>
+                          </ErrorBoundary>
+                        );
+                      }
+                      if (tab.kind === "editor" || tab.kind === "diff") {
+                        return (
+                          <ErrorBoundary
+                            key={`editor:${selectedWorkspace.id}:${tab.id}`}
+                            title="Code & Diff failed to render"
+                          >
+                            <div className="h-full overflow-y-auto p-3">
+                              <CodeAndDiffWorkbench
+                                transport={transport}
+                                workspaceId={selectedWorkspace.id}
+                                isGitWorkspace={selectedWorkspace.kind === "worktree"}
+                              />
+                            </div>
+                          </ErrorBoundary>
+                        );
+                      }
+                      return (
+                        <div className="h-full overflow-y-auto p-4">
+                          <WorkspaceSpacePanel
+                            transport={transport}
+                            onOpenCleanup={() => setCleanupDialogOpen(true)}
+                          />
+                        </div>
+                      );
+                    }}
+                  />
+                ) : activeWorkbenchTab === "chat" ? (
                   <ErrorBoundary
                     key={`chat:${selectedWorkspace.id}`}
                     title="Agent Chat failed to render"
@@ -1147,6 +1292,27 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
             )}
           </main>
         </div>
+
+        {/* Right Activity Sidebar */}
+        {rightSidebarOpen ? (
+          <RightSidebar
+            transport={transport}
+            workspace={selectedWorkspace}
+            width={rightSidebarWidth}
+            activeTab={rightSidebarTab}
+            activityPosition={rightSidebarActivityPosition}
+            onChangeTab={(tab) => setRightSidebarTab(tab, transport)}
+            onChangeActivityPosition={(pos) =>
+              patchLayout({ rightSidebarActivityPosition: pos }, transport)
+            }
+            onResizeWidth={(w) => patchLayout({ rightSidebarWidth: w }, transport)}
+            onClose={() => toggleRightSidebar(transport)}
+            onOpenFileInEditor={() => {
+              setActiveView("workspace");
+              setActiveWorkbenchTab("editor");
+            }}
+          />
+        ) : null}
       </div>
 
       {/* Bottom Status Bar */}
@@ -1159,6 +1325,42 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
         onToggleWidget={toggleStatusBarWidget}
         onOpenSettings={(tab) => openSettings(tab)}
       />
+
+      {/* Quick Open File Finder (Ctrl/Cmd+P) */}
+      <QuickOpenModal
+        open={quickOpenVisible}
+        onOpenChange={setQuickOpenVisible}
+        transport={transport}
+        workspace={selectedWorkspace}
+        onSelectFile={() => {
+          setActiveView("workspace");
+          setActiveWorkbenchTab("editor");
+        }}
+      />
+
+      {/* Setup Guide & Onboarding */}
+      <SetupGuideModal
+        open={setupGuideOpen}
+        onOpenChange={setSetupGuideOpen}
+        transport={transport}
+        projectCount={projects.length}
+        onAddProject={() => {
+          clearError();
+          setAddProjectOpen(true);
+        }}
+      />
+
+      {/* Workspace Cleanup Dialog */}
+      <WorkspaceCleanupDialog
+        open={cleanupDialogOpen}
+        onOpenChange={setCleanupDialogOpen}
+        transport={transport}
+        onCleaned={() => void refreshAll(transport)}
+      />
+
+      {/* Zoom Overlay & Toast Stack */}
+      <ZoomOverlay zoomPercent={appearancePrefs.zoomPercent} />
+      <Toaster />
 
       {/* Universal Command Palette */}
       <CommandPalette

@@ -67,33 +67,33 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Deixar o layout, navegacao, tabs, splits, sidebars, paletas e janelas do Harpia 100% identicos ao Orca.
 
-- [ ] **P1.1 - App Shell Chrome, Frameless Window Controls & Zoom (`AppWorkspaceShell`, `app-shell/chrome/*`)** `[L]`
+- [x] **P1.1 - App Shell Chrome, Frameless Window Controls & Zoom (`AppWorkspaceShell`, `app-shell/chrome/*`)** `[L]`
   - Portar arquitetura `[data-shell-card]` com barra de titulo integrada as abas do workspace (`WebkitAppRegion: 'drag'`), `WindowControls` (macOS traffic lights offset, Windows/Linux controls, modo tiling WM Linux), `ZoomOverlay` (`Ctrl+`/`Ctrl-`/`Ctrl+0`), botoes flutuantes de toggle, retencao de views sem desmontar terminais/paginas (`useAppChromeLayout`) e `RecoverableRenderErrorBoundary` por regiao.
-- [ ] **P1.2 - App Rail Completo (`components/app-rail/*`)** `[L]`
+- [x] **P1.2 - App Rail Completo (`components/app-rail/*`)** `[L]`
   - Portar `AppRail` com calculo de capacidade e overflow `AppRailMoreMenu`, `AppRailCustomizeMenu` (escolher paginas + auto-hide), `AppRailAutoHide` + `AppRailEdgeLip` + `AppRailHideHandle`, `AppRailAccountMenu` (milestones ring + Help), `ActivityRailButton` (inbox unread), `RevealCurrentRailButton`, `WorkspaceBoardRailButton`, navegacao por setas (roving focus) e destinos para `Workspaces`, `Dashboard`, `Tasks`, `Automations`, `Artifacts`, `Skills`, `AI Memory`, `Plugins`, `Mobile`, `Diagnostics`, `Settings`.
-- [ ] **P1.3 - Left Sidebar Completo (`components/sidebar/*`)** `[XL]`
+- [x] **P1.3 - Left Sidebar Completo (`components/sidebar/*`)** `[XL]`
   - Portar `SidebarHeader`, `SidebarNav` (Search trigger, `SetupGuideSidebarEntry`, entradas de paginas, Agent Dashboard), `SidebarBotsSplit` + `SidebarBotsSection` (split redimensionavel Bots vs Projetos), modo `SidebarActivityBody` ("Agents" vs "Workspaces"), `WorktreeList` virtualizada, agrupamento (repo/host/status/none), ordenacao (`name`/`smart`/`recent`/`repo`/`manual`), filtros (`showActiveOnly`, `showSleeping`, `hideDefaultBranch`), `WorkspaceCard` completo (status badge, PR/MR checks pill, diff stats, indicador de agente ativo, emoji, mute bell, menu de contexto, rename inline, drag-to-reorder), drag-and-drop de pastas (`useSidebarProjectDrop`), `WorkspaceKanbanDrawer`, `HiddenProjectsSection`, `WslMovedProjectsSection`, `SetupScriptPromptCard`, `SidebarToolbar` e `RecentlyDeletedWorkspacesBar` com countdown.
-- [ ] **P1.4 - Right Sidebar Activity Workbench (`components/right-sidebar/*`)** `[XL]`
+- [x] **P1.4 - Right Sidebar Activity Workbench (`components/right-sidebar/*`)** `[XL]`
   - Portar o painel direito redimensionavel e colapsavel com activity bar movivel (`top`/`side`, reordenavel via drag-and-drop + overflow menu) hospedando: File Explorer, Source Control, Checks Panel, Ports Panel, AI Memory, AI Vault / Session List, Folder Workspaces, PR Checks, paineis de Bot (`bot-activity`, `bot-connectors`, `bot-chats`, `bot-people`) e `RetainedPluginPanels`.
-- [ ] **P1.5 - Unified Tab Bar & Split Tab Groups (`components/tab-bar/*`, `components/tab-group/*`, `pane-resize/*`)** `[XL]`
+- [x] **P1.5 - Unified Tab Bar & Split Tab Groups (`components/tab-bar/*`, `components/tab-group/*`, `pane-resize/*`)** `[XL]`
   - Substituir as 4 pilulas fixas (`chat`/`terminal`/`editor`/`overview`) pela arvore binaria `TabGroupSplitLayout` / `TabGroupSplitNodeTree` + `PaneSplitResizeHandle`.
   - Suportar abas unificadas (Native Chat, Terminal, Editor, Diff, Browser, Emulator, Bot Rooms), drag-and-drop de abas para reordenar ou criar splits (top/bottom/left/right), abas fixadas (pinned), `NewTabMenu` (`+` com launcher de agentes e seletor de host), `RecentTabSwitcher` (`Ctrl+Tab` MRU), `SplitPaneLanding`, `PinnedTabCloseDialog` e `RunningTerminalCloseDialog`.
-- [ ] **P1.6 - New Workspace Composer & Creation Progress (`components/new-workspace/*`, `worktree-creation/*`)** `[XL]`
+- [x] **P1.6 - New Workspace Composer & Creation Progress (`components/new-workspace/*`, `worktree-creation/*`)** `[XL]`
   - Portar `NewWorkspaceComposerModal`: seletor de projeto/repo/host (`CreateFromPicker`, `RepoCombobox`), branch picker com busca remota e preview de base-ref, `SmartWorkspaceNameField` com `:emoji:` autocomplete, seletor inicial de agente/surface/modelo/permissoes, prompt inicial + attachments + notas, vinculo com issue/task (GitHub/GitLab/Linear/Jira), receita de VM efemera, `SparsePresetChooser`/`SparseDirectoryPicker`, parent worktree.
   - Portar `WorktreeCreationPanel`, `PendingNativeChatCreation` e `WorktreeSetupSteps` (retendo mensagens na fila enquanto worktree e scripts rodam).
-- [ ] **P1.7 - Project Admission, Cleanup & Space Manager (`sidebar/project-admission/*`, `workspace-cleanup/*`, `workspace-space/*`, `repo/*`)** `[L]`
+- [x] **P1.7 - Project Admission, Cleanup & Space Manager (`sidebar/project-admission/*`, `workspace-cleanup/*`, `workspace-space/*`, `repo/*`)** `[L]`
   - Portar `AddRepoDialog` (native folder picker, clone Git URL com progresso, repos descobertos), `NonGitFolderDialog` / `AddProjectFromFolderDialog`, `ProjectAddedDialog`, `NestedRepoChecklist`, `ProjectPeek` & `ProjectAppearanceEditor` (icones/cores/imagens).
   - Portar `WorkspaceCleanupDialog` (evidencia de PR mergeado, branches obsoletas, economia de disco, exclusao em lote), `DeleteWorktreeDialog`, `PreservedBranchBatchReviewModal`, `WorktreeBaseFallbackDialog`.
   - Portar `WorkspaceSpaceManagerPanel` (tabela interativa por projeto/worktree + reclaim de `node_modules`/`target` + barra de progresso).
-- [ ] **P1.8 - Status Bar Completa (`components/status-bar/*`)** `[L]`
+- [x] **P1.8 - Status Bar Completa (`components/status-bar/*`)** `[L]`
   - Adicionar `StatusBarUsageArea` (cotas/rate-limits ao vivo de Claude/Codex/OpenCode/Muse/Grok), `ResourceUsageStatusSegment` (CPU/RAM), `PortsStatusSegment`, `SshStatusSegment`, `WakaTimeStatusSegment`, `GitBlameStatusSegment`, `CaffeinateStatusSegment`, `PetStatusSegment`, `PluginStatusBarItems`, `StatusBarAttentionPill`, `WorkspaceCleanupStatusChip`, botao de Floating Terminal com attention dot e scroll lateral.
-- [ ] **P1.9 - Unified `Cmd+J` Palette & Separate `Cmd+P` `QuickOpen` (`components/cmd-j/*`, `worktree-jump/*`, `file-actions/quick-open`)** `[L]`
+- [x] **P1.9 - Unified `Cmd+J` Palette & Separate `Cmd+P` `QuickOpen` (`components/cmd-j/*`, `worktree-jump/*`, `file-actions/quick-open`)** `[L]`
   - Portar `WorktreeJumpPalette` (`@` bot scope chip, `Tab` filter menu + `PaletteFilterChips`, `PaletteCreateWorktreeRow`, live status badges, busca cross-provider de tasks, abas de browser e terminais, `:emoji:` shortcodes, tokenized match).
   - Separar `Cmd+P` para fuzzy file finder (`QuickOpen`) backed by ripgrep + ranking por historico.
-- [ ] **P1.10 - Agent Dashboard Drawer, Virtualizacao & Janelas Multi-Window (`popout.html`, `space.html`)** `[L]`
+- [x] **P1.10 - Agent Dashboard Drawer, Virtualizacao & Janelas Multi-Window (`popout.html`, `space.html`)** `[L]`
   - Portar `AgentDashboardDrawer` (sheet ancorado na sidebar), virtualizacao das colunas Kanban, cards ricos (preview de mensagens/tools/thumbnail de terminal/host badge/repo icon/unread ack), `AgentTerminalDialog`, filtros e menu de configuracao.
   - Adicionar entrypoints multi-window em `apps/desktop` (`popout.html`/`popout.tsx` para `DashboardPopoutRoot` e `space.html`/`space.tsx` para `WorkspaceSpacePage`) com sincronizacao de estado via Tauri IPC.
-- [ ] **P1.11 - Onboarding, Setup Guide, Feature Tips, Contextual Tours & Auxiliary Notices (`onboarding`, `setup-guide`, `feature-tips`, `contextual-tours`, `crash-report`, `notifications`, `perf-notices`, `pet`, `star-nag`, `maintenance`, `managed-runtime`)** `[XL]`
+- [x] **P1.11 - Onboarding, Setup Guide, Feature Tips, Contextual Tours & Auxiliary Notices (`onboarding`, `setup-guide`, `feature-tips`, `contextual-tours`, `crash-report`, `notifications`, `perf-notices`, `pet`, `star-nag`, `maintenance`, `managed-runtime`)** `[XL]`
   - Portar `OnboardingFlow` multi-etapas, `SetupGuideModal` + progress ring na sidebar, `FeatureTipsModal`, `ContextualTourOverlay`, `CrashReportDialog`, `NotificationCardStack`, `UpdateCard` (auto-updater UI), `ManagedRuntimeInstallRow`, banners de terminal-daemon stalled/severed, `UnexpectedSignoutCard`, `MachineNameField`, macOS TCC/update dialogs, `WorkspaceEmojiPickerPanel`, `PetOverlay`, `StarNagToastHost`.
 
 ---

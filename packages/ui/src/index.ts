@@ -20,7 +20,9 @@ export {
   type AppearancePreferences,
 } from "./appearance/themeEngine";
 export { ErrorBoundary } from "./components/ErrorBoundary";
+export { AgentDashboard } from "./components/AgentDashboard";
 export * from "./components/ui";
+export * from "./components/shell";
 export {
   t,
   translate,
