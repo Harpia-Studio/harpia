@@ -28,6 +28,7 @@ pub struct ProjectRecord {
     pub kind: ProjectKind,
     pub hidden: bool,
     pub icon: Option<String>,
+    pub group_name: Option<String>,
     #[ts(type = "number")]
     pub created_at_ms: u64,
     #[ts(type = "number")]
@@ -51,6 +52,7 @@ pub struct WorkspaceRecord {
     pub emoji: Option<String>,
     pub is_pinned: bool,
     pub is_sleeping: bool,
+    #[ts(type = "number")]
     pub sort_order: i64,
     pub is_archived: bool,
     #[ts(type = "number | null")]
@@ -59,6 +61,21 @@ pub struct WorkspaceRecord {
     pub created_at_ms: u64,
     #[ts(type = "number")]
     pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceMemberRecord {
+    pub id: String,
+    pub workspace_id: String,
+    pub member_name: String,
+    pub source_repo_path: String,
+    pub member_path: String,
+    pub link_kind: String,
+    pub branch: Option<String>,
+    #[ts(type = "number")]
+    pub created_at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -82,6 +99,18 @@ pub struct AddProjectParams {
     pub root_path: String,
     pub name: Option<String>,
     pub icon: Option<String>,
+    pub group_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpdateProjectParams {
+    pub id: String,
+    pub name: Option<String>,
+    pub hidden: Option<bool>,
+    pub icon: Option<String>,
+    pub group_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -102,13 +131,48 @@ pub struct CreateWorkspaceParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
+pub struct CreateMultiWorkspaceParams {
+    pub project_id: String,
+    pub name: String,
+    pub member_repo_paths: Vec<String>,
+    pub branch: Option<String>,
+    pub base_ref: Option<String>,
+    pub emoji: Option<String>,
+    pub use_symlinks: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceMemberParams {
+    pub workspace_id: String,
+    pub repo_path: String,
+    pub branch: Option<String>,
+    pub use_symlink: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DetachMemberParams {
+    pub workspace_id: String,
+    pub member_id: String,
+    pub force: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct UpdateWorkspaceParams {
     pub id: String,
     pub display_name: Option<String>,
     pub display_name_pinned: Option<bool>,
     pub emoji: Option<String>,
     pub is_pinned: Option<bool>,
+    #[ts(type = "number | null")]
     pub sort_order: Option<i64>,
+    #[ts(type = "number | null")]
+    pub expected_updated_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -148,4 +212,57 @@ pub struct WorkspaceSpaceReport {
     #[ts(type = "number")]
     pub reclaimable_bytes: u64,
     pub items: Vec<WorkspaceSpaceItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SearchParams {
+    pub workspace_id: String,
+    pub query: String,
+    pub case_sensitive: Option<bool>,
+    pub regex: Option<bool>,
+    pub max_results: Option<u32>,
+    #[ts(type = "number | null")]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SearchMatch {
+    pub relative_path: String,
+    #[ts(type = "number")]
+    pub line_number: u64,
+    pub line_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SearchResult {
+    pub matches: Vec<SearchMatch>,
+    pub truncated: bool,
+    pub timed_out: bool,
+    #[ts(type = "number")]
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CleanupRunParams {
+    pub dry_run: Option<bool>,
+    pub max_age_days: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CleanupReport {
+    pub dry_run: bool,
+    pub removed_ids: Vec<String>,
+    pub held_ids: Vec<String>,
+    #[ts(type = "number")]
+    pub reclaimed_bytes: u64,
 }

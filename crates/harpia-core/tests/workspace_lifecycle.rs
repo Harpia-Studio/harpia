@@ -53,13 +53,16 @@ fn workspace_full_lifecycle_hooks_sparse_archive_restore_and_dirty_guard() {
     let storage = ProfileStorage::open(&instance_dir);
     assert!(storage.is_ok());
     let Ok(store) = storage else { return };
-    let wm = WorkspaceManager::new(Arc::new(store), instance_dir.clone());
+    let wm = WorkspaceManager::try_new(Arc::new(store), instance_dir.clone());
+    assert!(wm.is_ok());
+    let Ok(wm) = wm else { return };
 
     // 1. Add project auto-detects Git and creates Root workspace
     let project = wm.add_project(AddProjectParams {
         root_path: repo_dir.display().to_string(),
         name: Some("demo-repo".to_owned()),
         icon: None,
+        group_name: None,
     });
     assert!(project.is_ok());
     let Ok(proj) = project else { return };
@@ -159,6 +162,7 @@ fn workspace_full_lifecycle_hooks_sparse_archive_restore_and_dirty_guard() {
         root_path: plain_dir.display().to_string(),
         name: Some("plain".to_owned()),
         icon: None,
+        group_name: None,
     });
     assert!(folder_proj.is_ok());
     if let Ok(fp) = folder_proj {

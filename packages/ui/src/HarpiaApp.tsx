@@ -143,6 +143,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
       rootPath: projectPathInput.trim(),
       name: projectNameInput.trim() || null,
       icon: null,
+      groupName: null,
     });
     if (ok) {
       setProjectPathInput("");

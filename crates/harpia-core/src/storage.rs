@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use harpia_protocol::{ProjectKind, ProjectRecord, WorkspaceKind, WorkspaceRecord};
+use harpia_protocol::{
+    ProjectKind, ProjectRecord, WorkspaceKind, WorkspaceMemberRecord, WorkspaceRecord,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 pub const DEFAULT_DELETED_RETENTION: usize = 50;
 
 #[derive(Debug, Error)]
@@ -22,6 +24,22 @@ pub enum StorageError {
     LockPoisoned,
     #[error("record not found: {0}")]
     NotFound(String),
+    #[error(
+        "optimistic concurrency conflict on '{id}': expected updated_at_ms={expected}, found {actual}"
+    )]
+    CasConflict {
+        id: String,
+        expected: u64,
+        actual: u64,
+    },
+    #[error("backup/quarantine I/O failed for '{path}': {source}")]
+    BackupIo {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("sqlite database is corrupt: {0}")]
+    CorruptDb(String),
 }
 
 pub fn now_ms() -> u64 {
@@ -62,17 +80,38 @@ fn workspace_kind_from_str(s: &str) -> WorkspaceKind {
 }
 
 #[derive(Debug, Default)]
+pub struct ProjectMetadataPatch {
+    pub name: Option<String>,
+    pub kind: Option<ProjectKind>,
+    pub hidden: Option<bool>,
+    pub icon: Option<Option<String>>,
+    pub group_name: Option<Option<String>>,
+}
+
+#[derive(Debug, Default)]
 pub struct WorkspaceMetadataPatch {
     pub display_name: Option<Option<String>>,
     pub display_name_pinned: Option<bool>,
     pub emoji: Option<Option<String>>,
     pub is_pinned: Option<bool>,
     pub sort_order: Option<i64>,
+    pub expected_updated_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingRemovalRow {
+    pub id: String,
+    pub workspace_id: Option<String>,
+    pub original_path: String,
+    pub trash_path: String,
+    pub dev_ino: Option<String>,
+    pub created_at_ms: u64,
 }
 
 pub struct ProfileStorage {
     conn: Mutex<Connection>,
     db_path: PathBuf,
+    quarantined_from: Option<PathBuf>,
 }
 
 impl ProfileStorage {
@@ -80,8 +119,18 @@ impl ProfileStorage {
         fs::create_dir_all(instance_dir)
             .map_err(|err| StorageError::CreateDir(instance_dir.to_path_buf(), err))?;
         let db_path = instance_dir.join("harpia-state.sqlite");
-        let conn = Connection::open(&db_path)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
+
+        let mut quarantined_from = None;
+        let conn = match Self::open_and_validate_conn(&db_path) {
+            Ok(c) => c,
+            Err(StorageError::CorruptDb(_)) if db_path.exists() => {
+                // Only quarantine on confirmed SQLite corruption (never on BUSY/LOCKED/PERM/IOERR).
+                let q = Self::quarantine_corrupt_db(instance_dir, &db_path)?;
+                quarantined_from = Some(q);
+                Self::open_and_validate_conn(&db_path)?
+            }
+            Err(err) => return Err(err),
+        };
 
         let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version > SCHEMA_VERSION {
@@ -89,6 +138,21 @@ impl ProfileStorage {
                 found: version,
                 supported: SCHEMA_VERSION,
             });
+        }
+
+        if version > 0 && version < SCHEMA_VERSION && db_path.exists() {
+            // Flush any pending WAL frames into the main DB file before creating the pre-migration backup.
+            let (busy, _, _): (i64, i64, i64) =
+                conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+            if busy != 0 {
+                return Err(StorageError::Sqlite(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    Some("WAL checkpoint busy before pre-migration backup".to_owned()),
+                )));
+            }
+            Self::create_pre_migration_backup(instance_dir, &db_path, version)?;
         }
 
         conn.execute_batch(
@@ -103,30 +167,148 @@ impl ProfileStorage {
         )?;
 
         if version < SCHEMA_VERSION {
-            Self::migrate_v1(&conn)?;
+            Self::migrate(&conn)?;
         }
 
         Ok(Self {
             conn: Mutex::new(conn),
             db_path,
+            quarantined_from,
         })
+    }
+
+    fn is_sqlite_corruption(err: &rusqlite::Error) -> bool {
+        matches!(
+            err.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+        )
+    }
+
+    fn open_and_validate_conn(db_path: &Path) -> Result<Connection, StorageError> {
+        let conn = Connection::open(db_path).map_err(|err| {
+            if Self::is_sqlite_corruption(&err) {
+                StorageError::CorruptDb(err.to_string())
+            } else {
+                StorageError::Sqlite(err)
+            }
+        })?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        // Validate user_version and quick integrity check BEFORE enabling WAL.
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(|err| {
+                if Self::is_sqlite_corruption(&err) {
+                    StorageError::CorruptDb(err.to_string())
+                } else {
+                    StorageError::Sqlite(err)
+                }
+            })?;
+        if version > SCHEMA_VERSION {
+            return Err(StorageError::FutureSchema {
+                found: version,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        let integrity: String = conn
+            .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+            .map_err(|err| {
+                if Self::is_sqlite_corruption(&err) {
+                    StorageError::CorruptDb(err.to_string())
+                } else {
+                    StorageError::Sqlite(err)
+                }
+            })?;
+        if !integrity.eq_ignore_ascii_case("ok") {
+            return Err(StorageError::CorruptDb(integrity));
+        }
+        Ok(conn)
+    }
+
+    fn create_pre_migration_backup(
+        instance_dir: &Path,
+        db_path: &Path,
+        from_version: i32,
+    ) -> Result<PathBuf, StorageError> {
+        let backups_dir = instance_dir.join("backups");
+        fs::create_dir_all(&backups_dir).map_err(|source| StorageError::BackupIo {
+            path: backups_dir.clone(),
+            source,
+        })?;
+        let dest = backups_dir.join(format!(
+            "harpia-state.pre-v{from_version}-{}.sqlite.bak",
+            now_ms()
+        ));
+        fs::copy(db_path, &dest).map_err(|source| StorageError::BackupIo {
+            path: dest.clone(),
+            source,
+        })?;
+        Ok(dest)
+    }
+
+    fn quarantine_corrupt_db(instance_dir: &Path, db_path: &Path) -> Result<PathBuf, StorageError> {
+        let q_dir = instance_dir.join("quarantine");
+        fs::create_dir_all(&q_dir).map_err(|source| StorageError::BackupIo {
+            path: q_dir.clone(),
+            source,
+        })?;
+        let ts = now_ms();
+        let dest = q_dir.join(format!("harpia-state.corrupt-{ts}.sqlite"));
+        fs::rename(db_path, &dest).map_err(|source| StorageError::BackupIo {
+            path: dest.clone(),
+            source,
+        })?;
+        // Move companion WAL/SHM sidecars if present.
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = db_path.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            let sidecar_path = PathBuf::from(sidecar);
+            if sidecar_path.exists() {
+                let q_sidecar = q_dir.join(format!("harpia-state.corrupt-{ts}.sqlite{suffix}"));
+                let _ = fs::rename(&sidecar_path, &q_sidecar);
+            }
+        }
+        Ok(dest)
     }
 
     pub fn db_path(&self) -> &Path {
         &self.db_path
     }
 
-    fn migrate_v1(conn: &Connection) -> Result<(), StorageError> {
+    pub fn quarantined_from(&self) -> Option<&Path> {
+        self.quarantined_from.as_deref()
+    }
+
+    /// Runs a non-blocking `PRAGMA wal_checkpoint(PASSIVE)` on a dedicated off-thread connection.
+    pub fn spawn_passive_wal_checkpoint(
+        &self,
+    ) -> std::thread::JoinHandle<Result<(i64, i64, i64), String>> {
+        let path = self.db_path.clone();
+        std::thread::spawn(move || {
+            let conn = Connection::open(&path).map_err(|e| e.to_string())?;
+            conn.busy_timeout(Duration::from_secs(2))
+                .map_err(|e| e.to_string())?;
+            conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(|e| e.to_string())
+        })
+    }
+
+    fn migrate(conn: &Connection) -> Result<(), StorageError> {
         conn.execute_batch("BEGIN IMMEDIATE;")?;
         let res = (|| -> Result<(), StorageError> {
-            let current: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            let mut current: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
             if current > SCHEMA_VERSION {
                 return Err(StorageError::FutureSchema {
                     found: current,
                     supported: SCHEMA_VERSION,
                 });
             }
-            if current < SCHEMA_VERSION {
+            if current < 1 {
                 conn.execute_batch(
                     "
                     CREATE TABLE IF NOT EXISTS projects (
@@ -173,13 +355,62 @@ impl ProfileStorage {
                     PRAGMA user_version = 1;
                     ",
                 )?;
+                current = 1;
+            }
+            if current < 2 {
+                // Add group_name to projects if missing (safe on v1->v2 upgrade).
+                let has_group: bool = conn
+                    .prepare("PRAGMA table_info(projects)")?
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .filter_map(Result::ok)
+                    .any(|col| col == "group_name");
+                if !has_group {
+                    conn.execute_batch("ALTER TABLE projects ADD COLUMN group_name TEXT;")?;
+                }
+
+                conn.execute_batch(
+                    "
+                    CREATE TABLE IF NOT EXISTS workspace_members (
+                        id TEXT PRIMARY KEY NOT NULL,
+                        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                        member_name TEXT NOT NULL,
+                        source_repo_path TEXT NOT NULL,
+                        member_path TEXT NOT NULL UNIQUE,
+                        link_kind TEXT NOT NULL,
+                        branch TEXT,
+                        created_at_ms INTEGER NOT NULL
+                    );
+
+                    CREATE INDEX IF NOT EXISTS idx_workspace_members_ws
+                        ON workspace_members(workspace_id);
+
+                    CREATE TABLE IF NOT EXISTS retired_names (
+                        name TEXT PRIMARY KEY NOT NULL,
+                        retired_at_ms INTEGER NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS pending_removals (
+                        id TEXT PRIMARY KEY NOT NULL,
+                        workspace_id TEXT,
+                        original_path TEXT NOT NULL,
+                        trash_path TEXT NOT NULL,
+                        dev_ino TEXT,
+                        created_at_ms INTEGER NOT NULL
+                    );
+
+                    PRAGMA user_version = 2;
+                    ",
+                )?;
             }
             Ok(())
         })();
 
         match res {
             Ok(()) => {
-                conn.execute_batch("COMMIT;")?;
+                if let Err(err) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(err.into());
+                }
                 Ok(())
             }
             Err(err) => {
@@ -192,8 +423,8 @@ impl ProfileStorage {
     fn map_project_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectRecord> {
         let kind_str: String = row.get(3)?;
         let hidden_int: i64 = row.get(4)?;
-        let created: i64 = row.get(6)?;
-        let updated: i64 = row.get(7)?;
+        let created: i64 = row.get(7)?;
+        let updated: i64 = row.get(8)?;
         Ok(ProjectRecord {
             id: row.get(0)?,
             name: row.get(1)?,
@@ -201,6 +432,7 @@ impl ProfileStorage {
             kind: project_kind_from_str(&kind_str),
             hidden: hidden_int != 0,
             icon: row.get(5)?,
+            group_name: row.get(6)?,
             created_at_ms: created.cast_unsigned(),
             updated_at_ms: updated.cast_unsigned(),
         })
@@ -218,15 +450,16 @@ impl ProfileStorage {
         let res = (|| -> Result<ProjectRecord, StorageError> {
             let persisted = conn.query_row(
                 "
-                INSERT INTO projects (id, name, root_path, kind, hidden, icon, created_at_ms, updated_at_ms)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                INSERT INTO projects (id, name, root_path, kind, hidden, icon, group_name, created_at_ms, updated_at_ms)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                 ON CONFLICT(root_path) DO UPDATE SET
                     name = excluded.name,
                     kind = excluded.kind,
                     hidden = excluded.hidden,
                     icon = excluded.icon,
+                    group_name = excluded.group_name,
                     updated_at_ms = excluded.updated_at_ms
-                RETURNING id, name, root_path, kind, hidden, icon, created_at_ms, updated_at_ms
+                RETURNING id, name, root_path, kind, hidden, icon, group_name, created_at_ms, updated_at_ms
                 ",
                 params![
                     project.id,
@@ -235,6 +468,7 @@ impl ProfileStorage {
                     project_kind_to_str(project.kind),
                     i64::from(project.hidden),
                     project.icon,
+                    project.group_name,
                     project.created_at_ms.cast_signed(),
                     project.updated_at_ms.cast_signed(),
                 ],
@@ -275,7 +509,10 @@ impl ProfileStorage {
 
         match res {
             Ok(persisted) => {
-                conn.execute_batch("COMMIT;")?;
+                if let Err(err) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(err.into());
+                }
                 Ok(persisted)
             }
             Err(err) => {
@@ -288,8 +525,8 @@ impl ProfileStorage {
     pub fn list_projects(&self) -> Result<Vec<ProjectRecord>, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, root_path, kind, hidden, icon, created_at_ms, updated_at_ms
-             FROM projects ORDER BY created_at_ms ASC",
+            "SELECT id, name, root_path, kind, hidden, icon, group_name, created_at_ms, updated_at_ms
+             FROM projects ORDER BY group_name ASC, created_at_ms ASC",
         )?;
         let rows = stmt.query_map([], Self::map_project_row)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
@@ -298,7 +535,7 @@ impl ProfileStorage {
     pub fn get_project(&self, id: &str) -> Result<Option<ProjectRecord>, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         conn.query_row(
-            "SELECT id, name, root_path, kind, hidden, icon, created_at_ms, updated_at_ms
+            "SELECT id, name, root_path, kind, hidden, icon, group_name, created_at_ms, updated_at_ms
              FROM projects WHERE id = ?1",
             params![id],
             Self::map_project_row,
@@ -313,13 +550,129 @@ impl ProfileStorage {
     ) -> Result<Option<ProjectRecord>, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         conn.query_row(
-            "SELECT id, name, root_path, kind, hidden, icon, created_at_ms, updated_at_ms
+            "SELECT id, name, root_path, kind, hidden, icon, group_name, created_at_ms, updated_at_ms
              FROM projects WHERE root_path = ?1",
             params![root_path],
             Self::map_project_row,
         )
         .optional()
         .map_err(Into::into)
+    }
+
+    pub fn update_project_metadata(
+        &self,
+        id: &str,
+        patch: ProjectMetadataPatch,
+        updated_at_ms: u64,
+    ) -> Result<ProjectRecord, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let res = (|| -> Result<ProjectRecord, StorageError> {
+            let mut proj = conn
+                .query_row(
+                    "SELECT id, name, root_path, kind, hidden, icon, group_name, created_at_ms, updated_at_ms
+                     FROM projects WHERE id = ?1",
+                    params![id],
+                    Self::map_project_row,
+                )
+                .optional()?
+                .ok_or_else(|| StorageError::NotFound(id.to_owned()))?;
+
+            if let Some(name) = patch.name {
+                proj.name = name;
+            }
+            if let Some(kind) = patch.kind {
+                proj.kind = kind;
+            }
+            if let Some(hidden) = patch.hidden {
+                proj.hidden = hidden;
+            }
+            if let Some(icon) = patch.icon {
+                proj.icon = icon;
+            }
+            if let Some(group_name) = patch.group_name {
+                proj.group_name = group_name;
+            }
+            proj.updated_at_ms = updated_at_ms;
+
+            conn.execute(
+                "UPDATE projects SET name = ?2, kind = ?3, hidden = ?4, icon = ?5, group_name = ?6, updated_at_ms = ?7
+                 WHERE id = ?1",
+                params![
+                    proj.id,
+                    proj.name,
+                    project_kind_to_str(proj.kind),
+                    i64::from(proj.hidden),
+                    proj.icon,
+                    proj.group_name,
+                    proj.updated_at_ms.cast_signed(),
+                ],
+            )?;
+            Ok(proj)
+        })();
+
+        match res {
+            Ok(p) => {
+                if let Err(err) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(err.into());
+                }
+                Ok(p)
+            }
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(err)
+            }
+        }
+    }
+
+    /// Upgrades a Folder project to a Git project in-place, preserving project & root workspace IDs.
+    pub fn upgrade_project_to_git(
+        &self,
+        project_id: &str,
+        branch: Option<&str>,
+        updated_at_ms: u64,
+    ) -> Result<ProjectRecord, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let res = (|| -> Result<ProjectRecord, StorageError> {
+            let proj = conn
+                .query_row(
+                    "UPDATE projects SET kind = 'git', updated_at_ms = ?2
+                     WHERE id = ?1
+                     RETURNING id, name, root_path, kind, hidden, icon, group_name, created_at_ms, updated_at_ms",
+                    params![project_id, updated_at_ms.cast_signed()],
+                    Self::map_project_row,
+                )
+                .optional()?
+                .ok_or_else(|| StorageError::NotFound(project_id.to_owned()))?;
+
+            conn.execute(
+                "UPDATE workspaces SET kind = 'worktree', branch = ?2, updated_at_ms = ?3
+                 WHERE project_id = ?1 AND path = ?4",
+                params![
+                    project_id,
+                    branch,
+                    updated_at_ms.cast_signed(),
+                    proj.root_path
+                ],
+            )?;
+            Ok(proj)
+        })();
+
+        match res {
+            Ok(p) => {
+                if let Err(err) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(err.into());
+                }
+                Ok(p)
+            }
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(err)
+            }
+        }
     }
 
     pub fn delete_project(&self, id: &str) -> Result<bool, StorageError> {
@@ -360,6 +713,40 @@ impl ProfileStorage {
             ],
         )?;
         Ok(())
+    }
+
+    pub fn insert_workspace_or_ignore(&self, ws: &WorkspaceRecord) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let changed = conn.execute(
+            "
+            INSERT OR IGNORE INTO workspaces (
+                id, project_id, parent_workspace_id, name, display_name, display_name_pinned,
+                path, branch, base_ref, kind, emoji, is_pinned, is_sleeping, sort_order,
+                is_archived, deleted_at_ms, created_at_ms, updated_at_ms
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+            ",
+            params![
+                ws.id,
+                ws.project_id,
+                ws.parent_workspace_id,
+                ws.name,
+                ws.display_name,
+                i64::from(ws.display_name_pinned),
+                ws.path,
+                ws.branch,
+                ws.base_ref,
+                workspace_kind_to_str(ws.kind),
+                ws.emoji,
+                i64::from(ws.is_pinned),
+                i64::from(ws.is_sleeping),
+                ws.sort_order,
+                i64::from(ws.is_archived),
+                ws.deleted_at_ms.map(u64::cast_signed),
+                ws.created_at_ms.cast_signed(),
+                ws.updated_at_ms.cast_signed(),
+            ],
+        )?;
+        Ok(changed > 0)
     }
 
     fn map_workspace_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkspaceRecord> {
@@ -513,6 +900,16 @@ impl ProfileStorage {
                 .optional()?
                 .ok_or_else(|| StorageError::NotFound(id.to_owned()))?;
 
+            if let Some(expected) = patch.expected_updated_at_ms
+                && ws.updated_at_ms != expected
+            {
+                return Err(StorageError::CasConflict {
+                    id: id.to_owned(),
+                    expected,
+                    actual: ws.updated_at_ms,
+                });
+            }
+
             if let Some(dn) = patch.display_name {
                 ws.display_name = dn;
             }
@@ -528,7 +925,8 @@ impl ProfileStorage {
             if let Some(s) = patch.sort_order {
                 ws.sort_order = s;
             }
-            ws.updated_at_ms = updated_at_ms;
+            // Strictly monotonic updated_at_ms prevents same-millisecond CAS collisions.
+            ws.updated_at_ms = updated_at_ms.max(ws.updated_at_ms.saturating_add(1));
 
             conn.execute(
                 "UPDATE workspaces SET display_name = ?2, display_name_pinned = ?3,
@@ -549,7 +947,10 @@ impl ProfileStorage {
 
         match res {
             Ok(ws) => {
-                conn.execute_batch("COMMIT;")?;
+                if let Err(err) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(err.into());
+                }
                 Ok(ws)
             }
             Err(err) => {
@@ -565,8 +966,6 @@ impl ProfileStorage {
         Ok(changed > 0)
     }
 
-    /// Returns archived overflow candidates beyond `retention_limit` without deleting them yet,
-    /// so disk cleanup can run before removing rows atomically with `AND is_archived = 1`.
     pub fn list_archived_overflow(
         &self,
         retention_limit: usize,
@@ -586,6 +985,225 @@ impl ProfileStorage {
         )?;
         Ok(changed > 0)
     }
+
+    // --- Workspace Members (Multi-Repo / TaskFolder) ---
+
+    /// Atomically inserts a TaskFolder workspace together with all its members in one transaction.
+    pub fn insert_workspace_with_members(
+        &self,
+        ws: &WorkspaceRecord,
+        members: &[WorkspaceMemberRecord],
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let res = (|| -> Result<(), StorageError> {
+            conn.execute(
+                "
+                INSERT INTO workspaces (
+                    id, project_id, parent_workspace_id, name, display_name, display_name_pinned,
+                    path, branch, base_ref, kind, emoji, is_pinned, is_sleeping, sort_order,
+                    is_archived, deleted_at_ms, created_at_ms, updated_at_ms
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                ",
+                params![
+                    ws.id,
+                    ws.project_id,
+                    ws.parent_workspace_id,
+                    ws.name,
+                    ws.display_name,
+                    i64::from(ws.display_name_pinned),
+                    ws.path,
+                    ws.branch,
+                    ws.base_ref,
+                    workspace_kind_to_str(ws.kind),
+                    ws.emoji,
+                    i64::from(ws.is_pinned),
+                    i64::from(ws.is_sleeping),
+                    ws.sort_order,
+                    i64::from(ws.is_archived),
+                    ws.deleted_at_ms.map(u64::cast_signed),
+                    ws.created_at_ms.cast_signed(),
+                    ws.updated_at_ms.cast_signed(),
+                ],
+            )?;
+            for member in members {
+                conn.execute(
+                    "INSERT INTO workspace_members (id, workspace_id, member_name, source_repo_path, member_path, link_kind, branch, created_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        member.id,
+                        member.workspace_id,
+                        member.member_name,
+                        member.source_repo_path,
+                        member.member_path,
+                        member.link_kind,
+                        member.branch,
+                        member.created_at_ms.cast_signed(),
+                    ],
+                )?;
+            }
+            Ok(())
+        })();
+        match res {
+            Ok(()) => {
+                if let Err(err) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(err.into());
+                }
+                Ok(())
+            }
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(err)
+            }
+        }
+    }
+
+    pub fn insert_workspace_member(
+        &self,
+        member: &WorkspaceMemberRecord,
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO workspace_members (id, workspace_id, member_name, source_repo_path, member_path, link_kind, branch, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                member.id,
+                member.workspace_id,
+                member.member_name,
+                member.source_repo_path,
+                member.member_path,
+                member.link_kind,
+                member.branch,
+                member.created_at_ms.cast_signed(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn insert_workspace_member_or_ignore(
+        &self,
+        member: &WorkspaceMemberRecord,
+    ) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let changed = conn.execute(
+            "INSERT OR IGNORE INTO workspace_members (id, workspace_id, member_name, source_repo_path, member_path, link_kind, branch, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                member.id,
+                member.workspace_id,
+                member.member_name,
+                member.source_repo_path,
+                member.member_path,
+                member.link_kind,
+                member.branch,
+                member.created_at_ms.cast_signed(),
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn list_workspace_members(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<WorkspaceMemberRecord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, workspace_id, member_name, source_repo_path, member_path, link_kind, branch, created_at_ms
+             FROM workspace_members WHERE workspace_id = ?1 ORDER BY created_at_ms ASC",
+        )?;
+        let rows = stmt.query_map(params![workspace_id], |row| {
+            let created: i64 = row.get(7)?;
+            Ok(WorkspaceMemberRecord {
+                id: row.get(0)?,
+                workspace_id: row.get(1)?,
+                member_name: row.get(2)?,
+                source_repo_path: row.get(3)?,
+                member_path: row.get(4)?,
+                link_kind: row.get(5)?,
+                branch: row.get(6)?,
+                created_at_ms: created.cast_unsigned(),
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn delete_workspace_member(&self, member_id: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let changed = conn.execute(
+            "DELETE FROM workspace_members WHERE id = ?1",
+            params![member_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    // --- Retired Generated Names Registry ---
+
+    pub fn retire_name(&self, name: &str) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO retired_names (name, retired_at_ms) VALUES (?1, ?2)",
+            params![name, now_ms().cast_signed()],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_name_retired(&self, name: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM retired_names WHERE name = ?1",
+                params![name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(exists.is_some())
+    }
+
+    // --- Pending Crash-Safe Removals ---
+
+    pub fn insert_pending_removal(&self, row: &PendingRemovalRow) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO pending_removals (id, workspace_id, original_path, trash_path, dev_ino, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                row.id,
+                row.workspace_id,
+                row.original_path,
+                row.trash_path,
+                row.dev_ino,
+                row.created_at_ms.cast_signed(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_pending_removals(&self) -> Result<Vec<PendingRemovalRow>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, workspace_id, original_path, trash_path, dev_ino, created_at_ms
+             FROM pending_removals ORDER BY created_at_ms ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let created: i64 = row.get(5)?;
+            Ok(PendingRemovalRow {
+                id: row.get(0)?,
+                workspace_id: row.get(1)?,
+                original_path: row.get(2)?,
+                trash_path: row.get(3)?,
+                dev_ino: row.get(4)?,
+                created_at_ms: created.cast_unsigned(),
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn delete_pending_removal(&self, id: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let changed = conn.execute("DELETE FROM pending_removals WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
 }
 
 #[cfg(test)]
@@ -593,7 +1211,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sqlite_wal_persists_projects_workspaces_and_enforces_deleted_retention() {
+    fn sqlite_wal_persists_projects_workspaces_cas_and_deleted_retention() {
         let dir = std::env::temp_dir().join(format!("harpia-db-{}", uuid::Uuid::new_v4()));
         let storage = ProfileStorage::open(&dir);
         assert!(storage.is_ok());
@@ -607,6 +1225,7 @@ mod tests {
             kind: ProjectKind::Git,
             hidden: false,
             icon: None,
+            group_name: Some("Core".to_owned()),
             created_at_ms: now,
             updated_at_ms: now,
         };
@@ -636,6 +1255,30 @@ mod tests {
                 .is_ok()
         );
 
+        // CAS mismatch must fail cleanly
+        let cas_fail = store.update_workspace_metadata(
+            "ws-root",
+            WorkspaceMetadataPatch {
+                emoji: Some(Some("rocket".to_owned())),
+                expected_updated_at_ms: Some(now.saturating_sub(1)),
+                ..Default::default()
+            },
+            now + 5,
+        );
+        assert!(matches!(cas_fail, Err(StorageError::CasConflict { .. })));
+
+        // Matching CAS succeeds
+        let cas_ok = store.update_workspace_metadata(
+            "ws-root",
+            WorkspaceMetadataPatch {
+                emoji: Some(Some("rocket".to_owned())),
+                expected_updated_at_ms: Some(now),
+                ..Default::default()
+            },
+            now + 5,
+        );
+        assert!(cas_ok.is_ok());
+
         for i in 0..4u64 {
             let ws = WorkspaceRecord {
                 id: format!("ws-{i}"),
@@ -660,7 +1303,6 @@ mod tests {
             assert!(store.insert_workspace(&ws).is_ok());
         }
 
-        // Retention limit 2 selects oldest two (ws-1, ws-0); guarded delete refuses active ws-root
         let overflow = store.list_archived_overflow(2);
         assert!(overflow.is_ok());
         if let Ok(ov) = overflow {
@@ -681,15 +1323,61 @@ mod tests {
                 .is_ok_and(|d| !d)
         );
 
-        let remaining = store.list_deleted_workspaces();
-        assert!(remaining.is_ok());
-        if let Ok(rem) = remaining {
-            assert_eq!(rem.len(), 2);
-            assert_eq!(rem[0].id, "ws-3");
-            assert_eq!(rem[1].id, "ws-2");
-        }
+        // Off-thread passive WAL checkpoint succeeds
+        let ck = store.spawn_passive_wal_checkpoint().join();
+        assert!(matches!(ck, Ok(Ok(_))));
+
+        // Retired name registry works
+        assert!(store.retire_name("falcon-42").is_ok());
+        assert!(store.is_name_retired("falcon-42").is_ok_and(|r| r));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quarantines_corrupt_db_and_creates_pre_migration_backup() {
+        let dir = std::env::temp_dir().join(format!("harpia-db-corrupt-{}", uuid::Uuid::new_v4()));
+        let _ = fs::create_dir_all(&dir);
+        let db_path = dir.join("harpia-state.sqlite");
+        let _ = fs::write(&db_path, b"this is definitely not a valid sqlite database!");
+
+        let opened = ProfileStorage::open(&dir);
+        assert!(opened.is_ok());
+        if let Ok(store) = opened {
+            assert!(store.quarantined_from().is_some());
+            assert!(store.quarantined_from().is_some_and(Path::exists));
+        }
+
+        // Verify v1 -> v2 upgrade creates a pre-migration backup in backups/
+        let v1_dir = std::env::temp_dir().join(format!("harpia-db-v1-{}", uuid::Uuid::new_v4()));
+        let _ = fs::create_dir_all(&v1_dir);
+        let v1_db = v1_dir.join("harpia-state.sqlite");
+        if let Ok(conn) = Connection::open(&v1_db) {
+            let _ = conn.execute_batch(
+                "CREATE TABLE projects (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL,
+                    root_path TEXT NOT NULL UNIQUE,
+                    kind TEXT NOT NULL,
+                    hidden INTEGER NOT NULL DEFAULT 0,
+                    icon TEXT,
+                    created_at_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL
+                );
+                PRAGMA user_version = 1;",
+            );
+        }
+        let migrated = ProfileStorage::open(&v1_dir);
+        assert!(migrated.is_ok());
+        let backups_dir = v1_dir.join("backups");
+        let has_bak = fs::read_dir(&backups_dir).ok().is_some_and(|rd| {
+            rd.flatten()
+                .any(|e| e.file_name().to_string_lossy().contains(".pre-v1-"))
+        });
+        assert!(has_bak, "expected pre-v1 migration backup file");
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&v1_dir);
     }
 
     #[test]

@@ -4,9 +4,11 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
+use harpia_core::profiles::ProfileRegistry;
 use harpia_core::{HarpiaRuntime, resolve_instance_dir};
 use harpia_protocol::{
-    AddProjectParams, AppChannel, CreateWorkspaceParams, RpcRequest, RpcResponse,
+    AddProjectParams, AppChannel, CleanupRunParams, CreateMultiWorkspaceParams,
+    CreateWorkspaceParams, RpcRequest, RpcResponse, SearchParams,
 };
 
 #[derive(Debug, Parser)]
@@ -65,6 +67,41 @@ enum Commands {
         #[command(subcommand)]
         action: WorktreeAction,
     },
+    /// Fast native Ripgrep text search inside a workspace
+    Search {
+        /// Workspace ID
+        workspace_id: String,
+        /// Literal or regex query
+        query: String,
+        /// Treat query as a regular expression
+        #[arg(long)]
+        regex: bool,
+        /// Case-sensitive search
+        #[arg(long)]
+        case_sensitive: bool,
+        /// Maximum number of matches
+        #[arg(long, default_value_t = 200)]
+        max_results: u32,
+    },
+    /// Manage isolated local profiles
+    Profile {
+        #[command(subcommand)]
+        action: ProfileAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProfileAction {
+    /// List local profiles and active profile
+    List,
+    /// Create a new isolated local profile
+    Create {
+        id: String,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Switch active local profile
+    Switch { id: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -78,6 +115,9 @@ enum ProjectAction {
         /// Optional display name
         #[arg(long)]
         name: Option<String>,
+        /// Optional project group name
+        #[arg(long)]
+        group: Option<String>,
     },
     /// Unregister a project by ID
     Rm {
@@ -144,6 +184,32 @@ enum WorktreeAction {
         /// Force removal even if uncommitted changes exist
         #[arg(long)]
         force: bool,
+    },
+    /// Create a multi-repo TaskFolder workspace
+    CreateMulti {
+        /// Parent project ID
+        #[arg(long)]
+        project_id: String,
+        /// TaskFolder workspace name
+        name: String,
+        /// Member repository paths (repeatable)
+        #[arg(long = "repo", required = true)]
+        repos: Vec<String>,
+        /// Optional branch name for Git members
+        #[arg(long)]
+        branch: Option<String>,
+        /// Use symlinks instead of Git worktrees
+        #[arg(long)]
+        symlinks: bool,
+    },
+    /// Run automated cleanup on archived workspaces
+    Cleanup {
+        /// Report what would be removed without deleting
+        #[arg(long)]
+        dry_run: bool,
+        /// Only remove workspaces archived at least N days ago
+        #[arg(long)]
+        max_age_days: Option<u32>,
     },
 }
 
@@ -316,11 +382,12 @@ async fn main() -> ExitCode {
                         ExitCode::FAILURE
                     }
                 },
-                ProjectAction::Add { path, name } => {
+                ProjectAction::Add { path, name, group } => {
                     match wm.add_project(AddProjectParams {
                         root_path: path,
                         name,
                         icon: None,
+                        group_name: group,
                     }) {
                         Ok(proj) => print_json(&proj),
                         Err(err) => {
@@ -419,6 +486,100 @@ async fn main() -> ExitCode {
                 WorktreeAction::Rm { id, force } => match wm.delete_workspace_permanent(&id, force)
                 {
                     Ok(removed) => print_json(&serde_json::json!({ "removed": removed })),
+                    Err(err) => {
+                        eprintln!("{err}");
+                        ExitCode::FAILURE
+                    }
+                },
+                WorktreeAction::CreateMulti {
+                    project_id,
+                    name,
+                    repos,
+                    branch,
+                    symlinks,
+                } => match wm.create_multi_workspace(CreateMultiWorkspaceParams {
+                    project_id,
+                    name,
+                    member_repo_paths: repos,
+                    branch,
+                    base_ref: None,
+                    emoji: None,
+                    use_symlinks: Some(symlinks),
+                }) {
+                    Ok((ws, members)) => {
+                        print_json(&serde_json::json!({ "workspace": ws, "members": members }))
+                    }
+                    Err(err) => {
+                        eprintln!("{err}");
+                        ExitCode::FAILURE
+                    }
+                },
+                WorktreeAction::Cleanup {
+                    dry_run,
+                    max_age_days,
+                } => match wm.run_cleanup(CleanupRunParams {
+                    dry_run: Some(dry_run),
+                    max_age_days,
+                }) {
+                    Ok(report) => print_json(&report),
+                    Err(err) => {
+                        eprintln!("{err}");
+                        ExitCode::FAILURE
+                    }
+                },
+            }
+        }
+        Commands::Search {
+            workspace_id,
+            query,
+            regex,
+            case_sensitive,
+            max_results,
+        } => {
+            let wm = match runtime.workspaces() {
+                Ok(wm) => wm,
+                Err(err) => {
+                    eprintln!("failed to open workspace store: {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match wm.search_workspace(SearchParams {
+                workspace_id,
+                query,
+                case_sensitive: Some(case_sensitive),
+                regex: Some(regex),
+                max_results: Some(max_results),
+                timeout_ms: Some(5_000),
+            }) {
+                Ok(res) => print_json(&res),
+                Err(err) => {
+                    eprintln!("{err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Commands::Profile { action } => {
+            let reg = ProfileRegistry::new(runtime.instance_dir().clone());
+            match action {
+                ProfileAction::List => match reg.load_index() {
+                    Ok(idx) => print_json(&idx),
+                    Err(err) => {
+                        eprintln!("{err}");
+                        ExitCode::FAILURE
+                    }
+                },
+                ProfileAction::Create { id, name } => {
+                    let display = name.unwrap_or_else(|| id.clone());
+                    match reg.create_profile(&id, &display) {
+                        Ok(entry) => print_json(&entry),
+                        Err(err) => {
+                            eprintln!("{err}");
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+                ProfileAction::Switch { id } => match reg.switch_profile(&id) {
+                    Ok(idx) => print_json(&idx),
                     Err(err) => {
                         eprintln!("{err}");
                         ExitCode::FAILURE

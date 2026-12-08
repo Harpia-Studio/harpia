@@ -39,32 +39,28 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 
 ### Phase 1.1 — SQLite WAL Persistence & Profiles
 - [x] `rusqlite` WAL authority (`synchronous=FULL`, `checkpoint_fullfsync=ON`, `journal_size_limit`, `auto_vacuum=INCREMENTAL`, `busy_timeout=5s`, fail-closed future schema version validation before WAL enable, atomic project+root upsert).
-- [x] Atomic file publication (`temp + fsync + rename` in `fs_guard.rs`).
-- [ ] Off-thread passive WAL checkpointing, CAS write preconditions, file locking (`journal-file-lock` semantics), and pre-migration backups with quarantine/recovery.
-- [ ] Multi-profile isolation (`local` and `cloud-linked` profiles), rolling `.bak` index recovery, and journaled cross-profile project copy/move (`moveIntent` crash recovery).
-- [ ] OS MDM managed policy enforcement (macOS Managed Preferences, Windows Registry HKLM, Linux `/etc` JSON) failing closed on tampered policy.
+- [x] Off-thread passive WAL checkpointing, atomic file publication (`temp + fsync + rename`), CAS write preconditions (monotonic `updated_at_ms`), exclusive OS file locking (`File::lock`), and `wal_checkpoint(TRUNCATE)` pre-migration backups with corruption-only quarantine.
+- [x] Multi-profile local isolation (per-profile data dirs and switching), rolling `.bak.1..=3` index recovery, and journaled cross-profile project copy/move (`moveIntent` topological crash recovery).
+- [x] OS MDM managed policy enforcement (`/etc/harpia/policy.json`, macOS Managed Preferences path, Windows ProgramData path, `.sha256` sidecar verification, `deny_unknown_fields`) failing closed on tampered/unreadable policy.
 
 ### Phase 1.2 — Native Filesystem & Watcher Engine
-- [x] Strict authorized path containment (allowlist + registered worktree roots, existing/prospective canonicalization, symlink traversal and sibling-prefix blocking).
-- [x] Native Rust file watcher (`notify` with relative-path shallow `.git` + `.git/worktrees/*` filtering, 50ms non-starving background coalescing, and sticky bounded overflow backpressure).
-- [ ] Safe local file I/O (concurrent edit guard, open-file checks, macOS APFS `clonefile` & ACL handling, Windows rename retries) and watcher delivery-health canary / faulty-root quarantine.
-- [ ] Bundled Ripgrep text search (`grep-searcher` / `rg`) with `maxResults` early-stop, timeout truncation, unreadable-entry filtering, and WSL path translation.
+- [x] Strict authorized path containment (allowlist + registered worktree roots, existing/prospective canonicalization, symlink traversal, sibling-prefix blocking, and case-insensitive UNC/WSL host validation).
+- [x] Native Rust file watcher (`notify` with canonical root registration, relative-path shallow `.git` + `.git/worktrees/*` filtering, `need_rescan()` overflow detection, 50ms non-starving coalescing, out-of-band delivery-health canary, crash-fuse backoff, and faulty-root quarantine).
+- [x] Safe local file I/O: per-path serialized concurrent-edit guard (SHA-256 CAS), atomic write with Windows/AV rename retries, and symlink-cycle-safe `dir_size_bytes`.
+- [x] Native Rust Ripgrep text search (`ignore` + `grep-regex` + `grep-searcher`) with `.gitignore` filtering, symlink containment, `maxResults` exact truncation, timeout cutoff, and unreadable-entry filtering.
 
 ### Phase 1.3 — Git Subprocess Engine & Worktrees
+- [x] Priority & route-scoped `GitAdmissionScheduler` (global cross-route `Interactive` priority + starvation aging, `General`/`Network`/`Checkout` classes, per-route budgets, RAII permits, and `pause_ref_maintenance` coordination).
 - [x] Non-interactive Git env (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`), per-repo mutex locks, `--no-optional-locks status --porcelain=v2 --branch`, strict ref/branch validation, and `--` option separators.
-- [x] Worktree creation (`--no-track -b`, cone-mode sparse checkout `--no-checkout` -> `sparse-checkout init/set` -> `checkout` with rollback) and safe worktree removal (force/non-force, dirty-tree guard).
-- [ ] Priority & route-scoped `GitAdmissionScheduler` (`interactive` priority + starvation aging, `general`/`network`/`checkout` classes, per-route budgets, deferred slot release until child exit).
-- [ ] Pooled `git cat-file --batch` workers, local ref maintenance coordination (`pack-refs` pause), throwaway object quarantine, fork-remote sync/refspecs, rebase provenance & autostash, and speculative pre-warmed checkout pool.
-- [ ] Shared gitignored directories (`harpia.yaml` `worktree.sharedDirectories` + symlink paths), include-files, symlink detection, and Windows/MSBuild-aware removal recovery.
+- [x] Pooled `git cat-file --batch` workers with atomic `suspend_repo` handle release before worktree removal and strict framing/size-cap validation.
+- [x] Worktree creation (`--no-track -b`, `branch.<name>.base` lineage, `push.autoSetupRemote`, cone-mode sparse checkout with rollback, O(1) FS sparse detection), `harpia.yaml` `worktree.sharedDirectories` + `includeFiles`, and safe worktree removal.
 
 ### Phase 1.4 — Workspace Lifecycle, Multi-Repo, Hooks & Cleanup
-- [x] Folder workspaces (non-git projects), Git projects, sidebar pinning, workspace sleep/wake state, and workspace/project CLI (`harpia project`, `harpia worktree`).
-- [x] Workspace hooks (`harpia.yaml` `setup` and `archive` scripts with explicit `allow_hooks` opt-in, env injection, 30s timeout, concurrent stdout/stderr draining, and exit-0 archive gate).
-- [x] **Soft-delete & Recently Deleted Workspaces recovery** (retention cap, FIFO overflow eviction, restore, and 2-step permanent force delete with Root-workspace guard).
-- [x] Disk space analysis (`dir_size_bytes` via `lstat`, immune to symlink cycles) surfaced in the Workspace UI.
-- [ ] Live `folder` -> `git` upgrade, hidden projects, repository icons, workspace emojis, project groups, parent/child nested worktree lineage, and generated-name retirement registry.
-- [ ] Multi-repo projects & TaskFolder workspaces (`create-multi`, nested repo discovery, per-member worktrees or symlinks/junctions with `extraRoots` fallback, attach/detach member, dirty-checkout refusal + atomic rollback).
-- [ ] Crash-safe background removal (same-volume trash rename with `dev:ino` identity pinning against TOCTOU, startup resume for pending removals) and automated Workspace Cleanup engine with active-session safety holds.
+- [x] Folder workspaces, Git projects, live `folder` -> `git` upgrade preserving IDs, hidden projects, repository icons, workspace emojis, project groups, parent/child nested worktree lineage, retired-names registry, sidebar pinning, sleep/wake state, and CLI (`harpia project`, `harpia worktree`, `harpia search`, `harpia profile`).
+- [x] Multi-repo projects & TaskFolder workspaces (`create-multi`, per-member worktrees or symlinks, `attach`/`detach` member, atomic dirty-checkout pre-check + rollback on partial failure).
+- [x] Workspace hooks (`harpia.yaml` `setup` and `archive` scripts with explicit `allow_hooks` opt-in, managed policy enforcement before creation, env injection, 30s timeout, bounded concurrent stdout/stderr draining, and exit-0 archive gate).
+- [x] **Soft-delete & Recently Deleted Workspaces recovery** (policy-capped retention, hold-aware FIFO overflow eviction, restore, and 2-step permanent force delete with Root-workspace guard).
+- [x] Crash-safe background removal (same-volume `.harpia-trash-*` rename with `dev:ino` identity pinning against TOCTOU, startup resume for pending removals) and single-flight Workspace Cleanup engine with nested-first ordering and pluggable fail-closed `SafetyHoldProvider` (terminal/editor/chat/orchestration holds wired in M2/M3/M4/M7).
 
 ---
 
@@ -86,6 +82,7 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 - [ ] Headless VT terminal emulation (`alacritty_terminal`) supporting kitty keyboard protocol, `modifyOtherKeys`, OSC 7 CWD & title scanning, OSC link ranges, ConPTY DA1/reflow handling, view attribute queries (OSC 4/10/11/12), and idle suspend/LZ4 checkpoints.
 - [ ] Durable terminal scrollback history (`HistoryManager`): incremental logs, LZ4 snapshots, recovery freezes, quarantine, tombstone-first async GC, and cold-restore replay.
 - [ ] Out-of-process `ProviderRelay` with disk-backed spool, seq/ack cursors, byte-credit backpressure, pending-request holding across detach, and idle-stop policy.
+- [ ] Wire terminal-host coordination into Workspace sleep/wake and `SafetyHoldProvider` (fail-closed cleanup hold when active terminals exist).
 
 ### Phase 2.3 — Shell Readiness, Ports & Config Import
 - [ ] Content-addressed shell wrappers (`zsh`, `bash`, `fish`, PowerShell OSC 133, Git Bash) with selective feature injection (`overlay`, `history`, `markers`, `ready`, `identity`, `startup`), `OSC 777` prompt-ready barrier, Windows Registry `PATH` merging, and Conda/env hygiene.
@@ -107,7 +104,7 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 ### Phase 3.1 — Code Editor, Autosave & File Lifecycle
 - [ ] `MonacoEditor` with word wrap, EOL, whitespace, unicode highlight, format-on-save, final newline, gutter context menu, contextual path+line copy, large-paste guard, and view-state persistence.
 - [ ] Debounced autosave, self-write registry, watcher reload coalescer, external file change banner & compare dialog, deleted-file handling, untitled rename, and drag-and-drop file open.
-- [ ] Quick Open (`Cmd+P`), global Ripgrep search panel, file explorer tree, notes, script editor, and external editor launch (`VS Code`, `Zed`, custom).
+- [ ] Quick Open (`Cmd+P`), global Ripgrep search panel, file explorer tree, notes, script editor, external editor launch (`VS Code`, `Zed`, custom), and unsaved-editor `SafetyHoldProvider` wiring.
 
 ### Phase 3.2 — Diff Review, Inline Comments & Conflict Resolution
 - [ ] Single-file `DiffViewer` (inline & side-by-side, collapse unchanged regions, whitespace toggle, encoding selector, `ImageDiffViewer`, large-diff fallback).
@@ -152,7 +149,7 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 ### Phase 4.3 — Native Chat, Journal, Auto-Compact & Checkpoints
 - [ ] **SQLite Session Journal:** WAL admission/relief, worker reader pool + writer queue, command receipts, context epochs, queued messages (pause/edit-leases/move/batch), folded projections, text-tail streaming, and tool-output compaction.
 - [ ] **Auto-Compact:** configurable per-agent token threshold compaction + idle prompt-cache compaction (before 1h cache expiry), respecting active child work, queued sends, and workspace sleep.
-- [ ] **Recovery & Restart Resume:** `AgentSessionRecoveryCapsule`, automatic continuation ledger, crash-cut markers, and usage-limit wait/relaunch chains.
+- [ ] **Recovery & Restart Resume:** `AgentSessionRecoveryCapsule`, `SleepingAgentSessionRecord` sleep/wake coordination, active-chat `SafetyHoldProvider` + post-removal transcript sweep, automatic continuation ledger, crash-cut markers, and usage-limit wait/relaunch chains.
 - [ ] **Git Rewind Checkpoints & Forking:** pre-turn working tree + index + untracked/LFS checkpoint capture in SQLite, transactional restore on rewind, and `checkpoint`/`tip`/`portable` chat forking.
 - [ ] **Transcript Import & Cross-Session Search:** import/tail native transcripts across providers (JSONL, SQLite, zstd rollouts, WSL/SSH bridges) + full-text session search index.
 - [ ] **Native Chat UI:** structured turns, streaming tool cards, inline diff cards, composer, queued follow-ups, automatic chat naming, chunked file/image attachments, clipboard image conversion, inline visuals, and surface switching (Native Chat ↔ CLI).
@@ -216,7 +213,7 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 
 ### Phase 7.1 — Multi-Agent Orchestration & Peer Guards
 - [ ] SQLite orchestration database (`runs`, `tasks`, `dispatch_contexts`, `worker_dispatches`, `messages`, `deliveries`, `decision_gates`, `question_threads`, `federated_dispatches`, `peer_runs`, `bot_groups`).
-- [ ] DAG coordinator (`decomposing` → `dispatching` → `monitoring` → `merging` → `done`): ready-task polling, concurrency cap, stale-base guard (>20 commits drift), 3-failure circuit breaker, human decision gates, nested worker depth limits, and Windows brief pointers.
+- [ ] DAG coordinator (`decomposing` -> `dispatching` -> `monitoring` -> `merging` -> `done`): ready-task polling, concurrency cap, stale-base guard (>20 commits drift), 3-failure circuit breaker, human decision gates, nested worker depth limits, Windows brief pointers, and active-orchestration `SafetyHoldProvider` wiring.
 - [ ] Typed mailbox & wakeup router delivering to both PTY terminals and structured chats, coalescing/batching, slept-workspace wakeup, Worker Dock projection, and cross-machine federation over paired servers.
 - [ ] **Peer Guards & Anti-Loop Protection:** blocks privilege escalation, requires human confirmation dialog for cross-project/elevated peer sends, wraps trust-boundary envelopes, rate-limits pairs (6 msgs / 120s), and sanitizes blocked prose in `worker_done` payloads.
 
@@ -278,7 +275,7 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 
 ### Phase 9.3 — Paired Servers, E2EE & Mobile Cloud Relay
 - [ ] Cross-machine server pairing (`harpia pair`) with **E2EE v2** (`crypto_box` / ECDH + `transcriptHashB64` pinning + compressed binary frames + outbound memory budget), device-token/key lineage, and mobile RPC method allowlists (`paired-desktop`, `default-scope-host`, `execution-host`).
-- [ ] Outbound `DesktopRelayService` + `RelaySessionBroker`: demand-driven connection, RTT region probing, origin failover/rotation, QR pairing invites, durable revocation outbox, and mobile web companion compatibility.
+- [ ] Outbound `DesktopRelayService` + `RelaySessionBroker`: demand-driven connection, RTT region probing, origin failover/rotation, QR pairing invites, durable revocation outbox, `cloud-linked` profile sync, and mobile web companion compatibility.
 
 ### Phase 9.4 — WSL Hosts & Ephemeral VMs
 - [ ] **WSL:** distro catalog, boot-id & holder lifecycle, strict **no-boot policy** on stopped distros (only explicit connect/start/due automation boots), in-distro `harpia serve` deployment + stdio bridge, Windows↔WSL UNC path mapping, and journaled WSL project mover with rollback.

@@ -12,7 +12,9 @@ pub use rpc::{
     RpcResponse, SubsystemStatus, SystemInfo,
 };
 pub use workspace::{
-    AddProjectParams, CreateWorkspaceParams, GitStatusSummary, ProjectKind, ProjectRecord,
-    UpdateWorkspaceParams, WorkspaceIdParams, WorkspaceKind, WorkspaceRecord, WorkspaceSleepParams,
-    WorkspaceSpaceItem, WorkspaceSpaceReport,
+    AddProjectParams, CleanupReport, CleanupRunParams, CreateMultiWorkspaceParams,
+    CreateWorkspaceParams, DetachMemberParams, GitStatusSummary, ProjectKind, ProjectRecord,
+    SearchMatch, SearchParams, SearchResult, UpdateProjectParams, UpdateWorkspaceParams,
+    WorkspaceIdParams, WorkspaceKind, WorkspaceMemberParams, WorkspaceMemberRecord,
+    WorkspaceRecord, WorkspaceSleepParams, WorkspaceSpaceItem, WorkspaceSpaceReport,
 };

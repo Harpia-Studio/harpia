@@ -1,5 +1,9 @@
 pub mod fs_guard;
 pub mod git;
+pub mod git_scheduler;
+pub mod policy;
+pub mod profiles;
+pub mod search;
 pub mod storage;
 pub mod watcher;
 pub mod workspaces;
@@ -9,19 +13,25 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
-    AddProjectParams, AppChannel, BinaryError, BinaryFrame, CreateWorkspaceParams, HostTarget,
-    PROTOCOL_VERSION, PingParams, PingResult, RpcErrorCode, RpcRequest, RpcResponse,
-    SubsystemStatus, SystemInfo, UpdateWorkspaceParams, WorkspaceIdParams, WorkspaceSleepParams,
+    AddProjectParams, AppChannel, BinaryError, BinaryFrame, CleanupRunParams,
+    CreateMultiWorkspaceParams, CreateWorkspaceParams, DetachMemberParams, HostTarget,
+    PROTOCOL_VERSION, PingParams, PingResult, RpcErrorCode, RpcRequest, RpcResponse, SearchParams,
+    SubsystemStatus, SystemInfo, UpdateProjectParams, UpdateWorkspaceParams, WorkspaceIdParams,
+    WorkspaceMemberParams, WorkspaceSleepParams,
 };
 
+use crate::policy::LoadedPolicy;
+use crate::profiles::ProfileRegistry;
 use crate::storage::ProfileStorage;
 use crate::workspaces::WorkspaceManager;
+
+type CachedWorkspaceManager = Option<(PathBuf, Arc<WorkspaceManager>)>;
 
 #[derive(Clone)]
 pub struct HarpiaRuntime {
     channel: AppChannel,
     instance_dir: PathBuf,
-    workspaces: Arc<Mutex<Option<Arc<WorkspaceManager>>>>,
+    workspaces: Arc<Mutex<CachedWorkspaceManager>>,
 }
 
 impl std::fmt::Debug for HarpiaRuntime {
@@ -57,20 +67,39 @@ impl HarpiaRuntime {
     }
 
     pub fn workspaces(&self) -> Result<Arc<WorkspaceManager>, String> {
+        let registry = ProfileRegistry::new(self.instance_dir.clone());
+        registry
+            .recover_pending_move_intents()
+            .map_err(|err| err.to_string())?;
+        let index = registry.load_index().map_err(|err| err.to_string())?;
+        let active_dir = registry
+            .profile_data_dir(&index.active_profile_id)
+            .map_err(|err| err.to_string())?;
+
         let mut guard = self
             .workspaces
             .lock()
             .map_err(|_| "runtime workspace lock poisoned".to_owned())?;
-        if let Some(existing) = guard.as_ref() {
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
             return Ok(Arc::clone(existing));
         }
-        let store = ProfileStorage::open(&self.instance_dir).map_err(|err| err.to_string())?;
-        let wm = Arc::new(WorkspaceManager::new(
+        let policy = LoadedPolicy::load_default().map_err(|err| err.to_string())?;
+        let store = ProfileStorage::open(&active_dir).map_err(|err| err.to_string())?;
+        let wm = Arc::new(WorkspaceManager::with_policy(
             Arc::new(store),
-            self.instance_dir.clone(),
+            active_dir.clone(),
+            policy,
         ));
-        *guard = Some(Arc::clone(&wm));
+        *guard = Some((active_dir, Arc::clone(&wm)));
         Ok(wm)
+    }
+
+    pub fn reload_workspaces(&self) {
+        if let Ok(mut guard) = self.workspaces.lock() {
+            *guard = None;
+        }
     }
 
     pub fn system_info(&self) -> SystemInfo {
@@ -116,6 +145,12 @@ impl HarpiaRuntime {
             "project.add" => {
                 self.with_wm_params::<AddProjectParams, _>(req, |wm, p| wm.add_project(p))
             }
+            "project.update" => {
+                self.with_wm_params::<UpdateProjectParams, _>(req, |wm, p| wm.update_project(p))
+            }
+            "project.upgradeToGit" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
+                wm.upgrade_folder_project_to_git(&p.id)
+            }),
             "project.remove" => {
                 self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| wm.remove_project(&p.id))
             }
@@ -124,6 +159,21 @@ impl HarpiaRuntime {
             "workspace.create" => {
                 self.with_wm_params::<CreateWorkspaceParams, _>(req, |wm, p| wm.create_workspace(p))
             }
+            "workspace.createMulti" => self
+                .with_wm_params::<CreateMultiWorkspaceParams, _>(req, |wm, p| {
+                    wm.create_multi_workspace(p)
+                }),
+            "workspace.members" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
+                wm.list_workspace_members(&p.id)
+            }),
+            "workspace.attachMember" => self
+                .with_wm_params::<WorkspaceMemberParams, _>(req, |wm, p| {
+                    wm.attach_workspace_member(p)
+                }),
+            "workspace.detachMember" => self
+                .with_wm_params::<DetachMemberParams, _>(req, |wm, p| {
+                    wm.detach_workspace_member(p)
+                }),
             "workspace.update" => {
                 self.with_wm_params::<UpdateWorkspaceParams, _>(req, |wm, p| wm.update_workspace(p))
             }
@@ -142,6 +192,21 @@ impl HarpiaRuntime {
                 wm.workspace_git_status(&p.id)
             }),
             "workspace.spaceAnalysis" => self.with_wm(req.id, |wm| wm.space_analysis()),
+            "workspace.search" => {
+                self.with_wm_params::<SearchParams, _>(req, |wm, p| wm.search_workspace(p))
+            }
+            "workspace.cleanup" => {
+                self.with_wm_params::<CleanupRunParams, _>(req, |wm, p| wm.run_cleanup(p))
+            }
+            "profile.list" => {
+                let reg = ProfileRegistry::new(self.instance_dir.clone());
+                match reg.load_index() {
+                    Ok(idx) => serialize_ok(req.id, &idx),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InternalError, err.to_string())
+                    }
+                }
+            }
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,
@@ -166,10 +231,18 @@ impl HarpiaRuntime {
                     crate::workspaces::WorkspaceError::InvalidPath(_)
                     | crate::workspaces::WorkspaceError::EmptyName
                     | crate::workspaces::WorkspaceError::NotAWorktree(_)
+                    | crate::workspaces::WorkspaceError::NotATaskFolder(_)
                     | crate::workspaces::WorkspaceError::ProjectNotFound(_)
                     | crate::workspaces::WorkspaceError::WorkspaceNotFound(_)
+                    | crate::workspaces::WorkspaceError::MemberNotFound(_)
                     | crate::workspaces::WorkspaceError::CannotModifyRootWorkspace(_)
+                    | crate::workspaces::WorkspaceError::CannotUpgradeProject(_)
                     | crate::workspaces::WorkspaceError::DirtyWorkspace(_)
+                    | crate::workspaces::WorkspaceError::Policy(_)
+                    | crate::workspaces::WorkspaceError::Search(_)
+                    | crate::workspaces::WorkspaceError::Storage(
+                        crate::storage::StorageError::CasConflict { .. },
+                    )
                     | crate::workspaces::WorkspaceError::Git(crate::git::GitError::InvalidRef(_)) => {
                         RpcErrorCode::InvalidParams
                     }

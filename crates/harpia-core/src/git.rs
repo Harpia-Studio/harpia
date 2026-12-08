@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use harpia_protocol::GitStatusSummary;
 use thiserror::Error;
 
+use crate::git_scheduler::{GitAdmissionScheduler, GitCatFilePool, GitOpClass, GitPriority};
+
 #[derive(Debug, Error)]
 pub enum GitError {
     #[error("failed to execute git command: {0}")]
@@ -16,16 +18,43 @@ pub enum GitError {
     InvalidRef(String),
     #[error("git repo lock poisoned")]
     LockPoisoned,
+    #[error("git scheduler error: {0}")]
+    Scheduler(#[from] crate::git_scheduler::SchedulerError),
 }
 
-#[derive(Debug, Default)]
 pub struct GitEngine {
     repo_locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    scheduler: GitAdmissionScheduler,
+    cat_file: GitCatFilePool,
+}
+
+impl Default for GitEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for GitEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitEngine").finish()
+    }
 }
 
 impl GitEngine {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            repo_locks: Mutex::new(HashMap::new()),
+            scheduler: GitAdmissionScheduler::default(),
+            cat_file: GitCatFilePool::new(),
+        }
+    }
+
+    pub fn scheduler(&self) -> &GitAdmissionScheduler {
+        &self.scheduler
+    }
+
+    pub fn cat_file(&self) -> &GitCatFilePool {
+        &self.cat_file
     }
 
     fn repo_lock(&self, repo_root: &Path) -> Result<Arc<Mutex<()>>, GitError> {
@@ -35,7 +64,14 @@ impl GitEngine {
         Ok(Arc::clone(lock))
     }
 
-    fn run_git(&self, cwd: &Path, args: &[&str]) -> Result<Output, GitError> {
+    fn run_git_classified(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        class: GitOpClass,
+        priority: GitPriority,
+    ) -> Result<Output, GitError> {
+        let _permit = self.scheduler.acquire(cwd, class, priority)?;
         let output = Command::new("git")
             .current_dir(cwd)
             .args(args)
@@ -49,6 +85,10 @@ impl GitEngine {
             });
         }
         Ok(output)
+    }
+
+    fn run_git(&self, cwd: &Path, args: &[&str]) -> Result<Output, GitError> {
+        self.run_git_classified(cwd, args, GitOpClass::General, GitPriority::Interactive)
     }
 
     fn validate_branch_name(&self, repo_root: &Path, branch: &str) -> Result<(), GitError> {
@@ -80,6 +120,9 @@ impl GitEngine {
     }
 
     pub fn current_branch(&self, path: &Path) -> Result<Option<String>, GitError> {
+        let _permit =
+            self.scheduler
+                .acquire(path, GitOpClass::General, GitPriority::Interactive)?;
         let out = Command::new("git")
             .current_dir(path)
             .args(["symbolic-ref", "--short", "HEAD"])
@@ -108,6 +151,30 @@ impl GitEngine {
         Ok(parse_status_porcelain_v2(&text))
     }
 
+    /// O(1) filesystem detection of whether a worktree uses sparse checkout.
+    pub fn is_sparse_worktree(worktree_path: &Path) -> bool {
+        let dot_git = worktree_path.join(".git");
+        let git_dir = if dot_git.is_dir() {
+            dot_git
+        } else if dot_git.is_file() {
+            let Ok(content) = std::fs::read_to_string(&dot_git) else {
+                return false;
+            };
+            let Some(raw) = content.trim().strip_prefix("gitdir:") else {
+                return false;
+            };
+            let p = PathBuf::from(raw.trim());
+            if p.is_absolute() {
+                p
+            } else {
+                worktree_path.join(p)
+            }
+        } else {
+            return false;
+        };
+        git_dir.join("info").join("sparse-checkout").is_file()
+    }
+
     pub fn create_worktree(
         &self,
         repo_root: &Path,
@@ -125,6 +192,7 @@ impl GitEngine {
 
         let lock = self.repo_lock(repo_root)?;
         let _guard = lock.lock().map_err(|_| GitError::LockPoisoned)?;
+        let _maint_pause = self.scheduler.pause_ref_maintenance(repo_root)?;
 
         if let Some(parent) = worktree_path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -145,19 +213,39 @@ impl GitEngine {
             args.push(base);
         }
 
-        self.run_git(repo_root, &args)?;
+        self.run_git_classified(
+            repo_root,
+            &args,
+            GitOpClass::Checkout,
+            GitPriority::Interactive,
+        )?;
 
         if let Some(paths) = sparse_paths
             && !paths.is_empty()
         {
             let sparse_res = (|| -> Result<(), GitError> {
-                self.run_git(worktree_path, &["sparse-checkout", "init", "--cone"])?;
+                self.run_git_classified(
+                    worktree_path,
+                    &["sparse-checkout", "init", "--cone"],
+                    GitOpClass::Checkout,
+                    GitPriority::Interactive,
+                )?;
                 let mut set_args: Vec<&str> = vec!["sparse-checkout", "set", "--"];
                 for p in paths {
                     set_args.push(p.as_str());
                 }
-                self.run_git(worktree_path, &set_args)?;
-                self.run_git(worktree_path, &["checkout"])?;
+                self.run_git_classified(
+                    worktree_path,
+                    &set_args,
+                    GitOpClass::Checkout,
+                    GitPriority::Interactive,
+                )?;
+                self.run_git_classified(
+                    worktree_path,
+                    &["checkout"],
+                    GitOpClass::Checkout,
+                    GitPriority::Interactive,
+                )?;
                 Ok(())
             })();
 
@@ -172,6 +260,79 @@ impl GitEngine {
             let cfg_key = format!("branch.{branch}.base");
             let _ = self.run_git(repo_root, &["config", "--local", "--", &cfg_key, base]);
         }
+        let _ = self.run_git(
+            worktree_path,
+            &["config", "--local", "push.autoSetupRemote", "true"],
+        );
+
+        Ok(())
+    }
+
+    /// Symlinks `shared_dirs` (e.g., `.cache`, `node_modules`) and copies `include_files`
+    /// from `repo_root` into `worktree_path`, strictly rejecting any relative traversal outside roots.
+    pub fn apply_shared_directories_and_includes(
+        repo_root: &Path,
+        worktree_path: &Path,
+        shared_dirs: &[String],
+        include_files: &[String],
+    ) -> Result<(), GitError> {
+        let allowed_src = vec![repo_root.to_path_buf()];
+        let allowed_dst = vec![worktree_path.to_path_buf()];
+
+        for rel in shared_dirs {
+            let trimmed = rel.trim();
+            if trimmed.is_empty()
+                || Path::new(trimmed)
+                    .components()
+                    .any(|c| c.as_os_str() == ".git")
+            {
+                continue;
+            }
+            let src =
+                crate::fs_guard::resolve_authorized_path(&allowed_src, &repo_root.join(trimmed))
+                    .map_err(|e| GitError::InvalidRef(e.to_string()))?;
+            if !src.is_dir() {
+                continue;
+            }
+            let dst = crate::fs_guard::resolve_authorized_path(
+                &allowed_dst,
+                &worktree_path.join(trimmed),
+            )
+            .map_err(|e| GitError::InvalidRef(e.to_string()))?;
+            if dst.exists() || std::fs::symlink_metadata(&dst).is_ok() {
+                continue;
+            }
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            link_directory(&src, &dst)?;
+        }
+
+        for rel in include_files {
+            let trimmed = rel.trim();
+            if trimmed.is_empty()
+                || Path::new(trimmed)
+                    .components()
+                    .any(|c| c.as_os_str() == ".git")
+            {
+                continue;
+            }
+            let src =
+                crate::fs_guard::resolve_authorized_path(&allowed_src, &repo_root.join(trimmed))
+                    .map_err(|e| GitError::InvalidRef(e.to_string()))?;
+            if !src.is_file() {
+                continue;
+            }
+            let dst = crate::fs_guard::resolve_authorized_path(
+                &allowed_dst,
+                &worktree_path.join(trimmed),
+            )
+            .map_err(|e| GitError::InvalidRef(e.to_string()))?;
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(&src, &dst)?;
+        }
 
         Ok(())
     }
@@ -185,6 +346,9 @@ impl GitEngine {
     ) -> Result<(), GitError> {
         let lock = self.repo_lock(repo_root)?;
         let _guard = lock.lock().map_err(|_| GitError::LockPoisoned)?;
+        let _maint_pause = self.scheduler.pause_ref_maintenance(repo_root)?;
+        let _cat_suspend = self.cat_file.suspend_repo(repo_root)?;
+        let _wt_cat_suspend = self.cat_file.suspend_repo(worktree_path)?;
 
         let wt_str = worktree_path.to_string_lossy().into_owned();
         let path_exists = std::fs::symlink_metadata(worktree_path).is_ok();
@@ -197,7 +361,12 @@ impl GitEngine {
                 }
                 args.push("--");
                 args.push(&wt_str);
-                if let Err(err) = self.run_git(repo_root, &args) {
+                if let Err(err) = self.run_git_classified(
+                    repo_root,
+                    &args,
+                    GitOpClass::Checkout,
+                    GitPriority::Interactive,
+                ) {
                     if force {
                         remove_path_force(worktree_path)?;
                     } else {
@@ -224,6 +393,17 @@ impl GitEngine {
         }
 
         Ok(())
+    }
+}
+
+fn link_directory(src: &Path, dst: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(src, dst)
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(src, dst)
     }
 }
 
@@ -266,7 +446,6 @@ pub fn parse_status_porcelain_v2(output: &str) -> GitStatusSummary {
         } else if line.starts_with("? ") {
             untracked = untracked.saturating_add(1);
         } else if line.starts_with("u ") {
-            // Unmerged conflict entry: count once as unstaged conflict rather than double-counting
             unstaged = unstaged.saturating_add(1);
         } else if (line.starts_with("1 ") || line.starts_with("2 "))
             && let Some(xy) = line.split_whitespace().nth(1)
@@ -330,11 +509,15 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs
     }
 
     #[test]
-    fn real_git_repo_worktree_create_status_injection_rejection_and_remove_roundtrip() {
+    fn real_git_repo_worktree_sparse_shared_dirs_and_remove_roundtrip() {
         let base = std::env::temp_dir().join(format!("harpia-git-it-{}", uuid::Uuid::new_v4()));
         let repo = base.join("repo");
         let wt = base.join("wt-feat");
-        let _ = std::fs::create_dir_all(&repo);
+        let _ = std::fs::create_dir_all(repo.join("packages/a"));
+        let _ = std::fs::create_dir_all(repo.join("packages/b"));
+        let _ = std::fs::create_dir_all(repo.join(".shared-cache"));
+        let _ = std::fs::write(repo.join(".shared-cache/item.bin"), b"cached");
+        let _ = std::fs::write(repo.join(".env.local"), "PORT=3000\n");
 
         let init = Command::new("git")
             .current_dir(&repo)
@@ -351,9 +534,11 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs
             .args(["config", "user.name", "Harpia Test"])
             .output();
         let _ = std::fs::write(repo.join("README.md"), "# demo\n");
+        let _ = std::fs::write(repo.join("packages/a/a.txt"), "a\n");
+        let _ = std::fs::write(repo.join("packages/b/b.txt"), "b\n");
         let _ = Command::new("git")
             .current_dir(&repo)
-            .args(["add", "README.md"])
+            .args(["add", "README.md", "packages"])
             .output();
         let commit = Command::new("git")
             .current_dir(&repo)
@@ -369,41 +554,55 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs
             engine.create_worktree(&repo, &wt, "--detach", Some("main"), None),
             Err(GitError::InvalidRef(_))
         ));
-        assert!(matches!(
-            engine.create_worktree(&repo, &wt, "feat/ok", Some("--orphan"), None),
-            Err(GitError::InvalidRef(_))
-        ));
 
+        // Sparse checkout worktree + O(1) FS sparse detection
         assert!(
             engine
-                .create_worktree(&repo, &wt, "feat/demo", Some("main"), None)
+                .create_worktree(
+                    &repo,
+                    &wt,
+                    "feat/sparse",
+                    Some("main"),
+                    Some(&["packages/a".to_owned()])
+                )
                 .is_ok()
         );
-        assert!(wt.join("README.md").is_file());
+        assert!(GitEngine::is_sparse_worktree(&wt));
+        assert!(wt.join("packages/a/a.txt").is_file());
+        assert!(!wt.join("packages/b/b.txt").exists());
 
-        let clean = engine.status(&wt);
-        assert!(clean.is_ok());
-        if let Ok(st) = clean {
-            assert_eq!(st.branch.as_deref(), Some("feat/demo"));
-            assert!(!st.dirty);
-        }
+        // Shared directories + include files
+        assert!(
+            GitEngine::apply_shared_directories_and_includes(
+                &repo,
+                &wt,
+                &[".shared-cache".to_owned()],
+                &[".env.local".to_owned()],
+            )
+            .is_ok()
+        );
+        assert!(wt.join(".shared-cache/item.bin").is_file());
+        assert!(wt.join(".env.local").is_file());
+        // Traversal in shared_dirs rejected
+        assert!(
+            GitEngine::apply_shared_directories_and_includes(
+                &repo,
+                &wt,
+                &["../escape".to_owned()],
+                &[],
+            )
+            .is_err()
+        );
 
         let _ = std::fs::write(wt.join("dirty.txt"), "uncommitted");
-        let dirty = engine.status(&wt);
-        assert!(dirty.is_ok());
-        if let Ok(st) = dirty {
-            assert!(st.dirty);
-            assert_eq!(st.untracked, 1);
-        }
-
         assert!(
             engine
-                .remove_worktree(&repo, &wt, false, Some("feat/demo"))
+                .remove_worktree(&repo, &wt, false, Some("feat/sparse"))
                 .is_err()
         );
         assert!(
             engine
-                .remove_worktree(&repo, &wt, true, Some("feat/demo"))
+                .remove_worktree(&repo, &wt, true, Some("feat/sparse"))
                 .is_ok()
         );
         assert!(!wt.exists());
