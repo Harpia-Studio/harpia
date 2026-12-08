@@ -2115,3 +2115,182 @@ pub async fn handle_plugin(
         }
     }
 }
+
+#[derive(Debug, Subcommand)]
+pub enum HostAction {
+    /// Add or update an SSH host entry
+    Add {
+        alias: String,
+        hostname: String,
+        #[arg(long)]
+        username: String,
+        #[arg(long, default_value_t = 22)]
+        port: u16,
+        #[arg(long)]
+        fingerprint: Option<String>,
+    },
+    /// List registered SSH hosts
+    List,
+    /// Evaluate headless daemon network source policy for an IP
+    CheckNetwork {
+        ip: String,
+        #[arg(long, default_value = "loopback-only")]
+        policy: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PairAction {
+    /// Create a single-use E2EE pairing invite
+    Invite {
+        #[arg(long, default_value = "paired-desktop")]
+        role: String,
+        #[arg(long)]
+        host_pubkey: String,
+    },
+    /// List paired servers & mobile companions
+    List,
+    /// Revoke a paired server by ID
+    Revoke { peer_id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum VmAction {
+    /// Create an ephemeral VM recipe
+    RecipeCreate {
+        name: String,
+        image: String,
+        #[arg(long, default_value_t = 2)]
+        cpus: u32,
+        #[arg(long, default_value_t = 4096)]
+        memory_mb: u32,
+    },
+    /// List VM recipes
+    RecipeList,
+}
+
+pub async fn handle_host(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: HostAction,
+) -> ExitCode {
+    match action {
+        HostAction::Add {
+            alias,
+            hostname,
+            username,
+            port,
+            fingerprint,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "remote.ssh.add",
+                serde_json::json!({
+                    "alias": alias,
+                    "hostname": hostname,
+                    "port": port,
+                    "username": username,
+                    "pinnedFingerprintSha256": fingerprint
+                }),
+                false,
+            )
+            .await
+        }
+        HostAction::List => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "remote.ssh.list",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        HostAction::CheckNetwork { ip, policy } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "remote.network.check",
+                serde_json::json!({ "ip": ip, "policy": policy }),
+                false,
+            )
+            .await
+        }
+    }
+}
+
+pub async fn handle_pair(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: PairAction,
+) -> ExitCode {
+    match action {
+        PairAction::Invite { role, host_pubkey } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "remote.pair.createInvite",
+                serde_json::json!({ "role": role, "hostPubkeyB64": host_pubkey }),
+                false,
+            )
+            .await
+        }
+        PairAction::List => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "remote.pair.list",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        PairAction::Revoke { peer_id } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "remote.pair.revoke",
+                serde_json::json!({ "peerId": peer_id }),
+                false,
+            )
+            .await
+        }
+    }
+}
+
+pub async fn handle_vm(runtime: &HarpiaRuntime, url: Option<&str>, action: VmAction) -> ExitCode {
+    match action {
+        VmAction::RecipeCreate {
+            name,
+            image,
+            cpus,
+            memory_mb,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "remote.vm.recipeCreate",
+                serde_json::json!({
+                    "name": name,
+                    "image": image,
+                    "cpus": cpus,
+                    "memoryMb": memory_mb,
+                    "sshHostAlias": null
+                }),
+                false,
+            )
+            .await
+        }
+        VmAction::RecipeList => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "remote.vm.recipeList",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+    }
+}

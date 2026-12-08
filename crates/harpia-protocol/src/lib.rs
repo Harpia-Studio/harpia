@@ -4,6 +4,7 @@ pub mod channel;
 pub mod editor;
 pub mod extensions;
 pub mod orchestration;
+pub mod remote;
 pub mod rpc;
 pub mod terminal;
 pub mod vault;
@@ -12,6 +13,7 @@ pub mod workspace;
 pub use agents::*;
 pub use extensions::*;
 pub use orchestration::*;
+pub use remote::*;
 pub use vault::*;
 
 pub use binary::{

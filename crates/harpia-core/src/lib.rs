@@ -12,6 +12,7 @@ pub mod git_scheduler;
 pub mod orchestration;
 pub mod policy;
 pub mod profiles;
+pub mod remote;
 pub mod search;
 pub mod storage;
 pub mod watcher;
@@ -60,6 +61,10 @@ use crate::forges::detect_hosted_review_for_worktree;
 use crate::orchestration::{ActiveOrchestrationHoldProvider, OrchestrationStore};
 use crate::policy::LoadedPolicy;
 use crate::profiles::ProfileRegistry;
+use crate::remote::{
+    RemoteStore, can_boot_wsl_distro, evaluate_network_source, is_rpc_allowed_for_role,
+    linux_path_to_wsl_unc, wsl_unc_to_linux_path,
+};
 use crate::storage::ProfileStorage;
 use crate::workspaces::{SafetyHoldProvider, WorkspaceManager};
 
@@ -71,6 +76,7 @@ type CachedBotStore = Option<(PathBuf, Arc<BotStore>)>;
 type CachedAutomationStore = Option<(PathBuf, Arc<AutomationStore>)>;
 type CachedConnectorStore = Option<(PathBuf, Arc<ConnectorStore>)>;
 type CachedExtensionsStore = Option<(PathBuf, Arc<ExtensionsStore>)>;
+type CachedRemoteStore = Option<(PathBuf, Arc<RemoteStore>)>;
 
 struct TerminalSafetyHold {
     pty: Arc<PtyManager>,
@@ -102,6 +108,7 @@ pub struct HarpiaRuntime {
     automations: Arc<Mutex<CachedAutomationStore>>,
     connectors: Arc<Mutex<CachedConnectorStore>>,
     extensions: Arc<Mutex<CachedExtensionsStore>>,
+    remote: Arc<Mutex<CachedRemoteStore>>,
     pty: Arc<PtyManager>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
 }
@@ -135,6 +142,7 @@ impl HarpiaRuntime {
             automations: Arc::new(Mutex::new(None)),
             connectors: Arc::new(Mutex::new(None)),
             extensions: Arc::new(Mutex::new(None)),
+            remote: Arc::new(Mutex::new(None)),
             pty,
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
         }
@@ -292,6 +300,23 @@ impl HarpiaRuntime {
             return Ok(Arc::clone(existing));
         }
         let store = Arc::new(ExtensionsStore::open(&active_dir).map_err(|e| e.to_string())?);
+        *guard = Some((active_dir, Arc::clone(&store)));
+        Ok(store)
+    }
+
+    pub fn remote(&self) -> Result<Arc<RemoteStore>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .remote
+            .lock()
+            .map_err(|_| "remote lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let store =
+            Arc::new(RemoteStore::open(active_dir.join("remote.db")).map_err(|e| e.to_string())?);
         *guard = Some((active_dir, Arc::clone(&store)));
         Ok(store)
     }
@@ -1388,6 +1413,172 @@ impl HarpiaRuntime {
                     .unwrap_or(50);
                 rt.extensions()?
                     .list_plugin_audit(limit)
+                    .map_err(|e| e.to_string())
+            }),
+            // Milestone 9: Remote Execution, SSH, Paired Servers, WSL & Ephemeral VMs
+            "remote.ssh.add" => self
+                .handle_m7_rpc::<harpia_protocol::AddSshHostParams, _>(req, |rt, p| {
+                    rt.remote()?.add_ssh_host(p).map_err(|e| e.to_string())
+                }),
+            "remote.ssh.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.remote()?.list_ssh_hosts().map_err(|e| e.to_string())
+            }),
+            "remote.ssh.verifyHostKey" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let host_id = p
+                        .get("hostId")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing hostId".to_owned())?;
+                    let fp = p
+                        .get("fingerprint")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing fingerprint".to_owned())?;
+                    let tofu = p
+                        .get("allowTofu")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    rt.remote()?
+                        .verify_or_pin_host_key(host_id, fp, tofu)
+                        .map_err(|e| e.to_string())?;
+                    Ok(true)
+                })
+            }
+            "remote.ssh.forwardCreate" => self
+                .handle_m7_rpc::<harpia_protocol::CreatePortForwardParams, _>(req, |rt, p| {
+                    rt.remote()?
+                        .create_port_forward(p)
+                        .map_err(|e| e.to_string())
+                }),
+            "remote.network.check" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let ip: std::net::IpAddr = p
+                    .get("ip")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing ip".to_owned())?
+                    .parse()
+                    .map_err(|e| format!("invalid ip: {e}"))?;
+                let policy: harpia_protocol::NetworkSourcePolicy = p
+                    .get("policy")
+                    .ok_or_else(|| "missing policy".to_owned())
+                    .and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string()))?;
+                Ok(evaluate_network_source(ip, policy))
+            }),
+            "remote.pair.createInvite" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let role: harpia_protocol::PairedServerRole = p
+                        .get("role")
+                        .ok_or_else(|| "missing role".to_owned())
+                        .and_then(|v| {
+                            serde_json::from_value(v.clone()).map_err(|e| e.to_string())
+                        })?;
+                    let host_pub = p
+                        .get("hostPubkeyB64")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing hostPubkeyB64".to_owned())?;
+                    rt.remote()?
+                        .create_pair_invite(role, host_pub)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "remote.pair.accept" => self
+                .handle_m7_rpc::<harpia_protocol::AcceptPairInviteParams, _>(req, |rt, p| {
+                    rt.remote()?
+                        .accept_pair_invite(p)
+                        .map_err(|e| e.to_string())
+                }),
+            "remote.pair.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.remote()?
+                    .list_paired_servers()
+                    .map_err(|e| e.to_string())
+            }),
+            "remote.pair.revoke" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let id = p
+                    .get("peerId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing peerId".to_owned())?;
+                rt.remote()?
+                    .revoke_paired_server(id)
+                    .map_err(|e| e.to_string())?;
+                Ok(true)
+            }),
+            "remote.pair.checkAllowlist" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                    let role: harpia_protocol::PairedServerRole = p
+                        .get("role")
+                        .ok_or_else(|| "missing role".to_owned())
+                        .and_then(|v| {
+                            serde_json::from_value(v.clone()).map_err(|e| e.to_string())
+                        })?;
+                    let method = p
+                        .get("method")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing method".to_owned())?;
+                    Ok(serde_json::json!({ "allowed": is_rpc_allowed_for_role(role, method) }))
+                })
+            }
+            "remote.wsl.canBoot" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let state: harpia_protocol::WslDistroState = p
+                    .get("state")
+                    .ok_or_else(|| "missing state".to_owned())
+                    .and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string()))?;
+                let reason: harpia_protocol::WslBootReason = p
+                    .get("reason")
+                    .ok_or_else(|| "missing reason".to_owned())
+                    .and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string()))?;
+                Ok(serde_json::json!({ "allowed": can_boot_wsl_distro(state, reason) }))
+            }),
+            "remote.wsl.mapPath" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                if let Some(unc) = p.get("uncPath").and_then(|v| v.as_str()) {
+                    let (distro, linux) = wsl_unc_to_linux_path(unc).map_err(|e| e.to_string())?;
+                    Ok(serde_json::json!({ "distro": distro, "linuxPath": linux }))
+                } else {
+                    let distro = p
+                        .get("distro")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing distro".to_owned())?;
+                    let linux = p
+                        .get("linuxPath")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing linuxPath".to_owned())?;
+                    let unc = linux_path_to_wsl_unc(distro, linux).map_err(|e| e.to_string())?;
+                    Ok(serde_json::json!({ "uncPath": unc }))
+                }
+            }),
+            "remote.vm.recipeCreate" => self
+                .handle_m7_rpc::<harpia_protocol::CreateVmRecipeParams, _>(req, |rt, p| {
+                    rt.remote()?.create_vm_recipe(p).map_err(|e| e.to_string())
+                }),
+            "remote.vm.recipeList" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.remote()?.list_vm_recipes().map_err(|e| e.to_string())
+            }),
+            "remote.vm.provision" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let recipe_id = p
+                    .get("recipeId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing recipeId".to_owned())?;
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let digest = p
+                    .get("rootDigest")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing rootDigest".to_owned())?;
+                rt.remote()?
+                    .provision_vm(recipe_id, ws_id, digest)
+                    .map_err(|e| e.to_string())
+            }),
+            "remote.vm.transition" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let id = p
+                    .get("instanceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing instanceId".to_owned())?;
+                let target: harpia_protocol::VmLifecycleState = p
+                    .get("targetState")
+                    .ok_or_else(|| "missing targetState".to_owned())
+                    .and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string()))?;
+                let digest = p.get("expectedRootDigest").and_then(|v| v.as_str());
+                rt.remote()?
+                    .transition_vm(id, target, digest)
                     .map_err(|e| e.to_string())
             }),
             other => RpcResponse::failure(
@@ -3165,6 +3356,51 @@ mod tests {
                 serde_json::json!({ "pluginId": "harpia-demo-plugin", "reason": "test" }),
             )
             .ok
+        );
+
+        // Milestone 9 RPCs: SSH host pinning, network guard, pairing allowlist, WSL, VM
+        assert!(
+            call(
+                "remote.ssh.add",
+                serde_json::json!({
+                    "alias": "build-box",
+                    "hostname": "build.internal",
+                    "port": 22,
+                    "username": "ci",
+                    "pinnedFingerprintSha256": null
+                }),
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "remote.network.check",
+                serde_json::json!({ "ip": "169.254.169.254", "policy": "gated-public" }),
+            )
+            .result
+            .as_ref()
+            .and_then(|v| v.get("allowed")?.as_bool())
+                == Some(false)
+        );
+        assert!(
+            call(
+                "remote.pair.checkAllowlist",
+                serde_json::json!({ "role": "default-scope-host", "method": "file.listDir" }),
+            )
+            .result
+            .as_ref()
+            .and_then(|v| v.get("allowed")?.as_bool())
+                == Some(true)
+        );
+        assert!(
+            call(
+                "remote.wsl.canBoot",
+                serde_json::json!({ "state": "stopped", "reason": "background-poll" }),
+            )
+            .result
+            .as_ref()
+            .and_then(|v| v.get("allowed")?.as_bool())
+                == Some(false)
         );
 
         let _ = std::fs::remove_dir_all(&base);

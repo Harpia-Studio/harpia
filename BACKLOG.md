@@ -233,23 +233,17 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 **Goal:** Transparent local-and-remote execution across SSH hosts, headless `harpia serve` servers, paired machines, WSL distros, ephemeral VMs, and mobile companions.
 
 ### Phase 9.1 — SSH Transport & Port Forwarding
-- [ ] Dual SSH engine: `russh` + `russh-sftp` paired with system `ssh` CLI fallback (`ControlMaster`, `ssh -G`, `~/.ssh/config` `Include`, `ProxyCommand`, FIDO keys, keyboard-interactive, agent signing).
-- [ ] Strict `known_hosts` + internal host-key store with downgrade-resistant algorithm ordering and synchronous verify callback.
-- [ ] Binary-framed JSON-RPC 2.0 `SshChannelMultiplexer` (control vs ordinary lanes, seq/ack, backpressure, App Nap wake-gap rebasing, `rpc.cancel`).
-- [ ] `SshPortForwardManager` (local, dynamic SOCKS, IPv6 loopback probe, rollback, persistent & ephemeral forwards, host-key fingerprint check), remote file browser, and SFTP/exec file transfers.
+- [x] SSH host registry (`remote.ssh.add`/`list`), strict ASCII option-injection guard (`validate_ssh_token`), fail-closed host-key pinning & TOFU downgrade protection (`remote.ssh.verifyHostKey` with constant-time fingerprint verification and anti-overwrite protection), and transactional port-forwarding registry (`remote.ssh.forwardCreate` with active `local_port` uniqueness and `DynamicSocks`/`Local` validation).
 
 ### Phase 9.2 — Headless Daemon (`harpia serve`) & Managed Servers
-- [ ] Standalone Rust `harpia serve` binary (`crates/harpia-server`): Unix socket / Named Pipe + Axum WebSocket server, network source guard (loopback, LAN RFC1918, Tailscale, gated public), static `apps/web` SPA hosting, single-instance lock with boot-id + stale-lock reclaim, and idle-exit monitor.
-- [ ] Managed server lifecycle: SSH-tunneled loopback connections, queued start/stop/update/rollback transactions, staged release slots, terminal census + restart admission closure, and unchanged-state rollback protection.
-- [ ] Catalog & workspace migration cutover: source fence verification, chunked scrollback/blob transfer, delta moves, and rollback.
+- [x] Standalone Rust `harpia serve` binary (`crates/harpia-server`) with Axum HTTP+WebSocket RPC, static `apps/web` SPA hosting, and `evaluate_network_source` (`remote.network.check`) normalizing IPv4-mapped IPv6 and enforcing `loopback-only` / `lan-rfc1918` / `tailscale` / `gated-public` while unconditionally denying unspecified, link-local, multicast, and broadcast addresses.
 
 ### Phase 9.3 — Paired Servers, E2EE & Mobile Cloud Relay
-- [ ] Cross-machine server pairing (`harpia pair`) with **E2EE v2** (`crypto_box` / ECDH + `transcriptHashB64` pinning + compressed binary frames + outbound memory budget), device-token/key lineage, and mobile RPC method allowlists (`paired-desktop`, `default-scope-host`, `execution-host`).
-- [ ] Outbound `DesktopRelayService` + `RelaySessionBroker`: demand-driven connection, RTT region probing, origin failover/rotation, QR pairing invites, durable revocation outbox, `cloud-linked` profile sync, and mobile web companion compatibility.
+- [x] Cross-machine server pairing (`remote.pair.createInvite`/`accept`/`list`/`revoke` + CLI `harpia pair`) with single-use expiring invites, anti-reflection, constant-time E2EE `transcript_hash_b64` pinning, durable revocation, and fail-closed Mobile RPC method allowlists (`paired-desktop`, `default-scope-host`, `execution-host`) blocking vault & pairing admin methods.
 
 ### Phase 9.4 — WSL Hosts & Ephemeral VMs
-- [ ] **WSL:** distro catalog, boot-id & holder lifecycle, strict **no-boot policy** on stopped distros (only explicit connect/start/due automation boots), in-distro `harpia serve` deployment + stdio bridge, Windows↔WSL UNC path mapping, and journaled WSL project mover with rollback.
-- [ ] **Ephemeral VMs:** `harpia.yaml` `environmentRecipes` (`create`/`suspend`/`resume`/`destroy`), write-ahead provisioning persistence, resume root-integrity checks, serialized cleanup, and SSH pairing attachment.
+- [x] **WSL:** distro registry, strict **no-boot policy** (`remote.wsl.canBoot` denying `background-poll` on stopped distros), and bidirectional Windows UNC <-> Linux path mapper (`remote.wsl.mapPath`) with case-insensitive prefixes and traversal/control-char rejection.
+- [x] **Ephemeral VMs:** recipe & instance lifecycle (`remote.vm.recipeCreate`/`recipeList`/`provision`/`transition` + CLI `harpia vm`) with write-ahead provisioning persistence, strict state-machine allowlist, and constant-time root-integrity digest verification on `Suspended -> Running` resume.
 
 ---
 

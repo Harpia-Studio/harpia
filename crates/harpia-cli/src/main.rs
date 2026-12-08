@@ -12,13 +12,14 @@ use harpia_protocol::{AppChannel, RpcRequest, RpcResponse, SystemInfo};
 
 use crate::commands::{
     AccountAction, AgentAction, ArtifactsAction, AuditAction, AutomationAction, BotAction,
-    ChatAction, CliVaultAction, ConnectorAction, FileAction, GitAction, KeysAction, McpAction,
-    MemoryAction, OrchestrationAction, PluginAction, RulesAction, SecretsAction, ShieldAction,
-    SkillsAction, call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc, dispatch_rpc_with_timeout,
-    handle_account, handle_agent, handle_artifacts, handle_audit, handle_automation, handle_bot,
-    handle_chat, handle_cli_vault, handle_connector, handle_file, handle_git, handle_keys,
-    handle_mcp, handle_memory, handle_orchestration, handle_plugin, handle_rules, handle_secrets,
-    handle_shield, handle_skills,
+    ChatAction, CliVaultAction, ConnectorAction, FileAction, GitAction, HostAction, KeysAction,
+    McpAction, MemoryAction, OrchestrationAction, PairAction, PluginAction, RulesAction,
+    SecretsAction, ShieldAction, SkillsAction, VmAction, call_rpc_raw, call_rpc_raw_with_timeout,
+    dispatch_rpc, dispatch_rpc_with_timeout, handle_account, handle_agent, handle_artifacts,
+    handle_audit, handle_automation, handle_bot, handle_chat, handle_cli_vault, handle_connector,
+    handle_file, handle_git, handle_host, handle_keys, handle_mcp, handle_memory,
+    handle_orchestration, handle_pair, handle_plugin, handle_rules, handle_secrets, handle_shield,
+    handle_skills, handle_vm,
 };
 
 #[derive(Debug, Parser)]
@@ -207,6 +208,21 @@ enum Commands {
     Plugin {
         #[command(subcommand)]
         action: PluginAction,
+    },
+    /// SSH hosts, strict host-key pinning, and network source policies
+    Host {
+        #[command(subcommand)]
+        action: HostAction,
+    },
+    /// E2EE paired servers and mobile companion invites
+    Pair {
+        #[command(subcommand)]
+        action: PairAction,
+    },
+    /// Ephemeral VM recipes and lifecycle
+    Vm {
+        #[command(subcommand)]
+        action: VmAction,
     },
 }
 
@@ -1050,6 +1066,9 @@ async fn main() -> ExitCode {
         Commands::Skills { action } => handle_skills(&runtime, global_url.as_deref(), action).await,
         Commands::Mcp { action } => handle_mcp(&runtime, global_url.as_deref(), action).await,
         Commands::Plugin { action } => handle_plugin(&runtime, global_url.as_deref(), action).await,
+        Commands::Host { action } => handle_host(&runtime, global_url.as_deref(), action).await,
+        Commands::Pair { action } => handle_pair(&runtime, global_url.as_deref(), action).await,
+        Commands::Vm { action } => handle_vm(&runtime, global_url.as_deref(), action).await,
     }
 }
 

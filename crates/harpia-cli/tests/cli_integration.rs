@@ -684,5 +684,36 @@ fn cli_live_server_url_terminal_stdin_secrets_and_cli_run_work_end_to_end() {
     assert!(run_remote(&["skills", "list"]).is_ok_and(|o| o.status.success()));
     assert!(run_remote(&["plugin", "list"]).is_ok_and(|o| o.status.success()));
 
+    // Milestone 9 CLI commands over remote --url: host, pair, vm
+    assert!(
+        run_remote(&[
+            "host",
+            "add",
+            "devbox",
+            "devbox.internal",
+            "--username",
+            "dev"
+        ])
+        .is_ok_and(|o| o.status.success())
+    );
+    assert!(
+        run_remote(&[
+            "host",
+            "check-network",
+            "100.100.1.5",
+            "--policy",
+            "tailscale"
+        ])
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("true"))
+    );
+    assert!(
+        run_remote(&["pair", "invite", "--host-pubkey", "host-pub-abc"])
+            .is_ok_and(|o| o.status.success())
+    );
+    assert!(
+        run_remote(&["vm", "recipe-create", "rust-dev", "ubuntu-24.04"])
+            .is_ok_and(|o| o.status.success())
+    );
+
     let _ = std::fs::remove_dir_all(&base);
 }
