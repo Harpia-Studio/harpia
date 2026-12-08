@@ -254,7 +254,18 @@ async fn rpc_handler(headers: HeaderMap, State(state): State<AppState>, body: By
         return forbidden;
     }
     let resp = match parse_rpc_payload(&body) {
-        Ok(req) => state.runtime.handle_rpc(req),
+        Ok(req) => {
+            let runtime = Arc::clone(&state.runtime);
+            let req_id = req.id.clone();
+            match tokio::task::spawn_blocking(move || runtime.handle_rpc(req)).await {
+                Ok(r) => r,
+                Err(err) => RpcResponse::failure(
+                    req_id,
+                    RpcErrorCode::InternalError,
+                    format!("rpc worker failed: {err}"),
+                ),
+            }
+        }
         Err(err_resp) => err_resp,
     };
     Json(resp).into_response()
@@ -288,7 +299,18 @@ async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
         match msg {
             Message::Text(text) => {
                 let response = match parse_rpc_payload(text.as_bytes()) {
-                    Ok(req) => runtime.handle_rpc(req),
+                    Ok(req) => {
+                        let rt = Arc::clone(&runtime);
+                        let req_id = req.id.clone();
+                        match tokio::task::spawn_blocking(move || rt.handle_rpc(req)).await {
+                            Ok(r) => r,
+                            Err(err) => RpcResponse::failure(
+                                req_id,
+                                RpcErrorCode::InternalError,
+                                format!("rpc worker failed: {err}"),
+                            ),
+                        }
+                    }
                     Err(err_resp) => err_resp,
                 };
                 if let Ok(serialized) = serde_json::to_string(&response)

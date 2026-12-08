@@ -1,0 +1,413 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+
+use harpia_protocol::GitStatusSummary;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum GitError {
+    #[error("failed to execute git command: {0}")]
+    Spawn(#[from] std::io::Error),
+    #[error("git command failed (exit {code:?}): {stderr}")]
+    CommandFailed { code: Option<i32>, stderr: String },
+    #[error("invalid git ref or branch name '{0}'")]
+    InvalidRef(String),
+    #[error("git repo lock poisoned")]
+    LockPoisoned,
+}
+
+#[derive(Debug, Default)]
+pub struct GitEngine {
+    repo_locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+}
+
+impl GitEngine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn repo_lock(&self, repo_root: &Path) -> Result<Arc<Mutex<()>>, GitError> {
+        let key = std::fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+        let mut map = self.repo_locks.lock().map_err(|_| GitError::LockPoisoned)?;
+        let lock = map.entry(key).or_insert_with(|| Arc::new(Mutex::new(())));
+        Ok(Arc::clone(lock))
+    }
+
+    fn run_git(&self, cwd: &Path, args: &[&str]) -> Result<Output, GitError> {
+        let output = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GCM_INTERACTIVE", "never")
+            .output()?;
+        if !output.status.success() {
+            return Err(GitError::CommandFailed {
+                code: output.status.code(),
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            });
+        }
+        Ok(output)
+    }
+
+    fn validate_branch_name(&self, repo_root: &Path, branch: &str) -> Result<(), GitError> {
+        let trimmed = branch.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') {
+            return Err(GitError::InvalidRef(branch.to_owned()));
+        }
+        self.run_git(repo_root, &["check-ref-format", "--branch", trimmed])
+            .map(|_| ())
+            .map_err(|_| GitError::InvalidRef(branch.to_owned()))
+    }
+
+    fn validate_ref_arg(reference: &str) -> Result<&str, GitError> {
+        let trimmed = reference.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') {
+            return Err(GitError::InvalidRef(reference.to_owned()));
+        }
+        Ok(trimmed)
+    }
+
+    pub fn detect_repo_root(&self, path: &Path) -> Option<PathBuf> {
+        let out = self.run_git(path, &["rev-parse", "--show-toplevel"]).ok()?;
+        let raw = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if raw.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(raw))
+        }
+    }
+
+    pub fn current_branch(&self, path: &Path) -> Result<Option<String>, GitError> {
+        let out = Command::new("git")
+            .current_dir(path)
+            .args(["symbolic-ref", "--short", "HEAD"])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GCM_INTERACTIVE", "never")
+            .output()?;
+        if out.status.success() {
+            let name = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            return Ok(if name.is_empty() { None } else { Some(name) });
+        }
+        Ok(None)
+    }
+
+    pub fn status(&self, worktree_path: &Path) -> Result<GitStatusSummary, GitError> {
+        let out = self.run_git(
+            worktree_path,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "--untracked-files=normal",
+            ],
+        )?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(parse_status_porcelain_v2(&text))
+    }
+
+    pub fn create_worktree(
+        &self,
+        repo_root: &Path,
+        worktree_path: &Path,
+        branch: &str,
+        base_ref: Option<&str>,
+        sparse_paths: Option<&[String]>,
+    ) -> Result<(), GitError> {
+        let branch = branch.trim();
+        self.validate_branch_name(repo_root, branch)?;
+        let validated_base = match base_ref {
+            Some(raw) if !raw.trim().is_empty() => Some(Self::validate_ref_arg(raw)?),
+            _ => None,
+        };
+
+        let lock = self.repo_lock(repo_root)?;
+        let _guard = lock.lock().map_err(|_| GitError::LockPoisoned)?;
+
+        if let Some(parent) = worktree_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let wt_str = worktree_path.to_string_lossy().into_owned();
+        let has_sparse = sparse_paths.is_some_and(|p| !p.is_empty());
+
+        let mut args: Vec<&str> = vec!["worktree", "add", "--no-track"];
+        if has_sparse {
+            args.push("--no-checkout");
+        }
+        args.push("-b");
+        args.push(branch);
+        args.push("--");
+        args.push(&wt_str);
+        if let Some(base) = validated_base {
+            args.push(base);
+        }
+
+        self.run_git(repo_root, &args)?;
+
+        if let Some(paths) = sparse_paths
+            && !paths.is_empty()
+        {
+            let sparse_res = (|| -> Result<(), GitError> {
+                self.run_git(worktree_path, &["sparse-checkout", "init", "--cone"])?;
+                let mut set_args: Vec<&str> = vec!["sparse-checkout", "set", "--"];
+                for p in paths {
+                    set_args.push(p.as_str());
+                }
+                self.run_git(worktree_path, &set_args)?;
+                self.run_git(worktree_path, &["checkout"])?;
+                Ok(())
+            })();
+
+            if let Err(err) = sparse_res {
+                let _ = self.run_git(repo_root, &["worktree", "remove", "--force", "--", &wt_str]);
+                let _ = self.run_git(repo_root, &["branch", "-D", "--", branch]);
+                return Err(err);
+            }
+        }
+
+        if let Some(base) = validated_base {
+            let cfg_key = format!("branch.{branch}.base");
+            let _ = self.run_git(repo_root, &["config", "--local", "--", &cfg_key, base]);
+        }
+
+        Ok(())
+    }
+
+    pub fn remove_worktree(
+        &self,
+        repo_root: &Path,
+        worktree_path: &Path,
+        force: bool,
+        delete_branch: Option<&str>,
+    ) -> Result<(), GitError> {
+        let lock = self.repo_lock(repo_root)?;
+        let _guard = lock.lock().map_err(|_| GitError::LockPoisoned)?;
+
+        let wt_str = worktree_path.to_string_lossy().into_owned();
+        let path_exists = std::fs::symlink_metadata(worktree_path).is_ok();
+
+        if repo_root.is_dir() {
+            if path_exists {
+                let mut args = vec!["worktree", "remove"];
+                if force {
+                    args.push("--force");
+                }
+                args.push("--");
+                args.push(&wt_str);
+                if let Err(err) = self.run_git(repo_root, &args) {
+                    if force {
+                        remove_path_force(worktree_path)?;
+                    } else {
+                        return Err(err);
+                    }
+                }
+            }
+            let _ = self.run_git(repo_root, &["worktree", "prune"]);
+
+            if let Some(branch) = delete_branch
+                && !branch.trim().is_empty()
+                && !branch.trim().starts_with('-')
+            {
+                let flag = if force { "-D" } else { "-d" };
+                let _ = self.run_git(repo_root, &["branch", flag, "--", branch.trim()]);
+            }
+        } else if force && path_exists {
+            remove_path_force(worktree_path)?;
+        } else if path_exists {
+            return Err(GitError::CommandFailed {
+                code: None,
+                stderr: format!("repository root '{}' no longer exists", repo_root.display()),
+            });
+        }
+
+        Ok(())
+    }
+}
+
+fn remove_path_force(path: &Path) -> Result<(), GitError> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || meta.is_file() {
+        std::fs::remove_file(path)?;
+    } else {
+        std::fs::remove_dir_all(path)?;
+    }
+    Ok(())
+}
+
+/// Pure parser for `git status --porcelain=v2 --branch`.
+pub fn parse_status_porcelain_v2(output: &str) -> GitStatusSummary {
+    let mut branch: Option<String> = None;
+    let mut detached = false;
+    let mut ahead: u32 = 0;
+    let mut behind: u32 = 0;
+    let mut staged: u32 = 0;
+    let mut unstaged: u32 = 0;
+    let mut untracked: u32 = 0;
+
+    for line in output.lines() {
+        if let Some(head) = line.strip_prefix("# branch.head ") {
+            if head == "(detached)" || head == "(unknown)" {
+                detached = true;
+                branch = None;
+            } else {
+                branch = Some(head.to_owned());
+            }
+        } else if let Some(ab) = line.strip_prefix("# branch.ab ") {
+            for token in ab.split_whitespace() {
+                if let Some(a) = token.strip_prefix('+') {
+                    ahead = a.parse::<u32>().unwrap_or(0);
+                } else if let Some(b) = token.strip_prefix('-') {
+                    behind = b.parse::<u32>().unwrap_or(0);
+                }
+            }
+        } else if line.starts_with("? ") {
+            untracked = untracked.saturating_add(1);
+        } else if line.starts_with("u ") {
+            // Unmerged conflict entry: count once as unstaged conflict rather than double-counting
+            unstaged = unstaged.saturating_add(1);
+        } else if (line.starts_with("1 ") || line.starts_with("2 "))
+            && let Some(xy) = line.split_whitespace().nth(1)
+        {
+            let bytes = xy.as_bytes();
+            if bytes.first().is_some_and(|&c| c != b'.') {
+                staged = staged.saturating_add(1);
+            }
+            if bytes.get(1).is_some_and(|&c| c != b'.') {
+                unstaged = unstaged.saturating_add(1);
+            }
+        }
+    }
+
+    let dirty = staged > 0 || unstaged > 0 || untracked > 0;
+    GitStatusSummary {
+        branch,
+        detached,
+        ahead,
+        behind,
+        staged,
+        unstaged,
+        untracked,
+        dirty,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_porcelain_v2_branch_counts_unmerged_and_detached_state() {
+        let sample = "\
+# branch.oid 1234567890abcdef
+# branch.head feat/m1
+# branch.upstream origin/feat/m1
+# branch.ab +3 -1
+1 M. N... 100644 100644 100644 aaa bbb src/lib.rs
+1 .M N... 100644 100644 100644 aaa bbb src/main.rs
+1 MM N... 100644 100644 100644 aaa bbb Cargo.toml
+u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs
+? untracked.txt
+";
+        let summary = parse_status_porcelain_v2(sample);
+        assert_eq!(summary.branch.as_deref(), Some("feat/m1"));
+        assert!(!summary.detached);
+        assert_eq!(summary.ahead, 3);
+        assert_eq!(summary.behind, 1);
+        assert_eq!(summary.staged, 2);
+        assert_eq!(summary.unstaged, 3);
+        assert_eq!(summary.untracked, 1);
+        assert!(summary.dirty);
+
+        for head_line in ["# branch.head (detached)\n", "# branch.head (unknown)\n"] {
+            let detached_summary = parse_status_porcelain_v2(head_line);
+            assert!(detached_summary.detached);
+            assert_eq!(detached_summary.branch, None);
+            assert!(!detached_summary.dirty);
+        }
+    }
+
+    #[test]
+    fn real_git_repo_worktree_create_status_injection_rejection_and_remove_roundtrip() {
+        let base = std::env::temp_dir().join(format!("harpia-git-it-{}", uuid::Uuid::new_v4()));
+        let repo = base.join("repo");
+        let wt = base.join("wt-feat");
+        let _ = std::fs::create_dir_all(&repo);
+
+        let init = Command::new("git")
+            .current_dir(&repo)
+            .args(["init", "-b", "main"])
+            .output();
+        assert!(init.is_ok_and(|o| o.status.success()));
+
+        let _ = Command::new("git")
+            .current_dir(&repo)
+            .args(["config", "user.email", "test@getharpia.dev"])
+            .output();
+        let _ = Command::new("git")
+            .current_dir(&repo)
+            .args(["config", "user.name", "Harpia Test"])
+            .output();
+        let _ = std::fs::write(repo.join("README.md"), "# demo\n");
+        let _ = Command::new("git")
+            .current_dir(&repo)
+            .args(["add", "README.md"])
+            .output();
+        let commit = Command::new("git")
+            .current_dir(&repo)
+            .args(["commit", "-m", "init"])
+            .output();
+        assert!(commit.is_ok_and(|o| o.status.success()));
+
+        let engine = GitEngine::new();
+        assert!(engine.detect_repo_root(&repo).is_some());
+
+        // Negative control: leading-dash option injection rejected
+        assert!(matches!(
+            engine.create_worktree(&repo, &wt, "--detach", Some("main"), None),
+            Err(GitError::InvalidRef(_))
+        ));
+        assert!(matches!(
+            engine.create_worktree(&repo, &wt, "feat/ok", Some("--orphan"), None),
+            Err(GitError::InvalidRef(_))
+        ));
+
+        assert!(
+            engine
+                .create_worktree(&repo, &wt, "feat/demo", Some("main"), None)
+                .is_ok()
+        );
+        assert!(wt.join("README.md").is_file());
+
+        let clean = engine.status(&wt);
+        assert!(clean.is_ok());
+        if let Ok(st) = clean {
+            assert_eq!(st.branch.as_deref(), Some("feat/demo"));
+            assert!(!st.dirty);
+        }
+
+        let _ = std::fs::write(wt.join("dirty.txt"), "uncommitted");
+        let dirty = engine.status(&wt);
+        assert!(dirty.is_ok());
+        if let Ok(st) = dirty {
+            assert!(st.dirty);
+            assert_eq!(st.untracked, 1);
+        }
+
+        assert!(
+            engine
+                .remove_worktree(&repo, &wt, false, Some("feat/demo"))
+                .is_err()
+        );
+        assert!(
+            engine
+                .remove_worktree(&repo, &wt, true, Some("feat/demo"))
+                .is_ok()
+        );
+        assert!(!wt.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

@@ -1,31 +1,50 @@
+pub mod fs_guard;
+pub mod git;
+pub mod storage;
+pub mod watcher;
+pub mod workspaces;
+
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
-    AppChannel, BinaryError, BinaryFrame, HostTarget, PROTOCOL_VERSION, PingParams, PingResult,
-    RpcErrorCode, RpcRequest, RpcResponse, SubsystemStatus, SystemInfo,
+    AddProjectParams, AppChannel, BinaryError, BinaryFrame, CreateWorkspaceParams, HostTarget,
+    PROTOCOL_VERSION, PingParams, PingResult, RpcErrorCode, RpcRequest, RpcResponse,
+    SubsystemStatus, SystemInfo, UpdateWorkspaceParams, WorkspaceIdParams, WorkspaceSleepParams,
 };
 
-#[derive(Debug, Clone)]
+use crate::storage::ProfileStorage;
+use crate::workspaces::WorkspaceManager;
+
+#[derive(Clone)]
 pub struct HarpiaRuntime {
     channel: AppChannel,
     instance_dir: PathBuf,
+    workspaces: Arc<Mutex<Option<Arc<WorkspaceManager>>>>,
+}
+
+impl std::fmt::Debug for HarpiaRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HarpiaRuntime")
+            .field("channel", &self.channel)
+            .field("instance_dir", &self.instance_dir)
+            .finish()
+    }
 }
 
 impl HarpiaRuntime {
     pub fn from_env() -> Self {
         let channel = AppChannel::from_env();
         let instance_dir = resolve_instance_dir(channel);
-        Self {
-            channel,
-            instance_dir,
-        }
+        Self::new(channel, instance_dir)
     }
 
     pub fn new(channel: AppChannel, instance_dir: PathBuf) -> Self {
         Self {
             channel,
             instance_dir,
+            workspaces: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -35,6 +54,23 @@ impl HarpiaRuntime {
 
     pub fn instance_dir(&self) -> &PathBuf {
         &self.instance_dir
+    }
+
+    pub fn workspaces(&self) -> Result<Arc<WorkspaceManager>, String> {
+        let mut guard = self
+            .workspaces
+            .lock()
+            .map_err(|_| "runtime workspace lock poisoned".to_owned())?;
+        if let Some(existing) = guard.as_ref() {
+            return Ok(Arc::clone(existing));
+        }
+        let store = ProfileStorage::open(&self.instance_dir).map_err(|err| err.to_string())?;
+        let wm = Arc::new(WorkspaceManager::new(
+            Arc::new(store),
+            self.instance_dir.clone(),
+        ));
+        *guard = Some(Arc::clone(&wm));
+        Ok(wm)
     }
 
     pub fn system_info(&self) -> SystemInfo {
@@ -53,7 +89,9 @@ impl HarpiaRuntime {
                 SubsystemStatus {
                     name: "harpia-core".to_owned(),
                     ready: true,
-                    detail: "Core runtime, RPC dispatcher & 3-channel isolation active".to_owned(),
+                    detail:
+                        "SQLite WAL, Git worktree engine, file watcher & workspace lifecycle active"
+                            .to_owned(),
                 },
                 harpia_pty::subsystem_status(),
                 harpia_vault::subsystem_status(),
@@ -73,20 +111,95 @@ impl HarpiaRuntime {
 
         match req.method.as_str() {
             "system.ping" => self.handle_ping(req),
-            "system.info" => match serde_json::to_value(self.system_info()) {
-                Ok(val) => RpcResponse::success(req.id, val),
-                Err(err) => RpcResponse::failure(
-                    req.id,
-                    RpcErrorCode::InternalError,
-                    format!("failed to serialize system.info: {err}"),
-                ),
-            },
+            "system.info" => serialize_ok(req.id, &self.system_info()),
+            "project.list" => self.with_wm(req.id, |wm| wm.list_projects()),
+            "project.add" => {
+                self.with_wm_params::<AddProjectParams, _>(req, |wm, p| wm.add_project(p))
+            }
+            "project.remove" => {
+                self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| wm.remove_project(&p.id))
+            }
+            "workspace.list" => self.with_wm(req.id, |wm| wm.list_workspaces(false)),
+            "workspace.listDeleted" => self.with_wm(req.id, |wm| wm.list_deleted_workspaces()),
+            "workspace.create" => {
+                self.with_wm_params::<CreateWorkspaceParams, _>(req, |wm, p| wm.create_workspace(p))
+            }
+            "workspace.update" => {
+                self.with_wm_params::<UpdateWorkspaceParams, _>(req, |wm, p| wm.update_workspace(p))
+            }
+            "workspace.sleep" => self.with_wm_params::<WorkspaceSleepParams, _>(req, |wm, p| {
+                wm.set_sleeping(&p.id, p.sleeping)
+            }),
+            "workspace.archive" => self
+                .with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| wm.archive_workspace(&p.id)),
+            "workspace.restore" => self
+                .with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| wm.restore_workspace(&p.id)),
+            "workspace.deletePermanent" => self
+                .with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
+                    wm.delete_workspace_permanent(&p.id, p.force.unwrap_or(false))
+                }),
+            "workspace.gitStatus" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
+                wm.workspace_git_status(&p.id)
+            }),
+            "workspace.spaceAnalysis" => self.with_wm(req.id, |wm| wm.space_analysis()),
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,
                 format!("unknown RPC method '{other}'"),
             ),
         }
+    }
+
+    fn with_wm<T, F>(&self, id: String, op: F) -> RpcResponse
+    where
+        T: serde::Serialize,
+        F: FnOnce(&WorkspaceManager) -> Result<T, crate::workspaces::WorkspaceError>,
+    {
+        let wm = match self.workspaces() {
+            Ok(wm) => wm,
+            Err(err) => return RpcResponse::failure(id, RpcErrorCode::InternalError, err),
+        };
+        match op(&wm) {
+            Ok(val) => serialize_ok(id, &val),
+            Err(err) => {
+                let code = match &err {
+                    crate::workspaces::WorkspaceError::InvalidPath(_)
+                    | crate::workspaces::WorkspaceError::EmptyName
+                    | crate::workspaces::WorkspaceError::NotAWorktree(_)
+                    | crate::workspaces::WorkspaceError::ProjectNotFound(_)
+                    | crate::workspaces::WorkspaceError::WorkspaceNotFound(_)
+                    | crate::workspaces::WorkspaceError::CannotModifyRootWorkspace(_)
+                    | crate::workspaces::WorkspaceError::DirtyWorkspace(_)
+                    | crate::workspaces::WorkspaceError::Git(crate::git::GitError::InvalidRef(_)) => {
+                        RpcErrorCode::InvalidParams
+                    }
+                    _ => RpcErrorCode::InternalError,
+                };
+                RpcResponse::failure(id, code, err.to_string())
+            }
+        }
+    }
+
+    fn with_wm_params<P, T>(
+        &self,
+        req: RpcRequest,
+        op: impl FnOnce(&WorkspaceManager, P) -> Result<T, crate::workspaces::WorkspaceError>,
+    ) -> RpcResponse
+    where
+        P: serde::de::DeserializeOwned,
+        T: serde::Serialize,
+    {
+        let params: P = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for {}: {err}", req.method),
+                );
+            }
+        };
+        self.with_wm(req.id, |wm| op(wm, params))
     }
 
     pub fn handle_binary_frame(&self, raw: &[u8]) -> Result<Vec<u8>, BinaryError> {
@@ -123,14 +236,18 @@ impl HarpiaRuntime {
             server_timestamp_ms: timestamp_ms,
         };
 
-        match serde_json::to_value(result) {
-            Ok(val) => RpcResponse::success(req.id, val),
-            Err(err) => RpcResponse::failure(
-                req.id,
-                RpcErrorCode::InternalError,
-                format!("failed to serialize system.ping: {err}"),
-            ),
-        }
+        serialize_ok(req.id, &result)
+    }
+}
+
+fn serialize_ok<T: serde::Serialize>(id: String, value: &T) -> RpcResponse {
+    match serde_json::to_value(value) {
+        Ok(val) => RpcResponse::success(id, val),
+        Err(err) => RpcResponse::failure(
+            id,
+            RpcErrorCode::InternalError,
+            format!("failed to serialize response: {err}"),
+        ),
     }
 }
 
@@ -166,7 +283,6 @@ mod tests {
     fn handles_ping_info_and_error_contracts() {
         let runtime = HarpiaRuntime::new(AppChannel::Dev, PathBuf::from("/tmp/harpia-test"));
 
-        // Explicit message ping
         let ping = runtime.handle_rpc(RpcRequest {
             id: "1".to_owned(),
             method: "system.ping".to_owned(),
@@ -185,7 +301,6 @@ mod tests {
             assert_eq!(p.channel, AppChannel::Dev);
         }
 
-        // Null params defaults echo to "harpia"
         let default_ping = runtime.handle_rpc(RpcRequest {
             id: "1b".to_owned(),
             method: "system.ping".to_owned(),
@@ -199,7 +314,6 @@ mod tests {
             .map(|p| p.echo);
         assert_eq!(default_echo.as_deref(), Some("harpia"));
 
-        // Invalid params returns InvalidParams
         let bad_ping = runtime.handle_rpc(RpcRequest {
             id: "1c".to_owned(),
             method: "system.ping".to_owned(),
@@ -212,7 +326,6 @@ mod tests {
             Some(RpcErrorCode::InvalidParams)
         );
 
-        // SystemInfo contains expected metadata and all 4 linked subsystems
         let info = runtime.handle_rpc(RpcRequest {
             id: "2".to_owned(),
             method: "system.info".to_owned(),
@@ -231,7 +344,6 @@ mod tests {
             assert_eq!(s.subsystems.len(), 4);
         }
 
-        // Unknown method returns MethodNotFound
         let unknown = runtime.handle_rpc(RpcRequest {
             id: "2b".to_owned(),
             method: "does.not.exist".to_owned(),
@@ -244,7 +356,6 @@ mod tests {
             Some(RpcErrorCode::MethodNotFound)
         );
 
-        // Remote target fails closed
         let remote = runtime.handle_rpc(RpcRequest {
             id: "3".to_owned(),
             method: "system.info".to_owned(),
