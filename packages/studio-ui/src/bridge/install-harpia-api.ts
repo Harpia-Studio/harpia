@@ -1,0 +1,136 @@
+import type { HarpiaTransport } from '@harpia/protocol'
+import type { PreloadApi } from '../preload/api-types'
+import { installWebPreloadApi } from '../renderer/src/web/web-preload-api'
+import { withFallback } from '../renderer/src/web/preload-api/web-fallback-api'
+import { webRuntimeState } from '../renderer/src/web/runtime/client/web-runtime-session'
+import type { StoredWebRuntimeEnvironment } from '../renderer/src/web/pairing/web-runtime-environment'
+import { HarpiaRuntimeClient } from './harpia-runtime-client'
+
+const HARPIA_LOCAL_ENV_ID = 'harpia-local'
+
+let installedTransport: HarpiaTransport | null = null
+
+export function installHarpiaStudioApi(transport: HarpiaTransport): void {
+  if (installedTransport === transport && window.api) {
+    return
+  }
+  installedTransport = transport
+
+  const createdAt = Date.now()
+  const localEnv: StoredWebRuntimeEnvironment = {
+    id: HARPIA_LOCAL_ENV_ID,
+    name: 'Harpia Studio',
+    runtimeId: 'harpia-local-runtime',
+    createdAt,
+    updatedAt: createdAt,
+    pairingRevision: createdAt,
+    compatibleEnvironmentIds: [],
+    endpoints: [
+      {
+        kind: 'direct',
+        url: window.location.origin,
+        priority: 0,
+        publicKeyB64: ''
+      }
+    ],
+    connections: [
+      {
+        kind: 'direct',
+        url: window.location.origin,
+        priority: 0
+      }
+    ]
+  } as unknown as StoredWebRuntimeEnvironment
+
+  // Install the full Orca web preload API first (with safe fallback proxy).
+  installWebPreloadApi()
+
+  // Bind the active environment & client to HarpiaTransport (Rust backend).
+  const harpiaClient = new HarpiaRuntimeClient({
+    transport,
+    environmentId: HARPIA_LOCAL_ENV_ID,
+    pairingRevision: createdAt
+  })
+  webRuntimeState.activeEnvironment = localEnv
+  webRuntimeState.activeClient = harpiaClient as unknown as typeof webRuntimeState.activeClient
+  webRuntimeState.activeClientEnvironmentId = HARPIA_LOCAL_ENV_ID
+
+  // Rebrand & enhance key desktop/local API hooks on window.api while preserving the fallback proxy.
+  const baseApi = window.api as unknown as Record<string, Record<string, unknown>>
+  const patchNs = (ns: string, overrides: Record<string, unknown>) => {
+    const orig = baseApi[ns]
+    const fallback = withFallback(overrides, [ns])
+    return new Proxy(fallback as Record<string, unknown>, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && prop in overrides) {
+          return overrides[prop]
+        }
+        if (orig) {
+          const val = Reflect.get(orig, prop, orig)
+          if (val !== undefined) return val
+        }
+        return Reflect.get(target, prop, receiver)
+      }
+    })
+  }
+  const patched: Record<string, unknown> = {
+    app: patchNs('app', {
+      getAppName: () => Promise.resolve('Harpia Studio'),
+      getVersion: () => Promise.resolve('0.1.0')
+    }),
+    onboarding: patchNs('onboarding', {
+      getState: () =>
+        Promise.resolve({
+          completed: true,
+          dismissedTips: ['dictation-tip'],
+          version: 1
+        })
+    }),
+    worktrees: patchNs('worktrees', {
+      list: async ({ repoId }: { repoId: string }) => {
+        const detected = await (
+          baseApi.worktrees as { listDetected?: (a: { repoId: string }) => Promise<{ worktrees: unknown[] }> }
+        )?.listDetected?.({ repoId })
+        return detected?.worktrees ?? []
+      }
+    }),
+    settings: patchNs('settings', {
+      get: async () => {
+        const base = (await (baseApi.settings as { get?: () => Promise<Record<string, unknown>> })?.get?.()) ?? {}
+        const hasExplicitSurface = localStorage.getItem('harpia.agentDefaultSurface.explicit') === '1'
+        return {
+          ...base,
+          agentDefaultSurface: hasExplicitSurface ? base.agentDefaultSurface : 'chat',
+          nativeChatProviders: {
+            claude: true,
+            codex: true,
+            copilot: true,
+            antigravity: true,
+            gemini: true,
+            ...((base.nativeChatProviders as Record<string, boolean> | undefined) ?? {})
+          }
+        }
+      },
+      set: async (patch: Record<string, unknown>) => {
+        if (patch && 'agentDefaultSurface' in patch) {
+          localStorage.setItem('harpia.agentDefaultSurface.explicit', '1')
+        }
+        const baseSet = (baseApi.settings as { set?: (p: Record<string, unknown>) => Promise<unknown> })?.set
+        const res = baseSet ? await baseSet(patch) : patch
+        void transport.call('settings.set' as never, patch as never).catch(() => {})
+        return res
+      }
+    }),
+    linear: patchNs('linear', {
+      onLinkedIssueUpdated: () => () => {}
+    })
+  }
+  window.api = new Proxy(baseApi, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && prop in patched) {
+        return patched[prop]
+      }
+      return Reflect.get(target, prop, receiver)
+    }
+  }) as unknown as PreloadApi
+}
