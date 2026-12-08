@@ -43,11 +43,11 @@ jobs:
 
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -93,7 +93,7 @@ jobs:
         run: cp THIRD_PARTY_LICENSES.md apps/desktop/src-tauri/THIRD_PARTY_LICENSES.txt
 
       - name: Build Tauri v2 signed installer (${{ matrix.target }})
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HARPIA_CHANNEL: ${{ steps.meta.outputs.channel }}
