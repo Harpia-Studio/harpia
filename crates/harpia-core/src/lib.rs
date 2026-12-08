@@ -17,22 +17,28 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
-    AccountSwitchParams, AddAccountParams, AddProjectParams, AppChannel, ArtifactIdParams,
-    BinaryError, BinaryFrame, ChatSearchParams, ChatSessionIdParams, CleanupRunParams,
-    CreateArtifactParams, CreateChatSessionParams, CreateCheckpointParams,
-    CreateMultiWorkspaceParams, CreateTerminalParams, CreateWorkspaceParams, DetachMemberParams,
-    EditorDirtyStateParams, EnqueueChatMessageParams, ForkChatParams, GitBlameParams,
-    GitCommitLogParams, GitCommitParams, GitDiffMode, GitDiffParams, GitStageParams, HostTarget,
-    ImportTerminalThemeParams, LaunchAgentParams, LaunchAgentResult, ListAccountsParams,
-    ListArtifactsParams, ListChatSessionsParams, ListDirParams, PROTOCOL_VERSION,
+    AccountSwitchParams, AddAccountParams, AddApiKeyParams, AddCliProfileParams, AddProjectParams,
+    AppChannel, ArtifactIdParams, BinaryError, BinaryFrame, ChatSearchParams, ChatSessionIdParams,
+    CleanupRunParams, CliClassifyParams, CliRunParams, CreateArtifactParams,
+    CreateChatSessionParams, CreateCheckpointParams, CreateMultiWorkspaceParams,
+    CreateTerminalParams, CreateWorkspaceParams, DeleteApiKeyParams, DeleteScopedSecretParams,
+    DetachMemberParams, EditorDirtyStateParams, EnqueueChatMessageParams, FileGuardCheckParams,
+    ForkChatParams, GitBlameParams, GitCommitLogParams, GitCommitParams, GitDiffMode,
+    GitDiffParams, GitStageParams, HostTarget, ImportTerminalThemeParams, LaunchAgentParams,
+    LaunchAgentResult, ListAccountsParams, ListArtifactsParams, ListAuditParams,
+    ListChatSessionsParams, ListDirParams, ListScopedSecretsParams, PROTOCOL_VERSION,
     PauseAccountParams, PingParams, PingResult, ReadTerminalParams, ReadWorkspaceFileParams,
-    ReorderAccountsParams, ResizeTerminalParams, RestoreCheckpointParams, RpcErrorCode, RpcRequest,
-    RpcResponse, SearchParams, SendChatMessageParams, SetChatStatusParams, SubsystemStatus,
-    SystemInfo, TerminalIdParams, UpdateArtifactParams, UpdateProjectParams, UpdateWorkspaceParams,
+    ReorderAccountsParams, ResizeTerminalParams, ResolveScopedSecretsParams,
+    RestoreCheckpointParams, RpcErrorCode, RpcRequest, RpcResponse, SearchParams,
+    SendChatMessageParams, SetChatStatusParams, SetScopedSecretParams, SubsystemStatus, SystemInfo,
+    TerminalIdParams, UpdateArtifactParams, UpdateProjectParams, UpdateWorkspaceParams,
     WaitTerminalParams, WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams,
     WriteTerminalParams, WriteWorkspaceFileParams,
 };
 use harpia_pty::{PtyError, PtyManager, import_terminal_theme};
+use harpia_vault::VaultManager;
+use harpia_vault::cli_vault::classify_cli_command;
+use harpia_vault::shield::evaluate_file_guard;
 
 use crate::agents_catalog::{
     build_launch_spec, builtin_agent_catalog, detect_installed_agents, find_agent_definition,
@@ -49,6 +55,7 @@ use crate::workspaces::{SafetyHoldProvider, WorkspaceManager};
 
 type CachedWorkspaceManager = Option<(PathBuf, Arc<WorkspaceManager>)>;
 type CachedAgentJournal = Option<(PathBuf, Arc<AgentJournalStore>)>;
+type CachedVaultManager = Option<(PathBuf, Arc<VaultManager>)>;
 
 struct TerminalSafetyHold {
     pty: Arc<PtyManager>,
@@ -74,6 +81,7 @@ pub struct HarpiaRuntime {
     instance_dir: PathBuf,
     workspaces: Arc<Mutex<CachedWorkspaceManager>>,
     agent_journal: Arc<Mutex<CachedAgentJournal>>,
+    vault: Arc<Mutex<CachedVaultManager>>,
     pty: Arc<PtyManager>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
 }
@@ -101,6 +109,7 @@ impl HarpiaRuntime {
             instance_dir,
             workspaces: Arc::new(Mutex::new(None)),
             agent_journal: Arc::new(Mutex::new(None)),
+            vault: Arc::new(Mutex::new(None)),
             pty,
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
         }
@@ -183,11 +192,34 @@ impl HarpiaRuntime {
         self.agent_journal_for_dir(&active_dir)
     }
 
+    pub fn vault(&self) -> Result<Arc<VaultManager>, String> {
+        let registry = ProfileRegistry::new(self.instance_dir.clone());
+        let index = registry.load_index().map_err(|err| err.to_string())?;
+        let active_dir = registry
+            .profile_data_dir(&index.active_profile_id)
+            .map_err(|err| err.to_string())?;
+        let mut guard = self
+            .vault
+            .lock()
+            .map_err(|_| "vault lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let vm = Arc::new(VaultManager::open(&active_dir).map_err(|e| e.to_string())?);
+        *guard = Some((active_dir, Arc::clone(&vm)));
+        Ok(vm)
+    }
+
     pub fn reload_workspaces(&self) {
         if let Ok(mut guard) = self.workspaces.lock() {
             *guard = None;
         }
         if let Ok(mut guard) = self.agent_journal.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.vault.lock() {
             *guard = None;
         }
     }
@@ -675,6 +707,98 @@ impl HarpiaRuntime {
                 self.with_journal_params::<ListArtifactsParams, _>(req, |j, p| j.list_artifacts(p))
             }
             "artifact.delete" => self.handle_artifact_delete(req),
+            "vault.status" => match self.vault() {
+                Ok(v) => serialize_ok(req.id, &v.status()),
+                Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            },
+            "vault.secret.set" => self.handle_vault_rpc::<SetScopedSecretParams, _>(req, |v, p| {
+                v.secrets.set_secret(p).map_err(|e| e.to_string())
+            }),
+            "vault.secret.list" => {
+                self.handle_vault_rpc::<ListScopedSecretsParams, _>(req, |v, p| {
+                    v.secrets
+                        .list_secrets(p.project_id.as_deref())
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "vault.secret.delete" => self
+                .handle_vault_rpc::<DeleteScopedSecretParams, _>(req, |v, p| {
+                    v.secrets.delete_secret(&p.id).map_err(|e| e.to_string())
+                }),
+            "vault.secret.resolve" => self
+                .handle_vault_rpc::<ResolveScopedSecretsParams, _>(req, |v, p| {
+                    v.secrets.resolve_summary(&p).map_err(|e| e.to_string())
+                }),
+            "vault.cli.list" => match self.vault() {
+                Ok(v) => match v.cli_vault.list_profiles() {
+                    Ok(list) => serialize_ok(req.id, &list),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InternalError, err.to_string())
+                    }
+                },
+                Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            },
+            "vault.cli.add" => self.handle_vault_rpc::<AddCliProfileParams, _>(req, |v, p| {
+                v.cli_vault.add_profile(p).map_err(|e| e.to_string())
+            }),
+            "vault.cli.classify" => match serde_json::from_value::<CliClassifyParams>(req.params) {
+                Ok(p) => serialize_ok(
+                    req.id,
+                    &classify_cli_command(p.provider, p.executable.as_deref(), &p.args),
+                ),
+                Err(err) => RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for vault.cli.classify: {err}"),
+                ),
+            },
+            "vault.cli.run" => self.handle_vault_rpc::<CliRunParams, _>(req, |v, p| {
+                if let Some(ref cwd) = p.cwd {
+                    let wm = self.workspaces()?;
+                    let allowed_roots: Vec<PathBuf> = wm
+                        .list_workspaces(false)
+                        .map_err(|e| e.to_string())?
+                        .into_iter()
+                        .map(|w| PathBuf::from(w.path))
+                        .collect();
+                    crate::fs_guard::resolve_authorized_path(
+                        &allowed_roots,
+                        std::path::Path::new(cwd),
+                    )
+                    .map_err(|e| format!("unauthorized cli cwd '{cwd}': {e}"))?;
+                }
+                v.cli_vault.run_profile(p).map_err(|e| e.to_string())
+            }),
+            "vault.apikey.list" => match self.vault() {
+                Ok(v) => match v.api_keys.list_keys() {
+                    Ok(list) => serialize_ok(req.id, &list),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InternalError, err.to_string())
+                    }
+                },
+                Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            },
+            "vault.apikey.add" => self.handle_vault_rpc::<AddApiKeyParams, _>(req, |v, p| {
+                v.api_keys.add_key(p).map_err(|e| e.to_string())
+            }),
+            "vault.apikey.delete" => self.handle_vault_rpc::<DeleteApiKeyParams, _>(req, |v, p| {
+                v.api_keys.delete_key(&p.id).map_err(|e| e.to_string())
+            }),
+            "vault.shield.check" => {
+                match serde_json::from_value::<FileGuardCheckParams>(req.params) {
+                    Ok(p) => serialize_ok(req.id, &evaluate_file_guard(&p)),
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for vault.shield.check: {err}"),
+                    ),
+                }
+            }
+            "vault.audit.list" => self.handle_vault_rpc::<ListAuditParams, _>(req, |v, p| {
+                v.audit
+                    .list_recent(usize::try_from(p.limit.unwrap_or(50)).unwrap_or(50))
+                    .map_err(|e| e.to_string())
+            }),
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,
@@ -771,6 +895,35 @@ impl HarpiaRuntime {
         match op(&journal, params) {
             Ok(val) => serialize_ok(req.id, &val),
             Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_vault_rpc<P, T>(
+        &self,
+        req: RpcRequest,
+        op: impl FnOnce(&VaultManager, P) -> Result<T, String>,
+    ) -> RpcResponse
+    where
+        P: serde::de::DeserializeOwned,
+        T: serde::Serialize,
+    {
+        let params: P = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for {}: {err}", req.method),
+                );
+            }
+        };
+        let vault = match self.vault() {
+            Ok(v) => v,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match op(&vault, params) {
+            Ok(val) => serialize_ok(req.id, &val),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
         }
     }
 
@@ -1967,6 +2120,135 @@ mod tests {
                 .and_then(|v| v.as_array())
                 .is_some_and(|a| a.len() == 1)
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rpc_m5_vault_end_to_end_and_cwd_containment_guard() {
+        let base = std::env::temp_dir().join(format!("harpia-m5-rpc-{}", uuid::Uuid::new_v4()));
+        let folder = base.join("ws-root");
+        let outside = base.join("outside");
+        assert!(std::fs::create_dir_all(&folder).is_ok());
+        assert!(std::fs::create_dir_all(&outside).is_ok());
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.join("data"));
+
+        let call = |method: &str, params: serde_json::Value| {
+            rt.handle_rpc(RpcRequest {
+                id: "v".to_owned(),
+                method: method.to_owned(),
+                params,
+                target: None,
+            })
+        };
+
+        assert!(
+            call(
+                "project.add",
+                serde_json::json!({ "rootPath": folder.to_string_lossy(), "name": "v-proj" })
+            )
+            .ok
+        );
+        assert!(call("vault.status", serde_json::Value::Null).ok);
+
+        // Scoped secret set/list/resolve/delete
+        let sec = call(
+            "vault.secret.set",
+            serde_json::json!({
+                "name": "STRIPE_KEY",
+                "value": "sk_live_very_secret_1234",
+                "scope": "global",
+                "projectId": null,
+                "folderScope": null,
+                "stage": "runtime",
+                "exposure": "sealed",
+                "binding": "host-vault",
+                "externalRef": null
+            }),
+        );
+        assert!(sec.ok);
+        let sec_id = sec
+            .result
+            .as_ref()
+            .and_then(|v| v.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+        let resolved = call(
+            "vault.secret.resolve",
+            serde_json::json!({ "projectId": null, "folderPath": null, "stage": "runtime", "forAgent": true }),
+        );
+        assert!(resolved.ok);
+        assert!(call("vault.secret.delete", serde_json::json!({ "id": sec_id })).ok);
+
+        // CLI profile + outside-workspace cwd MUST be rejected by vault.cli.run
+        assert!(
+            call(
+                "vault.cli.add",
+                serde_json::json!({
+                    "name": "gh-work",
+                    "provider": "gh",
+                    "executable": null,
+                    "policy": "allow-readonly",
+                    "dailyLimit": 10,
+                    "envSecrets": null
+                })
+            )
+            .ok
+        );
+        let escaped = call(
+            "vault.cli.run",
+            serde_json::json!({
+                "profile": "gh-work",
+                "args": ["pr", "list"],
+                "cwd": outside.to_string_lossy(),
+                "approvalGrant": null
+            }),
+        );
+        assert!(!escaped.ok);
+        assert!(
+            escaped
+                .error
+                .as_ref()
+                .is_some_and(|e| e.message.contains("unauthorized cli cwd"))
+        );
+
+        // API key CRUD + Shield + Audit list
+        let key = call(
+            "vault.apikey.add",
+            serde_json::json!({
+                "name": "openai",
+                "envVar": "OPENAI_API_KEY",
+                "secretValue": "sk-test-secret-9999",
+                "allowedHosts": ["api.openai.com"],
+                "allowedMethods": ["POST"],
+                "attachMode": "header",
+                "attachName": "Authorization",
+                "attachPrefix": "Bearer ",
+                "dailyLimit": 50
+            }),
+        );
+        assert!(key.ok);
+        let key_id = key
+            .result
+            .as_ref()
+            .and_then(|v| v.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+        assert!(call("vault.apikey.delete", serde_json::json!({ "id": key_id })).ok);
+        assert!(
+            call(
+                "vault.shield.check",
+                serde_json::json!({ "toolName": "run_command", "path": null, "shellCommand": "cat {.e,x}nv", "cwd": null })
+            )
+            .result
+            .as_ref()
+            .and_then(|v| v.get("allowed"))
+            .and_then(|v| v.as_bool())
+            == Some(false)
+        );
+        assert!(call("vault.audit.list", serde_json::json!({ "limit": 20 })).ok);
 
         let _ = std::fs::remove_dir_all(&base);
     }

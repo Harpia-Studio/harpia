@@ -145,27 +145,26 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 **Goal:** Zero-plaintext credential architecture protecting secrets, authenticated CLIs, API keys, browser passwords, and sensitive files from autonomous agents.
 
 ### Phase 5.1 — OS Keyring, Host Sealing & Project Secrets
-- [ ] Cross-platform `SecretStore` (`os-keychain` via `keyring`/Keychain/Secret Service/DPAPI, headless `host-key` AES-256-GCM + HKDF-SHA256, protection-gap reporting).
-- [ ] Atomic credential file I/O (`0600`/`0700` POSIX + Windows DACLs, serialized per-path queue, inode+birthtime cache invalidation).
-- [ ] **Scoped Project & Global Secrets:** `Folder (deepest) > Project > Global` precedence, stage filtering (`build`/`runtime`/`both`), `direct` vs `sealed` agent exposure, bulk `.env` import, and 4 binding kinds: `host-vault`, `host-env`, `aws-secrets-manager`, and `onepassword` (`op inject` batching + prefix allowlist).
+- [x] `HostSecretStore` (`AES-256-GCM` + `HKDF-SHA256` + AAD context binding + `Zeroizing` key material + protection-gap reporting), atomic owner-only `0600`/`0700` file I/O (`O_CREAT|O_EXCL` + file & parent-dir `sync_all` + fail-closed `symlink_metadata`), and `SecretScrubber` (`raw`/URL-encoded/JSON-escaped zeroized echo forms).
+- [x] **Scoped Project & Global Secrets:** `Folder (deepest) > Project > Global` precedence, fail-closed `normalize_folder_scope`, stage filtering (`build`/`runtime`/`both`), `direct` vs `sealed` agent exposure with `sealed` shadowing, metadata-only `resolve_summary`, `.env` secret extraction, and 4 binding kinds (`host-vault`, `host-env`, `aws-secrets-manager`, `onepassword`).
+- [ ] Native OS keychain backend (`keyring`/macOS Keychain/Linux Secret Service/Windows DPAPI), live external secret provider fetchers (`aws-secrets-manager`, `op inject` batching with prefix allowlist), and Windows DACL ACL enforcement.
 
 ### Phase 5.2 — Sealed CLI Vault
-- [ ] 13 providers (`aws`, `gh`, `gcloud`, `sentry`, `twilio`, `stripe`, `eas`, `vercel`, `fly`, `supabase`, `kubectl`, `docker`, plus `custom` blocking shells/interpreters).
-- [ ] Policy engine: `never` / `ask` / `allow-readonly`, verified-bot allowlist, daily limits, `defaultArgs`, paired/remote caller denial.
-- [ ] Command classifier & exfiltration blocker: denies universal exfil flags (`--debug`, `--log-http`, `--show-token`, `--with-decryption`, etc.) and provider-specific secret-read subcommands; classifies `readonly` vs `mutating` vs `denied`.
-- [ ] Ephemeral RAM-backed (`/dev/shm` or `0700`) bundle materialization, isolated env stripping inherited auth vars, post-run OAuth/session refresh re-sealing (`bundleRevision` CAS), stdout/stderr secret scrubbing, and post-run shredding.
+- [x] All 13 providers (`aws`, `gh`, `gcloud`, `sentry`, `twilio`, `stripe`, `eas`, `vercel`, `fly`, `supabase`, `kubectl`, `docker`, plus `custom` blocking shells/interpreters and loader/hijack env vars).
+- [x] Policy engine (`never` / `ask` / `allow-readonly`), single-use server-minted SHA-256-bound `approval_grant`, durable UTC-day `daily_limit` enforcement, workspace-contained `cwd` guard, inherited auth env stripping, and stdout/stderr secret scrubbing.
+- [x] Hardened structured command classifier & exfiltration blocker: blocks universal exfil flags, verbose/debug aliases (`-v*`, `--v=9`, `gh auth status -t`, `--log-level=debug`), endpoint/host redirect flags (`--endpoint-url`, `--host`, `-H`, `-s`, `--kubeconfig`), provider secret-read subcommands (immune to flag insertion & `kubectl` compound resources), and fails closed to `Mutating` on interleaved flags.
+- [ ] Ephemeral RAM-backed (`/dev/shm`) multi-file bundle materialization with post-run OAuth/session refresh re-sealing (`bundleRevision` CAS) and verified-bot allowlist (depends on Milestone 7 Bots).
 
 ### Phase 5.3 — API Keys & Local Loopback HTTP Gateway
-- [ ] Key policy model: exact `allowedHosts`, `allowedMethods`, header/query attach rules, `envAllowed`, `agentAccess`, `dailyLimit`.
-- [ ] Direct HTTPS proxy (`harpia http --key`): rejects embedded URL credentials, never follows redirects (`redirect: manual`), payload/timeout caps, post-approval recheck, and response header/body scrubbing.
-- [ ] Lazy `127.0.0.1:<ephemeral>` `ApiKeyGateway` (`harpia keys run` & bot launches): `Origin`/DNS-rebinding `Host` guard, placeholder env + `<ENV>_BASE_URL`, 12h/lease grants, max 16 in-flight per grant, fence-scoped bot launch revocation.
+- [x] Sealed `ApiKeyStore` with strict LDH public-DNS `allowed_hosts` validation (rejecting wildcards, userinfo, IPv6 brackets, octal/hex/shorthand IPv4, `localhost.`, port `:0`), strict HTTP method/header token & CRLF guards, DNS-rebinding `validate_gateway_headers` (`Origin`/loopback `Host`), and placeholder env builder (`<ENV>_BASE_URL`).
+- [ ] Live direct HTTPS proxy (`harpia http --key` with `redirect: manual` & response scrubbing) and lazy `127.0.0.1:<ephemeral>` `ApiKeyGateway` HTTP server with 12h/lease grants & max 16 in-flight per grant.
 
 ### Phase 5.4 — Hybrid Agent File Protection, OS Secret Shield & Approval Audit
-- [ ] 3-mode file protection rules (`allow` > `hard` > `soft-scrub` precedence) covering `.env*`, private keys, service accounts, `.npmrc`, `.tfstate*`.
-- [ ] **Mode 1 (Soft + Scrub):** standalone `PreToolUse` guard hook inspecting file tools and shell command segments (unwrapping wrappers/redirects/recursive ops) + workspace secret priming into output scrubber.
-- [ ] **Mode 2 (Hard OS Sandbox):** Linux **Bubblewrap (`bwrap`)** (`--tmpfs` over home credential dirs, `--ro-bind /dev/null` over workspace `hard` files, optional `--unshare-pid`, bounded scan fail-closed) and macOS **Seatbelt (`sandbox-exec`)** `(deny file-read* ...)`.
-- [ ] **Unified Approval & Sealed Audit:** serialized 1-at-a-time prompt queue, macOS Touch ID + native in-app modal + desktop notification + headless OS dialog fallback; two-phase `SecretStore`-encrypted NDJSON `SealedAuditLog` (`started` fsynced before unseal, fails closed on write error).
-- [ ] **Browser Password Store:** sealed logins/notes, Chromium/CSV import, exact-origin agent login with `networkTaint` guard and post-fill DOM/eval read tainting.
+- [x] 3-mode file protection (`allow > hard > soft-scrub`) covering `.env*`, `*.env`, `.envrc`, private keys, service accounts, `.npmrc`, `.netrc`, `.tfstate*`, `.aws/credentials`, `.config/gh/hosts.yml`, `.docker/config.json`, `.kube/config`, `.git-credentials`, and Harpia's own vault files; symlink canonicalization anchored at `cwd` BEFORE `ALLOW_OVERRIDE_PATTERNS`.
+- [x] **Mode 1 (`PreToolUse` Guard):** `evaluate_file_guard` blocking file tools, shell globs/char-classes/brace-obfuscation, ANSI-C escapes (`$'\...`), quote-splitting, and >64 segment floods (fail-closed).
+- [x] **Mode 2 (Hard OS Sandbox):** `detect_sandbox_engine` + hardened Linux **Bubblewrap (`bwrap`)** command builder (`--dev-bind / / --die-with-parent --new-session --unshare-pid --proc /proc --unshare-net --tmpfs <dir> --ro-bind /dev/null <file>`).
+- [x] **Two-Phase `SealedAuditLog`:** append-only per-line-sealed NDJSON (`0600`, 3-generation rotation, `started` fsynced before secret unseal, fail-closed `AuditError::Tampered` on corruption/tampering, `use_id` deduplication).
+- [ ] macOS Seatbelt (`sandbox-exec`) profile generator, native Touch ID / in-app serialized approval modal UI, and sealed Browser Password Store (depends on Milestone 10 CDP Browser).
 
 ---
 
