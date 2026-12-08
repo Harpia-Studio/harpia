@@ -316,15 +316,39 @@ impl AgentProcessSupervisor {
                             );
                         }
                         on_event(evt);
+                    } else if !line.trim().is_empty() {
+                        on_event(NormalizedAgentEvent {
+                            adapter: agent_id.clone(),
+                            kind: "text".to_owned(),
+                            text: Some(format!("{line}\n")),
+                            input_tokens: 0,
+                            output_tokens: 0,
+                            cached_tokens: 0,
+                        });
                     }
                 }
             }
-            if let Ok(mut ch) = child_arc.lock() {
-                let _ = ch.wait();
-            }
+            let exit_ok = child_arc
+                .lock()
+                .ok()
+                .and_then(|mut ch| ch.wait().ok())
+                .map(|s| s.success())
+                .unwrap_or(false);
             if let Ok(mut guard) = sup.active.lock() {
                 guard.remove(&session_id);
             }
+            on_event(NormalizedAgentEvent {
+                adapter: agent_id,
+                kind: if exit_ok {
+                    "turn_complete".to_owned()
+                } else {
+                    "turn_error".to_owned()
+                },
+                text: None,
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+            });
         });
 
         Ok(info)

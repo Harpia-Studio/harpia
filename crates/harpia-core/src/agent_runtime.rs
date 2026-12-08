@@ -101,17 +101,39 @@ pub fn parse_structured_agent_line(adapter: &str, line: &str) -> Option<Normaliz
     let text = val
         .get("text")
         .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned)
         .or_else(|| {
-            val.get("message")
-                .and_then(|m| m.get("content"))
-                .and_then(|c| c.as_str())
+            val.get("delta")
+                .and_then(|d| d.get("text"))
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned)
+        })
+        .or_else(|| {
+            let content = val.get("message").and_then(|m| m.get("content"))?;
+            if let Some(s) = content.as_str() {
+                return Some(s.to_owned());
+            }
+            if let Some(arr) = content.as_array() {
+                let joined: Vec<&str> = arr
+                    .iter()
+                    .filter_map(|item| {
+                        item.get("text")
+                            .and_then(|v| v.as_str())
+                            .or_else(|| item.get("thinking").and_then(|v| v.as_str()))
+                    })
+                    .collect();
+                if !joined.is_empty() {
+                    return Some(joined.join("\n"));
+                }
+            }
+            None
         })
         .or_else(|| {
             val.get("params")
                 .and_then(|p| p.get("delta"))
                 .and_then(|d| d.as_str())
-        })
-        .map(ToOwned::to_owned);
+                .map(ToOwned::to_owned)
+        });
 
     let usage = val
         .get("usage")

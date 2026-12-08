@@ -2531,8 +2531,30 @@ impl HarpiaRuntime {
                     .get_workspace(workspace_id)
                     .map_err(|e| e.to_string())?;
                 let def = find_agent_definition(&agent_id).map_err(|e| e.to_string())?;
-                let spec = build_launch_spec(&def, Some(&prompt), None)
+                let mut spec = build_launch_spec(&def, Some(&prompt), None)
                     .map_err(|e| e.to_string())?;
+                if agent_id == "claude" {
+                    let mut claude_args = vec![
+                        "-p".to_owned(),
+                        prompt.clone(),
+                        "--output-format".to_owned(),
+                        "stream-json".to_owned(),
+                        "--verbose".to_owned(),
+                    ];
+                    if let Some(model) = p.get("model").and_then(|v| v.as_str())
+                        && !model.trim().is_empty()
+                    {
+                        claude_args.push("--model".to_owned());
+                        claude_args.push(model.trim().to_owned());
+                    }
+                    spec.args = claude_args;
+                } else if agent_id == "codex" {
+                    spec.args = vec!["exec".to_owned(), "--json".to_owned(), prompt.clone()];
+                } else if agent_id == "copilot" {
+                    spec.args = vec!["-p".to_owned(), prompt.clone(), "-s".to_owned()];
+                } else if agent_id == "antigravity" || agent_id == "gemini" {
+                    spec.args = vec!["-p".to_owned(), prompt.clone()];
+                }
                 let env_vec: Vec<(String, String)> = spec.env.into_iter().collect();
                 let rt_clone = rt.clone();
                 let sid_clone = session_id.clone();
