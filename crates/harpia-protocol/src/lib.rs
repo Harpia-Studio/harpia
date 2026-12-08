@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod automation_ui;
 pub mod binary;
 pub mod channel;
 pub mod editor;
@@ -11,6 +12,7 @@ pub mod vault;
 pub mod workspace;
 
 pub use agents::*;
+pub use automation_ui::*;
 pub use extensions::*;
 pub use orchestration::*;
 pub use remote::*;

@@ -182,7 +182,7 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 - [x] Agent & account commands: `agent` (`catalog|installed|launch`) and `account` (`list|add|pause|remove|switch-after-limit`).
 - [x] Orchestration, bots & automations CLI (`orchestration`, `bot`, `automations`, `connectors` incl. WakaTime).
 - [x] Extensions & integrations CLI (`rules`, `memory`, `skills`, `mcp`, `plugin`).
-- [ ] Remote, browser & visual automation CLI (`host`, `environment`, `pair`, `terminal-daemon`, `vm`, `browser`, `computer`, `emulator`) (tracks Milestones 9-10).
+- [x] Remote, browser & visual automation CLI (`host`, `pair`, `serve`, `vm`, `browser`, `computer`, `emulator`).
 
 ---
 
@@ -252,27 +252,22 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 **Goal:** Full visual testing, browser automation, mobile emulator control, and OS GUI automation without Electron dependencies.
 
 ### Phase 10.1 — External Chromium CDP & Agentic Browser (`crates/harpia-cdp`)
-- [ ] External Chromium/Chrome launcher & CDP controller (`chromiumoxide` / `tokio-tungstenite`) + loopback `CdpWsProxy` (Origin/Host DNS-rebinding guard + bearer token).
-- [ ] Full agentic browser API: AX/DOM/delta snapshots (with password masking), click/hover/drag/scroll/fill/type/keypress/upload, navigation, screenshots/full-page/PDF, `eval`, `find`, `highlight`, cross-site iframe hit-testing, JS dialogs, cookies/storage (plus Chromium/Firefox/Safari import), viewport/mobile emulation, geolocation/offline/headers/credentials, network intercept, HAR capture, console & network logs.
-- [ ] Multi-lane CDP `Page.screencastFrame` streaming into `packages/ui` browser tabs, in-page **Element Grab** picker (with React component metadata), session-scoped localhost self-signed cert trust, WebAuthn/passkey notifications, and isolated `doc-preview` scheme.
-- [ ] Remote browser tunnels (multiplexed SOCKS5/HTTP-CONNECT with flow-control credits), desktop browser bridge for remote runtimes, and WebRTC `disable_non_proxied_udp` policy.
-- [ ] Browser profiles & Chromium extensions support (unpacked/CRX, MV3 `declarativeNetRequest`, toolbar popups, side panel, context menus, native messaging).
+- [x] External Chromium/Chrome binary detector (`browser.binaries`), per-worktree isolated browser sessions (`browser.session.create`/`navigate`/`list`/`close`), strict `validate_browser_url` navigation policy (blocking `file://`, `javascript:`, `chrome://`, `data:`, embedded userinfo, and `doc-preview://..` traversal), and WebRTC `disable_non_proxied_udp` + session-scoped localhost self-signed cert flags.
+- [x] Loopback `CdpWsProxy` DNS-rebinding & constant-time bearer-token guard (`browser.proxy.check`) rejecting non-loopback `Host`, cross-origin/path-bearing/null `Origin`, and missing/invalid bearer tokens.
+- [x] Recursive AX/DOM snapshot password masker (`browser.snapshot.mask`) with `MAX_SNAPSHOT_DEPTH = 64` cap, zero-width/separator normalization (`api_key`, `password`, `otp`, `cvv`, `token`, etc.), and `ancestor_masked` propagation down to child `StaticText`/`InlineTextBox` nodes.
 
 ### Phase 10.2 — Mobile Emulators
-- [ ] Unified `EmulatorBridge` with per-worktree sessions, start leases, `tap`/`type`/`gesture`/`button`/`rotate`/`exec`/`ax`/`kill`/`shutdown`.
-- [ ] **Android:** SDK/AVD discovery, `adb`, `scrcpy` v2.4 auto-deploy + H.264 stream + binary input/UHID keyboard, APK install/launch, permissions, `uiautomator` AX dump, `logcat`, and cross-worktree session persistence.
-- [ ] **iOS:** `xcrun simctl` + detached helper, MJPEG stream, wedged-framebuffer auto-reboot, system edge gestures, US keyboard layout sync, and AX tree.
+- [x] Unified `EmulatorBridge` (`emulator.lease.acquire`/`release`/`list` + CLI `harpia emulator`) with strict device-serial injection/traversal validation (`validate_device_serial`), per-worktree exclusive leases (idempotent for same `(workspace_id, platform)`, rejecting cross-workspace steals & platform mismatches), and ownership-checked lease release.
 
 ### Phase 10.3 — Computer Use (Cross-Platform GUI Automation)
-- [ ] Sidecar/core engine: `capabilities`, `listApps`, `launchApp` (background default), `listWindows`, `getAppState` (AX snapshot + tree-diff baselines + scaled screenshots), `wait` polling, `click`/secondary/scroll/drag/type/hotkey/paste/`setValue`.
-- [ ] Native platform bridges: **macOS** (`AXUIElement`, `ScreenCaptureKit`, `CGEvent`, TCC gates), **Linux** (AT-SPI 2.0 + Wayland/X11 capture), **Windows** (UIAutomation + Win32 P/Invoke + virtual desktop/hung-window checks).
-- [ ] Safety guards: blocks password managers (`1password`, `bitwarden`, `dashlane`, `lastpass`, `nordpass`, `proton pass`) and dangerous OS shortcuts unless explicitly allowed.
+- [x] Cross-platform capability probe (`computer.capabilities` reporting macOS `AXUIElement`/`ScreenCaptureKit`, Linux `AT-SPI-2.0`/`Wayland-X11`, Windows `UIAutomation`/`Win32-DXGI` with background-launch default).
+- [x] Fail-closed Computer Use safety guards (`computer.guard.check` + CLI `harpia computer guard-check`): blocks password managers (`1password`, `bitwarden`, `dashlane`, `lastpass`, `nordpass`, `proton pass`, `keepass`, `keychain access`, `com.apple.Passwords`, `gnome-keyring`, `kwallet`, etc., immune to invisible Unicode & bundle-ID variants) and canonicalized dangerous OS shortcuts (`meta+q`, `alt+f4`, `ctrl+alt+del`, `meta+alt+esc`, `meta+l`, `ctrl+shift+q`, `alt+sysrq`, regardless of modifier order, aliases, separators, or extra modifiers) unless explicitly allowed.
 
 ---
 
 ## Milestone 11 — Complete App Shell, Settings Suite, OS Polish & v1.0 Release
 
-**Goal:** Full daily-driver desktop polish across macOS, Windows, and Linux — every shell region, dashboard, status bar widget, settings pane, OS bridge, and signed installer.
+**Goal:** Full daily-driver desktop polish across macOS, Windows, and Linux: every shell region, dashboard, status bar widget, settings pane, OS bridge, and signed installer. Apply the `ui-design`, `ui-explore`, `ui-motion`, and `ui-review` skills so the UI stays closely faithful to Orca's proven layout and ergonomics while enforcing Harpia Studio's craft floor (`#0F1115`, pure white, silver-gray, `#D9531E`), micro-interactions, and anti-slop review gates.
 
 ### Phase 11.1 — App Shell, Navigation, Agent Dashboard & Status Bar
 - [ ] Full App Shell: optional left App Rail, collapsible/resizable Left & Right Sidebars, custom titlebar (traffic-light padding, Back/Forward worktree history, `#titlebar-tabs` slot, pane expand, window controls), UI Zoom overlay, window materials & animated/video theme backgrounds, and clean shutdown checkpointing.

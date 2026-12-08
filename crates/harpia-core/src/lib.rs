@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use harpia_cdp::AutomationUiManager;
 use harpia_protocol::{
     AccountSwitchParams, AddAccountParams, AddApiKeyParams, AddCliProfileParams, AddProjectParams,
     AppChannel, ArtifactIdParams, BinaryError, BinaryFrame, ChatSearchParams, ChatSessionIdParams,
@@ -109,6 +110,7 @@ pub struct HarpiaRuntime {
     connectors: Arc<Mutex<CachedConnectorStore>>,
     extensions: Arc<Mutex<CachedExtensionsStore>>,
     remote: Arc<Mutex<CachedRemoteStore>>,
+    automation_ui: Arc<AutomationUiManager>,
     pty: Arc<PtyManager>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
 }
@@ -143,6 +145,7 @@ impl HarpiaRuntime {
             connectors: Arc::new(Mutex::new(None)),
             extensions: Arc::new(Mutex::new(None)),
             remote: Arc::new(Mutex::new(None)),
+            automation_ui: Arc::new(AutomationUiManager::new()),
             pty,
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
         }
@@ -1581,6 +1584,100 @@ impl HarpiaRuntime {
                     .transition_vm(id, target, digest)
                     .map_err(|e| e.to_string())
             }),
+            // Milestone 10: Browser CDP, Mobile Emulators & Computer Use
+            "browser.binaries" => {
+                serialize_ok(req.id, &harpia_cdp::browser::detect_chromium_binaries())
+            }
+            "browser.session.create" => self
+                .handle_m7_rpc::<harpia_protocol::CreateBrowserSessionParams, _>(req, |rt, p| {
+                    rt.automation_ui
+                        .browser
+                        .create_session(p)
+                        .map_err(|e| e.to_string())
+                }),
+            "browser.session.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.automation_ui
+                    .browser
+                    .list_sessions()
+                    .map_err(|e| e.to_string())
+            }),
+            "browser.session.navigate" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let id = p
+                        .get("sessionId")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing sessionId".to_owned())?;
+                    let url = p
+                        .get("url")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing url".to_owned())?;
+                    rt.automation_ui
+                        .browser
+                        .navigate(id, url)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "browser.session.close" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let id = p
+                    .get("sessionId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing sessionId".to_owned())?;
+                rt.automation_ui
+                    .browser
+                    .close_session(id)
+                    .map_err(|e| e.to_string())
+            }),
+            "browser.snapshot.mask" => self
+                .handle_m7_rpc::<harpia_protocol::BrowserSnapshotNode, _>(req, |_, node| {
+                    Ok(harpia_cdp::browser::mask_snapshot_node(&node))
+                }),
+            "browser.proxy.check" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let host = p.get("host").and_then(|v| v.as_str());
+                let origin = p.get("origin").and_then(|v| v.as_str());
+                let auth = p.get("authorization").and_then(|v| v.as_str());
+                let expected = p
+                    .get("expectedToken")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing expectedToken".to_owned())?;
+                Ok(harpia_cdp::browser::validate_cdp_proxy_request(
+                    host, origin, auth, expected,
+                ))
+            }),
+            "emulator.lease.acquire" => self
+                .handle_m7_rpc::<harpia_protocol::AcquireEmulatorLeaseParams, _>(req, |rt, p| {
+                    rt.automation_ui
+                        .emulator
+                        .acquire_lease(p)
+                        .map_err(|e| e.to_string())
+                }),
+            "emulator.lease.release" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let serial = p
+                    .get("deviceSerial")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing deviceSerial".to_owned())?;
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                rt.automation_ui
+                    .emulator
+                    .release_lease(serial, ws_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "emulator.lease.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.automation_ui
+                    .emulator
+                    .list_leases()
+                    .map_err(|e| e.to_string())
+            }),
+            "computer.capabilities" => serialize_ok(
+                req.id,
+                &harpia_cdp::computer_use::detect_computer_use_capabilities(),
+            ),
+            "computer.guard.check" => self
+                .handle_m7_rpc::<harpia_protocol::ComputerActionCheckParams, _>(req, |_, p| {
+                    Ok(harpia_cdp::computer_use::evaluate_computer_action_guard(&p))
+                }),
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,
@@ -3396,6 +3493,69 @@ mod tests {
             call(
                 "remote.wsl.canBoot",
                 serde_json::json!({ "state": "stopped", "reason": "background-poll" }),
+            )
+            .result
+            .as_ref()
+            .and_then(|v| v.get("allowed")?.as_bool())
+                == Some(false)
+        );
+
+        // Milestone 10 RPCs: Browser CDP, Proxy Guard, Emulator Lease Ownership & Computer Use Guard
+        assert!(
+            call(
+                "browser.proxy.check",
+                serde_json::json!({
+                    "host": "127.0.0.1:9222",
+                    "origin": "http://localhost/evil",
+                    "authorization": "Bearer tok",
+                    "expectedToken": "tok"
+                }),
+            )
+            .result
+            .as_ref()
+            .and_then(|v| v.get("allowed")?.as_bool())
+                == Some(false)
+        );
+        assert!(
+            call(
+                "emulator.lease.acquire",
+                serde_json::json!({
+                    "workspaceId": ws_id,
+                    "platform": "android",
+                    "deviceSerial": "emulator-5554"
+                }),
+            )
+            .ok
+        );
+        assert!(
+            !call(
+                "emulator.lease.release",
+                serde_json::json!({
+                    "workspaceId": "other-ws",
+                    "deviceSerial": "emulator-5554"
+                }),
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "emulator.lease.release",
+                serde_json::json!({
+                    "workspaceId": ws_id,
+                    "deviceSerial": "emulator-5554"
+                }),
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "computer.guard.check",
+                serde_json::json!({
+                    "action": "hotkey",
+                    "targetApp": "Firefox",
+                    "hotkey": "F4+Alt",
+                    "allowDangerousShortcuts": false
+                }),
             )
             .result
             .as_ref()

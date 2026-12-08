@@ -715,5 +715,59 @@ fn cli_live_server_url_terminal_stdin_secrets_and_cli_run_work_end_to_end() {
             .is_ok_and(|o| o.status.success())
     );
 
+    // Milestone 10 CLI commands over remote --url: browser, emulator, computer
+    assert!(run_remote(&["browser", "binaries"]).is_ok_and(|o| o.status.success()));
+    let brw_out = run_remote(&[
+        "browser",
+        "create",
+        &ws_id,
+        "--initial-url",
+        "https://getharpia.dev",
+    ]);
+    assert!(brw_out.is_ok());
+    if let Ok(bo) = brw_out {
+        assert!(bo.status.success());
+        let brw_id = serde_json::from_slice::<serde_json::Value>(&bo.stdout)
+            .ok()
+            .and_then(|v| v.get("id")?.as_str().map(ToOwned::to_owned))
+            .unwrap_or_default();
+        assert!(!brw_id.is_empty());
+        assert!(
+            run_remote(&["browser", "navigate", &brw_id, "file:///etc/passwd"])
+                .is_ok_and(|o| !o.status.success())
+        );
+        assert!(run_remote(&["browser", "close", &brw_id]).is_ok_and(|o| o.status.success()));
+    }
+    assert!(
+        run_remote(&["emulator", "acquire", &ws_id, "emulator-5554"])
+            .is_ok_and(|o| o.status.success())
+    );
+    assert!(
+        run_remote(&["emulator", "release", "other-ws", "emulator-5554"])
+            .is_ok_and(|o| !o.status.success())
+    );
+    assert!(
+        run_remote(&["emulator", "release", &ws_id, "emulator-5554"])
+            .is_ok_and(|o| o.status.success())
+    );
+    assert!(run_remote(&["computer", "capabilities"]).is_ok_and(|o| o.status.success()));
+    assert!(
+        run_remote(&[
+            "computer",
+            "guard-check",
+            "--action",
+            "click",
+            "--target-app",
+            "com.apple.keychainaccess",
+        ])
+        .is_ok_and(|o| {
+            o.status.success()
+                && serde_json::from_slice::<serde_json::Value>(&o.stdout)
+                    .ok()
+                    .and_then(|v| v.get("allowed")?.as_bool())
+                    == Some(false)
+        })
+    );
+
     let _ = std::fs::remove_dir_all(&base);
 }

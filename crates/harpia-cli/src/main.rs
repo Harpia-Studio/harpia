@@ -12,12 +12,13 @@ use harpia_protocol::{AppChannel, RpcRequest, RpcResponse, SystemInfo};
 
 use crate::commands::{
     AccountAction, AgentAction, ArtifactsAction, AuditAction, AutomationAction, BotAction,
-    ChatAction, CliVaultAction, ConnectorAction, FileAction, GitAction, HostAction, KeysAction,
-    McpAction, MemoryAction, OrchestrationAction, PairAction, PluginAction, RulesAction,
-    SecretsAction, ShieldAction, SkillsAction, VmAction, call_rpc_raw, call_rpc_raw_with_timeout,
-    dispatch_rpc, dispatch_rpc_with_timeout, handle_account, handle_agent, handle_artifacts,
-    handle_audit, handle_automation, handle_bot, handle_chat, handle_cli_vault, handle_connector,
-    handle_file, handle_git, handle_host, handle_keys, handle_mcp, handle_memory,
+    BrowserAction, ChatAction, CliVaultAction, ComputerAction, ConnectorAction, EmulatorAction,
+    FileAction, GitAction, HostAction, KeysAction, McpAction, MemoryAction, OrchestrationAction,
+    PairAction, PluginAction, RulesAction, SecretsAction, ShieldAction, SkillsAction, VmAction,
+    call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc, dispatch_rpc_with_timeout,
+    handle_account, handle_agent, handle_artifacts, handle_audit, handle_automation, handle_bot,
+    handle_browser, handle_chat, handle_cli_vault, handle_computer, handle_connector,
+    handle_emulator, handle_file, handle_git, handle_host, handle_keys, handle_mcp, handle_memory,
     handle_orchestration, handle_pair, handle_plugin, handle_rules, handle_secrets, handle_shield,
     handle_skills, handle_vm,
 };
@@ -223,6 +224,21 @@ enum Commands {
     Vm {
         #[command(subcommand)]
         action: VmAction,
+    },
+    /// External Chromium CDP browser sessions and security guards
+    Browser {
+        #[command(subcommand)]
+        action: BrowserAction,
+    },
+    /// Android and iOS mobile emulator device leases
+    Emulator {
+        #[command(subcommand)]
+        action: EmulatorAction,
+    },
+    /// Cross-platform Computer Use capabilities and safety guards
+    Computer {
+        #[command(subcommand)]
+        action: ComputerAction,
     },
 }
 
@@ -1069,6 +1085,15 @@ async fn main() -> ExitCode {
         Commands::Host { action } => handle_host(&runtime, global_url.as_deref(), action).await,
         Commands::Pair { action } => handle_pair(&runtime, global_url.as_deref(), action).await,
         Commands::Vm { action } => handle_vm(&runtime, global_url.as_deref(), action).await,
+        Commands::Browser { action } => {
+            handle_browser(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Emulator { action } => {
+            handle_emulator(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Computer { action } => {
+            handle_computer(&runtime, global_url.as_deref(), action).await
+        }
     }
 }
 

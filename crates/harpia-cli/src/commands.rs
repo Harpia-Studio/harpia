@@ -2294,3 +2294,221 @@ pub async fn handle_vm(runtime: &HarpiaRuntime, url: Option<&str>, action: VmAct
         }
     }
 }
+
+#[derive(Debug, Subcommand)]
+pub enum BrowserAction {
+    /// Detect installed external Chromium/Chrome binaries
+    Binaries,
+    /// Create a per-worktree isolated browser CDP session
+    Create {
+        workspace_id: String,
+        #[arg(long)]
+        initial_url: Option<String>,
+    },
+    /// Navigate an active browser session (blocks file://, javascript:, chrome://)
+    Navigate {
+        session_id: String,
+        target_url: String,
+    },
+    /// List active browser sessions
+    List,
+    /// Close a browser session
+    Close { session_id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EmulatorAction {
+    /// Acquire an exclusive per-worktree lease on an Android/iOS emulator device
+    Acquire {
+        workspace_id: String,
+        #[arg(long, default_value = "android")]
+        platform: String,
+        device_serial: String,
+    },
+    /// Release an emulator device lease (must match owning workspace_id)
+    Release {
+        workspace_id: String,
+        device_serial: String,
+    },
+    /// List active emulator leases
+    List,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ComputerAction {
+    /// Show OS Computer Use accessibility & screen-capture capabilities
+    Capabilities,
+    /// Evaluate Computer Use safety guards (password managers & dangerous shortcuts)
+    GuardCheck {
+        #[arg(long, default_value = "click")]
+        action: String,
+        #[arg(long)]
+        target_app: Option<String>,
+        #[arg(long)]
+        hotkey: Option<String>,
+        #[arg(long)]
+        allow_dangerous_shortcuts: bool,
+    },
+}
+
+pub async fn handle_browser(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: BrowserAction,
+) -> ExitCode {
+    match action {
+        BrowserAction::Binaries => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "browser.binaries",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        BrowserAction::Create {
+            workspace_id,
+            initial_url,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "browser.session.create",
+                serde_json::json!({
+                    "workspaceId": workspace_id,
+                    "initialUrl": initial_url,
+                    "profileKind": "isolated",
+                    "trustLocalhostSelfSigned": false
+                }),
+                true,
+            )
+            .await
+        }
+        BrowserAction::Navigate {
+            session_id,
+            target_url,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "browser.session.navigate",
+                serde_json::json!({ "sessionId": session_id, "url": target_url }),
+                true,
+            )
+            .await
+        }
+        BrowserAction::List => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "browser.session.list",
+                serde_json::Value::Null,
+                true,
+            )
+            .await
+        }
+        BrowserAction::Close { session_id } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "browser.session.close",
+                serde_json::json!({ "sessionId": session_id }),
+                true,
+            )
+            .await
+        }
+    }
+}
+
+pub async fn handle_emulator(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: EmulatorAction,
+) -> ExitCode {
+    match action {
+        EmulatorAction::Acquire {
+            workspace_id,
+            platform,
+            device_serial,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "emulator.lease.acquire",
+                serde_json::json!({
+                    "workspaceId": workspace_id,
+                    "platform": platform,
+                    "deviceSerial": device_serial
+                }),
+                true,
+            )
+            .await
+        }
+        EmulatorAction::Release {
+            workspace_id,
+            device_serial,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "emulator.lease.release",
+                serde_json::json!({
+                    "workspaceId": workspace_id,
+                    "deviceSerial": device_serial
+                }),
+                true,
+            )
+            .await
+        }
+        EmulatorAction::List => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "emulator.lease.list",
+                serde_json::Value::Null,
+                true,
+            )
+            .await
+        }
+    }
+}
+
+pub async fn handle_computer(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: ComputerAction,
+) -> ExitCode {
+    match action {
+        ComputerAction::Capabilities => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "computer.capabilities",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        ComputerAction::GuardCheck {
+            action,
+            target_app,
+            hotkey,
+            allow_dangerous_shortcuts,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "computer.guard.check",
+                serde_json::json!({
+                    "action": action,
+                    "targetApp": target_app,
+                    "hotkey": hotkey,
+                    "allowDangerousShortcuts": allow_dangerous_shortcuts
+                }),
+                false,
+            )
+            .await
+        }
+    }
+}
