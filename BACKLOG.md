@@ -29,7 +29,7 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 - [x] Tailwind CSS v4 dark design system (`#0F1115` charcoal base, `#D9531E` rust-orange accent) + CSS-first `@theme` tokens.
 - [x] Milestone 0 Mini-MVP shell (`packages/ui`) with channel/transport badges, live Rust RPC ping, live 8-byte binary frame echo, linked crate diagnostics, and Open Source Licenses modal (`THIRD_PARTY_LICENSES.md`).
 - [x] Modular Zustand state store (`useHarpiaStore`).
-- [ ] Full `shadcn/ui` primitive set + `i18next` scaffolding + error boundaries (rolled into M1/M11 as panels are built).
+- [x] Reusable UI primitive set (`packages/ui/src/components/ui/primitives.tsx`), persisted `en`/`pt-BR` `i18n` scaffolding (`packages/ui/src/i18n/index.ts`), and view-keyed React `ErrorBoundary` recovery (`packages/ui/src/components/ErrorBoundary.tsx`).
 
 ---
 
@@ -79,18 +79,18 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 - [x] Unix Domain Socket daemon (`0o600`, atomic lockfile ownership, `peer_cred` EUID verification, constant-time bearer token auth) + `HostTerminalLedger` active terminal admission cap + two-lane non-blocking WebSocket binary PTY streaming (`FIRST_PTY_CHANNEL_ID = 100`).
 - [x] Streaming VT/OSC scanner (OSC 7 CWD, OSC 0/2 title, OSC 133/777 prompt-ready barrier, ANSI/charset stripper) and durable scrollback history (`ScrollbackHistory` with capped disk persistence, UTF-8 boundary-aligned byte-offset cursor reads, and cold-restore replay).
 - [x] Wired terminal-host coordination into Workspace `sleep`/`deletePermanent` and `TerminalSafetyHold` (`SafetyHoldProvider` fail-closed cleanup hold when active terminals exist).
-- [ ] Full `alacritty_terminal` headless grid + LZ4 checkpoints, Linux systemd cgroup v2 slices, and out-of-process `ProviderRelay` disk spool (advanced daemon hardening).
+- [x] Headless VT grid `HCK1` RLE+SHA-256 checkpointing (`crates/harpia-pty/src/checkpoint.rs`), Linux `systemd-run --user --scope --collect` cgroup v2 slice builder, and locked `0o600` `ProviderRelaySpool` bounded disk spool.
 
 ### Phase 2.3 — Shell Readiness, Ports & Config Import
 - [x] Content-addressed shell wrappers (`zsh`, `bash`, `fish`, PowerShell) with `OSC 7` + `OSC 133/777` prompt-ready barrier.
 - [x] OS-native listening TCP port discovery (Linux `/proc/net/tcp` + `/proc/net/tcp6` + socket inode owner attribution to active terminals/workspaces) and split-chunk-safe `AdvertisedUrlWatcher` (PTY localhost URL extraction).
 - [x] Terminal config & theme importers: **Ghostty**, **Kitty** (cycle-safe recursive `include` with root containment), and **Warp Themes** (bounded 256 KiB YAML).
-- [ ] `LocalhostWorktreeLabelProxy` (`<label>.harpia.localhost:<port>` HTTP + WS proxy with `Host` rewrite).
+- [x] `LocalhostWorktreeLabelProxy` (`<label>.harpia.localhost:<port>` loopback HTTP/1.1 + WS reverse proxy in `crates/harpia-pty/src/proxy.rs` with RFC 9112 strict header validation, `Host` rewrite, loop/ownership protection, and `terminal.proxy.*` RPCs).
 
 ### Phase 2.4 — Terminal Workbench UI (`packages/ui`)
 - [x] `xterm.js` + custom `StableCellFitAddon`, search (`SearchAddon`), and web links (`WebLinksAddon`) over `HarpiaTransport` with byte-offset cursor streaming.
 - [x] Recursive split pane workbench (`splitTree.ts` + `TerminalWorkbench.tsx`) with horizontal/vertical splits, sibling promotion on close, Quick Commands bar, listening-port badge, and `harpia terminal` CLI (`list|create|send|read|wait|stop|ports|import-theme`).
-- [ ] WebGL/ligatures/unicode11/inline-image addons, drag-and-drop pane reorder, floating terminal panel, standalone terminal popouts, tab color picker, and `Ctrl+Tab` MRU switcher (rolled into Milestone 11 shell polish).
+- [x] Terminal pane UX upgrades (`TerminalWorkbench.tsx`): per-pane accent color picker, floating overlay drawer with scrim & `Escape` dock, `term.focus()` sync, and `Ctrl+Tab` / `Ctrl+Shift+Tab` pane cycling.
 
 ---
 

@@ -53,6 +53,7 @@ import type {
   WorkspaceSpaceReport,
 } from "@harpia/protocol";
 import type { SettingsTabId, StatusBarVisibility } from "../store/useHarpiaStore";
+import type { HarpiaLocale } from "../i18n";
 
 export interface SettingsModalProps {
   open: boolean;
@@ -62,12 +63,14 @@ export interface SettingsModalProps {
   appRailVisible: boolean;
   sidebarOpen: boolean;
   sidebarWidth: number;
+  locale: HarpiaLocale;
   statusBarVisibility: StatusBarVisibility;
   onSelectTab: (tab: SettingsTabId) => void;
   onClose: () => void;
   onSetAppRailVisible: (v: boolean) => void;
   onSetSidebarOpen: (v: boolean) => void;
   onSetSidebarWidth: (w: number) => void;
+  onSetLocale: (l: HarpiaLocale) => void;
   onToggleStatusBarWidget: (key: keyof StatusBarVisibility) => void;
 }
 
@@ -140,12 +143,14 @@ export function SettingsModal({
   appRailVisible,
   sidebarOpen,
   sidebarWidth,
+  locale,
   statusBarVisibility,
   onSelectTab,
   onClose,
   onSetAppRailVisible,
   onSetSidebarOpen,
   onSetSidebarWidth,
+  onSetLocale,
   onToggleStatusBarWidget,
 }: SettingsModalProps) {
   const [loading, setLoading] = useState(false);
@@ -752,6 +757,20 @@ export function SettingsModal({
                             aria-label="Sidebar width"
                             className="w-44 accent-[#D9531E]"
                           />
+                        </div>
+                        <div className="flex items-center justify-between gap-4">
+                          <label htmlFor="harpia-locale-select" className="text-harpia-muted">
+                            Interface Language
+                          </label>
+                          <select
+                            id="harpia-locale-select"
+                            value={locale}
+                            onChange={(e) => onSetLocale(e.target.value as HarpiaLocale)}
+                            className="rounded-md border border-harpia-border bg-harpia-surface px-2.5 py-1 text-xs text-harpia-text"
+                          >
+                            <option value="en">English</option>
+                            <option value="pt-BR">Português (Brasil)</option>
+                          </select>
                         </div>
                       </div>
                     </div>

@@ -43,7 +43,7 @@ use harpia_protocol::{
     WaitTerminalParams, WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams,
     WriteTerminalParams, WriteWorkspaceFileParams,
 };
-use harpia_pty::{PtyError, PtyManager, import_terminal_theme};
+use harpia_pty::{LocalhostWorktreeLabelProxy, PtyError, PtyManager, import_terminal_theme};
 use harpia_vault::VaultManager;
 use harpia_vault::cli_vault::classify_cli_command;
 use harpia_vault::shield::evaluate_file_guard;
@@ -115,6 +115,7 @@ pub struct HarpiaRuntime {
     automation_ui: Arc<AutomationUiManager>,
     diagnostics: Arc<DiagnosticsEngine>,
     pty: Arc<PtyManager>,
+    label_proxy: Arc<LocalhostWorktreeLabelProxy>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
 }
 
@@ -151,6 +152,7 @@ impl HarpiaRuntime {
             automation_ui: Arc::new(AutomationUiManager::new()),
             diagnostics: Arc::new(DiagnosticsEngine::new()),
             pty,
+            label_proxy: Arc::new(LocalhostWorktreeLabelProxy::new()),
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
         }
     }
@@ -1723,6 +1725,41 @@ impl HarpiaRuntime {
                     )
                 })
             }
+            "terminal.proxy.register" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let label = p
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing label".to_owned())?;
+                    let workspace_id = p
+                        .get("workspaceId")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing workspaceId".to_owned())?;
+                    let target_port = p
+                        .get("targetPort")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|n| u16::try_from(n).ok())
+                        .ok_or_else(|| "missing or invalid targetPort".to_owned())?;
+                    rt.label_proxy
+                        .register_route(label, workspace_id, target_port)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "terminal.proxy.unregister" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let label = p
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing label".to_owned())?;
+                    let workspace_id = p.get("workspaceId").and_then(|v| v.as_str());
+                    rt.label_proxy
+                        .unregister_route(label, workspace_id)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "terminal.proxy.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.label_proxy.list_routes().map_err(|e| e.to_string())
+            }),
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,

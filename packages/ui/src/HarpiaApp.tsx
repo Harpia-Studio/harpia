@@ -39,6 +39,8 @@ import { CommandPalette } from "./components/CommandPalette";
 import { AgentDashboard } from "./components/AgentDashboard";
 import { StatusBar } from "./components/StatusBar";
 import { SettingsModal } from "./components/SettingsModal";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { translate } from "./i18n";
 
 export interface HarpiaAppProps {
   transport: HarpiaTransport;
@@ -82,6 +84,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
     appRailVisible,
     sidebarOpen,
     sidebarWidth,
+    locale,
     commandPaletteOpen,
     commandPaletteMode,
     settingsOpen,
@@ -102,6 +105,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
     setAppRailVisible,
     setSidebarOpen,
     setSidebarWidth,
+    setLocale,
     openCommandPalette,
     closeCommandPalette,
     openSettings,
@@ -342,19 +346,19 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
 
               <RailButton
                 active={activeView === "workspace"}
-                label="Workspaces"
+                label={translate(locale, "nav.workspaces")}
                 icon={FolderGit2}
                 onClick={() => setActiveView("workspace")}
               />
               <RailButton
                 active={activeView === "dashboard"}
-                label="Agent Dashboard"
+                label={translate(locale, "nav.dashboard")}
                 icon={LayoutGrid}
                 onClick={() => setActiveView("dashboard")}
               />
               <RailButton
                 active={activeView === "diagnostics"}
-                label="Core Diagnostics"
+                label={translate(locale, "nav.diagnostics")}
                 icon={Activity}
                 onClick={() => setActiveView("diagnostics")}
               />
@@ -405,7 +409,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
                   className="inline-flex items-center gap-1 rounded-md bg-harpia-accent px-2 py-1 text-[11px] font-semibold text-white hover:bg-harpia-accent-hover"
                 >
                   <Plus className="h-3 w-3" />
-                  Project
+                  {translate(locale, "sidebar.addProject")}
                 </button>
               </div>
 
@@ -586,7 +590,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <Archive className="h-3.5 w-3.5" />
-                    Recently Deleted
+                    {translate(locale, "sidebar.recentlyDeleted")}
                   </span>
                   <span className="harpia-tabular rounded bg-harpia-bg px-1.5 py-0.5 text-[10px]">
                     {deletedWorkspaces.length}
@@ -753,10 +757,10 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
               >
                 {(
                   [
-                    { id: "chat", label: "Chat", icon: MessageSquare },
-                    { id: "terminal", label: "Terminal", icon: Terminal },
-                    { id: "editor", label: "Code & Diff", icon: Code2 },
-                    { id: "overview", label: "Overview", icon: HardDrive },
+                    { id: "chat", label: translate(locale, "tabs.chat"), icon: MessageSquare },
+                    { id: "terminal", label: translate(locale, "tabs.terminal"), icon: Terminal },
+                    { id: "editor", label: translate(locale, "tabs.editor"), icon: Code2 },
+                    { id: "overview", label: translate(locale, "tabs.overview"), icon: HardDrive },
                   ] as const
                 ).map((tab) => {
                   const Icon = tab.icon;
@@ -795,7 +799,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
                 title="Command Palette (Ctrl+K)"
               >
                 <Search className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">Search</span>
+                <span className="hidden lg:inline">{translate(locale, "actions.search")}</span>
                 <kbd className="rounded bg-harpia-elevated px-1 font-mono text-[10px]">Ctrl+K</kbd>
               </button>
 
@@ -843,37 +847,61 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
             ) : null}
 
             {activeView === "dashboard" ? (
-              <AgentDashboard
-                transport={transport}
-                workspaces={workspaces}
-                onRevealWorkspace={(wsId) => {
-                  setSelectedWorkspaceId(wsId);
-                  setActiveWorkbenchTab("chat");
-                }}
-              />
+              <ErrorBoundary
+                key={`dashboard:${selectedWorkspaceId ?? "none"}`}
+                title="Agent Dashboard failed to render"
+              >
+                <AgentDashboard
+                  transport={transport}
+                  workspaces={workspaces}
+                  onRevealWorkspace={(wsId) => {
+                    setSelectedWorkspaceId(wsId);
+                    setActiveWorkbenchTab("chat");
+                  }}
+                />
+              </ErrorBoundary>
             ) : activeView === "workspace" ? (
               selectedWorkspace ? (
                 activeWorkbenchTab === "chat" ? (
-                  <AgentChatWorkbench
-                    transport={transport}
-                    workspaceId={selectedWorkspace.id}
-                    isGitWorkspace={selectedWorkspace.kind === "worktree"}
-                    isSleeping={selectedWorkspace.isSleeping}
-                    onLaunchedTerminal={() => setActiveWorkbenchTab("terminal")}
-                    onCheckpointRestored={() => void refreshGitStatus(transport, selectedWorkspace.id)}
-                  />
+                  <ErrorBoundary
+                    key={`chat:${selectedWorkspace.id}`}
+                    title="Agent Chat failed to render"
+                  >
+                    <AgentChatWorkbench
+                      transport={transport}
+                      workspaceId={selectedWorkspace.id}
+                      isGitWorkspace={selectedWorkspace.kind === "worktree"}
+                      isSleeping={selectedWorkspace.isSleeping}
+                      onLaunchedTerminal={() => setActiveWorkbenchTab("terminal")}
+                      onCheckpointRestored={() =>
+                        void refreshGitStatus(transport, selectedWorkspace.id)
+                      }
+                    />
+                  </ErrorBoundary>
                 ) : activeWorkbenchTab === "terminal" ? (
-                  <TerminalWorkbench
-                    transport={transport}
-                    workspaceId={selectedWorkspace.id}
-                    workspacePath={selectedWorkspace.path}
-                  />
+                  <ErrorBoundary
+                    key={`terminal:${selectedWorkspace.id}`}
+                    title="Terminal Workbench failed to render"
+                  >
+                    <TerminalWorkbench
+                      key={selectedWorkspace.id}
+                      transport={transport}
+                      workspaceId={selectedWorkspace.id}
+                      workspacePath={selectedWorkspace.path}
+                    />
+                  </ErrorBoundary>
                 ) : activeWorkbenchTab === "editor" ? (
-                  <CodeAndDiffWorkbench
-                    transport={transport}
-                    workspaceId={selectedWorkspace.id}
-                    isGitWorkspace={selectedWorkspace.kind === "worktree"}
-                  />
+                  <ErrorBoundary
+                    key={`editor:${selectedWorkspace.id}`}
+                    title="Code & Diff failed to render"
+                  >
+                    <CodeAndDiffWorkbench
+                      key={selectedWorkspace.id}
+                      transport={transport}
+                      workspaceId={selectedWorkspace.id}
+                      isGitWorkspace={selectedWorkspace.kind === "worktree"}
+                    />
+                  </ErrorBoundary>
                 ) : (
                   <div className="space-y-4">
                     <section className="rounded-xl border border-harpia-border bg-harpia-surface p-5">
@@ -1165,12 +1193,14 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
         appRailVisible={appRailVisible}
         sidebarOpen={sidebarOpen}
         sidebarWidth={sidebarWidth}
+        locale={locale}
         statusBarVisibility={statusBarVisibility}
         onSelectTab={setSettingsTab}
         onClose={closeSettings}
         onSetAppRailVisible={setAppRailVisible}
         onSetSidebarOpen={setSidebarOpen}
         onSetSidebarWidth={setSidebarWidth}
+        onSetLocale={setLocale}
         onToggleStatusBarWidget={toggleStatusBarWidget}
       />
 

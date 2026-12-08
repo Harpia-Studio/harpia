@@ -4,6 +4,9 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import {
   Columns2,
+  Maximize2,
+  Minimize2,
+  Palette,
   Play,
   Plus,
   Radio,
@@ -65,6 +68,7 @@ interface SingleTerminalPaneProps {
   transport: HarpiaTransport;
   session: TerminalSessionInfo;
   focused: boolean;
+  accentColor: string;
   onFocus: () => void;
   onSplit: (dir: SplitDirection) => void;
   onClose: () => void;
@@ -74,13 +78,21 @@ function SingleTerminalPane({
   transport,
   session,
   focused,
+  accentColor,
   onFocus,
   onSplit,
   onClose,
 }: SingleTerminalPaneProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<Terminal | null>(null);
   const lastOffsetRef = useRef<number>(0);
   const lastDimsRef = useRef<{ cols: number; rows: number } | null>(null);
+
+  useEffect(() => {
+    if (focused) {
+      termRef.current?.focus();
+    }
+  }, [focused]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -100,7 +112,14 @@ function SingleTerminalPane({
     term.loadAddon(fitAddon);
     term.loadAddon(webLinks);
     term.loadAddon(searchAddon);
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.ctrlKey && event.key === "Tab") {
+        return false;
+      }
+      return true;
+    });
     term.open(host);
+    termRef.current = term;
 
     const syncSize = () => {
       const dims = fitAddon.proposeDimensions();
@@ -176,6 +195,7 @@ function SingleTerminalPane({
       if (timerId !== null) window.clearTimeout(timerId);
       resizeObserver.disconnect();
       dataSub.dispose();
+      termRef.current = null;
       term.dispose();
     };
   }, [session.id, transport]);
@@ -183,13 +203,14 @@ function SingleTerminalPane({
   return (
     <div
       onMouseDown={onFocus}
+      style={focused ? { borderColor: `${accentColor}99` } : undefined}
       className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-[#0B0D11] ${
-        focused ? "border-[#D9531E]/60" : "border-harpia-border"
+        focused ? "" : "border-harpia-border"
       }`}
     >
       <div className="flex items-center justify-between border-b border-harpia-border bg-[#12151b] px-2.5 py-1 text-[11px]">
         <div className="flex min-w-0 items-center gap-1.5">
-          <TerminalIcon className="h-3 w-3 shrink-0 text-[#D9531E]" />
+          <TerminalIcon className="h-3 w-3 shrink-0" style={{ color: accentColor }} />
           <span className="truncate font-medium text-white">{session.title}</span>
           <span className="text-harpia-muted">#{session.ptyId}</span>
           {session.fgProcess && (
@@ -249,8 +270,43 @@ export function TerminalWorkbench({
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [ports, setPorts] = useState<ListeningPortInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [floating, setFloating] = useState(false);
+  const [tabColorById, setTabColorById] = useState<Record<string, string>>({});
   const mutationEpochRef = useRef<number>(0);
   const inFlightMutationsRef = useRef<number>(0);
+
+  const TAB_COLORS = ["#D9531E", "#10B981", "#38BDF8", "#A855F7", "#F59E0B"];
+
+  // Ctrl+Tab / Ctrl+Shift+Tab switcher across all open terminal panes + Escape to dock floating panel
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (floating && event.key === "Escape") {
+        event.preventDefault();
+        setFloating(false);
+        return;
+      }
+      if (event.ctrlKey && event.key === "Tab") {
+        const leaves = collectLeafIds(tree);
+        if (leaves.length < 2) return;
+        event.preventDefault();
+        const currIdx = focusedId ? leaves.indexOf(focusedId) : 0;
+        const delta = event.shiftKey ? -1 : 1;
+        const nextIdx = (currIdx + delta + leaves.length) % leaves.length;
+        const nextId = leaves[nextIdx];
+        if (nextId) setFocusedId(nextId);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [tree, focusedId, floating]);
+
+  const cycleTabColor = (id: string) => {
+    setTabColorById((prev) => {
+      const curr = prev[id];
+      const nextIdx = curr ? (TAB_COLORS.indexOf(curr) + 1) % TAB_COLORS.length : 0;
+      return { ...prev, [id]: TAB_COLORS[nextIdx] ?? "#D9531E" };
+    });
+  };
 
   // Pure synchronization of focusedId whenever `tree` changes (never call setState inside updaters).
   useEffect(() => {
@@ -409,6 +465,7 @@ export function TerminalWorkbench({
           transport={transport}
           session={sess}
           focused={focusedId === node.terminalId}
+          accentColor={tabColorById[node.terminalId] ?? "#D9531E"}
           onFocus={() => setFocusedId(node.terminalId)}
           onSplit={(dir) => void spawnTerminal(node.terminalId, dir)}
           onClose={() => void handleClosePane(node.terminalId)}
@@ -429,10 +486,25 @@ export function TerminalWorkbench({
   };
 
   return (
-    <section className="flex h-[380px] flex-col rounded-xl border border-harpia-border bg-harpia-surface p-3">
+    <>
+      {floating ? (
+        <div
+          aria-hidden="true"
+          onClick={() => setFloating(false)}
+          className="fixed inset-0 z-[44] bg-black/60"
+        />
+      ) : null}
+      <section
+        className={`flex flex-col rounded-xl border border-harpia-border bg-harpia-surface p-3 ${
+          floating ? "fixed inset-6 z-[45] shadow-2xl" : "h-[380px]"
+        }`}
+      >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <TerminalIcon className="h-4 w-4 text-[#D9531E]" />
+          <TerminalIcon
+            className="h-4 w-4"
+            style={{ color: (focusedId && tabColorById[focusedId]) || "#D9531E" }}
+          />
           <h2 className="text-xs font-semibold uppercase tracking-wider text-harpia-muted">
             Native PTY Workbench
           </h2>
@@ -445,6 +517,26 @@ export function TerminalWorkbench({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {focusedId ? (
+            <button
+              type="button"
+              aria-label="Cycle terminal tab accent color"
+              title="Cycle tab color"
+              onClick={() => cycleTabColor(focusedId)}
+              className="rounded-md border border-harpia-border bg-harpia-bg p-1 text-harpia-muted hover:text-white"
+            >
+              <Palette className="h-3 w-3" />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label={floating ? "Dock terminal panel" : "Float terminal panel"}
+            title={floating ? "Dock panel" : "Float panel"}
+            onClick={() => setFloating((prev) => !prev)}
+            className="rounded-md border border-harpia-border bg-harpia-bg p-1 text-harpia-muted hover:text-white"
+          >
+            {floating ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+          </button>
           {tree &&
             QUICK_COMMANDS.map((qc) => (
               <button
@@ -492,6 +584,7 @@ export function TerminalWorkbench({
           </button>
         </div>
       )}
-    </section>
+      </section>
+    </>
   );
 }

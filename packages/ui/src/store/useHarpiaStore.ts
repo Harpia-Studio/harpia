@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { loadPersistedLocale, persistLocale, type HarpiaLocale } from "../i18n";
 import type {
   AddProjectParams,
   CreateWorkspaceParams,
@@ -72,6 +73,7 @@ interface HarpiaUiState {
   appRailVisible: boolean;
   sidebarOpen: boolean;
   sidebarWidth: number;
+  locale: HarpiaLocale;
   commandPaletteOpen: boolean;
   commandPaletteMode: "all" | "workspaces";
   settingsOpen: boolean;
@@ -92,6 +94,7 @@ interface HarpiaUiState {
   setAppRailVisible: (visible: boolean) => void;
   setSidebarOpen: (open: boolean) => void;
   setSidebarWidth: (width: number) => void;
+  setLocale: (locale: HarpiaLocale) => void;
   openCommandPalette: (mode?: "all" | "workspaces") => void;
   closeCommandPalette: () => void;
   openSettings: (tab?: SettingsTabId) => void;
@@ -142,6 +145,7 @@ export const useHarpiaStore = create<HarpiaUiState>((set, get) => ({
   appRailVisible: true,
   sidebarOpen: true,
   sidebarWidth: 272,
+  locale: loadPersistedLocale(),
   commandPaletteOpen: false,
   commandPaletteMode: "all",
   settingsOpen: false,
@@ -211,6 +215,10 @@ export const useHarpiaStore = create<HarpiaUiState>((set, get) => ({
   setAppRailVisible: (visible) => set({ appRailVisible: visible }),
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
   setSidebarWidth: (width) => set({ sidebarWidth: Math.max(210, Math.min(420, Math.round(width))) }),
+  setLocale: (locale) => {
+    persistLocale(locale);
+    set({ locale });
+  },
   openCommandPalette: (mode = "all") =>
     set({ commandPaletteOpen: true, commandPaletteMode: mode }),
   closeCommandPalette: () => set({ commandPaletteOpen: false }),
