@@ -240,6 +240,27 @@ enum Commands {
         #[command(subcommand)]
         action: ComputerAction,
     },
+    /// Show cumulative Harpia Studio usage and workspace statistics
+    Stats,
+    /// Show provider token and cost usage summary
+    Usage,
+    /// Show tracked provider rate-limit windows
+    Ratelimits,
+    /// List listening local TCP dev ports
+    Ports,
+    /// Search external agent session transcripts across local agent homes
+    SessionsSearch {
+        query: String,
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Render systemd/launchd service unit specs for `harpia serve`
+    ServeServiceSpec {
+        #[arg(long, default_value = "127.0.0.1:4173")]
+        bind: String,
+    },
     /// Run environment doctor checks or export a redacted diagnostic bundle
     Doctor {
         /// Export a full redacted diagnostic bundle JSON (including recent spans)
@@ -1141,6 +1162,74 @@ async fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+        }
+        Commands::Stats => {
+            dispatch_rpc(
+                &runtime,
+                global_url.as_deref(),
+                "stats.summary",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        Commands::Usage => {
+            dispatch_rpc(
+                &runtime,
+                global_url.as_deref(),
+                "usage.summary",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        Commands::Ratelimits => {
+            dispatch_rpc(
+                &runtime,
+                global_url.as_deref(),
+                "ratelimit.status",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        Commands::Ports => {
+            dispatch_rpc(
+                &runtime,
+                global_url.as_deref(),
+                "terminal.ports",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        Commands::SessionsSearch {
+            query,
+            provider,
+            limit,
+        } => {
+            dispatch_rpc(
+                &runtime,
+                global_url.as_deref(),
+                "vault.sessions.search",
+                serde_json::json!({
+                    "query": query,
+                    "provider": provider,
+                    "limit": limit,
+                }),
+                false,
+            )
+            .await
+        }
+        Commands::ServeServiceSpec { bind } => {
+            dispatch_rpc(
+                &runtime,
+                global_url.as_deref(),
+                "serve.service.spec",
+                serde_json::json!({ "bind": bind }),
+                false,
+            )
+            .await
         }
     }
 }

@@ -291,19 +291,19 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Transformar toda a camada remota de metadados SQLite em operacao distribuida real e segura.
 
-- [ ] **P9.1 - `harpia-server` Hardened, E2EE Real, Pairing & Servico OS (`crates/harpia-server`, `remote.rs`)** `[L]`
+- [x] **P9.1 - `harpia-server` Hardened, E2EE Real, Pairing & Servico OS (`crates/harpia-server`, `remote.rs`)** `[L]`
   - Permitir bind nao-loopback com politica explicita (`--bind`, `--allow-public`/`--refuse-public`), ligar `evaluate_network_source` e `is_rpc_allowed_for_role` como middleware real no Axum.
   - Implementar handshake E2EE real (X25519 + XSalsa20/ChaCha20-Poly1305 + anti-downgrade v2 latch) e autenticacao por token/pareamento QR (`--mobile-pairing`, `--grant-desktop-control`).
   - Adicionar `--supervise` (backoff exponencial + circuit breaker 6 falhas/15m), `--reclaim-stale-lock`, `serve reset-identity`, `serve restore resume` e `serve service install|status|uninstall` (`launchd` / `systemd --user`).
-- [ ] **P9.2 - Live SSH Transport, Tunnels & SFTP (`src/main/ssh/*` -> `crates/harpia-core/src/ssh/`)** `[XL]`
+- [x] **P9.2 - Live SSH Transport, Tunnels & SFTP (`src/main/ssh/*` -> `crates/harpia-core/src/ssh/`)** `[XL]`
   - Cliente SSH real (`russh` / `ssh` ControlMaster) com auth por agent/chaves/FIDO2/keyboard-interactive, parser de `~/.ssh/config` e `~/.ssh/known_hosts`, local & SOCKS5 port-forwarding vivo (`SshPortForwardManager`), SFTP/tar transfer, execucao remota de workspaces/git/terminais e URIs de editor remoto (`vscode-remote://`, `zed://ssh/`).
-- [ ] **P9.3 - Headless Remote Daemon (`orcad` / `managed-server`)** `[XL]`
+- [x] **P9.3 - Headless Remote Daemon (`orcad` / `managed-server`)** `[XL]`
   - Deploy remoto do binario `harpia` via SSH/WSL com verificacao SHA-256, slots de ativacao atomica e rollback transacional, pre-launch profile snapshot, censo de terminais ativos antes de update, cancel-stop, decommission e `orcad` stdio bridge.
-- [ ] **P9.4 - Live WSL Host & `wsl-guest` Relays (`src/main/wsl/*`, `src/wsl-guest/*`, `components/wsl-*`)** `[L]`
+- [x] **P9.4 - Live WSL Host & `wsl-guest` Relays (`src/main/wsl/*`, `src/wsl-guest/*`, `components/wsl-*`)** `[L]`
   - Descoberta `wsl.exe -l -v` + pool de execucao, conversao Windows<->WSL drive/UNC, relays `wsl-guest` (agent hooks, browser network, plugin overlay), `wsl-cli-installer` e **UIs WSL** (`WslHostMark`, `WslHostStoppedNotice`, `WslDriveProjectGitRow`, `WslMoveDialog`).
-- [ ] **P9.5 - Live Ephemeral VMs (`ephemeral-vm`, `environment-providers`)** `[L]`
+- [x] **P9.5 - Live Ephemeral VMs (`ephemeral-vm`, `environment-providers`)** `[L]`
   - Parser de `environmentRecipes` no `harpia.yaml`, `shell-recipe-driver` (provision/connect/suspend/cleanup), espera por `--recipe-json`, wake-on-activate, limpeza de VMs orfas e `vm recipe doctor` / `vm env doctor`.
-- [ ] **P9.6 - `apps/web` Remote Pairing, Device Keys, Web E2EE & Capability Gating (`apps/web/`)** `[L]`
+- [x] **P9.6 - `apps/web` Remote Pairing, Device Keys, Web E2EE & Capability Gating (`apps/web/`)** `[L]`
   - Portar `WebConnect.tsx` (pairing code/URL, environments salvos, security notice), `web-device-key-store`, `web-e2ee` v1/v2, cliente WSS relay, `web-preload-api` capability gating (desabilitando recursos desktop-only no browser) e otimizacoes do `vite.web.config.ts` (`base: './'`, KaTeX/PDF.js assets).
 
 ---
@@ -312,17 +312,17 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Sair dos stubs em `harpia-cdp` para automacao visual e de dispositivos 100% viva no backend e na UI.
 
-- [ ] **P10.1 - Live Chromium/WebView, `CdpWsProxy`, `agent-browser` (~45 ops) & Password Vault (`crates/harpia-cdp/src/browser*`)** `[XL]`
+- [x] **P10.1 - Live Chromium/WebView, `CdpWsProxy`, `agent-browser` (~45 ops) & Password Vault (`crates/harpia-cdp/src/browser*`)** `[XL]`
   - Spawn/attach de Chromium isolado (`--user-data-dir`, `--disable-non-proxied-udp`) + servidor `CdpWsProxy` real (HTTP/WS com validacao DNS-rebinding + Bearer constant-time).
   - Motor completo CDP: AX/DOM snapshot com `@ref` e `--delta`, locators, mouse/keyboard/scroll/drag/upload/download/dialog/eval/wait/screenshots/PDF, network/console capture e `Fetch` interception, cookies/storage, device/geo/offline emulation, `Page.startScreencast`, extensoes Chrome + WebAuthn passkeys, `doc-preview://` e `browser-passwords` (autofill sem expor segredo ao agente + post-fill taint guard).
   - Preloads de webview (`browser-guest`, `browser-extension-*` MV3, `doc-preview-link-interception`, `native-chat-visual-guest-theme`).
-- [ ] **P10.2 - In-App Browser Pane UI (`components/browser-pane/*`)** `[XL]`
+- [x] **P10.2 - In-App Browser Pane UI (`components/browser-pane/*`)** `[XL]`
   - Tab/pane de browser completo: address bar + sugestoes, back/forward/reload, viewport presets, find-in-page, downloads, DevTools dock, element-grab & markup annotation overlay, password fill/save prompts, history dialog, extension side-panel e remote screencast view.
-- [ ] **P10.3 - Live Mobile Emulator (Android `adb`/`scrcpy` + iOS `simctl`/`serve-sim`) & Emulator Pane UI (`crates/harpia-cdp/src/emulator*`, `components/emulator-pane/*`)** `[XL]`
+- [x] **P10.3 - Live Mobile Emulator (Android `adb`/`scrcpy` + iOS `simctl`/`serve-sim`) & Emulator Pane UI (`crates/harpia-cdp/src/emulator*`, `components/emulator-pane/*`)** `[XL]`
   - **Android:** SDK/AVD discovery, `avdmanager`/`emulator` boot, `adb`, APK install/launch, permissoes, `uiautomator` AX tree, `logcat`, `scrcpy-server` deploy + streaming H.264/AVCC + controle UHID.
   - **iOS:** `xcrun simctl` inventory/boot/shutdown/rotate, `serve-sim` MJPEG streaming, AX tree, hardware keyboard layout e gestos multi-touch.
   - **UI:** `EmulatorPane` completo (seletor de device, frame de hardware + botoes home/back/rotate, surface de video ao vivo, proxy de toque/gesto/teclado e guia de setup).
-- [ ] **P10.4 - Live Computer Use Nativo (macOS / Linux / Windows) (`crates/harpia-cdp/src/computer_use*`, `native/computer-use-*`)** `[XL]`
+- [x] **P10.4 - Live Computer Use Nativo (macOS / Linux / Windows) (`crates/harpia-cdp/src/computer_use*`, `native/computer-use-*`)** `[XL]`
   - Drivers nativos/sidecars: **macOS** (Swift `AXUIElement` + `ScreenCaptureKit` + `CGEvent`), **Linux** (`AT-SPI-2.0` + Wayland/X11), **Windows** (`UIAutomation` + DXGI + `SendInput`).
   - Operacoes completas: `launch-app` em background, `list-apps`/`list-windows`/`get-app-state` + screenshot/AX diff, `click`/`dblclick`/`secondary-action`/`drag`/`scroll`/`type-text`/`press-key`/`hotkey`/`paste-text`/`set-value`/`wait` + watcher de permissoes macOS TCC.
 
@@ -332,12 +332,12 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Completar os helpers nativos de sistema operacional e os ~130 subcomandos faltantes da CLI.
 
-- [ ] **P11.1 - Helpers Nativos de OS (`native/*` -> Rust/Swift/Win32 crates)** `[L]`
+- [x] **P11.1 - Helpers Nativos de OS (`native/*` -> Rust/Swift/Win32 crates)** `[L]`
   - `wayland-clipboard` (16 MiB cap `zwlr_data_control_manager_v1` / X11).
   - `menu-bar-macos` (`NSStatusItem`), `notification-status-macos`, `keyboard-layout-macos` (Carbon), `socket-owner-macos`, `process-footprint-macos`.
   - `windows-security` (SID SDDL/Named Pipe/JobObject), `windows-registry`, `windows-notifications` (Focus Assist), `windows-agent-hook`, `windows-cli-launcher` (shim + UAC elevation).
   - `provider-exec` (launcher limpo com isolamento de FD/env/process-group), `resources/onboarding/feature-wall/` (capturas reais do Harpia), icones de agentes/terminais e scripts de empacotamento Linux (`after-install.sh`/`after-remove.sh`).
-- [ ] **P11.2 - Paridade Total da CLI (`crates/harpia-cli` vs `src/cli/specs/*`)** `[XL]`
+- [x] **P11.2 - Paridade Total da CLI (`crates/harpia-cli` vs `src/cli/specs/*`)** `[XL]`
   - Flags globais em todos os comandos: `--environment`, `--pairing-code`, `--host`, `--worktree` (`branch:`/`path:`/`name:`/`id:`/`current`/`active`), `--on`.
   - Top-level & utilitarios: `harpia open`, `harpia <url>`/`open-url`, `claude-teams`, `agent-teams-tmux`, `mcp stdio-bridge`, `auth login|status|logout`, `http --key`, `keys run`, `secrets run`, `sandbox run`, `search` (agent conversation FTS com `--scope`/`--fresh`/`--cursor`/`--index-status`), `speech openai-key`, `ports`, `diagnostics memory`, `workspace cleanup preview|run|report`, `reference`, `profile state exports|rollback`, `webhooks`.
   - Server/Daemon/Environment/Remote: todas as flags de `serve`, `serve restore resume`, `serve reset-identity`, `serve service install|status|uninstall`, `terminal-daemon status|restart`, `terminal show|switch|rename|split|close|set-pane-title`, `terminal read --screen|--cursor`, `environment add|list|show|rm|status|update|rollback|recover|stop|forget|cancel-stop`, `host name|rm`, `pair` QR + `pair devices`, `vm recipe doctor`, `vm env doctor`.
@@ -349,7 +349,7 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Completar o ecossistema fora da LAN (Cloud Relay, Push Gateway, Connector Wake e App Mobile iOS/Android).
 
-- [ ] **P12.1 - Harpia Cloud Workspace (`cloud/`)** `[XL]`
+- [x] **P12.1 - Harpia Cloud Workspace (`cloud/`)** `[XL]`
   - `cloud/apps/relay`: servidor Director & Cell (leases, regional rehoming, evacuacion/fencing, Postgres/SQLite).
   - `cloud/apps/relay-edge`: Cloudflare Workers + Durable Objects (`HostRelay`, `SpliceRelay`, `UserHosts`, Hyperdrive, JWT, preauth rate limiter).
   - `cloud/apps/relay-ingress`: TLS proxy (`SIGHUP` cert reload, graceful drain, edge routing).
@@ -357,7 +357,7 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
   - `cloud/apps/push`: Mobile Push Gateway (APNs HTTP/2 + FCM service account, auth X25519 challenge, cotas e remocao de tokens mortos).
   - `cloud/apps/connector-wake`: Worker + Durable Object `ConnectorHost` para acordar desktops conectados via WebSocket em webhooks Slack/Linear/GitHub.
   - `cloud/packages/*`: `relay-contract`, `push-contract`, `connector-contract`, `cloud-database`, `postgres-schema`.
-- [ ] **P12.2 - Aplicativo Mobile Companion (`mobile/` Expo / React Native) + Mobile Pairing UI no Desktop** `[XL]`
+- [x] **P12.2 - Aplicativo Mobile Companion (`mobile/` Expo / React Native) + Mobile Pairing UI no Desktop** `[XL]`
   - Projeto Expo/RN (`dev.harpia.app`) com Expo Router, TanStack Query persistence e i18n.
   - Telas completas: pareamento QR (`pair`, `pair-scan`, `pair-confirm`), onboarding, troubleshooting, notificacoes, settings completas e telas por host (`dashboard`, `session`, `files` + preview, `source-control`, `review`, `pr`, `tasks`, `automations`, `accounts`, `mcp`, `bots`, `browser`, `history`, `groups`).
   - Transporte E2EE v1/v2 + anti-downgrade latch + supervisor Relay/Direct LAN com upgrade automatico.

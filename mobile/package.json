@@ -1,0 +1,7 @@
+{
+  "name": "@harpia/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Harpia Studio Expo / React Native companion app for iOS and Android",
+  "main": "expo-router/entry"
+}

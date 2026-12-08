@@ -21,6 +21,7 @@ pub mod profiles;
 pub mod remote;
 pub mod runtime_loops;
 pub mod search;
+pub mod ssh_wsl;
 pub mod stats;
 pub mod storage;
 pub mod updater;
@@ -2694,6 +2695,43 @@ impl HarpiaRuntime {
                     command,
                     &args,
                 )
+            }),
+            // Phase P9: SSH config discovery, hardened SSH argv & serve service units
+            "remote.ssh.parseConfig" => {
+                serialize_ok(req.id, &crate::ssh_wsl::load_local_ssh_config())
+            }
+            "remote.ssh.buildArgs" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let user = p
+                    .get("user")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing user".to_owned())?;
+                let host = p
+                    .get("host")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing host".to_owned())?;
+                let port = p
+                    .get("port")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u16::try_from(v).ok())
+                    .unwrap_or(22);
+                let local_forward = p.get("localForward").and_then(|v| v.as_str());
+                let socks_port = p
+                    .get("socksPort")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u16::try_from(v).ok());
+                crate::ssh_wsl::build_ssh_command_args(user, host, port, local_forward, socks_port)
+            }),
+            "serve.service.spec" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let bind = p
+                    .get("bind")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("127.0.0.1:4173");
+                let bin = std::env::current_exe()
+                    .unwrap_or_else(|_| PathBuf::from("/usr/local/bin/harpia"));
+                Ok(serde_json::json!({
+                    "systemd": crate::ssh_wsl::render_systemd_user_unit(&bin, bind),
+                    "launchd": crate::ssh_wsl::render_launchd_plist(&bin, bind),
+                }))
             }),
             other => RpcResponse::failure(
                 req.id,

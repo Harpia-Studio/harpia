@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "Harpia Studio",
+    "slug": "harpia-studio",
+    "scheme": "harpia",
+    "version": "0.1.0",
+    "ios": {
+      "bundleIdentifier": "dev.harpia.app"
+    },
+    "android": {
+      "package": "dev.harpia.app"
+    }
+  }
+}
