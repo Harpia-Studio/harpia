@@ -70,7 +70,7 @@ export function SecretsVaultPane(): React.JSX.Element {
       <AgentSecretShieldInfoDialog
         open={shieldInfoOpen}
         onOpenChange={setShieldInfoOpen}
-        hiddenPathsCount={shield?.hiddenPaths.length ?? 0}
+        hiddenPathsCount={shield?.hiddenPaths?.length ?? 0}
         backend={shield?.backend ?? 'sandbox'}
       />
 
