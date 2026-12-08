@@ -32,8 +32,9 @@ See [`docs/testing-standards.md`](./docs/testing-standards.md):
 At the end of every milestone, execute this autonomous quality loop before marking the milestone complete:
 
 1. **Three Review Rounds:** Run 3 review rounds using a high-reasoning reviewer model (`pro` / Neon High) to analyze architecture, correctness, security, edge cases, and test quality, and resolve all valid findings with the medium-tier model (Neon Med).
-2. **Self-Testing (Dev + Unit + E2E):** Run `pnpm verify`, `sh scripts/lint/run.sh check`, unit/integration/E2E tests, and verify the running app (`pnpm dev` / `harpia serve` + `harpia` CLI) end-to-end.
-3. **Local Commit Only (Never Push):** Once all review rounds, tests, and Trust Pyramid gates pass, commit locally with clean Conventional Commits + gitmoji (no AI attribution). Never run `git push` unless the user explicitly asks.
+2. **Self-Testing (Dev + Unit + E2E):** Run `pnpm verify`, `sh scripts/lint/run.sh check`, unit/integration/E2E tests, and verify the running app (`pnpm dev` / `harpia serve` + `harpia` CLI) end-to-end autonomously (no need to leave `pnpm dev` open for the user).
+3. **Update `BACKLOG.md`:** Always update `BACKLOG.md` at the end of every milestone to check off completed items and keep remaining parity items accurate.
+4. **Local Commit Only (Never Push):** Once all review rounds, tests, `BACKLOG.md` updates, and Trust Pyramid gates pass, commit locally with clean Conventional Commits + gitmoji (no AI attribution). Never run `git push` unless the user explicitly asks.
 
 ## Local Context
 

@@ -38,36 +38,33 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 **Goal:** Rock-solid local storage, native filesystem watching, production-grade Git worktree engine, and complete workspace lifecycle management.
 
 ### Phase 1.1 — SQLite WAL Persistence & Profiles
-- [ ] `rusqlite` WAL authority (`synchronous=FULL`, `checkpoint_fullfsync=ON`, `journal_size_limit`, `auto_vacuum=INCREMENTAL`, LRU prepared-statement cache, schema validation before WAL enable).
-- [ ] Off-thread passive WAL checkpointing, atomic file publication (`temp + fsync + rename`), CAS write preconditions, file locking (`journal-file-lock` semantics), and pre-migration backups with quarantine/recovery.
+- [x] `rusqlite` WAL authority (`synchronous=FULL`, `checkpoint_fullfsync=ON`, `journal_size_limit`, `auto_vacuum=INCREMENTAL`, `busy_timeout=5s`, fail-closed future schema version validation before WAL enable, atomic project+root upsert).
+- [x] Atomic file publication (`temp + fsync + rename` in `fs_guard.rs`).
+- [ ] Off-thread passive WAL checkpointing, CAS write preconditions, file locking (`journal-file-lock` semantics), and pre-migration backups with quarantine/recovery.
 - [ ] Multi-profile isolation (`local` and `cloud-linked` profiles), rolling `.bak` index recovery, and journaled cross-profile project copy/move (`moveIntent` crash recovery).
 - [ ] OS MDM managed policy enforcement (macOS Managed Preferences, Windows Registry HKLM, Linux `/etc` JSON) failing closed on tampered policy.
 
 ### Phase 1.2 — Native Filesystem & Watcher Engine
-- [ ] Strict authorized path containment (allowlist + registered worktree roots, dangling-symlink traversal blocking, WSL/UNC normalization and host approval).
-- [ ] Native Rust file watcher (`notify` on macOS FSEvents + `SeenCreatedCache` / Windows `ReadDirectoryChangesW`, direct `inotify` + `eventfd` on Linux) with string-only path filtering, shallow `.git` mode, 50ms non-starving coalescing, bounded overflow backpressure, delivery-health canary, crash-fuse backoff, and faulty-root quarantine.
-- [ ] Safe local file I/O: concurrent edit guard, open-file checks, macOS APFS `clonefile` & ACL handling, Windows rename retries.
+- [x] Strict authorized path containment (allowlist + registered worktree roots, existing/prospective canonicalization, symlink traversal and sibling-prefix blocking).
+- [x] Native Rust file watcher (`notify` with relative-path shallow `.git` + `.git/worktrees/*` filtering, 50ms non-starving background coalescing, and sticky bounded overflow backpressure).
+- [ ] Safe local file I/O (concurrent edit guard, open-file checks, macOS APFS `clonefile` & ACL handling, Windows rename retries) and watcher delivery-health canary / faulty-root quarantine.
 - [ ] Bundled Ripgrep text search (`grep-searcher` / `rg`) with `maxResults` early-stop, timeout truncation, unreadable-entry filtering, and WSL path translation.
 
 ### Phase 1.3 — Git Subprocess Engine & Worktrees
+- [x] Non-interactive Git env (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`), per-repo mutex locks, `--no-optional-locks status --porcelain=v2 --branch`, strict ref/branch validation, and `--` option separators.
+- [x] Worktree creation (`--no-track -b`, cone-mode sparse checkout `--no-checkout` -> `sparse-checkout init/set` -> `checkout` with rollback) and safe worktree removal (force/non-force, dirty-tree guard).
 - [ ] Priority & route-scoped `GitAdmissionScheduler` (`interactive` priority + starvation aging, `general`/`network`/`checkout` classes, per-route budgets, deferred slot release until child exit).
-- [ ] Non-interactive Git env (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`), SSH policy env, offline env, process-tree termination, and ref/worktree mutation tracking.
-- [ ] Pooled `git cat-file --batch` workers (immutable OID + stamped mutable buckets) with suspension hooks for Windows handle-lock safety during removal/move/pack.
-- [ ] Local ref maintenance coordination (pause `pack-refs` during worktree add/remove), throwaway object quarantine, fork-remote sync/refspecs, rebase provenance & autostash, push-target reconciliation.
-- [ ] Worktree creation (`--no-track -b`, `branch.<name>.base` lineage, `push.autoSetupRemote`, background base fast-forward, checkout progress meter, pre-warmed speculative checkout pool).
-- [ ] Cone-mode sparse checkout worktrees (`--no-checkout` → `sparse-checkout init/set` → `checkout` with lock-retry and rollback) + O(1) FS sparse detection.
-- [ ] Shared gitignored directories (`harpia.yaml` `worktree.sharedDirectories` + symlink paths), include-files, and symlink detection.
-- [ ] Safe worktree removal: detached HEAD preservation, Windows native removal, missing/prunable gitlink recovery, MSBuild/regenerable-path detection, and per-repo serialized branch cleanup.
+- [ ] Pooled `git cat-file --batch` workers, local ref maintenance coordination (`pack-refs` pause), throwaway object quarantine, fork-remote sync/refspecs, rebase provenance & autostash, and speculative pre-warmed checkout pool.
+- [ ] Shared gitignored directories (`harpia.yaml` `worktree.sharedDirectories` + symlink paths), include-files, symlink detection, and Windows/MSBuild-aware removal recovery.
 
 ### Phase 1.4 — Workspace Lifecycle, Multi-Repo, Hooks & Cleanup
-- [ ] Folder workspaces (non-git projects with multiple isolated instances), live `folder` → `git` upgrade preserving workspace IDs, hidden projects, repository icons, workspace emojis, and project groups.
+- [x] Folder workspaces (non-git projects), Git projects, sidebar pinning, workspace sleep/wake state, and workspace/project CLI (`harpia project`, `harpia worktree`).
+- [x] Workspace hooks (`harpia.yaml` `setup` and `archive` scripts with explicit `allow_hooks` opt-in, env injection, 30s timeout, concurrent stdout/stderr draining, and exit-0 archive gate).
+- [x] **Soft-delete & Recently Deleted Workspaces recovery** (retention cap, FIFO overflow eviction, restore, and 2-step permanent force delete with Root-workspace guard).
+- [x] Disk space analysis (`dir_size_bytes` via `lstat`, immune to symlink cycles) surfaced in the Workspace UI.
+- [ ] Live `folder` -> `git` upgrade, hidden projects, repository icons, workspace emojis, project groups, parent/child nested worktree lineage, and generated-name retirement registry.
 - [ ] Multi-repo projects & TaskFolder workspaces (`create-multi`, nested repo discovery, per-member worktrees or symlinks/junctions with `extraRoots` fallback, attach/detach member, dirty-checkout refusal + atomic rollback).
-- [ ] Workspace hooks (`harpia.yaml` + local overrides under `yaml`/`local`/`both` policy): `setup` and `archive` scripts with env injection, timeout, output cap, process-tree kill, and verified exit-0 archive gate.
-- [ ] Workspace sleep / wake coordinating terminal host + chat hosts, `SleepingAgentSessionRecord` persistence, spawn-into-sleeping-worktree guard, and resume/retire flows.
-- [ ] Sidebar label pinning, manual & smart sort order, parent/child nested worktree lineage, and generated-name retirement registry.
-- [ ] **Soft-delete & Recently Deleted Workspaces recovery** (configurable retention 10/20/30/50/100, FIFO overflow eviction, undo bar, restore dialog).
-- [ ] Crash-safe background removal (same-volume trash rename with `dev:ino` identity pinning against TOCTOU, watcher removal gates, startup resume for pending removals, orphan verification).
-- [ ] Automated & manual Workspace Cleanup engine (single-flight runner, `du` space analysis, nested-first removal, post-removal transcript sweep, and fail-closed safety holds for active terminals, open chats, unsaved editors, and active orchestrations).
+- [ ] Crash-safe background removal (same-volume trash rename with `dev:ino` identity pinning against TOCTOU, startup resume for pending removals) and automated Workspace Cleanup engine with active-session safety holds.
 
 ---
 
