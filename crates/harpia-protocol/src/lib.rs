@@ -1,9 +1,12 @@
+pub mod agents;
 pub mod binary;
 pub mod channel;
 pub mod editor;
 pub mod rpc;
 pub mod terminal;
 pub mod workspace;
+
+pub use agents::*;
 
 pub use binary::{
     BINARY_HEADER_LEN, BINARY_MAGIC, BINARY_VERSION, BinaryError, BinaryFrame, BinaryOpcode,

@@ -162,6 +162,14 @@ impl PtyManager {
     }
 
     pub fn spawn(&self, params: CreateTerminalParams) -> Result<TerminalSessionInfo, PtyError> {
+        self.spawn_with_env(params, &std::collections::BTreeMap::new())
+    }
+
+    pub fn spawn_with_env(
+        &self,
+        params: CreateTerminalParams,
+        extra_env: &std::collections::BTreeMap<String, String>,
+    ) -> Result<TerminalSessionInfo, PtyError> {
         let cols = params.cols.unwrap_or(100);
         let rows = params.rows.unwrap_or(30);
         if cols == 0 || rows == 0 || cols > 1000 || rows > 500 {
@@ -213,14 +221,23 @@ impl PtyManager {
             .map(ToOwned::to_owned)
             .unwrap_or_else(default_shell);
 
-        let cwd_path = params
+        let cwd_path = match params
             .cwd
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .filter(|p| p.is_dir())
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        {
+            Some(explicit) => {
+                let p = PathBuf::from(explicit);
+                if !p.is_dir() {
+                    return Err(PtyError::SpawnFailed(format!(
+                        "working directory does not exist: {explicit}"
+                    )));
+                }
+                p
+            }
+            None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        };
         let cwd_str = cwd_path.to_string_lossy().into_owned();
 
         let id = uuid::Uuid::new_v4().to_string();
@@ -246,6 +263,9 @@ impl PtyManager {
         cmd.env("HARPIA_TERMINAL_ID", &id);
         if let Some(ref ws_id) = params.workspace_id {
             cmd.env("HARPIA_WORKSPACE_ID", ws_id);
+        }
+        for (k, v) in extra_env {
+            cmd.env(k, v);
         }
 
         if params.inject_shell_integration.unwrap_or(false) {

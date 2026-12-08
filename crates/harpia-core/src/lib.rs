@@ -1,3 +1,5 @@
+pub mod agents_catalog;
+pub mod agents_store;
 pub mod files;
 pub mod forges;
 pub mod fs_guard;
@@ -15,18 +17,27 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
-    AddProjectParams, AppChannel, BinaryError, BinaryFrame, CleanupRunParams,
+    AccountSwitchParams, AddAccountParams, AddProjectParams, AppChannel, ArtifactIdParams,
+    BinaryError, BinaryFrame, ChatSearchParams, ChatSessionIdParams, CleanupRunParams,
+    CreateArtifactParams, CreateChatSessionParams, CreateCheckpointParams,
     CreateMultiWorkspaceParams, CreateTerminalParams, CreateWorkspaceParams, DetachMemberParams,
-    EditorDirtyStateParams, GitBlameParams, GitCommitLogParams, GitCommitParams, GitDiffMode,
-    GitDiffParams, GitStageParams, HostTarget, ImportTerminalThemeParams, ListDirParams,
-    PROTOCOL_VERSION, PingParams, PingResult, ReadTerminalParams, ReadWorkspaceFileParams,
-    ResizeTerminalParams, RpcErrorCode, RpcRequest, RpcResponse, SearchParams, SubsystemStatus,
-    SystemInfo, TerminalIdParams, UpdateProjectParams, UpdateWorkspaceParams, WaitTerminalParams,
-    WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams, WriteTerminalParams,
-    WriteWorkspaceFileParams,
+    EditorDirtyStateParams, EnqueueChatMessageParams, ForkChatParams, GitBlameParams,
+    GitCommitLogParams, GitCommitParams, GitDiffMode, GitDiffParams, GitStageParams, HostTarget,
+    ImportTerminalThemeParams, LaunchAgentParams, LaunchAgentResult, ListAccountsParams,
+    ListArtifactsParams, ListChatSessionsParams, ListDirParams, PROTOCOL_VERSION,
+    PauseAccountParams, PingParams, PingResult, ReadTerminalParams, ReadWorkspaceFileParams,
+    ReorderAccountsParams, ResizeTerminalParams, RestoreCheckpointParams, RpcErrorCode, RpcRequest,
+    RpcResponse, SearchParams, SendChatMessageParams, SetChatStatusParams, SubsystemStatus,
+    SystemInfo, TerminalIdParams, UpdateArtifactParams, UpdateProjectParams, UpdateWorkspaceParams,
+    WaitTerminalParams, WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams,
+    WriteTerminalParams, WriteWorkspaceFileParams,
 };
 use harpia_pty::{PtyError, PtyManager, import_terminal_theme};
 
+use crate::agents_catalog::{
+    build_launch_spec, builtin_agent_catalog, detect_installed_agents, find_agent_definition,
+};
+use crate::agents_store::{AgentJournalStore, AgentStoreError};
 use crate::files::{
     UnsavedEditorHoldRegistry, list_workspace_dir, read_workspace_file, write_workspace_file,
 };
@@ -37,6 +48,7 @@ use crate::storage::ProfileStorage;
 use crate::workspaces::{SafetyHoldProvider, WorkspaceManager};
 
 type CachedWorkspaceManager = Option<(PathBuf, Arc<WorkspaceManager>)>;
+type CachedAgentJournal = Option<(PathBuf, Arc<AgentJournalStore>)>;
 
 struct TerminalSafetyHold {
     pty: Arc<PtyManager>,
@@ -61,6 +73,7 @@ pub struct HarpiaRuntime {
     channel: AppChannel,
     instance_dir: PathBuf,
     workspaces: Arc<Mutex<CachedWorkspaceManager>>,
+    agent_journal: Arc<Mutex<CachedAgentJournal>>,
     pty: Arc<PtyManager>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
 }
@@ -87,6 +100,7 @@ impl HarpiaRuntime {
             channel,
             instance_dir,
             workspaces: Arc::new(Mutex::new(None)),
+            agent_journal: Arc::new(Mutex::new(None)),
             pty,
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
         }
@@ -136,12 +150,44 @@ impl HarpiaRuntime {
         wm.register_safety_hold_provider(
             Arc::clone(&self.unsaved_editors) as Arc<dyn SafetyHoldProvider>
         );
+        let journal = self.agent_journal_for_dir(&active_dir)?;
+        wm.register_safety_hold_provider(journal as Arc<dyn SafetyHoldProvider>);
         *guard = Some((active_dir, Arc::clone(&wm)));
         Ok(wm)
     }
 
+    fn agent_journal_for_dir(
+        &self,
+        active_dir: &PathBuf,
+    ) -> Result<Arc<AgentJournalStore>, String> {
+        let mut guard = self
+            .agent_journal
+            .lock()
+            .map_err(|_| "agent journal lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let store = Arc::new(AgentJournalStore::open(active_dir).map_err(|e| e.to_string())?);
+        *guard = Some((active_dir.clone(), Arc::clone(&store)));
+        Ok(store)
+    }
+
+    pub fn agent_journal(&self) -> Result<Arc<AgentJournalStore>, String> {
+        let registry = ProfileRegistry::new(self.instance_dir.clone());
+        let index = registry.load_index().map_err(|err| err.to_string())?;
+        let active_dir = registry
+            .profile_data_dir(&index.active_profile_id)
+            .map_err(|err| err.to_string())?;
+        self.agent_journal_for_dir(&active_dir)
+    }
+
     pub fn reload_workspaces(&self) {
         if let Ok(mut guard) = self.workspaces.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.agent_journal.lock() {
             *guard = None;
         }
     }
@@ -195,9 +241,27 @@ impl HarpiaRuntime {
             "project.upgradeToGit" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
                 wm.upgrade_folder_project_to_git(&p.id)
             }),
-            "project.remove" => {
-                self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| wm.remove_project(&p.id))
-            }
+            "project.remove" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
+                let ws_ids: Vec<String> = wm
+                    .list_workspaces(true)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|w| w.project_id == p.id)
+                    .map(|w| w.id)
+                    .collect();
+                let removed = wm.remove_project(&p.id)?;
+                if removed {
+                    let journal = self.agent_journal().ok();
+                    for ws_id in ws_ids {
+                        let _ = self.pty.kill_terminals_for_workspace(&ws_id);
+                        let _ = self.unsaved_editors.set_dirty_paths(&ws_id, Vec::new());
+                        if let Some(ref j) = journal {
+                            let _ = j.delete_workspace_data(&ws_id);
+                        }
+                    }
+                }
+                Ok(removed)
+            }),
             "workspace.list" => self.with_wm(req.id, |wm| wm.list_workspaces(false)),
             "workspace.listDeleted" => self.with_wm(req.id, |wm| wm.list_deleted_workspaces()),
             "workspace.create" => {
@@ -221,25 +285,12 @@ impl HarpiaRuntime {
             "workspace.update" => {
                 self.with_wm_params::<UpdateWorkspaceParams, _>(req, |wm, p| wm.update_workspace(p))
             }
-            "workspace.sleep" => self.with_wm_params::<WorkspaceSleepParams, _>(req, |wm, p| {
-                let updated = wm.set_sleeping(&p.id, p.sleeping)?;
-                if p.sleeping {
-                    let _ = self.pty.kill_terminals_for_workspace(&p.id);
-                }
-                Ok(updated)
-            }),
+            "workspace.sleep" => self.handle_workspace_sleep(req),
             "workspace.archive" => self
                 .with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| wm.archive_workspace(&p.id)),
             "workspace.restore" => self
                 .with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| wm.restore_workspace(&p.id)),
-            "workspace.deletePermanent" => {
-                self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
-                    let _ = self.pty.kill_terminals_for_workspace(&p.id);
-                    let deleted = wm.delete_workspace_permanent(&p.id, p.force.unwrap_or(false))?;
-                    let _ = self.unsaved_editors.set_dirty_paths(&p.id, Vec::new());
-                    Ok(deleted)
-                })
-            }
+            "workspace.deletePermanent" => self.handle_workspace_delete_permanent(req),
             "workspace.gitStatus" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
                 wm.workspace_git_status(&p.id)
             }),
@@ -247,9 +298,19 @@ impl HarpiaRuntime {
             "workspace.search" => {
                 self.with_wm_params::<SearchParams, _>(req, |wm, p| wm.search_workspace(p))
             }
-            "workspace.cleanup" => {
-                self.with_wm_params::<CleanupRunParams, _>(req, |wm, p| wm.run_cleanup(p))
-            }
+            "workspace.cleanup" => self.with_wm_params::<CleanupRunParams, _>(req, |wm, p| {
+                let report = wm.run_cleanup(p)?;
+                if !report.dry_run && !report.removed_ids.is_empty() {
+                    let journal = self.agent_journal().ok();
+                    for ws_id in &report.removed_ids {
+                        let _ = self.unsaved_editors.set_dirty_paths(ws_id, Vec::new());
+                        if let Some(ref j) = journal {
+                            let _ = j.delete_workspace_data(ws_id);
+                        }
+                    }
+                }
+                Ok(report)
+            }),
             "profile.list" => {
                 let reg = ProfileRegistry::new(self.instance_dir.clone());
                 match reg.load_index() {
@@ -565,6 +626,55 @@ impl HarpiaRuntime {
                     branch.as_deref(),
                 ))
             }),
+            "agent.catalog" => serialize_ok(req.id, &builtin_agent_catalog()),
+            "agent.installed" => serialize_ok(req.id, &detect_installed_agents()),
+            "agent.launch" => self.handle_agent_launch(req),
+            "account.list" => {
+                self.with_journal_params::<ListAccountsParams, _>(req, |j, p| j.list_accounts(p))
+            }
+            "account.add" => {
+                self.with_journal_params::<AddAccountParams, _>(req, |j, p| j.add_account(p))
+            }
+            "account.pause" => {
+                self.with_journal_params::<PauseAccountParams, _>(req, |j, p| j.pause_account(p))
+            }
+            "account.reorder" => self
+                .with_journal_params::<ReorderAccountsParams, _>(req, |j, p| j.reorder_accounts(p)),
+            "account.remove" => {
+                self.with_journal_params::<ArtifactIdParams, _>(req, |j, p| j.remove_account(&p.id))
+            }
+            "account.switchAfterLimit" => self
+                .with_journal_params::<AccountSwitchParams, _>(req, |j, p| {
+                    j.switch_account_after_limit(p)
+                }),
+            "chat.create" => self.handle_chat_create(req),
+            "chat.list" => self
+                .with_journal_params::<ListChatSessionsParams, _>(req, |j, p| j.list_sessions(p)),
+            "chat.messages" => self.with_journal_params::<ChatSessionIdParams, _>(req, |j, p| {
+                j.list_messages(&p.session_id)
+            }),
+            "chat.send" => self.handle_chat_send(req),
+            "chat.setStatus" => self.handle_chat_set_status(req),
+            "chat.enqueue" => self.handle_chat_enqueue(req),
+            "chat.queueList" => self.with_journal_params::<ChatSessionIdParams, _>(req, |j, p| {
+                j.list_queue(&p.session_id)
+            }),
+            "chat.fork" => self.handle_chat_fork(req),
+            "chat.search" => {
+                self.with_journal_params::<ChatSearchParams, _>(req, |j, p| j.search_messages(p))
+            }
+            "chat.checkpointCreate" => self.handle_checkpoint_create(req),
+            "chat.checkpointList" => self
+                .with_journal_params::<ChatSessionIdParams, _>(req, |j, p| {
+                    j.list_checkpoints(&p.session_id)
+                }),
+            "chat.checkpointRestore" => self.handle_checkpoint_restore(req),
+            "artifact.create" => self.handle_artifact_create(req),
+            "artifact.update" => self.handle_artifact_update(req),
+            "artifact.list" => {
+                self.with_journal_params::<ListArtifactsParams, _>(req, |j, p| j.list_artifacts(p))
+            }
+            "artifact.delete" => self.handle_artifact_delete(req),
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,
@@ -635,6 +745,859 @@ impl HarpiaRuntime {
         self.with_wm(req.id, |wm| op(wm, params))
     }
 
+    fn with_journal_params<P, T>(
+        &self,
+        req: RpcRequest,
+        op: impl FnOnce(&AgentJournalStore, P) -> Result<T, AgentStoreError>,
+    ) -> RpcResponse
+    where
+        P: serde::de::DeserializeOwned,
+        T: serde::Serialize,
+    {
+        let params: P = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for {}: {err}", req.method),
+                );
+            }
+        };
+        let journal = match self.agent_journal() {
+            Ok(j) => j,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match op(&journal, params) {
+            Ok(val) => serialize_ok(req.id, &val),
+            Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_agent_launch(&self, req: RpcRequest) -> RpcResponse {
+        let params: LaunchAgentParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for agent.launch: {err}"),
+                );
+            }
+        };
+        let def = match find_agent_definition(&params.agent_id) {
+            Ok(d) => d,
+            Err(err) => {
+                return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string());
+            }
+        };
+        let wm = match self.workspaces() {
+            Ok(wm) => wm,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let ws = match require_active_workspace(&wm, &params.workspace_id) {
+            Ok(ws) => ws,
+            Err(err) => {
+                return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string());
+            }
+        };
+        if ws.is_sleeping {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                format!("cannot launch agent in sleeping workspace '{}'", ws.id),
+            );
+        }
+
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or(0);
+        let clean_account_id = params
+            .account_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let account_home = if let Some(ref acct_id) = clean_account_id {
+            let journal = match self.agent_journal() {
+                Ok(j) => j,
+                Err(err) => {
+                    return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err);
+                }
+            };
+            match journal.get_account(acct_id) {
+                Ok(Some(acct)) if acct.provider != def.id => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!(
+                            "account '{}' belongs to provider '{}', not '{}'",
+                            acct.id, acct.provider, def.id
+                        ),
+                    );
+                }
+                Ok(Some(acct)) if acct.paused => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("account '{}' is paused", acct.label),
+                    );
+                }
+                Ok(Some(acct)) if acct.cooldown_until_ms.is_some_and(|until| until > now_ms) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("account '{}' is on rate-limit cooldown", acct.label),
+                    );
+                }
+                Ok(Some(acct)) => Some(acct.home_dir),
+                Ok(None) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("account '{acct_id}' not found"),
+                    );
+                }
+                Err(err) => return store_err_response(req.id, err),
+            }
+        } else {
+            None
+        };
+
+        let spec = match build_launch_spec(&def, params.prompt.as_deref(), account_home.as_deref())
+        {
+            Ok(s) => s,
+            Err(err) => {
+                return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string());
+            }
+        };
+
+        let mut full_cmd = vec![spec.program.clone()];
+        full_cmd.extend(spec.args.clone());
+
+        let term_params = CreateTerminalParams {
+            workspace_id: Some(ws.id.clone()),
+            cwd: Some(ws.path.clone()),
+            shell: Some(spec.program),
+            args: Some(spec.args),
+            title: Some(def.name.clone()),
+            cols: params.cols,
+            rows: params.rows,
+            inject_shell_integration: Some(false),
+        };
+        match self.pty.spawn_with_env(term_params, &spec.env) {
+            Ok(session) => {
+                if let Some(stdin_prompt) = spec.stdin_prompt {
+                    let mut bytes = stdin_prompt.into_bytes();
+                    bytes.push(b'\n');
+                    let _ = self.pty.write(&session.id, &bytes, None);
+                }
+                serialize_ok(
+                    req.id,
+                    &LaunchAgentResult {
+                        terminal_id: session.id,
+                        channel_id: session.pty_id,
+                        agent_id: def.id,
+                        account_id: params.account_id,
+                        command: full_cmd,
+                    },
+                )
+            }
+            Err(err) => pty_err_response(req.id, err),
+        }
+    }
+
+    fn handle_chat_create(&self, req: RpcRequest) -> RpcResponse {
+        let params: CreateChatSessionParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for chat.create: {err}"),
+                );
+            }
+        };
+        if let Err(err) = find_agent_definition(&params.agent_id) {
+            return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string());
+        }
+        let wm = match self.workspaces() {
+            Ok(wm) => wm,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let ws = match require_active_workspace(&wm, &params.workspace_id) {
+            Ok(ws) => ws,
+            Err(err) => {
+                return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string());
+            }
+        };
+        if ws.is_sleeping {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                format!("cannot create chat in sleeping workspace '{}'", ws.id),
+            );
+        }
+        let journal = match self.agent_journal() {
+            Ok(j) => j,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match journal.create_session(params) {
+            Ok(sess) => serialize_ok(req.id, &sess),
+            Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_chat_send(&self, req: RpcRequest) -> RpcResponse {
+        let params: SendChatMessageParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for chat.send: {err}"),
+                );
+            }
+        };
+        if params.content.trim().is_empty() {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                "message content cannot be empty",
+            );
+        }
+        let journal = match self.agent_journal() {
+            Ok(j) => j,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let sess = match journal.get_session(&params.session_id) {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("chat session '{}' not found", params.session_id),
+                );
+            }
+            Err(err) => return store_err_response(req.id, err),
+        };
+        if matches!(
+            sess.status,
+            harpia_protocol::ChatSessionStatus::Archived
+                | harpia_protocol::ChatSessionStatus::Sleeping
+        ) {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                format!(
+                    "cannot send message to archived or sleeping chat session '{}'",
+                    sess.id
+                ),
+            );
+        }
+        let wm = match self.workspaces() {
+            Ok(wm) => wm,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let ws = match require_active_workspace(&wm, &sess.workspace_id) {
+            Ok(ws) => ws,
+            Err(err) => {
+                return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string());
+            }
+        };
+        if ws.is_sleeping {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                format!("cannot send message in sleeping workspace '{}'", ws.id),
+            );
+        }
+        if params.create_checkpoint.unwrap_or(false) {
+            let git_ws = match require_active_git_workspace(&wm, &sess.workspace_id) {
+                Ok(g) => g,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        err.to_string(),
+                    );
+                }
+            };
+            if let Err(err) = journal.create_checkpoint(
+                wm.git(),
+                &sess.id,
+                std::path::Path::new(&git_ws.path),
+                Some("Pre-turn automatic checkpoint"),
+            ) {
+                return store_err_response(req.id, err);
+            }
+        }
+        match journal.send_message(params) {
+            Ok(msg) => serialize_ok(req.id, &msg),
+            Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_checkpoint_create(&self, req: RpcRequest) -> RpcResponse {
+        let params: CreateCheckpointParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for chat.checkpointCreate: {err}"),
+                );
+            }
+        };
+        let journal = match self.agent_journal() {
+            Ok(j) => j,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let sess = match journal.get_session(&params.session_id) {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("chat session '{}' not found", params.session_id),
+                );
+            }
+            Err(err) => return store_err_response(req.id, err),
+        };
+        if matches!(
+            sess.status,
+            harpia_protocol::ChatSessionStatus::Archived
+                | harpia_protocol::ChatSessionStatus::Sleeping
+        ) {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                format!(
+                    "cannot create checkpoint on archived or sleeping chat session '{}'",
+                    sess.id
+                ),
+            );
+        }
+        let wm = match self.workspaces() {
+            Ok(wm) => wm,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let ws = match require_active_git_workspace(&wm, &sess.workspace_id) {
+            Ok(ws) => ws,
+            Err(err) => {
+                return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string());
+            }
+        };
+        if ws.is_sleeping {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                format!("cannot create checkpoint in sleeping workspace '{}'", ws.id),
+            );
+        }
+        match journal.create_checkpoint(
+            wm.git(),
+            &sess.id,
+            std::path::Path::new(&ws.path),
+            params.label.as_deref(),
+        ) {
+            Ok(ckpt) => serialize_ok(req.id, &ckpt),
+            Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_checkpoint_restore(&self, req: RpcRequest) -> RpcResponse {
+        let params: RestoreCheckpointParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for chat.checkpointRestore: {err}"),
+                );
+            }
+        };
+        let journal = match self.agent_journal() {
+            Ok(j) => j,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let (meta, _) = match journal.get_checkpoint_meta(&params.checkpoint_id) {
+            Ok(Some(v)) => v,
+            Ok(None) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("checkpoint '{}' not found", params.checkpoint_id),
+                );
+            }
+            Err(err) => return store_err_response(req.id, err),
+        };
+        let wm = match self.workspaces() {
+            Ok(wm) => wm,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let ws = match require_active_git_workspace(&wm, &meta.workspace_id) {
+            Ok(ws) => ws,
+            Err(err) => {
+                return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string());
+            }
+        };
+        if ws.is_sleeping {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                format!(
+                    "cannot restore checkpoint in sleeping workspace '{}'",
+                    ws.id
+                ),
+            );
+        }
+        if let Ok(Some(reason)) = self.unsaved_editors.hold_reason(&ws.id) {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                format!(
+                    "save or discard unsaved editor changes before restoring checkpoint: {reason}"
+                ),
+            );
+        }
+        match journal.restore_checkpoint_to_worktree(
+            wm.git(),
+            &params.checkpoint_id,
+            std::path::Path::new(&ws.path),
+        ) {
+            Ok(rec) => serialize_ok(req.id, &rec),
+            Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_artifact_create(&self, req: RpcRequest) -> RpcResponse {
+        let params: CreateArtifactParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for artifact.create: {err}"),
+                );
+            }
+        };
+        let wm = match self.workspaces() {
+            Ok(wm) => wm,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let ws = match require_active_workspace(&wm, &params.workspace_id) {
+            Ok(ws) => ws,
+            Err(err) => {
+                return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string());
+            }
+        };
+        if ws.is_sleeping {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                format!("cannot create artifact in sleeping workspace '{}'", ws.id),
+            );
+        }
+        let journal = match self.agent_journal() {
+            Ok(j) => j,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match journal.create_artifact(params) {
+            Ok(art) => serialize_ok(req.id, &art),
+            Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_workspace_sleep(&self, req: RpcRequest) -> RpcResponse {
+        let params: WorkspaceSleepParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for workspace.sleep: {err}"),
+                );
+            }
+        };
+        let wm = match self.workspaces() {
+            Ok(wm) => wm,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let journal = match self.agent_journal() {
+            Ok(j) => j,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        if params.sleeping {
+            match journal.hold_reason(&params.id) {
+                Ok(Some(reason)) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("cannot sleep workspace '{}': {reason}", params.id),
+                    );
+                }
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InternalError,
+                        format!("failed to verify active chat holds before sleep: {err}"),
+                    );
+                }
+                Ok(None) => {}
+            }
+            let updated = match wm.set_sleeping(&params.id, true) {
+                Ok(u) => u,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        err.to_string(),
+                    );
+                }
+            };
+            if let Err(err) = journal.sleep_workspace_sessions(&params.id) {
+                let _ = wm.set_sleeping(&params.id, false);
+                return store_err_response(req.id, err);
+            }
+            let _ = self.pty.kill_terminals_for_workspace(&params.id);
+            serialize_ok(req.id, &updated)
+        } else {
+            let updated = match wm.set_sleeping(&params.id, false) {
+                Ok(u) => u,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        err.to_string(),
+                    );
+                }
+            };
+            if let Err(err) = journal.wake_workspace_sessions(&params.id) {
+                return store_err_response(req.id, err);
+            }
+            serialize_ok(req.id, &updated)
+        }
+    }
+
+    fn handle_workspace_delete_permanent(&self, req: RpcRequest) -> RpcResponse {
+        let params: WorkspaceIdParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for workspace.deletePermanent: {err}"),
+                );
+            }
+        };
+        let force = params.force.unwrap_or(false);
+        let wm = match self.workspaces() {
+            Ok(wm) => wm,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let journal = match self.agent_journal() {
+            Ok(j) => j,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        // Pre-validate workspace exists and is not root BEFORE killing any PTYs.
+        let ws = match wm.storage().get_workspace(&params.id) {
+            Ok(Some(ws)) => ws,
+            Ok(None) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("workspace '{}' not found", params.id),
+                );
+            }
+            Err(err) => {
+                return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err.to_string());
+            }
+        };
+        let is_root = wm
+            .storage()
+            .get_project(&ws.project_id)
+            .ok()
+            .flatten()
+            .is_some_and(|proj| proj.root_path == ws.path);
+        if is_root {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                format!("cannot permanently delete root workspace '{}'", ws.name),
+            );
+        }
+        if !force {
+            match journal.hold_reason(&params.id) {
+                Ok(Some(reason)) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!(
+                            "cannot permanently delete workspace '{}': {reason}",
+                            params.id
+                        ),
+                    );
+                }
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InternalError,
+                        format!("failed to verify active chat holds: {err}"),
+                    );
+                }
+                Ok(None) => {}
+            }
+            match self.unsaved_editors.hold_reason(&params.id) {
+                Ok(Some(reason)) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!(
+                            "cannot permanently delete workspace '{}': {reason}",
+                            params.id
+                        ),
+                    );
+                }
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InternalError,
+                        format!("failed to verify unsaved editor holds: {err}"),
+                    );
+                }
+                Ok(None) => {}
+            }
+            match self.pty.has_active_terminals_for_workspace(&params.id) {
+                Ok(true) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!(
+                            "cannot permanently delete workspace '{}': workspace has active terminal sessions",
+                            params.id
+                        ),
+                    );
+                }
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InternalError,
+                        format!("failed to verify active terminal holds: {err}"),
+                    );
+                }
+                Ok(false) => {}
+            }
+        } else {
+            let _ = self.pty.kill_terminals_for_workspace(&params.id);
+        }
+
+        let deleted = match wm.delete_workspace_permanent(&params.id, force) {
+            Ok(d) => d,
+            Err(err) => {
+                let code = match &err {
+                    crate::workspaces::WorkspaceError::DirtyWorkspace(_)
+                    | crate::workspaces::WorkspaceError::CannotModifyRootWorkspace(_)
+                    | crate::workspaces::WorkspaceError::WorkspaceNotFound(_) => {
+                        RpcErrorCode::InvalidParams
+                    }
+                    _ => RpcErrorCode::InternalError,
+                };
+                return RpcResponse::failure(req.id, code, err.to_string());
+            }
+        };
+        let _ = self.unsaved_editors.set_dirty_paths(&params.id, Vec::new());
+        let _ = journal.delete_workspace_data(&params.id);
+        serialize_ok(req.id, &deleted)
+    }
+
+    fn require_awake_workspace_for_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Arc<AgentJournalStore>, (RpcErrorCode, String)> {
+        let journal = self
+            .agent_journal()
+            .map_err(|e| (RpcErrorCode::InternalError, e))?;
+        let sess = journal
+            .get_session(session_id)
+            .map_err(|e| (RpcErrorCode::InternalError, e.to_string()))?
+            .ok_or_else(|| {
+                (
+                    RpcErrorCode::InvalidParams,
+                    format!("chat session '{session_id}' not found"),
+                )
+            })?;
+        let wm = self
+            .workspaces()
+            .map_err(|e| (RpcErrorCode::InternalError, e))?;
+        let ws = require_active_workspace(&wm, &sess.workspace_id)
+            .map_err(|e| (RpcErrorCode::InvalidParams, e.to_string()))?;
+        if ws.is_sleeping {
+            return Err((
+                RpcErrorCode::InvalidParams,
+                format!("cannot mutate chat in sleeping workspace '{}'", ws.id),
+            ));
+        }
+        Ok(journal)
+    }
+
+    fn handle_chat_set_status(&self, req: RpcRequest) -> RpcResponse {
+        let params: SetChatStatusParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for chat.setStatus: {err}"),
+                );
+            }
+        };
+        let journal = match self.require_awake_workspace_for_session(&params.session_id) {
+            Ok(j) => j,
+            Err((code, msg)) => return RpcResponse::failure(req.id, code, msg),
+        };
+        match journal.set_session_status(&params.session_id, params.status) {
+            Ok(s) => serialize_ok(req.id, &s),
+            Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_chat_enqueue(&self, req: RpcRequest) -> RpcResponse {
+        let params: EnqueueChatMessageParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for chat.enqueue: {err}"),
+                );
+            }
+        };
+        let journal = match self.require_awake_workspace_for_session(&params.session_id) {
+            Ok(j) => j,
+            Err((code, msg)) => return RpcResponse::failure(req.id, code, msg),
+        };
+        match journal.enqueue_message(params) {
+            Ok(item) => serialize_ok(req.id, &item),
+            Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_chat_fork(&self, req: RpcRequest) -> RpcResponse {
+        let params: ForkChatParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for chat.fork: {err}"),
+                );
+            }
+        };
+        let journal = match self.require_awake_workspace_for_session(&params.session_id) {
+            Ok(j) => j,
+            Err((code, msg)) => return RpcResponse::failure(req.id, code, msg),
+        };
+        match journal.fork_session(params) {
+            Ok(sess) => serialize_ok(req.id, &sess),
+            Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_artifact_update(&self, req: RpcRequest) -> RpcResponse {
+        let params: UpdateArtifactParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for artifact.update: {err}"),
+                );
+            }
+        };
+        let journal = match self.agent_journal() {
+            Ok(j) => j,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let art = match journal.get_artifact(&params.id) {
+            Ok(Some(a)) => a,
+            Ok(None) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("artifact '{}' not found", params.id),
+                );
+            }
+            Err(err) => return store_err_response(req.id, err),
+        };
+        let wm = match self.workspaces() {
+            Ok(wm) => wm,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let ws = match require_active_workspace(&wm, &art.workspace_id) {
+            Ok(ws) => ws,
+            Err(err) => {
+                return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string());
+            }
+        };
+        if ws.is_sleeping {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                format!("cannot update artifact in sleeping workspace '{}'", ws.id),
+            );
+        }
+        match journal.update_artifact(params) {
+            Ok(updated) => serialize_ok(req.id, &updated),
+            Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_artifact_delete(&self, req: RpcRequest) -> RpcResponse {
+        let params: ArtifactIdParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for artifact.delete: {err}"),
+                );
+            }
+        };
+        let journal = match self.agent_journal() {
+            Ok(j) => j,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        if let Ok(Some(art)) = journal.get_artifact(&params.id) {
+            let wm = match self.workspaces() {
+                Ok(wm) => wm,
+                Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            };
+            let ws = match require_active_workspace(&wm, &art.workspace_id) {
+                Ok(ws) => ws,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        err.to_string(),
+                    );
+                }
+            };
+            if ws.is_sleeping {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("cannot delete artifact in sleeping workspace '{}'", ws.id),
+                );
+            }
+        }
+        match journal.delete_artifact(&params.id) {
+            Ok(deleted) => serialize_ok(req.id, &deleted),
+            Err(err) => store_err_response(req.id, err),
+        }
+    }
+
     pub fn handle_binary_frame(&self, raw: &[u8]) -> Result<Vec<u8>, BinaryError> {
         let frame = BinaryFrame::decode(raw)?;
         Ok(frame.encode())
@@ -673,7 +1636,7 @@ impl HarpiaRuntime {
     }
 }
 
-fn require_active_git_workspace(
+fn require_active_workspace(
     wm: &WorkspaceManager,
     workspace_id: &str,
 ) -> Result<harpia_protocol::WorkspaceRecord, crate::workspaces::WorkspaceError> {
@@ -683,10 +1646,28 @@ fn require_active_git_workspace(
     if ws.is_archived {
         return Err(crate::workspaces::WorkspaceError::ArchivedWorkspace(ws.id));
     }
+    Ok(ws)
+}
+
+fn require_active_git_workspace(
+    wm: &WorkspaceManager,
+    workspace_id: &str,
+) -> Result<harpia_protocol::WorkspaceRecord, crate::workspaces::WorkspaceError> {
+    let ws = require_active_workspace(wm, workspace_id)?;
     if ws.kind != harpia_protocol::WorkspaceKind::Worktree {
         return Err(crate::workspaces::WorkspaceError::NotAWorktree(ws.name));
     }
     Ok(ws)
+}
+
+fn store_err_response(id: String, err: AgentStoreError) -> RpcResponse {
+    let code = match &err {
+        AgentStoreError::InvalidArg(_)
+        | AgentStoreError::NotFound(_)
+        | AgentStoreError::CasConflict { .. } => RpcErrorCode::InvalidParams,
+        _ => RpcErrorCode::InternalError,
+    };
+    RpcResponse::failure(id, code, err.to_string())
 }
 
 fn pty_err_response(id: String, err: PtyError) -> RpcResponse {
@@ -857,5 +1838,136 @@ mod tests {
             resolve_instance_dir_with(AppChannel::Preview, Some("/tmp/wt-abc"), base),
             PathBuf::from("/data/harpia-preview")
         );
+    }
+
+    #[test]
+    fn rpc_m4_sleep_hold_cleanup_dry_run_and_sleeping_guards_work() {
+        let base = std::env::temp_dir().join(format!("harpia-m4-rpc-{}", uuid::Uuid::new_v4()));
+        let folder = base.join("folder");
+        assert!(std::fs::create_dir_all(&folder).is_ok());
+        let data_dir = base.join("data");
+        let rt = HarpiaRuntime::new(AppChannel::Dev, data_dir);
+
+        let call = |method: &str, params: serde_json::Value| {
+            rt.handle_rpc(RpcRequest {
+                id: "t".to_owned(),
+                method: method.to_owned(),
+                params,
+                target: None,
+            })
+        };
+
+        let proj_res = call(
+            "project.add",
+            serde_json::json!({ "rootPath": folder.to_string_lossy(), "name": "m4-proj" }),
+        );
+        assert!(proj_res.ok);
+        let ws_res = call("workspace.list", serde_json::Value::Null);
+        assert!(ws_res.ok);
+        let ws_id = ws_res
+            .result
+            .as_ref()
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|w| w.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+        assert!(!ws_id.is_empty());
+
+        let sess_res = call(
+            "chat.create",
+            serde_json::json!({ "workspaceId": ws_id, "agentId": "claude", "accountId": null, "title": "Main" }),
+        );
+        assert!(sess_res.ok);
+        let sess_id = sess_res
+            .result
+            .as_ref()
+            .and_then(|v| v.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+
+        // Streaming chat blocks workspace.sleep
+        assert!(
+            call(
+                "chat.setStatus",
+                serde_json::json!({ "sessionId": sess_id, "status": "streaming" })
+            )
+            .ok
+        );
+        assert!(
+            !call(
+                "workspace.sleep",
+                serde_json::json!({ "id": ws_id, "sleeping": true })
+            )
+            .ok
+        );
+
+        // Idle allows sleep; sleeping workspace blocks chat.send, chat.fork, and artifact.create
+        assert!(
+            call(
+                "chat.setStatus",
+                serde_json::json!({ "sessionId": sess_id, "status": "idle" })
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "workspace.sleep",
+                serde_json::json!({ "id": ws_id, "sleeping": true })
+            )
+            .ok
+        );
+        assert!(
+            !call(
+                "chat.send",
+                serde_json::json!({ "sessionId": sess_id, "role": "user", "content": "hi", "toolName": null, "createCheckpoint": false })
+            )
+            .ok
+        );
+        assert!(
+            !call(
+                "artifact.create",
+                serde_json::json!({ "workspaceId": ws_id, "sessionId": sess_id, "title": "T", "kind": "markdown", "content": "x", "expiresAtMs": null })
+            )
+            .ok
+        );
+
+        // Wake restores session to idle and allows artifact creation
+        assert!(
+            call(
+                "workspace.sleep",
+                serde_json::json!({ "id": ws_id, "sleeping": false })
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "artifact.create",
+                serde_json::json!({ "workspaceId": ws_id, "sessionId": sess_id, "title": "Spec", "kind": "markdown", "content": "# ok", "expiresAtMs": null })
+            )
+            .ok
+        );
+
+        // Cleanup dryRun: true must NEVER wipe chat sessions or artifacts
+        let dry = call(
+            "workspace.cleanup",
+            serde_json::json!({ "dryRun": true, "ttlMs": 0 }),
+        );
+        assert!(dry.ok);
+        let chats_after_dry = call(
+            "chat.list",
+            serde_json::json!({ "workspaceId": ws_id, "includeArchived": true }),
+        );
+        assert!(
+            chats_after_dry
+                .result
+                .as_ref()
+                .and_then(|v| v.as_array())
+                .is_some_and(|a| a.len() == 1)
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

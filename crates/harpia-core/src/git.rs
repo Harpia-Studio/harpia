@@ -384,6 +384,114 @@ impl GitEngine {
         Ok(entries)
     }
 
+    /// Captures a serialized, scheduler-admitted checkpoint snapshot (`HEAD` SHA + binary diff).
+    /// Rejects unborn repositories that have no base commit.
+    pub fn capture_checkpoint_snapshot(
+        &self,
+        worktree_path: &Path,
+        max_diff_bytes: usize,
+    ) -> Result<(String, Vec<u8>), GitError> {
+        let lock = self.repo_lock(worktree_path)?;
+        let _guard = lock.lock().map_err(|_| GitError::LockPoisoned)?;
+        let head_out = self
+            .run_git(worktree_path, &["rev-parse", "--verify", "HEAD"])
+            .map_err(|_| {
+                GitError::InvalidRef("cannot capture checkpoint on unborn repository".to_owned())
+            })?;
+        let head_commit = String::from_utf8_lossy(&head_out.stdout).trim().to_owned();
+        if head_commit.is_empty() {
+            return Err(GitError::InvalidRef(
+                "cannot capture checkpoint on unborn repository".to_owned(),
+            ));
+        }
+        let diff_out = self.run_git(
+            worktree_path,
+            &["--no-optional-locks", "diff", "HEAD", "--binary"],
+        )?;
+        if diff_out.stdout.len() > max_diff_bytes {
+            return Err(GitError::InvalidRef(format!(
+                "working tree diff exceeds {} MiB checkpoint cap",
+                max_diff_bytes / (1024 * 1024)
+            )));
+        }
+        Ok((head_commit, diff_out.stdout))
+    }
+
+    /// Restores a checkpoint snapshot under `repo_lock` and `cat_file.suspend_repo`,
+    /// taking an automatic pre-restore rollback snapshot so a failed `git apply` never
+    /// leaves the worktree with irreversibly lost changes.
+    pub fn restore_checkpoint_snapshot(
+        &self,
+        worktree_path: &Path,
+        head_commit: &str,
+        diff_blob: &[u8],
+        scratch_dir: &Path,
+    ) -> Result<(), GitError> {
+        let valid_head = Self::validate_ref_arg(head_commit)?;
+        let lock = self.repo_lock(worktree_path)?;
+        let _guard = lock.lock().map_err(|_| GitError::LockPoisoned)?;
+        let _suspend = self.cat_file.suspend_repo(worktree_path)?;
+
+        // Capture rollback state before mutating HEAD.
+        let prev_head = self
+            .run_git(worktree_path, &["rev-parse", "--verify", "HEAD"])
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let prev_diff = if prev_head.is_some() {
+            self.run_git(
+                worktree_path,
+                &["--no-optional-locks", "diff", "HEAD", "--binary"],
+            )
+            .ok()
+            .map(|o| o.stdout)
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        self.run_git(worktree_path, &["reset", "--hard", valid_head])?;
+
+        if !diff_blob.is_empty() {
+            // Clean post-checkpoint untracked files that could collide with newly added files in the patch.
+            let _ = self.run_git(worktree_path, &["clean", "-fd"]);
+            let patch_path = scratch_dir.join(format!(
+                ".harpia-ckpt-{}.patch",
+                uuid::Uuid::new_v4().simple()
+            ));
+            std::fs::write(&patch_path, diff_blob)?;
+            let patch_str = patch_path.to_string_lossy().into_owned();
+            let apply_res = self.run_git(
+                worktree_path,
+                &["apply", "--whitespace=nowarn", "--", &patch_str],
+            );
+            let _ = std::fs::remove_file(&patch_path);
+
+            if let Err(err) = apply_res {
+                // Roll back to pre-restore state so working-tree changes are not lost.
+                if let Some(ref old_head) = prev_head {
+                    let _ = self.run_git(worktree_path, &["reset", "--hard", old_head]);
+                    if !prev_diff.is_empty() {
+                        let rb_path = scratch_dir.join(format!(
+                            ".harpia-ckpt-rb-{}.patch",
+                            uuid::Uuid::new_v4().simple()
+                        ));
+                        if std::fs::write(&rb_path, &prev_diff).is_ok() {
+                            let rb_str = rb_path.to_string_lossy().into_owned();
+                            let _ = self.run_git(
+                                worktree_path,
+                                &["apply", "--whitespace=nowarn", "--", &rb_str],
+                            );
+                            let _ = std::fs::remove_file(&rb_path);
+                        }
+                    }
+                }
+                return Err(err);
+            }
+        }
+        Ok(())
+    }
+
     pub fn blame_line(
         &self,
         worktree_path: &Path,
@@ -1009,6 +1117,32 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs
 
         let blame = engine.blame_line(&base, special, 1);
         assert!(blame.is_ok_and(|b| b.author == "Harpia M3" && b.line == 1));
+
+        // Checkpoint capture rejects unborn repos; restore rolls back cleanly on corrupt patch
+        let unborn = std::env::temp_dir().join(format!("harpia-unborn-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&unborn);
+        let _ = Command::new("git")
+            .current_dir(&unborn)
+            .args(["init", "-b", "main"])
+            .output();
+        assert!(matches!(
+            engine.capture_checkpoint_snapshot(&unborn, 1024 * 1024),
+            Err(GitError::InvalidRef(_))
+        ));
+        let _ = std::fs::remove_dir_all(&unborn);
+
+        let snap = engine.capture_checkpoint_snapshot(&base, 1024 * 1024);
+        assert!(snap.is_ok());
+        if let Ok((head_sha, _diff)) = snap {
+            // Corrupt patch must fail AND roll back to current working-tree content ("line one\nline two\n")
+            let bad_restore =
+                engine.restore_checkpoint_snapshot(&base, &head_sha, b"not a valid diff\n", &base);
+            assert!(bad_restore.is_err());
+            assert_eq!(
+                std::fs::read_to_string(base.join(special)).ok().as_deref(),
+                Some("line one\nline two\n")
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&base);
     }

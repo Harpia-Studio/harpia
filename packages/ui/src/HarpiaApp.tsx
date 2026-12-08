@@ -26,6 +26,7 @@ import type { AppChannel, HarpiaTransport, ProjectRecord, WorkspaceRecord } from
 import { useHarpiaStore } from "./store/useHarpiaStore";
 import { TerminalWorkbench } from "./terminal/TerminalWorkbench";
 import { CodeAndDiffWorkbench } from "./editor/CodeAndDiffWorkbench";
+import { AgentChatWorkbench } from "./chat/AgentChatWorkbench";
 
 export interface HarpiaAppProps {
   transport: HarpiaTransport;
@@ -555,6 +556,18 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
                   )}
                 </section>
               ) : null}
+
+              {/* Multi-Agent Engine, Native Chat Journal, Checkpoints & Artifacts */}
+              <section className="flex h-[540px] flex-col rounded-xl border border-harpia-border bg-harpia-surface p-4">
+                <AgentChatWorkbench
+                  key={`chat-${selectedWorkspace.id}`}
+                  transport={transport}
+                  workspaceId={selectedWorkspace.id}
+                  isGitWorkspace={selectedWorkspace.kind === "worktree"}
+                  isSleeping={selectedWorkspace.isSleeping}
+                  onCheckpointRestored={() => void refreshGitStatus(transport, selectedWorkspace.id)}
+                />
+              </section>
 
               {/* Code Editor, Diff Review, Git Graph & Ripgrep Search */}
               <CodeAndDiffWorkbench

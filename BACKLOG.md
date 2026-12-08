@@ -123,28 +123,20 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 **Goal:** Parallel autonomous agent orchestration across 47 TUI + 25 structured/ACP providers with multi-account auto-switching, durable native chat, checkpoints, and voice dictation.
 
 ### Phase 4.1 — Agent Runtime, ACP & Provider Catalog
-- [ ] **47 TUI/PTY Agent Catalog:** configurable launch engineering (`promptInjectionMode`, draft prefill flags/env, preflight trust, paste-ready signals, retry budgets, CSI-u key encodings, OSC color query suppression) + `claude-agent-teams` pane wrapper.
-- [ ] **Native Structured Adapters:** `claude` (Agent SDK / stream-json, prompt-cache clock, subagent nav), `codex` (App-Server, TOML config mirroring, trust promotion), and `pi` (JSONL-RPC, managed extensions).
-- [ ] **22 ACP Dialects & Shared ACP Server:** JSON-RPC stdio client, hourly SHA-256-verified ACP Registry binary downloader, multiplexed shared ACP server with concurrent chat leases, and dialect hooks (effort variants, session steering, reactive wakeups, elicitation forms/URLs, detached replies, provider retry notices, headless text tasks).
-- [ ] Managed CLI discovery/updates, agent hooks & hook listener, workspace trust policies, child sessions, session continuation, and command-failure handling.
+- [x] Core Multi-Agent Catalog (15 built-in TUI, Structured & ACP agents including Claude, Codex, Pi, Gemini, Antigravity, OpenCode, Cursor, Copilot, Qwen Code, Droid, Amp, Goose, Aider, Grok, Kimi) with capability invariant validation, live `PATH` detection, safe `--` argv/flag/env/stdin prompt injection, and workspace PTY launch (`agent.catalog`, `agent.installed`, `agent.launch`).
+- [ ] Expanded 47 TUI/PTY catalog quirks (paste-ready signals, retry budgets, CSI-u key encodings, `claude-agent-teams` pane wrapper), live Native Structured adapters (`claude` stream-json, `codex` App-Server, `pi` JSONL-RPC), 22 ACP dialects & multiplexed shared ACP server with SHA-256 registry binary downloader, and managed CLI updates/hooks.
 
 ### Phase 4.2 — Multi-Account, Auto-Switching & Usage Analytics
-- [ ] Isolated multi-account homes & auth flows for Claude (`CLAUDE_CONFIG_DIR`), Codex (`CODEX_HOME`), Cursor, Grok, and managed-data providers with drag-reorder, pause, and system-default lanes.
-- [ ] **Automatic Account Switching:** watches `usageLimitCut`, respects cooldowns/paused accounts/priority order, verifies transcript continuity, and resumes automatically.
-- [ ] **Live Quota / Rate-Limit Polling:** 13 provider fetchers (`claude`, `codex`, `gemini`, `antigravity`, `opencode-go`, `kimi`, `minimax`, `grok`, `zcode`, `muse`, `cursor`, `copilot`, `deepseek`) with viewer-aware polling and status bar meters.
-- [ ] **Historical Token & Cost Analytics:** background scan worker with JSONL byte-offset checkpointing, worktree & automation-run attribution, calendar rollups, and model pricing estimates.
+- [x] Isolated multi-account homes (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CONFIG_DIR`, `CURSOR_CONFIG_DIR`, `GROK_HOME`) with strict path confinement & `0o700` dirs, priority reorder, pause/resume, and atomic idempotent **Automatic Account Switching** (`account.switchAfterLimit` with `cut_id` deduplication and 5h default cooldowns).
+- [ ] **Live Quota / Rate-Limit Polling & Historical Token/Cost Analytics:** 13 provider quota fetchers with viewer-aware polling + status bar meters, and background JSONL byte-offset token/cost analytics worker (depends on Milestone 5 Vault/Auth).
 
 ### Phase 4.3 — Native Chat, Journal, Auto-Compact & Checkpoints
-- [ ] **SQLite Session Journal:** WAL admission/relief, worker reader pool + writer queue, command receipts, context epochs, queued messages (pause/edit-leases/move/batch), folded projections, text-tail streaming, and tool-output compaction.
-- [ ] **Auto-Compact:** configurable per-agent token threshold compaction + idle prompt-cache compaction (before 1h cache expiry), respecting active child work, queued sends, and workspace sleep.
-- [ ] **Recovery & Restart Resume:** `AgentSessionRecoveryCapsule`, `SleepingAgentSessionRecord` sleep/wake coordination, active-chat `SafetyHoldProvider` + post-removal transcript sweep, automatic continuation ledger, crash-cut markers, and usage-limit wait/relaunch chains.
-- [ ] **Git Rewind Checkpoints & Forking:** pre-turn working tree + index + untracked/LFS checkpoint capture in SQLite, transactional restore on rewind, and `checkpoint`/`tip`/`portable` chat forking.
-- [ ] **Transcript Import & Cross-Session Search:** import/tail native transcripts across providers (JSONL, SQLite, zstd rollouts, WSL/SSH bridges) + full-text session search index.
-- [ ] **Native Chat UI:** structured turns, streaming tool cards, inline diff cards, composer, queued follow-ups, automatic chat naming, chunked file/image attachments, clipboard image conversion, inline visuals, and surface switching (Native Chat ↔ CLI).
+- [x] **SQLite Session Journal (`agents-journal.db`):** fail-closed WAL with `synchronous = FULL`, `user_version` & `quick_check`, monotonic `runtime_fence` & `context_epoch`, message sequencing, queued follow-ups, `ActiveChatHoldProvider` (`SafetyHoldProvider` blocking cleanup & sleep while streaming/waiting-approval), sleep/wake session coordination, capability-checked chat forking (`checkpoint`/`tip`/`portable`), cross-session search, rollback-safe **Git Rewind Checkpoints** (routed through `GitEngine` locks + `suspend_repo`), and `AgentChatWorkbench` UI.
+- [ ] **Auto-Compact, Crash Recovery & Transcript Import:** configurable token-threshold & 1h prompt-cache compaction, `AgentSessionRecoveryCapsule`, native transcript import/tail across providers, chunked file/image attachments, clipboard image conversion, inline visuals, and surface switching (Native Chat <-> CLI).
 
 ### Phase 4.4 — Artifacts & Voice Dictation
-- [ ] **Artifacts:** idempotent create/update/publish/unshare HTML & Markdown artifacts with crash-recovery intents and expiration tracking.
-- [ ] **Local & Cloud Speech / Dictation:** local GGUF STT worker (`transcribe-cpp`: Parakeet, Whisper, SenseVoice, Nemotron) with Silero VAD, GPU→CPU fallback, SHA-256 downloads, mic test panel; OpenAI-compatible cloud STT; repo-aware custom vocabulary + optional LLM dictation cleanup.
+- [x] **Artifacts:** durable SQLite create/update (with SHA-256 CAS), list, delete, and expiration tracking for Markdown & CSP-sandboxed (`DOMParser` + `sandbox=""`) HTML artifacts.
+- [ ] **Cloud Artifact Publishing & Voice/Dictation:** cloud publish/unshare links, local GGUF STT worker (`transcribe-cpp` + Silero VAD), OpenAI-compatible cloud STT, custom vocabulary, and LLM dictation cleanup (depends on Milestone 5 Vault/API Keys).
 
 ---
 
