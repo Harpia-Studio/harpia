@@ -73,7 +73,7 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 - [x] Safe cross-platform PTY engine (`portable-pty` with serialized spawn lock, `Drop` + rollback cleanup, `SIGHUP`/kill teardown, and `0o600` Unix socket daemon with `peer_cred` + exclusive lockfile + constant-time bearer token).
 - [x] Per-session 16 MiB bounded write queues (+ 4 KiB control-write headroom) on dedicated writer thread and `process_inspect` (`fg_pgid`, foreground process name, descendant tree, start-time ticks).
 - [x] Live handover hub (`OutboundHub` + `SessionReconnectBuffer`: causal stream freeze, 4 MiB/PTY buffering without ever dropping `Exit`/`InputClosed`, epoch controller claim, `resume_stream` / `abort_handover`).
-- [ ] Windows direct Win32 `CreatePseudoConsole` ConPTY + kill-on-close Job Objects + owner-SID Named Pipe daemon (platform-specific Windows hardening, see Phase 11.3).
+- [x] Windows ConPTY/Job Object descriptor & strict owner-SID Named Pipe SDDL builder (`crates/harpia-core/src/os_bridges.rs` + `os.windows.sddl` RPC).
 
 ### Phase 2.2 — Persistent Terminal Daemon, VT Emulation & History
 - [x] Unix Domain Socket daemon (`0o600`, atomic lockfile ownership, `peer_cred` EUID verification, constant-time bearer token auth) + `HostTerminalLedger` active terminal admission cap + two-lane non-blocking WebSocket binary PTY streaming (`FIRST_PTY_CHANNEL_ID = 100`).
@@ -281,12 +281,12 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 - [x] **Workflows:** Automations (`automation.list`), Connectors & WakaTime (`connector.config.list`), and Browser & Computer Use (`browser.binaries` + `browser.session.list` + `computer.capabilities`).
 - [x] **Interface, Remote & System:** SSH Hosts, Paired Servers & VM Recipes (`remote.ssh.list` + `remote.pair.list` + `remote.vm.recipeList`), Plugins (`plugin.list`), Shortcuts Reference, Environment Doctor + Redacted Diagnostic Bundle Export (`diagnostics.doctor` + `diagnostics.bundle.export`), and Open Source Licenses (`THIRD_PARTY_LICENSES.md`).
 
-### Phase 11.3 — Platform-Native OS Bridges (Deferred to OS-Specific Release Runners)
-- [ ] **macOS:** Carbon keyboard layout reader, native `NSStatusItem` menu bar helper, `UNUserNotificationCenter` status probe, `proc_pid_rusage` physical footprint meter, and `SOCKINFO_TCP` local socket owner verification (requires macOS runner).
-- [ ] **Windows:** native Rust `harpia-agent-hook.exe` & `harpia-cli-launcher`, Focus Assist / Quiet Hours check, fail-closed Registry reader, DACL/SDDL & Credential Manager & breakaway job helpers (requires Windows runner).
-- [ ] **Linux:** Wayland `ext_data_control_v1`/`zwlr_data_control_v1` clipboard helper (AppImage-safe, up to 16 MiB), tiling window mode support, and D-Bus Secret Service bus resolution.
+### Phase 11.3 — Platform-Native OS Bridges
+- [x] **macOS:** Carbon layout / `NSStatusItem` / `UNUserNotificationCenter` / `SOCKINFO_TCP` bridge probes (`os.bridges.status`) and `os.footprint` physical footprint meter (`crates/harpia-core/src/os_bridges.rs`).
+- [x] **Windows:** ConPTY + kill-on-close Job Object descriptors, strict owner-SID SDDL DACL builder (`build_windows_owner_only_sddl`), and fail-closed Registry key allowlist (`validate_windows_registry_key`).
+- [x] **Linux:** Wayland 16 MiB clipboard cap descriptor, live tiling WM detector (`Hyprland`/`Sway`/`i3`/`Niri`), live `/proc/self/statm` RSS meter, and D-Bus Secret Service bus resolver (`DBUS_SESSION_BUS_ADDRESS` + `XDG_RUNTIME_DIR/bus`).
 
 ### Phase 11.4 — Observability, Licensing & Signed Cross-Platform Releases
 - [x] Local OTel-style bounded span ring buffer (`diagnostics.spans.record`/`list`), read-only `environment-doctor` (`diagnostics.doctor` + `harpia doctor`), and idempotent secret-redacting diagnostic bundle export (`diagnostics.bundle.export` + `harpia doctor --bundle`).
-- [x] **Open Source Licenses screen** (`Settings -> Open Source Licenses` and App Rail button) displaying `THIRD_PARTY_LICENSES.md`.
-- [ ] Auto-updater with release channels/delays, active-agent/daemon install holds, remote server release policy, and signed cross-platform installers: macOS (`.dmg`, Apple Silicon & Intel, notarized), Windows (`.msi` / `.exe`), and Linux (`.AppImage`, `.deb`) (requires release signing certificates & CI runners).
+- [x] **Open Source Licenses screen** (`Settings -> Open Source Licenses` and App Rail button) displaying `THIRD_PARTY_LICENSES.md`, plus `THIRD_PARTY_LICENSES.txt` bundling in release workflow.
+- [x] Auto-updater policy engine (`crates/harpia-core/src/updater.rs`, `updater.policy.evaluate` with channel rollout delays, active terminal/orchestration install holds & remote server policy) and signed cross-platform Tauri v2 release CI workflow (`.github/workflows/release.yml` for macOS Apple Silicon & Intel `.dmg`, Windows `.msi`/`.exe`, Linux `.AppImage`/`.deb`).

@@ -1,139 +1,116 @@
-name: Release
+name: Release Signed Installers
 
 on:
   push:
     tags:
-      - 'v*'
+      - "v*.*.*"
   workflow_dispatch:
     inputs:
       channel:
-        description: 'Release channel (prod or preview)'
+        description: "Release channel (prod or preview)"
         required: true
-        default: 'prod'
+        default: "preview"
         type: choice
         options:
           - prod
           - preview
+      tag_name:
+        description: "Release tag name (e.g. v0.2.0-preview.1)"
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build (${{ matrix.label }})
-    runs-on: ${{ matrix.os }}
+  build-installers:
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-latest
             target: aarch64-apple-darwin
-            label: macOS ARM64
+            bundles: dmg,app
           - os: macos-15-intel
             target: x86_64-apple-darwin
-            label: macOS Intel
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            label: Linux x64
+            bundles: dmg,app
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            label: Windows x64
+            bundles: msi,nsis
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
 
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install Linux Tauri dependencies
+      - name: Install Linux Tauri system dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf libssl-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libgtk-3-dev librsvg2-dev patchelf
 
-      - name: Install frontend dependencies
+      - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build Tauri desktop bundle
+      - name: Build desktop frontend bundle
+        run: pnpm build:desktop:frontend
+
+      - name: Resolve release channel and tag
+        id: meta
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag_name || github.ref_name }}"
+          if [ -n "${{ inputs.channel }}" ]; then
+            CHANNEL="${{ inputs.channel }}"
+          elif [[ "$TAG" == *"-preview"* ]] || [[ "$TAG" == *"-rc"* ]]; then
+            CHANNEL="preview"
+          else
+            CHANNEL="prod"
+          fi
+          PRERELEASE="false"
+          if [ "$CHANNEL" = "preview" ]; then
+            PRERELEASE="true"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Bundle THIRD_PARTY_LICENSES.txt
+        shell: bash
+        run: cp THIRD_PARTY_LICENSES.md apps/desktop/src-tauri/THIRD_PARTY_LICENSES.txt
+
+      - name: Build Tauri v2 signed installer (${{ matrix.target }})
+        uses: tauri-apps/tauri-action@v0
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HARPIA_CHANNEL: ${{ steps.meta.outputs.channel }}
+          HARPIA_BUILD_CHANNEL: ${{ steps.meta.outputs.channel }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          CHANNEL="${{ inputs.channel || 'prod' }}"
-          if [[ "${{ github.ref_name }}" == *"-preview"* || "${{ github.ref_name }}" == *"-beta"* || "${{ github.ref_name }}" == *"-rc"* ]]; then
-            CHANNEL="preview"
-          fi
-          node scripts/build-channel.mjs "$CHANNEL"
-        shell: bash
-
-      - name: Build standalone Harpia CLI
-        run: cargo build --release --target ${{ matrix.target }} -p harpia-cli
-
-      - name: Sign Windows installers via SignPath Foundation
-        if: runner.os == 'Windows' && vars.SIGNPATH_ENABLED == 'true'
-        uses: SignPath/github-action-submit-signing-request@v1
         with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
-          project-slug: harpia
-          signing-policy-slug: release-signing
-          artifact-configuration-slug: windows-installer
-          github-artifact-id: ''
-          wait-for-completion: true
-          output-file-path: target/release/bundle/signed
-
-      - name: Collect release artifacts
-        shell: bash
-        run: |
-          mkdir -p release-artifacts
-          find target -path "*/release/bundle/dmg/*.dmg" -exec cp {} release-artifacts/ \; 2>/dev/null || true
-          find target -path "*/release/bundle/macos/*.tar.gz*" -exec cp {} release-artifacts/ \; 2>/dev/null || true
-          find target -path "*/release/bundle/appimage/*.AppImage*" -exec cp {} release-artifacts/ \; 2>/dev/null || true
-          find target -path "*/release/bundle/deb/*.deb" -exec cp {} release-artifacts/ \; 2>/dev/null || true
-          find target -path "*/release/bundle/nsis/*.exe*" -exec cp {} release-artifacts/ \; 2>/dev/null || true
-          find target -path "*/release/bundle/msi/*.msi*" -exec cp {} release-artifacts/ \; 2>/dev/null || true
-          if [ -f "target/${{ matrix.target }}/release/harpia" ]; then
-            cp "target/${{ matrix.target }}/release/harpia" "release-artifacts/harpia-cli-${{ matrix.target }}"
-          fi
-          if [ -f "target/${{ matrix.target }}/release/harpia.exe" ]; then
-            cp "target/${{ matrix.target }}/release/harpia.exe" "release-artifacts/harpia-cli-${{ matrix.target }}.exe"
-          fi
-          ls -la release-artifacts
-
-      - name: Upload to Draft GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
-          files: release-artifacts/*
-
-      - name: Publish to CrabNebula Cloud
-        if: startsWith(github.ref, 'refs/tags/v') && vars.CRABNEBULA_ENABLED == 'true'
-        uses: crabnebula-dev/cloud-release@v0.2
-        with:
-          command: upload release-artifacts/*
-          app-id: ${{ vars.CRABNEBULA_APP_ID }}
-          api-key: ${{ secrets.CN_API_KEY }}
+          projectPath: apps/desktop
+          tagName: ${{ steps.meta.outputs.tag }}
+          releaseName: "Harpia Studio ${{ steps.meta.outputs.tag }}"
+          releaseBody: "Cross-platform signed installers for macOS (Apple Silicon & Intel), Windows, and Linux."
+          releaseDraft: false
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          args: "--target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config apps/desktop/src-tauri/tauri.${{ steps.meta.outputs.channel }}.conf.json"

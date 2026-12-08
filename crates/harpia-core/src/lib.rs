@@ -13,11 +13,13 @@ pub mod git;
 pub mod git_scheduler;
 pub mod git_workflows;
 pub mod orchestration;
+pub mod os_bridges;
 pub mod policy;
 pub mod profiles;
 pub mod remote;
 pub mod search;
 pub mod storage;
+pub mod updater;
 pub mod watcher;
 pub mod workspaces;
 
@@ -1983,6 +1985,74 @@ impl HarpiaRuntime {
                 rt.gateway_leases
                     .issue_lease(key_name, ttl)
                     .map_err(|e| e.to_string())
+            }),
+            // Wave 4: OS Bridges & Auto-Updater Policy Engine
+            "os.bridges.status" => {
+                serialize_ok(req.id, &crate::os_bridges::detect_os_bridge_capabilities())
+            }
+            "os.footprint" => serialize_ok(req.id, &crate::os_bridges::read_process_footprint()),
+            "os.windows.sddl" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let sid = p
+                    .get("ownerSid")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing ownerSid".to_owned())?;
+                Ok(serde_json::json!({
+                    "sddl": crate::os_bridges::build_windows_owner_only_sddl(sid)?
+                }))
+            }),
+            "updater.policy.evaluate" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let candidate_version = p
+                    .get("candidateVersion")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing candidateVersion".to_owned())?
+                    .to_owned();
+                let published_age_hours = p
+                    .get("publishedAgeHours")
+                    .and_then(|v| v.as_u64())
+                    .ok_or_else(|| "missing publishedAgeHours".to_owned())?;
+                let rollout_delay_hours = p
+                    .get("rolloutDelayHours")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(24);
+                let is_remote_server = p
+                    .get("isRemoteServer")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let allow_remote_auto_update = p
+                    .get("allowRemoteAutoUpdate")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+
+                // Authoritatively compute live holds from runtime (never trust caller-supplied counts)
+                let active_terminals = rt.pty.list().map(|v| v.len()).unwrap_or(0);
+                let active_orchestration_runs = rt
+                    .orchestration()
+                    .and_then(|o| o.list_runs().map_err(|e| e.to_string()))
+                    .map(|runs| {
+                        runs.into_iter()
+                            .filter(|r| {
+                                !matches!(
+                                    r.phase,
+                                    harpia_protocol::RunPhase::Done
+                                        | harpia_protocol::RunPhase::Failed
+                                )
+                            })
+                            .count()
+                    })
+                    .unwrap_or(0);
+
+                let policy_input = crate::updater::UpdatePolicyInput {
+                    channel: rt.channel.as_str().to_owned(),
+                    current_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    candidate_version,
+                    published_age_hours,
+                    rollout_delay_hours,
+                    active_terminals,
+                    active_orchestration_runs,
+                    is_remote_server,
+                    allow_remote_auto_update,
+                };
+                Ok(crate::updater::evaluate_install_readiness(&policy_input))
             }),
             other => RpcResponse::failure(
                 req.id,
