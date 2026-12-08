@@ -1,0 +1,39 @@
+codecov:
+  require_ci_to_pass: false
+
+coverage:
+  precision: 2
+  round: down
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 2%
+        informational: true
+    patch:
+      default:
+        target: auto
+        threshold: 5%
+        informational: true
+
+comment:
+  layout: "reach,diff,flags,files"
+  behavior: default
+  require_changes: false
+
+flags:
+  rust:
+    paths:
+      - crates/
+      - apps/desktop/src-tauri/
+    carryforward: true
+  typescript:
+    paths:
+      - packages/
+      - apps/
+    carryforward: true
+
+ignore:
+  - "packages/protocol/src/generated/**"
+  - "apps/desktop/src-tauri/gen/**"
+  - "tools/trust-kit/**"
