@@ -124,28 +124,28 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Ligar todas as pecas de infra ja escritas mas inativas no backend e completar as lacunas do core desktop.
 
-- [ ] **P3.1 - Filesystem Completo, Watcher Vivo & Formatter (`harpia-core/src/{watcher,files,lib}.rs`)** `[M]`
+- [x] **P3.1 - Filesystem Completo, Watcher Vivo & Formatter (`harpia-core/src/{watcher,files,lib}.rs`)** `[M]`
   - Plug `NativeFileWatcher` no `HarpiaRuntime` com tracking de roots e push de eventos em lote para Tauri/WS.
   - Adicionar RPCs: `file.create`, `file.mkdir`, `file.rename`, `file.delete` (com trash/undo), `file.stat`, `file.copy`, `file.rangeRead`, `editor.format` (formatter configurado por repo com glob/timeout/cap) e utilitario USTAR/tar (`archive`).
-- [ ] **P3.2 - Git Local Completo (`harpia-core/src/{git,git_scheduler,git_workflows}.rs`)** `[L]`
+- [x] **P3.2 - Git Local Completo (`harpia-core/src/{git,git_scheduler,git_workflows}.rs`)** `[L]`
   - Expor `GitCatFilePool::read_object` via RPC.
   - Adicionar `git.fetch`, `git.pull`, `git.push`, `git.discard` (tracked + intent-to-add + untracked), `git.rebase` (`start`/`continue`/`abort`/autostash), `git.submodules`, `git.upstreamStatus` (ahead/behind), `git.branchCompare`, `git.commitDiff`, `git.branchRename`, `git.checkIgnored`, `git.clone` e descoberta recursiva de repos aninhados (`project-groups` + `.gitignore` glob).
-- [ ] **P3.3 - PTY Daemon Persistente, Portas Cross-Platform & Proxy Localhost Vivo (`harpia-pty`)** `[L]`
+- [x] **P3.3 - PTY Daemon Persistente, Portas Cross-Platform & Proxy Localhost Vivo (`harpia-pty`)** `[L]`
   - Iniciar `daemon::start_unix_daemon` no startup e implementar transporte Windows Named Pipe + DACL SID + Win32 ConPTY suspended-child Job Object para sobrevivencia de terminais entre reinicios, mais GC de historico e notificacao de exit de processo em foreground.
   - Implementar `process_inspect.rs` (`inspect_process`, `descendant_pids`, `discover_listening_ports`) para **macOS** (`proc_pidinfo` / `SOCKINFO_TCP`) e **Windows** (`GetExtendedTcpTable` + Win32 process tree), atribuindo `workspace_id`/`terminal_id` e emitindo eventos de portas descobertas.
   - Iniciar `LocalhostWorktreeLabelProxy::bind_loopback()` no runtime (para `proxy_url` funcionar de verdade).
   - Auto-discovery completo de configs Ghostty/Kitty/Warp (`terminal.discoverConfigs`, preview diff e apply).
-- [ ] **P3.4 - Perfis, Layout Ownership & Foreign SQLite Readers (`harpia-core`)** `[M]`
+- [x] **P3.4 - Perfis, Layout Ownership & Foreign SQLite Readers (`harpia-core`)** `[M]`
   - Expor `profile.transferProject`, `profile.delete`, `profile.rename` e arbitragem de `layout-owner` (desktop vs headless server).
   - Portar `foreign-sqlite-readers` (leitura segura de bancos SQLite externos do Cursor e OpenCode).
-- [ ] **P3.5 - Integracao Nativa Desktop Tauri v2 (`apps/desktop/src-tauri`)** `[L]`
+- [x] **P3.5 - Integracao Nativa Desktop Tauri v2 (`apps/desktop/src-tauri`)** `[L]`
   - Multi-window management + persistencia/validacao de bounds + `stageBeforeUnloadSync` / graceful quit coordinator.
   - Menu bar nativo (`tauri::menu`), System Tray (`tauri::tray`) + icones template, Dock/taskbar unread badge.
   - Clipboard nativo (imagens, paths copiados, secret-clear), protocolo `harpia-media://` com range requests e validacao de cabecalho raster/PDF.
   - Notificacoes nativas (`tauri-plugin-notification`) + consulta Focus/DND + deteccao de idle/away + 9 sons de notificacao (`resources/notification-sounds/`).
   - Power-Save Blocker (`IOPMAssertion` macOS / `systemd-inhibit` Linux / `SetThreadExecutionState` Windows) para manter maquina acordada durante execucao de agentes.
   - Single-instance lock, deep-links (`harpia://`), preflight/GPU fallback, `keybindings.json` backend loader/validator, backend i18n, helper de uninstall limpo e macOS entitlements `.plist`.
-- [ ] **P3.6 - Auto-Updater Real, Crash Reporting, Hang Watchdog, Observabilidade & Produtividade (`harpia-core`)** `[L]`
+- [x] **P3.6 - Auto-Updater Real, Crash Reporting, Hang Watchdog, Observabilidade & Produtividade (`harpia-core`)** `[L]`
   - Integrar `tauri-plugin-updater` + verificacao Ed25519 + feed de releases + download/install/relaunch + `local-builds` feed + `macos-update-requirement` conectados ao `updater.rs`.
   - Implementar Crash Reporting (panic hook + minidump/Crashpad + breadcrumbs), Hang Watchdog (deteccao de stall + stack capture) e Perf Notices (scans lentos / worktrees grandes).
   - Adicionar rotating file logs + subscriber `tracing` gravando spans reais de git/agent/RPC + exportacao ZIP.

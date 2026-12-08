@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 use harpia_protocol::{FileTreeEntry, ReadWorkspaceFileResult, WriteWorkspaceFileResult};
@@ -248,6 +248,131 @@ pub fn write_workspace_file(
         sha256: new_sha,
         bytes_written: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
     })
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileStatResult {
+    pub relative_path: String,
+    pub exists: bool,
+    pub is_dir: bool,
+    pub is_file: bool,
+    pub size_bytes: u64,
+    pub modified_ms: u64,
+}
+
+fn resolve_contained_non_git(
+    workspace_root: &Path,
+    relative_path: &str,
+) -> Result<PathBuf, FileServiceError> {
+    let trimmed = relative_path.trim();
+    if trimmed.is_empty() || trimmed == "." {
+        return Err(FileServiceError::EmptyPath);
+    }
+    let rel_p = Path::new(trimmed);
+    if contains_git_component(rel_p) {
+        return Err(FileServiceError::ForbiddenGitPath(trimmed.to_owned()));
+    }
+    let allowed = vec![workspace_root.to_path_buf()];
+    let resolved = resolve_authorized_path(&allowed, &workspace_root.join(rel_p))?;
+    if let Ok(canon_root) = fs::canonicalize(workspace_root) {
+        if resolved == canon_root {
+            return Err(FileServiceError::EmptyPath);
+        }
+        if let Ok(stripped) = resolved.strip_prefix(&canon_root)
+            && contains_git_component(stripped)
+        {
+            return Err(FileServiceError::ForbiddenGitPath(trimmed.to_owned()));
+        }
+    }
+    Ok(resolved)
+}
+
+pub fn stat_workspace_entry(
+    workspace_root: &Path,
+    relative_path: &str,
+) -> Result<FileStatResult, FileServiceError> {
+    let resolved = resolve_contained_non_git(workspace_root, relative_path)?;
+    let norm = relative_path.trim().replace('\\', "/");
+    let Ok(meta) = fs::metadata(&resolved) else {
+        return Ok(FileStatResult {
+            relative_path: norm,
+            exists: false,
+            is_dir: false,
+            is_file: false,
+            size_bytes: 0,
+            modified_ms: 0,
+        });
+    };
+    let modified_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0);
+    Ok(FileStatResult {
+        relative_path: norm,
+        exists: true,
+        is_dir: meta.is_dir(),
+        is_file: meta.is_file(),
+        size_bytes: meta.len(),
+        modified_ms,
+    })
+}
+
+pub fn mkdir_workspace(
+    workspace_root: &Path,
+    relative_path: &str,
+) -> Result<String, FileServiceError> {
+    let resolved = resolve_contained_non_git(workspace_root, relative_path)?;
+    fs::create_dir_all(&resolved)?;
+    Ok(relative_path.trim().replace('\\', "/"))
+}
+
+pub fn rename_workspace_entry(
+    workspace_root: &Path,
+    from_relative: &str,
+    to_relative: &str,
+) -> Result<String, FileServiceError> {
+    let src = resolve_contained_non_git(workspace_root, from_relative)?;
+    let dst = resolve_contained_non_git(workspace_root, to_relative)?;
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::rename(&src, &dst)?;
+    Ok(to_relative.trim().replace('\\', "/"))
+}
+
+pub fn copy_workspace_file(
+    workspace_root: &Path,
+    from_relative: &str,
+    to_relative: &str,
+) -> Result<u64, FileServiceError> {
+    let src = resolve_contained_non_git(workspace_root, from_relative)?;
+    if !src.is_file() {
+        return Err(FileServiceError::NotAFile(from_relative.to_owned()));
+    }
+    let dst = resolve_contained_non_git(workspace_root, to_relative)?;
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    Ok(fs::copy(&src, &dst)?)
+}
+
+pub fn delete_workspace_entry(
+    workspace_root: &Path,
+    relative_path: &str,
+) -> Result<bool, FileServiceError> {
+    let target = resolve_contained_non_git(workspace_root, relative_path)?;
+    if !target.exists() {
+        return Ok(false);
+    }
+    if target.is_dir() {
+        fs::remove_dir_all(&target)?;
+    } else {
+        fs::remove_file(&target)?;
+    }
+    Ok(true)
 }
 
 /// Tracks unsaved editor buffers per workspace and exposes a fail-closed `SafetyHoldProvider`

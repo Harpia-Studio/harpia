@@ -301,6 +301,284 @@ pub fn build_external_editor_argv(
     Ok((norm, args))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpstreamStatus {
+    pub ahead: u32,
+    pub behind: u32,
+    pub upstream: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubmoduleEntry {
+    pub commit: String,
+    pub path: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredTerminalConfig {
+    pub source: String,
+    pub path: String,
+    pub exists: bool,
+}
+
+fn run_git(worktree_path: &Path, args: &[&str]) -> Result<String, GitWorkflowError> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(worktree_path)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| GitWorkflowError::GitFailed(e.to_string()))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(GitWorkflowError::GitFailed(if stderr.is_empty() {
+            format!("git exited with {}", output.status)
+        } else {
+            stderr
+        }));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn validate_remote_or_ref(name: &str) -> Result<&str, GitWorkflowError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.contains("..")
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return Err(GitWorkflowError::InvalidBranchName(name.to_owned()));
+    }
+    Ok(trimmed)
+}
+
+pub fn git_fetch(worktree_path: &Path, remote: Option<&str>) -> Result<String, GitWorkflowError> {
+    let mut args = vec!["fetch", "--prune"];
+    if let Some(r) = remote {
+        args.push(validate_remote_or_ref(r)?);
+    }
+    run_git(worktree_path, &args)
+}
+
+pub fn git_pull(worktree_path: &Path, rebase: bool) -> Result<String, GitWorkflowError> {
+    if rebase {
+        run_git(worktree_path, &["pull", "--rebase", "--autostash"])
+    } else {
+        run_git(worktree_path, &["pull", "--ff-only"])
+    }
+}
+
+pub fn git_push(
+    worktree_path: &Path,
+    remote: Option<&str>,
+    branch: Option<&str>,
+    set_upstream: bool,
+) -> Result<String, GitWorkflowError> {
+    let mut args = vec!["push"];
+    if set_upstream {
+        args.push("-u");
+    }
+    if let Some(r) = remote {
+        args.push(validate_remote_or_ref(r)?);
+    }
+    if let Some(b) = branch {
+        validate_branch_name(b)?;
+        args.push(b);
+    }
+    run_git(worktree_path, &args)
+}
+
+pub fn git_discard_path(worktree_path: &Path, rel_path: &str) -> Result<(), GitWorkflowError> {
+    let trimmed = rel_path.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains("..") {
+        return Err(GitWorkflowError::InvalidPath(rel_path.to_owned()));
+    }
+    let _ = run_git(worktree_path, &["checkout", "--", trimmed])?;
+    Ok(())
+}
+
+pub fn git_rebase(
+    worktree_path: &Path,
+    action: &str,
+    onto_ref: Option<&str>,
+) -> Result<String, GitWorkflowError> {
+    match action.trim() {
+        "start" => {
+            let target = onto_ref.ok_or_else(|| {
+                GitWorkflowError::InvalidBranchName("missing ontoRef for rebase start".to_owned())
+            })?;
+            let valid = validate_remote_or_ref(target)?;
+            run_git(worktree_path, &["rebase", "--autostash", valid])
+        }
+        "continue" => run_git(worktree_path, &["rebase", "--continue"]),
+        "abort" => run_git(worktree_path, &["rebase", "--abort"]),
+        other => Err(GitWorkflowError::InvalidBranchName(format!(
+            "unsupported rebase action '{other}'"
+        ))),
+    }
+}
+
+pub fn git_branch_rename(
+    worktree_path: &Path,
+    old_name: &str,
+    new_name: &str,
+) -> Result<(), GitWorkflowError> {
+    validate_branch_name(old_name)?;
+    validate_branch_name(new_name)?;
+    let _ = run_git(worktree_path, &["branch", "-m", "--", old_name, new_name])?;
+    Ok(())
+}
+
+pub fn git_upstream_status(worktree_path: &Path) -> Result<UpstreamStatus, GitWorkflowError> {
+    let upstream = run_git(
+        worktree_path,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    )
+    .ok()
+    .map(|s| s.trim().to_owned())
+    .filter(|s| !s.is_empty());
+
+    let Some(up) = upstream else {
+        return Ok(UpstreamStatus {
+            ahead: 0,
+            behind: 0,
+            upstream: None,
+        });
+    };
+    let counts = run_git(
+        worktree_path,
+        &[
+            "rev-list",
+            "--left-right",
+            "--count",
+            &format!("HEAD...{up}"),
+        ],
+    )?;
+    let mut parts = counts.split_whitespace();
+    let ahead = parts
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let behind = parts
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    Ok(UpstreamStatus {
+        ahead,
+        behind,
+        upstream: Some(up),
+    })
+}
+
+pub fn git_submodules(worktree_path: &Path) -> Result<Vec<SubmoduleEntry>, GitWorkflowError> {
+    let raw = run_git(worktree_path, &["submodule", "status"])?;
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let status = match line.chars().next() {
+            Some('-') => "uninitialized",
+            Some('+') => "modified",
+            Some('U') => "conflict",
+            _ => "clean",
+        };
+        let clean_line = trimmed.trim_start_matches(['-', '+', 'U']);
+        let mut parts = clean_line.split_whitespace();
+        let Some(commit) = parts.next() else { continue };
+        let Some(path) = parts.next() else { continue };
+        out.push(SubmoduleEntry {
+            commit: commit.to_owned(),
+            path: path.to_owned(),
+            status: status.to_owned(),
+        });
+    }
+    Ok(out)
+}
+
+pub fn git_check_ignored(
+    worktree_path: &Path,
+    paths: &[String],
+) -> Result<Vec<String>, GitWorkflowError> {
+    let mut ignored = Vec::new();
+    for p in paths {
+        let trimmed = p.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') {
+            continue;
+        }
+        if run_git(worktree_path, &["check-ignore", "--", trimmed]).is_ok() {
+            ignored.push(trimmed.to_owned());
+        }
+    }
+    Ok(ignored)
+}
+
+pub fn git_commit_diff(worktree_path: &Path, commit_sha: &str) -> Result<String, GitWorkflowError> {
+    let valid = validate_remote_or_ref(commit_sha)?;
+    run_git(worktree_path, &["show", "--stat", "--patch", valid])
+}
+
+/// Discovers nested git repositories under `root` up to `max_depth` (skipping node_modules/target/.git).
+pub fn discover_nested_git_repos(root: &Path, max_depth: usize) -> Vec<String> {
+    fn walk(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<String>) {
+        if depth > max_depth || out.len() >= 128 {
+            return;
+        }
+        if dir.join(".git").exists() {
+            out.push(dir.to_string_lossy().into_owned());
+            if depth > 0 {
+                return;
+            }
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let s = name.to_string_lossy();
+            if matches!(
+                s.as_ref(),
+                ".git" | "node_modules" | "target" | "dist" | ".next"
+            ) {
+                continue;
+            }
+            walk(&p, depth + 1, max_depth, out);
+        }
+    }
+    let mut repos = Vec::new();
+    walk(root, 0, max_depth.min(5), &mut repos);
+    repos
+}
+
+/// Discovers local Ghostty, Kitty and Warp theme/config files on disk.
+pub fn discover_terminal_configs() -> Vec<DiscoveredTerminalConfig> {
+    let mut out = Vec::new();
+    let Some(home) = dirs::home_dir() else {
+        return out;
+    };
+    let candidates = [
+        ("ghostty", home.join(".config/ghostty/config")),
+        ("kitty", home.join(".config/kitty/kitty.conf")),
+        ("warp", home.join(".warp/themes")),
+    ];
+    for (source, path) in candidates {
+        out.push(DiscoveredTerminalConfig {
+            source: source.to_owned(),
+            exists: path.exists(),
+            path: path.to_string_lossy().into_owned(),
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

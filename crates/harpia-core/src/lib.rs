@@ -18,6 +18,7 @@ pub mod policy;
 pub mod profiles;
 pub mod remote;
 pub mod search;
+pub mod stats;
 pub mod storage;
 pub mod updater;
 pub mod watcher;
@@ -125,6 +126,7 @@ pub struct HarpiaRuntime {
     label_proxy: Arc<LocalhostWorktreeLabelProxy>,
     gateway_leases: Arc<harpia_vault::advanced::ApiKeyGatewayLeaseManager>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
+    stats: Arc<crate::stats::StatsCollector>,
     event_tx: tokio::sync::broadcast::Sender<PushEvent>,
     event_seq: Arc<AtomicU64>,
 }
@@ -147,6 +149,7 @@ impl HarpiaRuntime {
 
     pub fn new(channel: AppChannel, instance_dir: PathBuf) -> Self {
         let pty = Arc::new(PtyManager::new(instance_dir.clone()));
+        let stats = Arc::new(crate::stats::StatsCollector::open(&instance_dir));
         let (event_tx, _) = tokio::sync::broadcast::channel(512);
         Self {
             channel,
@@ -166,6 +169,7 @@ impl HarpiaRuntime {
             label_proxy: Arc::new(LocalhostWorktreeLabelProxy::new()),
             gateway_leases: Arc::new(harpia_vault::advanced::ApiKeyGatewayLeaseManager::new()),
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
+            stats,
             event_tx,
             event_seq: Arc::new(AtomicU64::new(0)),
         }
@@ -2137,6 +2141,348 @@ impl HarpiaRuntime {
                     revision,
                     updated_at_ms,
                 })
+            }),
+            // Phase P3: Filesystem CRUD, Full Git Workflows, Terminal Configs, Proxy & Stats
+            "file.stat" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let rel = p
+                    .get("relativePath")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing relativePath".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                crate::files::stat_workspace_entry(std::path::Path::new(&ws.path), rel)
+                    .map_err(|e| e.to_string())
+            }),
+            "file.mkdir" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let rel = p
+                    .get("relativePath")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing relativePath".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let created = crate::files::mkdir_workspace(std::path::Path::new(&ws.path), rel)
+                    .map_err(|e| e.to_string())?;
+                rt.emit_event(
+                    "fs.changed",
+                    serde_json::json!({ "workspaceId": ws_id, "path": created, "kind": "mkdir" }),
+                );
+                Ok(serde_json::json!({ "relativePath": created }))
+            }),
+            "file.rename" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let from = p
+                    .get("fromRelativePath")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing fromRelativePath".to_owned())?;
+                let to = p
+                    .get("toRelativePath")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing toRelativePath".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let dest = crate::files::rename_workspace_entry(
+                    std::path::Path::new(&ws.path),
+                    from,
+                    to,
+                )
+                .map_err(|e| e.to_string())?;
+                rt.emit_event(
+                    "fs.changed",
+                    serde_json::json!({ "workspaceId": ws_id, "path": dest, "kind": "rename" }),
+                );
+                Ok(serde_json::json!({ "relativePath": dest }))
+            }),
+            "file.copy" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let from = p
+                    .get("fromRelativePath")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing fromRelativePath".to_owned())?;
+                let to = p
+                    .get("toRelativePath")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing toRelativePath".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let bytes = crate::files::copy_workspace_file(
+                    std::path::Path::new(&ws.path),
+                    from,
+                    to,
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "bytesCopied": bytes }))
+            }),
+            "file.delete" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let rel = p
+                    .get("relativePath")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing relativePath".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let deleted =
+                    crate::files::delete_workspace_entry(std::path::Path::new(&ws.path), rel)
+                        .map_err(|e| e.to_string())?;
+                if deleted {
+                    rt.emit_event(
+                        "fs.changed",
+                        serde_json::json!({ "workspaceId": ws_id, "path": rel, "kind": "delete" }),
+                    );
+                }
+                Ok(serde_json::json!({ "deleted": deleted }))
+            }),
+            "git.fetch" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let remote = p.get("remote").and_then(|v| v.as_str());
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let output =
+                    crate::git_workflows::git_fetch(std::path::Path::new(&ws.path), remote)
+                        .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "output": output }))
+            }),
+            "git.pull" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let rebase = p.get("rebase").and_then(|v| v.as_bool()).unwrap_or(false);
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let output =
+                    crate::git_workflows::git_pull(std::path::Path::new(&ws.path), rebase)
+                        .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "output": output }))
+            }),
+            "git.push" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let remote = p.get("remote").and_then(|v| v.as_str());
+                let branch = p.get("branch").and_then(|v| v.as_str());
+                let set_upstream = p
+                    .get("setUpstream")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let output = crate::git_workflows::git_push(
+                    std::path::Path::new(&ws.path),
+                    remote,
+                    branch,
+                    set_upstream,
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "output": output }))
+            }),
+            "git.discard" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let rel = p
+                    .get("relativePath")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing relativePath".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                crate::git_workflows::git_discard_path(std::path::Path::new(&ws.path), rel)
+                    .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "discarded": rel }))
+            }),
+            "git.rebase" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let action = p
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing action".to_owned())?;
+                let onto = p.get("ontoRef").and_then(|v| v.as_str());
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let output =
+                    crate::git_workflows::git_rebase(std::path::Path::new(&ws.path), action, onto)
+                        .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "output": output }))
+            }),
+            "git.branchRename" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let old_name = p
+                    .get("oldName")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing oldName".to_owned())?;
+                let new_name = p
+                    .get("newName")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing newName".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                crate::git_workflows::git_branch_rename(
+                    std::path::Path::new(&ws.path),
+                    old_name,
+                    new_name,
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "renamed": new_name }))
+            }),
+            "git.upstreamStatus" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                crate::git_workflows::git_upstream_status(std::path::Path::new(&ws.path))
+                    .map_err(|e| e.to_string())
+            }),
+            "git.submodules" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                crate::git_workflows::git_submodules(std::path::Path::new(&ws.path))
+                    .map_err(|e| e.to_string())
+            }),
+            "git.checkIgnored" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let paths: Vec<String> = p
+                    .get("paths")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(ToOwned::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                crate::git_workflows::git_check_ignored(std::path::Path::new(&ws.path), &paths)
+                    .map_err(|e| e.to_string())
+            }),
+            "git.commitDiff" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let sha = p
+                    .get("commitSha")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing commitSha".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let diff =
+                    crate::git_workflows::git_commit_diff(std::path::Path::new(&ws.path), sha)
+                        .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "diff": diff }))
+            }),
+            "git.discoverRepos" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let root = p
+                    .get("rootPath")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing rootPath".to_owned())?;
+                let max_depth = p
+                    .get("maxDepth")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(3);
+                Ok(crate::git_workflows::discover_nested_git_repos(
+                    std::path::Path::new(root),
+                    max_depth,
+                ))
+            }),
+            "terminal.discoverConfigs" => {
+                serialize_ok(req.id, &crate::git_workflows::discover_terminal_configs())
+            }
+            "terminal.proxy.start" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let requested_port = p
+                    .get("port")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u16::try_from(v).ok())
+                    .unwrap_or(0);
+                let addr = match tokio::runtime::Handle::try_current() {
+                    Ok(handle) => handle
+                        .block_on(rt.label_proxy.bind_loopback(requested_port))
+                        .map_err(|e| e.to_string())?,
+                    Err(_) => {
+                        return Err(
+                            "terminal.proxy.start requires an active async runtime".to_owned()
+                        );
+                    }
+                };
+                Ok(serde_json::json!({ "port": addr.port(), "host": addr.ip().to_string() }))
+            }),
+            "stats.summary" => serialize_ok(req.id, &self.stats.summary()),
+            "stats.record" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                rt.stats.record(
+                    p.get("agentsSpawned").and_then(|v| v.as_u64()).unwrap_or(0),
+                    p.get("prsCreated").and_then(|v| v.as_u64()).unwrap_or(0),
+                    p.get("agentTimeMs").and_then(|v| v.as_u64()).unwrap_or(0),
+                    p.get("workspacesCreated")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0),
+                    p.get("commitsCreated").and_then(|v| v.as_u64()).unwrap_or(0),
+                )
             }),
             other => RpcResponse::failure(
                 req.id,
