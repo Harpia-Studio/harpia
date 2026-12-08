@@ -649,5 +649,40 @@ fn cli_live_server_url_terminal_stdin_secrets_and_cli_run_work_end_to_end() {
         run_remote(&["connectors", "waka-time-record", "harpia"]).is_ok_and(|o| o.status.success())
     );
 
+    // Milestone 8 CLI commands over remote --url: rules, memory, skills, mcp, plugin
+    assert!(
+        run_remote(&["rules", "sync", "--content", "# Global Rules\nBe safe.\n"])
+            .is_ok_and(|o| o.status.success())
+    );
+    assert!(
+        run_remote(&[
+            "memory",
+            "write",
+            "cli/m8",
+            "CLI M8 Page",
+            "--content",
+            "Stored via remote CLI.",
+        ])
+        .is_ok_and(|o| o.status.success())
+    );
+    assert!(run_remote(&["memory", "search", "remote"]).is_ok_and(|o| {
+        o.status.success() && String::from_utf8_lossy(&o.stdout).contains("cli/m8")
+    }));
+    assert!(
+        run_remote(&[
+            "mcp",
+            "add",
+            "github",
+            "--transport",
+            "http",
+            "--endpoint",
+            "https://api.github.com/mcp",
+        ])
+        .is_ok_and(|o| o.status.success())
+    );
+    assert!(run_remote(&["mcp", "sync"]).is_ok_and(|o| o.status.success()));
+    assert!(run_remote(&["skills", "list"]).is_ok_and(|o| o.status.success()));
+    assert!(run_remote(&["plugin", "list"]).is_ok_and(|o| o.status.success()));
+
     let _ = std::fs::remove_dir_all(&base);
 }

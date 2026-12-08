@@ -3,6 +3,7 @@ pub mod agents_store;
 pub mod automations;
 pub mod bots;
 pub mod connectors;
+pub mod extensions;
 pub mod files;
 pub mod forges;
 pub mod fs_guard;
@@ -51,6 +52,7 @@ use crate::agents_store::{AgentJournalStore, AgentStoreError};
 use crate::automations::AutomationStore;
 use crate::bots::BotStore;
 use crate::connectors::{ConnectorStore, jira_adf_to_markdown, markdown_to_jira_adf};
+use crate::extensions::ExtensionsStore;
 use crate::files::{
     UnsavedEditorHoldRegistry, list_workspace_dir, read_workspace_file, write_workspace_file,
 };
@@ -68,6 +70,7 @@ type CachedOrchestrationStore = Option<(PathBuf, Arc<OrchestrationStore>)>;
 type CachedBotStore = Option<(PathBuf, Arc<BotStore>)>;
 type CachedAutomationStore = Option<(PathBuf, Arc<AutomationStore>)>;
 type CachedConnectorStore = Option<(PathBuf, Arc<ConnectorStore>)>;
+type CachedExtensionsStore = Option<(PathBuf, Arc<ExtensionsStore>)>;
 
 struct TerminalSafetyHold {
     pty: Arc<PtyManager>,
@@ -98,6 +101,7 @@ pub struct HarpiaRuntime {
     bots: Arc<Mutex<CachedBotStore>>,
     automations: Arc<Mutex<CachedAutomationStore>>,
     connectors: Arc<Mutex<CachedConnectorStore>>,
+    extensions: Arc<Mutex<CachedExtensionsStore>>,
     pty: Arc<PtyManager>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
 }
@@ -130,6 +134,7 @@ impl HarpiaRuntime {
             bots: Arc::new(Mutex::new(None)),
             automations: Arc::new(Mutex::new(None)),
             connectors: Arc::new(Mutex::new(None)),
+            extensions: Arc::new(Mutex::new(None)),
             pty,
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
         }
@@ -271,6 +276,22 @@ impl HarpiaRuntime {
         let store = Arc::new(
             ConnectorStore::open(active_dir.join("connectors.db")).map_err(|e| e.to_string())?,
         );
+        *guard = Some((active_dir, Arc::clone(&store)));
+        Ok(store)
+    }
+
+    pub fn extensions(&self) -> Result<Arc<ExtensionsStore>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .extensions
+            .lock()
+            .map_err(|_| "extensions lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let store = Arc::new(ExtensionsStore::open(&active_dir).map_err(|e| e.to_string())?);
         *guard = Some((active_dir, Arc::clone(&store)));
         Ok(store)
     }
@@ -1266,6 +1287,109 @@ impl HarpiaRuntime {
                         .map_err(|e| e.to_string())
                 })
             }
+            // Milestone 8: Global Rules, AI Memory, Skills, MCP Servers & Plugins
+            "rules.sync" => {
+                self.handle_m7_rpc::<harpia_protocol::SyncGlobalRulesParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .sync_global_rules(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "memory.write" => {
+                self.handle_m7_rpc::<harpia_protocol::WriteMemoryPageParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .write_memory_page(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "memory.read" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let slug = p
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing slug".to_owned())?;
+                rt.extensions()?
+                    .read_memory_page(slug)
+                    .map_err(|e| e.to_string())
+            }),
+            "memory.search" => self
+                .handle_m7_rpc::<harpia_protocol::SearchMemoryParams, _>(req, |rt, p| {
+                    rt.extensions()?.search_memory(p).map_err(|e| e.to_string())
+                }),
+            "memory.lint" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?.lint_memory().map_err(|e| e.to_string())
+            }),
+            "skills.install" => self
+                .handle_m7_rpc::<harpia_protocol::InstallSkillParams, _>(req, |rt, p| {
+                    rt.extensions()?.install_skill(p).map_err(|e| e.to_string())
+                }),
+            "skills.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?.list_skills().map_err(|e| e.to_string())
+            }),
+            "mcp.server.add" => {
+                self.handle_m7_rpc::<harpia_protocol::AddMcpServerParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .add_mcp_server(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "mcp.server.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?
+                    .list_mcp_servers()
+                    .map_err(|e| e.to_string())
+            }),
+            "mcp.sync" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let targets: Option<Vec<harpia_protocol::McpAgentTarget>> = match p.get("targets") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(v) => Some(
+                        serde_json::from_value(v.clone())
+                            .map_err(|e| format!("invalid targets: {e}"))?,
+                    ),
+                };
+                rt.extensions()?
+                    .sync_mcp_configs(targets)
+                    .map_err(|e| e.to_string())
+            }),
+            "plugin.install" => {
+                self.handle_m7_rpc::<harpia_protocol::InstallPluginParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .install_plugin(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "plugin.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?.list_plugins().map_err(|e| e.to_string())
+            }),
+            "plugin.consent" => {
+                self.handle_m7_rpc::<harpia_protocol::PluginConsentParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .set_plugin_consent(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "plugin.revoke" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let id = p
+                    .get("pluginId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing pluginId".to_owned())?;
+                let reason = p
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("revoked");
+                rt.extensions()?
+                    .revoke_plugin(id, reason)
+                    .map_err(|e| e.to_string())?;
+                Ok(true)
+            }),
+            "plugin.audit" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let limit = p
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(50);
+                rt.extensions()?
+                    .list_plugin_audit(limit)
+                    .map_err(|e| e.to_string())
+            }),
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,
@@ -2956,6 +3080,89 @@ mod tests {
                     "baseUrl": "https://api.linear.app",
                     "vaultSecretName": "LINEAR_TOKEN"
                 }),
+            )
+            .ok
+        );
+
+        // Milestone 8 RPCs: Global Rules, AI Memory, Skills, MCP & Plugins
+        assert!(
+            call(
+                "rules.sync",
+                serde_json::json!({
+                    "content": "# Harpia Global Rules\nTest everything.\n",
+                    "targets": null,
+                    "conflictPolicy": "refuse"
+                }),
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "memory.write",
+                serde_json::json!({
+                    "slug": "notes/m8",
+                    "title": "M8 Architecture",
+                    "projectId": null,
+                    "tags": ["m8"],
+                    "contentMd": "Global rules, skills, MCP, and plugins."
+                }),
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "memory.search",
+                serde_json::json!({ "query": "plugins", "projectId": null, "limit": 5 }),
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "mcp.server.add",
+                serde_json::json!({
+                    "name": "github",
+                    "transport": "http",
+                    "url": "https://api.github.com/mcp",
+                    "command": null,
+                    "args": null,
+                    "envSecretRefs": null
+                }),
+            )
+            .ok
+        );
+        assert!(call("mcp.sync", serde_json::json!({})).ok);
+        let sha = "a".repeat(64);
+        assert!(
+            call(
+                "plugin.install",
+                serde_json::json!({
+                    "id": "harpia-demo-plugin",
+                    "name": "Demo Plugin",
+                    "version": "1.0.0",
+                    "source": "local",
+                    "contentSha256": sha,
+                    "expectedSha256": null,
+                    "requestedCapabilities": ["ui-panel"],
+                    "contributions": ["theme"]
+                }),
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "plugin.consent",
+                serde_json::json!({
+                    "pluginId": "harpia-demo-plugin",
+                    "capability": "ui-panel",
+                    "granted": true
+                }),
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "plugin.revoke",
+                serde_json::json!({ "pluginId": "harpia-demo-plugin", "reason": "test" }),
             )
             .ok
         );

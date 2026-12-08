@@ -1847,3 +1847,271 @@ pub async fn handle_connector(
         }
     }
 }
+
+#[derive(Debug, Subcommand)]
+pub enum RulesAction {
+    /// Sync canonical AGENTS.md rules across all 10 agent targets
+    Sync {
+        #[arg(long, allow_hyphen_values = true)]
+        content: String,
+        #[arg(long, default_value = "refuse")]
+        conflict_policy: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MemoryAction {
+    /// Write or update an AI Memory wiki page
+    Write {
+        slug: String,
+        title: String,
+        #[arg(long, allow_hyphen_values = true)]
+        content: String,
+        #[arg(long)]
+        project_id: Option<String>,
+    },
+    /// Read an AI Memory wiki page by slug
+    Read { slug: String },
+    /// Hybrid search across AI Memory pages
+    Search {
+        #[arg(allow_hyphen_values = true)]
+        query: String,
+        #[arg(long)]
+        project_id: Option<String>,
+    },
+    /// Lint AI Memory wiki for empty pages and duplicate titles
+    Lint,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillsAction {
+    /// List installed skills with deterministic tree SHA-256 digests
+    List,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum McpAction {
+    /// Register an HTTP or stdio MCP server (stores Vault secret refs only)
+    Add {
+        name: String,
+        #[arg(long, default_value = "http")]
+        transport: String,
+        #[arg(long)]
+        endpoint: Option<String>,
+        #[arg(long)]
+        command: Option<String>,
+    },
+    /// List registered MCP servers
+    List,
+    /// Sync enabled MCP servers across all 11 agent targets
+    Sync,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PluginAction {
+    /// List installed plugins and consented capabilities
+    List,
+    /// Grant or revoke a declared plugin capability
+    Consent {
+        plugin_id: String,
+        capability: String,
+        #[arg(long, action = clap::ArgAction::Set, default_value_t = true)]
+        granted: bool,
+    },
+    /// Revoke a plugin via the kill-list
+    Revoke {
+        plugin_id: String,
+        #[arg(long, default_value = "revoked by owner")]
+        reason: String,
+    },
+    /// View plugin security audit events
+    Audit {
+        #[arg(long, default_value_t = 50)]
+        limit: u32,
+    },
+}
+
+pub async fn handle_rules(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: RulesAction,
+) -> ExitCode {
+    match action {
+        RulesAction::Sync {
+            content,
+            conflict_policy,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "rules.sync",
+                serde_json::json!({
+                    "content": content,
+                    "targets": null,
+                    "conflictPolicy": conflict_policy
+                }),
+                false,
+            )
+            .await
+        }
+    }
+}
+
+pub async fn handle_memory(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: MemoryAction,
+) -> ExitCode {
+    match action {
+        MemoryAction::Write {
+            slug,
+            title,
+            content,
+            project_id,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "memory.write",
+                serde_json::json!({
+                    "slug": slug,
+                    "title": title,
+                    "projectId": project_id,
+                    "tags": null,
+                    "contentMd": content
+                }),
+                false,
+            )
+            .await
+        }
+        MemoryAction::Read { slug } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "memory.read",
+                serde_json::json!({ "slug": slug }),
+                false,
+            )
+            .await
+        }
+        MemoryAction::Search { query, project_id } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "memory.search",
+                serde_json::json!({
+                    "query": query,
+                    "projectId": project_id,
+                    "limit": 20
+                }),
+                false,
+            )
+            .await
+        }
+        MemoryAction::Lint => {
+            dispatch_rpc(runtime, url, "memory.lint", serde_json::Value::Null, false).await
+        }
+    }
+}
+
+pub async fn handle_skills(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: SkillsAction,
+) -> ExitCode {
+    match action {
+        SkillsAction::List => {
+            dispatch_rpc(runtime, url, "skills.list", serde_json::Value::Null, false).await
+        }
+    }
+}
+
+pub async fn handle_mcp(runtime: &HarpiaRuntime, url: Option<&str>, action: McpAction) -> ExitCode {
+    match action {
+        McpAction::Add {
+            name,
+            transport,
+            endpoint,
+            command,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "mcp.server.add",
+                serde_json::json!({
+                    "name": name,
+                    "transport": transport,
+                    "url": endpoint,
+                    "command": command,
+                    "args": null,
+                    "envSecretRefs": null
+                }),
+                false,
+            )
+            .await
+        }
+        McpAction::List => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "mcp.server.list",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        McpAction::Sync => {
+            dispatch_rpc(runtime, url, "mcp.sync", serde_json::json!({}), false).await
+        }
+    }
+}
+
+pub async fn handle_plugin(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: PluginAction,
+) -> ExitCode {
+    match action {
+        PluginAction::List => {
+            dispatch_rpc(runtime, url, "plugin.list", serde_json::Value::Null, false).await
+        }
+        PluginAction::Consent {
+            plugin_id,
+            capability,
+            granted,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "plugin.consent",
+                serde_json::json!({
+                    "pluginId": plugin_id,
+                    "capability": capability,
+                    "granted": granted
+                }),
+                false,
+            )
+            .await
+        }
+        PluginAction::Revoke { plugin_id, reason } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "plugin.revoke",
+                serde_json::json!({ "pluginId": plugin_id, "reason": reason }),
+                false,
+            )
+            .await
+        }
+        PluginAction::Audit { limit } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "plugin.audit",
+                serde_json::json!({ "limit": limit }),
+                false,
+            )
+            .await
+        }
+    }
+}

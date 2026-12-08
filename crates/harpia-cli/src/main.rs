@@ -12,11 +12,13 @@ use harpia_protocol::{AppChannel, RpcRequest, RpcResponse, SystemInfo};
 
 use crate::commands::{
     AccountAction, AgentAction, ArtifactsAction, AuditAction, AutomationAction, BotAction,
-    ChatAction, CliVaultAction, ConnectorAction, FileAction, GitAction, KeysAction,
-    OrchestrationAction, SecretsAction, ShieldAction, call_rpc_raw, call_rpc_raw_with_timeout,
-    dispatch_rpc, dispatch_rpc_with_timeout, handle_account, handle_agent, handle_artifacts,
-    handle_audit, handle_automation, handle_bot, handle_chat, handle_cli_vault, handle_connector,
-    handle_file, handle_git, handle_keys, handle_orchestration, handle_secrets, handle_shield,
+    ChatAction, CliVaultAction, ConnectorAction, FileAction, GitAction, KeysAction, McpAction,
+    MemoryAction, OrchestrationAction, PluginAction, RulesAction, SecretsAction, ShieldAction,
+    SkillsAction, call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc, dispatch_rpc_with_timeout,
+    handle_account, handle_agent, handle_artifacts, handle_audit, handle_automation, handle_bot,
+    handle_chat, handle_cli_vault, handle_connector, handle_file, handle_git, handle_keys,
+    handle_mcp, handle_memory, handle_orchestration, handle_plugin, handle_rules, handle_secrets,
+    handle_shield, handle_skills,
 };
 
 #[derive(Debug, Parser)]
@@ -180,6 +182,31 @@ enum Commands {
     Connectors {
         #[command(subcommand)]
         action: ConnectorAction,
+    },
+    /// Global canonical AGENTS.md rules sync across 10 agent targets
+    Rules {
+        #[command(subcommand)]
+        action: RulesAction,
+    },
+    /// AI Memory wiki CRUD, search, and lint
+    Memory {
+        #[command(subcommand)]
+        action: MemoryAction,
+    },
+    /// Multi-root skills discovery and tree-digest verification
+    Skills {
+        #[command(subcommand)]
+        action: SkillsAction,
+    },
+    /// Host-wide MCP server catalog and 11-agent config sync
+    Mcp {
+        #[command(subcommand)]
+        action: McpAction,
+    },
+    /// Verified plugin manager with capability consent and kill-list revocation
+    Plugin {
+        #[command(subcommand)]
+        action: PluginAction,
     },
 }
 
@@ -1018,6 +1045,11 @@ async fn main() -> ExitCode {
         Commands::Connectors { action } => {
             handle_connector(&runtime, global_url.as_deref(), action).await
         }
+        Commands::Rules { action } => handle_rules(&runtime, global_url.as_deref(), action).await,
+        Commands::Memory { action } => handle_memory(&runtime, global_url.as_deref(), action).await,
+        Commands::Skills { action } => handle_skills(&runtime, global_url.as_deref(), action).await,
+        Commands::Mcp { action } => handle_mcp(&runtime, global_url.as_deref(), action).await,
+        Commands::Plugin { action } => handle_plugin(&runtime, global_url.as_deref(), action).await,
     }
 }
 

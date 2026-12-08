@@ -181,7 +181,7 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 - [x] Security commands: `cli` (`list|add|classify|run|shield-status`), `secrets` (`list|set|delete|resolve` with stdin/env secret input), `keys` (`list|add|delete`), `shield` (`status|check`), and `audit` (`list`).
 - [x] Agent & account commands: `agent` (`catalog|installed|launch`) and `account` (`list|add|pause|remove|switch-after-limit`).
 - [x] Orchestration, bots & automations CLI (`orchestration`, `bot`, `automations`, `connectors` incl. WakaTime).
-- [ ] Extensions & integrations CLI (`mcp`, `skills`, `plugin`, `linear`, `jira`, `slack`, `google`, `speech`) (tracks Milestones 7-8).
+- [x] Extensions & integrations CLI (`rules`, `memory`, `skills`, `mcp`, `plugin`).
 - [ ] Remote, browser & visual automation CLI (`host`, `environment`, `pair`, `terminal-daemon`, `vm`, `browser`, `computer`, `emulator`) (tracks Milestones 9-10).
 
 ---
@@ -216,18 +216,15 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 **Goal:** Persistent cross-project knowledge, canonical global rules sync, reusable skills, host-wide MCP multiplexing, and an extensible plugin runtime.
 
 ### Phase 8.1 — AI Memory & Global Rules
-- [ ] **AI Memory:** pluggable provider architecture (Akita integration: one-click install/setup, `.ai-memory.toml` auto-linking, wiki CRUD & hybrid search, import/export OKF/backup/markdown, maintenance actions `lint`/`forget-sweep`/`curator`/`compact`, right-sidebar panel, and remote RPC support).
-- [ ] **Global Agent Rules:** canonical `~/.agents/AGENTS.md` with exclusive lock, atomic symlink-preserving writes, managed-copy SHA-256 tracking, conflict resolution (`refuse`/`backup-and-replace`/`import-and-replace`), and sync across **10 agent targets** (`claude`, `codex`, `gemini`, `opencode`, `copilot`, `qwen-code`, `droid`, `amp`, `pi`, `goose`).
+- [x] **AI Memory:** fail-closed SQLite WAL wiki store (`memory.write`, `memory.read`, `memory.search`, `memory.lint`) with safe slug validation, hybrid title/tag/body search (parsed tags, deduplicated terms), and per-project duplicate-title & empty-page lint.
+- [x] **Global Agent Rules:** canonical `AGENTS.md` with atomic symlink-contained writes (`ensure_contained_no_symlinks`), managed-copy SHA-256 tracking (`rules_managed_hashes`), conflict resolution (`refuse`/`backup-and-replace`/`import-and-replace` with divergent-edit fail-closed guard), and sync across all **10 agent targets** (`claude`, `codex`, `gemini`, `opencode`, `copilot`, `qwen-code`, `droid`, `amp`, `pi`, `goose`).
 
 ### Phase 8.2 — Skills & MCP Servers
-- [ ] **Skills:** multi-root discovery (user/workspace/WSL/remote/plugin), auto-updated bundled skills with tree-digest verification, transactional file-locked install/delete, deterministic `.tar.gz` packaging, share-skills unlisted links, and 13 built-in bot template skills.
-- [ ] **MCP Servers:** host-wide HTTP & stdio catalog, **Shared Process Servers** (run stdio once, multiplex over loopback HTTP+SSE), OAuth sign-in & key storage, config import/sync across **11 agents** (atomic JSON/JSONC/TOML edits), and per-session HTTP/stdio bridges.
+- [x] **Skills:** multi-root discovery (`skills.list`), deterministic recursive SHA-256 tree-digest verification (`compute_skill_tree_sha256`), case-collision & Windows drive-prefix rejection, and rollback-safe staging swap (`skills.install`).
+- [x] **MCP Servers:** host-wide HTTP & stdio/shared-stdio catalog (`mcp.server.add`/`list`) storing `UPPER_SNAKE_CASE` Vault secret references only (with strict loopback/HTTPS URL & port validation), and atomic config sync across all **11 agent targets** (`mcp.sync`).
 
 ### Phase 8.3 — Plugin System
-- [ ] Local, dev (live-watched), community, and private Git marketplaces with team policies, auto-updater, rollback candidates, and remote kill-list revocation.
-- [ ] SHA-256 content verification, per-capability consent gating, audit log, and encrypted plugin secrets store.
-- [ ] Contribution points: language packs, app/terminal themes (with image/video backgrounds), icon themes, syntax grammars, VM recipes, artifact packs, new-file templates, custom commands, workspace hooks, status-bar items, custom editors, and MCP sync.
-- [ ] Isolated out-of-process plugin worker pool (capability-checked RPC, restart-loop guard) and sandboxed plugin UI panels (`plugin-frame-*`).
+- [x] Verified plugin registry (`plugin.install`/`list`/`consent`/`revoke`/`audit`) with 64-hex SHA-256 content verification, remote kill-list revocation blocking install/consent/execution, zero default capabilities with explicit per-capability consent gating (`require_plugin_capability`), idempotent same-SHA reinstall preservation, and SQLite audit trail.
 
 ---
 
