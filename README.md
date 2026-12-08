@@ -52,18 +52,18 @@ Harpia Studio separates native system orchestration from UI rendering using a sh
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
-│                       Frontend (src-frontend/)                       │
+│                               Frontend                               │
 │   React 19 · TypeScript · Vite · Tailwind CSS v4 · shadcn/ui ·       │
 │   Zustand · xterm.js · Diff Viewer · Command Palette (Cmd+K/Ctrl+K)  │
 └──────────────────────────────────┬───────────────────────────────────┘
                                    │ Tauri IPC (local) / WebSocket (remote)
 ┌──────────────────────────────────▼───────────────────────────────────┐
-│                      Desktop Shell (src-tauri/)                      │
+│                            Desktop Shell                             │
 │       Tauri v2 · Window Management · Native Menus · IPC Bridge       │
 └──────────────────────────────────┬───────────────────────────────────┘
                                    │
 ┌──────────────────────────────────▼───────────────────────────────────┐
-│                     Rust Core (crates/harpia-core)                   │
+│                              Rust Core                               │
 │  ┌──────────────┐  ┌──────────────┐  ┌─────────────┐  ┌───────────┐  │
 │  │ Git Worktree │  │  Native PTY  │  │ Multi-Agent │  │  Remote   │  │
 │  │  (git2-rs)   │  │(portable-pty)│  │  Orchestr.  │  │ SSH/Serve │  │
@@ -71,15 +71,15 @@ Harpia Studio separates native system orchestration from UI rendering using a sh
 └──────────────────────────────────┬───────────────────────────────────┘
                                    │
 ┌──────────────────────────────────▼───────────────────────────────────┐
-│                      CLI Binary (crates/harpia-cli)                  │
+│                              CLI Binary                              │
 │               harpia run · harpia serve · harpia worktree            │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Rust Core (`crates/harpia-core`)**: Owns all heavy and OS-level operations — Git worktrees and diffs (`git2-rs` / git subprocesses), native PTY lifecycle (`portable-pty`), async task scheduling (`tokio`), agent process spawning, and remote session transport.
-- **Tauri Shell (`src-tauri/`)**: Thin native wrapper exposing `harpia-core` capabilities over typed Tauri v2 IPC commands and event streams.
-- **React Client (`src-frontend/`)**: Responsive, keyboard-first workspace UI built with React 19, TypeScript, Tailwind CSS v4, `shadcn/ui`, and Zustand.
-- **CLI (`crates/harpia-cli`)**: Headless and terminal-first interface (`harpia`) that reuses `harpia-core` directly for local automation and remote `harpia serve` hosts.
+- **Rust Core**: Owns all heavy and OS-level operations — Git worktrees and diffs (`git2-rs` / git subprocesses), native PTY lifecycle (`portable-pty`), async task scheduling (`tokio`), agent process spawning, and remote session transport.
+- **Tauri Shell**: Thin native wrapper exposing core capabilities over typed Tauri v2 IPC commands and event streams.
+- **React Client**: Responsive, keyboard-first workspace UI built with React 19, TypeScript, Tailwind CSS v4, `shadcn/ui`, and Zustand.
+- **CLI**: Headless and terminal-first interface (`harpia`) sharing the core directly for local automation and remote `harpia serve` hosts.
 
 ---
 
@@ -89,50 +89,6 @@ Harpia Studio separates native system orchestration from UI rendering using a sh
 - **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, `shadcn/ui`, Zustand, `xterm.js`
 - **CLI:** Rust (`harpia`)
 - **Target Platforms:** macOS (Apple Silicon & Intel), Windows, Linux (AppImage, `.deb`)
-
----
-
-## Monorepo Structure
-
-```text
-harpia/
-├── .github/                        # GitHub workflows, issue forms, and PR templates
-│   ├── ISSUE_TEMPLATE/
-│   │   ├── bug_report.yml
-│   │   ├── feature_request.yml
-│   │   └── config.yml
-│   ├── workflows/                  # CI pipelines (Rust checks, frontend build, release)
-│   └── PULL_REQUEST_TEMPLATE.md
-├── assets/                         # Brand assets and horizontal banners
-├── crates/                         # Shared Rust workspace crates
-│   ├── harpia-core/                # Worktrees, git diffs, portable-pty, agent engine
-│   ├── harpia-protocol/            # Shared IPC / WebSocket types & TS bindings (ts-rs)
-│   ├── harpia-remote/              # SSH transport & headless server (`harpia serve`)
-│   └── harpia-cli/                 # Standalone `harpia` CLI binary
-├── src-tauri/                      # Tauri v2 native desktop shell & IPC commands
-│   ├── capabilities/               # Tauri v2 security capability definitions
-│   ├── icons/                      # Platform app icons (.icns, .ico, .png)
-│   ├── src/                        # Main entrypoint, command handlers, state bridge
-│   ├── Cargo.toml
-│   └── tauri.conf.json
-├── src-frontend/                   # React 19 + TypeScript + Vite + Tailwind v4 UI
-│   ├── src/
-│   │   ├── components/             # shadcn/ui primitives & modular IDE panels
-│   │   ├── features/               # Worktrees, chat, PTY terminal, diff reviewer
-│   │   ├── stores/                 # Zustand state stores
-│   │   ├── lib/                    # Tauri IPC wrappers & remote client
-│   │   └── styles/                 # Tailwind v4 theme & design tokens
-│   └── package.json
-├── packages/                       # Shared internal TS packages (UI kit, protocol types)
-├── docs/                           # Architecture notes & design RFCs
-├── Cargo.toml                      # Rust Cargo workspace root
-├── pnpm-workspace.yaml             # pnpm monorepo workspace config
-├── CODE_OF_CONDUCT.md
-├── CONTRIBUTING.md
-├── LICENSE
-├── THIRD_PARTY_LICENSES.md
-└── README.md
-```
 
 ---
 
