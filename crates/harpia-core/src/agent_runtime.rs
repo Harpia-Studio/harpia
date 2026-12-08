@@ -91,20 +91,46 @@ pub struct NormalizedAgentEvent {
 /// Parses structured JSONL lines from `claude` stream-json, `codex` App-Server, or `pi` JSONL-RPC.
 pub fn parse_structured_agent_line(adapter: &str, line: &str) -> Option<NormalizedAgentEvent> {
     let val: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-    let kind = val
+    let mut kind = val
         .get("type")
         .or_else(|| val.get("method"))
         .and_then(|v| v.as_str())
         .unwrap_or("event")
         .to_owned();
 
+    let mut is_thinking = false;
     let text = val
         .get("text")
         .and_then(|v| v.as_str())
         .map(ToOwned::to_owned)
         .or_else(|| {
-            val.get("delta")
-                .and_then(|d| d.get("text"))
+            let delta = val.get("delta")?;
+            if let Some(t) = delta.get("thinking").and_then(|v| v.as_str()) {
+                is_thinking = true;
+                return Some(t.to_owned());
+            }
+            delta
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned)
+        })
+        .or_else(|| {
+            let delta = val.get("event").and_then(|e| e.get("delta"))?;
+            if let Some(t) = delta.get("thinking").and_then(|v| v.as_str()) {
+                is_thinking = true;
+                return Some(t.to_owned());
+            }
+            delta
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned)
+        })
+        .or_else(|| {
+            let item = val.get("item")?;
+            if item.get("type").and_then(|v| v.as_str()) == Some("reasoning") {
+                is_thinking = true;
+            }
+            item.get("text")
                 .and_then(|v| v.as_str())
                 .map(ToOwned::to_owned)
         })
@@ -114,16 +140,21 @@ pub fn parse_structured_agent_line(adapter: &str, line: &str) -> Option<Normaliz
                 return Some(s.to_owned());
             }
             if let Some(arr) = content.as_array() {
-                let joined: Vec<&str> = arr
+                let text_parts: Vec<&str> = arr
                     .iter()
-                    .filter_map(|item| {
-                        item.get("text")
-                            .and_then(|v| v.as_str())
-                            .or_else(|| item.get("thinking").and_then(|v| v.as_str()))
-                    })
+                    .filter(|item| item.get("type").and_then(|v| v.as_str()) != Some("thinking"))
+                    .filter_map(|item| item.get("text").and_then(|v| v.as_str()))
                     .collect();
-                if !joined.is_empty() {
-                    return Some(joined.join("\n"));
+                if !text_parts.is_empty() {
+                    return Some(text_parts.join("\n"));
+                }
+                let thinking_parts: Vec<&str> = arr
+                    .iter()
+                    .filter_map(|item| item.get("thinking").and_then(|v| v.as_str()))
+                    .collect();
+                if !thinking_parts.is_empty() {
+                    is_thinking = true;
+                    return Some(thinking_parts.join("\n"));
                 }
             }
             None
@@ -134,6 +165,9 @@ pub fn parse_structured_agent_line(adapter: &str, line: &str) -> Option<Normaliz
                 .and_then(|d| d.as_str())
                 .map(ToOwned::to_owned)
         });
+    if is_thinking {
+        kind = "thinking".to_owned();
+    }
 
     let usage = val
         .get("usage")
@@ -154,6 +188,7 @@ pub fn parse_structured_agent_line(adapter: &str, line: &str) -> Option<Normaliz
         .and_then(|u| {
             u.get("cache_read_input_tokens")
                 .or_else(|| u.get("cached_tokens"))
+                .or_else(|| u.get("cached_input_tokens"))
         })
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
@@ -372,5 +407,44 @@ mod tests {
             &[("harpya".to_owned(), "Harpia".to_owned())],
         );
         assert_eq!(cleaned, "deploy Harpia to prod");
+    }
+
+    #[test]
+    fn parses_claude_content_arrays_stream_deltas_and_codex_items() {
+        let claude_arr = r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":"answer"},{"type":"tool_use","id":"t1"}]}}"#;
+        let ev = parse_structured_agent_line("claude", claude_arr);
+        assert!(ev.is_some());
+        if let Some(ev) = ev {
+            assert_eq!(ev.kind, "assistant");
+            assert_eq!(ev.text.as_deref(), Some("answer"));
+        }
+
+        let claude_think = r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"thinking":"reasoning step"}}}"#;
+        let ev2 = parse_structured_agent_line("claude", claude_think);
+        assert!(ev2.is_some());
+        if let Some(ev2) = ev2 {
+            assert_eq!(ev2.kind, "thinking");
+            assert_eq!(ev2.text.as_deref(), Some("reasoning step"));
+        }
+
+        let claude_delta = r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"text":"hello"}}}"#;
+        let ev3 = parse_structured_agent_line("claude", claude_delta);
+        assert!(ev3.is_some());
+        if let Some(ev3) = ev3 {
+            assert_eq!(ev3.kind, "stream_event");
+            assert_eq!(ev3.text.as_deref(), Some("hello"));
+        }
+
+        let codex_reason = r#"{"type":"item.completed","item":{"type":"reasoning","text":"checking"},"usage":{"input_tokens":100,"output_tokens":20,"cached_input_tokens":40}}"#;
+        let ev4 = parse_structured_agent_line("codex", codex_reason);
+        assert!(ev4.is_some());
+        if let Some(ev4) = ev4 {
+            assert_eq!(ev4.kind, "thinking");
+            assert_eq!(ev4.text.as_deref(), Some("checking"));
+            assert_eq!(ev4.cached_tokens, 40);
+        }
+
+        assert!(parse_structured_agent_line("claude", "").is_none());
+        assert!(parse_structured_agent_line("claude", "not json").is_none());
     }
 }

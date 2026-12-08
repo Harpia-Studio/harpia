@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -160,6 +162,8 @@ pub struct StructuredTurnRequest<'a> {
 }
 
 struct RunningChild {
+    run_id: u64,
+    cancelled: Arc<AtomicBool>,
     info: ActiveAgentRunInfo,
     child: Arc<Mutex<Child>>,
 }
@@ -167,6 +171,7 @@ struct RunningChild {
 /// Supervises live structured agent subprocesses, parses JSONL streams, and tracks usage/rate-limits.
 #[derive(Default)]
 pub struct AgentProcessSupervisor {
+    next_run_id: AtomicU64,
     active: Mutex<HashMap<String, RunningChild>>,
     usage: Mutex<HashMap<String, ProviderUsageBucket>>,
     rate_limits: Mutex<HashMap<String, RateLimitWindow>>,
@@ -193,6 +198,7 @@ impl AgentProcessSupervisor {
         let Some(entry) = removed else {
             return Ok(false);
         };
+        entry.cancelled.store(true, Ordering::SeqCst);
         if let Ok(mut child) = entry.child.lock() {
             let _ = child.kill();
             let _ = child.wait();
@@ -286,8 +292,11 @@ impl AgentProcessSupervisor {
             started_at_ms: crate::storage::now_ms(),
         };
 
+        let stderr = child.stderr.take();
+        let run_id = self.next_run_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let cancelled = Arc::new(AtomicBool::new(false));
         let child_arc = Arc::new(Mutex::new(child));
-        {
+        let prev_child = {
             let mut guard = self
                 .active
                 .lock()
@@ -295,17 +304,60 @@ impl AgentProcessSupervisor {
             guard.insert(
                 session_id.clone(),
                 RunningChild {
+                    run_id,
+                    cancelled: Arc::clone(&cancelled),
                     info: info.clone(),
                     child: Arc::clone(&child_arc),
                 },
-            );
+            )
+        };
+        if let Some(prev) = prev_child {
+            prev.cancelled.store(true, Ordering::SeqCst);
+            if let Ok(mut ch) = prev.child.lock() {
+                let _ = ch.kill();
+                let _ = ch.wait();
+            }
         }
 
+        let stderr_tail = Arc::new(Mutex::new(String::new()));
+        let stderr_handle = stderr.map(|err_pipe| {
+            let tail_buf = Arc::clone(&stderr_tail);
+            std::thread::spawn(move || {
+                let reader = BufReader::new(err_pipe);
+                for line in reader.lines().map_while(Result::ok) {
+                    if let Ok(mut buf) = tail_buf.lock() {
+                        if !buf.is_empty() {
+                            buf.push('\n');
+                        }
+                        buf.push_str(&line);
+                        if buf.len() > 4096 {
+                            let drain_to = buf.len() - 4096;
+                            let safe_start = buf.ceil_char_boundary(drain_to);
+                            buf.drain(..safe_start);
+                        }
+                    }
+                }
+            })
+        });
+
         let sup = Arc::clone(self);
+        let cancelled_check = Arc::clone(&cancelled);
+        let is_current_run = move |sup_ref: &AgentProcessSupervisor, sid: &str| -> bool {
+            !cancelled_check.load(Ordering::SeqCst)
+                && sup_ref
+                    .active
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.get(sid).map(|r| r.run_id == run_id))
+                    .unwrap_or(false)
+        };
         std::thread::spawn(move || {
             if let Some(out) = stdout {
                 let reader = BufReader::new(out);
                 for line in reader.lines().map_while(Result::ok) {
+                    if !is_current_run(&sup, &session_id) {
+                        break;
+                    }
                     if let Some(evt) = parse_structured_agent_line(&agent_id, &line) {
                         if evt.input_tokens > 0 || evt.output_tokens > 0 || evt.cached_tokens > 0 {
                             sup.record_usage(
@@ -328,15 +380,49 @@ impl AgentProcessSupervisor {
                     }
                 }
             }
-            let exit_ok = child_arc
-                .lock()
-                .ok()
-                .and_then(|mut ch| ch.wait().ok())
-                .map(|s| s.success())
-                .unwrap_or(false);
-            if let Ok(mut guard) = sup.active.lock() {
-                guard.remove(&session_id);
+            // Poll try_wait under short lock acquisitions so cancel_session/supersede never deadlocks on Mutex<Child>.
+            let exit_ok = loop {
+                if !is_current_run(&sup, &session_id) {
+                    break false;
+                }
+                let status_opt = child_arc
+                    .lock()
+                    .ok()
+                    .and_then(|mut ch| ch.try_wait().ok())
+                    .flatten();
+                if let Some(status) = status_opt {
+                    break status.success();
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            if let Some(handle) = stderr_handle {
+                let _ = handle.join();
             }
+            let removed_self = sup
+                .active
+                .lock()
+                .map(|mut guard| {
+                    if guard.get(&session_id).is_some_and(|r| r.run_id == run_id) {
+                        guard.remove(&session_id);
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            let still_current = removed_self && !cancelled.load(Ordering::SeqCst);
+            if !still_current {
+                return;
+            }
+            let err_text = if exit_ok {
+                None
+            } else {
+                stderr_tail
+                    .lock()
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+            };
             on_event(NormalizedAgentEvent {
                 adapter: agent_id,
                 kind: if exit_ok {
@@ -344,7 +430,7 @@ impl AgentProcessSupervisor {
                 } else {
                     "turn_error".to_owned()
                 },
-                text: None,
+                text: err_text,
                 input_tokens: 0,
                 output_tokens: 0,
                 cached_tokens: 0,
@@ -385,5 +471,160 @@ mod tests {
         let plan = build_agent_hook_install_plan("claude", 4173);
         assert_eq!(plan.config_path_hint, "~/.claude/settings.json");
         assert!(plan.hook_events.iter().any(|e| e == "PreToolUse"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_structured_turn_drains_utf8_stderr_and_truncates_safely() {
+        let sup = Arc::new(AgentProcessSupervisor::new());
+        let events = Arc::new(Mutex::new(Vec::<NormalizedAgentEvent>::new()));
+        let ev_clone = Arc::clone(&events);
+        let script =
+            "i=0; while [ $i -lt 300 ]; do printf 'err-é-%04d\\n' $i >&2; i=$((i+1)); done; exit 1";
+        let args = vec!["-c".to_owned(), script.to_owned()];
+        let spawned = sup.spawn_structured_turn(
+            StructuredTurnRequest {
+                session_id: "stderr-test",
+                agent_id: "claude",
+                program: "sh",
+                args: &args,
+                cwd: Path::new("/tmp"),
+                env_vars: &[],
+            },
+            move |e| {
+                if let Ok(mut g) = ev_clone.lock() {
+                    g.push(e);
+                }
+            },
+        );
+        assert!(spawned.is_ok());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if events
+                .lock()
+                .map(|g| g.iter().any(|e| e.kind == "turn_error"))
+                .unwrap_or(false)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let captured = events.lock().map(|g| g.clone()).unwrap_or_default();
+        let err = captured.iter().find(|e| e.kind == "turn_error");
+        assert!(err.is_some());
+        let err_text = err.and_then(|e| e.text.as_deref()).unwrap_or("");
+        assert!(!err_text.is_empty());
+        assert!(err_text.len() <= 4096);
+        assert!(err_text.contains("err-é-0299"));
+        assert!(sup.list_active().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_session_does_not_deadlock_when_stdout_closes_early_and_suppresses_turn_error() {
+        let sup = Arc::new(AgentProcessSupervisor::new());
+        let events = Arc::new(Mutex::new(Vec::<NormalizedAgentEvent>::new()));
+        let ev_clone = Arc::clone(&events);
+        let args = vec!["-c".to_owned(), "exec >&-; sleep 10".to_owned()];
+        let spawned = sup.spawn_structured_turn(
+            StructuredTurnRequest {
+                session_id: "cancel-test",
+                agent_id: "claude",
+                program: "sh",
+                args: &args,
+                cwd: Path::new("/tmp"),
+                env_vars: &[],
+            },
+            move |e| {
+                if let Ok(mut g) = ev_clone.lock() {
+                    g.push(e);
+                }
+            },
+        );
+        assert!(spawned.is_ok());
+
+        std::thread::sleep(Duration::from_millis(80));
+        let start = std::time::Instant::now();
+        let cancelled = sup.cancel_session("cancel-test");
+        assert_eq!(cancelled, Ok(true));
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "cancel_session should not deadlock on wait()"
+        );
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(sup.list_active().is_empty());
+        assert!(
+            !events
+                .lock()
+                .map(|g| g.iter().any(|e| e.kind == "turn_error"))
+                .unwrap_or(true),
+            "cancelled turn must not emit bogus turn_error"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn supersede_turn_kills_previous_and_suppresses_stale_turn_error() {
+        let sup = Arc::new(AgentProcessSupervisor::new());
+        let events = Arc::new(Mutex::new(Vec::<NormalizedAgentEvent>::new()));
+        let ev1 = Arc::clone(&events);
+        let args1 = vec!["-c".to_owned(), "sleep 5".to_owned()];
+        let sp1 = sup.spawn_structured_turn(
+            StructuredTurnRequest {
+                session_id: "race-1",
+                agent_id: "claude",
+                program: "sh",
+                args: &args1,
+                cwd: Path::new("/tmp"),
+                env_vars: &[],
+            },
+            move |e| {
+                if let Ok(mut g) = ev1.lock() {
+                    g.push(e);
+                }
+            },
+        );
+        assert!(sp1.is_ok());
+
+        let ev2 = Arc::clone(&events);
+        let args2 = vec![
+            "-c".to_owned(),
+            r#"printf '{"type":"text","text":"fresh"}\n'"#.to_owned(),
+        ];
+        let sp2 = sup.spawn_structured_turn(
+            StructuredTurnRequest {
+                session_id: "race-1",
+                agent_id: "claude",
+                program: "sh",
+                args: &args2,
+                cwd: Path::new("/tmp"),
+                env_vars: &[],
+            },
+            move |e| {
+                if let Ok(mut g) = ev2.lock() {
+                    g.push(e);
+                }
+            },
+        );
+        assert!(sp2.is_ok());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if events
+                .lock()
+                .map(|g| g.iter().any(|e| e.kind == "turn_complete"))
+                .unwrap_or(false)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(80));
+        let captured = events.lock().map(|g| g.clone()).unwrap_or_default();
+        assert!(captured.iter().any(|e| e.text.as_deref() == Some("fresh")));
+        assert!(captured.iter().any(|e| e.kind == "turn_complete"));
+        assert!(!captured.iter().any(|e| e.kind == "turn_error"));
+        assert!(sup.list_active().is_empty());
     }
 }

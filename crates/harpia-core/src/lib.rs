@@ -881,6 +881,29 @@ impl HarpiaRuntime {
                     p.base_ref.as_deref().or(default_base),
                 )?)
             }),
+            "git.readBlob" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let workspace_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let relative_path = p
+                    .get("relativePath")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing relativePath".to_owned())?;
+                let rev = p.get("rev").and_then(|v| v.as_str()).unwrap_or("HEAD");
+                let wm = rt.workspaces()?;
+                let ws = require_active_git_workspace(&wm, workspace_id)
+                    .map_err(|e| e.to_string())?;
+                let (content, is_binary, exists) = wm
+                    .git()
+                    .read_blob_at_ref(std::path::Path::new(&ws.path), rev, relative_path)
+                    .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({
+                    "content": content,
+                    "isBinary": is_binary,
+                    "exists": exists
+                }))
+            }),
             "git.stage" => self.with_wm_params::<GitStageParams, _>(req, |wm, p| {
                 let ws = require_active_git_workspace(wm, &p.workspace_id)?;
                 wm.git().stage_files(
@@ -2530,30 +2553,44 @@ impl HarpiaRuntime {
                     .workspaces()?
                     .get_workspace(workspace_id)
                     .map_err(|e| e.to_string())?;
+                if ws.is_archived || ws.is_sleeping {
+                    return Err("workspace is archived or sleeping".to_owned());
+                }
+                let safe_prompt = if prompt.trim_start().starts_with('-') {
+                    format!(".\n{prompt}")
+                } else {
+                    prompt.clone()
+                };
                 let def = find_agent_definition(&agent_id).map_err(|e| e.to_string())?;
-                let mut spec = build_launch_spec(&def, Some(&prompt), None)
+                let mut spec = build_launch_spec(&def, Some(&safe_prompt), None)
                     .map_err(|e| e.to_string())?;
                 if agent_id == "claude" {
                     let mut claude_args = vec![
                         "-p".to_owned(),
-                        prompt.clone(),
+                        safe_prompt.clone(),
                         "--output-format".to_owned(),
                         "stream-json".to_owned(),
                         "--verbose".to_owned(),
                     ];
                     if let Some(model) = p.get("model").and_then(|v| v.as_str())
                         && !model.trim().is_empty()
+                        && !model.trim().starts_with('-')
                     {
                         claude_args.push("--model".to_owned());
                         claude_args.push(model.trim().to_owned());
                     }
                     spec.args = claude_args;
                 } else if agent_id == "codex" {
-                    spec.args = vec!["exec".to_owned(), "--json".to_owned(), prompt.clone()];
+                    spec.args = vec![
+                        "exec".to_owned(),
+                        "--json".to_owned(),
+                        "--".to_owned(),
+                        safe_prompt.clone(),
+                    ];
                 } else if agent_id == "copilot" {
-                    spec.args = vec!["-p".to_owned(), prompt.clone(), "-s".to_owned()];
+                    spec.args = vec!["-p".to_owned(), safe_prompt.clone(), "-s".to_owned()];
                 } else if agent_id == "antigravity" || agent_id == "gemini" {
-                    spec.args = vec!["-p".to_owned(), prompt.clone()];
+                    spec.args = vec!["-p".to_owned(), safe_prompt.clone()];
                 }
                 let env_vec: Vec<(String, String)> = spec.env.into_iter().collect();
                 let rt_clone = rt.clone();

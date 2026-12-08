@@ -268,6 +268,49 @@ impl GitEngine {
         })
     }
 
+    /// Reads a file's contents at a Git revision (`HEAD`, `:0` index, or validated ref) for side-by-side diffs.
+    pub fn read_blob_at_ref(
+        &self,
+        worktree_path: &Path,
+        rev: &str,
+        relative_path: &str,
+    ) -> Result<(String, bool, bool), GitError> {
+        const MAX_BLOB_BYTES: usize = 2 * 1024 * 1024;
+        let clean_rel = relative_path.trim().replace('\\', "/");
+        if clean_rel.is_empty()
+            || clean_rel.starts_with('/')
+            || clean_rel.starts_with('-')
+            || clean_rel.split('/').any(|seg| seg == "..")
+        {
+            return Err(GitError::InvalidRef(clean_rel));
+        }
+        let spec = if rev == ":0" {
+            format!(":0:{clean_rel}")
+        } else {
+            let valid_rev = Self::validate_ref_arg(rev)?;
+            format!("{valid_rev}:{clean_rel}")
+        };
+        let out = match self.run_git(worktree_path, &["--no-optional-locks", "show", &spec]) {
+            Ok(o) => o,
+            Err(_) => return Ok((String::new(), false, false)),
+        };
+        let check_len = out.stdout.len().min(8192);
+        let is_binary = out.stdout[..check_len].contains(&0);
+        if is_binary {
+            return Ok((String::new(), true, true));
+        }
+        let slice = if out.stdout.len() > MAX_BLOB_BYTES {
+            let mut end = MAX_BLOB_BYTES;
+            while end > 0 && (out.stdout[end] & 0xC0) == 0x80 {
+                end -= 1;
+            }
+            &out.stdout[..end]
+        } else {
+            &out.stdout
+        };
+        Ok((String::from_utf8_lossy(slice).into_owned(), false, true))
+    }
+
     pub fn stage_files(
         &self,
         worktree_path: &Path,
