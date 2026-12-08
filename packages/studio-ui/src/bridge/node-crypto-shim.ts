@@ -1,7 +1,11 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 
-export function createHash(_algorithm: string) {
+export function createHash(algorithm: string) {
+  const norm = algorithm.toLowerCase().replace(/[^a-z0-9]/g, '')
+  if (norm !== 'sha256') {
+    throw new Error(`Unsupported hash algorithm in browser shim: ${algorithm}`)
+  }
   let chunks: Uint8Array[] = []
   return {
     update(data: string | Uint8Array) {
@@ -23,4 +27,8 @@ export function createHash(_algorithm: string) {
   }
 }
 
-export default { createHash }
+export function randomUUID(): string {
+  return globalThis.crypto.randomUUID()
+}
+
+export default { createHash, randomUUID }

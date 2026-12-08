@@ -117,12 +117,66 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
         }
         const baseSet = (baseApi.settings as { set?: (p: Record<string, unknown>) => Promise<unknown> })?.set
         const res = baseSet ? await baseSet(patch) : patch
-        void transport.call('settings.set' as never, patch as never).catch(() => {})
+        for (const [key, value] of Object.entries(patch ?? {})) {
+          void transport.call('settings.set' as never, { key, value } as never).catch(() => {})
+        }
         return res
+      }
+    }),
+    cliVault: patchNs('cliVault', {
+      list: async () => {
+        const res = (await transport.call('vault.cli.list' as never, {} as never).catch(() => [])) as
+          | { profiles?: Array<Record<string, unknown>> }
+          | Array<Record<string, unknown>>
+        const raw = Array.isArray(res) ? res : (res?.profiles ?? [])
+        const entries = raw.map((item) => ({
+          id: String(item.id ?? item.name ?? ''),
+          name: String(item.name ?? item.id ?? ''),
+          cli: String(item.cli ?? item.tool ?? 'custom'),
+          accountLabel: typeof item.accountLabel === 'string' ? item.accountLabel : String(item.name ?? ''),
+          fileNames: Array.isArray(item.fileNames) ? item.fileNames.map(String) : [],
+          defaultArgs: Array.isArray(item.defaultArgs) ? item.defaultArgs.map(String) : [],
+          accessMode: typeof item.accessMode === 'string' ? item.accessMode : 'ask',
+          usage: {
+            totalRuns: Number(item.totalRuns ?? 0),
+            lastUsedAt: typeof item.lastUsedAt === 'number' ? item.lastUsedAt : null
+          },
+          createdAt: Number(item.createdAtMs ?? item.createdAt ?? Date.now())
+        }))
+        return { ok: true, value: entries }
+      }
+    }),
+    apiKeys: patchNs('apiKeys', {
+      list: async () => {
+        const res = (await transport.call('vault.apikey.list' as never, {} as never).catch(() => [])) as
+          | { keys?: Array<Record<string, unknown>> }
+          | Array<Record<string, unknown>>
+        const raw = Array.isArray(res) ? res : (res?.keys ?? [])
+        const entries = raw.map((item) => ({
+          id: String(item.id ?? item.name ?? ''),
+          name: String(item.name ?? item.id ?? ''),
+          service: typeof item.service === 'string' ? item.service : String(item.name ?? 'custom'),
+          allowedHosts: Array.isArray(item.allowedHosts) ? item.allowedHosts.map(String) : [],
+          attach:
+            item.attach && typeof item.attach === 'object'
+              ? item.attach
+              : { kind: 'header', header: String(item.headerName ?? 'Authorization'), prefix: 'Bearer ' },
+          envAllowed: Boolean(item.envAllowed ?? false),
+          usage: {
+            totalRequests: Number(item.totalRequests ?? 0),
+            lastUsedAt: typeof item.lastUsedAt === 'number' ? item.lastUsedAt : null
+          },
+          createdAt: Number(item.createdAtMs ?? item.createdAt ?? Date.now())
+        }))
+        return { ok: true, value: entries }
       }
     }),
     linear: patchNs('linear', {
       onLinkedIssueUpdated: () => () => {}
+    }),
+    runtimeEnvironments: patchNs('runtimeEnvironments', {
+      wslHosts: undefined,
+      portForwards: undefined
     })
   }
   window.api = new Proxy(baseApi, {

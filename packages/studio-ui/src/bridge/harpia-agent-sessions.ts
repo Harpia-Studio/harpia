@@ -70,16 +70,22 @@ export class HarpiaAgentSessionManager {
   private readonly backendToSessionId = new Map<string, string>()
   private readonly sessionListeners = new Map<string, Set<FrameListener>>()
   private readonly statusListeners = new Set<FrameListener>()
-  private transportSubscribed = false
+  private transportUnsubscribe: (() => void) | null = null
 
   constructor(transport: HarpiaTransport) {
     this.transport = transport
   }
 
+  dispose(): void {
+    this.transportUnsubscribe?.()
+    this.transportUnsubscribe = null
+    this.sessionListeners.clear()
+    this.statusListeners.clear()
+  }
+
   private ensureTransportSubscription(): void {
-    if (this.transportSubscribed) return
-    this.transportSubscribed = true
-    this.transport.subscribe('*', (ev) => {
+    if (this.transportUnsubscribe) return
+    this.transportUnsubscribe = this.transport.subscribe('*', (ev) => {
       const rec = ev as unknown as Record<string, unknown>
       const topic = String(rec.topic ?? rec.type ?? '')
       if (topic !== 'chat.delta' && topic !== 'chat.status') return
@@ -95,6 +101,10 @@ export class HarpiaAgentSessionManager {
         const text = typeof inner.text === 'string' ? inner.text : ''
 
         if (kind === 'turn_complete' || kind === 'turn_error') {
+          if (kind === 'turn_error' && (text || !session.activeAssistantItemId)) {
+            const msg = text || `${session.agent} exited with an error.`
+            this.appendAssistantDelta(session, msg, false)
+          }
           this.finishTurn(session, kind === 'turn_complete' ? 'completed' : 'failed')
           return
         }
@@ -122,7 +132,7 @@ export class HarpiaAgentSessionManager {
   private publishStatusSummary(session: ManagedSession): void {
     const summary = this.buildStatusSummary(session)
     for (const fn of this.statusListeners) {
-      fn({ type: 'upsert', summary })
+      fn({ type: 'status', session: summary })
     }
   }
 
@@ -199,12 +209,21 @@ export class HarpiaAgentSessionManager {
     } else {
       const existing = session.items.find((i) => i.itemId === session.activeAssistantItemId)
       if (!existing) return
-      const joiner = session.activeAssistantText.endsWith('\n') || chunk.startsWith('\n') ? '' : '\n'
-      session.activeAssistantText = `${session.activeAssistantText}${joiner}${chunk}`
+      session.activeAssistantText = `${session.activeAssistantText}${chunk}`
       existing.revision += 1
+      const prevBlocks = Array.isArray(existing.body.blocks)
+        ? ([...existing.body.blocks] as Array<Record<string, unknown>>)
+        : []
+      const targetType = isThinking ? 'thinking' : 'text'
+      const lastBlock = prevBlocks[prevBlocks.length - 1]
+      if (lastBlock && lastBlock.type === targetType) {
+        lastBlock.text = `${String(lastBlock.text ?? '')}${chunk}`
+      } else {
+        prevBlocks.push({ type: targetType, text: chunk })
+      }
       existing.body = {
         ...existing.body,
-        blocks: [{ type: 'text', text: session.activeAssistantText }]
+        blocks: prevBlocks
       }
       session.lastAssistantMessage = session.activeAssistantText.slice(0, 240)
       this.emitBatch(session, [existing])
@@ -337,7 +356,7 @@ export class HarpiaAgentSessionManager {
     try {
       const created = (await this.transport.call('chat.create' as never, {
         workspaceId: harpiaWorkspaceId,
-        providerId: agent,
+        agentId: agent,
         title: `${agent} chat`
       } as never)) as { id?: string; sessionId?: string }
       if (created?.id || created?.sessionId) {
@@ -407,6 +426,8 @@ export class HarpiaAgentSessionManager {
     const page = this.buildHistoryPage(session)
     return {
       ok: true,
+      replayed: false,
+      fence: session.fence,
       cursor: { epoch: session.epoch, sequence: session.sequence },
       value: {
         sessionId,
@@ -426,8 +447,7 @@ export class HarpiaAgentSessionManager {
         updatedAt: now
       },
       summary: this.buildStatusSummary(session),
-      page,
-      fence: session.fence
+      page
     }
   }
 
@@ -460,6 +480,8 @@ export class HarpiaAgentSessionManager {
       }
       return {
         ok: true,
+        replayed: false,
+        fence: session.fence,
         cursor: { epoch: session.epoch, sequence: session.sequence },
         value: { sessionId: session.sessionId, clientMessageId: emptySubmission.clientMessageId, submission: emptySubmission }
       }
@@ -533,16 +555,22 @@ export class HarpiaAgentSessionManager {
         model: session.model
       } as never)
     } catch (e) {
-      this.appendAssistantDelta(
-        session,
-        `Error launching ${session.agent}: ${e instanceof Error ? e.message : String(e)}`,
-        false
-      )
+      const errMsg = e instanceof Error ? e.message : String(e)
+      this.appendAssistantDelta(session, `Error launching ${session.agent}: ${errMsg}`, false)
       this.finishTurn(session, 'failed')
+      return {
+        ok: false,
+        refusal: {
+          code: 'agent_session_operation_invalid',
+          message: errMsg
+        }
+      }
     }
 
     return {
       ok: true,
+      replayed: false,
+      fence: session.fence,
       cursor: { epoch: session.epoch, sequence: session.sequence },
       value: {
         sessionId: session.sessionId,
@@ -556,11 +584,22 @@ export class HarpiaAgentSessionManager {
 
   async stopTurn(sessionId: string): Promise<Record<string, unknown>> {
     const session = this.sessions.get(sessionId)
-    await this.transport.call('chat.cancelTurn' as never, { sessionId } as never).catch(() => {})
+    await this.transport
+      .call('chat.cancelTurn' as never, { sessionId: session?.backendSessionId ?? sessionId } as never)
+      .catch(() => {})
     if (session) {
       this.finishTurn(session, 'interrupted')
     }
-    return { stopped: true }
+    return {
+      ok: true,
+      replayed: false,
+      fence: session?.fence ?? 1,
+      cursor: session
+        ? { epoch: session.epoch, sequence: session.sequence }
+        : { epoch: 'epoch-empty', sequence: 0 },
+      value: { cancelled: true },
+      stopped: true
+    }
   }
 
   getHistory(sessionId: string): Record<string, unknown> {
@@ -592,6 +631,7 @@ export class HarpiaAgentSessionManager {
   }
 
   getModelCatalog(agent: string): Record<string, unknown> {
+    const fetchedAt = Date.now()
     const standardEfforts = [
       { value: 'low', label: 'Low' },
       { value: 'medium', label: 'Medium' },
@@ -599,9 +639,11 @@ export class HarpiaAgentSessionManager {
     ]
     if (agent === 'codex') {
       return {
+        origin: 'probe',
+        fetchedAt,
         models: [
-          { id: 'gpt-5.4', label: 'GPT-5.4', efforts: standardEfforts, defaultEffort: 'medium' },
-          { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', efforts: standardEfforts, defaultEffort: 'medium' }
+          { id: 'gpt-5.4', label: 'GPT-5.4', isDefault: true, efforts: standardEfforts, defaultEffort: 'medium' },
+          { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', isDefault: false, efforts: standardEfforts, defaultEffort: 'medium' }
         ],
         defaultModel: 'gpt-5.4',
         discovered: true
@@ -609,9 +651,11 @@ export class HarpiaAgentSessionManager {
     }
     if (agent === 'copilot') {
       return {
+        origin: 'probe',
+        fetchedAt,
         models: [
-          { id: 'claude-sonnet-4.5', label: 'Claude Sonnet 4.5', efforts: standardEfforts, defaultEffort: 'medium' },
-          { id: 'gpt-5', label: 'GPT-5', efforts: standardEfforts, defaultEffort: 'medium' }
+          { id: 'claude-sonnet-4.5', label: 'Claude Sonnet 4.5', isDefault: true, efforts: standardEfforts, defaultEffort: 'medium' },
+          { id: 'gpt-5', label: 'GPT-5', isDefault: false, efforts: standardEfforts, defaultEffort: 'medium' }
         ],
         defaultModel: 'claude-sonnet-4.5',
         discovered: true
@@ -619,19 +663,23 @@ export class HarpiaAgentSessionManager {
     }
     if (agent === 'antigravity') {
       return {
+        origin: 'probe',
+        fetchedAt,
         models: [
-          { id: 'gemini-3-pro', label: 'Gemini 3 Pro', efforts: standardEfforts, defaultEffort: 'medium' },
-          { id: 'gemini-3-flash', label: 'Gemini 3 Flash', efforts: standardEfforts, defaultEffort: 'low' }
+          { id: 'gemini-3-pro', label: 'Gemini 3 Pro', isDefault: true, efforts: standardEfforts, defaultEffort: 'medium' },
+          { id: 'gemini-3-flash', label: 'Gemini 3 Flash', isDefault: false, efforts: standardEfforts, defaultEffort: 'low' }
         ],
         defaultModel: 'gemini-3-pro',
         discovered: true
       }
     }
     return {
+      origin: 'probe',
+      fetchedAt,
       models: [
-        { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', efforts: standardEfforts, defaultEffort: 'medium' },
-        { id: 'claude-opus-4-5', label: 'Claude Opus 4.5', efforts: standardEfforts, defaultEffort: 'high' },
-        { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', efforts: [], defaultEffort: undefined }
+        { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', isDefault: true, efforts: standardEfforts, defaultEffort: 'medium' },
+        { id: 'claude-opus-4-5', label: 'Claude Opus 4.5', isDefault: false, efforts: standardEfforts, defaultEffort: 'high' },
+        { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', isDefault: false, efforts: [], defaultEffort: undefined }
       ],
       defaultModel: 'claude-sonnet-4-5',
       discovered: true
@@ -663,7 +711,12 @@ export class HarpiaAgentSessionManager {
 
     return {
       unsubscribe: () => {
-        this.sessionListeners.get(sessionId)?.delete(listener)
+        const current = this.sessionListeners.get(sessionId)
+        if (!current) return
+        current.delete(listener)
+        if (current.size === 0) {
+          this.sessionListeners.delete(sessionId)
+        }
       }
     }
   }

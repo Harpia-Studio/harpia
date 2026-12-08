@@ -88,7 +88,7 @@ function mapWorkspaceToWorktree(ws: RawWorkspace): Record<string, unknown> {
     head: ws.branch ?? 'HEAD',
     branch: ws.branch ? `refs/heads/${ws.branch}` : '',
     isBare: false,
-    isMainWorktree: false,
+    isMainWorktree: isMain,
     displayName: ws.name,
     comment: '',
     linkedIssue: null,
@@ -116,6 +116,9 @@ export class HarpiaRuntimeClient {
   private cachedStatus: RuntimeHostStatusSnapshot | null = null
   private workspaceByPath = new Map<string, RawWorkspace>()
   private workspaceById = new Map<string, RawWorkspace>()
+  private terminalUuidById = new Map<string, string>()
+  private openTabs = new Map<string, Record<string, unknown>>()
+  private tabSnapshotVersion = 1
 
   readonly statusOwner = {
     read: (): RuntimeHostStatusSnapshot | null => this.cachedStatus,
@@ -195,23 +198,35 @@ export class HarpiaRuntimeClient {
   private resolveWorkspaceId(selector: unknown): string | undefined {
     if (!selector) return undefined
     if (typeof selector === 'string') {
-      const hit = this.workspaceById.get(selector) ?? this.workspaceByPath.get(selector)
+      const clean = selector.startsWith('id:') ? selector.slice(3) : selector
+      const hit = this.workspaceById.get(clean) ?? this.workspaceByPath.get(clean)
       if (hit) return hit.id
-      if (selector.includes('::')) {
-        const pathPart = selector.split('::').slice(1).join('::')
+      if (clean.includes('::')) {
+        const pathPart = clean.split('::').slice(1).join('::')
         return this.workspaceByPath.get(pathPart)?.id
       }
-      return selector
+      return clean
     }
     if (typeof selector === 'object' && selector !== null) {
       const rec = selector as Record<string, unknown>
       if (typeof rec.worktreeId === 'string') return this.resolveWorkspaceId(rec.worktreeId)
       if (typeof rec.worktreePath === 'string') return this.resolveWorkspaceId(rec.worktreePath)
       if (typeof rec.path === 'string') return this.resolveWorkspaceId(rec.path)
-      if (typeof rec.workspaceId === 'string') return rec.workspaceId
+      if (typeof rec.workspaceId === 'string') return this.resolveWorkspaceId(rec.workspaceId)
       if (typeof rec.id === 'string') return this.resolveWorkspaceId(rec.id)
     }
     return undefined
+  }
+
+  private resolveTerminalUuid(selector: unknown): string {
+    let raw = ''
+    if (typeof selector === 'string' || typeof selector === 'number') {
+      raw = String(selector)
+    } else if (selector && typeof selector === 'object') {
+      const rec = selector as Record<string, unknown>
+      raw = String(rec.id ?? rec.ptyId ?? rec.terminalId ?? '')
+    }
+    return this.terminalUuidById.get(raw) ?? raw
   }
 
   async call(
@@ -292,7 +307,7 @@ export class HarpiaRuntimeClient {
 
         case 'repo.add': {
           const added = (await this.transport.call('project.add' as never, {
-            path: String(p.path ?? ''),
+            rootPath: String(p.path ?? p.rootPath ?? ''),
             name: typeof p.displayName === 'string' && p.displayName.trim() ? p.displayName.trim() : undefined
           } as never)) as { project?: RawProject } & RawProject
           const project = added.project ?? added
@@ -302,7 +317,7 @@ export class HarpiaRuntimeClient {
 
         case 'repo.remove': {
           const id = String(p.repo ?? p.repoId ?? p.id ?? '')
-          await this.transport.call('project.remove' as never, { projectId: id } as never)
+          await this.transport.call('project.remove' as never, { id } as never)
           await this.refreshWorkspaceIndex()
           return ok({ removed: true })
         }
@@ -319,8 +334,37 @@ export class HarpiaRuntimeClient {
         case 'folderWorkspace.list':
           return ok({ workspaces: [] })
 
-        case 'session.tabs.list':
-          return ok({ tabs: [] })
+        case 'session.tabs.list': {
+          const wtId = typeof p.worktree === 'string' ? p.worktree : typeof p.worktreeId === 'string' ? p.worktreeId : ''
+          const tabs = [...this.openTabs.values()].filter((t) => !wtId || t.worktreeId === wtId)
+          return ok({ tabs, publicationEpoch: 1, snapshotVersion: this.tabSnapshotVersion })
+        }
+
+        case 'session.tabs.listAll': {
+          return ok({
+            tabs: [...this.openTabs.values()],
+            publicationEpoch: 1,
+            snapshotVersion: this.tabSnapshotVersion
+          })
+        }
+
+        case 'session.tabs.activate': {
+          return ok({ activated: true, publicationEpoch: 1, snapshotVersion: this.tabSnapshotVersion })
+        }
+
+        case 'session.tabs.close': {
+          const tabId = String(p.tabId ?? p.id ?? '')
+          const existing = this.openTabs.get(tabId)
+          if (existing) {
+            this.openTabs.delete(tabId)
+            this.tabSnapshotVersion += 1
+            if (typeof existing.ptyId === 'string') {
+              const uuid = this.resolveTerminalUuid(existing.ptyId)
+              void this.transport.call('terminal.kill' as never, { id: uuid } as never).catch(() => {})
+            }
+          }
+          return ok({ closed: true, publicationEpoch: 1, snapshotVersion: this.tabSnapshotVersion })
+        }
 
         case 'workspacePorts.scan': {
           const ports = await this.transport
@@ -349,11 +393,37 @@ export class HarpiaRuntimeClient {
         case 'worktree.activate':
           return ok({ activated: true })
 
-        case 'git.checkIgnored':
-          return ok([])
+        case 'git.checkIgnored': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreePath ?? p.path)
+          const paths = Array.isArray(p.paths) ? p.paths.map(String) : []
+          if (!wsId || paths.length === 0) return ok([])
+          const res = (await this.transport
+            .call('git.checkIgnored' as never, { workspaceId: wsId, paths } as never)
+            .catch(() => [])) as { ignored?: string[] } | string[]
+          return ok(Array.isArray(res) ? res : (res?.ignored ?? []))
+        }
 
-        case 'git.upstreamStatus':
-          return ok({ upstream: 'origin/main', ahead: 0, behind: 0 })
+        case 'git.upstreamStatus': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreePath ?? p.path)
+          if (!wsId) return ok({ hasUpstream: false, upstreamName: null, ahead: 0, behind: 0 })
+          const res = (await this.transport
+            .call('git.upstreamStatus' as never, { workspaceId: wsId } as never)
+            .catch(() => null)) as Record<string, unknown> | null
+          if (!res) return ok({ hasUpstream: false, upstreamName: null, ahead: 0, behind: 0 })
+          const upstreamName =
+            typeof res.upstream === 'string' && res.upstream
+              ? res.upstream
+              : typeof res.upstreamName === 'string' && res.upstreamName
+                ? res.upstreamName
+                : null
+          return ok({
+            hasUpstream: Boolean(res.hasUpstream ?? upstreamName),
+            upstreamName,
+            upstream: upstreamName,
+            ahead: Number(res.ahead ?? 0),
+            behind: Number(res.behind ?? 0)
+          })
+        }
 
         case 'bots.chats.own':
           return ok({ chats: [] })
@@ -389,20 +459,52 @@ export class HarpiaRuntimeClient {
         }
 
         case 'worktree.create': {
+          const rawRepo = String(p.repo ?? p.repoId ?? '')
+          const projectId = rawRepo.startsWith('id:') ? rawRepo.slice(3) : rawRepo
+          const baseRef =
+            typeof p.baseRef === 'string'
+              ? p.baseRef
+              : typeof p.baseBranch === 'string'
+                ? p.baseBranch
+                : undefined
           const created = (await this.transport.call('workspace.create' as never, {
-            projectId: String(p.repo ?? p.repoId ?? ''),
+            projectId,
             name: String(p.name ?? 'workspace'),
-            baseBranch: typeof p.baseBranch === 'string' ? p.baseBranch : undefined
+            ...(baseRef ? { baseRef } : {}),
+            ...(typeof p.branch === 'string' ? { branch: p.branch } : {}),
+            ...(typeof p.parentWorkspaceId === 'string'
+              ? { parentWorkspaceId: p.parentWorkspaceId }
+              : {})
           } as never)) as { workspace?: RawWorkspace } & RawWorkspace
           const ws = created.workspace ?? created
           await this.refreshWorkspaceIndex()
           return ok({ worktree: mapWorkspaceToWorktree(ws) })
         }
 
+        case 'worktree.archive': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreeId ?? p.id)
+          if (wsId) {
+            await this.transport.call('workspace.archive' as never, { id: wsId } as never)
+            await this.refreshWorkspaceIndex()
+          }
+          return ok({ archived: true })
+        }
+
+        case 'worktree.restore': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreeId ?? p.id)
+          if (wsId) {
+            await this.transport.call('workspace.restore' as never, { id: wsId } as never)
+            await this.refreshWorkspaceIndex()
+          }
+          return ok({ restored: true })
+        }
+
+        case 'worktree.rm':
         case 'worktree.remove': {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreeId ?? p.id)
           if (wsId) {
-            await this.transport.call('workspace.delete' as never, { workspaceId: wsId } as never)
+            const rpc = p.archive === true ? 'workspace.archive' : 'workspace.deletePermanent'
+            await this.transport.call(rpc as never, { id: wsId } as never)
             await this.refreshWorkspaceIndex()
           }
           return ok({ removed: true })
@@ -411,7 +513,7 @@ export class HarpiaRuntimeClient {
         case 'worktree.sleep': {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreeId)
           if (wsId) {
-            await this.transport.call('workspace.sleep' as never, { workspaceId: wsId } as never)
+            await this.transport.call('workspace.sleep' as never, { id: wsId, sleeping: true } as never)
           }
           return ok({ outcome: 'slept' })
         }
@@ -419,17 +521,22 @@ export class HarpiaRuntimeClient {
         case 'worktree.wake': {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreeId)
           if (wsId) {
-            await this.transport.call('workspace.wake' as never, { workspaceId: wsId } as never)
+            await this.transport.call('workspace.sleep' as never, { id: wsId, sleeping: false } as never)
           }
           return ok({ outcome: 'awake' })
         }
 
         case 'terminal.list': {
-          const res = (await this.transport.call('terminal.list' as never, {} as never)) as {
-            sessions?: Array<Record<string, unknown>>
-            terminals?: Array<Record<string, unknown>>
+          const res = (await this.transport.call('terminal.list' as never, {} as never)) as
+            | { sessions?: Array<Record<string, unknown>>; terminals?: Array<Record<string, unknown>> }
+            | Array<Record<string, unknown>>
+          const list = Array.isArray(res) ? res : (res?.terminals ?? res?.sessions ?? [])
+          for (const item of list) {
+            const uuid = String(item.id ?? '')
+            const pty = String(item.ptyId ?? item.id ?? '')
+            if (uuid && pty) this.terminalUuidById.set(pty, uuid)
           }
-          return ok({ terminals: res?.terminals ?? res?.sessions ?? [] })
+          return ok({ terminals: list })
         }
 
         case 'terminal.create': {
@@ -440,21 +547,26 @@ export class HarpiaRuntimeClient {
             cols: typeof p.cols === 'number' ? p.cols : 120,
             rows: typeof p.rows === 'number' ? p.rows : 32
           } as never)) as Record<string, unknown>
-          return ok({ terminal: res, ptyId: res.ptyId ?? res.id })
+          const uuid = String(res.id ?? '')
+          const ptyId = String(res.ptyId ?? res.id ?? '')
+          if (uuid && ptyId) this.terminalUuidById.set(ptyId, uuid)
+          return ok({ terminal: res, ptyId })
         }
 
         case 'terminal.send':
         case 'terminal.write': {
+          const id = this.resolveTerminalUuid(p.terminal ?? p.ptyId ?? p.id)
           await this.transport.call('terminal.write' as never, {
-            ptyId: String(p.terminal ?? p.ptyId ?? p.id ?? ''),
+            id,
             data: String(p.text ?? p.data ?? '')
           } as never)
           return ok({ ok: true })
         }
 
         case 'terminal.resize': {
+          const id = this.resolveTerminalUuid(p.terminal ?? p.ptyId ?? p.id)
           await this.transport.call('terminal.resize' as never, {
-            ptyId: String(p.terminal ?? p.ptyId ?? p.id ?? ''),
+            id,
             cols: Number(p.cols ?? 120),
             rows: Number(p.rows ?? 32)
           } as never)
@@ -463,9 +575,8 @@ export class HarpiaRuntimeClient {
 
         case 'terminal.close':
         case 'terminal.kill': {
-          await this.transport.call('terminal.kill' as never, {
-            ptyId: String(p.terminal ?? p.ptyId ?? p.id ?? '')
-          } as never)
+          const id = this.resolveTerminalUuid(p.terminal ?? p.ptyId ?? p.id)
+          await this.transport.call('terminal.kill' as never, { id } as never)
           return ok({ ok: true })
         }
 
@@ -496,33 +607,125 @@ export class HarpiaRuntimeClient {
 
         case 'files.readFile':
         case 'files.read':
+        case 'files.readPreview':
         case 'fs.readFile': {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.rootPath)
+          const relativePath = String(p.relativePath ?? p.path ?? '')
           const res = (await this.transport.call('file.read' as never, {
             workspaceId: wsId ?? '',
-            relativePath: String(p.relativePath ?? p.path ?? '')
+            relativePath
           } as never)) as Record<string, unknown>
+          const content = String(res?.content ?? '')
+          const byteLength = Number(res?.sizeBytes ?? res?.size ?? content.length)
           return ok({
-            content: String(res?.content ?? ''),
+            worktree: String(p.worktree ?? wsId ?? ''),
+            relativePath,
+            content,
             isBinary: Boolean(res?.isBinary),
-            size: Number(res?.size ?? String(res?.content ?? '').length)
+            truncated: Boolean(res?.truncated),
+            byteLength,
+            size: byteLength
+          })
+        }
+
+        case 'files.readChunk': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.rootPath)
+          const relativePath = String(p.relativePath ?? p.path ?? '')
+          const offset = Math.max(0, Number(p.offset ?? 0))
+          const length = Math.max(0, Number(p.length ?? 65536))
+          const res = (await this.transport.call('file.read' as never, {
+            workspaceId: wsId ?? '',
+            relativePath
+          } as never)) as Record<string, unknown>
+          const bytes = new TextEncoder().encode(String(res?.content ?? ''))
+          const slice = bytes.subarray(offset, offset + length)
+          let bin = ''
+          for (let i = 0; i < slice.length; i += 1) {
+            bin += String.fromCharCode(slice[i])
+          }
+          return ok({
+            contentBase64: btoa(bin),
+            bytesRead: slice.length,
+            eof: offset + slice.length >= bytes.length
+          })
+        }
+
+        case 'files.stat': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.rootPath)
+          const relativePath = String(p.relativePath ?? p.path ?? '')
+          const res = (await this.transport.call('file.stat' as never, {
+            workspaceId: wsId ?? '',
+            relativePath
+          } as never)) as Record<string, unknown>
+          if (res?.exists === false) {
+            return err('ENOENT', `No such file or directory: ${relativePath}`)
+          }
+          return ok({
+            size: Number(res?.sizeBytes ?? res?.size ?? 0),
+            isDirectory: Boolean(res?.isDir ?? res?.isDirectory),
+            mtime: Number(res?.modifiedMs ?? res?.mtime ?? 0)
           })
         }
 
         case 'files.writeFile':
         case 'files.write':
+        case 'files.writeIfUnchanged':
+        case 'files.createFile':
         case 'fs.writeFile': {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.rootPath)
           await this.transport.call('file.write' as never, {
             workspaceId: wsId ?? '',
             relativePath: String(p.relativePath ?? p.path ?? ''),
-            content: String(p.content ?? '')
+            content: String(p.content ?? ''),
+            ...(typeof p.expectedSha256 === 'string' ? { expectedSha256: p.expectedSha256 } : {})
+          } as never)
+          return ok({ ok: true })
+        }
+
+        case 'files.createDir': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.rootPath)
+          await this.transport.call('file.mkdir' as never, {
+            workspaceId: wsId ?? '',
+            relativePath: String(p.relativePath ?? p.path ?? '')
+          } as never)
+          return ok({ ok: true })
+        }
+
+        case 'files.rename': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.rootPath)
+          await this.transport.call('file.rename' as never, {
+            workspaceId: wsId ?? '',
+            fromRelativePath: String(p.oldRelativePath ?? p.fromRelativePath ?? p.oldPath ?? ''),
+            toRelativePath: String(p.newRelativePath ?? p.toRelativePath ?? p.newPath ?? '')
+          } as never)
+          return ok({ ok: true })
+        }
+
+        case 'files.copy': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.rootPath)
+          await this.transport.call('file.copy' as never, {
+            workspaceId: wsId ?? '',
+            fromRelativePath: String(
+              p.sourceRelativePath ?? p.fromRelativePath ?? p.sourcePath ?? ''
+            ),
+            toRelativePath: String(
+              p.destinationRelativePath ?? p.toRelativePath ?? p.destPath ?? ''
+            )
+          } as never)
+          return ok({ ok: true })
+        }
+
+        case 'files.delete': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.rootPath)
+          await this.transport.call('file.delete' as never, {
+            workspaceId: wsId ?? '',
+            relativePath: String(p.relativePath ?? p.path ?? '')
           } as never)
           return ok({ ok: true })
         }
 
         case 'hostedReview.forBranch':
-          return ok({ review: null })
+          return ok({ review: null, readOutcome: 'none' })
 
         case 'session.tabs.createTerminal': {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreeId)
@@ -533,21 +736,34 @@ export class HarpiaRuntimeClient {
             cols: 120,
             rows: 32
           } as never)) as Record<string, unknown>
-          const ptyId = String(spawned.ptyId ?? spawned.id ?? `pty-${Date.now()}`)
+          const uuid = String(spawned.id ?? `pty-${Date.now()}`)
+          const ptyId = String(spawned.ptyId ?? uuid)
+          this.terminalUuidById.set(ptyId, uuid)
           const tabId = `tab-${ptyId}`
-          return ok({
-            tab: {
-              id: tabId,
-              ptyId,
-              worktreeId: wsObj ? `${wsObj.projectId}::${wsObj.path}` : String(p.worktreeId ?? ''),
-              title: typeof p.title === 'string' ? p.title : 'Terminal',
-              customTitle: null,
-              color: null,
-              sortOrder: 0,
-              createdAt: Date.now()
-            },
+          const worktreeId = wsObj ? `${wsObj.projectId}::${wsObj.path}` : String(p.worktreeId ?? '')
+          const tab: Record<string, unknown> = {
+            id: tabId,
+            type: 'terminal',
+            parentTabId: tabId,
+            leafId: `leaf-${ptyId}`,
+            status: 'ready',
             ptyId,
+            worktreeId,
+            title: typeof p.title === 'string' ? p.title : 'Terminal',
+            customTitle: null,
+            color: null,
+            sortOrder: this.openTabs.size,
+            createdAt: Date.now(),
             terminal: spawned
+          }
+          this.openTabs.set(tabId, tab)
+          this.tabSnapshotVersion += 1
+          return ok({
+            tab,
+            ptyId,
+            terminal: spawned,
+            publicationEpoch: 1,
+            snapshotVersion: this.tabSnapshotVersion
           })
         }
 
@@ -609,9 +825,29 @@ export class HarpiaRuntimeClient {
           return ok(res)
         }
 
+        case 'agentSession.cancel':
         case 'agentSession.stop': {
-          const res = await this.agentSessions.stopTurn(String(p.sessionId ?? ''))
+          const env =
+            p.envelope && typeof p.envelope === 'object'
+              ? (p.envelope as Record<string, unknown>)
+              : null
+          const sid = String(env?.sessionId ?? p.sessionId ?? '')
+          const res = await this.agentSessions.stopTurn(sid)
           return ok(res)
+        }
+
+        case 'agentSession.options': {
+          const catalog = this.agentSessions.getModelCatalog(String(p.agent ?? 'claude'))
+          return ok({
+            models: catalog.models,
+            defaultModel: catalog.defaultModel,
+            permissionModes: ['own', 'ask', 'accept-edits', 'auto', 'full-access'],
+            defaultPermissionMode: 'own'
+          })
+        }
+
+        case 'agentSession.currentRequests': {
+          return ok({ requests: [] })
         }
 
         case 'agentSession.history': {
@@ -640,35 +876,58 @@ export class HarpiaRuntimeClient {
 
         case 'git.status': {
           const wsId = this.resolveWorkspaceId(p.worktreePath ?? p.worktree ?? p.path ?? p.worktreeId)
-          if (!wsId) return ok({ files: [], entries: [], branch: 'main', ahead: 0, behind: 0, isClean: true })
+          if (!wsId) {
+            return ok({
+              files: [],
+              entries: [],
+              branch: 'main',
+              ahead: 0,
+              behind: 0,
+              conflictOperation: 'unknown',
+              isClean: true
+            })
+          }
           const raw = (await this.transport
             .call('git.changedFiles' as never, { id: wsId } as never)
             .catch(() => [])) as
             | { files?: Array<Record<string, unknown>> }
             | Array<Record<string, unknown>>
           const list = Array.isArray(raw) ? raw : (raw?.files ?? [])
+          const mapCode = (ch: string | undefined): string => {
+            switch ((ch ?? '').toUpperCase()) {
+              case 'A':
+                return 'added'
+              case 'D':
+                return 'deleted'
+              case 'R':
+                return 'renamed'
+              case 'C':
+                return 'copied'
+              case '?':
+                return 'untracked'
+              default:
+                return 'modified'
+            }
+          }
           const entries: Array<Record<string, unknown>> = []
           for (const f of list) {
             const path = String(f.relativePath ?? f.path ?? '')
             if (!path) continue
-            const rawStatus = String(f.status ?? 'modified').toLowerCase()
-            const status =
-              f.untracked === true || rawStatus === 'untracked' || rawStatus === '?'
-                ? 'untracked'
-                : rawStatus === 'added' || rawStatus === 'a'
-                  ? 'added'
-                  : rawStatus === 'deleted' || rawStatus === 'd'
-                    ? 'deleted'
-                    : rawStatus === 'renamed' || rawStatus === 'r'
-                      ? 'renamed'
-                      : 'modified'
+            const rawStatus = String(f.status ?? 'M')
+            const isXy = rawStatus.length === 2
+            const stagedStatus = isXy ? mapCode(rawStatus[0]) : mapCode(rawStatus[0])
+            const unstagedStatus = isXy ? mapCode(rawStatus[1]) : mapCode(rawStatus[0])
+            const conflictFields =
+              f.conflicted === true
+                ? { conflictKind: 'both_modified', conflictStatus: 'unresolved' }
+                : {}
             if (f.staged === true) {
-              entries.push({ path, area: 'staged', status })
+              entries.push({ path, area: 'staged', status: stagedStatus, ...conflictFields })
             }
             if (f.untracked === true) {
               entries.push({ path, area: 'untracked', status: 'untracked' })
             } else if (f.unstaged === true || f.staged !== true) {
-              entries.push({ path, area: 'unstaged', status })
+              entries.push({ path, area: 'unstaged', status: unstagedStatus, ...conflictFields })
             }
           }
           const wsObj = this.workspaceById.get(wsId)
@@ -676,6 +935,7 @@ export class HarpiaRuntimeClient {
             branch: wsObj?.branch ?? 'main',
             ahead: 0,
             behind: 0,
+            conflictOperation: 'unknown',
             files: entries,
             entries,
             isClean: entries.length === 0
@@ -683,14 +943,147 @@ export class HarpiaRuntimeClient {
         }
 
         case 'git.diff': {
-          const wsId = this.resolveWorkspaceId(p.worktree ?? p.path)
-          if (!wsId) return ok({ diff: '' })
-          const res = await this.transport.call('git.diff' as never, {
-            workspaceId: wsId,
-            relativePath: typeof p.path === 'string' ? p.path : undefined,
-            staged: Boolean(p.staged)
-          } as never)
-          return ok(res)
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreePath ?? p.path)
+          const relPath = typeof p.filePath === 'string' ? p.filePath : typeof p.path === 'string' ? p.path : undefined
+          const origPath = typeof p.oldPath === 'string' && p.oldPath ? p.oldPath : relPath
+          if (!wsId || !relPath) {
+            return ok({
+              kind: 'text',
+              originalContent: '',
+              modifiedContent: '',
+              originalIsBinary: false,
+              modifiedIsBinary: false
+            })
+          }
+          const isStaged = Boolean(p.staged)
+          const origRev = isStaged || p.compareAgainstHead ? 'HEAD' : ':0'
+          const [origBlob, modRes] = await Promise.all([
+            this.transport
+              .call('git.readBlob' as never, {
+                workspaceId: wsId,
+                relativePath: origPath,
+                rev: origRev
+              } as never)
+              .catch(() => ({ content: '', isBinary: false, exists: false })) as Promise<
+              Record<string, unknown>
+            >,
+            isStaged
+              ? (this.transport
+                  .call('git.readBlob' as never, {
+                    workspaceId: wsId,
+                    relativePath: relPath,
+                    rev: ':0'
+                  } as never)
+                  .catch(() => ({ content: '', isBinary: false, exists: false })) as Promise<
+                  Record<string, unknown>
+                >)
+              : (this.transport
+                  .call('file.read' as never, { workspaceId: wsId, relativePath: relPath } as never)
+                  .catch(() => ({ content: '', isBinary: false })) as Promise<
+                  Record<string, unknown>
+                >)
+          ])
+          return ok({
+            kind: Boolean(origBlob?.isBinary) || Boolean(modRes?.isBinary) ? 'binary' : 'text',
+            originalContent: String(origBlob?.content ?? ''),
+            modifiedContent: String(modRes?.content ?? ''),
+            originalIsBinary: Boolean(origBlob?.isBinary),
+            modifiedIsBinary: Boolean(modRes?.isBinary)
+          })
+        }
+
+        case 'git.stage': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreePath)
+          const filePath = String(p.filePath ?? p.path ?? '')
+          if (wsId && filePath) {
+            await this.transport.call('git.stage' as never, {
+              workspaceId: wsId,
+              paths: [filePath],
+              unstage: false
+            } as never)
+          }
+          return ok({ ok: true })
+        }
+
+        case 'git.unstage': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreePath)
+          const filePath = String(p.filePath ?? p.path ?? '')
+          if (wsId && filePath) {
+            await this.transport.call('git.stage' as never, {
+              workspaceId: wsId,
+              paths: [filePath],
+              unstage: true
+            } as never)
+          }
+          return ok({ ok: true })
+        }
+
+        case 'git.bulkStage': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreePath)
+          let paths = Array.isArray(p.filePaths) ? p.filePaths.map(String).filter(Boolean) : []
+          if (wsId) {
+            if (paths.length === 0 && p.scope === 'tracked') {
+              const raw = (await this.transport
+                .call('git.changedFiles' as never, { id: wsId } as never)
+                .catch(() => [])) as Array<Record<string, unknown>>
+              paths = (Array.isArray(raw) ? raw : [])
+                .filter((f) => f.untracked !== true)
+                .map((f) => String(f.relativePath ?? ''))
+                .filter(Boolean)
+            }
+            const toStage = paths.length > 0 ? paths : p.scope === 'tracked' ? [] : ['.']
+            if (toStage.length > 0) {
+              await this.transport.call('git.stage' as never, {
+                workspaceId: wsId,
+                paths: toStage,
+                unstage: false
+              } as never)
+            }
+          }
+          return ok(typeof p.scope === 'string' ? { ok: true, stagedScope: p.scope } : { ok: true })
+        }
+
+        case 'git.bulkUnstage': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreePath)
+          const paths = Array.isArray(p.filePaths) ? p.filePaths.map(String) : ['.']
+          if (wsId) {
+            await this.transport.call('git.stage' as never, {
+              workspaceId: wsId,
+              paths: paths.length > 0 ? paths : ['.'],
+              unstage: true
+            } as never)
+          }
+          return ok({ ok: true })
+        }
+
+        case 'git.discard': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreePath)
+          const relativePath = String(p.filePath ?? p.path ?? '')
+          if (wsId && relativePath) {
+            await this.transport.call('git.discard' as never, {
+              workspaceId: wsId,
+              relativePath
+            } as never)
+          }
+          return ok({ ok: true })
+        }
+
+        case 'git.commit': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreePath)
+          if (!wsId) return ok({ success: false, error: 'Workspace not found' })
+          try {
+            const hash = await this.transport.call('git.commit' as never, {
+              workspaceId: wsId,
+              message: String(p.message ?? ''),
+              amend: Boolean(p.amend)
+            } as never)
+            return ok({ success: true, hash: String(hash ?? '') })
+          } catch (commitErr) {
+            return ok({
+              success: false,
+              error: commitErr instanceof Error ? commitErr.message : String(commitErr)
+            })
+          }
         }
 
         case 'settings.getAgentLaunch': {
@@ -724,7 +1117,12 @@ export class HarpiaRuntimeClient {
             .call('file.listDir' as never, { workspaceId: wsId ?? '', relativePath: '' } as never)
             .catch(() => [])) as { entries?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>
           const list = Array.isArray(res) ? res : (res?.entries ?? [])
-          return ok({ files: list.map((e) => String(e.name ?? '')).filter(Boolean) })
+          return ok({
+            files: list
+              .map((e) => String(e.relativePath ?? e.name ?? ''))
+              .filter(Boolean)
+              .map((relativePath) => ({ relativePath }))
+          })
         }
 
         case 'github.prForBranch':
@@ -748,9 +1146,11 @@ export class HarpiaRuntimeClient {
               unknown
             >
             const saved =
-              res && typeof res.settings === 'object' && res.settings !== null
-                ? (res.settings as Record<string, unknown>)
-                : {}
+              res && typeof res.entries === 'object' && res.entries !== null
+                ? (res.entries as Record<string, unknown>)
+                : res && typeof res.settings === 'object' && res.settings !== null
+                  ? (res.settings as Record<string, unknown>)
+                  : {}
             const merged = { ...defaults, ...saved }
             return ok({ ...merged, settings: merged })
           } catch {
@@ -758,9 +1158,22 @@ export class HarpiaRuntimeClient {
           }
         }
 
-        case 'settings.set': {
-          const res = await this.transport.call('settings.set' as never, p as never)
-          return ok(res)
+        case 'settings.set':
+        case 'settings.update': {
+          const entries =
+            typeof p.key === 'string'
+              ? [[p.key, p.value] as const]
+              : Object.entries(
+                  (p.patch && typeof p.patch === 'object' ? (p.patch as Record<string, unknown>) : p)
+                )
+          for (const [key, value] of entries) {
+            await this.transport
+              .call('settings.set' as never, { key, value } as never)
+              .catch(() => {})
+          }
+          const latest = await this.call('settings.get')
+          const latestRes = latest.ok ? (latest.result as Record<string, unknown>) : {}
+          return ok({ ok: true, settings: latestRes.settings ?? latestRes })
         }
 
         case 'stats.summary': {
@@ -786,10 +1199,12 @@ export class HarpiaRuntimeClient {
 
         case 'nativeChat.sendTurn':
         case 'agent.sendTurn': {
+          const wsId = this.resolveWorkspaceId(p.worktree ?? p.workspaceId ?? p.path) ?? ''
           const res = await this.transport.call('chat.runTurn' as never, {
             sessionId: String(p.sessionId ?? ''),
+            workspaceId: wsId,
             prompt: String(p.prompt ?? p.text ?? ''),
-            providerId: typeof p.agent === 'string' ? p.agent : undefined
+            agentId: typeof p.agent === 'string' ? p.agent : 'claude'
           } as never)
           return ok(res)
         }
@@ -881,12 +1296,32 @@ export class HarpiaRuntimeClient {
           )
         }
 
+        case 'aiMemory.readPage': {
+          const slug = String(p.slug ?? p.path ?? 'note').replace(/\.md$/i, '')
+          const res = (await this.transport
+            .call('memory.read' as never, { slug } as never)
+            .catch(() => null)) as Record<string, unknown> | null
+          if (!res) return ok(null)
+          return ok({
+            path: `${slug}.md`,
+            title: String(res.title ?? slug),
+            content: String(res.contentMd ?? res.content ?? ''),
+            updatedAt: Number(res.updatedAtMs ?? Date.now())
+          })
+        }
+
         case 'aiMemory.writePage': {
+          const rawPath = String(p.slug ?? p.path ?? 'note').replace(/\.md$/i, '')
           const res = await this.transport.call('memory.write' as never, {
-            slug: String(p.slug ?? 'note'),
-            title: String(p.title ?? 'Untitled'),
-            content: String(p.content ?? '')
+            slug: rawPath,
+            title: String(p.title ?? rawPath),
+            contentMd: String(p.content ?? p.contentMd ?? '')
           } as never)
+          return ok(res)
+        }
+
+        case 'aiMemory.runMaintenance': {
+          const res = await this.transport.call('memory.lint' as never, {} as never).catch(() => ({}))
           return ok(res)
         }
 
@@ -899,24 +1334,54 @@ export class HarpiaRuntimeClient {
             .call('skills.list' as never, {} as never)
             .catch(() => [])) as { skills?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>
           const rawSkills = Array.isArray(res) ? res : Array.isArray(res?.skills) ? res.skills : []
-          const skills = rawSkills.map((s, idx) => ({
-            id: String(s.id ?? s.name ?? `skill-${idx}`),
-            name: String(s.name ?? `skill-${idx}`),
-            description: typeof s.description === 'string' ? s.description : null,
-            providers: ['claude', 'codex'],
-            sourceKind: 'home',
-            sourceLabel: 'Harpia Skills',
-            rootPath: String(s.path ?? ''),
-            directoryPath: String(s.path ?? ''),
-            skillFilePath: String(s.path ?? ''),
-            installed: true,
-            updatedAt: null
-          }))
-          return ok({ skills, sources: [] })
+          const skills = rawSkills.map((s, idx) => {
+            const dirPath = String(s.path ?? '')
+            return {
+              id: String(s.id ?? s.name ?? `skill-${idx}`),
+              name: String(s.name ?? `skill-${idx}`),
+              description: typeof s.description === 'string' ? s.description : null,
+              providers: ['claude', 'codex'],
+              sourceKind: typeof s.rootKind === 'string' ? s.rootKind : 'home',
+              sourceLabel: 'Harpia Skills',
+              rootPath: dirPath,
+              directoryPath: dirPath,
+              skillFilePath: dirPath ? `${dirPath.replace(/\/$/, '')}/SKILL.md` : '',
+              installed: true,
+              updatedAt: null
+            }
+          })
+          return ok({ skills, sources: [], scannedAt: Date.now() })
         }
 
+        case 'automation.list':
         case 'automations.list': {
-          const res = await this.transport.call('automation.list' as never, {} as never)
+          const res = (await this.transport
+            .call('automation.list' as never, {} as never)
+            .catch(() => [])) as { automations?: unknown[] } | unknown[]
+          return ok({ automations: Array.isArray(res) ? res : (res?.automations ?? []) })
+        }
+
+        case 'automation.runs': {
+          const res = (await this.transport
+            .call('automation.runs' as never, p as never)
+            .catch(() => [])) as { runs?: unknown[] } | unknown[]
+          return ok({ runs: Array.isArray(res) ? res : (res?.runs ?? []) })
+        }
+
+        case 'mcpServers.list':
+        case 'mcpServers.discover': {
+          const res = (await this.transport
+            .call('mcp.server.list' as never, {} as never)
+            .catch(() => [])) as { servers?: unknown[] } | unknown[]
+          return ok({
+            servers: Array.isArray(res) ? res : (res?.servers ?? []),
+            agentFiles: {},
+            agentProblems: []
+          })
+        }
+
+        case 'mcpServers.add': {
+          const res = await this.transport.call('mcp.server.add' as never, p as never)
           return ok(res)
         }
 
@@ -930,17 +1395,17 @@ export class HarpiaRuntimeClient {
             .call('bot.list' as never, {} as never)
             .catch(() => ({ bots: [] }))) as { bots?: unknown[] } | unknown[]
           const bots = Array.isArray(res) ? res : (res?.bots ?? [])
-          return ok(bots)
+          return ok({ bots })
         }
 
         case 'fs.listDir':
         case 'fs.readdir': {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.rootPath ?? p.path)
-          const res = (await this.transport.call('file.list' as never, {
+          const res = (await this.transport.call('file.listDir' as never, {
             workspaceId: wsId ?? '',
             relativePath: typeof p.relativePath === 'string' ? p.relativePath : ''
-          } as never)) as { entries?: Array<Record<string, unknown>> }
-          return ok({ entries: res?.entries ?? [] })
+          } as never)) as { entries?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>
+          return ok({ entries: Array.isArray(res) ? res : (res?.entries ?? []) })
         }
 
         default: {
@@ -1014,25 +1479,50 @@ export class HarpiaRuntimeClient {
       const unsub = this.transport.subscribe('*', (ev) => {
         const rec = ev as unknown as Record<string, unknown>
         const topic = String(rec.topic ?? rec.type ?? '')
-        if (topic === 'chat.delta' || topic === 'chat.status' || topic === 'agent_turn_chunk') {
-          const payload = (rec.payload ?? rec) as Record<string, unknown>
-          if (!sessionId || payload.sessionId === sessionId) {
-            callbacks.onResponse(
-              ok({
-                type: 'appended',
-                messages: Array.isArray(payload.messages)
-                  ? payload.messages
-                  : [
-                      {
-                        id: String(payload.id ?? `msg-${Date.now()}`),
-                        role: String(payload.role ?? 'assistant'),
-                        content: String(payload.text ?? payload.delta ?? payload.content ?? ''),
-                        timestamp: Date.now()
-                      }
-                    ]
-              })
-            )
-          }
+        if (topic !== 'chat.delta' && topic !== 'chat.status') return
+        const payload = (rec.payload ?? rec) as Record<string, unknown>
+        if (sessionId && payload.sessionId !== sessionId) return
+        if (topic === 'chat.status') {
+          callbacks.onResponse(
+            ok({
+              type: 'appended',
+              messages: [],
+              lifecycle: { state: String(payload.status ?? 'idle'), timestamp: Date.now() }
+            })
+          )
+          return
+        }
+        const inner = (payload.event ?? payload) as Record<string, unknown>
+        const kind = String(inner.kind ?? 'text')
+        const text = typeof inner.text === 'string' ? inner.text : ''
+        if (kind === 'turn_complete' || kind === 'turn_error') {
+          callbacks.onResponse(
+            ok({
+              type: 'appended',
+              messages: [],
+              lifecycle: {
+                state: kind === 'turn_complete' ? 'idle' : 'error',
+                timestamp: Date.now()
+              }
+            })
+          )
+          return
+        }
+        if (text) {
+          callbacks.onResponse(
+            ok({
+              type: 'appended',
+              messages: [
+                {
+                  id: `msg-${sessionId}-${Date.now()}`,
+                  role: 'assistant',
+                  source: 'live',
+                  blocks: [{ type: kind === 'thinking' ? 'thinking' : 'text', text }],
+                  timestamp: Date.now()
+                }
+              ]
+            })
+          )
         }
       })
       return { unsubscribe: unsub }
