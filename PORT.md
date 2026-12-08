@@ -220,20 +220,20 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Tornar toda a camada de seguranca do Harpia 100% operacional em runtime, igual ao Orca.
 
-- [ ] **P6.1 - Keychains Nativos do OS (`crates/harpia-vault/src/sealing.rs`)** `[M]`
+- [x] **P6.1 - Keychains Nativos do OS (`crates/harpia-vault/src/sealing.rs`)** `[M]`
   - Implementar leitura/escrita real da chave mestra em **macOS Keychain** (`security`/Security.framework), **Windows DPAPI** (`CryptProtectData`/`CryptUnprotectData`) e **Linux Secret Service** (D-Bus `org.freedesktop.Secret`), com probes de degradacao (`basic_text`/mock keychain).
-- [ ] **P6.2 - External Secret Providers & Injecao em Processos (`secrets.rs`, `harpia-core`)** `[M]`
+- [x] **P6.2 - External Secret Providers & Injecao em Processos (`secrets.rs`, `harpia-core`)** `[M]`
   - Executar `aws secretsmanager get-secret-value` (com extracao de chave JSON + dedup em lote) e `op inject`/`op read` em `resolve_values_internal`.
   - Ligar `resolve_values_internal` em `agent.launch` e `terminal.create` + adicionar comando `harpia secrets run -- <cmd>`.
-- [ ] **P6.3 - CLI Vault RAM Bundles, Auto-Enroll & Modal de Aprovacao (`cli_vault.rs`)** `[M]`
+- [x] **P6.3 - CLI Vault RAM Bundles, Auto-Enroll & Modal de Aprovacao (`cli_vault.rs`)** `[M]`
   - Plug `EphemeralRamBundle` (`/dev/shm` + CAS reseal + shred) no `CliVaultStore` para suportar perfis com arquivos (`aws`, `gcloud`, `kubectl`, `docker`, `gh`) + varredura de orfaos em background.
   - Implementar `cli-vault enroll` (auto-discovery) e fluxo RPC + modal UI para `issue_approval_grant`.
-- [ ] **P6.4 - Servidor HTTP Loopback Real para API Keys Gateway (`api_keys.rs`)** `[L]`
+- [x] **P6.4 - Servidor HTTP Loopback Real para API Keys Gateway (`api_keys.rs`)** `[L]`
   - Subir listener Axum/Hyper real em `127.0.0.1:0` validando `Host`/`Origin`, consumindo slots do `ApiKeyGatewayLeaseManager`, aplicando `allowed_hosts`/`allowed_methods`/cota diaria, injetando headers/query selados, encaminhando HTTPS via `reqwest` (com guarda SSRF/redirect), scrubbing de resposta e gravacao no `SealedAuditLog`.
   - Adicionar `harpia keys run --key <name> -- <cmd>` e `harpia http --key <name> <url>`.
-- [ ] **P6.5 - Execucao Real em Sandbox OS (`bwrap` / `sandbox-exec`) & Hook Installer (`shield.rs`)** `[L]`
+- [x] **P6.5 - Execucao Real em Sandbox OS (`bwrap` / `sandbox-exec`) & Hook Installer (`shield.rs`)** `[L]`
   - Envolver processos de agentes/terminais em `bwrap` (Linux) e `sandbox-exec` (macOS) usando os perfis ja gerados; adicionar `harpia sandbox run -- <cmd>`, `PreToolUse` hook installer para protecao de arquivos e modo `soft-scrub` + auditoria unificada.
-- [ ] **P6.6 - AI Vault Session Scanner & FTS5/BM25 Search (`ai-vault`, `ai-vault-search`)** `[XL]`
+- [x] **P6.6 - AI Vault Session Scanner & FTS5/BM25 Search (`ai-vault`, `ai-vault-search`)** `[XL]`
   - Descobrir e parsear sessoes externas nos homes dos agentes (Claude, Codex, Cursor, Gemini, OpenCode, Devin, Antigravity, etc.) com cache incremental, indexacao SQLite FTS5/BM25, paginacao por cursor e resume/handoff.
 
 ---
@@ -242,18 +242,18 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Sair de diretorios sandbox isolados para runtime completo de regras, skills, plugins, MCP e memoria.
 
-- [ ] **P7.1 - Global Rules nos Homes Reais + 3-Way Merge (`extensions.rs`)** `[S]`
+- [x] **P7.1 - Global Rules nos Homes Reais + 3-Way Merge (`extensions.rs`)** `[S]`
   - Sincronizar `rules.sync` nos caminhos reais do usuario (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, etc.) e arquivos locais do projeto, com RPCs de inspecao, diff e 3-way merge.
-- [ ] **P7.2 - Bundled Skills, Guides, Stubs & Multi-Root Discovery (`skills/`, `skill-guides/`, `skill-stubs/`, `resources/skills/`)** `[M]`
+- [x] **P7.2 - Bundled Skills, Guides, Stubs & Multi-Root Discovery (`skills/`, `skill-guides/`, `skill-stubs/`, `resources/skills/`)** `[M]`
   - Portar e rebrandear para Harpia todas as 12 skills (`harpia-cli`, `harpia-cli-vault`, `harpia-computer-use`, `harpia-emulator`, `harpia-emulator-android`, `harpia-jira`, `harpia-linear`, `harpia-per-workspace-env`, `harpia-plugin-authoring`, `jira-tickets`, `linear-tickets`, `orchestration`), guias, stubs, `current-manifest.json`, `released-digests.json` e `resources/native-chat-visuals/`.
   - Suportar descoberta multi-root (User, Workspace, Plugin, Bundled, WSL), instalacao por zip/tar, remocao e sync para homes de agentes + **Skills RailPage UI**.
-- [ ] **P7.3 - Plugin Worker Runtime, SDK Declarativo, Iframe Host & Bundled Plugins (`resources/plugins/`, `extensions.rs`, `components/plugins/*`)** `[XL]`
+- [x] **P7.3 - Plugin Worker Runtime, SDK Declarativo, Iframe Host & Bundled Plugins (`resources/plugins/`, `extensions.rs`, `components/plugins/*`)** `[XL]`
   - Subir processos worker sandboxed para plugins (Node/Deno/WASM), impor `require_plugin_capability`, entregar eventos (`agent.tool.before`/`.after`, workspace hooks), comandos, status-bar items e content packs.
   - Portar SDK `resources/plugins/` (`declarative/` runtime + `.d.ts`, `types/`, `bundled-plugins.json`, temas VS Code/GitHub e receitas Multipass).
   - Portar `plugin-frame-guest` (iframe/webview sandbox com budget de envio), `PluginDeclarativeView` renderer e **Plugins RailPage + Marketplace + Trust/Update/Rollback Dialogs**.
-- [ ] **P7.4 - MCP Host/Client Bridge, Shared Processes & Real Agent Config Merge (`mcp-servers`)** `[L]`
+- [x] **P7.4 - MCP Host/Client Bridge, Shared Processes & Real Agent Config Merge (`mcp-servers`)** `[L]`
   - Implementar `harpia mcp connect` / `stdio-bridge`, supervisor de servidores MCP compartilhados, resolucao `${HARPIA_VAULT:...}` em runtime, health checks, OAuth MCP e merge cirurgico JSON/TOML nos arquivos reais de config dos agentes (`~/.claude.json`, `~/.codex/config.toml`, etc.).
-- [ ] **P7.5 - AI Memory Engine & Wiki RailPage UI (`ai-memory`, `components/ai-memory/*`)** `[L]`
+- [x] **P7.5 - AI Memory Engine & Wiki RailPage UI (`ai-memory`, `components/ai-memory/*`)** `[L]`
   - Adicionar busca FTS5/semantica, adaptador de provider externo (ex. Akita CLI/HTTP/auth/auto-link), import/export, captura automatica de observacoes via hooks e portar **AI Memory RailPage** (project rail, markdown viewer/editor, criacao/exclusao, manutencao `lint`/`forget-sweep`/`curator`/`auto-improve`/`compact`/`bootstrap`).
 
 ---
@@ -262,25 +262,25 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Conectar todos os servicos externos via HTTP/GraphQL/OAuth e dar execucao real a Automations, Bots e Orchestration com suas UIs completas do Orca.
 
-- [ ] **P8.1 - Git Forges Vivos (`github`, `gitlab`, `bitbucket`, `azure-devops`, `gitea`) & PR Watch** `[XL]`
+- [x] **P8.1 - Git Forges Vivos (`github`, `gitlab`, `bitbucket`, `azure-devops`, `gitea`) & PR Watch** `[XL]`
   - Clientes REST + GraphQL + `gh`/`glab` auth stores; CRUD de PRs/MRs, diffs, comentarios inline, reviewers, merge, pipelines/jobs, GitHub Projects v2 e polling `pr-watch` de CI checks com auto-acoes.
-- [ ] **P8.2 - Trackers & Produtividade Vivos (`linear`, `jira`, `google`, `composio`)** `[XL]`
+- [x] **P8.2 - Trackers & Produtividade Vivos (`linear`, `jira`, `google`, `composio`)** `[XL]`
   - Linear GraphQL SDK + OAuth/token refresh + rate budgeting; Jira REST v3 client (ligado ao codec ADF existente); Google OAuth PKCE + Gmail/Calendar/Drive/Docs/Sheets/Contacts; Composio REST + auth configs + bot tools.
-- [ ] **P8.3 - Webhooks Engine (`webhooks`)** `[L]`
+- [x] **P8.3 - Webhooks Engine (`webhooks`)** `[L]`
   - Ingress HTTP de webhooks (local e via cloud relay), verificacao HMAC/assinatura, host ledger, persistencia/inspecao de chamadas, recovery sweep e roteamento para `AutomationStore::trigger_event`.
-- [ ] **P8.4 - Workspace Hooks Parity (`workspace-hooks`)** `[S]`
+- [x] **P8.4 - Workspace Hooks Parity (`workspace-hooks`)** `[S]`
   - Fingerprinting de confianca por repo + prompt UI (`created-worktree-setup-trust`), injecao de `HARPIA_CLI` e execucao via WSL.
-- [ ] **P8.5 - Automations Scheduler & Dispatcher Vivo + UI Completa (`automations`, `components/automations/*`)** `[XL]`
+- [x] **P8.5 - Automations Scheduler & Dispatcher Vivo + UI Completa (`automations`, `components/automations/*`)** `[XL]`
   - Loop Tokio de 60s em `HarpiaRuntime`/`harpia serve` chamando `evaluate_due_runs`, catch-up de reinicio dentro da janela de graca, dispatch real em PTY/Chat/Bot, captura de output snapshot e `complete_run` automatico.
   - Portar **Automations RailPage**, `AutomationEditorDialog` (cron/interval/event/templates/prechecks), `AutomationRunsDashboard` e `AutomationRunDetailsPage`.
-- [ ] **P8.6 - Bots Runtime Vivo, Connector Cloud, Avatars & UI Completa (`bots`, `connector-cloud`, `avatar-generation`, `components/bots/*`)** `[XL]`
+- [x] **P8.6 - Bots Runtime Vivo, Connector Cloud, Avatars & UI Completa (`bots`, `connector-cloud`, `avatar-generation`, `components/bots/*`)** `[XL]`
   - Runner agendado/manual "Look Around", runner noturno de tidy-up do `MEMORY.md` via agente, transicoes vivas de `bot_items`, mention fan-out de `bot_groups` e geracao de avatar via agente (`codex`/`grok`/`antigravity`) + cache.
   - Cliente Connector Cloud (poll/wake socket, outbox/acks, team shares, Slack Block Kit cards + thread mirroring, conectores GitHub/Linear/Google).
   - Portar **UI completa de Bots**: `SidebarBotsSection`, `BotHomeChat`, `BotGroupChat`, `BotItemsList`/`BotItemPane`, `NewBotDialog`/`ImportBotDialog`/`BotTemplatesDialog`, `BotPicturePicker`, `BotShareDialog`, `HandToBotFlow`, `BotSettingsView`, `BotMemoryTopicFiles` e `BotConnectorsPanel`.
-- [ ] **P8.7 - Orchestration Coordinator Loop Vivo, Federation & UI Completa (`orchestration`, `components/orchestration/*`)** `[XL]`
+- [x] **P8.7 - Orchestration Coordinator Loop Vivo, Federation & UI Completa (`orchestration`, `components/orchestration/*`)** `[XL]`
   - Loop `Coordinator` Tokio em `HarpiaRuntime`: selecionar/spawnar workers (PTY ou Native Chat) nos worktrees alvo, injetar briefs, monitorar heartbeats/stalls/exits, conduzir convergencia do DAG (`decomposing` -> `dispatching` -> `monitoring` -> `merging` -> `done`), `ask`/`reply` com timeout, escalacao para `DecisionGate`, RPC/UI para `issue_mail_approval_grant` e federacao cross-machine sobre paired servers.
   - Portar UI de `orchestration/setup`, visualizacao do Task DAG, monitor de `WorkerDispatch` com stop/open e inspetor de `MailboxMessage`.
-- [ ] **P8.8 - UIs Completas de TaskPage, PullRequestPage & GitHub/GitLab Dialogs (`task-page`, `pull-request-page`, `github*`, `gitlab*`, `integrations`)** `[XL]`
+- [x] **P8.8 - UIs Completas de TaskPage, PullRequestPage & GitHub/GitLab Dialogs (`task-page`, `pull-request-page`, `github*`, `gitlab*`, `integrations`)** `[XL]`
   - Portar `TaskPage` unificada (GitHub/GitLab/Linear/Jira em Board/Table/List + criar issue + abrir worktree da task).
   - Portar `PullRequestPage` in-app (conversa, diff com comentarios inline + `PRViewedCheckbox`, aba Checks com rerun/"fix with AI", reviewers, merge).
   - Portar `github-project` (Projects v2 Board/Table/Roadmap), `github-item-dialog`, `gitlab-item-dialog` e cards/dialogs de `integrations`.

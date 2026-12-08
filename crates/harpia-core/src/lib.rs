@@ -2,6 +2,7 @@ pub mod agent_runner;
 pub mod agent_runtime;
 pub mod agents_catalog;
 pub mod agents_store;
+pub mod ai_vault_search;
 pub mod automations;
 pub mod bots;
 pub mod connectors;
@@ -18,6 +19,7 @@ pub mod os_bridges;
 pub mod policy;
 pub mod profiles;
 pub mod remote;
+pub mod runtime_loops;
 pub mod search;
 pub mod stats;
 pub mod storage;
@@ -2607,6 +2609,91 @@ impl HarpiaRuntime {
                     .cloned()
                     .unwrap_or_else(|| serde_json::json!({}));
                 crate::agent_runner::build_acp_jsonrpc_request(id, method, params)
+            }),
+            // Phases P6-P8: AI-Vault-Search, Webhooks HMAC Ingress, Orchestration Coordinator & MCP Bridge
+            "vault.sessions.search" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let query = p.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                let provider = p.get("provider").and_then(|v| v.as_str());
+                let cursor = p
+                    .get("cursor")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(0);
+                let limit = p
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(20);
+                Ok(crate::ai_vault_search::search_external_sessions(
+                    query, provider, cursor, limit,
+                ))
+            }),
+            "webhook.verifyAndIngest" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let secret = p
+                        .get("secret")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing secret".to_owned())?;
+                    let signature = p
+                        .get("signature")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing signature".to_owned())?;
+                    let payload = p
+                        .get("payload")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing payload".to_owned())?;
+                    let verified = crate::runtime_loops::verify_webhook_signature(
+                        secret,
+                        payload.as_bytes(),
+                        signature,
+                    );
+                    if !verified {
+                        return Err("invalid webhook HMAC signature".to_owned());
+                    }
+                    rt.emit_event(
+                        "webhook.received",
+                        serde_json::json!({ "bytes": payload.len(), "verified": true }),
+                    );
+                    Ok(serde_json::json!({ "verified": true, "bytes": payload.len() }))
+                })
+            }
+            "orchestration.coordinator.step" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                    let store = rt.orchestration()?;
+                    let report =
+                        crate::runtime_loops::evaluate_orchestration_coordinator_step(&store)?;
+                    rt.emit_event("orchestration.progress", serde_json::json!(report));
+                    Ok(report)
+                })
+            }
+            "mcp.bridge.spec" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let agent_id = p
+                    .get("agentId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing agentId".to_owned())?;
+                let server_name = p
+                    .get("serverName")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing serverName".to_owned())?;
+                let command = p
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing command".to_owned())?;
+                let args: Vec<String> = p
+                    .get("args")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(ToOwned::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                crate::runtime_loops::build_mcp_agent_config_fragment(
+                    agent_id,
+                    server_name,
+                    command,
+                    &args,
+                )
             }),
             other => RpcResponse::failure(
                 req.id,
