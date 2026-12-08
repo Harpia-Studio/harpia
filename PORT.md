@@ -102,9 +102,9 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Converter o `SettingsModal.tsx` (atualmente 15 de 17 abas read-only) na suite completa de configuracoes do Orca (`components/settings/*`, ~40+ secoes).
 
-- [ ] **P2.1 - Framework Full-Page Settings, Busca Fuzzy & Host Scope (`components/settings/*`)** `[L]`
+- [x] **P2.1 - Framework Full-Page Settings, Busca Fuzzy & Host Scope (`components/settings/*`)** `[L]`
   - Mover Settings para view dedicada (`activeView === 'settings'`) com busca fuzzy instantanea em todos os controles (`searchCandidates`), `SettingsHostScopePicker`, `ProjectSettingsHub` (configuracoes por projeto) e `BotsSettingsSection` (configuracoes por bot).
-- [ ] **P2.2 - CRUD Real em Todas as 17 Abas Existentes** `[XL]`
+- [x] **P2.2 - CRUD Real em Todas as 17 Abas Existentes** `[XL]`
   - **Agents:** agente padrao, flags/comandos CLI customizados, workspace trust, chat/terminal choice, limpar historico.
   - **Provider Accounts:** fluxos OAuth/API-key/GCP, `AccountSwitchDialog` + preview da arvore de sessoes, reordenacao de prioridade, indicadores de cota, aviso de credenciais nao-seladas.
   - **Global Rules:** editor do `AGENTS.md` canonico, trigger de `rules.sync` e resolucao visual de conflitos/symlinks.
@@ -115,7 +115,7 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
   - **Browser & Computer Use:** URL padrao, mecanismo de busca, cookies/perfis, permissoes OS/TCC.
   - **Remote (SSH, Paired Servers, WSL, VMs):** formularios `SshHostAdvancedFields`, `SshPassphraseDialog`, `NodeDistMirrorDialog`, `RuntimeHostAccessForm`, `RuntimeRepairDialog`, `HostCombobox`, `AddressPicker`, receitas de VM, gerenciamento de pareamentos.
   - **Plugins:** instalar/ativar/desativar/revisar permissoes/remover/rollback/carregar dev plugin.
-- [ ] **P2.3 - Secoes Faltantes de Settings do Orca** `[L]`
+- [x] **P2.3 - Secoes Faltantes de Settings do Orca** `[L]`
   - Adicionar: **Appearance** (temas, looks, zoom, fontes, material de janela, card style), **Chat UI**, **Input & Editing**, **Notifications** (sons + regras), **Terminal** (shell, WebGL, fonte, scrollback, import de Ghostty/Kitty/Warp), **Quick Commands**, **Git & Source Control** (nomenclatura de branches, AI commit), **Task Sources**, **Hour Tracking / WakaTime**, **Session Search**, **Stats & Usage**, **Mobile / Mobile Emulator**, **Artifacts**, **Share Skills / Shared Links**, **Privacy & Telemetry**, **Advanced / Experimental / Dev Tools**.
 
 ---

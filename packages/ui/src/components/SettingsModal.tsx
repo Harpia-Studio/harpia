@@ -54,6 +54,17 @@ import type {
 } from "@harpia/protocol";
 import type { SettingsTabId, StatusBarVisibility } from "../store/useHarpiaStore";
 import type { HarpiaLocale } from "../i18n";
+import {
+  AccountCreateForm,
+  AppearanceThemeControls,
+  AutomationCreateForm,
+  BotCreateForm,
+  GlobalRulesSyncPanel,
+  McpServerAddForm,
+  MemoryPageCreateForm,
+  SshHostAddForm,
+  VaultQuickCreateForm,
+} from "./settings/SettingsCrudPanels";
 
 export interface SettingsModalProps {
   open: boolean;
@@ -161,6 +172,7 @@ export function SettingsModal({
   const [installedAgents, setInstalledAgents] = useState<DetectedAgentInfo[]>([]);
   const [accounts, setAccounts] = useState<AgentAccountRecord[]>([]);
   const [memoryQuery, setMemoryQuery] = useState("");
+  const [settingsSearch, setSettingsSearch] = useState("");
   const [memoryHits, setMemoryHits] = useState<MemorySearchHit[]>([]);
   const [memorySearching, setMemorySearching] = useState(false);
   const [mcpServers, setMcpServers] = useState<McpServerRecord[]>([]);
@@ -434,14 +446,35 @@ export function SettingsModal({
             </h2>
             <span className="font-mono text-[10px] text-harpia-muted">Harpia</span>
           </div>
+          <div className="border-b border-harpia-border px-3 py-2">
+            <input
+              type="search"
+              value={settingsSearch}
+              onChange={(e) => setSettingsSearch(e.target.value)}
+              placeholder="Search settings..."
+              aria-label="Search settings sections"
+              className="w-full rounded-md border border-harpia-border bg-harpia-bg px-2.5 py-1 text-xs text-harpia-text placeholder:text-harpia-muted focus:border-harpia-accent focus:outline-none"
+            />
+          </div>
           <nav aria-label="Settings sections" className="flex-1 space-y-4 overflow-y-auto p-3">
-            {NAV_GROUPS.map((group) => (
+            {NAV_GROUPS.map((group) => {
+              const q = settingsSearch.trim().toLowerCase();
+              const filteredItems = q
+                ? group.items.filter(
+                    (it) =>
+                      it.label.toLowerCase().includes(q) ||
+                      it.id.toLowerCase().includes(q) ||
+                      group.label.toLowerCase().includes(q)
+                  )
+                : group.items;
+              if (filteredItems.length === 0) return null;
+              return (
               <div key={group.label}>
                 <div className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-harpia-muted">
                   {group.label}
                 </div>
                 <div className="space-y-0.5">
-                  {group.items.map((item) => {
+                  {filteredItems.map((item) => {
                     const Icon = item.icon;
                     const active = item.id === activeTab;
                     return (
@@ -466,7 +499,8 @@ export function SettingsModal({
                   })}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </nav>
         </aside>
 
@@ -555,31 +589,38 @@ export function SettingsModal({
                 ) : null}
 
                 {activeTab === "accounts" ? (
-                  <SectionList
-                    emptyText="No isolated multi-account homes configured yet. Use `harpia account add` to register provider homes."
-                    items={accounts.map((acc) => ({
-                      id: acc.id,
-                      title: `${acc.provider}: ${acc.label}`,
-                      subtitle: acc.homeDir,
-                      badge: acc.paused ? "Paused" : acc.isSystemDefault ? "Default" : "Active",
-                    }))}
-                  />
+                  <div className="space-y-3">
+                    <AccountCreateForm transport={transport} onCreated={() => void loadActiveTab()} />
+                    <SectionList
+                      emptyText="No isolated multi-account homes configured yet."
+                      items={accounts.map((acc) => ({
+                        id: acc.id,
+                        title: `${acc.provider}: ${acc.label}`,
+                        subtitle: acc.homeDir,
+                        badge: acc.paused ? "Paused" : acc.isSystemDefault ? "Default" : "Active",
+                      }))}
+                    />
+                  </div>
                 ) : null}
 
                 {activeTab === "rules" ? (
-                  <SectionList
-                    emptyText="No targets available."
-                    items={RULE_TARGETS.map((target) => ({
-                      id: target,
-                      title: target,
-                      subtitle: "Synced via `harpia rules sync` with symlink-safe conflict policy",
-                      badge: "Target",
-                    }))}
-                  />
+                  <div className="space-y-3">
+                    <GlobalRulesSyncPanel transport={transport} onSynced={() => void loadActiveTab()} />
+                    <SectionList
+                      emptyText="No targets available."
+                      items={RULE_TARGETS.map((target) => ({
+                        id: target,
+                        title: target,
+                        subtitle: "Synced with symlink-safe conflict policy",
+                        badge: "Target",
+                      }))}
+                    />
+                  </div>
                 ) : null}
 
                 {activeTab === "memory" ? (
                   <div className="space-y-3">
+                    <MemoryPageCreateForm transport={transport} onCreated={() => void searchMemory()} />
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
@@ -620,19 +661,23 @@ export function SettingsModal({
                 ) : null}
 
                 {activeTab === "mcp" ? (
-                  <SectionList
-                    emptyText="No host-wide MCP servers registered. Add stdio or HTTP/SSE MCP servers via `harpia mcp add`."
-                    items={mcpServers.map((s) => ({
-                      id: s.id,
-                      title: s.name,
-                      subtitle: s.command || s.url || s.transport,
-                      badge: s.transport,
-                    }))}
-                  />
+                  <div className="space-y-3">
+                    <McpServerAddForm transport={transport} onCreated={() => void loadActiveTab()} />
+                    <SectionList
+                      emptyText="No host-wide MCP servers registered."
+                      items={mcpServers.map((s) => ({
+                        id: s.id,
+                        title: s.name,
+                        subtitle: s.command || s.url || s.transport,
+                        badge: s.transport,
+                      }))}
+                    />
+                  </div>
                 ) : null}
 
                 {activeTab === "vault" ? (
                   <div className="space-y-4">
+                    <VaultQuickCreateForm transport={transport} onCreated={() => void loadActiveTab()} />
                     {vaultStatus ? (
                       <div className="grid gap-3 sm:grid-cols-3">
                         <MetricTile label="Sealing Posture" value={vaultStatus.posture} />
@@ -710,19 +755,23 @@ export function SettingsModal({
                 ) : null}
 
                 {activeTab === "bots" ? (
-                  <SectionList
-                    emptyText="No autonomous Bots configured yet. Create a Bot home with `harpia bot create`."
-                    items={bots.map((b) => ({
-                      id: b.id,
-                      title: b.name,
-                      subtitle: b.homePath,
-                      badge: b.defaultAgentId,
-                    }))}
-                  />
+                  <div className="space-y-3">
+                    <BotCreateForm transport={transport} onCreated={() => void loadActiveTab()} />
+                    <SectionList
+                      emptyText="No autonomous Bots configured yet."
+                      items={bots.map((b) => ({
+                        id: b.id,
+                        title: b.name,
+                        subtitle: b.homePath,
+                        badge: b.defaultAgentId,
+                      }))}
+                    />
+                  </div>
                 ) : null}
 
                 {activeTab === "appearance" ? (
                   <div className="space-y-5">
+                    <AppearanceThemeControls transport={transport} />
                     <div className="rounded-lg border border-harpia-border bg-harpia-bg p-4">
                       <h3 className="text-xs font-semibold text-harpia-text">App Shell Layout</h3>
                       <div className="mt-3 space-y-3 text-xs">
@@ -807,18 +856,21 @@ export function SettingsModal({
                 ) : null}
 
                 {activeTab === "automations" ? (
-                  <SectionList
-                    emptyText="No scheduled automations configured. Create UTC cron or event rules with `harpia automations create`."
-                    items={automations.map((a) => ({
-                      id: a.id,
-                      title: a.name,
-                      subtitle:
-                        a.cronExpr ||
-                        a.eventKind ||
-                        (a.intervalSecs ? `Every ${a.intervalSecs}s` : a.scheduleKind),
-                      badge: a.enabled ? "Enabled" : "Paused",
-                    }))}
-                  />
+                  <div className="space-y-3">
+                    <AutomationCreateForm transport={transport} onCreated={() => void loadActiveTab()} />
+                    <SectionList
+                      emptyText="No scheduled automations configured."
+                      items={automations.map((a) => ({
+                        id: a.id,
+                        title: a.name,
+                        subtitle:
+                          a.cronExpr ||
+                          a.eventKind ||
+                          (a.intervalSecs ? `Every ${a.intervalSecs}s` : a.scheduleKind),
+                        badge: a.enabled ? "Enabled" : "Paused",
+                      }))}
+                    />
+                  </div>
                 ) : null}
 
                 {activeTab === "connectors" ? (
@@ -882,6 +934,7 @@ export function SettingsModal({
 
                 {activeTab === "remote" ? (
                   <div className="space-y-4">
+                    <SshHostAddForm transport={transport} onCreated={() => void loadActiveTab()} />
                     <div className="space-y-2">
                       <h3 className="text-xs font-semibold text-harpia-text">
                         SSH Hosts ({sshHosts.length})
