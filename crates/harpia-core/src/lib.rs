@@ -1,3 +1,4 @@
+pub mod agent_runner;
 pub mod agent_runtime;
 pub mod agents_catalog;
 pub mod agents_store;
@@ -127,6 +128,7 @@ pub struct HarpiaRuntime {
     gateway_leases: Arc<harpia_vault::advanced::ApiKeyGatewayLeaseManager>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
     stats: Arc<crate::stats::StatsCollector>,
+    agent_supervisor: Arc<crate::agent_runner::AgentProcessSupervisor>,
     event_tx: tokio::sync::broadcast::Sender<PushEvent>,
     event_seq: Arc<AtomicU64>,
 }
@@ -170,6 +172,7 @@ impl HarpiaRuntime {
             gateway_leases: Arc::new(harpia_vault::advanced::ApiKeyGatewayLeaseManager::new()),
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
             stats,
+            agent_supervisor: Arc::new(crate::agent_runner::AgentProcessSupervisor::new()),
             event_tx,
             event_seq: Arc::new(AtomicU64::new(0)),
         }
@@ -2483,6 +2486,127 @@ impl HarpiaRuntime {
                         .unwrap_or(0),
                     p.get("commitsCreated").and_then(|v| v.as_u64()).unwrap_or(0),
                 )
+            }),
+            // Phase P4: Live Agent Process Supervisor, ACP Framing, Usage, Rate Limits & Hooks
+            "chat.activeRuns" => serialize_ok(req.id, &self.agent_supervisor.list_active()),
+            "chat.cancelTurn" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let session_id = p
+                    .get("sessionId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing sessionId".to_owned())?;
+                let cancelled = rt.agent_supervisor.cancel_session(session_id)?;
+                if cancelled {
+                    rt.emit_event(
+                        "chat.status",
+                        serde_json::json!({ "sessionId": session_id, "status": "idle" }),
+                    );
+                }
+                Ok(serde_json::json!({ "cancelled": cancelled }))
+            }),
+            "chat.runTurn" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let session_id = p
+                    .get("sessionId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing sessionId".to_owned())?
+                    .to_owned();
+                let workspace_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let agent_id = p
+                    .get("agentId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("claude")
+                    .to_owned();
+                let prompt = p
+                    .get("prompt")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing prompt".to_owned())?
+                    .to_owned();
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(workspace_id)
+                    .map_err(|e| e.to_string())?;
+                let def = find_agent_definition(&agent_id).map_err(|e| e.to_string())?;
+                let spec = build_launch_spec(&def, Some(&prompt), None)
+                    .map_err(|e| e.to_string())?;
+                let env_vec: Vec<(String, String)> = spec.env.into_iter().collect();
+                let rt_clone = rt.clone();
+                let sid_clone = session_id.clone();
+                let info = rt.agent_supervisor.spawn_structured_turn(
+                    crate::agent_runner::StructuredTurnRequest {
+                        session_id: &session_id,
+                        agent_id: &agent_id,
+                        program: &spec.program,
+                        args: &spec.args,
+                        cwd: std::path::Path::new(&ws.path),
+                        env_vars: &env_vec,
+                    },
+                    move |evt| {
+                        rt_clone.emit_event(
+                            "chat.delta",
+                            serde_json::json!({ "sessionId": sid_clone, "event": evt }),
+                        );
+                    },
+                )?;
+                let _ = rt.stats.record(1, 0, 0, 0, 0);
+                Ok(info)
+            }),
+            "usage.summary" => serialize_ok(req.id, &self.agent_supervisor.usage_summary()),
+            "ratelimit.status" => serialize_ok(req.id, &self.agent_supervisor.list_rate_limits()),
+            "ratelimit.record" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let provider = p
+                    .get("provider")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing provider".to_owned())?
+                    .to_owned();
+                let remaining_pct = p
+                    .get("remainingPct")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u8::try_from(v.min(100)).ok())
+                    .unwrap_or(100);
+                let limited = p.get("limited").and_then(|v| v.as_bool()).unwrap_or(false);
+                let win = crate::agent_runner::RateLimitWindow {
+                    provider,
+                    account_id: p
+                        .get("accountId")
+                        .and_then(|v| v.as_str())
+                        .map(ToOwned::to_owned),
+                    remaining_pct,
+                    reset_at_ms: p.get("resetAtMs").and_then(|v| v.as_u64()),
+                    retry_after_secs: p.get("retryAfterSecs").and_then(|v| v.as_u64()),
+                    limited,
+                    updated_at_ms: crate::storage::now_ms(),
+                };
+                rt.agent_supervisor.record_rate_limit(win.clone());
+                rt.emit_event("ratelimit.updated", serde_json::json!(win));
+                Ok(win)
+            }),
+            "agent.hooks.plan" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let agent_id = p
+                    .get("agentId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing agentId".to_owned())?;
+                let port = p
+                    .get("port")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u16::try_from(v).ok())
+                    .unwrap_or(4173);
+                Ok(crate::agent_runner::build_agent_hook_install_plan(
+                    agent_id, port,
+                ))
+            }),
+            "acp.frame.build" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let id = p.get("id").and_then(|v| v.as_u64()).unwrap_or(1);
+                let method = p
+                    .get("method")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing method".to_owned())?;
+                let params = p
+                    .get("params")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({}));
+                crate::agent_runner::build_acp_jsonrpc_request(id, method, params)
             }),
             other => RpcResponse::failure(
                 req.id,

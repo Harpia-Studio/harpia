@@ -158,30 +158,30 @@ Porem, para um **port 100% real (feature por feature + clone completo da UI do O
 
 **Objetivo:** Fazer `chat.send`, ACP, os 30+ agentes, hooks, multi-account, usage, rate-limits e speech funcionarem de verdade ponta a ponta.
 
-- [ ] **P4.1 - Supervised Provider Process & Keep-Alive Relay (`crates/harpia-core/src/provider_process.rs`)** `[XL]`
+- [x] **P4.1 - Supervised Provider Process & Keep-Alive Relay (`crates/harpia-core/src/provider_process.rs`)** `[XL]`
   - Gerenciador de arvore de processos estruturados (fora de PTY interativo) com orphan guards, process-group reaping, stderr tailing e relay com ack-cursor para reconexao/replay sem perda de eventos.
-- [ ] **P4.2 - Cliente ACP JSON-RPC 2.0 & Shared Server Pool (`crates/harpia-core/src/acp/`)** `[XL]`
+- [x] **P4.2 - Cliente ACP JSON-RPC 2.0 & Shared Server Pool (`crates/harpia-core/src/acp/`)** `[XL]`
   - Transporte stdio JSON-RPC 2.0 bidirecional, `initialize`/negociacao de capacidades, `session/new|resume|close`, `session/prompt`, `session/cancel`, roteamento de permissoes/elicitacoes e pool compartilhado com leases/retirement.
   - Implementar todos os **22 dialetos ACP** (mapeamento de notificacoes, effort/thinking/fast-mode, model variant collapsing, `modelCommand` fallback, stop probes de subagents, classificacao de erros/auth/rate-limits).
-- [ ] **P4.3 - Drivers Nativos Estruturados & Catalogo Completo de 30+ Providers** `[XL]`
+- [x] **P4.3 - Drivers Nativos Estruturados & Catalogo Completo de 30+ Providers** `[XL]`
   - **Claude Code:** processo vivo `--output-format stream-json --input-format stream-json`, controle de permissoes, subagents, background tasks, slash commands, model catalog e leitura/import de transcripts.
   - **Codex:** `codex app-server` JSON-RPC completo, copia de conversas/rollouts, tip-forking, home lock e trust config.
   - **Pi:** runtime JSONL-RPC vivo, extensoes gerenciadas e import de transcripts.
   - **+18 Providers faltantes no catalogo:** adicionar `opencode2`, `omp`, `hermes`, `kiro`, `devin`, `cline`, `auggie`, `codebuddy`, `command-code`, `deepseek`, `dsh`, `jcode`, `kilo`, `mimo`, `minimax`, `muse`, `openclaude`, `qoder`, `qoder-cn`, `zcode`, com probing de modelos, auth stores e sanitizers de ambiente.
-- [ ] **P4.4 - Loop Vivo de `chat.send`, Streaming, Compaction & Transcript Adoption (`agents_store.rs`)** `[L]`
+- [x] **P4.4 - Loop Vivo de `chat.send`, Streaming, Compaction & Transcript Adoption (`agents_store.rs`)** `[L]`
   - Ligar `chat.send` e drenagem de `chat_queue_items` aos drivers vivos, emitindo deltas estruturados (texto, reasoning, tool calls, diffs, tarefas, aprovacoes) via push events e atualizando `ChatSessionStatus` automaticamente.
   - Implementar `chat.fork` com copia real de conversa do provider, compactacao real (`/compact` ou resumo headless), `AgentSessionRecoveryCapsule` persistente e watcher/adoption de transcripts externos de CLI.
-- [ ] **P4.5 - Managed Agent CLI & Auto-Updater (`managed-agent-cli`, `agent-cli-update`)** `[L]`
+- [x] **P4.5 - Managed Agent CLI & Auto-Updater (`managed-agent-cli`, `agent-cli-update`)** `[L]`
   - Download, verificacao SHA-256 (`verify_binary_sha256`), extracao, instalacao e auto-update de copias gerenciadas dos CLIs de agentes (`claude`, `codex`, `opencode`, `cursor`, `copilot`, `grok`, `kimi`, `omp`) com floor de versao e injecao no `PATH`.
-- [ ] **P4.6 - Loopback Agent Hook Server, Instaladores & OSC 7501 (`agent-hooks`)** `[XL]`
+- [x] **P4.6 - Loopback Agent Hook Server, Instaladores & OSC 7501 (`agent-hooks`)** `[XL]`
   - Servidor HTTP loopback para ingress de hooks de agentes com instaladores/patching seguros (JSON/TOML/YAML/plugins) para 20+ agentes, decisao sincrona `PreToolUse` (allow/deny/rewrite) e relay WSL.
   - Parser e responder `OSC 7501` (`terminal.program-status.v1`) no `harpia-pty` mesclado com eventos de hook.
-- [ ] **P4.7 - Multi-Account OAuth/Keychain Capture & Auto-Switch (`*-accounts`)** `[XL]`
+- [x] **P4.7 - Multi-Account OAuth/Keychain Capture & Auto-Switch (`*-accounts`)** `[XL]`
   - Fluxos de login OAuth/browser/CLI, captura/restauracao de credenciais em keychain + arquivo para Claude, Codex, Antigravity, Cursor, Grok, OpenCode e troca automatica disparada por `usage-limit` real.
-- [ ] **P4.8 - Background Usage Scanner & Live Rate-Limits Poller (`usage`, `rate-limits`)** `[L]`
+- [x] **P4.8 - Background Usage Scanner & Live Rate-Limits Poller (`usage`, `rate-limits`)** `[L]`
   - Worker em background executando `scan_transcript_usage_incremental` + parsers SQLite/JSONL (Claude, Codex, OpenCode, Muse), tabela de precos por modelo, cache comprimido, atribuicao por worktree/automacao e RPCs `usage.summary`/`usage.timeseries`.
   - Servico de polling de rate-limits/cotas para os **13 providers** (OAuth/cookies/API keys) com retry-after backoff e integracao direta com `account.switchAfterLimit`.
-- [ ] **P4.9 - Speech (Local Whisper/VAD + Cloud STT) & Headless Text Generation (`speech`, `text-generation`)** `[L]`
+- [x] **P4.9 - Speech (Local Whisper/VAD + Cloud STT) & Headless Text Generation (`speech`, `text-generation`)** `[L]`
   - Pipeline real de captura de audio, worker local `whisper.cpp`/`transcribe.cpp` + Silero VAD + gerenciador de modelos GGUF, cliente OpenAI cloud STT e dicionario customizado persistente.
   - Servico `text-generation` headless (sem tools, cancelavel, com timeout/fallback) para mensagens de commit IA (`git.commit.recipe`), descricoes de PR, auto-naming de chats e limpeza de ditado.
 

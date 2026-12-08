@@ -46,7 +46,7 @@ pub fn validate_agent_definition(def: &AgentDefinition) -> Result<(), AgentCatal
 
 /// Built-in catalog of supported TUI/PTY, Native Structured, and ACP agents.
 pub fn builtin_agent_catalog() -> Vec<AgentDefinition> {
-    let catalog = vec![
+    let mut catalog = vec![
         AgentDefinition {
             id: "claude".to_owned(),
             name: "Claude Code".to_owned(),
@@ -378,6 +378,66 @@ pub fn builtin_agent_catalog() -> Vec<AgentDefinition> {
             },
         },
     ];
+
+    // Full Orca 35-provider parity additions (ACP & CLI agents)
+    let extended_specs: &[(&str, &str, &str, AgentSurface)] = &[
+        ("opencode2", "OpenCode v2", "opencode", AgentSurface::Acp),
+        ("omp", "Oh My Pi", "omp", AgentSurface::Acp),
+        ("hermes", "Hermes Agent", "hermes", AgentSurface::Acp),
+        ("kiro", "Kiro CLI", "kiro", AgentSurface::Acp),
+        ("devin", "Devin CLI", "devin", AgentSurface::Acp),
+        ("cline", "Cline CLI", "cline", AgentSurface::Acp),
+        ("auggie", "Auggie", "auggie", AgentSurface::Acp),
+        ("codebuddy", "CodeBuddy", "codebuddy", AgentSurface::Acp),
+        (
+            "command-code",
+            "Command Code",
+            "command-code",
+            AgentSurface::Tui,
+        ),
+        ("deepseek", "DeepSeek CLI", "deepseek", AgentSurface::Tui),
+        ("dsh", "DSH Agent", "dsh", AgentSurface::Acp),
+        ("jcode", "JCode", "jcode", AgentSurface::Tui),
+        ("kilo", "Kilo Code", "kilo", AgentSurface::Acp),
+        ("mimo", "MiMo CLI", "mimo", AgentSurface::Acp),
+        ("minimax", "MiniMax CLI", "minimax", AgentSurface::Tui),
+        ("muse", "Muse CLI", "muse", AgentSurface::Tui),
+        ("openclaude", "OpenClaude", "openclaude", AgentSurface::Tui),
+        ("qoder", "Qoder CLI", "qoder", AgentSurface::Tui),
+        ("qoder-cn", "Qoder CN", "qoder-cn", AgentSurface::Acp),
+        ("zcode", "ZCode", "zcode", AgentSurface::Tui),
+    ];
+
+    for (id, name, bin, surface) in extended_specs {
+        let is_acp = *surface == AgentSurface::Acp;
+        catalog.push(AgentDefinition {
+            id: (*id).to_owned(),
+            name: (*name).to_owned(),
+            surface: *surface,
+            detect_cmd: (*bin).to_owned(),
+            detect_cmd_aliases: vec![],
+            launch_cmd: vec![(*bin).to_owned()],
+            prompt_injection_mode: PromptInjectionMode::Argv,
+            draft_prompt_flag: None,
+            draft_prompt_env_var: None,
+            account_home_env_var: None,
+            preflight_trust: false,
+            suppress_osc_color_query_replies: false,
+            capabilities: AgentCapabilities {
+                fork: if is_acp {
+                    ForkCapability::Portable
+                } else {
+                    ForkCapability::None
+                },
+                copy_conversation: is_acp,
+                compact: is_acp,
+                rewind: false,
+                steering: is_acp,
+                supports_multi_account: false,
+            },
+        });
+    }
+
     catalog
 }
 
