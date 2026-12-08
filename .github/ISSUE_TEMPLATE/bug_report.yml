@@ -1,0 +1,84 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Harpia Studio
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug! Please fill out the details below so we can reproduce and fix it quickly.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+      placeholder: Describe what went wrong...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps to reproduce the issue.
+      placeholder: |
+        1. Open Harpia Studio on a git repository
+        2. Create a worktree with agent '...'
+        3. Run '...'
+        4. Observe error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Area
+      options:
+        - Desktop UI (React / Tauri)
+        - Rust Core / Worktrees
+        - Native PTY Terminal
+        - Diff & Merge Reviewer
+        - Agent Integration (Claude / Codex / Grok / etc.)
+        - CLI (harpia)
+        - Remote / SSH (harpia serve)
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux
+        - Windows
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Harpia Version / Commit SHA
+      placeholder: e.g., v0.1.0 or main@abc1234
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs or Screenshots
+      description: Paste any terminal logs, crash traces, or drag-and-drop screenshots.
+      render: shell
+    validations:
+      required: false
