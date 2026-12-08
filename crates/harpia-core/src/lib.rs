@@ -14,24 +14,46 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
     AddProjectParams, AppChannel, BinaryError, BinaryFrame, CleanupRunParams,
-    CreateMultiWorkspaceParams, CreateWorkspaceParams, DetachMemberParams, HostTarget,
-    PROTOCOL_VERSION, PingParams, PingResult, RpcErrorCode, RpcRequest, RpcResponse, SearchParams,
-    SubsystemStatus, SystemInfo, UpdateProjectParams, UpdateWorkspaceParams, WorkspaceIdParams,
-    WorkspaceMemberParams, WorkspaceSleepParams,
+    CreateMultiWorkspaceParams, CreateTerminalParams, CreateWorkspaceParams, DetachMemberParams,
+    HostTarget, ImportTerminalThemeParams, PROTOCOL_VERSION, PingParams, PingResult,
+    ReadTerminalParams, ResizeTerminalParams, RpcErrorCode, RpcRequest, RpcResponse, SearchParams,
+    SubsystemStatus, SystemInfo, TerminalIdParams, UpdateProjectParams, UpdateWorkspaceParams,
+    WaitTerminalParams, WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams,
+    WriteTerminalParams,
 };
+use harpia_pty::{PtyError, PtyManager, import_terminal_theme};
 
 use crate::policy::LoadedPolicy;
 use crate::profiles::ProfileRegistry;
 use crate::storage::ProfileStorage;
-use crate::workspaces::WorkspaceManager;
+use crate::workspaces::{SafetyHoldProvider, WorkspaceManager};
 
 type CachedWorkspaceManager = Option<(PathBuf, Arc<WorkspaceManager>)>;
+
+struct TerminalSafetyHold {
+    pty: Arc<PtyManager>,
+}
+
+impl SafetyHoldProvider for TerminalSafetyHold {
+    fn hold_reason(&self, workspace_id: &str) -> Result<Option<String>, String> {
+        let active = self
+            .pty
+            .has_active_terminals_for_workspace(workspace_id)
+            .map_err(|err| err.to_string())?;
+        if active {
+            Ok(Some("workspace has active terminal sessions".to_owned()))
+        } else {
+            Ok(None)
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct HarpiaRuntime {
     channel: AppChannel,
     instance_dir: PathBuf,
     workspaces: Arc<Mutex<CachedWorkspaceManager>>,
+    pty: Arc<PtyManager>,
 }
 
 impl std::fmt::Debug for HarpiaRuntime {
@@ -51,11 +73,17 @@ impl HarpiaRuntime {
     }
 
     pub fn new(channel: AppChannel, instance_dir: PathBuf) -> Self {
+        let pty = Arc::new(PtyManager::new(instance_dir.clone()));
         Self {
             channel,
             instance_dir,
             workspaces: Arc::new(Mutex::new(None)),
+            pty,
         }
+    }
+
+    pub fn pty(&self) -> &Arc<PtyManager> {
+        &self.pty
     }
 
     pub fn channel(&self) -> AppChannel {
@@ -92,6 +120,9 @@ impl HarpiaRuntime {
             active_dir.clone(),
             policy,
         ));
+        wm.register_safety_hold_provider(Arc::new(TerminalSafetyHold {
+            pty: Arc::clone(&self.pty),
+        }));
         *guard = Some((active_dir, Arc::clone(&wm)));
         Ok(wm)
     }
@@ -178,16 +209,22 @@ impl HarpiaRuntime {
                 self.with_wm_params::<UpdateWorkspaceParams, _>(req, |wm, p| wm.update_workspace(p))
             }
             "workspace.sleep" => self.with_wm_params::<WorkspaceSleepParams, _>(req, |wm, p| {
-                wm.set_sleeping(&p.id, p.sleeping)
+                let updated = wm.set_sleeping(&p.id, p.sleeping)?;
+                if p.sleeping {
+                    let _ = self.pty.kill_terminals_for_workspace(&p.id);
+                }
+                Ok(updated)
             }),
             "workspace.archive" => self
                 .with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| wm.archive_workspace(&p.id)),
             "workspace.restore" => self
                 .with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| wm.restore_workspace(&p.id)),
-            "workspace.deletePermanent" => self
-                .with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
+            "workspace.deletePermanent" => {
+                self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
+                    let _ = self.pty.kill_terminals_for_workspace(&p.id);
                     wm.delete_workspace_permanent(&p.id, p.force.unwrap_or(false))
-                }),
+                })
+            }
             "workspace.gitStatus" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
                 wm.workspace_git_status(&p.id)
             }),
@@ -204,6 +241,188 @@ impl HarpiaRuntime {
                     Ok(idx) => serialize_ok(req.id, &idx),
                     Err(err) => {
                         RpcResponse::failure(req.id, RpcErrorCode::InternalError, err.to_string())
+                    }
+                }
+            }
+            "terminal.list" => match self.pty.list() {
+                Ok(list) => serialize_ok(req.id, &list),
+                Err(err) => pty_err_response(req.id, err),
+            },
+            "terminal.create" => {
+                let mut params: CreateTerminalParams = match serde_json::from_value(req.params) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("invalid params for terminal.create: {err}"),
+                        );
+                    }
+                };
+                if let Some(ref ws_id) = params.workspace_id {
+                    let wm = match self.workspaces() {
+                        Ok(wm) => wm,
+                        Err(err) => {
+                            return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err);
+                        }
+                    };
+                    match wm.storage().get_workspace(ws_id) {
+                        Ok(Some(ws)) => {
+                            if ws.is_archived || ws.is_sleeping {
+                                return RpcResponse::failure(
+                                    req.id,
+                                    RpcErrorCode::InvalidParams,
+                                    format!(
+                                        "cannot spawn terminal in sleeping or archived workspace '{ws_id}'"
+                                    ),
+                                );
+                            }
+                            let cwd_empty = params
+                                .cwd
+                                .as_deref()
+                                .map(str::trim)
+                                .is_none_or(str::is_empty);
+                            if cwd_empty {
+                                params.cwd = Some(ws.path);
+                            }
+                        }
+                        Ok(None) => {
+                            return RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                format!("workspace '{ws_id}' not found"),
+                            );
+                        }
+                        Err(err) => {
+                            return RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InternalError,
+                                err.to_string(),
+                            );
+                        }
+                    }
+                }
+                match self.pty.spawn(params) {
+                    Ok(info) => serialize_ok(req.id, &info),
+                    Err(err) => pty_err_response(req.id, err),
+                }
+            }
+            "terminal.write" => {
+                let params: WriteTerminalParams = match serde_json::from_value(req.params) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("invalid params for terminal.write: {err}"),
+                        );
+                    }
+                };
+                match self
+                    .pty
+                    .write(&params.id, params.data.as_bytes(), params.expected_fg_pgid)
+                {
+                    Ok(()) => serialize_ok(req.id, &true),
+                    Err(err) => pty_err_response(req.id, err),
+                }
+            }
+            "terminal.resize" => {
+                let params: ResizeTerminalParams = match serde_json::from_value(req.params) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("invalid params for terminal.resize: {err}"),
+                        );
+                    }
+                };
+                match self.pty.resize(&params.id, params.cols, params.rows) {
+                    Ok(()) => serialize_ok(req.id, &true),
+                    Err(err) => pty_err_response(req.id, err),
+                }
+            }
+            "terminal.read" => {
+                let params: ReadTerminalParams = match serde_json::from_value(req.params) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("invalid params for terminal.read: {err}"),
+                        );
+                    }
+                };
+                let max_bytes = params
+                    .max_bytes
+                    .map_or(65_536, |v| usize::try_from(v).unwrap_or(65_536));
+                match self.pty.read(
+                    &params.id,
+                    params.offset_bytes,
+                    max_bytes,
+                    params.strip_ansi.unwrap_or(false),
+                ) {
+                    Ok(res) => serialize_ok(req.id, &res),
+                    Err(err) => pty_err_response(req.id, err),
+                }
+            }
+            "terminal.wait" => {
+                let params: WaitTerminalParams = match serde_json::from_value(req.params) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("invalid params for terminal.wait: {err}"),
+                        );
+                    }
+                };
+                let timeout = std::time::Duration::from_millis(params.timeout_ms.unwrap_or(10_000));
+                match self.pty.wait(
+                    &params.id,
+                    params.pattern.as_deref(),
+                    params.wait_for_exit.unwrap_or(false),
+                    timeout,
+                ) {
+                    Ok(res) => serialize_ok(req.id, &res),
+                    Err(err) => pty_err_response(req.id, err),
+                }
+            }
+            "terminal.kill" => {
+                let params: TerminalIdParams = match serde_json::from_value(req.params) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("invalid params for terminal.kill: {err}"),
+                        );
+                    }
+                };
+                match self.pty.kill(&params.id) {
+                    Ok(killed) => serialize_ok(req.id, &killed),
+                    Err(err) => pty_err_response(req.id, err),
+                }
+            }
+            "terminal.ports" => match self.pty.discover_ports() {
+                Ok(ports) => serialize_ok(req.id, &ports),
+                Err(err) => pty_err_response(req.id, err),
+            },
+            "terminal.importTheme" => {
+                let params: ImportTerminalThemeParams = match serde_json::from_value(req.params) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("invalid params for terminal.importTheme: {err}"),
+                        );
+                    }
+                };
+                match import_terminal_theme(&params.source, std::path::Path::new(&params.path)) {
+                    Ok(theme) => serialize_ok(req.id, &theme),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
                     }
                 }
             }
@@ -311,6 +530,17 @@ impl HarpiaRuntime {
 
         serialize_ok(req.id, &result)
     }
+}
+
+fn pty_err_response(id: String, err: PtyError) -> RpcResponse {
+    let code = match err {
+        PtyError::NotFound(_)
+        | PtyError::InvalidDimensions { .. }
+        | PtyError::FenceMismatch { .. }
+        | PtyError::TerminalLimitReached(_) => RpcErrorCode::InvalidParams,
+        _ => RpcErrorCode::InternalError,
+    };
+    RpcResponse::failure(id, code, err.to_string())
 }
 
 fn serialize_ok<T: serde::Serialize>(id: String, value: &T) -> RpcResponse {

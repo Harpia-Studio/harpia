@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import type { AppChannel, HarpiaTransport, ProjectRecord, WorkspaceRecord } from "@harpia/protocol";
 import { useHarpiaStore } from "./store/useHarpiaStore";
+import { TerminalWorkbench } from "./terminal/TerminalWorkbench";
 
 export interface HarpiaAppProps {
   transport: HarpiaTransport;
@@ -553,6 +554,14 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
                   )}
                 </section>
               ) : null}
+
+              {/* Native PTY Workbench (xterm.js + Split Panes) */}
+              <TerminalWorkbench
+                key={selectedWorkspace.id}
+                transport={transport}
+                workspaceId={selectedWorkspace.id}
+                workspacePath={selectedWorkspace.path}
+              />
 
               {/* Disk Space Analysis */}
               <section className="rounded-xl border border-harpia-border bg-harpia-surface p-5">

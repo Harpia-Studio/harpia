@@ -1,6 +1,7 @@
 pub mod binary;
 pub mod channel;
 pub mod rpc;
+pub mod terminal;
 pub mod workspace;
 
 pub use binary::{
@@ -10,6 +11,11 @@ pub use channel::{AppChannel, ChannelIdentity};
 pub use rpc::{
     HostTarget, PROTOCOL_VERSION, PingParams, PingResult, RpcError, RpcErrorCode, RpcRequest,
     RpcResponse, SubsystemStatus, SystemInfo,
+};
+pub use terminal::{
+    CreateTerminalParams, ImportTerminalThemeParams, ImportedTerminalTheme, ListeningPortInfo,
+    ReadTerminalParams, ReadTerminalResult, ResizeTerminalParams, TerminalIdParams,
+    TerminalSessionInfo, WaitTerminalParams, WaitTerminalResult, WriteTerminalParams,
 };
 pub use workspace::{
     AddProjectParams, CleanupReport, CleanupRunParams, CreateMultiWorkspaceParams,

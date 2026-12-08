@@ -14,7 +14,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use harpia_core::HarpiaRuntime;
-use harpia_protocol::{PROTOCOL_VERSION, RpcErrorCode, RpcRequest, RpcResponse};
+use harpia_protocol::{
+    BinaryFrame, BinaryOpcode, PROTOCOL_VERSION, RpcErrorCode, RpcRequest, RpcResponse,
+};
+use harpia_pty::{FIRST_PTY_CHANNEL_ID, PtyStreamEvent};
 use serde::Serialize;
 use thiserror::Error;
 use tokio::net::TcpListener;
@@ -286,6 +289,51 @@ async fn ws_handler(
 
 async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
     let (mut sender, mut receiver) = socket.split();
+    // Separate control lane (RPC replies, Pong, diagnostic echo) from PTY broadcast lane
+    // so noisy PTY output can never stall Pong or `terminal.kill`.
+    let (ctrl_tx, mut ctrl_rx) = tokio::sync::mpsc::channel::<Message>(128);
+    let (pty_tx, mut pty_rx_out) = tokio::sync::mpsc::channel::<Message>(256);
+
+    let writer_task = tokio::spawn(async move {
+        loop {
+            let next_msg = tokio::select! {
+                biased;
+                Some(msg) = ctrl_rx.recv() => Some(msg),
+                Some(msg) = pty_rx_out.recv() => Some(msg),
+                else => None,
+            };
+            let Some(msg) = next_msg else { break };
+            if sender.send(msg).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    // Dedicated PTY binary stream pump (best-effort `try_send` so noisy terminals never stall).
+    let mut pty_rx = runtime.pty().subscribe();
+    let pty_tx_pump = pty_tx.clone();
+    let pty_task = tokio::spawn(async move {
+        loop {
+            match pty_rx.recv().await {
+                Ok(PtyStreamEvent::Data { pty_id, data, .. }) => {
+                    let encoded = BinaryFrame::data(pty_id, data).encode();
+                    let _ = pty_tx_pump.try_send(Message::Binary(encoded.into()));
+                }
+                Ok(PtyStreamEvent::Exit { pty_id, .. }) => {
+                    let encoded = BinaryFrame::close(pty_id).encode();
+                    if pty_tx_pump
+                        .send(Message::Binary(encoded.into()))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
 
     while let Some(item) = receiver.next().await {
         let msg = match item {
@@ -298,35 +346,49 @@ async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
 
         match msg {
             Message::Text(text) => {
-                let response = match parse_rpc_payload(text.as_bytes()) {
-                    Ok(req) => {
-                        let rt = Arc::clone(&runtime);
-                        let req_id = req.id.clone();
-                        match tokio::task::spawn_blocking(move || rt.handle_rpc(req)).await {
-                            Ok(r) => r,
-                            Err(err) => RpcResponse::failure(
-                                req_id,
-                                RpcErrorCode::InternalError,
-                                format!("rpc worker failed: {err}"),
-                            ),
+                let rt = Arc::clone(&runtime);
+                let tx = ctrl_tx.clone();
+                tokio::spawn(async move {
+                    let response = match parse_rpc_payload(text.as_bytes()) {
+                        Ok(req) => {
+                            let req_id = req.id.clone();
+                            match tokio::task::spawn_blocking(move || rt.handle_rpc(req)).await {
+                                Ok(r) => r,
+                                Err(err) => RpcResponse::failure(
+                                    req_id,
+                                    RpcErrorCode::InternalError,
+                                    format!("rpc worker failed: {err}"),
+                                ),
+                            }
                         }
+                        Err(err_resp) => err_resp,
+                    };
+                    if let Ok(serialized) = serde_json::to_string(&response) {
+                        let _ = tx.send(Message::Text(serialized.into())).await;
                     }
-                    Err(err_resp) => err_resp,
-                };
-                if let Ok(serialized) = serde_json::to_string(&response)
-                    && sender.send(Message::Text(serialized.into())).await.is_err()
-                {
-                    break;
-                }
+                });
             }
-            Message::Binary(bytes) => match runtime.handle_binary_frame(&bytes) {
-                Ok(echoed) => {
-                    if sender.send(Message::Binary(echoed.into())).await.is_err() {
-                        break;
+            Message::Binary(bytes) => match BinaryFrame::decode(&bytes) {
+                Ok(frame) => {
+                    if frame.channel_id >= FIRST_PTY_CHANNEL_ID {
+                        // Strict FIFO dispatch for PTY binary frames; never echo back after kill.
+                        if let Some(term_id) = runtime.pty().lookup_id_by_pty_id(frame.channel_id) {
+                            if frame.opcode == BinaryOpcode::Data {
+                                let _ = runtime.pty().write(&term_id, &frame.payload, None);
+                            } else if frame.opcode == BinaryOpcode::Close {
+                                let _ = runtime.pty().kill(&term_id);
+                            }
+                        }
+                    } else {
+                        // Diagnostic binary echo for reserved channels < FIRST_PTY_CHANNEL_ID (e.g. 7).
+                        let echoed = frame.encode();
+                        if ctrl_tx.send(Message::Binary(echoed.into())).await.is_err() {
+                            break;
+                        }
                     }
                 }
                 Err(err) => {
-                    let _ = sender
+                    let _ = ctrl_tx
                         .send(Message::Close(Some(CloseFrame {
                             code: close_code::PROTOCOL,
                             reason: err.to_string().into(),
@@ -336,7 +398,7 @@ async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
                 }
             },
             Message::Ping(payload) => {
-                if sender.send(Message::Pong(payload)).await.is_err() {
+                if ctrl_tx.send(Message::Pong(payload)).await.is_err() {
                     break;
                 }
             }
@@ -344,6 +406,11 @@ async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
             Message::Pong(_) => {}
         }
     }
+
+    pty_task.abort();
+    drop(pty_tx);
+    drop(ctrl_tx);
+    let _ = writer_task.await;
 }
 
 #[cfg(test)]

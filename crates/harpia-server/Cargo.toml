@@ -12,6 +12,7 @@ axum.workspace = true
 futures-util.workspace = true
 harpia-core.workspace = true
 harpia-protocol.workspace = true
+harpia-pty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

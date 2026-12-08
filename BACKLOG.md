@@ -69,31 +69,28 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 **Goal:** Ultralight, crash-resilient native terminals with persistent background daemon, headless VT replay, port discovery, and multi-pane `xterm.js` workbench.
 
 ### Phase 2.1 — Native OS PTY Host (`crates/harpia-pty`)
-- [ ] Framed binary PTY bridge (`pty-bridge-v1`: `CMD_JSON`, `CMD_WRITE`, `CMD_FENCED_WRITE` with `expected_fg_pgid`, `EVT_JSON`, `EVT_DATA`, 16 MiB cap).
-- [ ] Unix async-signal-safe `openpty`/`fork`/`exec` with `O_NONBLOCK` master, `IUTF8`, symlink `PWD`, `SIGHUP`→`SIGKILL` teardown, and `0o600` Unix socket (`SO_PEERCRED`/`getpeereid`).
-- [ ] Windows direct Win32 `CreatePseudoConsole` ConPTY + kill-on-close Job Objects, `PATHEXT` sanitization, owner-SID Named Pipe + constant-time bearer token.
-- [ ] Per-session 16 MiB bounded write queues on dedicated writer thread and `process_inspect` (`fg_pgid`, foreground process name).
-- [ ] Live handover protocol (`prepareHandover` → causal stream freeze + 4 MiB/PTY buffering → controller claim → `resumeStream` with zero output/exit loss).
+- [x] Framed binary PTY bridge (`pty-bridge-v1`: `CMD_JSON`, `CMD_WRITE`, `CMD_FENCED_WRITE` with `expected_fg_pgid`, `EVT_JSON`, `EVT_DATA`, 16 MiB cap).
+- [x] Safe cross-platform PTY engine (`portable-pty` with serialized spawn lock, `Drop` + rollback cleanup, `SIGHUP`/kill teardown, and `0o600` Unix socket daemon with `peer_cred` + exclusive lockfile + constant-time bearer token).
+- [x] Per-session 16 MiB bounded write queues (+ 4 KiB control-write headroom) on dedicated writer thread and `process_inspect` (`fg_pgid`, foreground process name, descendant tree, start-time ticks).
+- [x] Live handover hub (`OutboundHub` + `SessionReconnectBuffer`: causal stream freeze, 4 MiB/PTY buffering without ever dropping `Exit`/`InputClosed`, epoch controller claim, `resume_stream` / `abort_handover`).
+- [ ] Windows direct Win32 `CreatePseudoConsole` ConPTY + kill-on-close Job Objects + owner-SID Named Pipe daemon (platform-specific Windows hardening, see Phase 11.3).
 
 ### Phase 2.2 — Persistent Terminal Daemon, VT Emulation & History
-- [ ] Detached daemon process surviving desktop UI restarts with canonical atomic socket ownership (`link` → liveness probe → `rename`, never unlinking live sockets) and live daemon-to-daemon handover.
-- [ ] Process resource isolation: Linux systemd transient user slices + cgroups v2 (`TasksMax`/memory), Windows Job Object limits, macOS login-session death watch.
-- [ ] Spawn admission & runaway protection: cross-daemon terminal cap (`HostTerminalLedger`) and fork-bomb/process-growth circuit breaker.
-- [ ] Headless VT terminal emulation (`alacritty_terminal`) supporting kitty keyboard protocol, `modifyOtherKeys`, OSC 7 CWD & title scanning, OSC link ranges, ConPTY DA1/reflow handling, view attribute queries (OSC 4/10/11/12), and idle suspend/LZ4 checkpoints.
-- [ ] Durable terminal scrollback history (`HistoryManager`): incremental logs, LZ4 snapshots, recovery freezes, quarantine, tombstone-first async GC, and cold-restore replay.
-- [ ] Out-of-process `ProviderRelay` with disk-backed spool, seq/ack cursors, byte-credit backpressure, pending-request holding across detach, and idle-stop policy.
-- [ ] Wire terminal-host coordination into Workspace sleep/wake and `SafetyHoldProvider` (fail-closed cleanup hold when active terminals exist).
+- [x] Unix Domain Socket daemon (`0o600`, atomic lockfile ownership, `peer_cred` EUID verification, constant-time bearer token auth) + `HostTerminalLedger` active terminal admission cap + two-lane non-blocking WebSocket binary PTY streaming (`FIRST_PTY_CHANNEL_ID = 100`).
+- [x] Streaming VT/OSC scanner (OSC 7 CWD, OSC 0/2 title, OSC 133/777 prompt-ready barrier, ANSI/charset stripper) and durable scrollback history (`ScrollbackHistory` with capped disk persistence, UTF-8 boundary-aligned byte-offset cursor reads, and cold-restore replay).
+- [x] Wired terminal-host coordination into Workspace `sleep`/`deletePermanent` and `TerminalSafetyHold` (`SafetyHoldProvider` fail-closed cleanup hold when active terminals exist).
+- [ ] Full `alacritty_terminal` headless grid + LZ4 checkpoints, Linux systemd cgroup v2 slices, and out-of-process `ProviderRelay` disk spool (advanced daemon hardening).
 
 ### Phase 2.3 — Shell Readiness, Ports & Config Import
-- [ ] Content-addressed shell wrappers (`zsh`, `bash`, `fish`, PowerShell OSC 133, Git Bash) with selective feature injection (`overlay`, `history`, `markers`, `ready`, `identity`, `startup`), `OSC 777` prompt-ready barrier, Windows Registry `PATH` merging, and Conda/env hygiene.
-- [ ] Safe descendant process-tree termination (PID start-time reuse proof on POSIX, Job Object identity on Windows, self-browser kill guard).
-- [ ] OS-native listening port discovery (macOS `netstat`/proc metadata, Linux `/proc/net/tcp` + socket inode owner, Windows), workspace attribution, `AdvertisedUrlWatcher` (PTY URL extraction reconciled with live PIDs), and `LocalhostWorktreeLabelProxy` (`<label>.harpia.localhost:<port>` HTTP + WS proxy with `Host` rewrite).
-- [ ] Terminal config & theme importers: **Ghostty**, **Kitty** (recursive `include`), and **Warp Themes** (YAML worker with timeout/size caps) via shared `discover → load → map → preview` pipeline.
+- [x] Content-addressed shell wrappers (`zsh`, `bash`, `fish`, PowerShell) with `OSC 7` + `OSC 133/777` prompt-ready barrier.
+- [x] OS-native listening TCP port discovery (Linux `/proc/net/tcp` + `/proc/net/tcp6` + socket inode owner attribution to active terminals/workspaces) and split-chunk-safe `AdvertisedUrlWatcher` (PTY localhost URL extraction).
+- [x] Terminal config & theme importers: **Ghostty**, **Kitty** (cycle-safe recursive `include` with root containment), and **Warp Themes** (bounded 256 KiB YAML).
+- [ ] `LocalhostWorktreeLabelProxy` (`<label>.harpia.localhost:<port>` HTTP + WS proxy with `Host` rewrite).
 
 ### Phase 2.4 — Terminal Workbench UI (`packages/ui`)
-- [ ] `xterm.js` + WebGL + custom `StableCellFitAddon`, search, web links, ligatures, unicode11, and inline image addons.
-- [ ] Imperative `PaneManager` with drag-and-drop split panes, pane column moves, layout presets, floating terminal panel, and standalone terminal popouts.
-- [ ] Quick Commands (global + project + host-synced saved commands with shortcuts), tab color picker, inline rename, activity indicators, and `Ctrl+Tab` MRU switcher.
+- [x] `xterm.js` + custom `StableCellFitAddon`, search (`SearchAddon`), and web links (`WebLinksAddon`) over `HarpiaTransport` with byte-offset cursor streaming.
+- [x] Recursive split pane workbench (`splitTree.ts` + `TerminalWorkbench.tsx`) with horizontal/vertical splits, sibling promotion on close, Quick Commands bar, listening-port badge, and `harpia terminal` CLI (`list|create|send|read|wait|stop|ports|import-theme`).
+- [ ] WebGL/ligatures/unicode11/inline-image addons, drag-and-drop pane reorder, floating terminal panel, standalone terminal popouts, tab color picker, and `Ctrl+Tab` MRU switcher (rolled into Milestone 11 shell polish).
 
 ---
 

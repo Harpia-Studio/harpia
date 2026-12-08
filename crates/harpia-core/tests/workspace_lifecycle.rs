@@ -188,3 +188,77 @@ fn workspace_full_lifecycle_hooks_sparse_archive_restore_and_dirty_guard() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn terminal_safety_hold_blocks_cleanup_until_workspace_sleep_kills_pty() {
+    let base = std::env::temp_dir().join(format!("harpia-m2-hold-{}", uuid::Uuid::new_v4()));
+    let instance_dir = base.join("instance");
+    let plain_dir = base.join("proj");
+    let _ = std::fs::create_dir_all(&plain_dir);
+
+    let rt = harpia_core::HarpiaRuntime::new(harpia_protocol::AppChannel::Dev, instance_dir);
+    let wm = rt.workspaces();
+    assert!(wm.is_ok());
+    let Ok(wm) = wm else { return };
+
+    let proj = wm.add_project(AddProjectParams {
+        root_path: plain_dir.display().to_string(),
+        name: Some("hold-test".to_owned()),
+        icon: None,
+        group_name: None,
+    });
+    assert!(proj.is_ok());
+    let Ok(proj) = proj else { return };
+
+    let ws = wm.create_workspace(CreateWorkspaceParams {
+        project_id: proj.id,
+        name: "with-term".to_owned(),
+        branch: None,
+        base_ref: None,
+        parent_workspace_id: None,
+        emoji: None,
+        sparse_paths: None,
+        allow_hooks: None,
+    });
+    assert!(ws.is_ok());
+    let Ok(ws) = ws else { return };
+
+    // Spawn a real PTY in this workspace
+    let shell = if cfg!(windows) { "cmd.exe" } else { "/bin/sh" };
+    let create_term = rt.handle_rpc(harpia_protocol::RpcRequest {
+        id: "t1".to_owned(),
+        method: "terminal.create".to_owned(),
+        params: serde_json::json!({
+            "workspaceId": ws.id,
+            "shell": shell,
+        }),
+        target: None,
+    });
+    assert!(create_term.ok, "terminal.create failed: {create_term:?}");
+
+    // Archive workspace and run cleanup -> MUST be held by TerminalSafetyHold!
+    assert!(wm.archive_workspace(&ws.id).is_ok());
+    let held_report = wm.run_cleanup(harpia_protocol::CleanupRunParams {
+        dry_run: Some(false),
+        max_age_days: None,
+    });
+    assert!(held_report.is_ok_and(|r| r.removed_ids.is_empty() && r.held_ids.contains(&ws.id)));
+
+    // Put workspace to sleep via RPC -> kills active terminals for that workspace
+    let sleep_resp = rt.handle_rpc(harpia_protocol::RpcRequest {
+        id: "t2".to_owned(),
+        method: "workspace.sleep".to_owned(),
+        params: serde_json::json!({ "id": ws.id, "sleeping": true }),
+        target: None,
+    });
+    assert!(sleep_resp.ok);
+
+    // Cleanup now succeeds and removes the workspace!
+    let clean_report = wm.run_cleanup(harpia_protocol::CleanupRunParams {
+        dry_run: Some(false),
+        max_age_days: None,
+    });
+    assert!(clean_report.is_ok_and(|r| r.removed_ids.contains(&ws.id)));
+
+    let _ = std::fs::remove_dir_all(&base);
+}

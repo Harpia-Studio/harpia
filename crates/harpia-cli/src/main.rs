@@ -88,6 +88,67 @@ enum Commands {
         #[command(subcommand)]
         action: ProfileAction,
     },
+    /// Manage live native PTY terminals (targets running --url server or local inspection)
+    Terminal {
+        /// Base URL of a running `harpia serve` instance (e.g. http://127.0.0.1:4173)
+        #[arg(long, env = "HARPIA_SERVER_URL")]
+        url: Option<String>,
+        #[command(subcommand)]
+        action: TerminalAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum TerminalAction {
+    /// List active terminals
+    List,
+    /// Create a new PTY terminal session
+    Create {
+        #[arg(long)]
+        workspace_id: Option<String>,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long)]
+        shell: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+    },
+    /// Send text/input to a terminal
+    Send {
+        id: String,
+        data: String,
+        #[arg(long)]
+        expected_fg_pgid: Option<i32>,
+    },
+    /// Read recent scrollback output from a terminal
+    Read {
+        id: String,
+        #[arg(long, default_value_t = 32768)]
+        max_bytes: u32,
+        #[arg(long)]
+        strip_ansi: bool,
+    },
+    /// Wait for a pattern or exit on a terminal
+    Wait {
+        id: String,
+        #[arg(long)]
+        pattern: Option<String>,
+        #[arg(long)]
+        exit: bool,
+        #[arg(long, default_value_t = 10000)]
+        timeout_ms: u64,
+    },
+    /// Stop/kill a terminal session
+    Stop { id: String },
+    /// Discover listening TCP ports attributed to active terminals
+    Ports,
+    /// Import a Ghostty, Kitty, or Warp terminal theme/config file
+    ImportTheme {
+        /// Source format: ghostty, kitty, or warp
+        source: String,
+        /// Path to config/theme file
+        path: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -587,12 +648,136 @@ async fn main() -> ExitCode {
                 },
             }
         }
+        Commands::Terminal { url, action } => {
+            let requires_server = !matches!(
+                action,
+                TerminalAction::Ports | TerminalAction::ImportTheme { .. }
+            );
+            let http_timeout_secs = match &action {
+                TerminalAction::Wait { timeout_ms, .. } => {
+                    ((*timeout_ms).min(60_000) / 1000).saturating_add(10)
+                }
+                _ => 15,
+            };
+            let (method, params) = match action {
+                TerminalAction::List => ("terminal.list", serde_json::Value::Null),
+                TerminalAction::Create {
+                    workspace_id,
+                    cwd,
+                    shell,
+                    title,
+                } => (
+                    "terminal.create",
+                    serde_json::json!({
+                        "workspaceId": workspace_id,
+                        "cwd": cwd,
+                        "shell": shell,
+                        "title": title,
+                    }),
+                ),
+                TerminalAction::Send {
+                    id,
+                    data,
+                    expected_fg_pgid,
+                } => (
+                    "terminal.write",
+                    serde_json::json!({
+                        "id": id,
+                        "data": data,
+                        "expectedFgPgid": expected_fg_pgid,
+                    }),
+                ),
+                TerminalAction::Read {
+                    id,
+                    max_bytes,
+                    strip_ansi,
+                } => (
+                    "terminal.read",
+                    serde_json::json!({
+                        "id": id,
+                        "maxBytes": max_bytes,
+                        "stripAnsi": strip_ansi,
+                    }),
+                ),
+                TerminalAction::Wait {
+                    id,
+                    pattern,
+                    exit,
+                    timeout_ms,
+                } => (
+                    "terminal.wait",
+                    serde_json::json!({
+                        "id": id,
+                        "pattern": pattern,
+                        "waitForExit": exit,
+                        "timeoutMs": timeout_ms,
+                    }),
+                ),
+                TerminalAction::Stop { id } => ("terminal.kill", serde_json::json!({ "id": id })),
+                TerminalAction::Ports => ("terminal.ports", serde_json::Value::Null),
+                TerminalAction::ImportTheme { source, path } => (
+                    "terminal.importTheme",
+                    serde_json::json!({ "source": source, "path": path }),
+                ),
+            };
+
+            let req = RpcRequest {
+                id: "cli-terminal".to_owned(),
+                method: method.to_owned(),
+                params,
+                target: None,
+            };
+
+            let resp = if let Some(base) = url {
+                let endpoint = format!("{}/api/rpc", base.trim_end_matches('/'));
+                match send_http_rpc_with_timeout(
+                    &endpoint,
+                    &req,
+                    std::time::Duration::from_secs(http_timeout_secs),
+                )
+                .await
+                {
+                    Ok(r) => r,
+                    Err(err) => {
+                        eprintln!("failed to reach {endpoint}: {err}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            } else if requires_server {
+                eprintln!(
+                    "live terminal commands require a running server: pass --url http://127.0.0.1:<port> or set HARPIA_SERVER_URL"
+                );
+                return ExitCode::FAILURE;
+            } else {
+                runtime.handle_rpc(req)
+            };
+
+            if resp.ok {
+                print_json(&resp.result.unwrap_or(serde_json::Value::Null))
+            } else {
+                eprintln!(
+                    "{}",
+                    resp.error
+                        .map(|e| e.message)
+                        .unwrap_or_else(|| "terminal command failed".to_owned())
+                );
+                ExitCode::FAILURE
+            }
+        }
     }
 }
 
 async fn send_http_rpc(endpoint: &str, req: &RpcRequest) -> Result<RpcResponse, String> {
+    send_http_rpc_with_timeout(endpoint, req, std::time::Duration::from_secs(15)).await
+}
+
+async fn send_http_rpc_with_timeout(
+    endpoint: &str,
+    req: &RpcRequest,
+    timeout: std::time::Duration,
+) -> Result<RpcResponse, String> {
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
+        .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
