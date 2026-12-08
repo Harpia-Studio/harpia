@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use harpia_core::{HarpiaRuntime, resolve_instance_dir};
-use harpia_protocol::{AppChannel, RpcRequest, RpcResponse};
-use tauri::{Manager, State};
+use harpia_protocol::{AppChannel, BinaryFrame, BinaryOpcode, RpcRequest, RpcResponse};
+use harpia_pty::{FIRST_PTY_CHANNEL_ID, PtyStreamEvent};
+use tauri::{Emitter, Manager, State};
 
 struct DesktopState {
     runtime: Arc<HarpiaRuntime>,
@@ -31,6 +32,29 @@ async fn harpia_binary_echo(
         .map_err(|err| err.to_string())
 }
 
+#[tauri::command]
+async fn harpia_binary_send(state: State<'_, DesktopState>, frame: Vec<u8>) -> Result<(), String> {
+    let runtime = Arc::clone(&state.runtime);
+    tokio::task::spawn_blocking(move || {
+        let decoded = BinaryFrame::decode(&frame).map_err(|e| e.to_string())?;
+        if decoded.channel_id >= FIRST_PTY_CHANNEL_ID
+            && let Some(term_id) = runtime.pty().lookup_id_by_pty_id(decoded.channel_id)
+        {
+            if decoded.opcode == BinaryOpcode::Data {
+                runtime
+                    .pty()
+                    .write(&term_id, &decoded.payload, None)
+                    .map_err(|e| e.to_string())?;
+            } else if decoded.opcode == BinaryOpcode::Close {
+                runtime.pty().kill(&term_id).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|err| format!("binary send task failed: {err}"))?
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .setup(|app| {
@@ -41,6 +65,41 @@ pub fn run() {
             let runtime = Arc::new(HarpiaRuntime::new(channel, instance_dir));
             let window_title = channel.identity().product_name;
 
+            // Bridge runtime push events to Tauri frontend listeners.
+            let mut event_rx = runtime.subscribe_events();
+            let event_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match event_rx.recv().await {
+                        Ok(evt) => {
+                            let _ = event_handle.emit("harpia://event", &evt);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+
+            // Bridge PTY binary output frames to Tauri frontend binary subscribers.
+            let mut pty_rx = runtime.pty().subscribe();
+            let pty_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match pty_rx.recv().await {
+                        Ok(PtyStreamEvent::Data { pty_id, data, .. }) => {
+                            let encoded = BinaryFrame::data(pty_id, data).encode();
+                            let _ = pty_handle.emit("harpia://binary", encoded);
+                        }
+                        Ok(PtyStreamEvent::Exit { pty_id, .. }) => {
+                            let encoded = BinaryFrame::close(pty_id).encode();
+                            let _ = pty_handle.emit("harpia://binary", encoded);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+
             app.manage(DesktopState { runtime });
 
             if let Some(window) = app.get_webview_window("main") {
@@ -48,7 +107,11 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![harpia_rpc, harpia_binary_echo])
+        .invoke_handler(tauri::generate_handler![
+            harpia_rpc,
+            harpia_binary_echo,
+            harpia_binary_send
+        ])
         .build(tauri::generate_context!());
 
     match app {

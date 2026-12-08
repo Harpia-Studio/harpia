@@ -1204,6 +1204,147 @@ impl ProfileStorage {
         let changed = conn.execute("DELETE FROM pending_removals WHERE id = ?1", params![id])?;
         Ok(changed > 0)
     }
+
+    // --- Settings & UI State Persistence ---
+
+    pub fn get_settings(
+        &self,
+        keys: Option<&[String]>,
+    ) -> Result<std::collections::BTreeMap<String, serde_json::Value>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut out = std::collections::BTreeMap::new();
+        let mut stmt = conn.prepare(
+            "SELECT key, value_json FROM settings WHERE key NOT LIKE 'ui_state:%' ORDER BY key ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (k, raw) = row?;
+            if let Some(filter) = keys
+                && !filter.iter().any(|wanted| wanted == &k)
+            {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                out.insert(k, val);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &serde_json::Value) -> Result<u64, StorageError> {
+        let trimmed = key.trim();
+        if trimmed.is_empty() || trimmed.starts_with("ui_state:") {
+            return Err(StorageError::NotFound(format!(
+                "invalid settings key '{key}'"
+            )));
+        }
+        let raw = serde_json::to_string(value)
+            .map_err(|err| StorageError::NotFound(format!("failed to serialize setting: {err}")))?;
+        let ts = now_ms();
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO settings (key, value_json, updated_at_ms) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms",
+            params![trimmed, raw, ts.cast_signed()],
+        )?;
+        Ok(ts)
+    }
+
+    pub fn get_ui_state(
+        &self,
+        key: &str,
+    ) -> Result<(Option<serde_json::Value>, u64, u64), StorageError> {
+        let storage_key = format!("ui_state:{}", key.trim());
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let row: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT value_json, updated_at_ms FROM settings WHERE key = ?1",
+                params![storage_key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((raw, updated_i64)) = row else {
+            return Ok((None, 0, 0));
+        };
+        let parsed: serde_json::Value =
+            serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+        let revision = parsed
+            .get("revision")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1);
+        let value = parsed.get("value").cloned();
+        Ok((value, revision, updated_i64.cast_unsigned()))
+    }
+
+    pub fn save_ui_state_cas(
+        &self,
+        key: &str,
+        value: &serde_json::Value,
+        expected_revision: Option<u64>,
+    ) -> Result<(u64, u64), StorageError> {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return Err(StorageError::NotFound(
+                "ui_state key cannot be empty".to_owned(),
+            ));
+        }
+        let storage_key = format!("ui_state:{trimmed}");
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let res = (|| -> Result<(u64, u64), StorageError> {
+            let existing: Option<String> = conn
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key = ?1",
+                    params![storage_key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let current_rev = existing
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .and_then(|v| v.get("revision").and_then(serde_json::Value::as_u64))
+                .unwrap_or(0);
+            if let Some(expected) = expected_revision
+                && expected != current_rev
+            {
+                return Err(StorageError::CasConflict {
+                    id: trimmed.to_owned(),
+                    expected,
+                    actual: current_rev,
+                });
+            }
+            let next_rev = current_rev.saturating_add(1);
+            let ts = now_ms();
+            let envelope = serde_json::json!({
+                "revision": next_rev,
+                "value": value,
+            });
+            let raw = serde_json::to_string(&envelope).map_err(|err| {
+                StorageError::NotFound(format!("failed to serialize ui_state: {err}"))
+            })?;
+            conn.execute(
+                "INSERT INTO settings (key, value_json, updated_at_ms) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms",
+                params![storage_key, raw, ts.cast_signed()],
+            )?;
+            Ok((next_rev, ts))
+        })();
+        match res {
+            Ok(out) => {
+                if let Err(err) = conn.execute_batch("COMMIT;") {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(err.into());
+                }
+                Ok(out)
+            }
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(err)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1395,6 +1536,69 @@ mod tests {
                 supported: SCHEMA_VERSION
             })
         ));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_and_ui_state_cas_persist_and_reject_stale_revisions() {
+        let dir = std::env::temp_dir().join(format!("harpia-db-set-{}", uuid::Uuid::new_v4()));
+        let Ok(store) = ProfileStorage::open(&dir) else {
+            return;
+        };
+
+        assert!(
+            store
+                .set_setting("appearance", &serde_json::json!({ "themeMode": "dark" }))
+                .is_ok()
+        );
+        assert!(
+            store
+                .set_setting("ui_state:forbidden", &serde_json::json!(1))
+                .is_err()
+        );
+
+        let loaded = store.get_settings(Some(&["appearance".to_owned()]));
+        assert!(loaded.is_ok());
+        if let Ok(map) = loaded {
+            assert_eq!(map.len(), 1);
+            assert_eq!(
+                map.get("appearance")
+                    .and_then(|v| v.get("themeMode"))
+                    .and_then(|v| v.as_str()),
+                Some("dark")
+            );
+        }
+
+        let first = store.save_ui_state_cas("shell.layout", &serde_json::json!({ "w": 280 }), None);
+        assert!(first.is_ok());
+        let rev1 = first.map(|(r, _)| r).unwrap_or(0);
+        assert_eq!(rev1, 1);
+
+        // Stale expected_revision must fail with CasConflict
+        let stale =
+            store.save_ui_state_cas("shell.layout", &serde_json::json!({ "w": 300 }), Some(0));
+        assert!(matches!(
+            stale,
+            Err(StorageError::CasConflict {
+                expected: 0,
+                actual: 1,
+                ..
+            })
+        ));
+
+        let second =
+            store.save_ui_state_cas("shell.layout", &serde_json::json!({ "w": 320 }), Some(1));
+        assert!(second.is_ok());
+        let state = store.get_ui_state("shell.layout");
+        assert!(state.is_ok());
+        if let Ok((val, rev, _)) = state {
+            assert_eq!(rev, 2);
+            assert_eq!(
+                val.and_then(|v| v.get("w").and_then(|n| n.as_i64())),
+                Some(320)
+            );
+        }
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

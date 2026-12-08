@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { HostTarget } from "./generated/HostTarget";
 import type { PingParams } from "./generated/PingParams";
 import type { PingResult } from "./generated/PingResult";
+import type { PushEvent } from "./generated/PushEvent";
 import type { RpcErrorCode } from "./generated/RpcErrorCode";
 import type { RpcRequest } from "./generated/RpcRequest";
 import type { RpcResponse } from "./generated/RpcResponse";
@@ -26,11 +28,17 @@ export class HarpiaRpcError extends Error {
   }
 }
 
+export type PushEventHandler = (event: PushEvent) => void;
+export type BinaryFrameHandler = (frame: BinaryFrame) => void;
+
 export interface HarpiaTransport {
   readonly kind: TransportKind;
   readonly endpointLabel: string;
   call<TResult>(method: string, params?: unknown, target?: HostTarget | null): Promise<TResult>;
   echoBinaryFrame(channelId: number, payload: Uint8Array): Promise<BinaryFrame>;
+  sendBinaryFrame?(frame: BinaryFrame): Promise<void>;
+  subscribe?(topic: string, handler: PushEventHandler): () => void;
+  subscribeBinary?(channelId: number, handler: BinaryFrameHandler): () => void;
   systemInfo(): Promise<SystemInfo>;
   ping(params?: PingParams): Promise<PingResult>;
   close?(): void;
@@ -58,6 +66,145 @@ function normalizeInvokeError(err: unknown): Error {
 export class TauriTransport implements HarpiaTransport {
   readonly kind: TransportKind = "tauri-ipc";
   readonly endpointLabel = "Tauri v2 Native IPC";
+
+  private readonly eventSubscribers = new Map<string, Set<PushEventHandler>>();
+  private readonly binarySubscribers = new Map<number, Set<BinaryFrameHandler>>();
+  private eventUnlisten: UnlistenFn | null = null;
+  private eventListenPromise: Promise<void> | null = null;
+  private binaryUnlisten: UnlistenFn | null = null;
+  private binaryListenPromise: Promise<void> | null = null;
+
+  private ensureEventListener(): void {
+    if (this.eventUnlisten || this.eventListenPromise) return;
+    this.eventListenPromise = listen<PushEvent>("harpia://event", (ev) => {
+      const evt = ev.payload;
+      if (!evt || typeof evt.topic !== "string") return;
+      this.dispatchEvent(evt);
+    })
+      .then((unlisten) => {
+        if (this.eventSubscribers.size === 0) {
+          unlisten();
+        } else {
+          this.eventUnlisten = unlisten;
+        }
+      })
+      .catch(() => {
+        // Non-Tauri test environments may not provide the event bridge.
+      })
+      .finally(() => {
+        this.eventListenPromise = null;
+      });
+  }
+
+  private ensureBinaryListener(): void {
+    if (this.binaryUnlisten || this.binaryListenPromise) return;
+    this.binaryListenPromise = listen<number[]>("harpia://binary", (ev) => {
+      try {
+        const frame = decodeBinaryFrame(new Uint8Array(ev.payload));
+        const handlers = this.binarySubscribers.get(frame.channelId);
+        if (!handlers) return;
+        for (const handler of handlers) {
+          handler(frame);
+        }
+      } catch {
+        // Ignore malformed frames
+      }
+    })
+      .then((unlisten) => {
+        if (this.binarySubscribers.size === 0) {
+          unlisten();
+        } else {
+          this.binaryUnlisten = unlisten;
+        }
+      })
+      .catch(() => {
+        // Non-Tauri test environments
+      })
+      .finally(() => {
+        this.binaryListenPromise = null;
+      });
+  }
+
+  private dispatchEvent(evt: PushEvent): void {
+    const exact = this.eventSubscribers.get(evt.topic);
+    if (exact) {
+      for (const h of exact) h(evt);
+    }
+    const wildcard = this.eventSubscribers.get("*");
+    if (wildcard) {
+      for (const h of wildcard) h(evt);
+    }
+  }
+
+  subscribe(topic: string, handler: PushEventHandler): () => void {
+    let set = this.eventSubscribers.get(topic);
+    if (!set) {
+      set = new Set();
+      this.eventSubscribers.set(topic, set);
+    }
+    set.add(handler);
+    this.ensureEventListener();
+    return () => {
+      const current = this.eventSubscribers.get(topic);
+      if (current) {
+        current.delete(handler);
+        if (current.size === 0) {
+          this.eventSubscribers.delete(topic);
+        }
+      }
+      if (this.eventSubscribers.size === 0 && this.eventUnlisten) {
+        this.eventUnlisten();
+        this.eventUnlisten = null;
+      }
+    };
+  }
+
+  subscribeBinary(channelId: number, handler: BinaryFrameHandler): () => void {
+    assertValidChannelId(channelId);
+    let set = this.binarySubscribers.get(channelId);
+    if (!set) {
+      set = new Set();
+      this.binarySubscribers.set(channelId, set);
+    }
+    set.add(handler);
+    this.ensureBinaryListener();
+    return () => {
+      const current = this.binarySubscribers.get(channelId);
+      if (current) {
+        current.delete(handler);
+        if (current.size === 0) {
+          this.binarySubscribers.delete(channelId);
+        }
+      }
+      if (this.binarySubscribers.size === 0 && this.binaryUnlisten) {
+        this.binaryUnlisten();
+        this.binaryUnlisten = null;
+      }
+    };
+  }
+
+  async sendBinaryFrame(frame: BinaryFrame): Promise<void> {
+    assertValidChannelId(frame.channelId);
+    const encoded = encodeBinaryFrame(frame);
+    try {
+      await invoke("harpia_binary_send", { frame: Array.from(encoded) });
+    } catch (err) {
+      throw normalizeInvokeError(err);
+    }
+  }
+
+  close(): void {
+    this.eventSubscribers.clear();
+    this.binarySubscribers.clear();
+    if (this.eventUnlisten) {
+      this.eventUnlisten();
+      this.eventUnlisten = null;
+    }
+    if (this.binaryUnlisten) {
+      this.binaryUnlisten();
+      this.binaryUnlisten = null;
+    }
+  }
 
   async call<TResult>(
     method: string,
@@ -133,6 +280,8 @@ export class WebSocketTransport implements HarpiaTransport {
     { resolve: (res: RpcResponse) => void; reject: (err: Error) => void }
   >();
   private readonly pendingBinaryByChannel = new Map<number, BinaryWaiter[]>();
+  private readonly eventSubscribers = new Map<string, Set<PushEventHandler>>();
+  private readonly binarySubscribers = new Map<number, Set<BinaryFrameHandler>>();
 
   constructor(wsUrl?: string) {
     let resolved = wsUrl;
@@ -253,14 +402,25 @@ export class WebSocketTransport implements HarpiaTransport {
       ws.onmessage = (event) => {
         try {
           if (typeof event.data === "string") {
-            const parsed = JSON.parse(event.data) as RpcResponse;
-            const pending = this.pendingRpc.get(parsed.id);
+            const parsed = JSON.parse(event.data) as RpcResponse | { event?: PushEvent };
+            if ("event" in parsed && parsed.event && typeof parsed.event.topic === "string") {
+              this.dispatchEvent(parsed.event);
+              return;
+            }
+            const rpc = parsed as RpcResponse;
+            const pending = this.pendingRpc.get(rpc.id);
             if (pending) {
-              this.pendingRpc.delete(parsed.id);
-              pending.resolve(parsed);
+              this.pendingRpc.delete(rpc.id);
+              pending.resolve(rpc);
             }
           } else if (event.data instanceof ArrayBuffer) {
             const frame = decodeBinaryFrame(new Uint8Array(event.data));
+            const subs = this.binarySubscribers.get(frame.channelId);
+            if (subs && subs.size > 0) {
+              for (const handler of subs) {
+                handler(frame);
+              }
+            }
             const queue = this.pendingBinaryByChannel.get(frame.channelId);
             if (!queue || queue.length === 0) return;
 
@@ -346,6 +506,65 @@ export class WebSocketTransport implements HarpiaTransport {
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
+  }
+
+  private dispatchEvent(evt: PushEvent): void {
+    const exact = this.eventSubscribers.get(evt.topic);
+    if (exact) {
+      for (const h of exact) h(evt);
+    }
+    const wildcard = this.eventSubscribers.get("*");
+    if (wildcard) {
+      for (const h of wildcard) h(evt);
+    }
+  }
+
+  subscribe(topic: string, handler: PushEventHandler): () => void {
+    let set = this.eventSubscribers.get(topic);
+    if (!set) {
+      set = new Set();
+      this.eventSubscribers.set(topic, set);
+    }
+    set.add(handler);
+    void this.ensureSocket().catch(() => {});
+    return () => {
+      const current = this.eventSubscribers.get(topic);
+      if (current) {
+        current.delete(handler);
+        if (current.size === 0) {
+          this.eventSubscribers.delete(topic);
+        }
+      }
+    };
+  }
+
+  subscribeBinary(channelId: number, handler: BinaryFrameHandler): () => void {
+    assertValidChannelId(channelId);
+    let set = this.binarySubscribers.get(channelId);
+    if (!set) {
+      set = new Set();
+      this.binarySubscribers.set(channelId, set);
+    }
+    set.add(handler);
+    void this.ensureSocket().catch(() => {});
+    return () => {
+      const current = this.binarySubscribers.get(channelId);
+      if (current) {
+        current.delete(handler);
+        if (current.size === 0) {
+          this.binarySubscribers.delete(channelId);
+        }
+      }
+    };
+  }
+
+  async sendBinaryFrame(frame: BinaryFrame): Promise<void> {
+    assertValidChannelId(frame.channelId);
+    const ws = await this.ensureSocket();
+    if (ws.readyState !== WebSocket.OPEN) {
+      throw new Error("WebSocket is not open");
+    }
+    ws.send(encodeBinaryFrame(frame));
   }
 
   systemInfo(): Promise<SystemInfo> {

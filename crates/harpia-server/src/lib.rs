@@ -309,6 +309,29 @@ async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
         }
     });
 
+    // Dedicated push event pump on the control lane so UI receives real-time notifications.
+    let mut event_rx = runtime.subscribe_events();
+    let event_tx_pump = ctrl_tx.clone();
+    let event_task = tokio::spawn(async move {
+        loop {
+            match event_rx.recv().await {
+                Ok(evt) => {
+                    if let Ok(serialized) =
+                        serde_json::to_string(&serde_json::json!({ "event": evt }))
+                        && event_tx_pump
+                            .send(Message::Text(serialized.into()))
+                            .await
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+
     // Dedicated PTY binary stream pump (best-effort `try_send` so noisy terminals never stall).
     let mut pty_rx = runtime.pty().subscribe();
     let pty_tx_pump = pty_tx.clone();
@@ -407,6 +430,7 @@ async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
         }
     }
 
+    event_task.abort();
     pty_task.abort();
     drop(pty_tx);
     drop(ctrl_tx);

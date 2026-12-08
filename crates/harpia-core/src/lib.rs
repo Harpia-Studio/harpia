@@ -24,6 +24,7 @@ pub mod watcher;
 pub mod workspaces;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -39,11 +40,13 @@ use harpia_protocol::{
     GitDiffParams, GitStageParams, HostTarget, ImportTerminalThemeParams, LaunchAgentParams,
     LaunchAgentResult, ListAccountsParams, ListArtifactsParams, ListAuditParams,
     ListChatSessionsParams, ListDirParams, ListScopedSecretsParams, PROTOCOL_VERSION,
-    PauseAccountParams, PingParams, PingResult, ReadTerminalParams, ReadWorkspaceFileParams,
-    ReorderAccountsParams, ResizeTerminalParams, ResolveScopedSecretsParams,
-    RestoreCheckpointParams, RpcErrorCode, RpcRequest, RpcResponse, SearchParams,
-    SendChatMessageParams, SetChatStatusParams, SetScopedSecretParams, SubsystemStatus, SystemInfo,
-    TerminalIdParams, UpdateArtifactParams, UpdateProjectParams, UpdateWorkspaceParams,
+    PauseAccountParams, PingParams, PingResult, PushEvent, ReadTerminalParams,
+    ReadWorkspaceFileParams, ReorderAccountsParams, ResizeTerminalParams,
+    ResolveScopedSecretsParams, RestoreCheckpointParams, RpcErrorCode, RpcRequest, RpcResponse,
+    SearchParams, SendChatMessageParams, SetChatStatusParams, SetScopedSecretParams,
+    SettingsGetParams, SettingsMapResult, SettingsSetParams, SettingsSetResult, SubsystemStatus,
+    SystemInfo, TerminalIdParams, UiStateGetParams, UiStateGetResult, UiStateSaveParams,
+    UiStateSaveResult, UpdateArtifactParams, UpdateProjectParams, UpdateWorkspaceParams,
     WaitTerminalParams, WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams,
     WriteTerminalParams, WriteWorkspaceFileParams,
 };
@@ -122,6 +125,8 @@ pub struct HarpiaRuntime {
     label_proxy: Arc<LocalhostWorktreeLabelProxy>,
     gateway_leases: Arc<harpia_vault::advanced::ApiKeyGatewayLeaseManager>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
+    event_tx: tokio::sync::broadcast::Sender<PushEvent>,
+    event_seq: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for HarpiaRuntime {
@@ -142,6 +147,7 @@ impl HarpiaRuntime {
 
     pub fn new(channel: AppChannel, instance_dir: PathBuf) -> Self {
         let pty = Arc::new(PtyManager::new(instance_dir.clone()));
+        let (event_tx, _) = tokio::sync::broadcast::channel(512);
         Self {
             channel,
             instance_dir,
@@ -160,7 +166,24 @@ impl HarpiaRuntime {
             label_proxy: Arc::new(LocalhostWorktreeLabelProxy::new()),
             gateway_leases: Arc::new(harpia_vault::advanced::ApiKeyGatewayLeaseManager::new()),
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
+            event_tx,
+            event_seq: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub fn emit_event(&self, topic: impl Into<String>, payload: serde_json::Value) {
+        let seq = self.event_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let evt = PushEvent {
+            topic: topic.into(),
+            seq,
+            timestamp_ms: crate::storage::now_ms(),
+            payload,
+        };
+        let _ = self.event_tx.send(evt);
+    }
+
+    pub fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<PushEvent> {
+        self.event_tx.subscribe()
     }
 
     pub fn pty(&self) -> &Arc<PtyManager> {
@@ -2053,6 +2076,67 @@ impl HarpiaRuntime {
                     allow_remote_auto_update,
                 };
                 Ok(crate::updater::evaluate_install_readiness(&policy_input))
+            }),
+            // Phase P0: Settings & UI State Persistence + Push Events
+            "settings.get" => self.handle_m7_rpc::<SettingsGetParams, _>(req, |rt, p| {
+                let wm = rt.workspaces()?;
+                let entries = wm
+                    .storage()
+                    .get_settings(p.keys.as_deref())
+                    .map_err(|e| e.to_string())?;
+                Ok(SettingsMapResult { entries })
+            }),
+            "settings.set" => self.handle_m7_rpc::<SettingsSetParams, _>(req, |rt, p| {
+                let wm = rt.workspaces()?;
+                let updated_at_ms = wm
+                    .storage()
+                    .set_setting(&p.key, &p.value)
+                    .map_err(|e| e.to_string())?;
+                rt.emit_event(
+                    "settings.changed",
+                    serde_json::json!({
+                        "key": p.key,
+                        "value": p.value,
+                        "updatedAtMs": updated_at_ms,
+                    }),
+                );
+                Ok(SettingsSetResult {
+                    key: p.key,
+                    updated_at_ms,
+                })
+            }),
+            "uiState.get" => self.handle_m7_rpc::<UiStateGetParams, _>(req, |rt, p| {
+                let wm = rt.workspaces()?;
+                let (value, revision, updated_at_ms) = wm
+                    .storage()
+                    .get_ui_state(&p.key)
+                    .map_err(|e| e.to_string())?;
+                Ok(UiStateGetResult {
+                    key: p.key,
+                    value,
+                    revision,
+                    updated_at_ms,
+                })
+            }),
+            "uiState.save" => self.handle_m7_rpc::<UiStateSaveParams, _>(req, |rt, p| {
+                let wm = rt.workspaces()?;
+                let (revision, updated_at_ms) = wm
+                    .storage()
+                    .save_ui_state_cas(&p.key, &p.value, p.expected_revision)
+                    .map_err(|e| e.to_string())?;
+                rt.emit_event(
+                    "ui.state.changed",
+                    serde_json::json!({
+                        "key": p.key,
+                        "revision": revision,
+                        "updatedAtMs": updated_at_ms,
+                    }),
+                );
+                Ok(UiStateSaveResult {
+                    key: p.key,
+                    revision,
+                    updated_at_ms,
+                })
             }),
             other => RpcResponse::failure(
                 req.id,

@@ -239,5 +239,14 @@ export type { DiagnosticBundleResult } from "./generated/DiagnosticBundleResult"
 export type { DoctorCheckItem } from "./generated/DoctorCheckItem";
 export type { DoctorCheckStatus } from "./generated/DoctorCheckStatus";
 export type { DoctorReport } from "./generated/DoctorReport";
+export type { PushEvent } from "./generated/PushEvent";
 export type { RecordSpanParams } from "./generated/RecordSpanParams";
+export type { SettingsGetParams } from "./generated/SettingsGetParams";
+export type { SettingsMapResult } from "./generated/SettingsMapResult";
+export type { SettingsSetParams } from "./generated/SettingsSetParams";
+export type { SettingsSetResult } from "./generated/SettingsSetResult";
 export type { SpanRecord } from "./generated/SpanRecord";
+export type { UiStateGetParams } from "./generated/UiStateGetParams";
+export type { UiStateGetResult } from "./generated/UiStateGetResult";
+export type { UiStateSaveParams } from "./generated/UiStateSaveParams";
+export type { UiStateSaveResult } from "./generated/UiStateSaveResult";

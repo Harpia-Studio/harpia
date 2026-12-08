@@ -32,8 +32,10 @@ pub use editor::{
     WriteWorkspaceFileResult,
 };
 pub use rpc::{
-    HostTarget, PROTOCOL_VERSION, PingParams, PingResult, RpcError, RpcErrorCode, RpcRequest,
-    RpcResponse, SubsystemStatus, SystemInfo,
+    HostTarget, PROTOCOL_VERSION, PingParams, PingResult, PushEvent, RpcError, RpcErrorCode,
+    RpcRequest, RpcResponse, SettingsGetParams, SettingsMapResult, SettingsSetParams,
+    SettingsSetResult, SubsystemStatus, SystemInfo, UiStateGetParams, UiStateGetResult,
+    UiStateSaveParams, UiStateSaveResult,
 };
 pub use terminal::{
     CreateTerminalParams, ImportTerminalThemeParams, ImportedTerminalTheme, ListeningPortInfo,

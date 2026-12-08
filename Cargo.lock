@@ -1702,6 +1702,7 @@ version = "0.1.0"
 dependencies = [
  "harpia-core",
  "harpia-protocol",
+ "harpia-pty",
  "serde",
  "serde_json",
  "tauri",

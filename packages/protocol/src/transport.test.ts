@@ -141,4 +141,61 @@ describe("WebSocketTransport state machine", () => {
     ws.open();
     expect((ws.closedWith as { code?: number } | null)?.code).toBe(1000);
   });
+
+  it("delivers push events (exact + wildcard) and persistent binary channel subscriptions", async () => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const transport = new WebSocketTransport("ws://127.0.0.1:4173/ws");
+
+    const receivedExact: string[] = [];
+    const receivedWildcard: number[] = [];
+    const receivedBinary: string[] = [];
+
+    const unsubExact = transport.subscribe("settings.changed", (evt) => {
+      receivedExact.push(evt.topic);
+    });
+    const unsubWild = transport.subscribe("*", (evt) => {
+      receivedWildcard.push(evt.seq);
+    });
+    const unsubBin = transport.subscribeBinary(101, (frame) => {
+      receivedBinary.push(new TextDecoder().decode(frame.payload));
+    });
+
+    const ws = FakeWebSocket.instances[0]!;
+    ws.open();
+
+    ws.receiveText(
+      JSON.stringify({
+        event: {
+          topic: "settings.changed",
+          seq: 1,
+          timestampMs: 123,
+          payload: { key: "appearance" },
+        },
+      })
+    );
+    ws.receiveBinary(
+      encodeBinaryFrame({
+        opcode: BinaryOpcode.Data,
+        channelId: 101,
+        payload: new TextEncoder().encode("hello-pty"),
+      })
+    );
+
+    expect(receivedExact).toEqual(["settings.changed"]);
+    expect(receivedWildcard).toEqual([1]);
+    expect(receivedBinary).toEqual(["hello-pty"]);
+
+    unsubExact();
+    unsubWild();
+    unsubBin();
+
+    ws.receiveText(
+      JSON.stringify({
+        event: { topic: "settings.changed", seq: 2, timestampMs: 124, payload: {} },
+      })
+    );
+    expect(receivedExact).toEqual(["settings.changed"]);
+    expect(receivedWildcard).toEqual([1]);
+    transport.close();
+  });
 });
