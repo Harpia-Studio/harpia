@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
-use harpia_protocol::GitStatusSummary;
+use harpia_protocol::{
+    GitBlameInfo, GitChangedFile, GitCommitLogEntry, GitDiffMode, GitDiffResult, GitStatusSummary,
+};
 use thiserror::Error;
 
 use crate::git_scheduler::{GitAdmissionScheduler, GitCatFilePool, GitOpClass, GitPriority};
@@ -77,6 +79,8 @@ impl GitEngine {
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never")
+            .env("LC_ALL", "C")
+            .env("LANGUAGE", "en")
             .output()?;
         if !output.status.success() {
             return Err(GitError::CommandFailed {
@@ -149,6 +153,276 @@ impl GitEngine {
         )?;
         let text = String::from_utf8_lossy(&out.stdout);
         Ok(parse_status_porcelain_v2(&text))
+    }
+
+    pub fn remote_origin_url(&self, worktree_path: &Path) -> Option<String> {
+        let out = self
+            .run_git(worktree_path, &["remote", "get-url", "origin"])
+            .ok()?;
+        let url = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        (!url.is_empty()).then_some(url)
+    }
+
+    pub fn changed_files(&self, worktree_path: &Path) -> Result<Vec<GitChangedFile>, GitError> {
+        let out = self.run_git(
+            worktree_path,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--untracked-files=normal",
+            ],
+        )?;
+        Ok(parse_changed_files_porcelain_v2_z(&out.stdout))
+    }
+
+    fn resolve_default_base_ref(&self, worktree_path: &Path) -> Option<String> {
+        if let Ok(out) = self.run_git(
+            worktree_path,
+            &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        ) {
+            let candidate = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if !candidate.is_empty()
+                && self
+                    .run_git(worktree_path, &["rev-parse", "--verify", &candidate])
+                    .is_ok()
+            {
+                return Some(candidate);
+            }
+        }
+        for candidate in ["main", "master", "develop", "HEAD"] {
+            if self
+                .run_git(worktree_path, &["rev-parse", "--verify", candidate])
+                .is_ok()
+            {
+                return Some(candidate.to_owned());
+            }
+        }
+        None
+    }
+
+    pub fn diff(
+        &self,
+        worktree_path: &Path,
+        relative_path: Option<&str>,
+        mode: GitDiffMode,
+        base_ref: Option<&str>,
+    ) -> Result<GitDiffResult, GitError> {
+        const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
+        let mut args: Vec<String> = vec![
+            "--no-optional-locks".to_owned(),
+            "diff".to_owned(),
+            "--no-color".to_owned(),
+        ];
+        match mode {
+            GitDiffMode::Uncommitted => {}
+            GitDiffMode::Staged => args.push("--cached".to_owned()),
+            GitDiffMode::Branch => {
+                let resolved_base = match base_ref.map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(explicit) => Self::validate_ref_arg(explicit)?.to_owned(),
+                    None => match self.resolve_default_base_ref(worktree_path) {
+                        Some(r) => r,
+                        None => {
+                            return Ok(GitDiffResult {
+                                diff: String::new(),
+                                truncated: false,
+                                total_bytes: 0,
+                            });
+                        }
+                    },
+                };
+                if resolved_base.contains("..")
+                    || resolved_base
+                        .chars()
+                        .any(|c| c.is_whitespace() || c.is_control())
+                {
+                    return Err(GitError::InvalidRef(resolved_base));
+                }
+                args.push(format!("{resolved_base}...HEAD"));
+            }
+        }
+        if let Some(rel) = relative_path.map(str::trim).filter(|s| !s.is_empty()) {
+            args.push("--".to_owned());
+            args.push(rel.to_owned());
+        } else {
+            args.push("--".to_owned());
+        }
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = self.run_git(worktree_path, &arg_refs)?;
+        let total_bytes = u64::try_from(out.stdout.len()).unwrap_or(u64::MAX);
+        let truncated = out.stdout.len() > MAX_DIFF_BYTES;
+        let slice = if truncated {
+            let mut end = MAX_DIFF_BYTES;
+            while end > 0 && (out.stdout[end] & 0xC0) == 0x80 {
+                end -= 1;
+            }
+            &out.stdout[..end]
+        } else {
+            &out.stdout
+        };
+        Ok(GitDiffResult {
+            diff: String::from_utf8_lossy(slice).into_owned(),
+            truncated,
+            total_bytes,
+        })
+    }
+
+    pub fn stage_files(
+        &self,
+        worktree_path: &Path,
+        paths: &[String],
+        unstage: bool,
+    ) -> Result<(), GitError> {
+        let clean_paths: Vec<&str> = paths
+            .iter()
+            .map(|p| p.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if clean_paths.is_empty() {
+            return Ok(());
+        }
+        let lock = self.repo_lock(worktree_path)?;
+        let _guard = lock.lock().map_err(|_| GitError::LockPoisoned)?;
+        if unstage {
+            // Works on both normal and unborn HEAD branches.
+            let has_head = self
+                .run_git(worktree_path, &["rev-parse", "--verify", "HEAD"])
+                .is_ok();
+            let mut args: Vec<&str> = if has_head {
+                vec!["reset", "HEAD", "--"]
+            } else {
+                vec!["rm", "--cached", "--"]
+            };
+            args.extend(clean_paths);
+            self.run_git(worktree_path, &args)?;
+        } else {
+            let mut args: Vec<&str> = vec!["add", "--"];
+            args.extend(clean_paths);
+            self.run_git(worktree_path, &args)?;
+        }
+        Ok(())
+    }
+
+    pub fn commit(
+        &self,
+        worktree_path: &Path,
+        message: &str,
+        amend: bool,
+    ) -> Result<String, GitError> {
+        let trimmed = message.trim();
+        if trimmed.is_empty() {
+            return Err(GitError::InvalidRef(
+                "commit message cannot be empty".to_owned(),
+            ));
+        }
+        let lock = self.repo_lock(worktree_path)?;
+        let _guard = lock.lock().map_err(|_| GitError::LockPoisoned)?;
+        let mut args = vec!["commit"];
+        if amend {
+            args.push("--amend");
+        }
+        args.push("-m");
+        args.push(trimmed);
+        self.run_git(worktree_path, &args)?;
+        let hash_out = self.run_git(worktree_path, &["rev-parse", "HEAD"])?;
+        Ok(String::from_utf8_lossy(&hash_out.stdout).trim().to_owned())
+    }
+
+    pub fn commit_log(
+        &self,
+        worktree_path: &Path,
+        limit: u32,
+    ) -> Result<Vec<GitCommitLogEntry>, GitError> {
+        let cap = limit.clamp(1, 200);
+        let cap_str = cap.to_string();
+        let out = match self.run_git(
+            worktree_path,
+            &[
+                "--no-optional-locks",
+                "log",
+                "-n",
+                &cap_str,
+                "--date=iso-strict",
+                "--format=%H%x1f%h%x1f%P%x1f%an%x1f%ad%x1f%s%x1f%D",
+            ],
+        ) {
+            Ok(out) => out,
+            Err(GitError::CommandFailed { .. })
+                if self
+                    .run_git(worktree_path, &["rev-parse", "--verify", "HEAD"])
+                    .is_err() =>
+            {
+                return Ok(Vec::new());
+            }
+            Err(err) => return Err(err),
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut entries = Vec::new();
+        for line in text.lines() {
+            let cols: Vec<&str> = line.split('\x1f').collect();
+            if cols.len() < 7 {
+                continue;
+            }
+            let parents = cols[2].split_whitespace().map(ToOwned::to_owned).collect();
+            let refs = cols[6]
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .collect();
+            entries.push(GitCommitLogEntry {
+                hash: cols[0].to_owned(),
+                short_hash: cols[1].to_owned(),
+                parents,
+                author: cols[3].to_owned(),
+                date_iso: cols[4].to_owned(),
+                subject: cols[5].to_owned(),
+                refs,
+            });
+        }
+        Ok(entries)
+    }
+
+    pub fn blame_line(
+        &self,
+        worktree_path: &Path,
+        relative_path: &str,
+        line: u32,
+    ) -> Result<GitBlameInfo, GitError> {
+        let line_num = line.max(1);
+        let range = format!("{line_num},{line_num}");
+        let out = self.run_git(
+            worktree_path,
+            &[
+                "--no-optional-locks",
+                "blame",
+                "--porcelain",
+                "-L",
+                &range,
+                "--",
+                relative_path.trim(),
+            ],
+        )?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut commit_hash = String::new();
+        let mut author = String::new();
+        let mut summary = String::new();
+        for (idx, l) in text.lines().enumerate() {
+            if idx == 0 {
+                commit_hash = l.split_whitespace().next().unwrap_or("").to_owned();
+            } else if let Some(a) = l.strip_prefix("author ") {
+                author = a.to_owned();
+            } else if let Some(s) = l.strip_prefix("summary ") {
+                summary = s.to_owned();
+            }
+        }
+        Ok(GitBlameInfo {
+            commit_hash,
+            author,
+            summary,
+            line: line_num,
+        })
     }
 
     /// O(1) filesystem detection of whether a worktree uses sparse checkout.
@@ -473,6 +747,69 @@ pub fn parse_status_porcelain_v2(output: &str) -> GitStatusSummary {
     }
 }
 
+/// Parses NUL-delimited `git status --porcelain=v2 -z` (immune to C-quoting & non-ASCII escapes).
+pub fn parse_changed_files_porcelain_v2_z(output: &[u8]) -> Vec<GitChangedFile> {
+    let mut files = Vec::new();
+    let mut iter = output.split(|&b| b == 0).filter(|s| !s.is_empty());
+    while let Some(rec) = iter.next() {
+        let line = String::from_utf8_lossy(rec);
+        if let Some(path) = line.strip_prefix("? ") {
+            files.push(GitChangedFile {
+                relative_path: path.to_owned(),
+                status: "untracked".to_owned(),
+                staged: false,
+                unstaged: false,
+                untracked: true,
+                conflicted: false,
+            });
+        } else if line.starts_with("u ") {
+            if let Some(path) = line.splitn(11, ' ').nth(10) {
+                files.push(GitChangedFile {
+                    relative_path: path.to_owned(),
+                    status: "conflict".to_owned(),
+                    staged: false,
+                    unstaged: true,
+                    untracked: false,
+                    conflicted: true,
+                });
+            }
+        } else if line.starts_with("1 ") {
+            let parts: Vec<&str> = line.splitn(9, ' ').collect();
+            if parts.len() == 9 {
+                let xy = parts[1].as_bytes();
+                let staged = xy.first().is_some_and(|&c| c != b'.');
+                let unstaged = xy.get(1).is_some_and(|&c| c != b'.');
+                files.push(GitChangedFile {
+                    relative_path: parts[8].to_owned(),
+                    status: parts[1].to_owned(),
+                    staged,
+                    unstaged,
+                    untracked: false,
+                    conflicted: false,
+                });
+            }
+        } else if line.starts_with("2 ") {
+            let parts: Vec<&str> = line.splitn(10, ' ').collect();
+            // Consume the original source path NUL-record following a `2 ` rename/copy entry.
+            let _orig_path = iter.next();
+            if parts.len() == 10 {
+                let xy = parts[1].as_bytes();
+                let staged = xy.first().is_some_and(|&c| c != b'.');
+                let unstaged = xy.get(1).is_some_and(|&c| c != b'.');
+                files.push(GitChangedFile {
+                    relative_path: parts[9].to_owned(),
+                    status: parts[1].to_owned(),
+                    staged,
+                    unstaged,
+                    untracked: false,
+                    conflicted: false,
+                });
+            }
+        }
+    }
+    files
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -606,6 +943,72 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs
                 .is_ok()
         );
         assert!(!wt.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn git_stage_diff_commit_log_blame_and_unborn_repo_work_end_to_end() {
+        let base = std::env::temp_dir().join(format!("harpia-git-m3-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&base);
+        let _ = Command::new("git")
+            .current_dir(&base)
+            .args(["init", "-b", "main"])
+            .output();
+        let _ = Command::new("git")
+            .current_dir(&base)
+            .args(["config", "user.email", "m3@getharpia.dev"])
+            .output();
+        let _ = Command::new("git")
+            .current_dir(&base)
+            .args(["config", "user.name", "Harpia M3"])
+            .output();
+
+        let engine = GitEngine::new();
+        // Unborn repo: commit_log returns empty Vec instead of erroring
+        assert!(engine.commit_log(&base, 10).is_ok_and(|l| l.is_empty()));
+
+        // Stage & unstage on unborn HEAD with space + non-ASCII filename
+        let special = "café note.txt";
+        let _ = std::fs::write(base.join(special), "line one\n");
+        let changed = engine.changed_files(&base);
+        assert!(changed.is_ok_and(|f| f.iter().any(|x| x.relative_path == special && x.untracked)));
+
+        assert!(
+            engine
+                .stage_files(&base, &[special.to_owned()], false)
+                .is_ok()
+        );
+        assert!(
+            engine
+                .stage_files(&base, &[special.to_owned()], true)
+                .is_ok()
+        );
+        assert!(
+            engine
+                .stage_files(&base, &[special.to_owned()], false)
+                .is_ok()
+        );
+
+        // Empty commit message rejected
+        assert!(matches!(
+            engine.commit(&base, "   ", false),
+            Err(GitError::InvalidRef(_))
+        ));
+
+        let hash = engine.commit(&base, "feat: add special file", false);
+        assert!(hash.is_ok());
+
+        // Modify file and verify uncommitted diff, commit log, and blame
+        let _ = std::fs::write(base.join(special), "line one\nline two\n");
+        let diff = engine.diff(&base, Some(special), GitDiffMode::Uncommitted, None);
+        assert!(diff.is_ok_and(|d| d.diff.contains("+line two")));
+
+        let log = engine.commit_log(&base, 10);
+        assert!(log.is_ok_and(|l| l.len() == 1 && l[0].subject == "feat: add special file"));
+
+        let blame = engine.blame_line(&base, special, 1);
+        assert!(blame.is_ok_and(|b| b.author == "Harpia M3" && b.line == 1));
 
         let _ = std::fs::remove_dir_all(&base);
     }

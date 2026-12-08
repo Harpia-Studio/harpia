@@ -25,6 +25,7 @@ import {
 import type { AppChannel, HarpiaTransport, ProjectRecord, WorkspaceRecord } from "@harpia/protocol";
 import { useHarpiaStore } from "./store/useHarpiaStore";
 import { TerminalWorkbench } from "./terminal/TerminalWorkbench";
+import { CodeAndDiffWorkbench } from "./editor/CodeAndDiffWorkbench";
 
 export interface HarpiaAppProps {
   transport: HarpiaTransport;
@@ -554,6 +555,14 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
                   )}
                 </section>
               ) : null}
+
+              {/* Code Editor, Diff Review, Git Graph & Ripgrep Search */}
+              <CodeAndDiffWorkbench
+                key={`editor-${selectedWorkspace.id}`}
+                transport={transport}
+                workspaceId={selectedWorkspace.id}
+                isGitWorkspace={selectedWorkspace.kind === "worktree"}
+              />
 
               {/* Native PTY Workbench (xterm.js + Split Panes) */}
               <TerminalWorkbench

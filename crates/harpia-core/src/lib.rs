@@ -1,3 +1,5 @@
+pub mod files;
+pub mod forges;
 pub mod fs_guard;
 pub mod git;
 pub mod git_scheduler;
@@ -15,14 +17,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use harpia_protocol::{
     AddProjectParams, AppChannel, BinaryError, BinaryFrame, CleanupRunParams,
     CreateMultiWorkspaceParams, CreateTerminalParams, CreateWorkspaceParams, DetachMemberParams,
-    HostTarget, ImportTerminalThemeParams, PROTOCOL_VERSION, PingParams, PingResult,
-    ReadTerminalParams, ResizeTerminalParams, RpcErrorCode, RpcRequest, RpcResponse, SearchParams,
-    SubsystemStatus, SystemInfo, TerminalIdParams, UpdateProjectParams, UpdateWorkspaceParams,
-    WaitTerminalParams, WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams,
-    WriteTerminalParams,
+    EditorDirtyStateParams, GitBlameParams, GitCommitLogParams, GitCommitParams, GitDiffMode,
+    GitDiffParams, GitStageParams, HostTarget, ImportTerminalThemeParams, ListDirParams,
+    PROTOCOL_VERSION, PingParams, PingResult, ReadTerminalParams, ReadWorkspaceFileParams,
+    ResizeTerminalParams, RpcErrorCode, RpcRequest, RpcResponse, SearchParams, SubsystemStatus,
+    SystemInfo, TerminalIdParams, UpdateProjectParams, UpdateWorkspaceParams, WaitTerminalParams,
+    WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams, WriteTerminalParams,
+    WriteWorkspaceFileParams,
 };
 use harpia_pty::{PtyError, PtyManager, import_terminal_theme};
 
+use crate::files::{
+    UnsavedEditorHoldRegistry, list_workspace_dir, read_workspace_file, write_workspace_file,
+};
+use crate::forges::detect_hosted_review_for_worktree;
 use crate::policy::LoadedPolicy;
 use crate::profiles::ProfileRegistry;
 use crate::storage::ProfileStorage;
@@ -54,6 +62,7 @@ pub struct HarpiaRuntime {
     instance_dir: PathBuf,
     workspaces: Arc<Mutex<CachedWorkspaceManager>>,
     pty: Arc<PtyManager>,
+    unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
 }
 
 impl std::fmt::Debug for HarpiaRuntime {
@@ -79,6 +88,7 @@ impl HarpiaRuntime {
             instance_dir,
             workspaces: Arc::new(Mutex::new(None)),
             pty,
+            unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
         }
     }
 
@@ -123,6 +133,9 @@ impl HarpiaRuntime {
         wm.register_safety_hold_provider(Arc::new(TerminalSafetyHold {
             pty: Arc::clone(&self.pty),
         }));
+        wm.register_safety_hold_provider(
+            Arc::clone(&self.unsaved_editors) as Arc<dyn SafetyHoldProvider>
+        );
         *guard = Some((active_dir, Arc::clone(&wm)));
         Ok(wm)
     }
@@ -222,7 +235,9 @@ impl HarpiaRuntime {
             "workspace.deletePermanent" => {
                 self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
                     let _ = self.pty.kill_terminals_for_workspace(&p.id);
-                    wm.delete_workspace_permanent(&p.id, p.force.unwrap_or(false))
+                    let deleted = wm.delete_workspace_permanent(&p.id, p.force.unwrap_or(false))?;
+                    let _ = self.unsaved_editors.set_dirty_paths(&p.id, Vec::new());
+                    Ok(deleted)
                 })
             }
             "workspace.gitStatus" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
@@ -426,6 +441,130 @@ impl HarpiaRuntime {
                     }
                 }
             }
+            "file.listDir" => self.with_wm_params::<ListDirParams, _>(req, |wm, p| {
+                let ws = wm
+                    .storage()
+                    .get_workspace(&p.workspace_id)?
+                    .ok_or_else(|| {
+                        crate::workspaces::WorkspaceError::WorkspaceNotFound(p.workspace_id)
+                    })?;
+                if ws.is_archived {
+                    return Err(crate::workspaces::WorkspaceError::ArchivedWorkspace(ws.id));
+                }
+                Ok(list_workspace_dir(
+                    std::path::Path::new(&ws.path),
+                    p.relative_path.as_deref(),
+                )?)
+            }),
+            "file.read" => self.with_wm_params::<ReadWorkspaceFileParams, _>(req, |wm, p| {
+                let ws = wm
+                    .storage()
+                    .get_workspace(&p.workspace_id)?
+                    .ok_or_else(|| {
+                        crate::workspaces::WorkspaceError::WorkspaceNotFound(p.workspace_id)
+                    })?;
+                if ws.is_archived {
+                    return Err(crate::workspaces::WorkspaceError::ArchivedWorkspace(ws.id));
+                }
+                let max = p.max_bytes.and_then(|v| usize::try_from(v).ok());
+                Ok(read_workspace_file(
+                    std::path::Path::new(&ws.path),
+                    &p.relative_path,
+                    max,
+                )?)
+            }),
+            "file.write" => self.with_wm_params::<WriteWorkspaceFileParams, _>(req, |wm, p| {
+                let ws = wm
+                    .storage()
+                    .get_workspace(&p.workspace_id)?
+                    .ok_or_else(|| {
+                        crate::workspaces::WorkspaceError::WorkspaceNotFound(p.workspace_id)
+                    })?;
+                if ws.is_archived {
+                    return Err(crate::workspaces::WorkspaceError::ArchivedWorkspace(ws.id));
+                }
+                Ok(write_workspace_file(
+                    std::path::Path::new(&ws.path),
+                    &p.relative_path,
+                    &p.content,
+                    p.expected_sha256.as_deref(),
+                )?)
+            }),
+            "editor.setDirty" => {
+                let params: EditorDirtyStateParams = match serde_json::from_value(req.params) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("invalid params for editor.setDirty: {err}"),
+                        );
+                    }
+                };
+                match self
+                    .unsaved_editors
+                    .set_dirty_paths(&params.workspace_id, params.dirty_paths)
+                {
+                    Ok(()) => serialize_ok(req.id, &true),
+                    Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+                }
+            }
+            "git.changedFiles" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
+                let ws = require_active_git_workspace(wm, &p.id)?;
+                Ok(wm.git().changed_files(std::path::Path::new(&ws.path))?)
+            }),
+            "git.diff" => self.with_wm_params::<GitDiffParams, _>(req, |wm, p| {
+                let ws = require_active_git_workspace(wm, &p.workspace_id)?;
+                let default_base = ws.base_ref.as_deref().filter(|s| !s.trim().is_empty());
+                Ok(wm.git().diff(
+                    std::path::Path::new(&ws.path),
+                    p.relative_path.as_deref(),
+                    p.mode.unwrap_or(GitDiffMode::Uncommitted),
+                    p.base_ref.as_deref().or(default_base),
+                )?)
+            }),
+            "git.stage" => self.with_wm_params::<GitStageParams, _>(req, |wm, p| {
+                let ws = require_active_git_workspace(wm, &p.workspace_id)?;
+                wm.git().stage_files(
+                    std::path::Path::new(&ws.path),
+                    &p.paths,
+                    p.unstage.unwrap_or(false),
+                )?;
+                Ok(true)
+            }),
+            "git.commit" => self.with_wm_params::<GitCommitParams, _>(req, |wm, p| {
+                let ws = require_active_git_workspace(wm, &p.workspace_id)?;
+                Ok(wm.git().commit(
+                    std::path::Path::new(&ws.path),
+                    &p.message,
+                    p.amend.unwrap_or(false),
+                )?)
+            }),
+            "git.log" => self.with_wm_params::<GitCommitLogParams, _>(req, |wm, p| {
+                let ws = require_active_git_workspace(wm, &p.workspace_id)?;
+                Ok(wm
+                    .git()
+                    .commit_log(std::path::Path::new(&ws.path), p.limit.unwrap_or(40))?)
+            }),
+            "git.blame" => self.with_wm_params::<GitBlameParams, _>(req, |wm, p| {
+                let ws = require_active_git_workspace(wm, &p.workspace_id)?;
+                Ok(wm
+                    .git()
+                    .blame_line(std::path::Path::new(&ws.path), &p.relative_path, p.line)?)
+            }),
+            "git.hostedReview" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
+                let ws = require_active_git_workspace(wm, &p.id)?;
+                let branch = wm
+                    .git()
+                    .current_branch(std::path::Path::new(&ws.path))
+                    .ok()
+                    .flatten();
+                Ok(detect_hosted_review_for_worktree(
+                    wm.git(),
+                    std::path::Path::new(&ws.path),
+                    branch.as_deref(),
+                ))
+            }),
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,
@@ -451,6 +590,8 @@ impl HarpiaRuntime {
                     | crate::workspaces::WorkspaceError::EmptyName
                     | crate::workspaces::WorkspaceError::NotAWorktree(_)
                     | crate::workspaces::WorkspaceError::NotATaskFolder(_)
+                    | crate::workspaces::WorkspaceError::ArchivedWorkspace(_)
+                    | crate::workspaces::WorkspaceError::FileService(_)
                     | crate::workspaces::WorkspaceError::ProjectNotFound(_)
                     | crate::workspaces::WorkspaceError::WorkspaceNotFound(_)
                     | crate::workspaces::WorkspaceError::MemberNotFound(_)
@@ -530,6 +671,22 @@ impl HarpiaRuntime {
 
         serialize_ok(req.id, &result)
     }
+}
+
+fn require_active_git_workspace(
+    wm: &WorkspaceManager,
+    workspace_id: &str,
+) -> Result<harpia_protocol::WorkspaceRecord, crate::workspaces::WorkspaceError> {
+    let ws = wm.storage().get_workspace(workspace_id)?.ok_or_else(|| {
+        crate::workspaces::WorkspaceError::WorkspaceNotFound(workspace_id.to_owned())
+    })?;
+    if ws.is_archived {
+        return Err(crate::workspaces::WorkspaceError::ArchivedWorkspace(ws.id));
+    }
+    if ws.kind != harpia_protocol::WorkspaceKind::Worktree {
+        return Err(crate::workspaces::WorkspaceError::NotAWorktree(ws.name));
+    }
+    Ok(ws)
 }
 
 fn pty_err_response(id: String, err: PtyError) -> RpcResponse {

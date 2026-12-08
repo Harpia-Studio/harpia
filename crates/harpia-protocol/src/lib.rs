@@ -1,5 +1,6 @@
 pub mod binary;
 pub mod channel;
+pub mod editor;
 pub mod rpc;
 pub mod terminal;
 pub mod workspace;
@@ -8,6 +9,13 @@ pub use binary::{
     BINARY_HEADER_LEN, BINARY_MAGIC, BINARY_VERSION, BinaryError, BinaryFrame, BinaryOpcode,
 };
 pub use channel::{AppChannel, ChannelIdentity};
+pub use editor::{
+    EditorDirtyStateParams, FileTreeEntry, ForgeProvider, GitBlameInfo, GitBlameParams,
+    GitChangedFile, GitCommitLogEntry, GitCommitLogParams, GitCommitParams, GitDiffMode,
+    GitDiffParams, GitDiffResult, GitStageParams, HostedReviewInfo, ListDirParams,
+    ReadWorkspaceFileParams, ReadWorkspaceFileResult, WriteWorkspaceFileParams,
+    WriteWorkspaceFileResult,
+};
 pub use rpc::{
     HostTarget, PROTOCOL_VERSION, PingParams, PingResult, RpcError, RpcErrorCode, RpcRequest,
     RpcResponse, SubsystemStatus, SystemInfo,

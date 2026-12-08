@@ -99,31 +99,22 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 **Goal:** Full native code editing, single & combined multi-file AI diff review with inline notes, specialized document viewers, and multi-forge PR/MR workflows.
 
 ### Phase 3.1 — Code Editor, Autosave & File Lifecycle
-- [ ] `MonacoEditor` with word wrap, EOL, whitespace, unicode highlight, format-on-save, final newline, gutter context menu, contextual path+line copy, large-paste guard, and view-state persistence.
-- [ ] Debounced autosave, self-write registry, watcher reload coalescer, external file change banner & compare dialog, deleted-file handling, untitled rename, and drag-and-drop file open.
-- [ ] Quick Open (`Cmd+P`), global Ripgrep search panel, file explorer tree, notes, script editor, external editor launch (`VS Code`, `Zed`, custom), and unsaved-editor `SafetyHoldProvider` wiring.
+- [x] Core code editor workbench (`CodeAndDiffWorkbench`), file explorer tree, SHA-256 CAS atomic saves preserving POSIX permissions, binary/non-UTF-8/truncated read-only guards, `.git/` & symlink escape denial, global Ripgrep search panel, and fail-closed `UnsavedEditorHoldRegistry` `SafetyHoldProvider` wiring.
+- [ ] `MonacoEditor` upgrade with word wrap, EOL, whitespace, unicode highlight, format-on-save, final newline, gutter context menu, contextual path+line copy, large-paste guard, and view-state persistence.
+- [ ] Debounced autosave, self-write registry, watcher reload coalescer, external file change banner & compare dialog, deleted-file handling, untitled rename, drag-and-drop file open, Quick Open (`Cmd+P`), notes, script editor, and external editor launch (`VS Code`, `Zed`, custom).
 
 ### Phase 3.2 — Diff Review, Inline Comments & Conflict Resolution
-- [ ] Single-file `DiffViewer` (inline & side-by-side, collapse unchanged regions, whitespace toggle, encoding selector, `ImageDiffViewer`, large-diff fallback).
-- [ ] Virtualized multi-file `CombinedDiffViewer` (`uncommitted`, `branch`, `all`, `commit` modes) with collapsible file-tree sidebar, on-demand section loader, inline editing/save inside diffs, and commit header view.
-- [ ] Inline agent/tool diff cards (`@pierre/diffs`), inline review comments/annotations, `SendNotesMenu` to send review notes directly to an agent, and file-reviewed tracking.
-- [ ] Dedicated 3-way `ConflictReview` surface with conflict file tree, conflict navigation, and Monaco decorations.
-- [ ] Interactive `GitGraphTab` (commit graph, ref menu, branch/author/message filters, checkout/cherry-pick/revert/diff actions) and live line `GitBlame` feeding the status bar.
+- [x] Diff & Source Control workbench (`uncommitted`, `staged`, `branch` modes with dynamic base-ref resolution, UTF-8-safe 2 MiB truncation, `--porcelain=v2 -z` changed-files list), interactive `GitGraphTab` commit log (unborn-HEAD safe), and live line `GitBlame` in the editor header.
+- [ ] Single-file `DiffViewer` (side-by-side, collapse unchanged regions, whitespace toggle, encoding selector, `ImageDiffViewer`), virtualized multi-file `CombinedDiffViewer` (`all`, `commit` modes, inline editing inside diffs), `@pierre/diffs` inline agent diff cards, inline review comments/annotations + `SendNotesMenu`, and dedicated 3-way `ConflictReview` surface.
 
 ### Phase 3.3 — Rich Markdown & Specialized Document Viewers
+- [x] Built-in Markdown preview, CSV table viewer, and Jupyter Notebook (`.ipynb`) cell/output viewer in `CodeAndDiffWorkbench`.
 - [ ] **TipTap Rich Markdown Editor:** slash menu (`/`), formatting toolbar, tables, task lists, `<details>`, lowlight code blocks, `@` doc-links, emoji completion, image paste/drop/picker, lossless block reconciliation, spellcheck, and inline review annotations.
-- [ ] **Markdown & HTML Preview:** web-worker renderer, TOC sidebar, frontmatter toggle, scroll sync, Mermaid diagram viewer/modal (pan/zoom), and PDF export.
-- [ ] **Jupyter Notebooks (`.ipynb`):** cell editors, MIME/HTML/ANSI/image outputs, Python environment discovery, and `ipykernel` execution bridge (`execute`, `interrupt`, `shutdown`).
-- [ ] **CSV Viewer/Editor:** auto-delimiter detection, editable `CsvGrid` with clipboard/selection, and worker-backed `CsvPagedViewer` for large files.
-- [ ] **PDF Viewer:** `pdf.js` range transport, find (`Cmd+F`), zoom persistence, and interactive PDF form filling/drafts.
-- [ ] **Media Viewers:** `ImageViewer` (pan/zoom, PNG export, carousel), SVG viewer, audio/video `MediaViewer`, and binary open-in-default-app.
+- [ ] **Advanced Document & Media Viewers:** Mermaid diagram pan/zoom modal, PDF export, `ipykernel` live execution bridge, editable `CsvGrid` / paged worker CSV, `pdf.js` viewer with form filling, `ImageViewer` (pan/zoom, PNG export, carousel), SVG viewer, audio/video `MediaViewer`, and binary open-in-default-app.
 
 ### Phase 3.4 — Source Control & Multi-Forge PR/MR Workflows
-- [ ] Staging, commit, amend, branch management, base-ref picker, detached HEAD badge, AI commit/PR message generator with `{variable}` recipe chips, and PR template + linked-issue parsing.
-- [ ] Unified `HostedReviewInfo` abstraction with lookup caching, pacing, rate-limit budget floor, and merged-head equivalence checks.
-- [ ] **GitHub:** multi-account `gh`/token auth, GHES, PR CRUD, stacked PRs (`createStackedHostedReview`), merge/auto-merge, review threads + resolution + reactions, file-viewed sync, CI check runs + job logs + "Fix with AI", `pr-watch` live SQLite watcher, issues, and GitHub Projects v2 GraphQL.
-- [ ] **GitLab:** known-host probing, MR CRUD/diffs/discussions/approvals, pipeline job graph & mutations, issues & work items.
-- [ ] **Bitbucket, Azure DevOps & Gitea:** auth, repo ref resolution, branch PR lookup/creation, build/commit status checks.
+- [x] Staging/unstaging (including unborn-HEAD repos), commit & amend, unified `HostedReviewInfo` detection & credential-redacted review URL generation across all 5 forges (GitHub, GitLab, Bitbucket, Azure DevOps HTTPS/SSH v3/`visualstudio.com`, Gitea/Codeberg).
+- [ ] Branch management, base-ref picker, detached HEAD badge, AI commit/PR message generator with `{variable}` recipe chips, PR template + linked-issue parsing, and live Forge API CRUD (GitHub multi-account PRs/stacked PRs/checks/`pr-watch`/Projects v2, GitLab MRs/pipelines, Bitbucket/Azure DevOps/Gitea status checks; depends on Milestone 5 Vault/Auth).
 
 ---
 

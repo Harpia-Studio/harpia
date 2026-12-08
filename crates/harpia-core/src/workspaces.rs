@@ -66,6 +66,10 @@ pub enum WorkspaceError {
     NotATaskFolder(String),
     #[error("safety hold registry lock poisoned (fail-closed)")]
     HoldLockPoisoned,
+    #[error("file error: {0}")]
+    FileService(#[from] crate::files::FileServiceError),
+    #[error("workspace '{0}' is archived; restore it before modifying or running git operations")]
+    ArchivedWorkspace(String),
 }
 
 /// Pluggable fail-closed safety hold provider consulted by `WorkspaceManager::run_cleanup`.

@@ -210,10 +210,15 @@ pub fn atomic_write_file(target: &Path, bytes: &[u8]) -> Result<(), FsGuardError
     );
     let tmp_path = parent.join(tmp_name);
 
+    let existing_perms = fs::metadata(target).ok().map(|m| m.permissions());
+
     let write_res = (|| -> std::io::Result<()> {
         let mut file = fs::File::create(&tmp_path)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        if let Some(perms) = existing_perms {
+            let _ = fs::set_permissions(&tmp_path, perms);
+        }
         rename_with_retry(&tmp_path, target, 4)?;
         Ok(())
     })();
