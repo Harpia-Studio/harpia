@@ -1,3 +1,4 @@
+import { SettingsHubShell } from '../redesign/SettingsHubShell'
 import { runtimeTargetEnvironmentId } from '@/runtime/rpc/targets/runtime-client-target'
 import { SettingsHeader } from '../navigation/SettingsHeader'
 import { PROJECT_SETTINGS_SECTION_ID } from '../navigation/settings-navigation-types'
@@ -92,6 +93,13 @@ export function renderSettingsLoading(
 }
 
 export function renderSettingsPage(
+  context: SettingsRenderContext,
+  _t: Translate = translate
+): React.JSX.Element {
+  return <SettingsHubShell context={context} />
+}
+
+export function renderLegacySettingsPage(
   context: SettingsRenderContext,
   t: Translate = translate
 ): React.JSX.Element {

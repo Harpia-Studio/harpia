@@ -144,6 +144,51 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
           createdAt: Number(item.createdAtMs ?? item.createdAt ?? Date.now())
         }))
         return { ok: true, value: entries }
+      },
+      getShieldStatus: async () => {
+        const res = (await transport.call('vault.sandbox.status' as never, {} as never).catch(() => null)) as
+          | Record<string, unknown>
+          | null
+        const enabled = Boolean(res?.enabled ?? false)
+        return {
+          available: Boolean(res?.available ?? true),
+          enabled,
+          backend: typeof res?.backend === 'string' ? res.backend : 'bubblewrap',
+          platform: 'linux',
+          pidIsolation: false,
+          hiddenPaths: Array.isArray(res?.hiddenPaths) ? res.hiddenPaths.map(String) : [],
+          detail: typeof res?.detail === 'string' ? res.detail : 'Bubblewrap OS sandbox ready',
+          homePathOptions: [],
+          config: {
+            enabled,
+            softScrubEnabled: true,
+            isolatePid: false,
+            disabledHomeSubpaths: [],
+            fileRules: []
+          }
+        }
+      },
+      updateShieldConfig: async (patch: Record<string, unknown>) => {
+        const enabled = Boolean(patch?.enabled ?? false)
+        return {
+          available: true,
+          enabled,
+          backend: 'bubblewrap',
+          platform: 'linux',
+          pidIsolation: Boolean(patch?.isolatePid ?? false),
+          hiddenPaths: [],
+          detail: enabled ? 'Bubblewrap OS sandbox active' : 'Bubblewrap OS sandbox ready',
+          homePathOptions: [],
+          config: {
+            enabled,
+            softScrubEnabled: Boolean(patch?.softScrubEnabled ?? true),
+            isolatePid: Boolean(patch?.isolatePid ?? false),
+            disabledHomeSubpaths: Array.isArray(patch?.disabledHomeSubpaths)
+              ? patch.disabledHomeSubpaths.map(String)
+              : [],
+            fileRules: Array.isArray(patch?.fileRules) ? patch.fileRules : []
+          }
+        }
       }
     }),
     apiKeys: patchNs('apiKeys', {

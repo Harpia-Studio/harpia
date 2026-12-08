@@ -144,6 +144,17 @@ export function buildCapabilitySettingsSections(
           }
         ]
       : []),
+    {
+      id: 'api-keys',
+      title: t('settings.secretsVault.title', 'Secrets & Vault'),
+      description: t(
+        'settings.secretsVault.description',
+        'Sealed CLI credentials, API keys, global/project/folder secrets, and OS sandbox isolation for agents.'
+      ),
+      icon: Shield,
+      searchEntries: [...getCliVaultPaneSearchEntries(t), ...getApiKeysPaneSearchEntries(t)],
+      group: 'security'
+    },
     ...(showDesktopOnlySettings
       ? [
           {
@@ -155,17 +166,6 @@ export function buildCapabilitySettingsSections(
             ),
             icon: MousePointerClick,
             searchEntries: getComputerUsePaneSearchEntries(),
-            group: 'capabilities'
-          },
-          {
-            id: 'api-keys',
-            title: t('settings.secretsVault.title', 'Secrets & Vault'),
-            description: t(
-              'settings.secretsVault.description',
-              'Sealed CLI credentials, API keys, global/project/folder secrets, and OS sandbox isolation for agents.'
-            ),
-            icon: Shield,
-            searchEntries: [...getCliVaultPaneSearchEntries(t), ...getApiKeysPaneSearchEntries(t)],
             group: 'capabilities'
           },
           {
