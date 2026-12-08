@@ -601,5 +601,53 @@ fn cli_live_server_url_terminal_stdin_secrets_and_cli_run_work_end_to_end() {
         })
     );
 
+    // Milestone 7 CLI commands over remote --url: orchestration, bot, automations, connectors
+    assert!(
+        run_remote(&[
+            "orchestration",
+            "run-create",
+            "CLI M7 Run",
+            "--workspace-id",
+            &ws_id,
+        ])
+        .is_ok_and(|o| o.status.success())
+    );
+    assert!(run_remote(&["orchestration", "run-list"]).is_ok_and(|o| {
+        o.status.success() && String::from_utf8_lossy(&o.stdout).contains("CLI M7 Run")
+    }));
+    assert!(
+        run_remote(&["bot", "create", "OpsBot", "--folder", "opsbot"])
+            .is_ok_and(|o| o.status.success())
+    );
+    assert!(
+        run_remote(&[
+            "automations",
+            "create",
+            "TickTest",
+            "--interval-secs",
+            "60",
+            "--prompt",
+            "Check health",
+        ])
+        .is_ok_and(|o| o.status.success())
+    );
+    assert!(run_remote(&["automations", "tick"]).is_ok_and(|o| o.status.success()));
+    assert!(
+        run_remote(&[
+            "connectors",
+            "config-add",
+            "linear",
+            "Harpia",
+            "--vault-secret-name",
+            "LINEAR_API_TOKEN",
+            "--base-url",
+            "https://api.linear.app",
+        ])
+        .is_ok_and(|o| o.status.success())
+    );
+    assert!(
+        run_remote(&["connectors", "waka-time-record", "harpia"]).is_ok_and(|o| o.status.success())
+    );
+
     let _ = std::fs::remove_dir_all(&base);
 }

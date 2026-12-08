@@ -1433,3 +1433,417 @@ pub async fn handle_audit(
         }
     }
 }
+
+#[derive(Debug, Subcommand)]
+pub enum OrchestrationAction {
+    /// Create a new orchestration DAG run
+    RunCreate {
+        objective: String,
+        #[arg(long)]
+        workspace_id: String,
+        #[arg(long, default_value_t = 3)]
+        concurrency_cap: u32,
+    },
+    /// List orchestration runs
+    RunList,
+    /// Create a task node inside an orchestration run
+    TaskCreate {
+        run_id: String,
+        title: String,
+        #[arg(long, allow_hyphen_values = true)]
+        spec: String,
+        #[arg(long = "dep")]
+        deps: Vec<String>,
+    },
+    /// List tasks for a run
+    TaskList { run_id: String },
+    /// List decision gates for a run
+    GateList { run_id: String },
+    /// Resolve a pending decision gate
+    GateResolve { gate_id: String, resolution: String },
+    /// List mailbox messages for a run
+    MailList {
+        run_id: String,
+        #[arg(long)]
+        to_handle: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BotAction {
+    /// Create an autonomous bot home (AGENTS.md, CLAUDE.md, SOUL.md, MEMORY.md)
+    Create {
+        name: String,
+        #[arg(long)]
+        folder: Option<String>,
+        #[arg(long, allow_hyphen_values = true)]
+        persona: Option<String>,
+    },
+    /// List registered bots
+    List,
+    /// Snapshot a bot's MEMORY.md lines with SHA-256 anchors
+    MemorySnapshot { bot_id: String },
+    /// Create a tracked bot item
+    ItemCreate {
+        bot_id: String,
+        title: String,
+        #[arg(long, allow_hyphen_values = true)]
+        ask: Option<String>,
+        #[arg(long)]
+        link: Option<String>,
+    },
+    /// List tracked items for a bot
+    ItemList { bot_id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AutomationAction {
+    /// Create a scheduled or event-triggered automation
+    Create {
+        name: String,
+        #[arg(long, default_value = "interval")]
+        schedule_kind: String,
+        #[arg(long)]
+        interval_secs: Option<u64>,
+        #[arg(long)]
+        cron_expr: Option<String>,
+        #[arg(long)]
+        event_kind: Option<String>,
+        #[arg(long, allow_hyphen_values = true)]
+        prompt: String,
+    },
+    /// List automations
+    List,
+    /// Evaluate one due-run scheduler tick
+    Tick,
+    /// List run history for an automation
+    Runs { automation_id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConnectorAction {
+    /// Register an external tracker/connector config (stores Vault secret reference only)
+    ConfigAdd {
+        provider: String,
+        label: String,
+        #[arg(long)]
+        vault_secret_name: String,
+        #[arg(long)]
+        base_url: Option<String>,
+    },
+    /// List registered connector configs
+    ConfigList,
+    /// Record a WakaTime heartbeat
+    WakaTimeRecord {
+        project: String,
+        #[arg(long, default_value = "session")]
+        entity: String,
+    },
+    /// List recent WakaTime heartbeats
+    WakaTimeList {
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
+}
+
+pub async fn handle_orchestration(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: OrchestrationAction,
+) -> ExitCode {
+    match action {
+        OrchestrationAction::RunCreate {
+            objective,
+            workspace_id,
+            concurrency_cap,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "orchestration.run.create",
+                serde_json::json!({
+                    "objective": objective,
+                    "workspaceId": workspace_id,
+                    "coordinatorHandle": null,
+                    "concurrencyCap": concurrency_cap
+                }),
+                false,
+            )
+            .await
+        }
+        OrchestrationAction::RunList => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "orchestration.run.list",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        OrchestrationAction::TaskCreate {
+            run_id,
+            title,
+            spec,
+            deps,
+        } => {
+            let deps_opt = if deps.is_empty() { None } else { Some(deps) };
+            dispatch_rpc(
+                runtime,
+                url,
+                "orchestration.task.create",
+                serde_json::json!({
+                    "runId": run_id,
+                    "title": title,
+                    "spec": spec,
+                    "deps": deps_opt,
+                    "depth": 0
+                }),
+                false,
+            )
+            .await
+        }
+        OrchestrationAction::TaskList { run_id } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "orchestration.task.list",
+                serde_json::json!({ "runId": run_id }),
+                false,
+            )
+            .await
+        }
+        OrchestrationAction::GateList { run_id } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "orchestration.gate.list",
+                serde_json::json!({ "runId": run_id }),
+                false,
+            )
+            .await
+        }
+        OrchestrationAction::GateResolve {
+            gate_id,
+            resolution,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "orchestration.gate.resolve",
+                serde_json::json!({ "gateId": gate_id, "resolution": resolution }),
+                false,
+            )
+            .await
+        }
+        OrchestrationAction::MailList { run_id, to_handle } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "orchestration.mail.list",
+                serde_json::json!({ "runId": run_id, "toHandle": to_handle }),
+                false,
+            )
+            .await
+        }
+    }
+}
+
+pub async fn handle_bot(runtime: &HarpiaRuntime, url: Option<&str>, action: BotAction) -> ExitCode {
+    match action {
+        BotAction::Create {
+            name,
+            folder,
+            persona,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "bot.create",
+                serde_json::json!({
+                    "name": name,
+                    "folder": folder,
+                    "persona": persona,
+                    "defaultAgentId": null
+                }),
+                false,
+            )
+            .await
+        }
+        BotAction::List => {
+            dispatch_rpc(runtime, url, "bot.list", serde_json::Value::Null, false).await
+        }
+        BotAction::MemorySnapshot { bot_id } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "bot.memory.snapshot",
+                serde_json::json!({ "botId": bot_id }),
+                false,
+            )
+            .await
+        }
+        BotAction::ItemCreate {
+            bot_id,
+            title,
+            ask,
+            link,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "bot.item.create",
+                serde_json::json!({
+                    "botId": bot_id,
+                    "title": title,
+                    "askPrompt": ask,
+                    "askOptions": null,
+                    "linkedRef": link
+                }),
+                false,
+            )
+            .await
+        }
+        BotAction::ItemList { bot_id } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "bot.item.list",
+                serde_json::json!({ "botId": bot_id }),
+                false,
+            )
+            .await
+        }
+    }
+}
+
+pub async fn handle_automation(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: AutomationAction,
+) -> ExitCode {
+    match action {
+        AutomationAction::Create {
+            name,
+            schedule_kind,
+            interval_secs,
+            cron_expr,
+            event_kind,
+            prompt,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "automation.create",
+                serde_json::json!({
+                    "name": name,
+                    "scheduleKind": schedule_kind,
+                    "cronExpr": cron_expr,
+                    "intervalSecs": interval_secs,
+                    "onceDeadlineMs": null,
+                    "eventKind": event_kind,
+                    "filterTextContains": null,
+                    "filterFromOwnerOnly": false,
+                    "targetWorkspaceId": null,
+                    "targetBotId": null,
+                    "prompt": prompt
+                }),
+                false,
+            )
+            .await
+        }
+        AutomationAction::List => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "automation.list",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        AutomationAction::Tick => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "automation.tick",
+                serde_json::json!({}),
+                false,
+            )
+            .await
+        }
+        AutomationAction::Runs { automation_id } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "automation.runs",
+                serde_json::json!({ "automationId": automation_id }),
+                false,
+            )
+            .await
+        }
+    }
+}
+
+pub async fn handle_connector(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: ConnectorAction,
+) -> ExitCode {
+    match action {
+        ConnectorAction::ConfigAdd {
+            provider,
+            label,
+            vault_secret_name,
+            base_url,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "connector.config.add",
+                serde_json::json!({
+                    "provider": provider,
+                    "label": label,
+                    "vaultSecretName": vault_secret_name,
+                    "baseUrl": base_url
+                }),
+                false,
+            )
+            .await
+        }
+        ConnectorAction::ConfigList => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "connector.config.list",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        ConnectorAction::WakaTimeRecord { project, entity } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "wakatime.heartbeat.record",
+                serde_json::json!({
+                    "project": project,
+                    "entity": entity,
+                    "source": "cli"
+                }),
+                false,
+            )
+            .await
+        }
+        ConnectorAction::WakaTimeList { limit } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "wakatime.heartbeat.list",
+                serde_json::json!({ "limit": limit }),
+                false,
+            )
+            .await
+        }
+    }
+}

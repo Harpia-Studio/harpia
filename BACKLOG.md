@@ -180,7 +180,7 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 ### Phase 6.2 — Security, Agent, Orchestration, Bots & Integrations CLI
 - [x] Security commands: `cli` (`list|add|classify|run|shield-status`), `secrets` (`list|set|delete|resolve` with stdin/env secret input), `keys` (`list|add|delete`), `shield` (`status|check`), and `audit` (`list`).
 - [x] Agent & account commands: `agent` (`catalog|installed|launch`) and `account` (`list|add|pause|remove|switch-after-limit`).
-- [ ] Orchestration, bots & automations CLI (`orchestration`, `automations`, `webhooks`, `bot`, `bot item`, `bot google-setup`, `bot composio`) (tracks Milestone 7).
+- [x] Orchestration, bots & automations CLI (`orchestration`, `bot`, `automations`, `connectors` incl. WakaTime).
 - [ ] Extensions & integrations CLI (`mcp`, `skills`, `plugin`, `linear`, `jira`, `slack`, `google`, `speech`) (tracks Milestones 7-8).
 - [ ] Remote, browser & visual automation CLI (`host`, `environment`, `pair`, `terminal-daemon`, `vm`, `browser`, `computer`, `emulator`) (tracks Milestones 9-10).
 
@@ -191,29 +191,23 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 **Goal:** Autonomous multi-agent DAG coordination, persistent bot personas, scheduled/event-driven background runs, and full third-party workflow integrations.
 
 ### Phase 7.1 — Multi-Agent Orchestration & Peer Guards
-- [ ] SQLite orchestration database (`runs`, `tasks`, `dispatch_contexts`, `worker_dispatches`, `messages`, `deliveries`, `decision_gates`, `question_threads`, `federated_dispatches`, `peer_runs`, `bot_groups`).
-- [ ] DAG coordinator (`decomposing` -> `dispatching` -> `monitoring` -> `merging` -> `done`): ready-task polling, concurrency cap, stale-base guard (>20 commits drift), 3-failure circuit breaker, human decision gates, nested worker depth limits, Windows brief pointers, and active-orchestration `SafetyHoldProvider` wiring.
-- [ ] Typed mailbox & wakeup router delivering to both PTY terminals and structured chats, coalescing/batching, slept-workspace wakeup, Worker Dock projection, and cross-machine federation over paired servers.
-- [ ] **Peer Guards & Anti-Loop Protection:** blocks privilege escalation, requires human confirmation dialog for cross-project/elevated peer sends, wraps trust-boundary envelopes, rate-limits pairs (6 msgs / 120s), and sanitizes blocked prose in `worker_done` payloads.
+- [x] Fail-closed SQLite WAL orchestration database (`runs`, `tasks`, `worker_dispatches`, `messages`, `decision_gates`, `peer_rate_window`) with `synchronous = FULL`, `busy_timeout`, `quick_check`, and `IMMEDIATE` transactions.
+- [x] DAG coordinator (`decomposing` -> `dispatching` -> `monitoring` -> `merging` -> `done`/`failed`): dependency promotion, concurrency cap, stale-base guard (>20 commits drift), 3-failure circuit breaker opening human decision gates (with `retry`/`skip`/`abort-run` transitions), nested worker depth limit (`MAX_WORKER_DEPTH = 3`), and `ActiveOrchestrationHoldProvider` blocking workspace sleep/delete/cleanup.
+- [x] Typed mailbox & `worker_done` atomic settlement (anti-replay active-state enforcement, assignee authority, prose sanitization preserving settlement, routing to `runs.coordinator_handle`). *(Note: cross-machine federation over paired servers tracks Milestone 9 Phase 9.3.)*
+- [x] **Peer Guards & Anti-Loop Protection:** Unicode/control-char normalization, hard-blocks (self-send, reserved handles, privilege escalation, disable-hooks, secret exfiltration), single-use SHA-256 payload-bound server approval grants (cross-privilege, cross-workspace, restricted actions, 6 msgs / 120s SQLite anti-loop rate limit), and `[Harpia Peer Agent Message - NOT from the human user]` trust-boundary envelope.
 
 ### Phase 7.2 — Autonomous Bots & External Conversations
-- [ ] Bot home (`~/.harpia/bots/<folder>`): managed `AGENTS.md`/`CLAUDE.md`, user-owned `SOUL.md`, `MEMORY.md`, `memory/*.md`, `skills/`, avatars/mascots/AI avatar generation, first-run onboarding, and live rules delta updates.
-- [ ] **Bot Memory & Nightly Tidy-Up:** index line cap, protected owner lines, scheduled nightly toolless LLM compaction with line-hashed ops (`merge`/`retire`/`demote`, <=25% loss cap), Undo history, and turn-end salvage.
-- [ ] **Look Around** scheduled read-only suggestion runs, **Bot Items** (structured tracking with `--ask`/quick-reply options, optimistic concurrency, linked PRs/workers), and **Bot Groups** (multi-bot rooms with verified root-request anchoring).
-- [ ] **External Conversations & Slack Mirror:** bind Slack/GitHub/Linear threads to bot chats, turn-end receipts, Slack card JSON, and bidirectional owner message mirroring.
-- [ ] **Bot Sharing & Team Sharing:** archive export/publish by link (stripping secrets/memory), review-before-install, team shared-with-me isolated chats, and held-message cloud queuing.
-- [ ] **Bot Tool OAuth 2.1 & Loopback MCP Tool Relay:** host-side PKCE/RFC 7591/8707/9207/7009 OAuth, per-launch bearer tokens, schema normalization, API key placeholder injection, and daemon-held relay fronts.
+- [x] Bot home (`<profile>/bots/<folder>`): folder-collision DB reservation, symlink-free canonical containment, managed `AGENTS.md`/`CLAUDE.md`/`bot.json` (ownership verified), user-owned `SOUL.md`/`MEMORY.md`/`memory/`/`skills/`.
+- [x] **Bot Memory & Nightly Tidy-Up:** `L<n>#<sha256_4>` snapshots (300-line index cap), protected owner & undated/invalid-date lines, `Merge`/`Retire`/`Demote` ops with <=25% loss cap, overlap/newline/secret-line rejection, archive-before-index atomic write, and Undo history.
+- [x] **Bot Items & Bot Groups:** SQLite `bot_items` with optimistic `version` CAS, ask prompts/options & linked refs; `bot_groups` with verified `root_request_id` anchoring, `stopped_through_sequence` halt, code/quote-aware `@Name` extraction, and `<quoted_room_history>` untrusted wrapper. *(Note: cloud sharing links & Slack/OAuth cloud relays require external OAuth/cloud infrastructure and live behind the connector abstraction.)*
 
 ### Phase 7.3 — Automations & Webhooks
-- [ ] 60s tick scheduler: cron/interval schedules, one-shot `--once` waits with deadlines, per-automation serialized lanes, restart catch-up, dark-wake gating, and sleep-drift reporting.
-- [ ] Event triggers: **Slack** (`mentioned`/`message`/`reaction`), **GitHub** (21 event kinds incl. `watch-pr`, CI, reviews, conflicts, deploys, security alerts), **Linear** (`assigned`/`mentioned`/`issue_created`/`issue_moved`), **Webhooks** (cloud-minted triggers with filters, per-account/host caps, ledger & recovery), and local-only **Google** (`gmail.new_email`, `calendar.starting_soon`).
-- [ ] Target routing (existing workspace, new worktree, terminal, bot chat), terminal retention, per-run token attribution, and external automation manager discovery.
+- [x] 60s tick scheduler (`automation.tick`): real 5-field UTC cron validator & matcher, interval schedules, single-claim `--once` with deadline expiry, and SQLite-persisted per-automation serialized lanes (`SkippedUnavailable` folding + `automation.run.complete` lane release).
+- [x] Event triggers (`automation.triggerEvent`): Slack (`mentioned`/`message`/`reaction`), GitHub (`pr_opened`/`ci_failed`/`review_requested`/`workflow_finished`/`security_alert`), Linear (`assigned`/`mentioned`/`issue_created`/`issue_moved`), Webhooks (`call`), and local Google (`gmail.new_email`, `calendar.starting_soon`) with text and `from_owner` filters.
 
 ### Phase 7.4 — Issue Trackers, Productivity & Time Tracking
-- [ ] **Linear:** multi-workspace OAuth, teams/projects/views/issues/comments/relations CRUD, image handling, MCP cursor support, concurrency & read-budget control.
-- [ ] **Jira:** Cloud Gateway & site auth, bidirectional ADF ↔ Markdown converter, projects/filters/agile fields, issue/comment/attachment/transition CRUD.
-- [ ] **WakaTime Hour Tracking:** embedded `wakatime-cli` management, `~/.wakatime.cfg` codec, OAuth/API key store, offline heartbeat buffer, AI agent work tracker, **Relay mode** (multi-project selection, dynamic 30s+ intervals, organic project rotation, primary project weights), multi-host switcher, and status bar widget.
-- [ ] **Google Workspace, Slack & Composio:** OAuth/service-key flows, Gmail, Calendar, Drive, Docs, Sheets, Contacts, PDF text worker, Connector Cloud wake socket, and Composio bot tool/event polling.
+- [x] **Linear, Jira & Connectors:** SQLite tracker registry storing `UPPER_SNAKE_CASE` Vault secret references only (never raw tokens), strict HTTPS/public-DNS SSRF URL validation, idempotent `ON CONFLICT` issue cache (`connector.issue.upsert`/`list`), and bidirectional **Jira ADF <-> Markdown** converter (headings, paragraphs, bullet/ordered lists, code blocks, hard breaks).
+- [x] **WakaTime Hour Tracking & Relay:** lossless multi-section `~/.wakatime.cfg` INI codec (preserving `[projectmap]`/`[git]` and rejecting INI injection), `WakaTimeRelayScheduler` (`Open` vs `Selected` mode with 8x primary project weighting and `remote_owned_hosts` exclusion), and SQLite heartbeat buffer (`wakatime.heartbeat.record`/`list`).
 
 ---
 

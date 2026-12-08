@@ -1,10 +1,14 @@
 pub mod agents_catalog;
 pub mod agents_store;
+pub mod automations;
+pub mod bots;
+pub mod connectors;
 pub mod files;
 pub mod forges;
 pub mod fs_guard;
 pub mod git;
 pub mod git_scheduler;
+pub mod orchestration;
 pub mod policy;
 pub mod profiles;
 pub mod search;
@@ -44,10 +48,14 @@ use crate::agents_catalog::{
     build_launch_spec, builtin_agent_catalog, detect_installed_agents, find_agent_definition,
 };
 use crate::agents_store::{AgentJournalStore, AgentStoreError};
+use crate::automations::AutomationStore;
+use crate::bots::BotStore;
+use crate::connectors::{ConnectorStore, jira_adf_to_markdown, markdown_to_jira_adf};
 use crate::files::{
     UnsavedEditorHoldRegistry, list_workspace_dir, read_workspace_file, write_workspace_file,
 };
 use crate::forges::detect_hosted_review_for_worktree;
+use crate::orchestration::{ActiveOrchestrationHoldProvider, OrchestrationStore};
 use crate::policy::LoadedPolicy;
 use crate::profiles::ProfileRegistry;
 use crate::storage::ProfileStorage;
@@ -56,6 +64,10 @@ use crate::workspaces::{SafetyHoldProvider, WorkspaceManager};
 type CachedWorkspaceManager = Option<(PathBuf, Arc<WorkspaceManager>)>;
 type CachedAgentJournal = Option<(PathBuf, Arc<AgentJournalStore>)>;
 type CachedVaultManager = Option<(PathBuf, Arc<VaultManager>)>;
+type CachedOrchestrationStore = Option<(PathBuf, Arc<OrchestrationStore>)>;
+type CachedBotStore = Option<(PathBuf, Arc<BotStore>)>;
+type CachedAutomationStore = Option<(PathBuf, Arc<AutomationStore>)>;
+type CachedConnectorStore = Option<(PathBuf, Arc<ConnectorStore>)>;
 
 struct TerminalSafetyHold {
     pty: Arc<PtyManager>,
@@ -82,6 +94,10 @@ pub struct HarpiaRuntime {
     workspaces: Arc<Mutex<CachedWorkspaceManager>>,
     agent_journal: Arc<Mutex<CachedAgentJournal>>,
     vault: Arc<Mutex<CachedVaultManager>>,
+    orchestration: Arc<Mutex<CachedOrchestrationStore>>,
+    bots: Arc<Mutex<CachedBotStore>>,
+    automations: Arc<Mutex<CachedAutomationStore>>,
+    connectors: Arc<Mutex<CachedConnectorStore>>,
     pty: Arc<PtyManager>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
 }
@@ -110,6 +126,10 @@ impl HarpiaRuntime {
             workspaces: Arc::new(Mutex::new(None)),
             agent_journal: Arc::new(Mutex::new(None)),
             vault: Arc::new(Mutex::new(None)),
+            orchestration: Arc::new(Mutex::new(None)),
+            bots: Arc::new(Mutex::new(None)),
+            automations: Arc::new(Mutex::new(None)),
+            connectors: Arc::new(Mutex::new(None)),
             pty,
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
         }
@@ -161,8 +181,98 @@ impl HarpiaRuntime {
         );
         let journal = self.agent_journal_for_dir(&active_dir)?;
         wm.register_safety_hold_provider(journal as Arc<dyn SafetyHoldProvider>);
+        let orch = self.orchestration_for_dir(&active_dir)?;
+        wm.register_safety_hold_provider(
+            Arc::new(ActiveOrchestrationHoldProvider::new(orch)) as Arc<dyn SafetyHoldProvider>
+        );
         *guard = Some((active_dir, Arc::clone(&wm)));
         Ok(wm)
+    }
+
+    fn active_profile_dir(&self) -> Result<PathBuf, String> {
+        let registry = ProfileRegistry::new(self.instance_dir.clone());
+        let index = registry.load_index().map_err(|err| err.to_string())?;
+        registry
+            .profile_data_dir(&index.active_profile_id)
+            .map_err(|err| err.to_string())
+    }
+
+    fn orchestration_for_dir(
+        &self,
+        active_dir: &PathBuf,
+    ) -> Result<Arc<OrchestrationStore>, String> {
+        let mut guard = self
+            .orchestration
+            .lock()
+            .map_err(|_| "orchestration lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let store = Arc::new(
+            OrchestrationStore::open(active_dir.join("orchestration.db"))
+                .map_err(|e| e.to_string())?,
+        );
+        *guard = Some((active_dir.clone(), Arc::clone(&store)));
+        Ok(store)
+    }
+
+    pub fn orchestration(&self) -> Result<Arc<OrchestrationStore>, String> {
+        let active_dir = self.active_profile_dir()?;
+        self.orchestration_for_dir(&active_dir)
+    }
+
+    pub fn bots(&self) -> Result<Arc<BotStore>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .bots
+            .lock()
+            .map_err(|_| "bots lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let store = Arc::new(BotStore::open(&active_dir).map_err(|e| e.to_string())?);
+        *guard = Some((active_dir, Arc::clone(&store)));
+        Ok(store)
+    }
+
+    pub fn automations(&self) -> Result<Arc<AutomationStore>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .automations
+            .lock()
+            .map_err(|_| "automations lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let store = Arc::new(
+            AutomationStore::open(active_dir.join("automations.db")).map_err(|e| e.to_string())?,
+        );
+        *guard = Some((active_dir, Arc::clone(&store)));
+        Ok(store)
+    }
+
+    pub fn connectors(&self) -> Result<Arc<ConnectorStore>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .connectors
+            .lock()
+            .map_err(|_| "connectors lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let store = Arc::new(
+            ConnectorStore::open(active_dir.join("connectors.db")).map_err(|e| e.to_string())?,
+        );
+        *guard = Some((active_dir, Arc::clone(&store)));
+        Ok(store)
     }
 
     fn agent_journal_for_dir(
@@ -847,6 +957,315 @@ impl HarpiaRuntime {
                     .list_recent(usize::try_from(p.limit.unwrap_or(50)).unwrap_or(50))
                     .map_err(|e| e.to_string())
             }),
+            // Milestone 7: Orchestration, Bots, Automations & External Connectors
+            "orchestration.run.create" => self
+                .handle_m7_rpc::<harpia_protocol::CreateRunParams, _>(req, |rt, p| {
+                    rt.orchestration()?.create_run(p).map_err(|e| e.to_string())
+                }),
+            "orchestration.run.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.orchestration()?.list_runs().map_err(|e| e.to_string())
+            }),
+            "orchestration.task.create" => self
+                .handle_m7_rpc::<harpia_protocol::CreateTaskParams, _>(req, |rt, p| {
+                    rt.orchestration()?
+                        .create_task(p)
+                        .map_err(|e| e.to_string())
+                }),
+            "orchestration.task.list" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let run_id = p
+                        .get("runId")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing runId".to_owned())?;
+                    rt.orchestration()?
+                        .list_tasks(run_id)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "orchestration.task.dispatch" => self
+                .handle_m7_rpc::<harpia_protocol::DispatchTaskParams, _>(req, |rt, p| {
+                    rt.orchestration()?
+                        .dispatch_task(p)
+                        .map_err(|e| e.to_string())
+                }),
+            "orchestration.worker.done" => self
+                .handle_m7_rpc::<harpia_protocol::WorkerDoneParams, _>(req, |rt, p| {
+                    rt.orchestration()?
+                        .report_worker_done(p)
+                        .map_err(|e| e.to_string())
+                }),
+            "orchestration.mail.send" => {
+                self.handle_m7_rpc::<harpia_protocol::SendMailParams, _>(req, |rt, p| {
+                    rt.orchestration()?
+                        .send_peer_mail(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "orchestration.mail.list" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let run_id = p
+                        .get("runId")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing runId".to_owned())?;
+                    let to = p.get("toHandle").and_then(|v| v.as_str());
+                    rt.orchestration()?
+                        .list_messages(run_id, to)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "orchestration.gate.list" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let run_id = p
+                        .get("runId")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing runId".to_owned())?;
+                    rt.orchestration()?
+                        .list_gates(run_id)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "orchestration.gate.resolve" => self
+                .handle_m7_rpc::<harpia_protocol::ResolveGateParams, _>(req, |rt, p| {
+                    rt.orchestration()?
+                        .resolve_gate(p)
+                        .map_err(|e| e.to_string())
+                }),
+            "bot.create" => self
+                .handle_m7_rpc::<harpia_protocol::CreateBotParams, _>(req, |rt, p| {
+                    rt.bots()?.create_bot(p).map_err(|e| e.to_string())
+                }),
+            "bot.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.bots()?.list_bots().map_err(|e| e.to_string())
+            }),
+            "bot.memory.snapshot" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let bot_id = p
+                    .get("botId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing botId".to_owned())?;
+                rt.bots()?
+                    .snapshot_memory(bot_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "bot.memory.tidy" => self
+                .handle_m7_rpc::<harpia_protocol::ApplyMemoryTidyParams, _>(req, |rt, p| {
+                    rt.bots()?.apply_memory_tidy(p).map_err(|e| e.to_string())
+                }),
+            "bot.memory.undo" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let bot_id = p
+                    .get("botId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing botId".to_owned())?;
+                let history_id = p
+                    .get("historyId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing historyId".to_owned())?;
+                rt.bots()?
+                    .undo_memory_tidy(bot_id, history_id)
+                    .map_err(|e| e.to_string())?;
+                Ok(true)
+            }),
+            "bot.item.create" => self
+                .handle_m7_rpc::<harpia_protocol::CreateBotItemParams, _>(req, |rt, p| {
+                    rt.bots()?.create_item(p).map_err(|e| e.to_string())
+                }),
+            "bot.item.update" => self
+                .handle_m7_rpc::<harpia_protocol::UpdateBotItemParams, _>(req, |rt, p| {
+                    rt.bots()?.update_item(p).map_err(|e| e.to_string())
+                }),
+            "bot.item.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let bot_id = p
+                    .get("botId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing botId".to_owned())?;
+                rt.bots()?.list_items(bot_id).map_err(|e| e.to_string())
+            }),
+            "bot.group.create" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let name = p
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing name".to_owned())?;
+                let members: Vec<String> = match p.get("memberBotIds") {
+                    None | Some(serde_json::Value::Null) => Vec::new(),
+                    Some(v) => serde_json::from_value(v.clone())
+                        .map_err(|e| format!("invalid memberBotIds: {e}"))?,
+                };
+                rt.bots()?
+                    .create_group(name, members)
+                    .map_err(|e| e.to_string())
+            }),
+            "bot.group.halt" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let group_id = p
+                    .get("groupId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing groupId".to_owned())?;
+                let seq = p
+                    .get("throughSequence")
+                    .and_then(|v| v.as_u64())
+                    .ok_or_else(|| "missing throughSequence".to_owned())?;
+                rt.bots()?
+                    .halt_group_chain(group_id, seq)
+                    .map_err(|e| e.to_string())?;
+                Ok(true)
+            }),
+            "bot.group.post" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let group_id = p
+                    .get("groupId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing groupId".to_owned())?;
+                let root_id = p
+                    .get("rootRequestId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing rootRequestId".to_owned())?;
+                let sender = p
+                    .get("sender")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing sender".to_owned())?;
+                let body = p
+                    .get("body")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing body".to_owned())?;
+                rt.bots()?
+                    .post_group_message(group_id, root_id, sender, body)
+                    .map_err(|e| e.to_string())
+            }),
+            "automation.create" => self
+                .handle_m7_rpc::<harpia_protocol::CreateAutomationParams, _>(req, |rt, p| {
+                    rt.automations()?.create(p).map_err(|e| e.to_string())
+                }),
+            "automation.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.automations()?.list().map_err(|e| e.to_string())
+            }),
+            "automation.tick" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let at_ms = p
+                    .get("atMs")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or_else(crate::storage::now_ms);
+                rt.automations()?
+                    .evaluate_due_runs(at_ms)
+                    .map_err(|e| e.to_string())
+            }),
+            "automation.triggerEvent" => self
+                .handle_m7_rpc::<harpia_protocol::TriggerAutomationEventParams, _>(req, |rt, p| {
+                    rt.automations()?
+                        .trigger_event(p)
+                        .map_err(|e| e.to_string())
+                }),
+            "automation.runs" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let id = p
+                    .get("automationId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing automationId".to_owned())?;
+                rt.automations()?.list_runs(id).map_err(|e| e.to_string())
+            }),
+            "automation.run.complete" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let run_id = p
+                        .get("runId")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing runId".to_owned())?;
+                    let succeeded = p.get("succeeded").and_then(|v| v.as_bool()).unwrap_or(true);
+                    rt.automations()?
+                        .complete_run(run_id, succeeded)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "connector.config.add" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let provider: harpia_protocol::TrackerProvider = p
+                    .get("provider")
+                    .ok_or_else(|| "missing provider".to_owned())
+                    .and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string()))?;
+                let label = p
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing label".to_owned())?;
+                let base_url = p
+                    .get("baseUrl")
+                    .and_then(|v| v.as_str())
+                    .map(ToOwned::to_owned);
+                let secret = p
+                    .get("vaultSecretName")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing vaultSecretName".to_owned())?;
+                rt.connectors()?
+                    .add_tracker_config(provider, label, base_url, secret)
+                    .map_err(|e| e.to_string())
+            }),
+            "connector.config.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.connectors()?
+                    .list_tracker_configs()
+                    .map_err(|e| e.to_string())
+            }),
+            "connector.issue.upsert" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let cfg_id = p
+                    .get("workspaceConfigId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceConfigId".to_owned())?;
+                let provider: harpia_protocol::TrackerProvider = p
+                    .get("provider")
+                    .ok_or_else(|| "missing provider".to_owned())
+                    .and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string()))?;
+                let key = p
+                    .get("key")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing key".to_owned())?;
+                let title = p
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing title".to_owned())?;
+                let desc = p
+                    .get("descriptionMd")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let state = p.get("state").and_then(|v| v.as_str()).unwrap_or("Todo");
+                rt.connectors()?
+                    .upsert_issue(cfg_id, provider, key, title, desc, state)
+                    .map_err(|e| e.to_string())
+            }),
+            "connector.issue.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let cfg_id = p.get("workspaceConfigId").and_then(|v| v.as_str());
+                rt.connectors()?
+                    .list_issues(cfg_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "connector.jira.mdToAdf" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let md = p
+                    .get("markdown")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing markdown".to_owned())?;
+                Ok(markdown_to_jira_adf(md))
+            }),
+            "connector.jira.adfToMd" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let adf = p.get("adf").ok_or_else(|| "missing adf".to_owned())?;
+                Ok(serde_json::json!({ "markdown": jira_adf_to_markdown(adf) }))
+            }),
+            "wakatime.heartbeat.record" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let project = p
+                        .get("project")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing project".to_owned())?;
+                    let entity = p
+                        .get("entity")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("session");
+                    let source = p.get("source").and_then(|v| v.as_str()).unwrap_or("relay");
+                    rt.connectors()?
+                        .record_wakatime_heartbeat(project, entity, source)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "wakatime.heartbeat.list" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let limit = p
+                        .get("limit")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|v| u32::try_from(v).ok())
+                        .unwrap_or(50);
+                    rt.connectors()?
+                        .list_wakatime_heartbeats(limit)
+                        .map_err(|e| e.to_string())
+                })
+            }
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,
@@ -943,6 +1362,31 @@ impl HarpiaRuntime {
         match op(&journal, params) {
             Ok(val) => serialize_ok(req.id, &val),
             Err(err) => store_err_response(req.id, err),
+        }
+    }
+
+    fn handle_m7_rpc<P, T>(
+        &self,
+        req: RpcRequest,
+        op: impl FnOnce(&Self, P) -> Result<T, String>,
+    ) -> RpcResponse
+    where
+        P: serde::de::DeserializeOwned,
+        T: serde::Serialize,
+    {
+        let params: P = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for {}: {err}", req.method),
+                );
+            }
+        };
+        match op(self, params) {
+            Ok(val) => serialize_ok(req.id, &val),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
         }
     }
 
@@ -1448,6 +1892,29 @@ impl HarpiaRuntime {
                 }
                 Ok(None) => {}
             }
+            match self.orchestration().and_then(|o| {
+                o.active_dispatch_count_for_workspace(&params.id)
+                    .map_err(|e| e.to_string())
+            }) {
+                Ok(count) if count > 0 => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!(
+                            "cannot sleep workspace '{}': workspace has {count} active orchestration run(s)/dispatch(es)",
+                            params.id
+                        ),
+                    );
+                }
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InternalError,
+                        format!("failed to verify orchestration holds before sleep: {err}"),
+                    );
+                }
+                Ok(_) => {}
+            }
             let updated = match wm.set_sleeping(&params.id, true) {
                 Ok(u) => u,
                 Err(err) => {
@@ -1589,6 +2056,29 @@ impl HarpiaRuntime {
                     );
                 }
                 Ok(false) => {}
+            }
+            match self.orchestration().and_then(|o| {
+                o.active_dispatch_count_for_workspace(&params.id)
+                    .map_err(|e| e.to_string())
+            }) {
+                Ok(count) if count > 0 => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!(
+                            "cannot permanently delete workspace '{}': workspace has {count} active orchestration run(s)/dispatch(es)",
+                            params.id
+                        ),
+                    );
+                }
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InternalError,
+                        format!("failed to verify orchestration holds: {err}"),
+                    );
+                }
+                Ok(_) => {}
             }
         } else {
             let _ = self.pty.kill_terminals_for_workspace(&params.id);
@@ -2297,6 +2787,178 @@ mod tests {
             == Some(false)
         );
         assert!(call("vault.audit.list", serde_json::json!({ "limit": 20 })).ok);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rpc_m7_orchestration_hold_bots_automations_and_connectors_work_end_to_end() {
+        let base = std::env::temp_dir().join(format!("harpia-m7-rpc-{}", uuid::Uuid::new_v4()));
+        let folder = base.join("ws");
+        let _ = std::fs::create_dir_all(&folder);
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.join("data"));
+        let call = |method: &str, params: serde_json::Value| {
+            rt.handle_rpc(RpcRequest {
+                id: "m7-test".to_owned(),
+                method: method.to_owned(),
+                params,
+                target: None,
+            })
+        };
+
+        let proj = call(
+            "project.add",
+            serde_json::json!({
+                "rootPath": folder.to_string_lossy(),
+                "name": "m7-ws",
+                "icon": null,
+                "groupName": null
+            }),
+        );
+        assert!(proj.ok);
+        let ws_list = call("workspace.list", serde_json::Value::Null);
+        let ws_id = ws_list
+            .result
+            .as_ref()
+            .and_then(|v| v.as_array()?.first()?.get("id")?.as_str())
+            .unwrap_or("")
+            .to_owned();
+        assert!(!ws_id.is_empty());
+
+        // Creating an active orchestration run MUST block workspace.sleep!
+        let run = call(
+            "orchestration.run.create",
+            serde_json::json!({
+                "objective": "Verify M7 holds",
+                "workspaceId": ws_id,
+                "coordinatorHandle": null,
+                "concurrencyCap": 2
+            }),
+        );
+        assert!(run.ok);
+        let run_id = run
+            .result
+            .as_ref()
+            .and_then(|v| v.get("id")?.as_str())
+            .unwrap_or("")
+            .to_owned();
+
+        let sleep_blocked = call(
+            "workspace.sleep",
+            serde_json::json!({ "id": ws_id, "sleeping": true }),
+        );
+        assert!(!sleep_blocked.ok);
+
+        // Complete a single task so run transitions to Done -> sleep is unblocked!
+        let task = call(
+            "orchestration.task.create",
+            serde_json::json!({
+                "runId": run_id,
+                "title": "Solo task",
+                "spec": "done",
+                "deps": null,
+                "depth": 0
+            }),
+        );
+        assert!(task.ok);
+        let task_id = task
+            .result
+            .as_ref()
+            .and_then(|v| v.get("id")?.as_str())
+            .unwrap_or("")
+            .to_owned();
+        let disp = call(
+            "orchestration.task.dispatch",
+            serde_json::json!({
+                "runId": run_id,
+                "taskId": task_id,
+                "workspaceId": ws_id,
+                "assigneeHandle": "worker-1",
+                "baseDriftCommits": 0
+            }),
+        );
+        assert!(disp.ok);
+        let disp_id = disp
+            .result
+            .as_ref()
+            .and_then(|v| v.get("dispatchId")?.as_str())
+            .unwrap_or("")
+            .to_owned();
+        assert!(
+            call(
+                "orchestration.worker.done",
+                serde_json::json!({
+                    "runId": run_id,
+                    "taskId": task_id,
+                    "dispatchId": disp_id,
+                    "assigneeHandle": "worker-1",
+                    "succeeded": true,
+                    "subject": "All done",
+                    "body": "Passed tests"
+                }),
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "workspace.sleep",
+                serde_json::json!({ "id": ws_id, "sleeping": true }),
+            )
+            .ok
+        );
+
+        // Bot + Automation (create -> tick -> complete) + Connector RPCs
+        assert!(
+            call(
+                "bot.create",
+                serde_json::json!({ "name": "Nightly", "folder": "nightly", "persona": null, "defaultAgentId": null }),
+            )
+            .ok
+        );
+        let auto = call(
+            "automation.create",
+            serde_json::json!({
+                "name": "Ping",
+                "scheduleKind": "interval",
+                "cronExpr": null,
+                "intervalSecs": 60,
+                "onceDeadlineMs": null,
+                "eventKind": null,
+                "filterTextContains": null,
+                "filterFromOwnerOnly": false,
+                "targetWorkspaceId": null,
+                "targetBotId": null,
+                "prompt": "Check"
+            }),
+        );
+        assert!(auto.ok);
+        let ticked = call("automation.tick", serde_json::json!({}));
+        assert!(ticked.ok);
+        let arun_id = ticked
+            .result
+            .as_ref()
+            .and_then(|v| v.as_array()?.first()?.get("id")?.as_str())
+            .unwrap_or("")
+            .to_owned();
+        assert!(
+            call(
+                "automation.run.complete",
+                serde_json::json!({ "runId": arun_id, "succeeded": true }),
+            )
+            .ok
+        );
+        assert!(
+            call(
+                "connector.config.add",
+                serde_json::json!({
+                    "provider": "linear",
+                    "label": "Team",
+                    "baseUrl": "https://api.linear.app",
+                    "vaultSecretName": "LINEAR_TOKEN"
+                }),
+            )
+            .ok
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -11,11 +11,12 @@ use harpia_core::{HarpiaRuntime, resolve_instance_dir};
 use harpia_protocol::{AppChannel, RpcRequest, RpcResponse, SystemInfo};
 
 use crate::commands::{
-    AccountAction, AgentAction, ArtifactsAction, AuditAction, ChatAction, CliVaultAction,
-    FileAction, GitAction, KeysAction, SecretsAction, ShieldAction, call_rpc_raw,
-    call_rpc_raw_with_timeout, dispatch_rpc, dispatch_rpc_with_timeout, handle_account,
-    handle_agent, handle_artifacts, handle_audit, handle_chat, handle_cli_vault, handle_file,
-    handle_git, handle_keys, handle_secrets, handle_shield,
+    AccountAction, AgentAction, ArtifactsAction, AuditAction, AutomationAction, BotAction,
+    ChatAction, CliVaultAction, ConnectorAction, FileAction, GitAction, KeysAction,
+    OrchestrationAction, SecretsAction, ShieldAction, call_rpc_raw, call_rpc_raw_with_timeout,
+    dispatch_rpc, dispatch_rpc_with_timeout, handle_account, handle_agent, handle_artifacts,
+    handle_audit, handle_automation, handle_bot, handle_chat, handle_cli_vault, handle_connector,
+    handle_file, handle_git, handle_keys, handle_orchestration, handle_secrets, handle_shield,
 };
 
 #[derive(Debug, Parser)]
@@ -159,6 +160,26 @@ enum Commands {
     Audit {
         #[command(subcommand)]
         action: AuditAction,
+    },
+    /// Multi-agent orchestration DAG, mailbox, peer guards, and decision gates
+    Orchestration {
+        #[command(subcommand)]
+        action: OrchestrationAction,
+    },
+    /// Autonomous bot homes, memory tidy-up, items, and groups
+    Bot {
+        #[command(subcommand)]
+        action: BotAction,
+    },
+    /// Scheduled and event-triggered background automations
+    Automations {
+        #[command(subcommand)]
+        action: AutomationAction,
+    },
+    /// Issue trackers (Linear, Jira) and WakaTime Relay connectors
+    Connectors {
+        #[command(subcommand)]
+        action: ConnectorAction,
     },
 }
 
@@ -987,6 +1008,16 @@ async fn main() -> ExitCode {
         Commands::Keys { action } => handle_keys(&runtime, global_url.as_deref(), action).await,
         Commands::Shield { action } => handle_shield(&runtime, global_url.as_deref(), action).await,
         Commands::Audit { action } => handle_audit(&runtime, global_url.as_deref(), action).await,
+        Commands::Orchestration { action } => {
+            handle_orchestration(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Bot { action } => handle_bot(&runtime, global_url.as_deref(), action).await,
+        Commands::Automations { action } => {
+            handle_automation(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Connectors { action } => {
+            handle_connector(&runtime, global_url.as_deref(), action).await
+        }
     }
 }
 
