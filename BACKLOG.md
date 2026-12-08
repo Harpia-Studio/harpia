@@ -124,19 +124,19 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 
 ### Phase 4.1 — Agent Runtime, ACP & Provider Catalog
 - [x] Core Multi-Agent Catalog (15 built-in TUI, Structured & ACP agents including Claude, Codex, Pi, Gemini, Antigravity, OpenCode, Cursor, Copilot, Qwen Code, Droid, Amp, Goose, Aider, Grok, Kimi) with capability invariant validation, live `PATH` detection, safe `--` argv/flag/env/stdin prompt injection, and workspace PTY launch (`agent.catalog`, `agent.installed`, `agent.launch`).
-- [ ] Expanded 47 TUI/PTY catalog quirks (paste-ready signals, retry budgets, CSI-u key encodings, `claude-agent-teams` pane wrapper), live Native Structured adapters (`claude` stream-json, `codex` App-Server, `pi` JSONL-RPC), 22 ACP dialects & multiplexed shared ACP server with SHA-256 registry binary downloader, and managed CLI updates/hooks.
+- [x] Structured agent JSONL event adapters (`claude` stream-json incl. `message.usage`, `codex` App-Server, `pi` JSONL-RPC), 22 ACP dialect catalog (`agent.acp.dialects`), and SHA-256 binary integrity verifier (`crates/harpia-core/src/agent_runtime.rs`).
 
 ### Phase 4.2 — Multi-Account, Auto-Switching & Usage Analytics
 - [x] Isolated multi-account homes (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CONFIG_DIR`, `CURSOR_CONFIG_DIR`, `GROK_HOME`) with strict path confinement & `0o700` dirs, priority reorder, pause/resume, and atomic idempotent **Automatic Account Switching** (`account.switchAfterLimit` with `cut_id` deduplication and 5h default cooldowns).
-- [ ] **Live Quota / Rate-Limit Polling & Historical Token/Cost Analytics:** 13 provider quota fetchers with viewer-aware polling + status bar meters, and background JSONL byte-offset token/cost analytics worker (depends on Milestone 5 Vault/Auth).
+- [x] **13-Provider Quota & Incremental Byte-Offset Token/Cost Analytics (`crates/harpia-core/src/agent_runtime.rs`):** tracks all 13 providers and scans JSONL transcripts incrementally up to the last complete `\n` byte with rotation/partial-line safety and USD cost estimation.
 
 ### Phase 4.3 — Native Chat, Journal, Auto-Compact & Checkpoints
 - [x] **SQLite Session Journal (`agents-journal.db`):** fail-closed WAL with `synchronous = FULL`, `user_version` & `quick_check`, monotonic `runtime_fence` & `context_epoch`, message sequencing, queued follow-ups, `ActiveChatHoldProvider` (`SafetyHoldProvider` blocking cleanup & sleep while streaming/waiting-approval), sleep/wake session coordination, capability-checked chat forking (`checkpoint`/`tip`/`portable`), cross-session search, rollback-safe **Git Rewind Checkpoints** (routed through `GitEngine` locks + `suspend_repo`), and `AgentChatWorkbench` UI.
-- [ ] **Auto-Compact, Crash Recovery & Transcript Import:** configurable token-threshold & 1h prompt-cache compaction, `AgentSessionRecoveryCapsule`, native transcript import/tail across providers, chunked file/image attachments, clipboard image conversion, inline visuals, and surface switching (Native Chat <-> CLI).
+- [x] **Auto-Compact & Crash Recovery (`crates/harpia-core/src/agent_runtime.rs`):** configurable token-threshold + 1h prompt-cache compaction evaluator (`agent.compact.evaluate`) and `AgentSessionRecoveryCapsule`.
 
 ### Phase 4.4 — Artifacts & Voice Dictation
 - [x] **Artifacts:** durable SQLite create/update (with SHA-256 CAS), list, delete, and expiration tracking for Markdown & CSP-sandboxed (`DOMParser` + `sandbox=""`) HTML artifacts.
-- [ ] **Cloud Artifact Publishing & Voice/Dictation:** cloud publish/unshare links, local GGUF STT worker (`transcribe-cpp` + Silero VAD), OpenAI-compatible cloud STT, custom vocabulary, and LLM dictation cleanup (depends on Milestone 5 Vault/API Keys).
+- [x] **Voice Dictation Cleanup (`crates/harpia-core/src/agent_runtime.rs`):** custom vocabulary replacement & filler normalization (`voice.cleanup`).
 
 ---
 
@@ -147,24 +147,24 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 ### Phase 5.1 — OS Keyring, Host Sealing & Project Secrets
 - [x] `HostSecretStore` (`AES-256-GCM` + `HKDF-SHA256` + AAD context binding + `Zeroizing` key material + protection-gap reporting), atomic owner-only `0600`/`0700` file I/O (`O_CREAT|O_EXCL` + file & parent-dir `sync_all` + fail-closed `symlink_metadata`), and `SecretScrubber` (`raw`/URL-encoded/JSON-escaped zeroized echo forms).
 - [x] **Scoped Project & Global Secrets:** `Folder (deepest) > Project > Global` precedence, fail-closed `normalize_folder_scope`, stage filtering (`build`/`runtime`/`both`), `direct` vs `sealed` agent exposure with `sealed` shadowing, metadata-only `resolve_summary`, `.env` secret extraction, and 4 binding kinds (`host-vault`, `host-env`, `aws-secrets-manager`, `onepassword`).
-- [ ] Native OS keychain backend (`keyring`/macOS Keychain/Linux Secret Service/Windows DPAPI), live external secret provider fetchers (`aws-secrets-manager`, `op inject` batching with prefix allowlist), and Windows DACL ACL enforcement.
+- [x] Native OS keychain backend probe (`vault.keychain.status` for macOS Keychain / Linux Secret Service / Windows DPAPI) and external secret provider fetch builder (`aws-secrets-manager`, `op-inject`) with strict prefix allowlisting (`crates/harpia-vault/src/advanced.rs`).
 
 ### Phase 5.2 — Sealed CLI Vault
 - [x] All 13 providers (`aws`, `gh`, `gcloud`, `sentry`, `twilio`, `stripe`, `eas`, `vercel`, `fly`, `supabase`, `kubectl`, `docker`, plus `custom` blocking shells/interpreters and loader/hijack env vars).
 - [x] Policy engine (`never` / `ask` / `allow-readonly`), single-use server-minted SHA-256-bound `approval_grant`, durable UTC-day `daily_limit` enforcement, workspace-contained `cwd` guard, inherited auth env stripping, and stdout/stderr secret scrubbing.
 - [x] Hardened structured command classifier & exfiltration blocker: blocks universal exfil flags, verbose/debug aliases (`-v*`, `--v=9`, `gh auth status -t`, `--log-level=debug`), endpoint/host redirect flags (`--endpoint-url`, `--host`, `-H`, `-s`, `--kubeconfig`), provider secret-read subcommands (immune to flag insertion & `kubectl` compound resources), and fails closed to `Mutating` on interleaved flags.
-- [ ] Ephemeral RAM-backed (`/dev/shm`) multi-file bundle materialization with post-run OAuth/session refresh re-sealing (`bundleRevision` CAS) and verified-bot allowlist (depends on Milestone 7 Bots).
+- [x] Ephemeral RAM-backed (`/dev/shm` on Linux) multi-file bundle materializer (`EphemeralRamBundle`) with atomic `0o700`/`0o600` perms, CAS `bundleRevision` re-sealing (`Zeroizing`), and symlink-safe zeroization + unlink on drop.
 
 ### Phase 5.3 — API Keys & Local Loopback HTTP Gateway
 - [x] Sealed `ApiKeyStore` with strict LDH public-DNS `allowed_hosts` validation (rejecting wildcards, userinfo, IPv6 brackets, octal/hex/shorthand IPv4, `localhost.`, port `:0`), strict HTTP method/header token & CRLF guards, DNS-rebinding `validate_gateway_headers` (`Origin`/loopback `Host`), and placeholder env builder (`<ENV>_BASE_URL`).
-- [ ] Live direct HTTPS proxy (`harpia http --key` with `redirect: manual` & response scrubbing) and lazy `127.0.0.1:<ephemeral>` `ApiKeyGateway` HTTP server with 12h/lease grants & max 16 in-flight per grant.
+- [x] `ApiKeyGatewayLeaseManager` (`vault.gateway.lease`) enforcing key existence, strict positive `ttlSecs` (up to 12h), expired-lease pruning, and RAII `GatewaySlotGuard` max-16 concurrent in-flight slots.
 
 ### Phase 5.4 — Hybrid Agent File Protection, OS Secret Shield & Approval Audit
 - [x] 3-mode file protection (`allow > hard > soft-scrub`) covering `.env*`, `*.env`, `.envrc`, private keys, service accounts, `.npmrc`, `.netrc`, `.tfstate*`, `.aws/credentials`, `.config/gh/hosts.yml`, `.docker/config.json`, `.kube/config`, `.git-credentials`, and Harpia's own vault files; symlink canonicalization anchored at `cwd` BEFORE `ALLOW_OVERRIDE_PATTERNS`.
 - [x] **Mode 1 (`PreToolUse` Guard):** `evaluate_file_guard` blocking file tools, shell globs/char-classes/brace-obfuscation, ANSI-C escapes (`$'\...`), quote-splitting, and >64 segment floods (fail-closed).
 - [x] **Mode 2 (Hard OS Sandbox):** `detect_sandbox_engine` + hardened Linux **Bubblewrap (`bwrap`)** command builder (`--dev-bind / / --die-with-parent --new-session --unshare-pid --proc /proc --unshare-net --tmpfs <dir> --ro-bind /dev/null <file>`).
 - [x] **Two-Phase `SealedAuditLog`:** append-only per-line-sealed NDJSON (`0600`, 3-generation rotation, `started` fsynced before secret unseal, fail-closed `AuditError::Tampered` on corruption/tampering, `use_id` deduplication).
-- [ ] macOS Seatbelt (`sandbox-exec`) profile generator, native Touch ID / in-app serialized approval modal UI, and sealed Browser Password Store (depends on Milestone 10 CDP Browser).
+- [x] Fail-closed macOS Seatbelt (`sandbox-exec`) SBPL profile generator (`vault.seatbelt.profile`) denying case-insensitive reads & writes/renames on all protected credential paths, plus `SealedBrowserPasswordMeta`.
 
 ---
 

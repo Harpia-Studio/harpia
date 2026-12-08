@@ -1,3 +1,4 @@
+pub mod agent_runtime;
 pub mod agents_catalog;
 pub mod agents_store;
 pub mod automations;
@@ -117,6 +118,7 @@ pub struct HarpiaRuntime {
     diagnostics: Arc<DiagnosticsEngine>,
     pty: Arc<PtyManager>,
     label_proxy: Arc<LocalhostWorktreeLabelProxy>,
+    gateway_leases: Arc<harpia_vault::advanced::ApiKeyGatewayLeaseManager>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
 }
 
@@ -154,6 +156,7 @@ impl HarpiaRuntime {
             diagnostics: Arc::new(DiagnosticsEngine::new()),
             pty,
             label_proxy: Arc::new(LocalhostWorktreeLabelProxy::new()),
+            gateway_leases: Arc::new(harpia_vault::advanced::ApiKeyGatewayLeaseManager::new()),
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
         }
     }
@@ -1911,6 +1914,75 @@ impl HarpiaRuntime {
                     .spawn()
                     .map_err(|e| format!("failed to launch {bin}: {e}"))?;
                 Ok(serde_json::json!({ "launched": bin, "args": args }))
+            }),
+            // Wave 3: ACP Dialects, Compaction/Analytics, Voice Cleanup & Advanced Vault
+            "agent.acp.dialects" => serialize_ok(req.id, &crate::agent_runtime::acp_dialect_catalog()),
+            "agent.compact.evaluate" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let current = p.get("currentTokens").and_then(|v| v.as_u64()).unwrap_or(0);
+                let threshold = p
+                    .get("tokenThreshold")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(80_000);
+                let age = p
+                    .get("lastActivityAgeSecs")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                Ok(crate::agent_runtime::evaluate_compaction(
+                    current, threshold, age,
+                ))
+            }),
+            "voice.cleanup" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let raw = p
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing text".to_owned())?;
+                Ok(serde_json::json!({
+                    "cleaned": crate::agent_runtime::cleanup_dictation_text(raw, &[])
+                }))
+            }),
+            "vault.keychain.status" => {
+                serialize_ok(req.id, &harpia_vault::advanced::detect_os_keychain_backend())
+            }
+            "vault.seatbelt.profile" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let sbpl = harpia_vault::advanced::generate_seatbelt_profile(std::path::Path::new(
+                    &ws.path,
+                ))
+                .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "profile": sbpl }))
+            }),
+            "vault.gateway.lease" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let key_name = p
+                    .get("keyName")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing keyName".to_owned())?;
+                let ttl = match p.get("ttlSecs") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(v) => Some(
+                        v.as_u64()
+                            .ok_or_else(|| "ttlSecs must be a positive integer".to_owned())?,
+                    ),
+                };
+                let exists = rt
+                    .vault()?
+                    .api_keys
+                    .list_keys()
+                    .map_err(|e| e.to_string())?
+                    .iter()
+                    .any(|k| k.name == key_name);
+                if !exists {
+                    return Err(format!("API key '{key_name}' not found in vault"));
+                }
+                rt.gateway_leases
+                    .issue_lease(key_name, ttl)
+                    .map_err(|e| e.to_string())
             }),
             other => RpcResponse::failure(
                 req.id,

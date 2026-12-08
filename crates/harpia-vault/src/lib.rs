@@ -1,3 +1,4 @@
+pub mod advanced;
 pub mod api_keys;
 pub mod audit;
 pub mod cli_vault;
