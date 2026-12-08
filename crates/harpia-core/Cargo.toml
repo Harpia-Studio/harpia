@@ -1,0 +1,18 @@
+[package]
+name = "harpia-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dirs.workspace = true
+harpia-cdp.workspace = true
+harpia-protocol.workspace = true
+harpia-pty.workspace = true
+harpia-vault.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

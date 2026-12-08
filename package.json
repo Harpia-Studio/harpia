@@ -1,0 +1,35 @@
+{
+  "name": "harpia-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "dev": "node scripts/harpia-dev.mjs",
+    "dev:web": "pnpm --filter @harpia/web dev",
+    "build:web": "pnpm --filter @harpia/web build",
+    "build:desktop:frontend": "pnpm --filter @harpia/desktop build",
+    "build:desktop:prod": "node scripts/build-channel.mjs prod",
+    "build:desktop:preview": "node scripts/build-channel.mjs preview",
+    "build:desktop:dev": "node scripts/build-channel.mjs dev",
+    "build:cli": "cargo build -p harpia-cli",
+    "protocol:gen": "cargo test -p harpia-protocol",
+    "protocol:check": "cargo test -p harpia-protocol && git diff --exit-code -- packages/protocol/src/generated",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test:ts": "pnpm -r --if-present test",
+    "test:rust": "cargo test --workspace",
+    "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
+    "verify": "pnpm lint:rust && pnpm test:rust && pnpm typecheck && pnpm test:ts && pnpm build:web && pnpm build:desktop:frontend"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@tauri-apps/cli": "^2.5.0",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.0",
+    "vitest": "^3.1.0"
+  }
+}

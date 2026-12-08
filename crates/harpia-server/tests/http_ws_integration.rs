@@ -1,0 +1,224 @@
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use futures_util::{SinkExt, StreamExt};
+use harpia_core::HarpiaRuntime;
+use harpia_protocol::{
+    AppChannel, BinaryFrame, PROTOCOL_VERSION, PingResult, RpcErrorCode, RpcRequest, RpcResponse,
+};
+use harpia_server::{ServerError, start_server_with_shutdown};
+use tokio::sync::oneshot;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+#[tokio::test]
+async fn refuses_non_loopback_bind_and_invalid_web_dir() {
+    let runtime = Arc::new(HarpiaRuntime::new(
+        AppChannel::Dev,
+        PathBuf::from("/tmp/harpia-srv-test"),
+    ));
+
+    let non_loopback = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
+    let err = start_server_with_shutdown(
+        Arc::clone(&runtime),
+        non_loopback,
+        None,
+        std::future::pending(),
+    )
+    .await;
+    assert!(matches!(err, Err(ServerError::NonLoopbackBind(_))));
+
+    let loopback = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+    let bad_dir = PathBuf::from("/tmp/harpia-does-not-exist-987654321");
+    let err =
+        start_server_with_shutdown(runtime, loopback, Some(bad_dir), std::future::pending()).await;
+    assert!(matches!(err, Err(ServerError::InvalidWebDir(_))));
+}
+
+#[tokio::test]
+async fn live_server_enforces_guards_serves_http_ws_binary_and_spa() {
+    let temp_web = std::env::temp_dir().join(format!("harpia-web-it-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&temp_web);
+    let _ = std::fs::write(
+        temp_web.join("index.html"),
+        "<html><title>Harpia SPA</title></html>",
+    );
+
+    let runtime = Arc::new(HarpiaRuntime::new(
+        AppChannel::Preview,
+        PathBuf::from("/tmp/harpia-srv-preview"),
+    ));
+    let (tx, rx) = oneshot::channel::<()>();
+    let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+
+    let started = start_server_with_shutdown(runtime, bind_addr, Some(temp_web.clone()), async {
+        let _ = rx.await;
+    })
+    .await;
+    assert!(started.is_ok(), "server failed to bind: {started:?}");
+    let Ok((addr, handle)) = started else {
+        let _ = std::fs::remove_dir_all(&temp_web);
+        return;
+    };
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+
+    // Negative control: DNS-rebinding Host header rejected on /health
+    let rebind_res = client
+        .get(format!("{base}/health"))
+        .header("Host", "evil.example")
+        .send()
+        .await;
+    assert!(rebind_res.is_ok());
+    if let Ok(res) = rebind_res {
+        assert_eq!(res.status(), reqwest::StatusCode::FORBIDDEN);
+    }
+
+    // Negative control: external & userinfo-spoofed Origin rejected on /api/rpc
+    for bad_origin in ["https://evil.example", "http://localhost:80@evil.com"] {
+        let res = client
+            .post(format!("{base}/api/rpc"))
+            .header("Origin", bad_origin)
+            .body(r#"{"id":"1","method":"system.ping","params":null,"target":null}"#)
+            .send()
+            .await;
+        assert!(res.is_ok());
+        if let Ok(r) = res {
+            assert_eq!(r.status(), reqwest::StatusCode::FORBIDDEN);
+        }
+    }
+
+    // Positive: SPA fallback serves index.html on root and unmatched paths
+    for path in ["/", "/workspaces/demo"] {
+        let spa_res = client.get(format!("{base}{path}")).send().await;
+        assert!(spa_res.is_ok());
+        if let Ok(res) = spa_res {
+            assert_eq!(res.status(), reqwest::StatusCode::OK);
+            let body = res.text().await.unwrap_or_default();
+            assert!(body.contains("<title>Harpia SPA</title>"));
+        }
+    }
+
+    // Positive: real HTTP JSON-RPC roundtrip validating full PingResult payload
+    let ping_req = RpcRequest {
+        id: "it-1".to_owned(),
+        method: "system.ping".to_owned(),
+        params: serde_json::json!({ "message": "integration" }),
+        target: None,
+    };
+    let ping_res = client
+        .post(format!("{base}/api/rpc"))
+        .json(&ping_req)
+        .send()
+        .await;
+    assert!(ping_res.is_ok());
+    if let Ok(res) = ping_res {
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        let parsed = res.json::<RpcResponse>().await;
+        assert!(parsed.is_ok());
+        if let Ok(rpc) = parsed {
+            assert!(rpc.ok);
+            assert_eq!(rpc.id, "it-1");
+            assert_eq!(rpc.protocol_version, PROTOCOL_VERSION);
+            let ping = rpc
+                .result
+                .and_then(|v| serde_json::from_value::<PingResult>(v).ok());
+            assert!(ping.is_some());
+            if let Some(p) = ping {
+                assert!(p.pong);
+                assert_eq!(p.echo, "integration");
+                assert_eq!(p.channel, AppChannel::Preview);
+            }
+        }
+    }
+
+    // Negative control: malformed JSON-RPC preserves client request id
+    let malformed_res = client
+        .post(format!("{base}/api/rpc"))
+        .body(r#"{"id":"it-bad-7","method":"system.ping"}"#)
+        .send()
+        .await;
+    assert!(malformed_res.is_ok());
+    if let Ok(res) = malformed_res {
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        let parsed = res.json::<RpcResponse>().await;
+        assert!(parsed.is_ok());
+        if let Ok(rpc) = parsed {
+            assert!(!rpc.ok);
+            assert_eq!(rpc.id, "it-bad-7");
+            assert_eq!(rpc.error.map(|e| e.code), Some(RpcErrorCode::InvalidParams));
+        }
+    }
+
+    // Negative control: WebSocket upgrade rejects disallowed Origin with 403
+    let ws_url = format!("ws://{addr}/ws");
+    let bad_ws_req = ws_url.as_str().into_client_request();
+    assert!(bad_ws_req.is_ok());
+    if let Ok(mut req) = bad_ws_req {
+        if let Ok(origin) = "https://evil.example".parse() {
+            req.headers_mut().insert("Origin", origin);
+        }
+        let conn = tokio_tungstenite::connect_async(req).await;
+        assert!(conn.is_err(), "WS upgrade with external Origin must fail");
+    }
+
+    // Positive: live WebSocket text JSON-RPC + binary frame echo + invalid binary protocol close
+    let ws_conn = tokio_tungstenite::connect_async(&ws_url).await;
+    assert!(ws_conn.is_ok(), "WS connect failed: {ws_conn:?}");
+    if let Ok((mut ws, _)) = ws_conn {
+        // Text JSON-RPC
+        let ws_ping = serde_json::to_string(&RpcRequest {
+            id: "ws-1".to_owned(),
+            method: "system.ping".to_owned(),
+            params: serde_json::json!({ "message": "ws-hello" }),
+            target: None,
+        });
+        assert!(ws_ping.is_ok());
+        if let Ok(text) = ws_ping {
+            assert!(ws.send(WsMessage::Text(text.into())).await.is_ok());
+        }
+        let reply = ws.next().await;
+        assert!(matches!(reply, Some(Ok(WsMessage::Text(_)))));
+        if let Some(Ok(WsMessage::Text(raw))) = reply {
+            let parsed = serde_json::from_str::<RpcResponse>(&raw);
+            assert!(parsed.is_ok());
+            if let Ok(rpc) = parsed {
+                assert!(rpc.ok);
+                assert_eq!(rpc.id, "ws-1");
+            }
+        }
+
+        // Binary frame echo
+        let frame_bytes = BinaryFrame::data(99, b"ws-bin-payload".to_vec()).encode();
+        assert!(
+            ws.send(WsMessage::Binary(frame_bytes.clone().into()))
+                .await
+                .is_ok()
+        );
+        let bin_reply = ws.next().await;
+        assert!(matches!(bin_reply, Some(Ok(WsMessage::Binary(_)))));
+        if let Some(Ok(WsMessage::Binary(echoed))) = bin_reply {
+            assert_eq!(echoed.as_ref(), frame_bytes.as_slice());
+        }
+
+        // Invalid binary frame triggers WebSocket Protocol Error close (1002)
+        assert!(
+            ws.send(WsMessage::Binary(vec![0x00, 1, 1, 0, 0, 0, 0, 1].into()))
+                .await
+                .is_ok()
+        );
+        let close_reply = ws.next().await;
+        assert!(matches!(
+            close_reply,
+            Some(Ok(WsMessage::Close(Some(ref cf)))) if cf.code == CloseCode::Protocol
+        ));
+    }
+
+    let _ = tx.send(());
+    let join_res = handle.await;
+    assert!(matches!(join_res, Ok(Ok(()))));
+    let _ = std::fs::remove_dir_all(&temp_web);
+}

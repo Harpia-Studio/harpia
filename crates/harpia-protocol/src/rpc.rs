@@ -1,0 +1,124 @@
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::channel::AppChannel;
+
+pub const PROTOCOL_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum HostTarget {
+    Local,
+    Remote { id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[ts(export)]
+pub enum RpcErrorCode {
+    MethodNotFound,
+    InvalidParams,
+    HostUnavailable,
+    InternalError,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RpcError {
+    pub code: RpcErrorCode,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RpcRequest {
+    pub id: String,
+    pub method: String,
+    #[ts(type = "unknown")]
+    pub params: serde_json::Value,
+    pub target: Option<HostTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RpcResponse {
+    pub id: String,
+    pub ok: bool,
+    #[ts(type = "unknown")]
+    pub result: Option<serde_json::Value>,
+    pub error: Option<RpcError>,
+    pub protocol_version: u32,
+}
+
+impl RpcResponse {
+    pub fn success(id: String, result: serde_json::Value) -> Self {
+        Self {
+            id,
+            ok: true,
+            result: Some(result),
+            error: None,
+            protocol_version: PROTOCOL_VERSION,
+        }
+    }
+
+    pub fn failure(id: String, code: RpcErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            id,
+            ok: false,
+            result: None,
+            error: Some(RpcError {
+                code,
+                message: message.into(),
+            }),
+            protocol_version: PROTOCOL_VERSION,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PingParams {
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PingResult {
+    pub pong: bool,
+    pub echo: String,
+    pub channel: AppChannel,
+    pub protocol_version: u32,
+    #[ts(type = "number")]
+    pub server_timestamp_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SubsystemStatus {
+    pub name: String,
+    pub ready: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SystemInfo {
+    pub app_name: String,
+    pub app_version: String,
+    pub channel: AppChannel,
+    pub identifier: String,
+    pub protocol_version: u32,
+    pub instance_dir: String,
+    pub os: String,
+    pub arch: String,
+    pub pid: u32,
+    pub subsystems: Vec<SubsystemStatus>,
+}

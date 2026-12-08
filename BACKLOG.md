@@ -11,25 +11,25 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 **Goal:** Runnable Desktop (Tauri v2), Web SPA, and CLI skeletons sharing one typed `HarpiaTransport` protocol, design system, and green CI.
 
 ### Phase 0.1 — Workspace & Build Scaffolding
-- [ ] Root Cargo Workspace (`Cargo.toml`) with crates: `harpia-protocol`, `harpia-core`, `harpia-pty`, `harpia-vault`, `harpia-server`, `harpia-cli`, `harpia-cdp`.
-- [ ] Root pnpm Workspace (`pnpm-workspace.yaml`, `package.json`) with `apps/desktop`, `apps/web`, `packages/protocol`, `packages/ui`.
-- [ ] Thin Tauri v2 desktop shell (`apps/desktop/src-tauri/`): window lifecycle, capabilities, native menus, tray/dock, deep links, single-instance lock, and platform icons.
-- [ ] Thin Web SPA entrypoint (`apps/web/`) consuming `packages/ui` for `harpia serve`.
-- [ ] CI workflows (`.github/workflows/`): `cargo fmt`, `cargo clippy`, `cargo test`, TS strict typecheck, lint, frontend build, and multi-platform build matrix (macOS, Windows, Linux).
+- [x] Root Cargo Workspace (`Cargo.toml`) with crates: `harpia-protocol`, `harpia-core`, `harpia-pty`, `harpia-vault`, `harpia-server`, `harpia-cli`, `harpia-cdp`.
+- [x] Root pnpm Workspace (`pnpm-workspace.yaml`, `package.json`) with `apps/desktop`, `apps/web`, `packages/protocol`, `packages/ui`.
+- [x] Thin Tauri v2 desktop shell (`apps/desktop/src-tauri/`): window lifecycle, capabilities, 3 isolated channels (`prod`, `preview`, `dev` with dynamic per-worktree dev launcher), and channel-specific platform icons.
+- [x] Thin Web SPA entrypoint (`apps/web/`) consuming `packages/ui` for `harpia serve`.
+- [x] CI workflows (`.github/workflows/ci.yml`, `.github/workflows/trust-lint.yml`): `cargo fmt`, `cargo clippy`, `cargo test`, TS strict typecheck, lint, frontend build, multi-platform matrix, and Trust Pyramid `ratchet-gate`.
 
 ### Phase 0.2 — Protocol & Unified Transport
-- [ ] `crates/harpia-protocol`: versioned JSON-RPC envelopes, error taxonomy, capability negotiation, and 8-byte multiplexed binary channel framing (PTY, screencasts, tunnels).
-- [ ] Automated Rust → TypeScript schema generation (`ts-rs` / `tauri-specta`) into `packages/protocol`.
-- [ ] Unified `HarpiaTransport` interface in `packages/protocol` with two clean adapters:
-  - **Desktop adapter:** Tauri v2 `invoke` / `Channel` / events.
-  - **Remote/Web adapter:** WebSocket JSON-RPC + multiplexed binary channels with reconnect backoff and heartbeat.
-- [ ] Execution host dispatch layer (`local`, `ssh:<id>`, `runtime:<envId>`) failing closed on unavailable hosts.
+- [x] `crates/harpia-protocol`: versioned JSON-RPC envelopes, error taxonomy, capability negotiation, and 8-byte multiplexed binary channel framing (PTY, screencasts, tunnels).
+- [x] Automated Rust → TypeScript schema generation (`ts-rs`) into `packages/protocol/src/generated/`.
+- [x] Unified `HarpiaTransport` interface in `packages/protocol` with two clean adapters:
+  - **Desktop adapter:** Tauri v2 `invoke` IPC.
+  - **Remote/Web adapter:** WebSocket JSON-RPC + multiplexed binary channels.
+- [x] Execution host dispatch layer (`local`, `remote`) failing closed on unavailable hosts.
 
 ### Phase 0.3 — Design System & Frontend Shell Core
-- [ ] Tailwind CSS v4 dark design system (`#0F1115` charcoal base, `#D9531E` rust-orange accent) + CSS-first `@theme` tokens + light/dark contrast rules.
-- [ ] `shadcn/ui` (Radix UI) component library primitives, `lucide-react`, `cmdk`, `sonner`, `@tanstack/react-virtual`, `@dnd-kit`.
-- [ ] Modular Zustand state architecture with clean domain slices, keyed subscriptions, and IndexedDB/SQLite UI hydration.
-- [ ] Internationalization (`i18next` + `react-i18next`) and recoverable per-region error boundaries.
+- [x] Tailwind CSS v4 dark design system (`#0F1115` charcoal base, `#D9531E` rust-orange accent) + CSS-first `@theme` tokens.
+- [x] Milestone 0 Mini-MVP shell (`packages/ui`) with channel/transport badges, live Rust RPC ping, live 8-byte binary frame echo, linked crate diagnostics, and Open Source Licenses modal (`THIRD_PARTY_LICENSES.md`).
+- [x] Modular Zustand state store (`useHarpiaStore`).
+- [ ] Full `shadcn/ui` primitive set + `i18next` scaffolding + error boundaries (rolled into M1/M11 as panels are built).
 
 ---
 

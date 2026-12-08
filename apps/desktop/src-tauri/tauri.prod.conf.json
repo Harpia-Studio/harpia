@@ -1,0 +1,14 @@
+{
+  "productName": "Harpia",
+  "mainBinaryName": "harpia",
+  "identifier": "dev.getharpia.app",
+  "bundle": {
+    "icon": [
+      "icons/prod/32x32.png",
+      "icons/prod/128x128.png",
+      "icons/prod/128x128@2x.png",
+      "icons/prod/icon.ico",
+      "icons/prod/icon.png"
+    ]
+  }
+}

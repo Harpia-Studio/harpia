@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+@theme {
+  --color-harpia-bg: #0f1115;
+  --color-harpia-surface: #161920;
+  --color-harpia-elevated: #1d212b;
+  --color-harpia-border: #262b36;
+  --color-harpia-text: #f8fafc;
+  --color-harpia-muted: #94a3b8;
+  --color-harpia-accent: #d9531e;
+  --color-harpia-accent-hover: #ea622c;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: var(--color-harpia-bg);
+    color: var(--color-harpia-text);
+    font-family:
+      Inter,
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      Roboto,
+      sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}

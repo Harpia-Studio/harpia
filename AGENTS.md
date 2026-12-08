@@ -19,6 +19,22 @@ See [`docs/architecture.md`](./docs/architecture.md) for the canonical monorepo 
 - Generate TypeScript protocol types from `crates/harpia-protocol` rather than duplicating schemas by hand.
 - Keep changes minimal, typed, and well-tested (`cargo fmt`, `cargo clippy`, `cargo test`, TypeScript strict mode).
 
+## Testing Discipline
+
+See [`docs/testing-standards.md`](./docs/testing-standards.md):
+
+- Evaluate every test for real bug-catching value before writing it; never write tautological, mock-echo, trivial, or repetitive tests.
+- Prefer real ephemeral boundaries (temp git repos, SQLite WAL, Axum `oneshot` / ephemeral-port WS, compiled CLI) and mock only at explicit boundaries (`HarpiaTransport`, OS/external network).
+- Every bug fix gets a regression test; every security or policy guard gets a negative-control test proving it fails on violation.
+
+## End-of-Milestone Quality Loop
+
+At the end of every milestone, execute this autonomous quality loop before marking the milestone complete:
+
+1. **Three Review Rounds:** Run 3 review rounds using a high-reasoning reviewer model (`pro` / Neon High) to analyze architecture, correctness, security, edge cases, and test quality, and resolve all valid findings with the medium-tier model (Neon Med).
+2. **Self-Testing (Dev + Unit + E2E):** Run `pnpm verify`, `sh scripts/lint/run.sh check`, unit/integration/E2E tests, and verify the running app (`pnpm dev` / `harpia serve` + `harpia` CLI) end-to-end.
+3. **Local Commit Only (Never Push):** Once all review rounds, tests, and Trust Pyramid gates pass, commit locally with clean Conventional Commits + gitmoji (no AI attribution). Never run `git push` unless the user explicitly asks.
+
 ## Local Context
 
 If `AGENTS.local.md` exists at the repository root (gitignored), read it before starting work.
