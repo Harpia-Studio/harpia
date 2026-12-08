@@ -352,6 +352,54 @@ impl HarpiaRuntime {
                     }
                 }
             }
+            "profile.create" => {
+                #[derive(serde::Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct CreateProfileReq {
+                    id: String,
+                    name: Option<String>,
+                }
+                match serde_json::from_value::<CreateProfileReq>(req.params) {
+                    Ok(p) => {
+                        let reg = ProfileRegistry::new(self.instance_dir.clone());
+                        let display = p.name.unwrap_or_else(|| p.id.clone());
+                        match reg.create_profile(&p.id, &display) {
+                            Ok(entry) => serialize_ok(req.id, &entry),
+                            Err(err) => RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                err.to_string(),
+                            ),
+                        }
+                    }
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
+                    }
+                }
+            }
+            "profile.switch" => {
+                #[derive(serde::Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct SwitchProfileReq {
+                    id: String,
+                }
+                match serde_json::from_value::<SwitchProfileReq>(req.params) {
+                    Ok(p) => {
+                        let reg = ProfileRegistry::new(self.instance_dir.clone());
+                        match reg.switch_profile(&p.id) {
+                            Ok(idx) => serialize_ok(req.id, &idx),
+                            Err(err) => RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                err.to_string(),
+                            ),
+                        }
+                    }
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
+                    }
+                }
+            }
             "terminal.list" => match self.pty.list() {
                 Ok(list) => serialize_ok(req.id, &list),
                 Err(err) => pty_err_response(req.id, err),

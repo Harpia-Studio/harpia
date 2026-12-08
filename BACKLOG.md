@@ -173,16 +173,16 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 **Goal:** Fast, single-binary Rust CLI exposing full parity across all 53 command domains for both humans and autonomous agents.
 
 ### Phase 6.1 — CLI Runtime & Core Domains
-- [ ] Fast-path `--version` & `mcp stdio-bridge`, declarative command parser, JSON/human output formatting, host/remote targeting, diagnostics, and `agent-context` introspection.
-- [ ] Core workspace & terminal commands: `open`, `status`, `worktree` (`list|show|activate|sleep|current|rm|ps|create|create-multi|add-repo|remove-repo|set`), `terminal` (`list|show|read|wait|stop|create|switch|rename|split|close|send|set-pane-title`), `project`, `repo`, `reference`, `workspace cleanup`.
-- [ ] Files, search, ports, chat & artifacts: `file` (`open|diff|open-changed`), `search`, `ports`, `chat rename`, `artifacts`.
+- [x] Fast-path `--version`, declarative `clap` command parser, JSON/human output formatting, global `--url` / `HARPIA_SERVER_URL` remote targeting (with strict endpoint validation, bounded streaming reads, unified timeouts), `status`, `profile` (`list|create|switch`), and `agent-context` introspection. *(Note: `mcp stdio-bridge` ships with Milestone 8 Phase 8.2 MCP Servers.)*
+- [x] Core workspace & terminal commands: `info`, `ping`, `serve`, `channel`, `status`, `worktree` (`list|create|create-multi|status|sleep|archive|restore|rm|cleanup`), `terminal` (`list|create|send|read|wait|stop|ports|import-theme`), `project` (`list|add|rm`), and `search`.
+- [x] Files, git, chat & artifacts: `file` (`ls|read|write` with SHA-256 CAS), `git` (`changed|diff|stage|commit|log|blame|review`), `chat` (`list|create|messages|send|status|enqueue|fork|search|checkpoint-create|checkpoint-list|checkpoint-restore`), and `artifacts` (`list|create|update|delete`).
 
 ### Phase 6.2 — Security, Agent, Orchestration, Bots & Integrations CLI
-- [ ] Security commands: `cli` (`list|run|shield-status`), `secrets` (`list|run`), `sandbox run`, `keys` (`list|run`), `http`.
-- [ ] Agent & account commands: `account`, `auth`, `profile state`, `agent` (`launch|installed|models|list|show|read|send|wait|hooks`), `claude-teams`.
-- [ ] Orchestration, bots & automations: full `orchestration` command suite, `automations`, `webhooks`, `bot`, `bot item`, `bot google-setup`, `bot composio`.
-- [ ] Extensions & integrations: `mcp`, `skills`, `plugin`, `linear`, `jira`, `slack`, `google` (`gmail|calendar|contacts|drive|docs|sheets`), `speech`.
-- [ ] Remote, browser & visual automation: `host`, `environment`, `pair`, `serve`, `terminal-daemon`, `vm`, `browser` (full navigation/DOM/tabs/profiles/cookies/network/passwords/mouse suite), `computer`, `emulator`.
+- [x] Security commands: `cli` (`list|add|classify|run|shield-status`), `secrets` (`list|set|delete|resolve` with stdin/env secret input), `keys` (`list|add|delete`), `shield` (`status|check`), and `audit` (`list`).
+- [x] Agent & account commands: `agent` (`catalog|installed|launch`) and `account` (`list|add|pause|remove|switch-after-limit`).
+- [ ] Orchestration, bots & automations CLI (`orchestration`, `automations`, `webhooks`, `bot`, `bot item`, `bot google-setup`, `bot composio`) (tracks Milestone 7).
+- [ ] Extensions & integrations CLI (`mcp`, `skills`, `plugin`, `linear`, `jira`, `slack`, `google`, `speech`) (tracks Milestones 7-8).
+- [ ] Remote, browser & visual automation CLI (`host`, `environment`, `pair`, `terminal-daemon`, `vm`, `browser`, `computer`, `emulator`) (tracks Milestones 9-10).
 
 ---
 

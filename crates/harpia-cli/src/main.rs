@@ -1,14 +1,21 @@
+mod commands;
+
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use harpia_core::profiles::ProfileRegistry;
 use harpia_core::{HarpiaRuntime, resolve_instance_dir};
-use harpia_protocol::{
-    AddProjectParams, AppChannel, CleanupRunParams, CreateMultiWorkspaceParams,
-    CreateWorkspaceParams, RpcRequest, RpcResponse, SearchParams,
+use harpia_protocol::{AppChannel, RpcRequest, RpcResponse, SystemInfo};
+
+use crate::commands::{
+    AccountAction, AgentAction, ArtifactsAction, AuditAction, ChatAction, CliVaultAction,
+    FileAction, GitAction, KeysAction, SecretsAction, ShieldAction, call_rpc_raw,
+    call_rpc_raw_with_timeout, dispatch_rpc, dispatch_rpc_with_timeout, handle_account,
+    handle_agent, handle_artifacts, handle_audit, handle_chat, handle_cli_vault, handle_file,
+    handle_git, handle_keys, handle_secrets, handle_shield,
 };
 
 #[derive(Debug, Parser)]
@@ -18,6 +25,9 @@ use harpia_protocol::{
     about = "Harpia Studio CLI: Rust-powered Agent Development Environment"
 )]
 struct Cli {
+    /// Optional base URL of a running `harpia serve` instance (e.g. http://127.0.0.1:4173)
+    #[arg(long, global = true, env = "HARPIA_SERVER_URL")]
+    url: Option<String>,
     #[command(subcommand)]
     command: Commands,
 }
@@ -35,9 +45,6 @@ enum Commands {
         /// Optional echo message
         #[arg(long, default_value = "harpia-cli")]
         message: String,
-        /// Optional base URL of a running `harpia serve` instance (e.g. http://127.0.0.1:4173)
-        #[arg(long)]
-        url: Option<String>,
     },
     /// Start the headless Harpia HTTP + WebSocket RPC server
     Serve {
@@ -72,6 +79,7 @@ enum Commands {
         /// Workspace ID
         workspace_id: String,
         /// Literal or regex query
+        #[arg(allow_hyphen_values = true)]
         query: String,
         /// Treat query as a regular expression
         #[arg(long)]
@@ -90,11 +98,67 @@ enum Commands {
     },
     /// Manage live native PTY terminals (targets running --url server or local inspection)
     Terminal {
-        /// Base URL of a running `harpia serve` instance (e.g. http://127.0.0.1:4173)
-        #[arg(long, env = "HARPIA_SERVER_URL")]
-        url: Option<String>,
         #[command(subcommand)]
         action: TerminalAction,
+    },
+    /// Show concise Harpia runtime, workspace, and security vault status
+    Status,
+    /// Print agent environment context (workspace, terminal, channel, vault posture)
+    AgentContext,
+    /// Read, list, and atomically write workspace files
+    File {
+        #[command(subcommand)]
+        action: FileAction,
+    },
+    /// Git source control, diff, log, blame, and hosted forge detection
+    Git {
+        #[command(subcommand)]
+        action: GitAction,
+    },
+    /// Agent catalog, PATH detection, and workspace PTY launch
+    Agent {
+        #[command(subcommand)]
+        action: AgentAction,
+    },
+    /// Isolated multi-account homes and automatic limit switching
+    Account {
+        #[command(subcommand)]
+        action: AccountAction,
+    },
+    /// Native chat session journal, queues, forks, search, and Git rewind checkpoints
+    Chat {
+        #[command(subcommand)]
+        action: ChatAction,
+    },
+    /// Durable Markdown and HTML artifacts with SHA-256 CAS
+    Artifacts {
+        #[command(subcommand)]
+        action: ArtifactsAction,
+    },
+    /// Sealed CLI Vault profiles, classifier, and audited execution
+    Cli {
+        #[command(subcommand)]
+        action: CliVaultAction,
+    },
+    /// Scoped project, folder, and global secrets (Folder > Project > Global)
+    Secrets {
+        #[command(subcommand)]
+        action: SecretsAction,
+    },
+    /// Sealed API keys with strict allowed-host policies
+    Keys {
+        #[command(subcommand)]
+        action: KeysAction,
+    },
+    /// Hybrid Agent File Protection and OS Secret Shield
+    Shield {
+        #[command(subcommand)]
+        action: ShieldAction,
+    },
+    /// Two-phase encrypted SealedAuditLog viewer
+    Audit {
+        #[command(subcommand)]
+        action: AuditAction,
     },
 }
 
@@ -116,6 +180,7 @@ enum TerminalAction {
     /// Send text/input to a terminal
     Send {
         id: String,
+        #[arg(allow_hyphen_values = true)]
         data: String,
         #[arg(long)]
         expected_fg_pgid: Option<i32>,
@@ -274,7 +339,7 @@ enum WorktreeAction {
     },
 }
 
-fn print_json<T: serde::Serialize>(val: &T) -> ExitCode {
+pub(crate) fn print_json<T: serde::Serialize>(val: &T) -> ExitCode {
     match serde_json::to_string_pretty(val) {
         Ok(out) => {
             println!("{out}");
@@ -298,14 +363,39 @@ async fn main() -> ExitCode {
         .init();
 
     let cli = Cli::parse();
+    let global_url = cli
+        .url
+        .clone()
+        .and_then(|raw| (!raw.trim().is_empty()).then_some(raw));
     let runtime = Arc::new(HarpiaRuntime::from_env());
 
     match cli.command {
         Commands::Info { json } => {
-            let info = runtime.system_info();
+            let val = match call_rpc_raw(
+                &runtime,
+                global_url.as_deref(),
+                "system.info",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    eprintln!("{err}");
+                    return ExitCode::FAILURE;
+                }
+            };
             if json {
-                return print_json(&info);
+                return print_json(&val);
             }
+            let info: SystemInfo = match serde_json::from_value(val) {
+                Ok(i) => i,
+                Err(err) => {
+                    eprintln!("failed to decode system.info: {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
             println!(
                 "{} v{} [channel={}, id={}, protocol=v{}]",
                 info.app_name,
@@ -322,16 +412,21 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Commands::Ping { message, url } => {
+        Commands::Ping { message } => {
             let req = RpcRequest {
                 id: "cli-ping-1".to_owned(),
                 method: "system.ping".to_owned(),
                 params: serde_json::json!({ "message": message }),
                 target: None,
             };
-
-            let resp = if let Some(base_url) = url {
-                let endpoint = format!("{}/api/rpc", base_url.trim_end_matches('/'));
+            let resp = if let Some(ref base_url) = global_url {
+                let endpoint = match validate_rpc_endpoint(base_url) {
+                    Ok(ep) => ep,
+                    Err(err) => {
+                        eprintln!("{err}");
+                        return ExitCode::FAILURE;
+                    }
+                };
                 match send_http_rpc(&endpoint, &req).await {
                     Ok(r) => r,
                     Err(err) => {
@@ -342,7 +437,6 @@ async fn main() -> ExitCode {
             } else {
                 runtime.handle_rpc(req)
             };
-
             let code = print_json(&resp);
             if resp.ok { code } else { ExitCode::FAILURE }
         }
@@ -427,169 +521,202 @@ async fn main() -> ExitCode {
             });
             print_json(&payload)
         }
-        Commands::Project { action } => {
-            let wm = match runtime.workspaces() {
-                Ok(wm) => wm,
-                Err(err) => {
-                    eprintln!("failed to open workspace store: {err}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            match action {
-                ProjectAction::List => match wm.list_projects() {
-                    Ok(list) => print_json(&list),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        ExitCode::FAILURE
-                    }
-                },
-                ProjectAction::Add { path, name, group } => {
-                    match wm.add_project(AddProjectParams {
-                        root_path: path,
-                        name,
-                        icon: None,
-                        group_name: group,
-                    }) {
-                        Ok(proj) => print_json(&proj),
-                        Err(err) => {
-                            eprintln!("{err}");
-                            ExitCode::FAILURE
-                        }
-                    }
-                }
-                ProjectAction::Rm { id } => match wm.remove_project(&id) {
-                    Ok(removed) => print_json(&serde_json::json!({ "removed": removed })),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        ExitCode::FAILURE
-                    }
-                },
+        Commands::Project { action } => match action {
+            ProjectAction::List => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "project.list",
+                    serde_json::Value::Null,
+                    false,
+                )
+                .await
             }
-        }
-        Commands::Worktree { action } => {
-            let wm = match runtime.workspaces() {
-                Ok(wm) => wm,
-                Err(err) => {
-                    eprintln!("failed to open workspace store: {err}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            match action {
-                WorktreeAction::List { deleted } => {
-                    let res = if deleted {
-                        wm.list_deleted_workspaces()
-                    } else {
-                        wm.list_workspaces(false)
-                    };
-                    match res {
-                        Ok(list) => print_json(&list),
-                        Err(err) => {
-                            eprintln!("{err}");
-                            ExitCode::FAILURE
-                        }
-                    }
-                }
-                WorktreeAction::Create {
-                    project_id,
-                    name,
-                    branch,
-                    base,
-                    sparse,
-                    allow_hooks,
-                } => match wm.create_workspace(CreateWorkspaceParams {
-                    project_id,
-                    name,
-                    branch,
-                    base_ref: base,
-                    parent_workspace_id: None,
-                    emoji: None,
-                    sparse_paths: if sparse.is_empty() {
-                        None
-                    } else {
-                        Some(sparse)
-                    },
-                    allow_hooks: Some(allow_hooks),
-                }) {
-                    Ok(ws) => print_json(&ws),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        ExitCode::FAILURE
-                    }
-                },
-                WorktreeAction::Status { id } => match wm.workspace_git_status(&id) {
-                    Ok(st) => print_json(&st),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        ExitCode::FAILURE
-                    }
-                },
-                WorktreeAction::Sleep { id, wake } => match wm.set_sleeping(&id, !wake) {
-                    Ok(ws) => print_json(&ws),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        ExitCode::FAILURE
-                    }
-                },
-                WorktreeAction::Archive { id } => match wm.archive_workspace(&id) {
-                    Ok(ws) => print_json(&ws),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        ExitCode::FAILURE
-                    }
-                },
-                WorktreeAction::Restore { id } => match wm.restore_workspace(&id) {
-                    Ok(ws) => print_json(&ws),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        ExitCode::FAILURE
-                    }
-                },
-                WorktreeAction::Rm { id, force } => match wm.delete_workspace_permanent(&id, force)
+            ProjectAction::Add { path, name, group } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "project.add",
+                    serde_json::json!({
+                        "rootPath": path,
+                        "name": name,
+                        "icon": null,
+                        "groupName": group
+                    }),
+                    false,
+                )
+                .await
+            }
+            ProjectAction::Rm { id } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "project.remove",
+                    serde_json::json!({ "id": id, "force": null }),
+                    false,
+                )
+                .await
+            }
+        },
+        Commands::Worktree { action } => match action {
+            WorktreeAction::List { deleted } => {
+                let method = if deleted {
+                    "workspace.listDeleted"
+                } else {
+                    "workspace.list"
+                };
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    method,
+                    serde_json::Value::Null,
+                    false,
+                )
+                .await
+            }
+            WorktreeAction::Create {
+                project_id,
+                name,
+                branch,
+                base,
+                sparse,
+                allow_hooks,
+            } => {
+                let sparse_paths = if sparse.is_empty() {
+                    None
+                } else {
+                    Some(sparse)
+                };
+                dispatch_rpc_with_timeout(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.create",
+                    serde_json::json!({
+                        "projectId": project_id,
+                        "name": name,
+                        "branch": branch,
+                        "baseRef": base,
+                        "parentWorkspaceId": null,
+                        "emoji": null,
+                        "sparsePaths": sparse_paths,
+                        "allowHooks": allow_hooks
+                    }),
+                    false,
+                    Duration::from_secs(60),
+                )
+                .await
+            }
+            WorktreeAction::Status { id } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.gitStatus",
+                    serde_json::json!({ "id": id }),
+                    false,
+                )
+                .await
+            }
+            WorktreeAction::Sleep { id, wake } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.sleep",
+                    serde_json::json!({ "id": id, "sleeping": !wake }),
+                    false,
+                )
+                .await
+            }
+            WorktreeAction::Archive { id } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.archive",
+                    serde_json::json!({ "id": id, "force": null }),
+                    false,
+                )
+                .await
+            }
+            WorktreeAction::Restore { id } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.restore",
+                    serde_json::json!({ "id": id, "force": null }),
+                    false,
+                )
+                .await
+            }
+            WorktreeAction::Rm { id, force } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.deletePermanent",
+                    serde_json::json!({ "id": id, "force": force }),
+                    false,
+                )
+                .await
+            }
+            WorktreeAction::CreateMulti {
+                project_id,
+                name,
+                repos,
+                branch,
+                symlinks,
+            } => {
+                match call_rpc_raw_with_timeout(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.createMulti",
+                    serde_json::json!({
+                        "projectId": project_id,
+                        "name": name,
+                        "memberRepoPaths": repos,
+                        "branch": branch,
+                        "baseRef": null,
+                        "emoji": null,
+                        "useSymlinks": symlinks
+                    }),
+                    false,
+                    Duration::from_secs(60),
+                )
+                .await
                 {
-                    Ok(removed) => print_json(&serde_json::json!({ "removed": removed })),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        ExitCode::FAILURE
-                    }
-                },
-                WorktreeAction::CreateMulti {
-                    project_id,
-                    name,
-                    repos,
-                    branch,
-                    symlinks,
-                } => match wm.create_multi_workspace(CreateMultiWorkspaceParams {
-                    project_id,
-                    name,
-                    member_repo_paths: repos,
-                    branch,
-                    base_ref: None,
-                    emoji: None,
-                    use_symlinks: Some(symlinks),
-                }) {
-                    Ok((ws, members)) => {
-                        print_json(&serde_json::json!({ "workspace": ws, "members": members }))
+                    Ok(val) => {
+                        if let Some(arr) = val.as_array()
+                            && arr.len() == 2
+                        {
+                            print_json(&serde_json::json!({
+                                "workspace": arr[0],
+                                "members": arr[1]
+                            }))
+                        } else {
+                            print_json(&val)
+                        }
                     }
                     Err(err) => {
                         eprintln!("{err}");
                         ExitCode::FAILURE
                     }
-                },
-                WorktreeAction::Cleanup {
-                    dry_run,
-                    max_age_days,
-                } => match wm.run_cleanup(CleanupRunParams {
-                    dry_run: Some(dry_run),
-                    max_age_days,
-                }) {
-                    Ok(report) => print_json(&report),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        ExitCode::FAILURE
-                    }
-                },
+                }
             }
-        }
+            WorktreeAction::Cleanup {
+                dry_run,
+                max_age_days,
+            } => {
+                dispatch_rpc_with_timeout(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.cleanup",
+                    serde_json::json!({
+                        "dryRun": dry_run,
+                        "maxAgeDays": max_age_days
+                    }),
+                    false,
+                    Duration::from_secs(60),
+                )
+                .await
+            }
+        },
         Commands::Search {
             workspace_id,
             query,
@@ -597,58 +724,57 @@ async fn main() -> ExitCode {
             case_sensitive,
             max_results,
         } => {
-            let wm = match runtime.workspaces() {
-                Ok(wm) => wm,
-                Err(err) => {
-                    eprintln!("failed to open workspace store: {err}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            match wm.search_workspace(SearchParams {
-                workspace_id,
-                query,
-                case_sensitive: Some(case_sensitive),
-                regex: Some(regex),
-                max_results: Some(max_results),
-                timeout_ms: Some(5_000),
-            }) {
-                Ok(res) => print_json(&res),
-                Err(err) => {
-                    eprintln!("{err}");
-                    ExitCode::FAILURE
-                }
-            }
+            dispatch_rpc_with_timeout(
+                &runtime,
+                global_url.as_deref(),
+                "workspace.search",
+                serde_json::json!({
+                    "workspaceId": workspace_id,
+                    "query": query,
+                    "caseSensitive": case_sensitive,
+                    "regex": regex,
+                    "maxResults": max_results,
+                    "timeoutMs": 5000
+                }),
+                false,
+                Duration::from_secs(60),
+            )
+            .await
         }
-        Commands::Profile { action } => {
-            let reg = ProfileRegistry::new(runtime.instance_dir().clone());
-            match action {
-                ProfileAction::List => match reg.load_index() {
-                    Ok(idx) => print_json(&idx),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        ExitCode::FAILURE
-                    }
-                },
-                ProfileAction::Create { id, name } => {
-                    let display = name.unwrap_or_else(|| id.clone());
-                    match reg.create_profile(&id, &display) {
-                        Ok(entry) => print_json(&entry),
-                        Err(err) => {
-                            eprintln!("{err}");
-                            ExitCode::FAILURE
-                        }
-                    }
-                }
-                ProfileAction::Switch { id } => match reg.switch_profile(&id) {
-                    Ok(idx) => print_json(&idx),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        ExitCode::FAILURE
-                    }
-                },
+        Commands::Profile { action } => match action {
+            ProfileAction::List => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "profile.list",
+                    serde_json::Value::Null,
+                    false,
+                )
+                .await
             }
-        }
-        Commands::Terminal { url, action } => {
+            ProfileAction::Create { id, name } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "profile.create",
+                    serde_json::json!({ "id": id, "name": name }),
+                    false,
+                )
+                .await
+            }
+            ProfileAction::Switch { id } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "profile.switch",
+                    serde_json::json!({ "id": id }),
+                    false,
+                )
+                .await
+            }
+        },
+        Commands::Terminal { action } => {
+            let url = global_url.clone();
             let requires_server = !matches!(
                 action,
                 TerminalAction::Ports | TerminalAction::ImportTheme { .. }
@@ -721,60 +847,227 @@ async fn main() -> ExitCode {
                 ),
             };
 
-            let req = RpcRequest {
-                id: "cli-terminal".to_owned(),
-                method: method.to_owned(),
+            dispatch_rpc_with_timeout(
+                &runtime,
+                url.as_deref(),
+                method,
                 params,
-                target: None,
-            };
-
-            let resp = if let Some(base) = url {
-                let endpoint = format!("{}/api/rpc", base.trim_end_matches('/'));
-                match send_http_rpc_with_timeout(
-                    &endpoint,
-                    &req,
-                    std::time::Duration::from_secs(http_timeout_secs),
-                )
-                .await
-                {
-                    Ok(r) => r,
-                    Err(err) => {
-                        eprintln!("failed to reach {endpoint}: {err}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            } else if requires_server {
-                eprintln!(
-                    "live terminal commands require a running server: pass --url http://127.0.0.1:<port> or set HARPIA_SERVER_URL"
-                );
-                return ExitCode::FAILURE;
-            } else {
-                runtime.handle_rpc(req)
-            };
-
-            if resp.ok {
-                print_json(&resp.result.unwrap_or(serde_json::Value::Null))
-            } else {
-                eprintln!(
-                    "{}",
-                    resp.error
-                        .map(|e| e.message)
-                        .unwrap_or_else(|| "terminal command failed".to_owned())
-                );
-                ExitCode::FAILURE
-            }
+                requires_server,
+                Duration::from_secs(http_timeout_secs),
+            )
+            .await
         }
+        Commands::Status => {
+            let url_ref = global_url.as_deref();
+            let info = match call_rpc_raw(
+                &runtime,
+                url_ref,
+                "system.info",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    eprintln!("status error (system.info): {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let vault_status = match call_rpc_raw(
+                &runtime,
+                url_ref,
+                "vault.status",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    eprintln!("status error (vault.status): {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let projects = match call_rpc_raw(
+                &runtime,
+                url_ref,
+                "project.list",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+            {
+                Ok(v) => v.as_array().map(Vec::len).unwrap_or(0),
+                Err(err) => {
+                    eprintln!("status error (project.list): {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let workspaces = match call_rpc_raw(
+                &runtime,
+                url_ref,
+                "workspace.list",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+            {
+                Ok(v) => v.as_array().map(Vec::len).unwrap_or(0),
+                Err(err) => {
+                    eprintln!("status error (workspace.list): {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            print_json(&serde_json::json!({
+                "app": info.get("appName"),
+                "version": info.get("appVersion"),
+                "channel": info.get("channel"),
+                "instanceDir": info.get("instanceDir"),
+                "projects": projects,
+                "workspaces": workspaces,
+                "vault": vault_status,
+            }))
+        }
+        Commands::AgentContext => {
+            let url_ref = global_url.as_deref();
+            let info = match call_rpc_raw(
+                &runtime,
+                url_ref,
+                "system.info",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    eprintln!("agent-context error (system.info): {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let vault_status = match call_rpc_raw(
+                &runtime,
+                url_ref,
+                "vault.status",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    eprintln!("agent-context error (vault.status): {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            print_json(&serde_json::json!({
+                "channel": info.get("channel"),
+                "instanceDir": info.get("instanceDir"),
+                "workspaceId": std::env::var("HARPIA_WORKSPACE_ID").ok(),
+                "terminalId": std::env::var("HARPIA_TERMINAL_ID").ok(),
+                "serverUrl": global_url,
+                "vault": vault_status,
+            }))
+        }
+        Commands::File { action } => handle_file(&runtime, global_url.as_deref(), action).await,
+        Commands::Git { action } => handle_git(&runtime, global_url.as_deref(), action).await,
+        Commands::Agent { action } => handle_agent(&runtime, global_url.as_deref(), action).await,
+        Commands::Account { action } => {
+            handle_account(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Chat { action } => handle_chat(&runtime, global_url.as_deref(), action).await,
+        Commands::Artifacts { action } => {
+            handle_artifacts(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Cli { action } => handle_cli_vault(&runtime, global_url.as_deref(), action).await,
+        Commands::Secrets { action } => {
+            handle_secrets(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Keys { action } => handle_keys(&runtime, global_url.as_deref(), action).await,
+        Commands::Shield { action } => handle_shield(&runtime, global_url.as_deref(), action).await,
+        Commands::Audit { action } => handle_audit(&runtime, global_url.as_deref(), action).await,
     }
 }
 
-async fn send_http_rpc(endpoint: &str, req: &RpcRequest) -> Result<RpcResponse, String> {
-    send_http_rpc_with_timeout(endpoint, req, std::time::Duration::from_secs(15)).await
+const MAX_CLI_RPC_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CLI_HTTP_ERROR_SNIPPET_BYTES: usize = 512;
+
+/// Validates `--url` / `HARPIA_SERVER_URL`:
+/// - Allows only `http` / `https` schemes with no embedded userinfo, query, or fragment
+/// - Rejects cleartext `http://` to non-loopback hosts (prevents accidental secret leakage / SSRF)
+pub(crate) fn validate_rpc_endpoint(base: &str) -> Result<String, String> {
+    let parsed = reqwest::Url::parse(base.trim())
+        .map_err(|e| format!("invalid server URL '{base}': {e}"))?;
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return Err(format!("unsupported server URL scheme '{scheme}'"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("server URL must not contain embedded credentials".to_owned());
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err("server URL must not contain query or fragment".to_owned());
+    }
+    if parsed.path() != "/" && !parsed.path().is_empty() {
+        return Err("server URL must be a base origin without a path".to_owned());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| format!("server URL '{base}' is missing a host"))?;
+    let is_loopback = host.eq_ignore_ascii_case("localhost")
+        || host == "127.0.0.1"
+        || host == "::1"
+        || host == "[::1]";
+    if scheme == "http" && !is_loopback {
+        return Err(format!(
+            "refusing cleartext http:// to non-loopback host '{host}' (use https:// or loopback)"
+        ));
+    }
+    let origin = parsed.origin().ascii_serialization();
+    Ok(format!("{origin}/api/rpc"))
 }
 
-async fn send_http_rpc_with_timeout(
+pub(crate) async fn send_http_rpc(endpoint: &str, req: &RpcRequest) -> Result<RpcResponse, String> {
+    send_http_rpc_with_timeout(endpoint, req, Duration::from_secs(15)).await
+}
+
+async fn read_bounded_body(
+    mut res: reqwest::Response,
+    max_bytes: usize,
+    truncate_on_limit: bool,
+) -> Result<Vec<u8>, String> {
+    if !truncate_on_limit
+        && let Some(declared) = res.content_length()
+        && u64::try_from(max_bytes).is_ok_and(|limit| declared > limit)
+    {
+        return Err(format!(
+            "RPC response exceeded {} MiB safety limit",
+            max_bytes / (1024 * 1024)
+        ));
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+        if out.len().saturating_add(chunk.len()) > max_bytes {
+            if truncate_on_limit {
+                let remaining = max_bytes.saturating_sub(out.len());
+                out.extend_from_slice(&chunk[..remaining]);
+                break;
+            }
+            return Err(format!(
+                "RPC response exceeded {} MiB safety limit",
+                max_bytes / (1024 * 1024)
+            ));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+pub(crate) async fn send_http_rpc_with_timeout(
     endpoint: &str,
     req: &RpcRequest,
-    timeout: std::time::Duration,
+    timeout: Duration,
 ) -> Result<RpcResponse, String> {
     let client = reqwest::Client::builder()
         .timeout(timeout)
@@ -789,9 +1082,96 @@ async fn send_http_rpc_with_timeout(
         .map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         let status = res.status();
-        let bytes = res.bytes().await.unwrap_or_default();
-        let snippet = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
+        let bytes = read_bounded_body(res, MAX_CLI_HTTP_ERROR_SNIPPET_BYTES, true)
+            .await
+            .unwrap_or_default();
+        let snippet = String::from_utf8_lossy(&bytes);
         return Err(format!("HTTP {status}: {snippet}"));
     }
-    res.json::<RpcResponse>().await.map_err(|e| e.to_string())
+    let body = read_bounded_body(res, MAX_CLI_RPC_RESPONSE_BYTES, false).await?;
+    serde_json::from_slice::<RpcResponse>(&body).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_rpc_endpoint_allows_loopback_and_https_and_rejects_unsafe_urls() {
+        assert_eq!(
+            validate_rpc_endpoint("http://127.0.0.1:4173")
+                .ok()
+                .as_deref(),
+            Some("http://127.0.0.1:4173/api/rpc")
+        );
+        assert_eq!(
+            validate_rpc_endpoint("http://localhost:4173/")
+                .ok()
+                .as_deref(),
+            Some("http://localhost:4173/api/rpc")
+        );
+        assert_eq!(
+            validate_rpc_endpoint("http://[::1]:4173").ok().as_deref(),
+            Some("http://[::1]:4173/api/rpc")
+        );
+        assert_eq!(
+            validate_rpc_endpoint("https://harpia.example.com:8443")
+                .ok()
+                .as_deref(),
+            Some("https://harpia.example.com:8443/api/rpc")
+        );
+
+        assert!(validate_rpc_endpoint("").is_err());
+        assert!(validate_rpc_endpoint("http://example.com").is_err());
+        assert!(validate_rpc_endpoint("http://127.0.0.1.evil.com").is_err());
+        assert!(validate_rpc_endpoint("https://user:pass@harpia.example.com").is_err());
+        assert!(validate_rpc_endpoint("http://127.0.0.1:4173/custom").is_err());
+        assert!(validate_rpc_endpoint("http://127.0.0.1:4173?foo=bar").is_err());
+        assert!(validate_rpc_endpoint("http://127.0.0.1:4173#frag").is_err());
+        assert!(validate_rpc_endpoint("ftp://127.0.0.1:21").is_err());
+    }
+
+    #[test]
+    fn cli_parser_supports_double_dash_passthrough_hyphen_values_and_secret_conflicts() {
+        let parsed = Cli::try_parse_from([
+            "harpia", "cli", "classify", "gh", "--", "pr", "list", "--state", "open",
+        ]);
+        assert!(parsed.is_ok());
+
+        let hyphen_md = Cli::try_parse_from([
+            "harpia",
+            "file",
+            "write",
+            "ws-1",
+            "README.md",
+            "--content",
+            "---title---",
+        ]);
+        assert!(hyphen_md.is_ok());
+
+        let conflict = Cli::try_parse_from([
+            "harpia",
+            "secrets",
+            "set",
+            "API_TOKEN",
+            "--value",
+            "abc",
+            "--value-stdin",
+        ]);
+        assert!(conflict.is_err());
+
+        let key_conflict = Cli::try_parse_from([
+            "harpia",
+            "keys",
+            "add",
+            "openai",
+            "OPENAI_API_KEY",
+            "--host",
+            "api.openai.com",
+            "--secret-value",
+            "abc",
+            "--secret-value-stdin",
+        ]);
+        assert!(key_conflict.is_err());
+    }
 }
