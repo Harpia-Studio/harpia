@@ -1,22 +1,30 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   Archive,
   Binary,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Code2,
   Cpu,
   Folder,
   FolderGit2,
   FolderKanban,
   GitBranch,
   HardDrive,
+  LayoutGrid,
+  MessageSquare,
   Moon,
+  PanelLeft,
   Pin,
   Plus,
   RefreshCw,
   RotateCcw,
   Scale,
-  Server,
+  Search,
+  Settings,
   Sun,
   Terminal,
   Trash2,
@@ -27,6 +35,10 @@ import { useHarpiaStore } from "./store/useHarpiaStore";
 import { TerminalWorkbench } from "./terminal/TerminalWorkbench";
 import { CodeAndDiffWorkbench } from "./editor/CodeAndDiffWorkbench";
 import { AgentChatWorkbench } from "./chat/AgentChatWorkbench";
+import { CommandPalette } from "./components/CommandPalette";
+import { AgentDashboard } from "./components/AgentDashboard";
+import { StatusBar } from "./components/StatusBar";
+import { SettingsModal } from "./components/SettingsModal";
 
 export interface HarpiaAppProps {
   transport: HarpiaTransport;
@@ -60,10 +72,21 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
     workspaces,
     deletedWorkspaces,
     selectedWorkspaceId,
+    workspaceHistory,
+    historyIndex,
     gitStatusById,
     gitStatusErrorById,
     spaceReport,
     activeView,
+    activeWorkbenchTab,
+    appRailVisible,
+    sidebarOpen,
+    sidebarWidth,
+    commandPaletteOpen,
+    commandPaletteMode,
+    settingsOpen,
+    settingsTab,
+    statusBarVisibility,
     lastPing,
     lastBinaryEcho,
     error,
@@ -72,7 +95,19 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
     licensesOpen,
     clearError,
     setActiveView,
+    setActiveWorkbenchTab,
     setSelectedWorkspaceId,
+    navigateWorkspaceBack,
+    navigateWorkspaceForward,
+    setAppRailVisible,
+    setSidebarOpen,
+    setSidebarWidth,
+    openCommandPalette,
+    closeCommandPalette,
+    openSettings,
+    closeSettings,
+    setSettingsTab,
+    toggleStatusBarWidget,
     setLicensesOpen,
     resetForTransport,
     refreshAll,
@@ -102,6 +137,9 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
 
   const [trashOpen, setTrashOpen] = useState(false);
   const [confirmForceDeleteId, setConfirmForceDeleteId] = useState<string | null>(null);
+  const [confirmRemoveProjectId, setConfirmRemoveProjectId] = useState<string | null>(null);
+  const [isDraggingSidebar, setIsDraggingSidebar] = useState(false);
+  const draggingSidebarRef = useRef(false);
 
   useEffect(() => {
     resetForTransport();
@@ -113,19 +151,114 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
     void refreshGitStatus(transport, selectedWorkspaceId);
   }, [selectedWorkspaceId, refreshGitStatus, transport]);
 
+  // Global keyboard shortcuts (Cmd/Ctrl+K, Cmd/Ctrl+P, Cmd/Ctrl+,, Cmd/Ctrl+B, Alt+Left/Right, Escape)
   useEffect(() => {
-    const anyModal = licensesOpen || addProjectOpen || newWsProject !== null;
-    if (!anyModal) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+
       if (event.key === "Escape") {
-        setLicensesOpen(false);
-        setAddProjectOpen(false);
-        setNewWsProject(null);
+        if (commandPaletteOpen) {
+          event.preventDefault();
+          closeCommandPalette();
+          return;
+        }
+        if (licensesOpen) {
+          event.preventDefault();
+          setLicensesOpen(false);
+          return;
+        }
+        if (addProjectOpen) {
+          event.preventDefault();
+          setAddProjectOpen(false);
+          return;
+        }
+        if (newWsProject !== null) {
+          event.preventDefault();
+          setNewWsProject(null);
+          return;
+        }
+        if (settingsOpen) {
+          event.preventDefault();
+          closeSettings();
+          return;
+        }
+        return;
+      }
+
+      // Do not hijack terminal shortcuts when focus is inside xterm.js
+      const targetEl = event.target as HTMLElement | null;
+      if (targetEl && targetEl.closest(".xterm")) {
+        return;
+      }
+
+      const isEditable =
+        targetEl !== null &&
+        (targetEl.tagName === "INPUT" ||
+          targetEl.tagName === "TEXTAREA" ||
+          targetEl.tagName === "SELECT" ||
+          targetEl.isContentEditable);
+
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+
+      if (mod && key === "k") {
+        event.preventDefault();
+        openCommandPalette("all");
+        return;
+      }
+      if (mod && key === "p") {
+        event.preventDefault();
+        openCommandPalette("workspaces");
+        return;
+      }
+      if (mod && event.key === ",") {
+        event.preventDefault();
+        openSettings();
+        return;
+      }
+      if (mod && key === "b" && !isEditable) {
+        event.preventDefault();
+        setSidebarOpen(!sidebarOpen);
+        return;
+      }
+      if (event.altKey && !isEditable && event.key === "ArrowLeft") {
+        event.preventDefault();
+        navigateWorkspaceBack();
+        return;
+      }
+      if (event.altKey && !isEditable && event.key === "ArrowRight") {
+        event.preventDefault();
+        navigateWorkspaceForward();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [licensesOpen, addProjectOpen, newWsProject, setLicensesOpen]);
+  }, [
+    commandPaletteOpen,
+    settingsOpen,
+    licensesOpen,
+    addProjectOpen,
+    newWsProject,
+    sidebarOpen,
+    openCommandPalette,
+    closeCommandPalette,
+    openSettings,
+    closeSettings,
+    setSidebarOpen,
+    navigateWorkspaceBack,
+    navigateWorkspaceForward,
+    setLicensesOpen,
+  ]);
+
+  // Cleanup sidebar drag on window blur
+  useEffect(() => {
+    const stopDrag = () => {
+      draggingSidebarRef.current = false;
+      setIsDraggingSidebar(false);
+    };
+    window.addEventListener("blur", stopDrag);
+    return () => window.removeEventListener("blur", stopDrag);
+  }, []);
 
   const channel: AppChannel | null = systemInfo?.channel ?? null;
   const selectedWorkspace: WorkspaceRecord | null =
@@ -138,6 +271,9 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
   const isRootWorkspace = Boolean(
     selectedWorkspace && selectedProject && selectedWorkspace.path === selectedProject.rootPath
   );
+
+  const canGoBack = historyIndex > 0;
+  const canGoForward = historyIndex >= 0 && historyIndex < workspaceHistory.length - 1;
 
   const handleAddProjectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -182,580 +318,861 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
   };
 
   return (
-    <div className="flex h-full bg-harpia-bg text-harpia-text">
-      {/* Left Sidebar: Projects, Workspaces & Recently Deleted */}
-      <aside className="flex w-72 shrink-0 flex-col border-r border-harpia-border bg-[#12151b]">
-        <div className="flex items-center justify-between border-b border-harpia-border px-4 py-3">
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-harpia-accent/15 text-harpia-accent ring-1 ring-harpia-accent/35">
-              <Terminal className="h-3.5 w-3.5" />
-            </div>
-            <span className="text-sm font-semibold tracking-wide">
-              {systemInfo?.appName ?? "Harpia"}
-            </span>
-            <span
-              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${channelBadgeStyle(channel)}`}
-            >
-              {channel ?? "..."}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              clearError();
-              setAddProjectOpen(true);
-            }}
-            title="Add Project"
-            className="inline-flex items-center gap-1 rounded-md bg-harpia-accent px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-harpia-accent-hover"
+    <div
+      className={`flex h-full flex-col bg-harpia-bg text-harpia-text ${
+        isDraggingSidebar ? "cursor-col-resize select-none" : ""
+      }`}
+    >
+      <div className="flex min-h-0 flex-1">
+        {/* Optional Left App Rail */}
+        {appRailVisible ? (
+          <nav
+            aria-label="Primary app navigation"
+            className="flex w-[52px] shrink-0 flex-col items-center justify-between border-r border-harpia-border bg-[#0c0e12] py-2.5"
           >
-            <Plus className="h-3 w-3" />
-            Project
-          </button>
-        </div>
-
-        {/* Projects & Worktrees List */}
-        <div className="flex-1 overflow-auto p-3">
-          {projects.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-harpia-border p-4 text-center">
-              <p className="text-xs font-medium text-harpia-text">No projects yet</p>
-              <p className="mt-1 text-[11px] text-harpia-muted">
-                Add a local Git repository or folder to create isolated worktrees.
-              </p>
-              <button
-                type="button"
-                onClick={() => setAddProjectOpen(true)}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1 text-xs font-medium text-harpia-text hover:border-harpia-accent/60"
+            <div className="flex flex-col items-center gap-2">
+              <div
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-harpia-accent/15 text-harpia-accent ring-1 ring-harpia-accent/40"
+                title={systemInfo?.appName ?? "Harpia Studio"}
               >
-                <Plus className="h-3.5 w-3.5 text-harpia-accent" />
-                Add Project
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {projects.map((proj) => {
-                const projWorkspaces = workspaces.filter((w) => w.projectId === proj.id);
-                return (
-                  <div key={proj.id}>
-                    <div className="mb-1.5 flex items-center justify-between px-1">
-                      <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-harpia-muted">
-                        {proj.kind === "git" ? (
-                          <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-harpia-accent" />
-                        ) : (
-                          <Folder className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                        )}
-                        <span className="truncate" title={proj.rootPath}>
-                          {proj.name}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setNewWsProject(proj)}
-                          title="New Worktree / Workspace"
-                          className="rounded p-1 text-harpia-muted hover:bg-harpia-elevated hover:text-harpia-text"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void removeProject(transport, proj.id)}
-                          title="Remove Project from Harpia"
-                          className="rounded p-1 text-harpia-muted hover:bg-harpia-elevated hover:text-red-400"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </div>
+                <Terminal className="h-4 w-4" />
+              </div>
 
-                    <div className="space-y-1">
-                      {projWorkspaces.map((ws) => {
-                        const isSelected =
-                          activeView === "workspace" && selectedWorkspaceId === ws.id;
-                        return (
-                          <button
-                            key={ws.id}
-                            type="button"
-                            onClick={() => setSelectedWorkspaceId(ws.id)}
-                            className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-xs transition ${
-                              isSelected
-                                ? "bg-harpia-elevated text-harpia-text ring-1 ring-harpia-accent/50"
-                                : "text-harpia-muted hover:bg-harpia-surface hover:text-harpia-text"
-                            }`}
-                          >
-                            <div className="flex min-w-0 items-center gap-2">
-                              <GitBranch className="h-3.5 w-3.5 shrink-0 text-harpia-accent/80" />
-                              <div className="min-w-0">
-                                <div className="truncate font-medium">
-                                  {ws.displayName ?? ws.name}
-                                </div>
-                                {ws.branch ? (
-                                  <div className="truncate font-mono text-[10px] text-harpia-muted">
-                                    {ws.branch}
-                                  </div>
-                                ) : null}
-                              </div>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                              {ws.isPinned ? <Pin className="h-3 w-3 text-harpia-accent" /> : null}
-                              {ws.isSleeping ? <Moon className="h-3 w-3 text-sky-400" /> : null}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+              <div className="my-1 h-px w-6 bg-harpia-border" />
 
-        {/* Recently Deleted Workspaces Drawer */}
-        <div className="border-t border-harpia-border p-2.5">
-          <button
-            type="button"
-            onClick={() => setTrashOpen((v) => !v)}
-            className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-harpia-muted hover:bg-harpia-surface hover:text-harpia-text"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Trash2 className="h-3.5 w-3.5" />
-              Recently Deleted
-            </span>
-            <span className="rounded bg-harpia-elevated px-1.5 py-0.5 font-mono text-[10px]">
-              {deletedWorkspaces.length}
-            </span>
-          </button>
-
-          {trashOpen && deletedWorkspaces.length > 0 ? (
-            <div className="mt-2 max-h-40 space-y-1 overflow-auto">
-              {deletedWorkspaces.map((ws) => (
-                <div
-                  key={ws.id}
-                  className="flex items-center justify-between rounded-md border border-harpia-border bg-harpia-surface px-2 py-1.5 text-[11px]"
-                >
-                  <span className="truncate text-harpia-muted">{ws.displayName ?? ws.name}</span>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => void restoreWorkspace(transport, ws.id)}
-                      title="Restore Workspace"
-                      className="rounded p-1 text-emerald-400 hover:bg-harpia-elevated"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isMutating}
-                      onClick={() => {
-                        void (async () => {
-                          const isForce = confirmForceDeleteId === ws.id;
-                          const ok = await deleteWorkspacePermanent(transport, ws.id, isForce);
-                          if (ok) {
-                            setConfirmForceDeleteId(null);
-                          } else {
-                            setConfirmForceDeleteId(ws.id);
-                          }
-                        })();
-                      }}
-                      title={
-                        confirmForceDeleteId === ws.id
-                          ? "Click again to Force Delete (has uncommitted changes)"
-                          : "Delete Permanently"
-                      }
-                      className={`rounded px-1.5 py-1 text-[10px] font-semibold hover:bg-harpia-elevated disabled:opacity-40 ${
-                        confirmForceDeleteId === ws.id
-                          ? "bg-red-500/20 text-red-300"
-                          : "text-red-400"
-                      }`}
-                    >
-                      {confirmForceDeleteId === ws.id ? "Force" : <X className="h-3 w-3" />}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          <button
-            type="button"
-            onClick={() => setActiveView("diagnostics")}
-            className={`mt-1.5 flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs transition ${
-              activeView === "diagnostics"
-                ? "bg-harpia-elevated text-harpia-text"
-                : "text-harpia-muted hover:bg-harpia-surface hover:text-harpia-text"
-            }`}
-          >
-            <Cpu className="h-3.5 w-3.5 text-harpia-accent" />
-            Runtime & Diagnostics
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Workbench */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-harpia-border bg-harpia-surface px-5 py-3">
-          <div className="min-w-0">
-            <h1 className="truncate text-sm font-semibold">
-              {activeView === "workspace" && selectedWorkspace
-                ? `${selectedProject?.name ?? "Workspace"} / ${selectedWorkspace.displayName ?? selectedWorkspace.name}`
-                : "Runtime & System Diagnostics"}
-            </h1>
-            <p className="truncate font-mono text-[11px] text-harpia-muted">
-              {activeView === "workspace" && selectedWorkspace
-                ? selectedWorkspace.path
-                : "Rust-powered Agent Development Environment · Milestone 1"}
-            </p>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1 font-mono text-xs text-harpia-muted">
-              <Server className="h-3.5 w-3.5 text-harpia-accent" />
-              {transport.endpointLabel}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                void refreshAll(transport).then(() => {
-                  const id = useHarpiaStore.getState().selectedWorkspaceId;
-                  if (id) void refreshGitStatus(transport, id);
-                });
-              }}
-              disabled={isLoading}
-              className="inline-flex items-center gap-1.5 rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1 text-xs font-medium text-harpia-text hover:border-harpia-accent/60 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
-            <button
-              type="button"
-              onClick={() => setLicensesOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1 text-xs font-medium text-harpia-muted hover:text-harpia-text"
-            >
-              <Scale className="h-3.5 w-3.5" />
-              Licenses
-            </button>
-          </div>
-        </header>
-
-        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 overflow-auto p-6">
-          {error ? (
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-              <span>
-                <strong>Error:</strong> {error}
-              </span>
-              <button
-                type="button"
-                aria-label="Dismiss error"
-                onClick={clearError}
-                className="rounded p-1 text-red-200/80 hover:bg-red-500/20 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : null}
-
-          {activeView === "workspace" ? (
-            selectedWorkspace ? (
-            <>
-              {/* Workspace Action Bar & Metadata */}
-              <section className="rounded-xl border border-harpia-border bg-harpia-surface p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-sm font-semibold">
-                    <GitBranch className="h-4 w-4 text-harpia-accent" />
-                    Workspace Overview
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isMutating}
-                      onClick={() => void togglePin(transport, selectedWorkspace)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1.5 text-xs font-medium hover:border-harpia-accent/60 disabled:opacity-50"
-                    >
-                      <Pin className="h-3.5 w-3.5 text-harpia-accent" />
-                      {selectedWorkspace.isPinned ? "Unpin" : "Pin"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isMutating}
-                      onClick={() => void toggleSleep(transport, selectedWorkspace)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1.5 text-xs font-medium hover:border-harpia-accent/60 disabled:opacity-50"
-                    >
-                      {selectedWorkspace.isSleeping ? (
-                        <>
-                          <Sun className="h-3.5 w-3.5 text-amber-400" />
-                          Wake
-                        </>
-                      ) : (
-                        <>
-                          <Moon className="h-3.5 w-3.5 text-sky-400" />
-                          Sleep
-                        </>
-                      )}
-                    </button>
-                    {!isRootWorkspace ? (
-                      <button
-                        type="button"
-                        disabled={isMutating}
-                        onClick={() => void archiveWorkspace(transport, selectedWorkspace.id)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1.5 text-xs font-medium text-amber-300 hover:border-amber-400/60 disabled:opacity-50"
-                      >
-                        <Archive className="h-3.5 w-3.5" />
-                        Archive
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-
-                <div className="mt-4 grid gap-3 font-mono text-xs sm:grid-cols-2 lg:grid-cols-3">
-                  <InfoTile label="Kind" value={selectedWorkspace.kind} />
-                  <InfoTile label="Branch" value={selectedWorkspace.branch ?? "(none)"} />
-                  <InfoTile label="Base Ref" value={selectedWorkspace.baseRef ?? "(root)"} />
-                  <InfoTile
-                    label="State"
-                    value={selectedWorkspace.isSleeping ? "sleeping" : "active"}
-                  />
-                  <InfoTile label="Path" value={selectedWorkspace.path} />
-                  <InfoTile label="Workspace ID" value={selectedWorkspace.id.slice(0, 12)} />
-                </div>
-              </section>
-
-              {/* Live Git Status */}
-              {selectedWorkspace.kind === "worktree" ? (
-                <section className="rounded-xl border border-harpia-border bg-harpia-surface p-5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-sm font-semibold">
-                      <Activity className="h-4 w-4 text-harpia-accent" />
-                      Live Git Status (Porcelain v2)
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void refreshGitStatus(transport, selectedWorkspace.id)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1 text-xs hover:border-harpia-accent/60"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                      Refresh Git
-                    </button>
-                  </div>
-
-                  {selectedGitStatus ? (
-                    <div className="mt-4 grid gap-3 font-mono text-xs sm:grid-cols-3 lg:grid-cols-6">
-                      <InfoTile
-                        label="Tree"
-                        value={selectedGitStatus.dirty ? "dirty" : "clean"}
-                      />
-                      <InfoTile label="Staged" value={String(selectedGitStatus.staged)} />
-                      <InfoTile label="Unstaged" value={String(selectedGitStatus.unstaged)} />
-                      <InfoTile label="Untracked" value={String(selectedGitStatus.untracked)} />
-                      <InfoTile label="Ahead" value={`+${selectedGitStatus.ahead}`} />
-                      <InfoTile label="Behind" value={`-${selectedGitStatus.behind}`} />
-                    </div>
-                  ) : selectedGitError ? (
-                    <p className="mt-3 text-xs text-red-300">{selectedGitError}</p>
-                  ) : (
-                    <p className="mt-3 text-xs text-harpia-muted">Loading git status...</p>
-                  )}
-                </section>
-              ) : null}
-
-              {/* Multi-Agent Engine, Native Chat Journal, Checkpoints & Artifacts */}
-              <section className="flex h-[540px] flex-col rounded-xl border border-harpia-border bg-harpia-surface p-4">
-                <AgentChatWorkbench
-                  key={`chat-${selectedWorkspace.id}`}
-                  transport={transport}
-                  workspaceId={selectedWorkspace.id}
-                  isGitWorkspace={selectedWorkspace.kind === "worktree"}
-                  isSleeping={selectedWorkspace.isSleeping}
-                  onCheckpointRestored={() => void refreshGitStatus(transport, selectedWorkspace.id)}
-                />
-              </section>
-
-              {/* Code Editor, Diff Review, Git Graph & Ripgrep Search */}
-              <CodeAndDiffWorkbench
-                key={`editor-${selectedWorkspace.id}`}
-                transport={transport}
-                workspaceId={selectedWorkspace.id}
-                isGitWorkspace={selectedWorkspace.kind === "worktree"}
+              <RailButton
+                active={activeView === "workspace"}
+                label="Workspaces"
+                icon={FolderGit2}
+                onClick={() => setActiveView("workspace")}
               />
-
-              {/* Native PTY Workbench (xterm.js + Split Panes) */}
-              <TerminalWorkbench
-                key={selectedWorkspace.id}
-                transport={transport}
-                workspaceId={selectedWorkspace.id}
-                workspacePath={selectedWorkspace.path}
+              <RailButton
+                active={activeView === "dashboard"}
+                label="Agent Dashboard"
+                icon={LayoutGrid}
+                onClick={() => setActiveView("dashboard")}
               />
+              <RailButton
+                active={activeView === "diagnostics"}
+                label="Core Diagnostics"
+                icon={Activity}
+                onClick={() => setActiveView("diagnostics")}
+              />
+            </div>
 
-              {/* Disk Space Analysis */}
-              <section className="rounded-xl border border-harpia-border bg-harpia-surface p-5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-sm font-semibold">
-                    <HardDrive className="h-4 w-4 text-harpia-accent" />
-                    Workspace Disk Space Analysis
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void refreshSpaceReport(transport)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1 text-xs hover:border-harpia-accent/60"
+            <div className="flex flex-col items-center gap-1.5">
+              <RailButton
+                active={settingsOpen}
+                label="Settings (Ctrl+,)"
+                icon={Settings}
+                onClick={() => openSettings("agents")}
+              />
+              <RailButton
+                active={licensesOpen}
+                label="Open Source Licenses"
+                icon={Scale}
+                onClick={() => setLicensesOpen(true)}
+              />
+            </div>
+          </nav>
+        ) : null}
+
+        {/* Collapsible & Resizable Left Sidebar: Projects, Workspaces & Trash */}
+        {sidebarOpen ? (
+          <>
+            <aside
+              style={{ width: `${sidebarWidth}px` }}
+              className="flex shrink-0 flex-col border-r border-harpia-border bg-[#12151b]"
+            >
+              <div className="flex items-center justify-between border-b border-harpia-border px-3.5 py-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-xs font-semibold tracking-wide text-harpia-text">
+                    {systemInfo?.appName ?? "Harpia"}
+                  </span>
+                  <span
+                    className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${channelBadgeStyle(channel)}`}
                   >
-                    Scan Space
-                  </button>
+                    {channel ?? "..."}
+                  </span>
                 </div>
-                {spaceReport ? (
-                  <div className="mt-4 grid gap-3 font-mono text-xs sm:grid-cols-3">
-                    <InfoTile label="Total Tracked" value={formatBytes(spaceReport.totalBytes)} />
-                    <InfoTile
-                      label="Reclaimable (Archived)"
-                      value={formatBytes(spaceReport.reclaimableBytes)}
-                    />
-                    <InfoTile label="Workspaces Scanned" value={String(spaceReport.items.length)} />
-                  </div>
-                ) : (
-                  <p className="mt-3 text-xs text-harpia-muted">
-                    Click &quot;Scan Space&quot; to compute disk usage across active and archived
-                    workspaces.
-                  </p>
-                )}
-              </section>
-            </>
-            ) : (
-              <section className="rounded-xl border border-dashed border-harpia-border bg-harpia-surface p-8 text-center">
-                <FolderGit2 className="mx-auto h-8 w-8 text-harpia-accent" />
-                <h2 className="mt-3 text-sm font-semibold">No workspace selected</h2>
-                <p className="mt-1 text-xs text-harpia-muted">
-                  Add a local Git repository or folder project from the sidebar to start creating
-                  isolated worktrees.
-                </p>
                 <button
                   type="button"
-                  onClick={() => setAddProjectOpen(true)}
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-harpia-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-harpia-accent-hover"
+                  onClick={() => {
+                    clearError();
+                    setAddProjectOpen(true);
+                  }}
+                  title="Add Project"
+                  className="inline-flex items-center gap-1 rounded-md bg-harpia-accent px-2 py-1 text-[11px] font-semibold text-white hover:bg-harpia-accent-hover"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add Project
+                  <Plus className="h-3 w-3" />
+                  Project
                 </button>
-              </section>
-            )
-          ) : (
-            /* Diagnostics & Protocol Verification View */
-            <>
-              <section className="grid gap-4 md:grid-cols-2">
-                <div className="flex flex-col justify-between rounded-xl border border-harpia-border bg-harpia-surface p-5">
-                  <div>
-                    <div className="flex items-center gap-2 text-sm font-semibold">
-                      <Activity className="h-4 w-4 text-harpia-accent" />
-                      Live Typed JSON-RPC Roundtrip
-                    </div>
-                    <p className="mt-1 text-xs text-harpia-muted">
-                      Sends <code className="text-harpia-text">system.ping</code> over{" "}
-                      <code className="text-harpia-text">HarpiaTransport</code> to Rust{" "}
-                      <code className="text-harpia-text">harpia-core</code>.
-                    </p>
-                    {lastPing ? (
-                      <div className="mt-3 rounded-lg border border-harpia-border bg-harpia-bg p-3 font-mono text-xs">
-                        <div className="text-emerald-400">
-                          pong=true · {lastPing.latencyMs} ms · protocol v
-                          {lastPing.result.protocolVersion}
-                        </div>
-                        <div className="mt-1 text-harpia-muted">echo: {lastPing.result.echo}</div>
-                      </div>
-                    ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void runPing(transport)}
-                    className="mt-4 inline-flex w-fit items-center gap-2 rounded-md bg-harpia-accent px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-harpia-accent-hover"
-                  >
-                    <Activity className="h-3.5 w-3.5" />
-                    Ping Rust Core
-                  </button>
-                </div>
+              </div>
 
-                <div className="flex flex-col justify-between rounded-xl border border-harpia-border bg-harpia-surface p-5">
-                  <div>
-                    <div className="flex items-center gap-2 text-sm font-semibold">
-                      <Binary className="h-4 w-4 text-harpia-accent" />
-                      8-Byte Multiplexed Binary Channel
-                    </div>
-                    <p className="mt-1 text-xs text-harpia-muted">
-                      Encodes a binary frame (<code className="text-harpia-text">0x68</code> header)
-                      in TS, decodes in Rust, and verifies byte-for-byte echo.
-                    </p>
-                    {lastBinaryEcho ? (
-                      <div className="mt-3 rounded-lg border border-harpia-border bg-harpia-bg p-3 font-mono text-xs">
-                        <div className={lastBinaryEcho.matched ? "text-emerald-400" : "text-red-400"}>
-                          {lastBinaryEcho.matched ? "byte-exact match" : "mismatch"} · ch#
-                          {lastBinaryEcho.channelId} · {lastBinaryEcho.latencyMs} ms
-                        </div>
-                        <div className="mt-1 truncate text-harpia-muted">
-                          payload: {lastBinaryEcho.receivedText}
-                        </div>
-                      </div>
-                    ) : null}
+              {/* Projects & Worktrees List */}
+              <div className="flex-1 overflow-y-auto p-2.5">
+                {isLoading && projects.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-harpia-muted">
+                    Loading projects...
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void runBinaryEcho(transport)}
-                    className="mt-4 inline-flex w-fit items-center gap-2 rounded-md border border-harpia-border bg-harpia-elevated px-3.5 py-2 text-xs font-semibold text-harpia-text transition hover:border-harpia-accent/60"
-                  >
-                    <Binary className="h-3.5 w-3.5 text-harpia-accent" />
-                    Test Binary Frame Echo
-                  </button>
-                </div>
-              </section>
-
-              <section className="rounded-xl border border-harpia-border bg-harpia-surface p-5">
-                <div className="mb-4 flex items-center gap-2 text-sm font-semibold">
-                  <Cpu className="h-4 w-4 text-harpia-accent" />
-                  Runtime & 3-Channel Isolation Identity
-                </div>
-                {systemInfo ? (
-                  <div className="grid gap-3 font-mono text-xs sm:grid-cols-2 lg:grid-cols-3">
-                    <InfoTile label="Channel" value={systemInfo.channel} />
-                    <InfoTile label="Bundle Identifier" value={systemInfo.identifier} />
-                    <InfoTile
-                      label="Version / Protocol"
-                      value={`v${systemInfo.appVersion} / v${systemInfo.protocolVersion}`}
-                    />
-                    <InfoTile label="Host OS / Arch" value={`${systemInfo.os} / ${systemInfo.arch}`} />
-                    <InfoTile label="Core PID" value={String(systemInfo.pid)} />
-                    <InfoTile label="Instance Data Dir" value={systemInfo.instanceDir} />
+                ) : projects.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-harpia-border p-4 text-center">
+                    <p className="text-xs font-medium text-harpia-text">No projects yet</p>
+                    <p className="mt-1 text-[11px] text-harpia-muted">
+                      Add a local Git repository or folder to create isolated worktrees.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearError();
+                        setAddProjectOpen(true);
+                      }}
+                      className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1 text-xs font-medium text-harpia-text hover:border-harpia-accent/60"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-harpia-accent" />
+                      Add Project
+                    </button>
                   </div>
                 ) : (
-                  <div className="text-xs text-harpia-muted">Connecting to Harpia core...</div>
-                )}
-              </section>
+                  <div className="space-y-4">
+                    {projects.map((proj) => {
+                      const projWorkspaces = workspaces.filter((w) => w.projectId === proj.id);
+                      return (
+                        <div key={proj.id}>
+                          <div className="mb-1 flex items-center justify-between px-1">
+                            <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-harpia-muted">
+                              {proj.kind === "git" ? (
+                                <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-harpia-accent" />
+                              ) : (
+                                <Folder className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                              )}
+                              <span className="truncate" title={proj.rootPath}>
+                                {proj.name}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                aria-label={`New workspace in ${proj.name}`}
+                                onClick={() => {
+                                  clearError();
+                                  setNewWsProject(proj);
+                                }}
+                                title="New Worktree / Workspace"
+                                className="rounded p-1 text-harpia-muted hover:bg-harpia-elevated hover:text-harpia-text"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isMutating}
+                                aria-label={
+                                  confirmRemoveProjectId === proj.id
+                                    ? `Confirm remove project ${proj.name}`
+                                    : `Remove project ${proj.name}`
+                                }
+                                onClick={() => {
+                                  if (confirmRemoveProjectId === proj.id) {
+                                    setConfirmRemoveProjectId(null);
+                                    void removeProject(transport, proj.id);
+                                  } else {
+                                    setConfirmRemoveProjectId(proj.id);
+                                  }
+                                }}
+                                onBlur={() => {
+                                  if (confirmRemoveProjectId === proj.id) {
+                                    setConfirmRemoveProjectId(null);
+                                  }
+                                }}
+                                title={
+                                  confirmRemoveProjectId === proj.id
+                                    ? "Click again to confirm removing project"
+                                    : "Remove Project"
+                                }
+                                className={`rounded p-1 disabled:opacity-50 ${
+                                  confirmRemoveProjectId === proj.id
+                                    ? "bg-red-500/20 text-red-300"
+                                    : "text-harpia-muted hover:bg-red-500/15 hover:text-red-300"
+                                }`}
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
 
-              <section className="rounded-xl border border-harpia-border bg-harpia-surface p-5">
-                <div className="mb-3 flex items-center gap-2 text-sm font-semibold">
-                  <FolderKanban className="h-4 w-4 text-harpia-accent" />
-                  Linked Rust Workspace Subsystems
-                </div>
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  {(systemInfo?.subsystems ?? []).map((sub) => (
-                    <div
-                      key={sub.name}
-                      className="flex items-start gap-2.5 rounded-lg border border-harpia-border bg-harpia-bg px-3.5 py-2.5"
-                    >
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-                      <div>
-                        <div className="font-mono text-xs font-semibold text-harpia-text">
-                          {sub.name}
+                          <div className="space-y-0.5">
+                            {projWorkspaces.map((ws) => {
+                              const isSelected =
+                                activeView === "workspace" && ws.id === selectedWorkspaceId;
+                              return (
+                                <div
+                                  key={ws.id}
+                                  className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs ${
+                                    isSelected
+                                      ? "bg-harpia-accent/15 text-harpia-text ring-1 ring-harpia-accent/35"
+                                      : "text-harpia-muted hover:bg-harpia-elevated hover:text-harpia-text"
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedWorkspaceId(ws.id)}
+                                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                                  >
+                                    <GitBranch
+                                      className={`h-3 w-3 shrink-0 ${
+                                        isSelected ? "text-harpia-accent" : "text-harpia-muted"
+                                      }`}
+                                    />
+                                    <span className="truncate font-medium">{ws.name}</span>
+                                    {ws.isSleeping ? (
+                                      <Moon
+                                        className="h-3 w-3 shrink-0 text-sky-400"
+                                        aria-label="Sleeping"
+                                      />
+                                    ) : null}
+                                    {ws.isPinned ? (
+                                      <Pin
+                                        className="h-2.5 w-2.5 shrink-0 text-amber-400"
+                                        aria-label="Pinned"
+                                      />
+                                    ) : null}
+                                  </button>
+                                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                                    <button
+                                      type="button"
+                                      aria-label={ws.isPinned ? "Unpin workspace" : "Pin workspace"}
+                                      onClick={() => void togglePin(transport, ws)}
+                                      className="rounded p-0.5 text-harpia-muted hover:text-harpia-text"
+                                    >
+                                      <Pin className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={
+                                        ws.isSleeping ? "Wake workspace" : "Sleep workspace"
+                                      }
+                                      onClick={() => void toggleSleep(transport, ws)}
+                                      className="rounded p-0.5 text-harpia-muted hover:text-harpia-text"
+                                    >
+                                      {ws.isSleeping ? (
+                                        <Sun className="h-3 w-3" />
+                                      ) : (
+                                        <Moon className="h-3 w-3" />
+                                      )}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                        <div className="mt-0.5 text-xs text-harpia-muted">{sub.detail}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            </>
-          )}
-        </main>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
-        <footer className="flex items-center justify-between border-t border-harpia-border bg-harpia-surface px-5 py-2 text-[11px] text-harpia-muted">
-          <span>Harpia Studio · getharpia.dev</span>
-          <span>A product of Joao Pster (JOAO PEDRO VIANA FREITAS LTDA)</span>
-        </footer>
+              {/* Recently Deleted Trash Toggle */}
+              <div className="border-t border-harpia-border p-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrashOpen((prev) => {
+                      if (prev) setConfirmForceDeleteId(null);
+                      return !prev;
+                    });
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-harpia-muted hover:bg-harpia-elevated hover:text-harpia-text"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Archive className="h-3.5 w-3.5" />
+                    Recently Deleted
+                  </span>
+                  <span className="harpia-tabular rounded bg-harpia-bg px-1.5 py-0.5 text-[10px]">
+                    {deletedWorkspaces.length}
+                  </span>
+                </button>
+                {trashOpen && deletedWorkspaces.length > 0 ? (
+                  <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+                    {deletedWorkspaces.map((ws) => (
+                      <div
+                        key={ws.id}
+                        className="flex items-center justify-between gap-1 rounded border border-harpia-border bg-harpia-bg px-2 py-1 text-[11px]"
+                      >
+                        <span className="truncate text-harpia-muted">{ws.name}</span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label={`Restore ${ws.name}`}
+                            onClick={() => void restoreWorkspace(transport, ws.id)}
+                            className="rounded p-0.5 text-emerald-400 hover:bg-emerald-500/15"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${ws.name} permanently`}
+                            onClick={() => {
+                              if (confirmForceDeleteId === ws.id) {
+                                void deleteWorkspacePermanent(transport, ws.id, true);
+                                setConfirmForceDeleteId(null);
+                              } else {
+                                setConfirmForceDeleteId(ws.id);
+                              }
+                            }}
+                            onBlur={() => {
+                              if (confirmForceDeleteId === ws.id) {
+                                setConfirmForceDeleteId(null);
+                              }
+                            }}
+                            className="rounded p-0.5 text-red-400 hover:bg-red-500/15"
+                            title={
+                              confirmForceDeleteId === ws.id
+                                ? "Click again to permanently delete"
+                                : "Delete permanently"
+                            }
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </aside>
+
+            {/* Sidebar Resize Handle */}
+            <div
+              role="separator"
+              tabIndex={0}
+              aria-orientation="vertical"
+              aria-label="Resize projects sidebar"
+              aria-valuemin={210}
+              aria-valuemax={420}
+              aria-valuenow={sidebarWidth}
+              onPointerDown={(e) => {
+                draggingSidebarRef.current = true;
+                setIsDraggingSidebar(true);
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                if (!draggingSidebarRef.current) return;
+                const railOffset = appRailVisible ? 52 : 0;
+                setSidebarWidth(e.clientX - railOffset);
+              }}
+              onPointerUp={(e) => {
+                draggingSidebarRef.current = false;
+                setIsDraggingSidebar(false);
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              }}
+              onPointerCancel={() => {
+                draggingSidebarRef.current = false;
+                setIsDraggingSidebar(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  setSidebarWidth(sidebarWidth - 16);
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  setSidebarWidth(sidebarWidth + 16);
+                }
+              }}
+              className="w-1.5 shrink-0 cursor-col-resize bg-transparent hover:bg-harpia-accent/40 focus-visible:bg-harpia-accent/60"
+            />
+          </>
+        ) : null}
+
+        {/* Main Shell Area: Top Titlebar + Active View */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Custom Titlebar */}
+          <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-harpia-border bg-harpia-surface px-3.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+                onClick={() => setSidebarOpen(!sidebarOpen)}
+                title="Toggle Sidebar (Ctrl+B)"
+                className="rounded-md p-1.5 text-harpia-muted hover:bg-harpia-elevated hover:text-harpia-text"
+              >
+                <PanelLeft className="h-4 w-4" />
+              </button>
+
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  aria-label="Previous workspace"
+                  disabled={!canGoBack}
+                  onClick={navigateWorkspaceBack}
+                  title="Back (Alt+Left)"
+                  className="rounded-md p-1 text-harpia-muted hover:bg-harpia-elevated hover:text-harpia-text disabled:opacity-35"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next workspace"
+                  disabled={!canGoForward}
+                  onClick={navigateWorkspaceForward}
+                  title="Forward (Alt+Right)"
+                  className="rounded-md p-1 text-harpia-muted hover:bg-harpia-elevated hover:text-harpia-text disabled:opacity-35"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mx-1 h-4 w-px bg-harpia-border" />
+
+              {activeView === "workspace" && selectedWorkspace ? (
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-xs font-semibold text-harpia-text">
+                    {selectedWorkspace.name}
+                  </span>
+                  {selectedGitStatus?.branch ? (
+                    <span className="hidden rounded border border-harpia-border bg-harpia-bg px-1.5 py-0.5 font-mono text-[10px] text-harpia-muted sm:inline">
+                      {selectedGitStatus.branch}
+                    </span>
+                  ) : null}
+                </div>
+              ) : (
+                <span className="text-xs font-semibold text-harpia-text">
+                  {activeView === "dashboard" ? "Agent Dashboard" : "Core Diagnostics"}
+                </span>
+              )}
+            </div>
+
+            {/* Center Workbench Mode Tabs (when in Workspace view) */}
+            {activeView === "workspace" && selectedWorkspace ? (
+              <div
+                role="tablist"
+                aria-label="Workspace views"
+                className="flex items-center gap-1 rounded-lg border border-harpia-border bg-harpia-bg p-0.5"
+              >
+                {(
+                  [
+                    { id: "chat", label: "Chat", icon: MessageSquare },
+                    { id: "terminal", label: "Terminal", icon: Terminal },
+                    { id: "editor", label: "Code & Diff", icon: Code2 },
+                    { id: "overview", label: "Overview", icon: HardDrive },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeWorkbenchTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-label={tab.label}
+                      title={tab.label}
+                      aria-selected={active}
+                      onClick={() => setActiveWorkbenchTab(tab.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
+                        active
+                          ? "bg-harpia-elevated text-harpia-text shadow-sm"
+                          : "text-harpia-muted hover:text-harpia-text"
+                      }`}
+                    >
+                      <Icon
+                        className={`h-3.5 w-3.5 ${active ? "text-harpia-accent" : "text-harpia-muted"}`}
+                      />
+                      <span className="hidden md:inline">{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {/* Right Titlebar Actions */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => openCommandPalette("all")}
+                className="inline-flex items-center gap-2 rounded-md border border-harpia-border bg-harpia-bg px-2.5 py-1 text-xs text-harpia-muted hover:border-harpia-accent/60 hover:text-harpia-text"
+                title="Command Palette (Ctrl+K)"
+              >
+                <Search className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">Search</span>
+                <kbd className="rounded bg-harpia-elevated px-1 font-mono text-[10px]">Ctrl+K</kbd>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Refresh workspace data"
+                onClick={() => void refreshAll(transport)}
+                disabled={isLoading}
+                className="rounded-md border border-harpia-border bg-harpia-elevated p-1.5 text-harpia-muted hover:border-harpia-accent/60 hover:text-harpia-text disabled:opacity-50"
+                title="Refresh"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isLoading ? "animate-spin motion-reduce:animate-none" : ""}`}
+                />
+              </button>
+
+              {!appRailVisible ? (
+                <button
+                  type="button"
+                  aria-label="Open Settings"
+                  onClick={() => openSettings("agents")}
+                  className="rounded-md border border-harpia-border bg-harpia-elevated p-1.5 text-harpia-muted hover:border-harpia-accent/60 hover:text-harpia-text"
+                  title="Settings (Ctrl+,)"
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+          </header>
+
+          {/* Main Scrollable Content */}
+          <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
+            {error ? (
+              <div className="mb-4 flex items-center justify-between gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200">
+                <span>{error}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss error"
+                  onClick={clearError}
+                  className="rounded p-0.5 text-red-200 hover:bg-red-500/20"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : null}
+
+            {activeView === "dashboard" ? (
+              <AgentDashboard
+                transport={transport}
+                workspaces={workspaces}
+                onRevealWorkspace={(wsId) => {
+                  setSelectedWorkspaceId(wsId);
+                  setActiveWorkbenchTab("chat");
+                }}
+              />
+            ) : activeView === "workspace" ? (
+              selectedWorkspace ? (
+                activeWorkbenchTab === "chat" ? (
+                  <AgentChatWorkbench
+                    transport={transport}
+                    workspaceId={selectedWorkspace.id}
+                    isGitWorkspace={selectedWorkspace.kind === "worktree"}
+                    isSleeping={selectedWorkspace.isSleeping}
+                    onLaunchedTerminal={() => setActiveWorkbenchTab("terminal")}
+                    onCheckpointRestored={() => void refreshGitStatus(transport, selectedWorkspace.id)}
+                  />
+                ) : activeWorkbenchTab === "terminal" ? (
+                  <TerminalWorkbench
+                    transport={transport}
+                    workspaceId={selectedWorkspace.id}
+                    workspacePath={selectedWorkspace.path}
+                  />
+                ) : activeWorkbenchTab === "editor" ? (
+                  <CodeAndDiffWorkbench
+                    transport={transport}
+                    workspaceId={selectedWorkspace.id}
+                    isGitWorkspace={selectedWorkspace.kind === "worktree"}
+                  />
+                ) : (
+                  <div className="space-y-4">
+                    <section className="rounded-xl border border-harpia-border bg-harpia-surface p-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <h1 className="text-sm font-semibold text-harpia-text">
+                            {selectedWorkspace.name}
+                          </h1>
+                          <p className="mt-0.5 font-mono text-xs text-harpia-muted">
+                            {selectedWorkspace.path}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void toggleSleep(transport, selectedWorkspace)}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1.5 text-xs text-harpia-text hover:border-harpia-accent/60"
+                          >
+                            {selectedWorkspace.isSleeping ? (
+                              <>
+                                <Sun className="h-3.5 w-3.5 text-amber-400" />
+                                Wake
+                              </>
+                            ) : (
+                              <>
+                                <Moon className="h-3.5 w-3.5 text-sky-400" />
+                                Sleep
+                              </>
+                            )}
+                          </button>
+                          {!isRootWorkspace ? (
+                            <button
+                              type="button"
+                              onClick={() => void archiveWorkspace(transport, selectedWorkspace.id)}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-200 hover:bg-red-500/20"
+                            >
+                              <Archive className="h-3.5 w-3.5" />
+                              Archive
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {selectedGitStatus ? (
+                        <div className="mt-4 grid gap-3 font-mono text-xs sm:grid-cols-4">
+                          <InfoTile label="Branch" value={selectedGitStatus.branch || "detached"} />
+                          <InfoTile label="Staged" value={String(selectedGitStatus.staged)} />
+                          <InfoTile label="Unstaged" value={String(selectedGitStatus.unstaged)} />
+                          <InfoTile label="Untracked" value={String(selectedGitStatus.untracked)} />
+                        </div>
+                      ) : selectedGitError ? (
+                        <p className="mt-3 text-xs text-amber-300">{selectedGitError}</p>
+                      ) : null}
+                    </section>
+
+                    <section className="rounded-xl border border-harpia-border bg-harpia-surface p-5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-sm font-semibold">
+                          <HardDrive className="h-4 w-4 text-harpia-accent" />
+                          Workspace Disk Footprint
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void refreshSpaceReport(transport)}
+                          className="rounded-md border border-harpia-border bg-harpia-elevated px-2.5 py-1 text-xs font-medium text-harpia-text hover:border-harpia-accent/60"
+                        >
+                          Scan Space
+                        </button>
+                      </div>
+                      {spaceReport ? (
+                        <div className="mt-4 grid gap-3 font-mono text-xs sm:grid-cols-3">
+                          <InfoTile
+                            label="Total Tracked"
+                            value={formatBytes(spaceReport.totalBytes)}
+                          />
+                          <InfoTile
+                            label="Reclaimable (Archived)"
+                            value={formatBytes(spaceReport.reclaimableBytes)}
+                          />
+                          <InfoTile
+                            label="Workspaces Scanned"
+                            value={String(spaceReport.items.length)}
+                          />
+                        </div>
+                      ) : (
+                        <p className="mt-3 text-xs text-harpia-muted">
+                          Click &quot;Scan Space&quot; to compute disk usage across active and
+                          archived workspaces.
+                        </p>
+                      )}
+                    </section>
+                  </div>
+                )
+              ) : (
+                isLoading ? (
+                  <div className="py-12 text-center text-xs text-harpia-muted">
+                    Loading workspaces...
+                  </div>
+                ) : (
+                  <section className="rounded-xl border border-dashed border-harpia-border bg-harpia-surface p-8 text-center">
+                    <FolderGit2 className="mx-auto h-8 w-8 text-harpia-accent" />
+                    <h2 className="mt-3 text-sm font-semibold">No workspace selected</h2>
+                    <p className="mt-1 text-xs text-harpia-muted">
+                      Add a local Git repository or folder project from the sidebar to start creating
+                      isolated worktrees.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearError();
+                        setAddProjectOpen(true);
+                      }}
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-harpia-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-harpia-accent-hover"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Project
+                    </button>
+                  </section>
+                )
+              )
+            ) : (
+              /* Core Diagnostics View */
+              <div className="space-y-4">
+                <section className="grid gap-4 md:grid-cols-2">
+                  <div className="flex flex-col justify-between rounded-xl border border-harpia-border bg-harpia-surface p-5">
+                    <div>
+                      <div className="flex items-center gap-2 text-sm font-semibold">
+                        <Activity className="h-4 w-4 text-harpia-accent" />
+                        Live Typed JSON-RPC Roundtrip
+                      </div>
+                      <p className="mt-1 text-xs text-harpia-muted">
+                        Sends <code className="text-harpia-text">system.ping</code> over{" "}
+                        <code className="text-harpia-text">HarpiaTransport</code> to Rust{" "}
+                        <code className="text-harpia-text">harpia-core</code>.
+                      </p>
+                      {lastPing ? (
+                        <div className="harpia-tabular mt-3 rounded-lg border border-harpia-border bg-harpia-bg p-3 font-mono text-xs">
+                          <div className="text-emerald-400">
+                            pong=true · {lastPing.latencyMs} ms · protocol v
+                            {lastPing.result.protocolVersion}
+                          </div>
+                          <div className="mt-1 text-harpia-muted">echo: {lastPing.result.echo}</div>
+                        </div>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void runPing(transport)}
+                      className="mt-4 inline-flex w-fit items-center gap-2 rounded-md bg-harpia-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-harpia-accent-hover"
+                    >
+                      <Activity className="h-3.5 w-3.5" />
+                      Ping Rust Core
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col justify-between rounded-xl border border-harpia-border bg-harpia-surface p-5">
+                    <div>
+                      <div className="flex items-center gap-2 text-sm font-semibold">
+                        <Binary className="h-4 w-4 text-harpia-accent" />
+                        8-Byte Multiplexed Binary Channel
+                      </div>
+                      <p className="mt-1 text-xs text-harpia-muted">
+                        Encodes a binary frame (<code className="text-harpia-text">0x68</code>{" "}
+                        header) in TS, decodes in Rust, and verifies byte-for-byte echo.
+                      </p>
+                      {lastBinaryEcho ? (
+                        <div className="harpia-tabular mt-3 rounded-lg border border-harpia-border bg-harpia-bg p-3 font-mono text-xs">
+                          <div
+                            className={lastBinaryEcho.matched ? "text-emerald-400" : "text-red-400"}
+                          >
+                            {lastBinaryEcho.matched ? "byte-exact match" : "mismatch"} · ch#
+                            {lastBinaryEcho.channelId} · {lastBinaryEcho.latencyMs} ms
+                          </div>
+                          <div className="mt-1 truncate text-harpia-muted">
+                            payload: {lastBinaryEcho.receivedText}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void runBinaryEcho(transport)}
+                      className="mt-4 inline-flex w-fit items-center gap-2 rounded-md border border-harpia-border bg-harpia-elevated px-3.5 py-2 text-xs font-semibold text-harpia-text hover:border-harpia-accent/60"
+                    >
+                      <Binary className="h-3.5 w-3.5 text-harpia-accent" />
+                      Test Binary Frame Echo
+                    </button>
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-harpia-border bg-harpia-surface p-5">
+                  <div className="mb-4 flex items-center gap-2 text-sm font-semibold">
+                    <Cpu className="h-4 w-4 text-harpia-accent" />
+                    Runtime &amp; 3-Channel Isolation Identity
+                  </div>
+                  {systemInfo ? (
+                    <div className="grid gap-3 font-mono text-xs sm:grid-cols-2 lg:grid-cols-3">
+                      <InfoTile label="Channel" value={systemInfo.channel} />
+                      <InfoTile label="Bundle Identifier" value={systemInfo.identifier} />
+                      <InfoTile
+                        label="Version / Protocol"
+                        value={`v${systemInfo.appVersion} / v${systemInfo.protocolVersion}`}
+                      />
+                      <InfoTile
+                        label="Host OS / Arch"
+                        value={`${systemInfo.os} / ${systemInfo.arch}`}
+                      />
+                      <InfoTile label="Core PID" value={String(systemInfo.pid)} />
+                      <InfoTile label="Instance Data Dir" value={systemInfo.instanceDir} />
+                    </div>
+                  ) : (
+                    <div className="text-xs text-harpia-muted">Connecting to Harpia core...</div>
+                  )}
+                </section>
+
+                <section className="rounded-xl border border-harpia-border bg-harpia-surface p-5">
+                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold">
+                    <FolderKanban className="h-4 w-4 text-harpia-accent" />
+                    Linked Rust Workspace Subsystems
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {(systemInfo?.subsystems ?? []).map((sub) => (
+                      <div
+                        key={sub.name}
+                        className="flex items-start gap-2.5 rounded-lg border border-harpia-border bg-harpia-bg px-3.5 py-2.5"
+                      >
+                        {sub.ready ? (
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                        ) : (
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                        )}
+                        <div>
+                          <div className="font-mono text-xs font-semibold text-harpia-text">
+                            {sub.name}
+                          </div>
+                          <div className="mt-0.5 text-xs text-harpia-muted">{sub.detail}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            )}
+          </main>
+        </div>
       </div>
+
+      {/* Bottom Status Bar */}
+      <StatusBar
+        transport={transport}
+        channel={channel}
+        selectedWorkspace={selectedWorkspace}
+        selectedGitStatus={selectedGitStatus}
+        visibility={statusBarVisibility}
+        onToggleWidget={toggleStatusBarWidget}
+        onOpenSettings={(tab) => openSettings(tab)}
+      />
+
+      {/* Universal Command Palette */}
+      <CommandPalette
+        open={commandPaletteOpen}
+        mode={commandPaletteMode}
+        projects={projects}
+        workspaces={workspaces}
+        selectedWorkspaceId={selectedWorkspaceId}
+        sidebarOpen={sidebarOpen}
+        appRailVisible={appRailVisible}
+        onClose={closeCommandPalette}
+        onSelectWorkspace={setSelectedWorkspaceId}
+        onSelectWorkbenchTab={setActiveWorkbenchTab}
+        onOpenDashboard={() => setActiveView("dashboard")}
+        onOpenDiagnostics={() => setActiveView("diagnostics")}
+        onOpenSettings={openSettings}
+        onOpenAddProject={() => {
+          clearError();
+          setAddProjectOpen(true);
+        }}
+        onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+        onToggleAppRail={() => setAppRailVisible(!appRailVisible)}
+        onOpenLicenses={() => setLicensesOpen(true)}
+      />
+
+      {/* Unified Settings Suite */}
+      <SettingsModal
+        open={settingsOpen}
+        activeTab={settingsTab}
+        transport={transport}
+        thirdPartyLicensesText={thirdPartyLicensesText}
+        appRailVisible={appRailVisible}
+        sidebarOpen={sidebarOpen}
+        sidebarWidth={sidebarWidth}
+        statusBarVisibility={statusBarVisibility}
+        onSelectTab={setSettingsTab}
+        onClose={closeSettings}
+        onSetAppRailVisible={setAppRailVisible}
+        onSetSidebarOpen={setSidebarOpen}
+        onSetSidebarWidth={setSidebarWidth}
+        onToggleStatusBarWidget={toggleStatusBarWidget}
+      />
 
       {/* Add Project Modal */}
       {addProjectOpen ? (
@@ -770,7 +1187,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
             aria-modal="true"
             aria-labelledby="harpia-add-project-title"
             onSubmit={(e) => void handleAddProjectSubmit(e)}
-            className="w-full max-w-md rounded-xl border border-harpia-border bg-harpia-surface p-5 shadow-2xl"
+            className="harpia-modal-surface w-full max-w-md rounded-xl border border-harpia-border bg-harpia-surface p-5 shadow-2xl"
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 id="harpia-add-project-title" className="text-sm font-semibold">
@@ -787,28 +1204,36 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
             </div>
             <div className="space-y-3">
               <div>
-                <label className="mb-1 block text-xs text-harpia-muted">
+                <label
+                  htmlFor="harpia-project-path"
+                  className="mb-1 block text-xs text-harpia-muted"
+                >
                   Repository or Folder Path
                 </label>
                 <input
+                  id="harpia-project-path"
                   type="text"
                   required
                   value={projectPathInput}
                   onChange={(e) => setProjectPathInput(e.target.value)}
                   placeholder="/home/jpster/repos/harpia"
-                  className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 font-mono text-xs text-harpia-text outline-none focus:border-harpia-accent"
+                  className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 font-mono text-xs text-harpia-text focus:border-harpia-accent"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-harpia-muted">
+                <label
+                  htmlFor="harpia-project-name"
+                  className="mb-1 block text-xs text-harpia-muted"
+                >
                   Display Name (optional)
                 </label>
                 <input
+                  id="harpia-project-name"
                   type="text"
                   value={projectNameInput}
                   onChange={(e) => setProjectNameInput(e.target.value)}
                   placeholder="harpia"
-                  className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 text-xs text-harpia-text outline-none focus:border-harpia-accent"
+                  className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 text-xs text-harpia-text focus:border-harpia-accent"
                 />
               </div>
             </div>
@@ -850,7 +1275,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
             aria-modal="true"
             aria-labelledby="harpia-new-ws-title"
             onSubmit={(e) => void handleCreateWorkspaceSubmit(e)}
-            className="w-full max-w-md rounded-xl border border-harpia-border bg-harpia-surface p-5 shadow-2xl"
+            className="harpia-modal-surface w-full max-w-md rounded-xl border border-harpia-border bg-harpia-surface p-5 shadow-2xl"
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 id="harpia-new-ws-title" className="text-sm font-semibold">
@@ -868,52 +1293,67 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
             </div>
             <div className="space-y-3">
               <div>
-                <label className="mb-1 block text-xs text-harpia-muted">Workspace Name</label>
+                <label htmlFor="harpia-ws-name" className="mb-1 block text-xs text-harpia-muted">
+                  Workspace Name
+                </label>
                 <input
+                  id="harpia-ws-name"
                   type="text"
                   required
                   value={wsNameInput}
                   onChange={(e) => setWsNameInput(e.target.value)}
                   placeholder="feat-pty-engine"
-                  className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 text-xs text-harpia-text outline-none focus:border-harpia-accent"
+                  className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 text-xs text-harpia-text focus:border-harpia-accent"
                 />
               </div>
               {newWsProject.kind === "git" ? (
                 <>
                   <div>
-                    <label className="mb-1 block text-xs text-harpia-muted">
+                    <label
+                      htmlFor="harpia-ws-branch"
+                      className="mb-1 block text-xs text-harpia-muted"
+                    >
                       Branch Name (optional)
                     </label>
                     <input
+                      id="harpia-ws-branch"
                       type="text"
                       value={wsBranchInput}
                       onChange={(e) => setWsBranchInput(e.target.value)}
                       placeholder="feat/pty-engine"
-                      className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 font-mono text-xs text-harpia-text outline-none focus:border-harpia-accent"
+                      className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 font-mono text-xs text-harpia-text focus:border-harpia-accent"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs text-harpia-muted">
+                    <label
+                      htmlFor="harpia-ws-base"
+                      className="mb-1 block text-xs text-harpia-muted"
+                    >
                       Base Ref (optional, defaults to current branch)
                     </label>
                     <input
+                      id="harpia-ws-base"
                       type="text"
                       value={wsBaseInput}
                       onChange={(e) => setWsBaseInput(e.target.value)}
                       placeholder="main"
-                      className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 font-mono text-xs text-harpia-text outline-none focus:border-harpia-accent"
+                      className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 font-mono text-xs text-harpia-text focus:border-harpia-accent"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs text-harpia-muted">
+                    <label
+                      htmlFor="harpia-ws-sparse"
+                      className="mb-1 block text-xs text-harpia-muted"
+                    >
                       Sparse Checkout Paths (optional, comma-separated)
                     </label>
                     <input
+                      id="harpia-ws-sparse"
                       type="text"
                       value={wsSparseInput}
                       onChange={(e) => setWsSparseInput(e.target.value)}
                       placeholder="crates/harpia-core, packages/ui"
-                      className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 font-mono text-xs text-harpia-text outline-none focus:border-harpia-accent"
+                      className="w-full rounded-md border border-harpia-border bg-harpia-bg px-3 py-2 font-mono text-xs text-harpia-text focus:border-harpia-accent"
                     />
                   </div>
                 </>
@@ -956,7 +1396,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
             role="dialog"
             aria-modal="true"
             aria-labelledby="harpia-licenses-title"
-            className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-xl border border-harpia-border bg-harpia-surface shadow-2xl"
+            className="harpia-modal-surface flex max-h-[80vh] w-full max-w-2xl flex-col rounded-xl border border-harpia-border bg-harpia-surface shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-harpia-border px-5 py-3">
               <div
@@ -986,11 +1426,39 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
   );
 }
 
+function RailButton({
+  active,
+  label,
+  icon: Icon,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  icon: typeof Terminal;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+        active
+          ? "bg-harpia-accent/15 text-harpia-accent ring-1 ring-harpia-accent/40"
+          : "text-harpia-muted hover:bg-harpia-elevated hover:text-harpia-text"
+      }`}
+    >
+      <Icon className="h-4 w-4" />
+    </button>
+  );
+}
+
 function InfoTile({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-harpia-border bg-harpia-bg px-3 py-2">
       <div className="text-[10px] uppercase tracking-wider text-harpia-muted">{label}</div>
-      <div className="mt-1 truncate text-harpia-text" title={value}>
+      <div className="harpia-tabular mt-1 truncate text-harpia-text" title={value}>
         {value}
       </div>
     </div>

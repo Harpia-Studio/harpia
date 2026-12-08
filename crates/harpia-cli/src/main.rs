@@ -240,6 +240,12 @@ enum Commands {
         #[command(subcommand)]
         action: ComputerAction,
     },
+    /// Run environment doctor checks or export a redacted diagnostic bundle
+    Doctor {
+        /// Export a full redacted diagnostic bundle JSON (including recent spans)
+        #[arg(long)]
+        bundle: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1093,6 +1099,48 @@ async fn main() -> ExitCode {
         }
         Commands::Computer { action } => {
             handle_computer(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Doctor { bundle } => {
+            let method = if bundle {
+                "diagnostics.bundle.export"
+            } else {
+                "diagnostics.doctor"
+            };
+            match call_rpc_raw(
+                &runtime,
+                global_url.as_deref(),
+                method,
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+            {
+                Ok(val) => {
+                    let code = print_json(&val);
+                    if code != ExitCode::SUCCESS {
+                        return code;
+                    }
+                    let healthy = if bundle {
+                        val.get("report")
+                            .and_then(|r| r.get("healthy"))
+                            .and_then(|h| h.as_bool())
+                            .unwrap_or(false)
+                    } else {
+                        val.get("healthy")
+                            .and_then(|h| h.as_bool())
+                            .unwrap_or(false)
+                    };
+                    if healthy {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
+                }
+                Err(err) => {
+                    eprintln!("doctor failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
         }
     }
 }

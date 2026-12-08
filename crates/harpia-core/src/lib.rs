@@ -3,6 +3,7 @@ pub mod agents_store;
 pub mod automations;
 pub mod bots;
 pub mod connectors;
+pub mod diagnostics;
 pub mod extensions;
 pub mod files;
 pub mod forges;
@@ -54,6 +55,7 @@ use crate::agents_store::{AgentJournalStore, AgentStoreError};
 use crate::automations::AutomationStore;
 use crate::bots::BotStore;
 use crate::connectors::{ConnectorStore, jira_adf_to_markdown, markdown_to_jira_adf};
+use crate::diagnostics::DiagnosticsEngine;
 use crate::extensions::ExtensionsStore;
 use crate::files::{
     UnsavedEditorHoldRegistry, list_workspace_dir, read_workspace_file, write_workspace_file,
@@ -111,6 +113,7 @@ pub struct HarpiaRuntime {
     extensions: Arc<Mutex<CachedExtensionsStore>>,
     remote: Arc<Mutex<CachedRemoteStore>>,
     automation_ui: Arc<AutomationUiManager>,
+    diagnostics: Arc<DiagnosticsEngine>,
     pty: Arc<PtyManager>,
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
 }
@@ -146,6 +149,7 @@ impl HarpiaRuntime {
             extensions: Arc::new(Mutex::new(None)),
             remote: Arc::new(Mutex::new(None)),
             automation_ui: Arc::new(AutomationUiManager::new()),
+            diagnostics: Arc::new(DiagnosticsEngine::new()),
             pty,
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
         }
@@ -161,6 +165,19 @@ impl HarpiaRuntime {
 
     pub fn instance_dir(&self) -> &PathBuf {
         &self.instance_dir
+    }
+
+    fn peek_active_profile_dir_readonly(&self) -> Option<PathBuf> {
+        let index_path = self.instance_dir.join("profiles.json");
+        if !index_path.is_file() {
+            return None;
+        }
+        let raw = std::fs::read_to_string(&index_path).ok()?;
+        let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        let active_id = val.get("activeProfileId").and_then(|v| v.as_str())?;
+        ProfileRegistry::new(self.instance_dir.clone())
+            .profile_data_dir(active_id)
+            .ok()
     }
 
     pub fn workspaces(&self) -> Result<Arc<WorkspaceManager>, String> {
@@ -1678,6 +1695,34 @@ impl HarpiaRuntime {
                 .handle_m7_rpc::<harpia_protocol::ComputerActionCheckParams, _>(req, |_, p| {
                     Ok(harpia_cdp::computer_use::evaluate_computer_action_guard(&p))
                 }),
+            // Milestone 11: Diagnostics, Environment Doctor & OTel-style Spans
+            "diagnostics.doctor" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                let profile_dir = rt.peek_active_profile_dir_readonly();
+                Ok(rt.diagnostics.run_doctor(
+                    rt.channel.as_str(),
+                    env!("CARGO_PKG_VERSION"),
+                    &rt.instance_dir,
+                    profile_dir.as_deref(),
+                ))
+            }),
+            "diagnostics.spans.list" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| rt.diagnostics.list_spans())
+            }
+            "diagnostics.spans.record" => self
+                .handle_m7_rpc::<harpia_protocol::RecordSpanParams, _>(req, |rt, p| {
+                    rt.diagnostics.record_span(p)
+                }),
+            "diagnostics.bundle.export" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                    let profile_dir = rt.peek_active_profile_dir_readonly();
+                    rt.diagnostics.export_redacted_bundle(
+                        rt.channel.as_str(),
+                        env!("CARGO_PKG_VERSION"),
+                        &rt.instance_dir,
+                        profile_dir.as_deref(),
+                    )
+                })
+            }
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,

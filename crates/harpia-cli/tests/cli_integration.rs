@@ -771,3 +771,75 @@ fn cli_live_server_url_terminal_stdin_secrets_and_cli_run_work_end_to_end() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn cli_doctor_and_redacted_bundle_work_end_to_end() {
+    let bin = env!("CARGO_BIN_EXE_harpia");
+    let base = std::env::temp_dir().join(format!("harpia-cli-doctor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(std::fs::create_dir_all(&base).is_ok());
+    let fresh_instance = base.join("uninitialized-instance");
+
+    // Doctor on an uninitialized instance dir must NOT create it on disk and must succeed cleanly
+    let doc_out = Command::new(bin)
+        .args(["doctor"])
+        .env_remove("HARPIA_SERVER_URL")
+        .env("HARPIA_CHANNEL", "dev")
+        .env("HARPIA_DEV_INSTANCE_DIR", &fresh_instance)
+        .output();
+    assert!(doc_out.is_ok_and(|o| {
+        if !o.status.success() {
+            return false;
+        }
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&o.stdout) else {
+            return false;
+        };
+        v.get("healthy").and_then(|h| h.as_bool()) == Some(true)
+            && v.get("checks")
+                .and_then(|c| c.as_array())
+                .is_some_and(|arr| !arr.is_empty())
+    }));
+    assert!(
+        !fresh_instance.exists(),
+        "harpia doctor must remain strictly read-only on an uninitialized instance dir"
+    );
+
+    // Doctor --bundle exports valid parseable summaryJson
+    let bundle_out = Command::new(bin)
+        .args(["doctor", "--bundle"])
+        .env_remove("HARPIA_SERVER_URL")
+        .env("HARPIA_CHANNEL", "dev")
+        .env("HARPIA_DEV_INSTANCE_DIR", &fresh_instance)
+        .output();
+    assert!(bundle_out.is_ok_and(|o| {
+        if !o.status.success() {
+            return false;
+        }
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&o.stdout) else {
+            return false;
+        };
+        let Some(summary) = v.get("summaryJson").and_then(|s| s.as_str()) else {
+            return false;
+        };
+        serde_json::from_str::<serde_json::Value>(summary).is_ok()
+    }));
+
+    // Negative control: if instance_dir points to a regular file, doctor must exit non-zero (healthy=false)
+    let file_path = base.join("not-a-dir");
+    assert!(std::fs::write(&file_path, b"blocker").is_ok());
+    let fail_out = Command::new(bin)
+        .args(["doctor"])
+        .env_remove("HARPIA_SERVER_URL")
+        .env("HARPIA_CHANNEL", "dev")
+        .env("HARPIA_DEV_INSTANCE_DIR", &file_path)
+        .output();
+    assert!(fail_out.is_ok_and(|o| {
+        !o.status.success()
+            && serde_json::from_slice::<serde_json::Value>(&o.stdout)
+                .ok()
+                .and_then(|v| v.get("healthy")?.as_bool())
+                == Some(false)
+    }));
+
+    let _ = std::fs::remove_dir_all(&base);
+}

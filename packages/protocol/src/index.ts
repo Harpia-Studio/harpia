@@ -235,3 +235,9 @@ export type { CreateBrowserSessionParams } from "./generated/CreateBrowserSessio
 export type { EmulatorLeaseRecord } from "./generated/EmulatorLeaseRecord";
 export type { EmulatorPlatform } from "./generated/EmulatorPlatform";
 export type { EmulatorSessionState } from "./generated/EmulatorSessionState";
+export type { DiagnosticBundleResult } from "./generated/DiagnosticBundleResult";
+export type { DoctorCheckItem } from "./generated/DoctorCheckItem";
+export type { DoctorCheckStatus } from "./generated/DoctorCheckStatus";
+export type { DoctorReport } from "./generated/DoctorReport";
+export type { RecordSpanParams } from "./generated/RecordSpanParams";
+export type { SpanRecord } from "./generated/SpanRecord";
