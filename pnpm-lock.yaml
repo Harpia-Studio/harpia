@@ -236,6 +236,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@harpia/brand':
+        specifier: workspace:*
+        version: link:../../packages/brand
       '@harpia/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -251,6 +254,12 @@ importers:
       react-dom:
         specifier: ^19.1.0
         version: 19.3.1(react@19.3.1)
+
+  packages/brand:
+    dependencies:
+      react:
+        specifier: ^19.0.0
+        version: 19.3.1
 
   packages/protocol:
     dependencies:
@@ -557,6 +566,9 @@ importers:
 
   packages/ui:
     dependencies:
+      '@harpia/brand':
+        specifier: workspace:*
+        version: link:../brand
       '@harpia/protocol':
         specifier: workspace:*
         version: link:../protocol

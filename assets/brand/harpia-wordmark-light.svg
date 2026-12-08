@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 713 158" width="713" height="158" fill="none">
+  <title>HARPIA</title>
+  <g id="harpia-wordmark" transform="translate(24, 24)" fill="#0F1115">
+    <g transform="translate(0, 0)">
+      <path d="M 0,0 H 22 V 110 H 0 Z"/>
+      <path d="M 83,0 H 105 V 110 H 83 Z"/>
+      <path d="M 22,45 H 83 V 65 H 22 Z"/>
+    </g>
+    <g transform="translate(118, 0)">
+      <path d="M 52,0 L 76,0 L 24,110 L 0,110 Z"/>
+      <path d="M 52,0 L 76,0 L 128,110 L 104,110 L 93.6,88 L 48.55,88 L 58,68 L 84.15,68 L 64,25.4 Z"/>
+    </g>
+    <g transform="translate(259, 0)">
+      <path d="M 0,0 H 22 V 110 H 0 Z"/>
+      <path d="M 22,0 L 63,0 A 39,39 0 0 1 77,75.4 L 104.3,110 L 77,110 L 36,58 L 63,58 A 19,19 0 0 0 63,20 L 22,20 Z"/>
+    </g>
+    <g transform="translate(382, 0)">
+      <path d="M 0,0 H 22 V 110 H 0 Z"/>
+      <path d="M 22,0 L 63,0 A 39,39 0 0 1 63,78 L 42,78 L 33,58 L 63,58 A 19,19 0 0 0 63,20 L 22,20 Z"/>
+    </g>
+    <g transform="translate(502, 0)">
+      <path d="M 0,0 H 22 V 110 H 0 Z"/>
+    </g>
+    <g transform="translate(537, 0)">
+      <path d="M 52,0 L 76,0 L 24,110 L 0,110 Z"/>
+      <path d="M 52,0 L 76,0 L 128,110 L 104,110 L 93.6,88 L 48.55,88 L 58,68 L 84.15,68 L 64,25.4 Z"/>
+    </g>
+  </g>
+</svg>
