@@ -1,0 +1,23 @@
+# Local agent instructions (never commit personal paths or local machine context)
+AGENTS.local.md
+CLAUDE.local.md
+
+# Secrets & env
+.env
+.env.*
+!.env.example
+
+# Rust
+target/
+**/*.rs.bk
+
+# Node / pnpm / Frontend
+node_modules/
+dist/
+.vite/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
