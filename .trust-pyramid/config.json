@@ -1,0 +1,8 @@
+{
+  "kitDir": "tools/trust-kit",
+  "languages": [
+    "typescript",
+    "rust"
+  ],
+  "baseRef": "origin/main"
+}

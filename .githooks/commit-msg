@@ -1,0 +1,2 @@
+#!/usr/bin/env sh
+exec node tools/trust-kit/commit-msg-guard.mjs "$1"

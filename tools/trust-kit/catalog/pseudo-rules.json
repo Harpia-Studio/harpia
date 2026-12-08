@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "parse-error",
+      "summary": "A linted file the tool could not parse.",
+      "reason": "An unparsable file is never read as clean: the gate counts it so a syntax error cannot hide the rules that would have fired.",
+      "level": "L2"
+    },
+    {
+      "id": "disable-directive",
+      "summary": "A suppression comment (eslint-disable, oxlint-disable, noqa and similar) in linted code.",
+      "reason": "A disable comment is the cheapest way past a rule, so the gate counts each one as a violation that can only shrink.",
+      "level": "L2"
+    },
+    {
+      "id": "unused-disable-directive",
+      "summary": "A suppression comment that no longer suppresses anything.",
+      "reason": "A dead suppression hides intent and would silently re-allow a violation if the code changes back.",
+      "level": "L2"
+    },
+    {
+      "id": "not-in-allowed",
+      "summary": "An import that the dependency-cruiser allowed list does not permit.",
+      "reason": "When a repo declares an allowed list, every dependency outside it is a boundary violation, not an unlisted rule.",
+      "level": "L1"
+    }
+  ]
+}

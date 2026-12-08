@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "text/no-em-dash",
+      "summary": "An em dash character in prose, code comments or strings.",
+      "reason": "The house style is a comma, colon, parentheses or a new sentence; the em dash is a tell of machine-written text.",
+      "level": "L2"
+    },
+    {
+      "id": "text/no-literal-account-id",
+      "summary": "A 12-digit literal that looks like a cloud account id in infrastructure files.",
+      "reason": "An account id written into a file ties the code to one account; read it from a variable or a data source instead.",
+      "level": "L2"
+    }
+  ]
+}

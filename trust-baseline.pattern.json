@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "enabledRules": [
+    "text/no-em-dash",
+    "text/no-literal-account-id"
+  ],
+  "violations": {
+    "AGENTS.md": { "text/no-em-dash": 2 },
+    "BACKLOG.md": { "text/no-em-dash": 57 },
+    "CONTRIBUTING.md": { "text/no-em-dash": 6 },
+    "README.md": { "text/no-em-dash": 1 },
+    "apps/web/index.html": { "text/no-em-dash": 1 },
+    "docs/architecture.md": { "text/no-em-dash": 1 }
+  }
+}

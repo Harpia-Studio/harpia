@@ -1,0 +1,66 @@
+name: Lint
+
+# Mark the job "Lint" as a REQUIRED status check in branch protection or rulesets. That is a platform
+# setting no script can verify from the repo: record it in .trust-pyramid/ledger.md.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: 'Explicit base commit for the baseline guard (recovery after a force-push or the first push of a branch)'
+        required: false
+
+# The job runs code from the pull request branch (install command, rule tests, the vendored kit), so it gets a
+# read-only token. Pin third-party actions to a commit SHA in your own repo (see wiring-hooks-ci.md).
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  # Only pull requests are cancelled: every push to the main branch keeps its own server-side check.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  Lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the guard needs history to find the base commit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The job sets up node only. A gate that runs an external tool (ruff, golangci-lint, ...) needs a step here
+      # that installs it (setup-python, setup-go, pip install ruff, ...), or `ratchet --mode=check` exits 2.
+      # The job sets up node only. A gate that runs an external tool (ruff, golangci-lint, ...) needs a step here
+      # that installs it (setup-python, setup-go, pip install ruff, ...), or `ratchet --mode=check` exits 2.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify vendored kit
+        run: node tools/trust-kit/verify-vendor.mjs
+      # Optional, when text lint or format-check is configured:
+      # - name: Format check
+      #   run: node tools/trust-kit/format-check.mjs --base=${{ github.event.pull_request.base.sha || github.event.before }}
+      - name: Baseline guard and ratchet
+        env:
+          # Pull requests compare with the PR base; pushes to the main branch compare with the previous tip.
+          # A force-push or the first push of a new branch gives an all-zero base: the guard exits 2 (loud, safe).
+          # Recover with "Run workflow" and its base_sha input (a plain re-run cannot set env vars); never loosen anything.
+          TRUST_BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -e
+          ran=0
+          for cfg in trust-kit.config.json trust-kit.*.config.json; do
+            [ -f "$cfg" ] || continue
+            [ "$cfg" = "trust-kit.commit.config.json" ] && continue
+            ran=$((ran + 1))
+            node tools/trust-kit/guard-baseline.mjs --mode=ci --config="$cfg"
+            node tools/trust-kit/ratchet.mjs --mode=check --config="$cfg"
+          done
+          if [ "$ran" -eq 0 ]; then
+            echo "trust-gate: no trust-kit*.config.json found. Nothing to run is an error, not a pass." >&2
+            exit 2
+          fi

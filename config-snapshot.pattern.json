@@ -1,0 +1,25 @@
+{
+  "adapter": "pattern",
+  "counts": {},
+  "sets": {
+    "kit.excludeContains": {
+      "coverage": true,
+      "dist": true,
+      "node_modules": true,
+      "vendor": true
+    },
+    "kit.extensions": {
+      "*": true
+    },
+    "kit.roots": {
+      ".": true
+    },
+    "rules": {
+      "text/no-em-dash": "904c824fecfe6d97d2a9f2d9f551f22076d68b71ef32fa440a2530c02d149a1d",
+      "text/no-literal-account-id": "c010c800a85fb050c4308f62b480d9329878c0fb5456adaf1c159fbcfb29904b"
+    }
+  },
+  "values": {
+    "adapter": "pattern"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "adapter": "pattern",
+  "roots": [
+    "."
+  ],
+  "excludeContains": [
+    "node_modules",
+    "dist",
+    "coverage",
+    "vendor"
+  ],
+  "baseline": "trust-baseline.pattern.json",
+  "baseRef": "origin/main",
+  "updateCommand": "node tools/trust-kit/ratchet.mjs --mode=update --config=trust-kit.pattern.config.json",
+  "protectedConfigGlobs": [
+    "^trust-kit.*\\.config\\.json$",
+    "^tools/trust-kit/VERSION\\.json$"
+  ],
+  "rules": [
+    {
+      "id": "text/no-em-dash",
+      "pattern": "\\u2014",
+      "flags": "u",
+      "include": [
+        "**/*.md",
+        "**/*.ts",
+        "**/*.js",
+        "**/*.mjs",
+        "**/*.json",
+        "**/*.yml",
+        "**/*.html",
+        "**/*.scss",
+        "**/*.sh"
+      ],
+      "exclude": [
+        "**/trust-baseline*.json",
+        "**/config-snapshot*.json"
+      ],
+      "stripComments": "none",
+      "message": "Em dash found.",
+      "help": "Write a comma, colon, parentheses or a new sentence instead."
+    },
+    {
+      "id": "text/no-literal-account-id",
+      "pattern": "(?<![0-9])[0-9]{12}(?![0-9])",
+      "include": [
+        "**/*.tf",
+        "**/*.tfvars",
+        "**/*.yml",
+        "**/*.yaml"
+      ],
+      "exclude": [
+        "**/*.lock.hcl"
+      ],
+      "stripComments": "auto",
+      "message": "A 12-digit literal looks like a cloud account id.",
+      "help": "Read the account id from a variable or data source (for example the caller identity) instead of writing it in the file."
+    }
+  ]
+}
