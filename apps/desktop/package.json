@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "NODE_OPTIONS=--max-old-space-size=8192 vite build",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@harpia/protocol": "workspace:*",
+    "@harpia/studio-ui": "workspace:*",
     "@harpia/ui": "workspace:*",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
