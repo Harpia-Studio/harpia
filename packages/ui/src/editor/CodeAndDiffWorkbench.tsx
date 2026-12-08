@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronRight,
   Code2,
+  Copy,
   ExternalLink,
   Eye,
   FileCode,
@@ -15,7 +16,10 @@ import {
   RefreshCw,
   Save,
   Search,
+  WrapText,
 } from "lucide-react";
+import { ConflictReviewBanner, RichDiffView } from "./RichDiffAndConflictView";
+import { CsvGridViewer, RichMarkdownToolbar } from "./DocumentAndMediaViewers";
 import type {
   FileTreeEntry,
   GitBlameInfo,
@@ -84,6 +88,7 @@ export function CodeAndDiffWorkbench({
   const [openFile, setOpenFile] = useState<ReadWorkspaceFileResult | null>(null);
   const [draftContent, setDraftContent] = useState<string>("");
   const [previewMode, setPreviewMode] = useState<boolean>(false);
+  const [wordWrap, setWordWrap] = useState<boolean>(true);
   const [blame, setBlame] = useState<GitBlameInfo | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
   const [gitBusy, setGitBusy] = useState<boolean>(false);
@@ -512,6 +517,62 @@ export function CodeAndDiffWorkbench({
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">
+                    {!openFile.isBinary && (
+                      <>
+                        <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-harpia-muted">
+                          {draftContent.includes("\r\n") ? "CRLF" : "LF"}
+                        </span>
+                        <button
+                          type="button"
+                          title={wordWrap ? "Disable word wrap" : "Enable word wrap"}
+                          aria-label="Toggle word wrap"
+                          onClick={() => setWordWrap((w) => !w)}
+                          className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                            wordWrap
+                              ? "border-harpia-accent/40 text-harpia-accent"
+                              : "border-harpia-border text-harpia-muted hover:text-white"
+                          }`}
+                        >
+                          <WrapText className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Copy relative path"
+                          aria-label="Copy relative path"
+                          onClick={() => {
+                            void navigator.clipboard
+                              ?.writeText(openFile.relativePath)
+                              .catch((err) =>
+                                setError(err instanceof Error ? err.message : String(err))
+                              );
+                          }}
+                          className="rounded border border-harpia-border px-1.5 py-0.5 text-[10px] text-harpia-muted hover:text-white"
+                        >
+                          <Copy className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Open in VS Code"
+                          aria-label="Open file in VS Code"
+                          onClick={() => {
+                            void transport
+                              .call("editor.openExternal", {
+                                workspaceId,
+                                editor: "code",
+                                path: openFile.relativePath,
+                                line: 1,
+                              })
+                              .catch((err) =>
+                                setError(err instanceof Error ? err.message : String(err))
+                              );
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-harpia-border px-1.5 py-0.5 text-[10px] text-harpia-muted hover:text-white"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          IDE
+                        </button>
+                      </>
+                    )}
                     {(openFile.language === "markdown" ||
                       openFile.language === "csv" ||
                       openFile.language === "jupyter") && (
@@ -544,25 +605,11 @@ export function CodeAndDiffWorkbench({
                   </div>
                 ) : previewMode && openFile.language === "csv" ? (
                   <div className="min-h-0 flex-1 overflow-auto p-2 text-xs">
-                    <table className="w-full border-collapse font-mono text-[11px]">
-                      <tbody>
-                        {parseCsvRows(draftContent).map((row, rIdx) => (
-                          <tr
-                            key={rIdx}
-                            className={rIdx === 0 ? "bg-white/5 font-semibold text-white" : ""}
-                          >
-                            {row.map((cell, cIdx) => (
-                              <td
-                                key={cIdx}
-                                className="border border-harpia-border px-2 py-1 text-harpia-text"
-                              >
-                                {cell}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    <CsvGridViewer
+                      content={draftContent}
+                      readOnly={openFile.truncated}
+                      onChange={setDraftContent}
+                    />
                   </div>
                 ) : previewMode && openFile.language === "jupyter" ? (
                   <div className="min-h-0 flex-1 space-y-2 overflow-auto p-3 text-xs">
@@ -585,13 +632,24 @@ export function CodeAndDiffWorkbench({
                     {draftContent}
                   </div>
                 ) : (
-                  <textarea
-                    value={draftContent}
-                    readOnly={openFile.truncated}
-                    onChange={(e) => setDraftContent(e.target.value)}
-                    spellCheck={false}
-                    className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-harpia-text outline-none"
-                  />
+                  <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+                    {!openFile.truncated ? (
+                      <ConflictReviewBanner content={draftContent} onResolve={setDraftContent} />
+                    ) : null}
+                    {!openFile.truncated && openFile.language === "markdown" ? (
+                      <RichMarkdownToolbar content={draftContent} onChange={setDraftContent} />
+                    ) : null}
+                    <textarea
+                      value={draftContent}
+                      readOnly={openFile.truncated}
+                      onChange={(e) => setDraftContent(e.target.value)}
+                      spellCheck={false}
+                      wrap={wordWrap ? "soft" : "off"}
+                      className={`min-h-0 flex-1 resize-none bg-transparent p-2 font-mono text-xs leading-relaxed text-harpia-text ${
+                        wordWrap ? "whitespace-pre-wrap" : "whitespace-pre overflow-x-auto"
+                      }`}
+                    />
+                  </div>
                 )}
               </>
             ) : (
@@ -700,26 +758,13 @@ export function CodeAndDiffWorkbench({
                 ))}
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto p-2 font-mono text-[11px] leading-relaxed">
+            <div className="min-h-0 flex-1 overflow-auto p-2">
               {diffResult?.diff ? (
-                diffResult.diff.split("\n").map((line, i) => (
-                  <div
-                    key={i}
-                    className={
-                      line.startsWith("+") && !line.startsWith("+++")
-                        ? "bg-emerald-500/10 text-emerald-300"
-                        : line.startsWith("-") && !line.startsWith("---")
-                          ? "bg-red-500/10 text-red-300"
-                          : line.startsWith("@@")
-                            ? "text-sky-300"
-                            : "text-harpia-muted"
-                    }
-                  >
-                    {line || " "}
-                  </div>
-                ))
+                <RichDiffView diffText={diffResult.diff} filePath={selectedDiffPath} />
               ) : (
-                <div className="p-4 text-center text-harpia-muted">No diff lines to display.</div>
+                <div className="p-4 text-center font-mono text-[11px] text-harpia-muted">
+                  No diff lines to display.
+                </div>
               )}
             </div>
           </div>

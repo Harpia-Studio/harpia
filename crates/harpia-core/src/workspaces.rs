@@ -432,6 +432,12 @@ impl WorkspaceManager {
         Ok(true)
     }
 
+    pub fn get_workspace(&self, workspace_id: &str) -> Result<WorkspaceRecord, WorkspaceError> {
+        self.storage
+            .get_workspace(workspace_id)?
+            .ok_or_else(|| WorkspaceError::WorkspaceNotFound(workspace_id.to_owned()))
+    }
+
     pub fn list_workspaces(
         &self,
         include_archived: bool,

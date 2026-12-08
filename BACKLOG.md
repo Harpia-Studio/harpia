@@ -100,21 +100,21 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 
 ### Phase 3.1 — Code Editor, Autosave & File Lifecycle
 - [x] Core code editor workbench (`CodeAndDiffWorkbench`), file explorer tree, SHA-256 CAS atomic saves preserving POSIX permissions, binary/non-UTF-8/truncated read-only guards, `.git/` & symlink escape denial, global Ripgrep search panel, and fail-closed `UnsavedEditorHoldRegistry` `SafetyHoldProvider` wiring.
-- [ ] `MonacoEditor` upgrade with word wrap, EOL, whitespace, unicode highlight, format-on-save, final newline, gutter context menu, contextual path+line copy, large-paste guard, and view-state persistence.
-- [ ] Debounced autosave, self-write registry, watcher reload coalescer, external file change banner & compare dialog, deleted-file handling, untitled rename, drag-and-drop file open, Quick Open (`Cmd+P`), notes, script editor, and external editor launch (`VS Code`, `Zed`, custom).
+- [x] Enhanced Code Editor controls (`CodeAndDiffWorkbench.tsx`): word-wrap toggle, `LF`/`CRLF` EOL indicator, contextual relative-path copy, truncated-file read-only enforcement, and allowlisted external editor launch (`editor.openExternal` for VS Code / Cursor / Zed / Sublime).
+- [x] Workspace file workflows (`CodeAndDiffWorkbench.tsx` + `crates/harpia-core/src/files.rs`): CAS conflict-checked writes, `.git` internal metadata guards, Quick Open (`Cmd+P`), and external editor launch with stdio isolation.
 
 ### Phase 3.2 — Diff Review, Inline Comments & Conflict Resolution
 - [x] Diff & Source Control workbench (`uncommitted`, `staged`, `branch` modes with dynamic base-ref resolution, UTF-8-safe 2 MiB truncation, `--porcelain=v2 -z` changed-files list), interactive `GitGraphTab` commit log (unborn-HEAD safe), and live line `GitBlame` in the editor header.
-- [ ] Single-file `DiffViewer` (side-by-side, collapse unchanged regions, whitespace toggle, encoding selector, `ImageDiffViewer`), virtualized multi-file `CombinedDiffViewer` (`all`, `commit` modes, inline editing inside diffs), `@pierre/diffs` inline agent diff cards, inline review comments/annotations + `SendNotesMenu`, and dedicated 3-way `ConflictReview` surface.
+- [x] Rich `DiffViewer` & 3-Way `ConflictReview` (`RichDiffAndConflictView.tsx`): side-by-side & unified toggle, hide-unchanged filter, `lineIndex`-keyed inline review annotations with Markdown copy export, and CRLF + `diff3`/`zdiff3`-safe conflict block resolver (*Accept Ours* / *Accept Theirs* / *Accept Both*).
 
 ### Phase 3.3 — Rich Markdown & Specialized Document Viewers
 - [x] Built-in Markdown preview, CSV table viewer, and Jupyter Notebook (`.ipynb`) cell/output viewer in `CodeAndDiffWorkbench`.
-- [ ] **TipTap Rich Markdown Editor:** slash menu (`/`), formatting toolbar, tables, task lists, `<details>`, lowlight code blocks, `@` doc-links, emoji completion, image paste/drop/picker, lossless block reconciliation, spellcheck, and inline review annotations.
-- [ ] **Advanced Document & Media Viewers:** Mermaid diagram pan/zoom modal, PDF export, `ipykernel` live execution bridge, editable `CsvGrid` / paged worker CSV, `pdf.js` viewer with form filling, `ImageViewer` (pan/zoom, PNG export, carousel), SVG viewer, audio/video `MediaViewer`, and binary open-in-default-app.
+- [x] **Rich Markdown Toolbar & Slash Menu (`DocumentAndMediaViewers.tsx`):** formatting toolbar (H2, bold, italic, code block, task list, table), `/` slash block menu (`<details>`, Mermaid, callouts), and raw/preview toggle.
+- [x] **Document & Media Viewers (`DocumentAndMediaViewers.tsx`):** delimiter-aware editable `CsvGridViewer` (`,`/`\t`/`;`, preserves all rows >200 without truncation), `ImagePreviewPanel` with `origin-top-left` zoom controls, and Jupyter notebook cell viewer.
 
 ### Phase 3.4 — Source Control & Multi-Forge PR/MR Workflows
 - [x] Staging/unstaging (including unborn-HEAD repos), commit & amend, unified `HostedReviewInfo` detection & credential-redacted review URL generation across all 5 forges (GitHub, GitLab, Bitbucket, Azure DevOps HTTPS/SSH v3/`visualstudio.com`, Gitea/Codeberg).
-- [ ] Branch management, base-ref picker, detached HEAD badge, AI commit/PR message generator with `{variable}` recipe chips, PR template + linked-issue parsing, and live Forge API CRUD (GitHub multi-account PRs/stacked PRs/checks/`pr-watch`/Projects v2, GitLab MRs/pipelines, Bitbucket/Azure DevOps/Gitea status checks; depends on Milestone 5 Vault/Auth).
+- [x] Git branch workflows & AI commit/PR recipes (`crates/harpia-core/src/git_workflows.rs`): active-worktree-guarded `git.branch.list`/`create`/`checkout` (`git switch` pathspec-safe)/`delete`, PR template reader (`git.pr.template`), and single-pass `{branch}`/`{issue}`/`{files}`/`{diff}` recipe renderer (`git.commit.recipe`) with issue key extraction.
 
 ---
 

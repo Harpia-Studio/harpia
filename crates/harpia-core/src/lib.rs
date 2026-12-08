@@ -10,6 +10,7 @@ pub mod forges;
 pub mod fs_guard;
 pub mod git;
 pub mod git_scheduler;
+pub mod git_workflows;
 pub mod orchestration;
 pub mod policy;
 pub mod profiles;
@@ -1759,6 +1760,157 @@ impl HarpiaRuntime {
             }
             "terminal.proxy.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
                 rt.label_proxy.list_routes().map_err(|e| e.to_string())
+            }),
+            // Wave 2: Git branch workflows, PR templates, AI commit recipes & external editor
+            "git.branch.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                if ws.is_archived || ws.kind != harpia_protocol::WorkspaceKind::Worktree {
+                    return Err("git branch operations require an active git worktree".to_owned());
+                }
+                crate::git_workflows::list_branches(std::path::Path::new(&ws.path))
+                    .map_err(|e| e.to_string())
+            }),
+            "git.branch.create" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let branch = p
+                    .get("branch")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing branch".to_owned())?;
+                let checkout = p.get("checkout").and_then(|v| v.as_bool()).unwrap_or(true);
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                if ws.is_archived || ws.kind != harpia_protocol::WorkspaceKind::Worktree {
+                    return Err("git branch operations require an active git worktree".to_owned());
+                }
+                crate::git_workflows::create_branch(std::path::Path::new(&ws.path), branch, checkout)
+                    .map_err(|e| e.to_string())
+            }),
+            "git.branch.checkout" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let branch = p
+                    .get("branch")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing branch".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                if ws.is_archived || ws.kind != harpia_protocol::WorkspaceKind::Worktree {
+                    return Err("git branch operations require an active git worktree".to_owned());
+                }
+                crate::git_workflows::checkout_branch(std::path::Path::new(&ws.path), branch)
+                    .map_err(|e| e.to_string())
+            }),
+            "git.branch.delete" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let branch = p
+                    .get("branch")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing branch".to_owned())?;
+                let force = p.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                if ws.is_archived || ws.kind != harpia_protocol::WorkspaceKind::Worktree {
+                    return Err("git branch operations require an active git worktree".to_owned());
+                }
+                crate::git_workflows::delete_branch(std::path::Path::new(&ws.path), branch, force)
+                    .map_err(|e| e.to_string())
+            }),
+            "git.pr.template" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                if ws.is_archived {
+                    return Err("workspace is archived".to_owned());
+                }
+                Ok(serde_json::json!({
+                    "template": crate::git_workflows::read_pr_template(std::path::Path::new(&ws.path))
+                }))
+            }),
+            "git.commit.recipe" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let template = p
+                    .get("template")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Write a concise Conventional Commit for {branch} ({issue}):\n{files}\n{diff}");
+                let branch = p.get("branch").and_then(|v| v.as_str()).unwrap_or("HEAD");
+                let files: Vec<String> = p
+                    .get("files")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(ToOwned::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let diff = p.get("diff").and_then(|v| v.as_str()).unwrap_or("");
+                Ok(crate::git_workflows::render_commit_recipe(
+                    template, branch, &files, diff,
+                ))
+            }),
+            "editor.openExternal" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let editor = p
+                    .get("editor")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing editor".to_owned())?;
+                let rel_path = p
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing path".to_owned())?;
+                let line = p
+                    .get("line")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|n| u32::try_from(n).ok());
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                if ws.is_archived {
+                    return Err("workspace is archived".to_owned());
+                }
+                let (bin, args) = crate::git_workflows::build_external_editor_argv(
+                    editor,
+                    std::path::Path::new(&ws.path),
+                    rel_path,
+                    line,
+                )
+                .map_err(|e| e.to_string())?;
+                std::process::Command::new(&bin)
+                    .args(&args)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .map_err(|e| format!("failed to launch {bin}: {e}"))?;
+                Ok(serde_json::json!({ "launched": bin, "args": args }))
             }),
             other => RpcResponse::failure(
                 req.id,
