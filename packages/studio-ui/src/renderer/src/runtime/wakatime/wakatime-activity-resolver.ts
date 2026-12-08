@@ -119,7 +119,7 @@ function resolveCurrentActivityEventWithContext(
 
   if (state.activeView === 'tasks') {
     return {
-      entity: ctx.project ? `Orca Tasks (${ctx.project})` : 'Orca Tasks',
+      entity: ctx.project ? `Harpia Tasks (${ctx.project})` : 'Harpia Tasks',
       entityType: 'app',
       category: 'browsing',
       source: 'workspace',
@@ -132,7 +132,7 @@ function resolveCurrentActivityEventWithContext(
     state.activeView === 'plugins'
   ) {
     return {
-      entity: `Orca ${state.activeView}`,
+      entity: `Harpia ${state.activeView}`,
       entityType: 'app',
       category: 'coding',
       source: 'workspace',
@@ -169,8 +169,8 @@ function resolveCurrentActivityEventWithContext(
 
     if (activeTab.contentType === 'agent-session' || activeTab.contentType === 'room') {
       const base = activeTab.agentSessionAgent
-        ? `Orca Agent (${activeTab.agentSessionAgent})`
-        : 'Orca Agent Session'
+        ? `Harpia Agent (${activeTab.agentSessionAgent})`
+        : 'Harpia Agent Session'
       return {
         entity: ctx.project ? `${base} - ${ctx.project}` : base,
         entityType: 'app',
@@ -183,8 +183,8 @@ function resolveCurrentActivityEventWithContext(
     if (activeTab.contentType === 'terminal') {
       return {
         entity: ctx.project
-          ? `Orca Terminal (${ctx.project})`
-          : (activeTab.label ?? 'Orca Terminal'),
+          ? `Harpia Terminal (${ctx.project})`
+          : (activeTab.label ?? 'Harpia Terminal'),
         entityType: 'app',
         category: 'coding',
         source: 'terminal',
@@ -197,7 +197,7 @@ function resolveCurrentActivityEventWithContext(
       return {
         entity:
           file?.filePath ??
-          (ctx.project ? `Orca Diff (${ctx.project})` : (activeTab.label ?? 'Orca Diff')),
+          (ctx.project ? `Harpia Diff (${ctx.project})` : (activeTab.label ?? 'Harpia Diff')),
         entityType: file?.filePath ? 'file' : 'app',
         category: 'code reviewing',
         source: 'git-review',
@@ -208,7 +208,7 @@ function resolveCurrentActivityEventWithContext(
 
     if (activeTab.contentType === 'check-details') {
       return {
-        entity: ctx.project ? `Orca Checks (${ctx.project})` : (activeTab.label ?? 'Orca Checks'),
+        entity: ctx.project ? `Harpia Checks (${ctx.project})` : (activeTab.label ?? 'Harpia Checks'),
         entityType: 'app',
         category: 'debugging',
         source: 'git-review',
@@ -218,7 +218,7 @@ function resolveCurrentActivityEventWithContext(
 
     if (activeTab.contentType === 'git-graph') {
       return {
-        entity: ctx.project ? `Orca Git Graph (${ctx.project})` : 'Orca Git Graph',
+        entity: ctx.project ? `Harpia Git Graph (${ctx.project})` : 'Harpia Git Graph',
         entityType: 'app',
         category: 'browsing',
         source: 'git-review',
@@ -229,8 +229,8 @@ function resolveCurrentActivityEventWithContext(
     if (activeTab.contentType === 'simulator') {
       return {
         entity: ctx.project
-          ? `Orca Simulator (${ctx.project})`
-          : (activeTab.label ?? 'Orca Mobile Simulator'),
+          ? `Harpia Simulator (${ctx.project})`
+          : (activeTab.label ?? 'Harpia Mobile Simulator'),
         entityType: 'app',
         category: 'manual testing',
         source: 'workspace',
@@ -255,7 +255,7 @@ function resolveCurrentActivityEventWithContext(
 
   if (ctx.projectFolder) {
     return {
-      entity: ctx.project ? `Orca (${ctx.project})` : 'Orca',
+      entity: ctx.project ? `Harpia (${ctx.project})` : 'Harpia',
       entityType: 'app',
       category: 'coding',
       source: 'workspace',

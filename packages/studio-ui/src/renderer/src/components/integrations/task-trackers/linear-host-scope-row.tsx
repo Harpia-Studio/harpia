@@ -80,7 +80,7 @@ export function LinearHostScopeRow({
   const description = isWebClient
     ? t(
         'taskProviders.linear.pairedServerHostScopeDescription',
-        'Credentials and issue requests for Linear run on the paired Orca server.'
+        'Credentials and issue requests for Linear run on the paired Harpia server.'
       )
     : selectedEnvironmentId
       ? t(

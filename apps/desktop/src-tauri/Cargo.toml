@@ -24,5 +24,5 @@ harpia-protocol.workspace = true
 harpia-pty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tauri.workspace = true
+tauri = { workspace = true, features = ["image-png"] }
 tokio.workspace = true

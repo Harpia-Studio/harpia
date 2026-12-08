@@ -19,7 +19,7 @@ export function AiMemoryHostUnavailableState(): React.JSX.Element {
       <p className="max-w-md text-xs text-muted-foreground">
         {t(
           'aiMemory.page.hostUnavailableDesc',
-          'Choose another host or reconnect this remote Orca server in Settings.'
+          'Choose another host or reconnect this remote Harpia server in Settings.'
         )}
       </p>
     </div>
@@ -47,12 +47,12 @@ export function AiMemoryUnsupportedHostState({
       <Brain className="size-10 text-muted-foreground/50" />
       <div className="space-y-1">
         <h2 className="text-sm font-medium text-foreground">
-          {t('aiMemory.page.unsupportedHostTitle', 'Remote server needs an Orca update')}
+          {t('aiMemory.page.unsupportedHostTitle', 'Remote server needs an Harpia update')}
         </h2>
         <p className="max-w-md text-xs text-muted-foreground">
           {t(
             'aiMemory.page.unsupportedHostDesc',
-            'This remote Orca server does not expose AI Memory RPC methods yet. Update orcad on the remote server and retry.'
+            'This remote Harpia server does not expose AI Memory RPC methods yet. Update harpiad on the remote server and retry.'
           )}
         </p>
       </div>
@@ -94,7 +94,7 @@ export function AiMemoryOfflineState({
           {notInstalled
             ? t(
                 'aiMemory.page.notInstalledDesc',
-                'Install the official AI Memory binary and run automatic setup directly from Orca to configure the server, MCP, hooks, and skills.'
+                'Install the official AI Memory binary and run automatic setup directly from Harpia to configure the server, MCP, hooks, and skills.'
               )
             : (error ??
               t(

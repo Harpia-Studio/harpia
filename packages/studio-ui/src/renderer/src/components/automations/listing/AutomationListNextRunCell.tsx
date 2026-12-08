@@ -67,7 +67,7 @@ export function AutomationListNextRunCell({
         className={cn(CELL_CLASS, 'inline-flex items-center gap-1 text-status-warning-text')}
         title={t(
           'automations.setupTrust.listSkippedTitle',
-          "The last run skipped setup because its branch's orca.yaml setup commands changed. Review them from the actions menu."
+          "The last run skipped setup because its branch's harpia.yaml setup commands changed. Review them from the actions menu."
         )}
       >
         <TriangleAlert className="size-3.5 shrink-0" />

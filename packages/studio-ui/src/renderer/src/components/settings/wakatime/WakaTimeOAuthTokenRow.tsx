@@ -67,7 +67,7 @@ export function WakaTimeOAuthTokenRow({
     ? snapshot.oauthTokenSource === 'orca'
       ? t(
           'wakatime.oauth.sourceOrca',
-          'Stored encrypted in Orca. Used to read today’s hours and project breakdown.'
+          'Stored encrypted in Harpia. Used to read today’s hours and project breakdown.'
         )
       : snapshot.oauthTokenSource === 'env'
         ? t('wakatime.oauth.sourceEnv', 'Using WAKATIME_OAUTH_TOKEN.')

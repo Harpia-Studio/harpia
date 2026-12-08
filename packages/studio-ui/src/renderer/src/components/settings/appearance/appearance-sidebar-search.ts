@@ -167,11 +167,11 @@ export const getSidebarEntries = createLocalizedCatalog((): SettingsSearchEntry[
   {
     title: translate(
       'auto.components.settings.appearance.search.1b404ee6ad',
-      'Show Orca Mobile button'
+      'Show Harpia Mobile button'
     ),
     description: translate(
       'auto.components.settings.appearance.search.682293cadf',
-      'Show the Orca Mobile button at the top of the left sidebar.'
+      'Show the Harpia Mobile button at the top of the left sidebar.'
     ),
     keywords: [
       ...translateSearchKeyword('auto.components.settings.appearance.search.74618577c7', 'mobile'),

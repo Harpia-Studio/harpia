@@ -97,7 +97,7 @@ export function getRemoteServerManualUpdateHelp(
   if (entry.managedOverSsh) {
     return t(
       'auto.components.settings.RemoteServerUpdateStatus.managedOverSshRowMenuHelp',
-      'This desktop updates this server over SSH. In Remote Orca Servers, choose Update Orca on this host in its ⋯ menu.'
+      'This desktop updates this server over SSH. In Remote Harpia Servers, choose Update Harpia on this host in its ⋯ menu.'
     )
   }
   // Name why remote updates are off, then what to do instead.
@@ -108,34 +108,34 @@ export function getRemoteServerManualUpdateHelp(
     return headless
       ? t(
           'auto.components.settings.RemoteServerUpdateStatus.nodeServerHelp',
-          'Remote updates are off: this server runs Orca without its built-in updater, as Orca’s Node server (orcad) does. Install the newer Orca release on the server, then restart orca serve.'
+          'Remote updates are off: this server runs Harpia without its built-in updater, as Harpia’s Node server (harpiad) does. Install the newer Harpia release on the server, then restart harpia serve.'
         )
       : t(
           'auto.components.settings.RemoteServerUpdateStatus.updaterNotStartedHelp',
-          'Remote updates are off: Orca on this server has not started its updater. Restart Orca there and check again, or update it on the server.'
+          'Remote updates are off: Harpia on this server has not started its updater. Restart Harpia there and check again, or update it on the server.'
         )
   }
   if (support?.reason === 'manual-service-update-required') {
     return headless
       ? t(
           'auto.components.settings.RemoteServerUpdateStatus.headlessServeHelp',
-          'Remote updates are off: this server runs orca serve without an update supervisor, so it cannot restart itself into a new version. Update Orca on the server, then restart its service.'
+          'Remote updates are off: this server runs harpia serve without an update supervisor, so it cannot restart itself into a new version. Update Harpia on the server, then restart its service.'
         )
       : t(
           'auto.components.settings.RemoteServerUpdateStatus.systemPackageHelp',
-          'Remote updates are off: Orca on this server was installed by a system package or another installer that has to update it. Update it the way it was installed, for example with apt or dnf for a .deb or .rpm.'
+          'Remote updates are off: Harpia on this server was installed by a system package or another installer that has to update it. Update it the way it was installed, for example with apt or dnf for a .deb or .rpm.'
         )
   }
   if (support?.reason === 'pinned-update-unsupported') {
     return t(
       'auto.components.settings.RemoteServerUpdateStatus.pinnedUpdateUnsupportedHelp',
-      'Remote updates are off: this server is too old to enforce your team’s update policy. Update Orca on the server manually once to enable automatic updates.'
+      'Remote updates are off: this server is too old to enforce your team’s update policy. Update Harpia on the server manually once to enable automatic updates.'
     )
   }
   if (support?.reason === 'updates-disabled-by-policy') {
     return t(
       'auto.components.settings.RemoteServerUpdateStatus.updatesDisabledByPolicyHelp',
-      'Remote updates are off: your team disabled Orca updates.'
+      'Remote updates are off: your team disabled Harpia updates.'
     )
   }
   if (support?.reason === 'unpackaged-build') {
@@ -146,6 +146,6 @@ export function getRemoteServerManualUpdateHelp(
   }
   return t(
     'auto.components.settings.RemoteServerUpdateStatus.legacyHelp',
-    'Remote updates are unavailable for this server. Update Orca on the server host.'
+    'Remote updates are unavailable for this server. Update Harpia on the server host.'
   )
 }

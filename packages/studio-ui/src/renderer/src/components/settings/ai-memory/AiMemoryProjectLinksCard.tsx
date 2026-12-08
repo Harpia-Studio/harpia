@@ -23,14 +23,14 @@ export function AiMemoryProjectLinksCard({
       title={t('settings.aiMemory.projectLinksTitle', 'Linked projects')}
       description={t(
         'settings.aiMemory.projectLinksDesc',
-        'Map each Orca repository or folder workspace to its AI Memory project.'
+        'Map each Harpia repository or folder workspace to its AI Memory project.'
       )}
     >
       {linkedRepos.length === 0 ? (
         <div className="py-5 text-xs text-muted-foreground">
           {t(
             'settings.aiMemory.noRepos',
-            'No repositories or folder workspaces added in Orca yet.'
+            'No repositories or folder workspaces added in Harpia yet.'
           )}
         </div>
       ) : (

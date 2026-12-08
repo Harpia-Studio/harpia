@@ -84,7 +84,7 @@ export function RepositoryAiMemorySection({
         removeMarkerFile: false
       })
       setSnapshot(next)
-      toast.success(t('settings.aiMemory.unlinked', 'Project unlinked from Orca.'))
+      toast.success(t('settings.aiMemory.unlinked', 'Project unlinked from Harpia.'))
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
     }

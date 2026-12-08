@@ -58,7 +58,7 @@ export function ApiKeysPane({
 
   const authText = (reason: 'auth-failed' | 'not-found' | 'unavailable'): string =>
     reason === 'auth-failed'
-      ? t('settings.apiKeys.authFailed', 'Orca could not confirm it is you.')
+      ? t('settings.apiKeys.authFailed', 'Harpia could not confirm it is you.')
       : reason === 'not-found'
         ? t('settings.apiKeys.notFound', 'This key was deleted.')
         : t('settings.apiKeys.unavailable', 'The key could not be read.')
@@ -139,7 +139,7 @@ export function ApiKeysPane({
         <p className="text-xs text-muted-foreground">
           {t(
             'settings.apiKeys.intro',
-            'Agents run `orca keys list` and `orca http --key NAME` instead of asking you for a key.'
+            'Agents run `harpia keys list` and `harpia http --key NAME` instead of asking you for a key.'
           )}
         </p>
         <Button size="sm" variant="outline" onClick={() => openEditor(null)}>

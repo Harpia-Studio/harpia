@@ -206,7 +206,7 @@ export function ImportDotenvSecretsDialog({
             <p className="text-xs text-muted-foreground">
               {t(
                 'settings.project.secrets.importDotenvDesc',
-                'Secret-like keys are encrypted in Orca vault and shielded from agents; plain config goes to env vars.'
+                'Secret-like keys are encrypted in Harpia vault and shielded from agents; plain config goes to env vars.'
               )}
             </p>
             <input

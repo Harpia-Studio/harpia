@@ -6,7 +6,7 @@ import type { Translate } from '@/i18n/use-translate'
 export function sshHostServerReassurance(host: string, t: Translate = translate): string {
   return t(
     'auto.components.settings.sshHostServer.reassurance',
-    'Runs on {{host}}, reached over your own SSH connection. Your code and files stay where they are. Only Orca’s list of projects, tabs and terminals moves to {{host}}.',
+    'Runs on {{host}}, reached over your own SSH connection. Your code and files stay where they are. Only Harpia’s list of projects, tabs and terminals moves to {{host}}.',
     { host }
   )
 }
@@ -18,25 +18,25 @@ export function settingUpLabel(
 ): string {
   switch (phase) {
     case 'deploying':
-      return t('auto.components.settings.sshHostServer.deploying', 'Setting up Orca on {{host}}…', {
+      return t('auto.components.settings.sshHostServer.deploying', 'Setting up Harpia on {{host}}…', {
         host
       })
     case 'converting':
-      return t('auto.components.settings.sshHostServer.converting', 'Moving to Orca on {{host}}…', {
+      return t('auto.components.settings.sshHostServer.converting', 'Moving to Harpia on {{host}}…', {
         host
       })
     case 'connecting':
       return t(
         'auto.components.settings.sshHostServer.connecting',
-        'Connecting to Orca on {{host}}…',
+        'Connecting to Harpia on {{host}}…',
         { host }
       )
     case 'updating':
-      return t('auto.components.settings.sshHostServer.updating', 'Updating Orca on {{host}}…', {
+      return t('auto.components.settings.sshHostServer.updating', 'Updating Harpia on {{host}}…', {
         host
       })
     case 'starting':
-      return t('auto.components.settings.sshHostServer.starting', 'Starting Orca on {{host}}…', {
+      return t('auto.components.settings.sshHostServer.starting', 'Starting Harpia on {{host}}…', {
         host
       })
   }

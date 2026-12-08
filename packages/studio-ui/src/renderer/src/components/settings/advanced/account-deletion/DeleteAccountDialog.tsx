@@ -185,7 +185,7 @@ function DeleteAccountDialogSession({ onClose }: { onClose: () => void }): React
           onClose()
         }
         const signedOut = Boolean(signOutResult && signOutResult.auth.state !== 'connected')
-        toast.success(t('settings.deleteAccount.toast.title', 'Deleting your Orca account'), {
+        toast.success(t('settings.deleteAccount.toast.title', 'Deleting your Harpia account'), {
           description: signedOut
             ? t('settings.deleteAccount.toast.description', 'You’re signed out.')
             : t(
@@ -254,7 +254,7 @@ function DeleteAccountDialogSession({ onClose }: { onClose: () => void }): React
         </div>
         <DialogHeader>
           <DialogTitle>
-            {t('settings.deleteAccount.dialogTitle', 'Delete your Orca account?')}
+            {t('settings.deleteAccount.dialogTitle', 'Delete your Harpia account?')}
           </DialogTitle>
           <DialogDescription>
             {isTeamBlocked ? (
@@ -271,14 +271,14 @@ function DeleteAccountDialogSession({ onClose }: { onClose: () => void }): React
               <Trans
                 i18n={i18n}
                 i18nKey="settings.deleteAccount.dialogDescription"
-                defaults="This permanently deletes your Orca account (<email>{{email}}</email>) and its cloud data. You can’t undo it."
+                defaults="This permanently deletes your Harpia account (<email>{{email}}</email>) and its cloud data. You can’t undo it."
                 values={{ email: displayEmail }}
                 components={{ email: <span className="font-medium text-foreground" /> }}
               />
             ) : (
               t(
                 'settings.deleteAccount.dialogDescriptionNoEmail',
-                'This permanently deletes your Orca account and its cloud data. You can’t undo it.'
+                'This permanently deletes your Harpia account and its cloud data. You can’t undo it.'
               )
             )}
           </DialogDescription>

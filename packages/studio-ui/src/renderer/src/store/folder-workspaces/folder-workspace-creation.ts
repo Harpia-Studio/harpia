@@ -55,7 +55,7 @@ export function createFolderWorkspaceCreateAction(
         await assertRuntimeEnvironmentCapability(
           target.environmentId,
           PROJECT_GROUP_REPO_WORKSPACE_RUNTIME_CAPABILITY,
-          'Update Orca on the computer that owns this group to create multi-repo workspaces'
+          'Update Harpia on the computer that owns this group to create multi-repo workspaces'
         )
       }
       const result =

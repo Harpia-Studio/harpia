@@ -32,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import type { AppChannel, HarpiaTransport, ProjectRecord, WorkspaceRecord } from "@harpia/protocol";
+import { HarpiaMark } from "@harpia/brand/react";
 import { useHarpiaStore } from "./store/useHarpiaStore";
 import { TerminalWorkbench } from "./terminal/TerminalWorkbench";
 import { CodeAndDiffWorkbench } from "./editor/CodeAndDiffWorkbench";
@@ -441,6 +442,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
             >
               <div className="flex items-center justify-between border-b border-harpia-border px-3.5 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
+                  <HarpiaMark theme="dark" size={20} cornerRadius={180} className="shrink-0" />
                   <span className="truncate text-xs font-semibold tracking-wide text-harpia-text">
                     {systemInfo?.appName ?? "Harpia"}
                   </span>

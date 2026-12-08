@@ -171,7 +171,7 @@ export function WslCliRegistration({
                 : formatCliUserFacingDetail(status?.detail) ||
                   t(
                     'auto.components.settings.WslCliRegistration.7aa456a460',
-                    'Register `orca-ide` in ~/.local/bin inside WSL.'
+                    'Register `harpia` in ~/.local/bin inside WSL.'
                   )}
             </p>
           </div>
@@ -248,11 +248,11 @@ export function WslCliRegistration({
               {isEnabled
                 ? t(
                     'auto.components.settings.WslCliRegistration.d8216eb22e',
-                    'This removes the WSL shell command. Orca itself remains installed on Windows.'
+                    'This removes the WSL shell command. Harpia itself remains installed on Windows.'
                   )
                 : t(
                     'auto.components.settings.WslCliRegistration.7ee4e52b99',
-                    'Orca will register {{value0}} so the command works from WSL terminals.',
+                    'Harpia will register {{value0}} so the command works from WSL terminals.',
                     { value0: status?.commandPath ?? commandName }
                   )}
             </DialogDescription>

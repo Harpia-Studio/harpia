@@ -53,12 +53,12 @@ export function OrcaProfileSignOutConfirmDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            {t('auto.components.orca.profiles.signout.confirm.title', 'Sign out of Orca?')}
+            {t('auto.components.orca.profiles.signout.confirm.title', 'Sign out of Harpia?')}
           </DialogTitle>
           <DialogDescription>
             {t(
               'auto.components.orca.profiles.signout.confirm.description',
-              "Artifacts and Orca Relay will be unavailable until you sign in again. Your local projects and worktrees won't be affected."
+              "Artifacts and Harpia Relay will be unavailable until you sign in again. Your local projects and worktrees won't be affected."
             )}
           </DialogDescription>
         </DialogHeader>

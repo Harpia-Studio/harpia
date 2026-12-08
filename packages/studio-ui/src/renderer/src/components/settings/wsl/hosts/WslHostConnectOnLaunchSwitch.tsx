@@ -20,7 +20,7 @@ export function WslHostConnectOnLaunchSwitch({
         <p className="text-muted-foreground">
           {t(
             'auto.components.settings.wslHosts.connectOnLaunchHelp',
-            'When on, Orca connects this host at launch if its distro is already running. Orca never starts a stopped distro for this.'
+            'When on, Harpia connects this host at launch if its distro is already running. Harpia never starts a stopped distro for this.'
           )}
         </p>
       </div>

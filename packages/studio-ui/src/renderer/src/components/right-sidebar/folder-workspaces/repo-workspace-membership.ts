@@ -49,7 +49,7 @@ async function assertRemoteSupportsRepoWorkspaces(target: RuntimeClientTarget): 
     throw new Error(
       translate(
         'auto.components.rightSidebar.repoWorkspaceMembership.updateRemote',
-        'Update Orca on the computer that owns this workspace to add or remove its projects.'
+        'Update Harpia on the computer that owns this workspace to add or remove its projects.'
       )
     )
   }

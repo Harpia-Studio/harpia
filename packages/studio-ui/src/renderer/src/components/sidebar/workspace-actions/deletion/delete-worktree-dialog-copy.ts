@@ -42,22 +42,22 @@ function getBatchDeleteDescription(
   if (scope === 'folder') {
     return t(
       'auto.components.sidebar.DeleteWorktreeDialog.removeBatchFolder',
-      'Remove <target>{{count}} workspaces</target> from Orca. Project folders on disk will not be deleted.',
+      'Remove <target>{{count}} workspaces</target> from Harpia. Project folders on disk will not be deleted.',
       {
         count,
         defaultValue_one:
-          'Remove <target>{{count}} workspace</target> from Orca. Project folders on disk will not be deleted.'
+          'Remove <target>{{count}} workspace</target> from Harpia. Project folders on disk will not be deleted.'
       }
     )
   }
   if (scope === 'mixed') {
     return t(
       'auto.components.sidebar.DeleteWorktreeDialog.removeBatchMixed',
-      'Remove <target>{{count}} workspaces</target> from Orca. Git worktrees will also be removed from git and disk; folder workspaces will only remove the Orca workspace entry.',
+      'Remove <target>{{count}} workspaces</target> from Harpia. Git worktrees will also be removed from git and disk; folder workspaces will only remove the Harpia workspace entry.',
       {
         count,
         defaultValue_one:
-          'Remove <target>{{count}} workspace</target> from Orca. Git worktrees will also be removed from git and disk; folder workspaces will only remove the Orca workspace entry.'
+          'Remove <target>{{count}} workspace</target> from Harpia. Git worktrees will also be removed from git and disk; folder workspaces will only remove the Harpia workspace entry.'
       }
     )
   }
@@ -97,7 +97,7 @@ export function getDeleteWorktreeDialogCopy(
       : args.isFolderWorkspaceDelete
         ? t(
             'auto.components.sidebar.DeleteWorktreeDialog.removeSingleFolderFromOrca',
-            'Removes it from Orca. The folder on disk is kept.'
+            'Removes it from Harpia. The folder on disk is kept.'
           )
         : t(
             'auto.components.sidebar.DeleteWorktreeDialog.deleteSingleWorktreeAndBranch',
@@ -128,22 +128,22 @@ export function getDeleteWorktreeLineageDialogDescription(
   if (scope === 'folder') {
     return t(
       'auto.components.sidebar.DeleteWorktreeDialog.removeWithChildrenFolder',
-      'Removes this workspace and {{count}} children from Orca. Folders on disk are kept.',
+      'Removes this workspace and {{count}} children from Harpia. Folders on disk are kept.',
       {
         count,
         defaultValue_one:
-          'Removes this workspace and {{count}} child from Orca. Folders on disk are kept.'
+          'Removes this workspace and {{count}} child from Harpia. Folders on disk are kept.'
       }
     )
   }
   if (scope === 'mixed') {
     return t(
       'auto.components.sidebar.DeleteWorktreeDialog.removeWithChildrenMixed',
-      'Removes this workspace and {{count}} children from Orca. Git worktrees and merged branches are deleted from disk; folder workspaces stay on disk.',
+      'Removes this workspace and {{count}} children from Harpia. Git worktrees and merged branches are deleted from disk; folder workspaces stay on disk.',
       {
         count,
         defaultValue_one:
-          'Removes this workspace and {{count}} child from Orca. Git worktrees and merged branches are deleted from disk; folder workspaces stay on disk.'
+          'Removes this workspace and {{count}} child from Harpia. Git worktrees and merged branches are deleted from disk; folder workspaces stay on disk.'
       }
     )
   }

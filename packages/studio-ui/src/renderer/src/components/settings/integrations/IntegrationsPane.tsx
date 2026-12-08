@@ -48,7 +48,7 @@ export function IntegrationsPane({
           title={t('auto.components.settings.IntegrationsPane.298c65ecac', 'Review providers')}
           description={t(
             'auto.components.settings.IntegrationsPane.1683acbac4',
-            'Connect the source hosts Orca can use for pull requests, merge requests, checks, and review status.'
+            'Connect the source hosts Harpia can use for pull requests, merge requests, checks, and review status.'
           )}
         >
           <ProviderRow id={INTEGRATION_SETTING_TARGET_IDS.github}>
@@ -72,7 +72,7 @@ export function IntegrationsPane({
           title={t('auto.components.settings.IntegrationsPane.70e885705b', 'Task providers')}
           description={t(
             'auto.components.settings.IntegrationsPane.3ba07f933b',
-            'Connect issue trackers Orca can use to browse tasks and start workspaces with linked context.'
+            'Connect issue trackers Harpia can use to browse tasks and start workspaces with linked context.'
           )}
         >
           <ProviderRow>

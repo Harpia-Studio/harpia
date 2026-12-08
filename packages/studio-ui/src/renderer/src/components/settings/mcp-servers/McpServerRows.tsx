@@ -197,8 +197,8 @@ export function McpDiscoveredRow({
         {server.movable ? (
           <Button variant="outline" size="sm" disabled={busy} onClick={moves ? onMove : onCopy}>
             {moves
-              ? t('settings.mcpServers.found.move', 'Move to Orca')
-              : t('settings.mcpServers.found.copy', 'Copy to Orca')}
+              ? t('settings.mcpServers.found.move', 'Move to Harpia')
+              : t('settings.mcpServers.found.copy', 'Copy to Harpia')}
           </Button>
         ) : null}
         {(server.movable && moves) || (onOpenFile && server.files.length > 0) ? (
@@ -220,7 +220,7 @@ export function McpDiscoveredRow({
                 <>
                   <DropdownMenuItem onSelect={onCopy}>
                     <Copy />
-                    {t('settings.mcpServers.found.copy', 'Copy to Orca')}
+                    {t('settings.mcpServers.found.copy', 'Copy to Harpia')}
                   </DropdownMenuItem>
                   {onOpenFile && server.files.length > 0 ? <DropdownMenuSeparator /> : null}
                 </>

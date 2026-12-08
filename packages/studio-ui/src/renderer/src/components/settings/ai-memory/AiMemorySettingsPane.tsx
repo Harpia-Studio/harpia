@@ -181,7 +181,7 @@ export function AiMemorySettingsPane({
         removeMarkerFile: false
       })
       setSnapshot(next)
-      toast.success(t('settings.aiMemory.unlinked', 'Project unlinked from Orca.'))
+      toast.success(t('settings.aiMemory.unlinked', 'Project unlinked from Harpia.'))
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
     }
@@ -192,7 +192,7 @@ export function AiMemorySettingsPane({
       <div className="rounded-lg border border-border bg-muted/30 p-4 text-xs text-muted-foreground">
         {t(
           'aiMemory.page.unsupportedHostDesc',
-          'This remote Orca server does not expose AI Memory RPC methods yet. Update orcad on the remote server and retry.'
+          'This remote Harpia server does not expose AI Memory RPC methods yet. Update harpiad on the remote server and retry.'
         )}
       </div>
     )
@@ -241,7 +241,7 @@ export function AiMemorySettingsPane({
           !status.installed
             ? t(
                 'settings.aiMemory.setupDescNotInstalled',
-                'AI Memory CLI was not found on this host. Install the official binary and run automatic setup directly from Orca.'
+                'AI Memory CLI was not found on this host. Install the official binary and run automatic setup directly from Harpia.'
               )
             : !status.running
               ? t(

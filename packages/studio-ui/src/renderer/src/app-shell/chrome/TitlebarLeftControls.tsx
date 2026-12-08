@@ -1,7 +1,21 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, MoreHorizontal } from 'lucide-react'
 import { SidebarToggleIcon } from '@/components/icons/SidebarToggleIcon'
-import logo from '../../../../../resources/logo.svg'
+import logoProd from '../../../../../resources/logo-prod.svg'
+import logoPreview from '../../../../../resources/logo-preview.svg'
+import logoDev from '../../../../../resources/logo-dev.svg'
+
+declare const __HARPIA_CHANNEL__: string | undefined
+
+const ACTIVE_CHANNEL = typeof __HARPIA_CHANNEL__ === 'string' ? __HARPIA_CHANNEL__ : 'prod'
+const CHANNEL_LOGO =
+  ACTIVE_CHANNEL === 'dev' ? logoDev : ACTIVE_CHANNEL === 'preview' ? logoPreview : logoProd
+const CHANNEL_APP_NAME =
+  ACTIVE_CHANNEL === 'dev'
+    ? 'Harpia Dev'
+    : ACTIVE_CHANNEL === 'preview'
+      ? 'Harpia Preview'
+      : 'Harpia'
 import { useTranslate } from '@/i18n/use-translate'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { keepPaneFocusPressProps } from '@/lib/overlay-interaction/focus-keeping-press'
@@ -148,7 +162,7 @@ export function TitlebarLeftControls({ layout }: { layout: AppChromeLayout }): R
         ) : hasCustomTitleBar ? (
           /* Replace native Windows/Linux chrome with logo and application-menu access. */
           <>
-            <img src={logo} alt="" aria-hidden className="titlebar-logo" />
+            <img src={CHANNEL_LOGO} alt="" aria-hidden className="titlebar-logo" />
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
@@ -172,8 +186,16 @@ export function TitlebarLeftControls({ layout }: { layout: AppChromeLayout }): R
         {showSidebar && !hasCustomTitleBar && showTitlebarAppName && (
           <ContextMenu onOpenChange={setAppNameMenuOpen}>
             <ContextMenuTrigger asChild>
-              <div className="titlebar-app-name" aria-label={t('auto.App.5096cbbc86', 'Orca')}>
-                <span className="titlebar-app-name-main">{t('auto.App.5096cbbc86', 'Orca')}</span>
+              <div
+                className="titlebar-app-name flex items-center gap-1.5"
+                aria-label={t('auto.App.5096cbbc86', CHANNEL_APP_NAME)}
+              >
+                <img src={CHANNEL_LOGO} alt="" aria-hidden className="h-[18px] w-[18px] shrink-0 rounded-[4px]" />
+                <span className="titlebar-app-name-main">
+                  {ACTIVE_CHANNEL === 'prod'
+                    ? t('auto.App.5096cbbc86', 'Harpia')
+                    : CHANNEL_APP_NAME}
+                </span>
               </div>
             </ContextMenuTrigger>
             {hasOpenedAppNameMenu ? (

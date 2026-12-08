@@ -44,7 +44,7 @@ export function NativeChatHostSwitchSetting({
         setting.state === 'unsupported'
           ? t(
               'components.settings.nativeChat.usageLimitContinueUnsupported',
-              'Update Orca on {{host}} to change this setting there.',
+              'Update Harpia on {{host}} to change this setting there.',
               { host: hostLabel }
             )
           : description

@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { HarpiaMark } from "@harpia/brand/react";
 
 export interface WebConnectProps {
   defaultWsUrl: string;
@@ -33,9 +34,7 @@ export function WebConnect({ defaultWsUrl, onConnect }: WebConnectProps) {
         className="w-full max-w-md space-y-4 rounded-xl border border-[#262b36] bg-[#161920] p-6 shadow-2xl"
       >
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#d9531e] text-sm font-bold text-white">
-            H
-          </div>
+          <HarpiaMark theme="dark" size={38} cornerRadius={180} className="shrink-0" />
           <div>
             <h1 className="text-sm font-semibold">Harpia Studio Web Client</h1>
             <p className="text-xs text-slate-400">Connect to a local or E2EE-paired Harpia server</p>

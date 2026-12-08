@@ -10,7 +10,7 @@ export function getApiKeysPaneSearchEntries(t: Translate = translate): SettingsS
       title: t('settings.apiKeys.title', 'API keys'),
       description: t(
         'settings.apiKeys.description',
-        'Keys your agents can use through Orca without seeing them.'
+        'Keys your agents can use through Harpia without seeing them.'
       ),
       keywords: [
         ...keyword('settings.apiKeys.search.token', 'token'),

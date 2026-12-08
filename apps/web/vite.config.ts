@@ -4,6 +4,8 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 const backendUrl = process.env.VITE_HARPIA_BACKEND_URL?.trim() || "http://127.0.0.1:4173";
+const rawChannel = (process.env.HARPIA_CHANNEL ?? process.env.HARPIA_BUILD_CHANNEL ?? "prod").trim().toLowerCase();
+const buildChannel = rawChannel === "dev" || rawChannel === "preview" ? rawChannel : "prod";
 const studioRendererSrc = resolve(__dirname, "../../packages/studio-ui/src/renderer/src");
 const nodeCryptoShim = resolve(__dirname, "../../packages/studio-ui/src/bridge/node-crypto-shim.ts");
 const xtermLigaturesUmd = resolve(
@@ -14,7 +16,8 @@ const xtermLigaturesUmd = resolve(
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   define: {
-    ORCA_BUILD_COMMIT: JSON.stringify("harpia-dev"),
+    __HARPIA_CHANNEL__: JSON.stringify(buildChannel),
+    ORCA_BUILD_COMMIT: JSON.stringify(`harpia-${buildChannel}`),
     ORCA_LAYOUT_OWNER: JSON.stringify("window"),
     ORCA_LAYOUT_OWNER_IS_MAIN: "false",
     ORCA_SIDEBAR_INPUTS: JSON.stringify("window"),

@@ -17,7 +17,7 @@ export function getCreatedBranchCopy(t: Translate = translate): SkippedSetupRevi
     ),
     description: t(
       'worktree.setupTrust.branchDiffersBody',
-      "The workspace was created, but its setup didn't run: its branch's <code>orca.yaml</code> differs from what you approved. Run these for this workspace only if you trust <repo/>."
+      "The workspace was created, but its setup didn't run: its branch's <code>harpia.yaml</code> differs from what you approved. Run these for this workspace only if you trust <repo/>."
     ),
     heading: t('worktree.setupTrust.branchSetupScript', "Branch's setup script")
   }
@@ -32,7 +32,7 @@ export function getAutomationReviewCopy(t: Translate = translate): SkippedSetupR
     ),
     description: t(
       'automations.setupTrust.reviewBody',
-      "A run skipped setup because its branch's <code>orca.yaml</code> setup commands changed. Approving lets later runs use these commands. Only approve if you trust <repo/>."
+      "A run skipped setup because its branch's <code>harpia.yaml</code> setup commands changed. Approving lets later runs use these commands. Only approve if you trust <repo/>."
     ),
     heading: t('worktree.setupTrust.branchSetupScript', "Branch's setup script")
   }
@@ -148,11 +148,11 @@ export function getDescription(
     return previouslyApproved
       ? t(
           'auto.components.sidebar.OrcaYamlTrustDialog.archiveSharedFolderChangedBody',
-          '<code>orca.yaml</code> changed since you last approved. Every workspace in this project shares the folder <folder/>, and the archive script runs there when this workspace is removed.'
+          '<code>harpia.yaml</code> changed since you last approved. Every workspace in this project shares the folder <folder/>, and the archive script runs there when this workspace is removed.'
         )
       : t(
           'auto.components.sidebar.OrcaYamlTrustDialog.archiveSharedFolderRunBody',
-          "Every workspace in this project shares the folder <folder/>. This project's <code>orca.yaml</code> archive script runs there when this workspace is removed. Only run if you trust <repo/>."
+          "Every workspace in this project shares the folder <folder/>. This project's <code>harpia.yaml</code> archive script runs there when this workspace is removed. Only run if you trust <repo/>."
         )
   }
   if (previouslyApproved) {
@@ -160,37 +160,37 @@ export function getDescription(
       case 'setup':
         return t(
           'auto.components.sidebar.OrcaYamlTrustDialog.setupChangedBody',
-          '<code>orca.yaml</code> changed since you last approved. Re-review before it runs when this workspace is created.'
+          '<code>harpia.yaml</code> changed since you last approved. Re-review before it runs when this workspace is created.'
         )
       case 'initialize':
         return t(
           'auto.components.sidebar.OrcaYamlTrustDialog.initializeChangedBody',
-          '<code>orca.yaml</code> changed since you last approved. Re-review before it initializes a fresh checkout.'
+          '<code>harpia.yaml</code> changed since you last approved. Re-review before it initializes a fresh checkout.'
         )
       case 'refresh':
         return t(
           'auto.components.sidebar.OrcaYamlTrustDialog.refreshChangedBody',
-          '<code>orca.yaml</code> changed since you last approved. Re-review before it refreshes this checkout.'
+          '<code>harpia.yaml</code> changed since you last approved. Re-review before it refreshes this checkout.'
         )
       case 'commands':
         return t(
           'auto.components.sidebar.OrcaYamlTrustDialog.commandsChangedBody',
-          '<code>orca.yaml</code> changed since you last approved. Re-review before running project commands.'
+          '<code>harpia.yaml</code> changed since you last approved. Re-review before running project commands.'
         )
       case 'archive':
         return t(
           'auto.components.sidebar.OrcaYamlTrustDialog.archiveChangedBody',
-          '<code>orca.yaml</code> changed since you last approved. Re-review before it runs when this workspace is removed.'
+          '<code>harpia.yaml</code> changed since you last approved. Re-review before it runs when this workspace is removed.'
         )
       case 'issueCommand':
         return t(
           'auto.components.sidebar.OrcaYamlTrustDialog.issueCommandChangedBody',
-          '<code>orca.yaml</code> changed since you last approved. Re-review before it runs when this workspace launches with a linked issue.'
+          '<code>harpia.yaml</code> changed since you last approved. Re-review before it runs when this workspace launches with a linked issue.'
         )
       case 'vmRecipe':
         return t(
           'auto.components.sidebar.OrcaYamlTrustDialog.vmRecipeChangedBody',
-          '<code>orca.yaml</code> changed since you last approved. Re-review before it runs before provisioning a VM.'
+          '<code>harpia.yaml</code> changed since you last approved. Re-review before it runs before provisioning a VM.'
         )
     }
   }
@@ -198,37 +198,37 @@ export function getDescription(
     case 'setup':
       return t(
         'auto.components.sidebar.OrcaYamlTrustDialog.setupRunBody',
-        "This repository's <code>orca.yaml</code> runs on your machine when this workspace is created. Only run if you trust <repo/>."
+        "This repository's <code>harpia.yaml</code> runs on your machine when this workspace is created. Only run if you trust <repo/>."
       )
     case 'initialize':
       return t(
         'auto.components.sidebar.OrcaYamlTrustDialog.initializeRunBody',
-        "This repository's <code>orca.yaml</code> initializes fresh checkouts on your machine. Only run if you trust <repo/>."
+        "This repository's <code>harpia.yaml</code> initializes fresh checkouts on your machine. Only run if you trust <repo/>."
       )
     case 'refresh':
       return t(
         'auto.components.sidebar.OrcaYamlTrustDialog.refreshRunBody',
-        "This repository's <code>orca.yaml</code> refreshes updated checkouts on your machine. Only run if you trust <repo/>."
+        "This repository's <code>harpia.yaml</code> refreshes updated checkouts on your machine. Only run if you trust <repo/>."
       )
     case 'commands':
       return t(
         'auto.components.sidebar.OrcaYamlTrustDialog.commandsRunBody',
-        "This repository's <code>orca.yaml</code> defines commands that run on your machine. Only run if you trust <repo/>."
+        "This repository's <code>harpia.yaml</code> defines commands that run on your machine. Only run if you trust <repo/>."
       )
     case 'archive':
       return t(
         'auto.components.sidebar.OrcaYamlTrustDialog.archiveRunBody',
-        "This repository's <code>orca.yaml</code> runs on your machine when this workspace is removed. Only run if you trust <repo/>."
+        "This repository's <code>harpia.yaml</code> runs on your machine when this workspace is removed. Only run if you trust <repo/>."
       )
     case 'issueCommand':
       return t(
         'auto.components.sidebar.OrcaYamlTrustDialog.issueCommandRunBody',
-        "This repository's <code>orca.yaml</code> runs on your machine when this workspace launches with a linked issue. Only run if you trust <repo/>."
+        "This repository's <code>harpia.yaml</code> runs on your machine when this workspace launches with a linked issue. Only run if you trust <repo/>."
       )
     case 'vmRecipe':
       return t(
         'auto.components.sidebar.OrcaYamlTrustDialog.vmRecipeRunBody',
-        "This repository's <code>orca.yaml</code> runs on your machine before provisioning a VM. Only run if you trust <repo/>."
+        "This repository's <code>harpia.yaml</code> runs on your machine before provisioning a VM. Only run if you trust <repo/>."
       )
   }
 }

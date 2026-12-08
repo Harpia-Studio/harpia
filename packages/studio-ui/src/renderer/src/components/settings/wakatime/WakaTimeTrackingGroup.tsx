@@ -102,7 +102,7 @@ export function WakaTimeTrackingGroup({
       title={t('wakatime.settings.trackingGroup', 'Tracked Activities')}
       description={t(
         'wakatime.settings.trackingGroupDescription',
-        'Choose which Orca surfaces emit heartbeats.'
+        'Choose which Harpia surfaces emit heartbeats.'
       )}
     >
       <SettingsSwitchRow
@@ -154,7 +154,7 @@ export function WakaTimeTrackingGroup({
         label={t('wakatime.settings.trackBrowser', 'Embedded browser')}
         description={t(
           'wakatime.settings.trackBrowserDesc',
-          'Track browsing time inside Orca browser tabs.'
+          'Track browsing time inside Harpia browser tabs.'
         )}
         checked={waka.trackBrowser}
         onChange={() => patchWakaTime({ trackBrowser: !waka.trackBrowser })}
@@ -182,7 +182,7 @@ export function WakaTimeTrackingGroup({
         label={t('wakatime.settings.relayModeTitle', 'Relay mode (continuous keepalive)')}
         description={t(
           'wakatime.settings.relayModeDesc',
-          'Periodically send heartbeats while Orca is open for open projects or selected projects, regardless of input focus.'
+          'Periodically send heartbeats while Harpia is open for open projects or selected projects, regardless of input focus.'
         )}
         checked={waka.relayModeEnabled}
         onChange={() => patchWakaTime({ relayModeEnabled: !waka.relayModeEnabled })}
@@ -193,7 +193,7 @@ export function WakaTimeTrackingGroup({
             label={t('wakatime.settings.relayTargetModeTitle', 'Relay targets')}
             description={t(
               'wakatime.settings.relayTargetModeDesc',
-              'Relay every project with an open tab, or pin specific projects to relay whenever Orca is open.'
+              'Relay every project with an open tab, or pin specific projects to relay whenever Harpia is open.'
             )}
             control={
               <SettingsSegmentedControl<WakaTimeRelayTargetMode>

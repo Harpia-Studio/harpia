@@ -133,7 +133,7 @@ export function WorkspaceBranchPicker({
     : statusReadError
       ? t(
           'sourceControl.branchPicker.statusFailed',
-          "Orca couldn't read this checkout's changes. Refresh Source Control before switching."
+          "Harpia couldn't read this checkout's changes. Refresh Source Control before switching."
         )
       : !statusKnown
         ? t(

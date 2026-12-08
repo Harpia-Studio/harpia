@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@harpia/brand": "workspace:*",
     "@harpia/protocol": "workspace:*",
     "@harpia/studio-ui": "workspace:*",
     "@harpia/ui": "workspace:*",

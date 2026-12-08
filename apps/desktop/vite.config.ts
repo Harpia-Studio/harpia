@@ -6,6 +6,8 @@ import tailwindcss from "@tailwindcss/vite";
 const rawPort = process.env.HARPIA_DEV_PORT?.trim();
 const parsedPort = rawPort ? Number(rawPort) : 1420;
 const port = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 1420;
+const rawChannel = (process.env.HARPIA_CHANNEL ?? process.env.HARPIA_BUILD_CHANNEL ?? "prod").trim().toLowerCase();
+const buildChannel = rawChannel === "dev" || rawChannel === "preview" ? rawChannel : "prod";
 
 const studioRendererSrc = resolve(__dirname, "../../packages/studio-ui/src/renderer/src");
 const nodeCryptoShim = resolve(__dirname, "../../packages/studio-ui/src/bridge/node-crypto-shim.ts");
@@ -18,7 +20,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
   define: {
-    ORCA_BUILD_COMMIT: JSON.stringify("harpia-dev"),
+    __HARPIA_CHANNEL__: JSON.stringify(buildChannel),
+    ORCA_BUILD_COMMIT: JSON.stringify(`harpia-${buildChannel}`),
     ORCA_LAYOUT_OWNER: JSON.stringify("window"),
     ORCA_LAYOUT_OWNER_IS_MAIN: "false",
     ORCA_SIDEBAR_INPUTS: JSON.stringify("window"),

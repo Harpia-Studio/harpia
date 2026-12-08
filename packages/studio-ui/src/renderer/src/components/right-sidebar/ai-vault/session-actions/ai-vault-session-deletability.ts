@@ -52,7 +52,7 @@ export function aiVaultSessionDeleteBlockedReason(
   if (!isAiVaultDeletableAgent(session.agent)) {
     return t(
       'auto.components.right.sidebar.AiVaultSessionRow.deleteReasonUnsupportedAgent',
-      "{{value0}} sessions can't be deleted from Orca.",
+      "{{value0}} sessions can't be deleted from Harpia.",
       { value0: agentLabel(session.agent) }
     )
   }
@@ -63,7 +63,7 @@ export function aiVaultSessionDeleteBlockedReason(
   ) {
     return t(
       'auto.components.right.sidebar.AiVaultSessionRow.deleteReasonSyntheticPath',
-      "This session can't be deleted from Orca."
+      "This session can't be deleted from Harpia."
     )
   }
   if (runtimeHosted && host.deleteSupported === false) {

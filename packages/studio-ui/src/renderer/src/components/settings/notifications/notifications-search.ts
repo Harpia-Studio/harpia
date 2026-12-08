@@ -12,7 +12,7 @@ const getNotificationsCatalog = createLocalizedCatalog(() => [
     ),
     description: translate(
       'auto.components.settings.notifications.search.0534c76311',
-      'Master switch for Orca desktop notifications.'
+      'Master switch for Harpia desktop notifications.'
     ),
     keywords: [
       ...translateSearchKeyword(
@@ -134,7 +134,7 @@ const getNotificationsCatalog = createLocalizedCatalog(() => [
     ),
     description: translate(
       'auto.components.settings.notifications.search.7247b97a31',
-      'Avoid notifying when Orca is focused on the active worktree.'
+      'Avoid notifying when Harpia is focused on the active worktree.'
     ),
     keywords: [
       ...translateSearchKeyword(
@@ -162,7 +162,7 @@ const getNotificationsCatalog = createLocalizedCatalog(() => [
     ),
     description: translate(
       'auto.components.settings.notifications.search.c718793e95',
-      'Choose the built-in, system, or local audio file Orca plays for desktop notifications.'
+      'Choose the built-in, system, or local audio file Harpia plays for desktop notifications.'
     ),
     keywords: [
       ...translateSearchKeyword(

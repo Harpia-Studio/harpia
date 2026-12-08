@@ -145,7 +145,7 @@ export function HourTrackingSettingsPane({
         title={t('hourTracking.providers.title', 'Providers')}
         description={t(
           'hourTracking.providers.description',
-          'Choose and configure time-tracking integrations for Orca.'
+          'Choose and configure time-tracking integrations for Harpia.'
         )}
       >
         {HOUR_TRACKING_PROVIDERS.map((provider) => {

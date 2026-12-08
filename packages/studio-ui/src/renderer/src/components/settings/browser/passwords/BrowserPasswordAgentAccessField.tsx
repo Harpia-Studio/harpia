@@ -84,7 +84,7 @@ export function BrowserPasswordAgentAccessField({
             <p className="text-xs text-muted-foreground">
               {t(
                 'settings.browser.passwords.agent.botsOff',
-                'Bots are turned off, so Orca cannot list them here.'
+                'Bots are turned off, so Harpia cannot list them here.'
               )}
             </p>
           ) : bots.length === 0 && gone.length === 0 ? (
@@ -119,7 +119,7 @@ export function BrowserPasswordAgentAccessField({
         <p className="text-2xs text-muted-foreground">
           {t(
             'settings.browser.passwords.agent.hint',
-            'Only bots can be allowed, because Orca can check which bot is asking. Other agents are always asked.'
+            'Only bots can be allowed, because Harpia can check which bot is asking. Other agents are always asked.'
           )}
         </p>
       )}

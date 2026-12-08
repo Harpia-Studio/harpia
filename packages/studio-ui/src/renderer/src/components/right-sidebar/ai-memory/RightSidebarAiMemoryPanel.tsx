@@ -106,7 +106,7 @@ export default function RightSidebarAiMemoryPanel(): React.JSX.Element {
           <span>
             {t(
               'aiMemory.rightSidebar.noWorkspaceHost',
-              'AI Memory is available for local and paired Orca server workspaces.'
+              'AI Memory is available for local and paired Harpia server workspaces.'
             )}
           </span>
         </div>
@@ -116,7 +116,7 @@ export default function RightSidebarAiMemoryPanel(): React.JSX.Element {
           <span>
             {t(
               'aiMemory.page.unsupportedHostDesc',
-              'This remote Orca server does not expose AI Memory RPC methods yet. Update orcad on the remote server and retry.'
+              'This remote Harpia server does not expose AI Memory RPC methods yet. Update harpiad on the remote server and retry.'
             )}
           </span>
         </div>

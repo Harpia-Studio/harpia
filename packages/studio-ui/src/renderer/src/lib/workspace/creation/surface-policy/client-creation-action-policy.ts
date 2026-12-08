@@ -29,7 +29,7 @@ export const LOCAL_BROWSER_UNAVAILABLE_MESSAGE =
 export const MOBILE_EMULATOR_UNAVAILABLE_MESSAGE =
   'Mobile Emulator is unavailable in the web client.'
 export const SHARED_HOST_EMULATOR_UNAVAILABLE_MESSAGE =
-  "Mobile Emulator needs a newer Orca on this shared workspace's computer."
+  "Mobile Emulator needs a newer Harpia on this shared workspace's computer."
 
 export type ClientCreationAction = 'managed-browser' | 'mobile-emulator'
 export type ClientCreationActionProvider = 'local-client' | 'paired-runtime'

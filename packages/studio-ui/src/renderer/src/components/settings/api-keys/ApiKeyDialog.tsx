@@ -59,7 +59,7 @@ export function ApiKeyDialog({
   const failureText = (result: Exclude<ApiKeyEditResult, { ok: true }>): string => {
     switch (result.reason) {
       case 'auth-failed':
-        return t('settings.apiKeys.form.authFailed', 'Not saved: Orca could not confirm it is you.')
+        return t('settings.apiKeys.form.authFailed', 'Not saved: Harpia could not confirm it is you.')
       case 'not-found':
         return t('settings.apiKeys.form.notFound', 'This key was deleted.')
       case 'duplicate':
@@ -122,7 +122,7 @@ export function ApiKeyDialog({
         <DialogDescription>
           {t(
             'settings.apiKeys.form.description',
-            'Agents call the API through Orca with this key and never see it. Orca sends it only to the hosts listed here.'
+            'Agents call the API through Harpia with this key and never see it. Harpia sends it only to the hosts listed here.'
           )}
         </DialogDescription>
       </DialogHeader>
@@ -175,7 +175,7 @@ export function ApiKeyDialog({
           <p className="text-2xs text-muted-foreground">
             {t(
               'settings.apiKeys.form.hostsHint',
-              'Exact host names, one per line, with a port if needed. Orca sends the key over https to these hosts only.'
+              'Exact host names, one per line, with a port if needed. Harpia sends the key over https to these hosts only.'
             )}
           </p>
         </div>
@@ -237,7 +237,7 @@ export function ApiKeyDialog({
             />
             {t(
               'settings.apiKeys.form.env',
-              'Let programs use it through Orca (`orca keys run`, bots)'
+              'Let programs use it through Harpia (`harpia keys run`, bots)'
             )}
           </label>
           {draft.envAllowed ? (
@@ -254,7 +254,7 @@ export function ApiKeyDialog({
           <p className="text-2xs text-muted-foreground">
             {t(
               'settings.apiKeys.form.envHint',
-              "The program gets a placeholder and a local Orca address, never the key; Orca adds the key to its requests to the hosts above. Programs that can't change their API address, or that sign requests with the key themselves, can't use this."
+              "The program gets a placeholder and a local Harpia address, never the key; Harpia adds the key to its requests to the hosts above. Programs that can't change their API address, or that sign requests with the key themselves, can't use this."
             )}
           </p>
         </div>

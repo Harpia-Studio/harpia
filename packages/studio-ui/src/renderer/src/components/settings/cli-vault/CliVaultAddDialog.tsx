@@ -151,7 +151,7 @@ export function CliVaultAddDialog({
               'Sealed {{name}} and removed plaintext home files.',
               { name: result.entry.name }
             )
-          : t('settings.cliVault.imported', 'Sealed {{name}} into Orca CLI vault.', {
+          : t('settings.cliVault.imported', 'Sealed {{name}} into Harpia CLI vault.', {
               name: result.entry.name
             })
       )
@@ -347,7 +347,7 @@ export function CliVaultAddDialog({
             <span>
               {t(
                 'settings.cliVault.shredSourceLabel',
-                'Shred plaintext credentials from home folder after importing into Orca vault'
+                'Shred plaintext credentials from home folder after importing into Harpia vault'
               )}
             </span>
           </label>

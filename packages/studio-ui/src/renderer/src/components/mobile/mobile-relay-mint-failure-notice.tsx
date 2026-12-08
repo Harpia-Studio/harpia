@@ -46,26 +46,26 @@ export function MobileRelayMintFailureNotice({
   }, [busy])
   const visibleBusy = busy && showBusyFeedback
   const title = visibleBusy
-    ? t('auto.components.mobile.MobileRelayMintFailureNotice.retryingTitle', 'Retrying Orca Relay…')
+    ? t('auto.components.mobile.MobileRelayMintFailureNotice.retryingTitle', 'Retrying Harpia Relay…')
     : providerMissing
       ? t(
           'auto.components.mobile.MobileRelayMintFailureNotice.unavailableTitle',
-          'Orca Relay isn’t available on this desktop.'
+          'Harpia Relay isn’t available on this desktop.'
         )
       : signInPrompt === 'expired'
         ? t(
             'auto.components.mobile.MobileRelayMintFailureNotice.reconnectTitle',
-            'Your Orca account session expired.'
+            'Your Harpia account session expired.'
           )
         : signInPrompt === 'sign-in'
           ? t(
               'auto.components.mobile.MobileRelayMintFailureNotice.signInTitle',
-              'Orca Relay needs an Orca account.'
+              'Harpia Relay needs an Harpia account.'
             )
           : notEntitled
             ? t(
                 'auto.components.mobile.MobileRelayMintFailureNotice.notEntitledTitle',
-                'Orca Relay isn’t included with this Orca account.'
+                'Harpia Relay isn’t included with this Harpia account.'
               )
             : t(
                 'auto.components.mobile.MobileRelayMintFailureNotice.title',
@@ -84,12 +84,12 @@ export function MobileRelayMintFailureNotice({
       : signInPrompt === 'expired'
         ? t(
             'auto.components.mobile.MobileRelayMintFailureNotice.reconnectBody',
-            'Sign in again to use Orca Relay, or use LAN to pair over Tailscale or the same Wi‑Fi.'
+            'Sign in again to use Harpia Relay, or use LAN to pair over Tailscale or the same Wi‑Fi.'
           )
         : signInPrompt === 'sign-in'
           ? t(
               'auto.components.mobile.MobileRelayMintFailureNotice.signInBody',
-              'Sign in under Settings > Orca Account to use Orca Relay, or use LAN to pair over Tailscale or the same Wi‑Fi.'
+              'Sign in under Settings > Harpia Account to use Harpia Relay, or use LAN to pair over Tailscale or the same Wi‑Fi.'
             )
           : notEntitled
             ? t(
@@ -99,7 +99,7 @@ export function MobileRelayMintFailureNotice({
             : failure.code === 'relay_rate_limited'
               ? t(
                   'auto.components.mobile.MobileRelayMintFailureNotice.rateLimitedBody',
-                  'Orca Relay is busy. Wait a minute and retry, or use LAN to pair over Tailscale or the same Wi‑Fi.'
+                  'Harpia Relay is busy. Wait a minute and retry, or use LAN to pair over Tailscale or the same Wi‑Fi.'
                 )
               : failure.code === 'relay_clock_skew' && failure.clockOffsetMs !== undefined
                 ? relayClockSkewMessage(failure.clockOffsetMs, t)

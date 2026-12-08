@@ -161,7 +161,7 @@ export function UpdateStatusRow({
           )}
         >
           <span className="shrink-0">
-            {t('settings.general.about.version', 'Orca {{version}}', { version: version.semver })}
+            {t('settings.general.about.version', 'Harpia {{version}}', { version: version.semver })}
           </span>
           {version.suffix ? <span className="min-w-0 truncate">{version.suffix}</span> : null}
         </div>
@@ -390,7 +390,7 @@ function UpdateStatusAction({
           size="sm"
           onClick={() => void window.api.app.quit().catch(console.error)}
         >
-          {t('updates.installOnQuit.quit', 'Quit Orca')}
+          {t('updates.installOnQuit.quit', 'Quit Harpia')}
         </Button>
       )
   }

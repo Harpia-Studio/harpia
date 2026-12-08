@@ -102,7 +102,7 @@ export function CliVaultCustomFields({
       <p className="text-2xs text-muted-foreground">
         {t(
           'settings.cliVault.customSecurityHint',
-          'Shells and file utilities are blocked. All matched files are sealed in Orca, materialized only in RAM, and scrubbed from command output.'
+          'Shells and file utilities are blocked. All matched files are sealed in Harpia, materialized only in RAM, and scrubbed from command output.'
         )}
       </p>
     </div>

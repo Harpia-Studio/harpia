@@ -90,7 +90,7 @@ export function CliVaultPane({
       title: t('settings.cliVault.deleteTitle', 'Delete {{name}}?', { name: entry.name }),
       description: t(
         'settings.cliVault.deleteDescription',
-        'Removes the sealed CLI credentials from Orca. Agents will no longer be able to invoke this profile.'
+        'Removes the sealed CLI credentials from Harpia. Agents will no longer be able to invoke this profile.'
       ),
       confirmLabel: t('settings.cliVault.deleteConfirm', 'Delete'),
       confirmVariant: 'destructive'
@@ -144,7 +144,7 @@ export function CliVaultPane({
                   )}
               </p>
               <p className="font-mono text-2xs text-muted-foreground">
-                {t('settings.cliVault.sandboxCommandHint', 'orca sandbox run -- <agent-command>')}
+                {t('settings.cliVault.sandboxCommandHint', 'harpia sandbox run -- <agent-command>')}
               </p>
             </div>
           </div>
@@ -155,7 +155,7 @@ export function CliVaultPane({
         <p className="text-xs text-muted-foreground">
           {t(
             'settings.cliVault.intro',
-            'Agents invoke `orca cli list` and `orca cli run --profile NAME -- <args>` while credentials stay sealed in Orca and tokens are scrubbed from output.'
+            'Agents invoke `harpia cli list` and `harpia cli run --profile NAME -- <args>` while credentials stay sealed in Harpia and tokens are scrubbed from output.'
           )}
         </p>
         <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>

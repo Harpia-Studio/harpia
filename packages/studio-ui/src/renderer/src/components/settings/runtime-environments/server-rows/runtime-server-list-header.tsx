@@ -46,7 +46,7 @@ export function RuntimeServerListHeader(): React.JSX.Element {
               aria-haspopup="dialog"
               aria-label={t(
                 'auto.components.status.bar.RemoteServerUpdateStatusSegment.updatingTooltip',
-                'Remote Orca Server updates are in progress'
+                'Remote Harpia Server updates are in progress'
               )}
               onClick={openUpdates}
             >

@@ -14,7 +14,7 @@ export function ThemeColorSwatch({
       aria-hidden="true"
       className="flex size-3.5 overflow-hidden rounded-sm ring-1 ring-border"
     >
-      {/* Why inline colour: the swatch is the theme's own palette, minus colors Orca won't paint. */}
+      {/* Why inline colour: the swatch is the theme's own palette, minus colors Harpia won't paint. */}
       <span
         className="flex-1"
         style={{ background: paintableThemeColorOr(background, 'var(--background)') }}

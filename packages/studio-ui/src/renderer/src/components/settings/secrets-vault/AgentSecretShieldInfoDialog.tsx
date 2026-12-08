@@ -35,7 +35,7 @@ export function AgentSecretShieldInfoDialog({
             <p className="text-muted-foreground">
               {t(
                 'settings.secretsVault.shieldMode1Body',
-                'Keeps normal .env files in your repos so NestJS, TypeORM, Jest, and dev servers work with zero changes. Orca blocks direct AI tool reads/greps/cat on matched patterns and registers secret values in memory to scrub accidental leaks from output.'
+                'Keeps normal .env files in your repos so NestJS, TypeORM, Jest, and dev servers work with zero changes. Harpia blocks direct AI tool reads/greps/cat on matched patterns and registers secret values in memory to scrub accidental leaks from output.'
               )}
             </p>
           </div>
@@ -104,19 +104,19 @@ export function AgentSecretShieldInfoDialog({
               <li>
                 {t(
                   'settings.secretsVault.offApiKeys',
-                  'API keys (orca http --key, orca keys run): stay encrypted in the OS keychain; agents never see raw values and responses are scrubbed.'
+                  'API keys (harpia http --key, harpia keys run): stay encrypted in the OS keychain; agents never see raw values and responses are scrubbed.'
                 )}
               </li>
               <li>
                 {t(
                   'settings.secretsVault.offSealedSecrets',
-                  'Sealed secrets (orca secrets run): omitted from agent process.env. Once you remove the plaintext .env file from disk, agents cannot read them.'
+                  'Sealed secrets (harpia secrets run): omitted from agent process.env. Once you remove the plaintext .env file from disk, agents cannot read them.'
                 )}
               </li>
               <li>
                 {t(
                   'settings.secretsVault.offCliVault',
-                  'CLI Vault (orca cli run): credentials decrypt only in RAM per command, exfiltration commands are blocked, mutations ask for approval, and output is scrubbed.'
+                  'CLI Vault (harpia cli run): credentials decrypt only in RAM per command, exfiltration commands are blocked, mutations ask for approval, and output is scrubbed.'
                 )}
               </li>
             </ul>

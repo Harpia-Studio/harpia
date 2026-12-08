@@ -116,7 +116,7 @@ export function resolveArchiveHookWarningCopy(
       ),
       description: translate(
         'worktree.archiveWarning.hostUnsupportedHowToRun',
-        'Update Orca on the workspace host, or run the archive script manually from the repository.'
+        'Update Harpia on the workspace host, or run the archive script manually from the repository.'
       )
     }
   }
@@ -125,7 +125,7 @@ export function resolveArchiveHookWarningCopy(
       return {
         message: translate(
           'worktree.archiveWarning.unapproved',
-          "Archive script didn't run: orca.yaml hasn't been approved."
+          "Archive script didn't run: harpia.yaml hasn't been approved."
         ),
         description: reviewHowToRun()
       }
@@ -134,7 +134,7 @@ export function resolveArchiveHookWarningCopy(
       return {
         message: translate(
           'worktree.archiveWarning.trustCheckFailed',
-          "Archive script didn't run: Orca couldn't verify orca.yaml trust before deletion."
+          "Archive script didn't run: Harpia couldn't verify harpia.yaml trust before deletion."
         ),
         description: manualHowToRun()
       }

@@ -148,7 +148,7 @@ export function WakaTimeRelayProjectsRow({
         <p className="text-xs text-muted-foreground">
           {t(
             'wakatime.settings.relayProjectsDesc',
-            'Relay mode logs hours only to these projects from the moment Orca opens. When multiple are selected, it rotates naturally across them in realistic bursts.'
+            'Relay mode logs hours only to these projects from the moment Harpia opens. When multiple are selected, it rotates naturally across them in realistic bursts.'
           )}
         </p>
       </div>
@@ -243,7 +243,7 @@ export function WakaTimeRelayProjectsRow({
       {unselectedAvailable.length > 0 ? (
         <div className="space-y-1.5">
           <div className="text-2xs font-medium text-muted-foreground">
-            {t('wakatime.settings.relayProjectsAvailable', 'Available in Orca')}
+            {t('wakatime.settings.relayProjectsAvailable', 'Available in Harpia')}
           </div>
           <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto scrollbar-sleek">
             {unselectedAvailable.map((name) => (

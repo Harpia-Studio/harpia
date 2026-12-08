@@ -27,7 +27,7 @@ import { callRuntimeRpc } from '../../rpc/calls/runtime-rpc-call'
 import { RuntimeRpcCallError } from '../../rpc/calls/runtime-rpc-result'
 
 const QUICK_OPEN_REMOTE_UPDATE_REQUIRED_MESSAGE =
-  'Quick Open search requires a newer paired Orca host. Update the remote host and reconnect.'
+  'Quick Open search requires a newer paired Harpia host. Update the remote host and reconnect.'
 
 export async function searchRuntimeFiles(
   context: RuntimeFileOperationArgs,

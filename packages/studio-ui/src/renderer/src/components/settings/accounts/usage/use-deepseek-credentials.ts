@@ -16,7 +16,7 @@ import {
 const LOCAL_OWNER: RuntimeClientTarget = { kind: 'local' }
 
 const HOST_ONLY_DEEPSEEK_KEY_ERROR =
-  'DeepSeek API keys can only be changed in the desktop app on the computer running Orca.'
+  'DeepSeek API keys can only be changed in the desktop app on the computer running Harpia.'
 
 async function executeDeepSeekCredentialUpdate(
   owner: RuntimeClientTarget,

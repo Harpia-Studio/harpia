@@ -221,7 +221,7 @@ export function ReleaseChannelSection(): React.JSX.Element {
       ? {
           message: t(
             'settings.about.channel.unknownVersion',
-            "Orca {{version}} isn't a release build, so its channel can't be changed here.",
+            "Harpia {{version}} isn't a release build, so its channel can't be changed here.",
             { version: appVersion }
           )
         }

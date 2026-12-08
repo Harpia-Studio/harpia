@@ -231,7 +231,7 @@ export async function saveWebClipboardImageAsTempFile(args?: {
   // A drawn notes image passes the same whole-PNG, size and decoded-rows check as on desktop before
   // it is sent.
   if (args?.png && !(await generatedNoteImageRowsDecode(args.png))) {
-    throw new Error('Notes image is not a PNG Orca can save.')
+    throw new Error('Notes image is not a PNG Harpia can save.')
   }
   const contentBase64 = args?.png
     ? encodeBase64Bytes(args.png)

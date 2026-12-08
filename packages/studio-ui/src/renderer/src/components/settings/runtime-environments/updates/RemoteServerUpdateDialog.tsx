@@ -49,7 +49,7 @@ function OfflineServerHelp({ details }: { details: string | null }): React.JSX.E
       <p className="break-words">
         {t(
           'auto.components.settings.RemoteServerUpdateDialog.offlineHelp',
-          'Orca couldn’t reach this server.'
+          'Harpia couldn’t reach this server.'
         )}
         {details ? (
           <>
@@ -242,13 +242,13 @@ export function RemoteServerUpdateDialog(): React.JSX.Element {
           <DialogTitle>
             {t(
               'auto.components.settings.RemoteServerUpdateDialog.dca6780b3a',
-              'Update remote Orca servers'
+              'Update remote Harpia servers'
             )}
           </DialogTitle>
           <DialogDescription>
             {t(
               'auto.components.settings.RemoteServerUpdateDialog.description',
-              'Review paired servers and update supported installs from this Orca client.'
+              'Review paired servers and update supported installs from this Harpia client.'
             )}
           </DialogDescription>
         </DialogHeader>
@@ -281,7 +281,7 @@ export function RemoteServerUpdateDialog(): React.JSX.Element {
                 // A failed check says nothing about pairing; its error line below says what happened.
                 t(
                   'auto.components.settings.RemoteServerUpdateDialog.empty',
-                  'No paired Remote Orca Servers.'
+                  'No paired Remote Harpia Servers.'
                 )
               )}
             </div>

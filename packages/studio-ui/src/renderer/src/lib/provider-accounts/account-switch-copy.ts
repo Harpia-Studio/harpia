@@ -127,7 +127,7 @@ export function antigravityAccountSwitchCopy(t: Translate = translate): AccountS
       if (count === 1 && fresh === 1) {
         return t(
           'accounts.antigravity.switchSessions.bodyFresh',
-          "1 Antigravity session is still running on {{previous}}. Orca doesn't know its conversation, so restarting starts a new one on {{next}}. A busy session stops its current work and restarts now.",
+          "1 Antigravity session is still running on {{previous}}. Harpia doesn't know its conversation, so restarting starts a new one on {{next}}. A busy session stops its current work and restarts now.",
           { previous, next }
         )
       }
@@ -147,11 +147,11 @@ export function antigravityAccountSwitchCopy(t: Translate = translate): AccountS
       }
       const freshNote = t(
         'accounts.antigravity.switchSessions.bodyFreshCount',
-        "{{count}} of them start new conversations, because Orca doesn't know which ones they were in.",
+        "{{count}} of them start new conversations, because Harpia doesn't know which ones they were in.",
         {
           count: fresh,
           defaultValue_one:
-            "{{count}} of them starts a new conversation, because Orca doesn't know which one it was in."
+            "{{count}} of them starts a new conversation, because Harpia doesn't know which one it was in."
         }
       )
       return `${running} ${freshNote}`
@@ -193,11 +193,11 @@ export function antigravityAccountSwitchCopy(t: Translate = translate): AccountS
     freshRestarts: (count) =>
       t(
         'accounts.antigravity.switchSessions.freshRestarts',
-        "{{count}} start new conversations, because Orca doesn't know which ones they were in.",
+        "{{count}} start new conversations, because Harpia doesn't know which ones they were in.",
         {
           count,
           defaultValue_one:
-            "{{count}} starts a new conversation, because Orca doesn't know which one it was in."
+            "{{count}} starts a new conversation, because Harpia doesn't know which one it was in."
         }
       ),
     hostAsk: (count, previous) =>

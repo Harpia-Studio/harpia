@@ -213,7 +213,7 @@ function reasonGuidance(failure: GuidedFailure, t: Translate = translate): Resum
     return {
       text: t(
         'auto.components.NativeChatResumeFailureGuidance.unsupportedShort',
-        'Orca can’t resume this agent.'
+        'Harpia can’t resume this agent.'
       ),
       primary: 'open',
       secondary: 'dismiss'

@@ -299,7 +299,7 @@ export function GlobalRulesPane({
       <p className="px-1 text-xs text-muted-foreground">
         {t(
           'settings.globalRules.managedHomesNote',
-          'Applies in native chats, Orca terminals, and outside Orca. Managed accounts (Claude profiles, Codex homes, Antigravity chats, OpenCode) inherit these files automatically.'
+          'Applies in native chats, Harpia terminals, and outside Harpia. Managed accounts (Claude profiles, Codex homes, Antigravity chats, OpenCode) inherit these files automatically.'
         )}
       </p>
 

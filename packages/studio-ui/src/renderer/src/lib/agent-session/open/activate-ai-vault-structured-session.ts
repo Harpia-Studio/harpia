@@ -56,18 +56,18 @@ export const structuredSessionOpenFeedbackText = {
   hostCannotOpen: () =>
     translate(
       'auto.lib.activateAiVaultStructuredSession.hostCannotOpen',
-      "This chat can't be reopened until Orca is updated."
+      "This chat can't be reopened until Harpia is updated."
     ),
   notLocated: (agent?: string) =>
     agent
       ? translate(
           'auto.lib.activateAiVaultStructuredSession.notLocatedNamed',
-          "Orca can't find where {{agent}} is running, so it can't open it.",
+          "Harpia can't find where {{agent}} is running, so it can't open it.",
           { agent }
         )
       : translate(
           'auto.lib.activateAiVaultStructuredSession.notLocated',
-          "Orca can't find where this agent is running, so it can't open it."
+          "Harpia can't find where this agent is running, so it can't open it."
         )
 }
 
@@ -279,7 +279,7 @@ function presentDesktopStructuredSession(
           : result.failure.workspaceKind === 'project'
             ? translate(
                 'auto.lib.activateAiVaultStructuredSession.projectRemoved',
-                'The project was removed from Orca.'
+                'The project was removed from Harpia.'
               )
             : translate(
                 'auto.lib.activateAiVaultStructuredSession.worktreeDeleted',

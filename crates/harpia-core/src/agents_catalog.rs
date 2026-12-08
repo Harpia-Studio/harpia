@@ -23,7 +23,7 @@ pub struct AgentLaunchSpec {
     pub stdin_prompt: Option<String>,
 }
 
-/// Validates Orca/Harpia capability invariants so misconfigured agents fail fast.
+/// Validates Harpia capability invariants so misconfigured agents fail fast.
 pub fn validate_agent_definition(def: &AgentDefinition) -> Result<(), AgentCatalogError> {
     if def.id.trim().is_empty() || def.launch_cmd.is_empty() {
         return Err(AgentCatalogError::InvalidDefinition {
@@ -379,7 +379,7 @@ pub fn builtin_agent_catalog() -> Vec<AgentDefinition> {
         },
     ];
 
-    // Full Orca 35-provider parity additions (ACP & CLI agents)
+    // Full 35-provider parity additions (ACP & CLI agents)
     let extended_specs: &[(&str, &str, &str, AgentSurface)] = &[
         ("opencode2", "OpenCode v2", "opencode", AgentSurface::Acp),
         ("omp", "Oh My Pi", "omp", AgentSurface::Acp),

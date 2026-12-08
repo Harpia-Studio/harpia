@@ -81,7 +81,7 @@ export function WakaTimeSettingsPane({
         <p data-settings-row="" className="py-3 text-xs text-muted-foreground">
           {t(
             'wakatime.settings.remoteUnsupported',
-            'Update Orca on {{host}} to configure WakaTime directly on that server. Until then, local WakaTime automatically tracks workspaces on {{host}}.',
+            'Update Harpia on {{host}} to configure WakaTime directly on that server. Until then, local WakaTime automatically tracks workspaces on {{host}}.',
             { host: hostLabel }
           )}
         </p>
@@ -184,7 +184,7 @@ export function WakaTimeSettingsPane({
 
   const keySourceLabel = snapshot
     ? snapshot.apiKeySource === 'orca'
-      ? t('wakatime.keySource.orca', 'Stored encrypted in Orca')
+      ? t('wakatime.keySource.orca', 'Stored encrypted in Harpia')
       : snapshot.apiKeySource === 'env'
         ? t('wakatime.keySource.env', 'Using WAKATIME_API_KEY')
         : snapshot.apiKeySource === 'wakatime-cfg'

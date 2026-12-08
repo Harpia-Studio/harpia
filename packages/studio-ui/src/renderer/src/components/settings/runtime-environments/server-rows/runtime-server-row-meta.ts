@@ -104,7 +104,7 @@ export function getRuntimeServerProblemLine(
   }
   if (remoteUpdate?.phase === 'manual') {
     return {
-      text: t('auto.components.settings.serverList.manualUpdate', 'Update Orca on the server host'),
+      text: t('auto.components.settings.serverList.manualUpdate', 'Update Harpia on the server host'),
       destructive: false
     }
   }

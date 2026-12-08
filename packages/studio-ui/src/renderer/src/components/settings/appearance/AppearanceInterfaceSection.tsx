@@ -330,7 +330,7 @@ export function AppearanceInterfaceSection({
                 // Explain the non-obvious platform restriction and keep-running consequence.
                 description={t(
                   'auto.components.settings.AppearancePane.b707773a0d',
-                  'When enabled, closing the window keeps Orca running in the system tray instead of quitting.'
+                  'When enabled, closing the window keeps Harpia running in the system tray instead of quitting.'
                 )}
                 checked={settings.minimizeToTrayOnClose === true}
                 onChange={() =>
@@ -351,7 +351,7 @@ export function AppearanceInterfaceSection({
                 // Hiding the status item preserves Dock activation and close-keeps-running behavior.
                 description={t(
                   'settings.appearance.menuBarIcon.description',
-                  'Keep an Orca shortcut and activity indicator in the macOS menu bar.'
+                  'Keep an Harpia shortcut and activity indicator in the macOS menu bar.'
                 )}
                 checked={settings.showMenuBarIcon !== false}
                 onChange={() =>

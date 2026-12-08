@@ -9,6 +9,18 @@ struct DesktopState {
     runtime: Arc<HarpiaRuntime>,
 }
 
+const ICON_PROD_PNG: &[u8] = include_bytes!("../icons/prod/icon.png");
+const ICON_PREVIEW_PNG: &[u8] = include_bytes!("../icons/preview/icon.png");
+const ICON_DEV_PNG: &[u8] = include_bytes!("../icons/dev/icon.png");
+
+fn channel_icon_bytes(channel: AppChannel) -> &'static [u8] {
+    match channel {
+        AppChannel::Prod => ICON_PROD_PNG,
+        AppChannel::Preview => ICON_PREVIEW_PNG,
+        AppChannel::Dev => ICON_DEV_PNG,
+    }
+}
+
 #[tauri::command]
 async fn harpia_rpc(
     state: State<'_, DesktopState>,
@@ -104,6 +116,9 @@ pub fn run() {
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title(&window_title);
+                if let Ok(icon) = tauri::image::Image::from_bytes(channel_icon_bytes(channel)) {
+                    let _ = window.set_icon(icon);
+                }
             }
             Ok(())
         })

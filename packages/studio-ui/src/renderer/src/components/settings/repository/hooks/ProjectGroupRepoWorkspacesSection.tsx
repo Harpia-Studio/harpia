@@ -86,7 +86,7 @@ export function ProjectGroupRepoWorkspacesSection({
             <p className="text-xs text-muted-foreground">
               {t(
                 'settings.groupRepoWorkspaces.hooksNote',
-                'Orca makes the folder, worktrees and branch. Anything else your project needs (ports, databases, .env files) goes in the Setup and Archive scripts above: they run for each workspace, and for each project added or removed, with the variables listed there.'
+                'Harpia makes the folder, worktrees and branch. Anything else your project needs (ports, databases, .env files) goes in the Setup and Archive scripts above: they run for each workspace, and for each project added or removed, with the variables listed there.'
               )}{' '}
               <Button
                 variant="link-muted"

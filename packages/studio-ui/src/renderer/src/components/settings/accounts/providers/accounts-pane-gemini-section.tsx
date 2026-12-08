@@ -35,7 +35,7 @@ export function renderGeminiAccountsSection(
           )}
           description={t(
             'auto.components.settings.AccountsPane.d676c41fc6',
-            'Extracts OAuth credentials from your local Gemini CLI installation to authenticate with Google. This uses credentials issued to the Gemini CLI app, not Orca. May break if Google updates the CLI. Use at your own risk.'
+            'Extracts OAuth credentials from your local Gemini CLI installation to authenticate with Google. This uses credentials issued to the Gemini CLI app, not Harpia. May break if Google updates the CLI. Use at your own risk.'
           )}
           keywords={[
             'gemini',
@@ -58,7 +58,7 @@ export function renderGeminiAccountsSection(
             <p className="text-xs text-muted-foreground">
               {t(
                 'auto.components.settings.AccountsPane.c2aee76420',
-                'Extracts OAuth credentials from your local Gemini CLI installation to authenticate with Google for {{value0}}. This uses credentials issued to the Gemini CLI app, not Orca. May break if Google updates the CLI. Use at your own risk.',
+                'Extracts OAuth credentials from your local Gemini CLI installation to authenticate with Google for {{value0}}. This uses credentials issued to the Gemini CLI app, not Harpia. May break if Google updates the CLI. Use at your own risk.',
                 { value0: localAccountRuntimeSentenceLabel }
               )}
             </p>

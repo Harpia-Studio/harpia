@@ -187,7 +187,7 @@ function AiMemoryLinkProjectForm({
       <div className="space-y-4 py-2">
         <div className="space-y-1.5">
           <Label htmlFor="ai-memory-link-repo">
-            {t('aiMemory.linkDialog.orcaProject', 'Orca project')}
+            {t('aiMemory.linkDialog.orcaProject', 'Harpia project')}
           </Label>
           <select
             id="ai-memory-link-repo"
@@ -346,7 +346,7 @@ export function AiMemoryLinkProjectDialog({
           <DialogDescription>
             {t(
               'aiMemory.linkDialog.description',
-              'Connect an Orca repository or folder workspace to an existing memory project or initialize a new one.'
+              'Connect an Harpia repository or folder workspace to an existing memory project or initialize a new one.'
             )}
           </DialogDescription>
         </DialogHeader>

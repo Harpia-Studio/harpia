@@ -38,7 +38,7 @@ export function getAiMemoryPaneSearchEntries(t: Translate = translate): Settings
       title: t('settings.aiMemory.projectLinksTitle', 'Linked projects'),
       description: t(
         'settings.aiMemory.projectLinksDesc',
-        'Map each Orca repository or folder workspace to its AI Memory project.'
+        'Map each Harpia repository or folder workspace to its AI Memory project.'
       ),
       keywords: [
         ...keyword('settings.aiMemory.search.link', 'link'),

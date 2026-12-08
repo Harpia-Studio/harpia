@@ -108,7 +108,7 @@ export function ProjectSecretConnectorsSection({
   const sectionTitle = t('settings.project.connectors.providersTitle', 'Secret providers')
   const sectionDescription = t(
     'settings.project.connectors.providersDesc',
-    'Fetch secrets from a manager instead of saving values in Orca.'
+    'Fetch secrets from a manager instead of saving values in Harpia.'
   )
   const awsRoleName = extractAwsRoleName(aws?.roleArn)
 
