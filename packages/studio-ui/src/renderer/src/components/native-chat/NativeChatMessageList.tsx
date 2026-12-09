@@ -374,7 +374,14 @@ export function NativeChatMessageList({
                     newRowsMarker={newRows.marker}
                   />
                   {liveLine ? (
-                    <NativeChatTurnActivityLine line={liveLine} context={rowContext} />
+                    <NativeChatTurnActivityLine
+                      line={liveLine}
+                      startedAt={turnStatuses.active?.startedAt ?? workingStartedAt ?? null}
+                      showClock={
+                        !botChat && (turnStatuses.active !== null || workingStartedAt != null)
+                      }
+                      context={rowContext}
+                    />
                   ) : tailRow === 'awaiting-input' ? (
                     <NativeChatAwaitingInputRow subject={null} pending />
                   ) : null}
