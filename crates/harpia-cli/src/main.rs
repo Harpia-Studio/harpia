@@ -1,4 +1,5 @@
 mod commands;
+mod mcp_server;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -12,15 +13,16 @@ use harpia_protocol::{AppChannel, RpcRequest, RpcResponse, SystemInfo};
 
 use crate::commands::{
     AccountAction, AgentAction, ArtifactsAction, AuditAction, AutomationAction, BotAction,
-    BrowserAction, ChatAction, CliVaultAction, ComputerAction, ConnectorAction, EmulatorAction,
-    FileAction, GitAction, HostAction, KeysAction, McpAction, MemoryAction, OrchestrationAction,
-    PairAction, PluginAction, RulesAction, SecretsAction, ShieldAction, SkillsAction, VmAction,
-    call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc, dispatch_rpc_with_timeout,
-    handle_account, handle_agent, handle_artifacts, handle_audit, handle_automation, handle_bot,
-    handle_browser, handle_chat, handle_cli_vault, handle_computer, handle_connector,
-    handle_emulator, handle_file, handle_git, handle_host, handle_keys, handle_mcp, handle_memory,
-    handle_orchestration, handle_pair, handle_plugin, handle_rules, handle_secrets, handle_shield,
-    handle_skills, handle_vm,
+    BrowserAction, ChatAction, CliVaultAction, ComputerAction, ConnectorAction, ControlAction,
+    EmulatorAction, FileAction, GitAction, HostAction, KeysAction, McpAction, MemoryAction,
+    OrchestrationAction, PairAction, PluginAction, RulesAction, SecretsAction, SettingsAction,
+    ShieldAction, SkillsAction, UiAction, VmAction, call_rpc_raw, call_rpc_raw_with_timeout,
+    dispatch_rpc, dispatch_rpc_with_timeout, handle_account, handle_agent, handle_artifacts,
+    handle_audit, handle_automation, handle_bot, handle_browser, handle_chat, handle_cli_vault,
+    handle_computer, handle_connector, handle_control, handle_emulator, handle_file, handle_git,
+    handle_host, handle_keys, handle_mcp, handle_memory, handle_orchestration, handle_pair,
+    handle_plugin, handle_rules, handle_secrets, handle_settings, handle_shield, handle_skills,
+    handle_ui, handle_vm,
 };
 
 #[derive(Debug, Parser)]
@@ -239,6 +241,21 @@ enum Commands {
     Computer {
         #[command(subcommand)]
         action: ComputerAction,
+    },
+    /// Inspect and control the live Harpia UI (tabs, workspaces, settings, layout, notifications)
+    Ui {
+        #[command(subcommand)]
+        action: UiAction,
+    },
+    /// Read and update Harpia settings (sensitive keys require 2FA modal approval)
+    Settings {
+        #[command(subcommand)]
+        action: SettingsAction,
+    },
+    /// Agent Control Plane: policy tiers, 2FA approvals, human-filled secrets, and governed RPC calls
+    Control {
+        #[command(subcommand)]
+        action: ControlAction,
     },
     /// Show cumulative Harpia Studio usage and workspace statistics
     Stats,
@@ -525,6 +542,7 @@ async fn main() -> ExitCode {
                 method: "system.ping".to_owned(),
                 params: serde_json::json!({ "message": message }),
                 target: None,
+                approval_grant_id: None,
             };
             let resp = if let Some(ref base_url) = global_url {
                 let endpoint = match validate_rpc_endpoint(base_url) {
@@ -1121,6 +1139,13 @@ async fn main() -> ExitCode {
         Commands::Computer { action } => {
             handle_computer(&runtime, global_url.as_deref(), action).await
         }
+        Commands::Ui { action } => handle_ui(&runtime, global_url.as_deref(), action).await,
+        Commands::Settings { action } => {
+            handle_settings(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Control { action } => {
+            handle_control(&runtime, global_url.as_deref(), action).await
+        }
         Commands::Doctor { bundle } => {
             let method = if bundle {
                 "diagnostics.bundle.export"
@@ -1313,17 +1338,34 @@ pub(crate) async fn send_http_rpc_with_timeout(
     req: &RpcRequest,
     timeout: Duration,
 ) -> Result<RpcResponse, String> {
+    let env_caller = std::env::var("HARPIA_CALLER").ok();
+    send_http_rpc_with_auth(endpoint, req, timeout, None, env_caller.as_deref(), None).await
+}
+
+pub(crate) async fn send_http_rpc_with_auth(
+    endpoint: &str,
+    req: &RpcRequest,
+    timeout: Duration,
+    bearer_token: Option<&str>,
+    caller_tag: Option<&str>,
+    agent_name: Option<&str>,
+) -> Result<RpcResponse, String> {
     let client = reqwest::Client::builder()
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
-    let res = client
-        .post(endpoint)
-        .json(req)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut builder = client.post(endpoint).json(req);
+    if let Some(tag) = caller_tag {
+        builder = builder.header("X-Harpia-Caller", tag);
+    }
+    if let Some(tok) = bearer_token {
+        builder = builder.bearer_auth(tok);
+    }
+    if let Some(name) = agent_name {
+        builder = builder.header("X-Harpia-Agent", name);
+    }
+    let res = builder.send().await.map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         let status = res.status();
         let bytes = read_bounded_body(res, MAX_CLI_HTTP_ERROR_SNIPPET_BYTES, true)

@@ -1,3 +1,4 @@
+pub mod agent_control;
 pub mod agent_runner;
 pub mod agent_runtime;
 pub mod agents_catalog;
@@ -36,24 +37,28 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use harpia_cdp::AutomationUiManager;
 use harpia_protocol::{
     AccountSwitchParams, AddAccountParams, AddApiKeyParams, AddCliProfileParams, AddProjectParams,
-    AppChannel, ArtifactIdParams, BinaryError, BinaryFrame, ChatSearchParams, ChatSessionIdParams,
-    CleanupRunParams, CliClassifyParams, CliRunParams, CreateArtifactParams,
-    CreateChatSessionParams, CreateCheckpointParams, CreateMultiWorkspaceParams,
-    CreateTerminalParams, CreateWorkspaceParams, DeleteApiKeyParams, DeleteScopedSecretParams,
-    DetachMemberParams, EditorDirtyStateParams, EnqueueChatMessageParams, FileGuardCheckParams,
-    ForkChatParams, GitBlameParams, GitCommitLogParams, GitCommitParams, GitDiffMode,
-    GitDiffParams, GitStageParams, HostTarget, ImportTerminalThemeParams, LaunchAgentParams,
-    LaunchAgentResult, ListAccountsParams, ListArtifactsParams, ListAuditParams,
+    AgentPolicyTier, AppChannel, ApprovalListParams, ApprovalResolveParams, ApprovalWaitParams,
+    ApprovalWaitResult, ArtifactIdParams, BinaryError, BinaryFrame, CallerContext,
+    ChatSearchParams, ChatSessionIdParams, CleanupRunParams, CliClassifyParams, CliRunParams,
+    CreateArtifactParams, CreateChatSessionParams, CreateCheckpointParams,
+    CreateMultiWorkspaceParams, CreateTerminalParams, CreateWorkspaceParams, DeleteApiKeyParams,
+    DeleteScopedSecretParams, DetachMemberParams, EditorDirtyStateParams, EnqueueChatMessageParams,
+    FileGuardCheckParams, ForkChatParams, GitBlameParams, GitCommitLogParams, GitCommitParams,
+    GitDiffMode, GitDiffParams, GitStageParams, HostTarget, ImportTerminalThemeParams,
+    LaunchAgentParams, LaunchAgentResult, ListAccountsParams, ListArtifactsParams, ListAuditParams,
     ListChatSessionsParams, ListDirParams, ListScopedSecretsParams, PROTOCOL_VERSION,
     PauseAccountParams, PingParams, PingResult, PushEvent, ReadTerminalParams,
-    ReadWorkspaceFileParams, ReorderAccountsParams, ResizeTerminalParams,
-    ResolveScopedSecretsParams, RestoreCheckpointParams, RpcErrorCode, RpcRequest, RpcResponse,
-    SearchParams, SendChatMessageParams, SetChatStatusParams, SetScopedSecretParams,
-    SettingsGetParams, SettingsMapResult, SettingsSetParams, SettingsSetResult, SubsystemStatus,
-    SystemInfo, TerminalIdParams, UiStateGetParams, UiStateGetResult, UiStateSaveParams,
-    UiStateSaveResult, UpdateArtifactParams, UpdateProjectParams, UpdateWorkspaceParams,
-    WaitTerminalParams, WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams,
-    WriteTerminalParams, WriteWorkspaceFileParams,
+    ReadWorkspaceFileParams, ReorderAccountsParams, RequestSecretFromUserParams,
+    RequestSecretFromUserResult, ResizeTerminalParams, ResolveScopedSecretsParams,
+    RestoreCheckpointParams, RpcErrorCode, RpcRequest, RpcResponse, SearchParams,
+    SecretBindingKind, SecretExposure, SecretFillSpec, SecretScopeKind, SecretStage,
+    SendChatMessageParams, SetChatStatusParams, SetScopedSecretParams, SettingsGetParams,
+    SettingsMapResult, SettingsSetParams, SettingsSetResult, SubsystemStatus, SystemInfo,
+    TerminalIdParams, UiCommandAckParams, UiCommandEvent, UiDispatchParams, UiDispatchResult,
+    UiSnapshot, UiStateGetParams, UiStateGetResult, UiStateSaveParams, UiStateSaveResult,
+    UpdateArtifactParams, UpdateProjectParams, UpdateWorkspaceParams, WaitTerminalParams,
+    WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams, WriteTerminalParams,
+    WriteWorkspaceFileParams,
 };
 use harpia_pty::{LocalhostWorktreeLabelProxy, PtyError, PtyManager, import_terminal_theme};
 use harpia_vault::VaultManager;
@@ -132,6 +137,7 @@ pub struct HarpiaRuntime {
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
     stats: Arc<crate::stats::StatsCollector>,
     agent_supervisor: Arc<crate::agent_runner::AgentProcessSupervisor>,
+    agent_control: Arc<crate::agent_control::AgentControlEngine>,
     event_tx: tokio::sync::broadcast::Sender<PushEvent>,
     event_seq: Arc<AtomicU64>,
 }
@@ -176,6 +182,7 @@ impl HarpiaRuntime {
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
             stats,
             agent_supervisor: Arc::new(crate::agent_runner::AgentProcessSupervisor::new()),
+            agent_control: Arc::new(crate::agent_control::AgentControlEngine::new()),
             event_tx,
             event_seq: Arc::new(AtomicU64::new(0)),
         }
@@ -469,12 +476,78 @@ impl HarpiaRuntime {
     }
 
     pub fn handle_rpc(&self, req: RpcRequest) -> RpcResponse {
+        self.handle_rpc_with_caller(req, CallerContext::human_ui())
+    }
+
+    pub fn agent_control(&self) -> &Arc<crate::agent_control::AgentControlEngine> {
+        &self.agent_control
+    }
+
+    pub fn handle_rpc_with_caller(&self, req: RpcRequest, caller: CallerContext) -> RpcResponse {
         if let Some(HostTarget::Remote { id }) = &req.target {
             return RpcResponse::failure(
                 req.id,
                 RpcErrorCode::HostUnavailable,
                 format!("remote host '{id}' is not connected"),
             );
+        }
+
+        // Enforce central fail-closed Agent Control Policy for all non-human callers.
+        if !caller.is_human() {
+            let decision = crate::agent_control::classify_rpc_policy(&req.method, &req.params);
+            match decision.tier {
+                AgentPolicyTier::AutoAllow | AgentPolicyTier::WorkspaceScoped => {}
+                AgentPolicyTier::HardDeny => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::PolicyDenied,
+                        format!("policy denied for '{}': {}", req.method, decision.reason),
+                    );
+                }
+                AgentPolicyTier::RequireHumanApproval | AgentPolicyTier::RequireStrong2Fa => {
+                    let payload_sha256 =
+                        crate::agent_control::compute_payload_sha256(&req.method, &req.params);
+                    let supplied_grant = req
+                        .approval_grant_id
+                        .as_deref()
+                        .or(caller.approval_grant_id.as_deref());
+                    if let Some(grant_id) = supplied_grant {
+                        if let Err(err) = self.agent_control.consume_approval_grant(
+                            grant_id,
+                            &req.method,
+                            &payload_sha256,
+                        ) {
+                            return RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::PolicyDenied,
+                                format!("invalid approval grant: {err}"),
+                            );
+                        }
+                    } else {
+                        let summary =
+                            crate::agent_control::summarize_rpc_request(&req.method, &req.params);
+                        let (full_rec, redacted_rec) = self.agent_control.create_approval_request(
+                            &req.method,
+                            decision.tier,
+                            &caller,
+                            summary,
+                            payload_sha256,
+                            None,
+                        );
+                        self.emit_event(
+                            "approval.requested",
+                            serde_json::to_value(&full_rec).unwrap_or_default(),
+                        );
+                        let detail = serde_json::to_string(&redacted_rec)
+                            .unwrap_or_else(|_| "human approval required".to_owned());
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::ApprovalRequired,
+                            detail,
+                        );
+                    }
+                }
+            }
         }
 
         match req.method.as_str() {
@@ -1756,8 +1829,20 @@ impl HarpiaRuntime {
                 &harpia_cdp::computer_use::detect_computer_use_capabilities(),
             ),
             "computer.guard.check" => self
-                .handle_m7_rpc::<harpia_protocol::ComputerActionCheckParams, _>(req, |_, p| {
-                    Ok(harpia_cdp::computer_use::evaluate_computer_action_guard(&p))
+                .handle_m7_rpc::<harpia_protocol::ComputerActionCheckParams, _>(req, |rt, p| {
+                    let mut result = harpia_cdp::computer_use::evaluate_computer_action_guard(&p);
+                    if result.allowed && rt.agent_control.has_pending_approvals() {
+                        let target_lower = p
+                            .target_app
+                            .as_deref()
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        if target_lower.contains("harpia") {
+                            result.allowed = false;
+                            result.reason = "Harpia approval modal is pending — synthetic input on Harpia is blocked".to_owned();
+                        }
+                    }
+                    Ok(result)
                 }),
             // Milestone 11: Diagnostics, Environment Doctor & OTel-style Spans
             "diagnostics.doctor" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
@@ -2792,6 +2877,288 @@ impl HarpiaRuntime {
                     "launchd": crate::ssh_wsl::render_launchd_plist(&bin, bind),
                 }))
             }),
+            // Agent Control Plane, Human-in-the-Loop 2FA Approvals & Live UI Bridge
+            "control.policy.list" => serialize_ok(req.id, &crate::agent_control::all_policy_rules()),
+            "control.approval.list" => {
+                let params = if req.params.is_null() {
+                    ApprovalListParams::default()
+                } else {
+                    match serde_json::from_value::<ApprovalListParams>(req.params) {
+                        Ok(p) => p,
+                        Err(err) => {
+                            return RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                format!("invalid params: {err}"),
+                            );
+                        }
+                    }
+                };
+                let items = self
+                    .agent_control
+                    .list_approvals(&caller, params.pending_only);
+                serialize_ok(req.id, &items)
+            }
+            "control.approval.wait" => {
+                match serde_json::from_value::<ApprovalWaitParams>(req.params) {
+                    Ok(p) => {
+                        let timeout_ms = p.timeout_ms.unwrap_or(60_000);
+                        match self.agent_control.wait_for_approval(&p.request_id, timeout_ms) {
+                            Ok((status, grant_id, timed_out)) => serialize_ok(
+                                req.id,
+                                &ApprovalWaitResult {
+                                    request_id: p.request_id,
+                                    status,
+                                    grant_id,
+                                    timed_out,
+                                },
+                            ),
+                            Err(err) => RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                err,
+                            ),
+                        }
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params: {err}"),
+                    ),
+                }
+            }
+            "control.approval.resolve" => {
+                if !caller.is_human() {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::PolicyDenied,
+                        "only HumanUi may resolve approval requests".to_owned(),
+                    );
+                }
+                match serde_json::from_value::<ApprovalResolveParams>(req.params) {
+                    Ok(p) => {
+                        match self.agent_control.resolve_approval(&caller, &p) {
+                            Ok((mut res, redacted, secret_fill)) => {
+                                if let Some(spec) = secret_fill
+                                    && p.approve
+                                    && let Some(raw_value) = p.secret_value.as_deref()
+                                {
+                                    let scope = match spec.scope.to_ascii_lowercase().as_str() {
+                                        "project" => SecretScopeKind::Project,
+                                        "folder" => SecretScopeKind::Folder,
+                                        _ => SecretScopeKind::Global,
+                                    };
+                                    let stage = match spec
+                                        .stage
+                                        .as_deref()
+                                        .unwrap_or("both")
+                                        .to_ascii_lowercase()
+                                        .as_str()
+                                    {
+                                        "build" => Some(SecretStage::Build),
+                                        "runtime" => Some(SecretStage::Runtime),
+                                        _ => Some(SecretStage::Both),
+                                    };
+                                    let vault = match self.vault() {
+                                        Ok(v) => v,
+                                        Err(err) => {
+                                            return RpcResponse::failure(
+                                                req.id,
+                                                RpcErrorCode::InternalError,
+                                                err,
+                                            );
+                                        }
+                                    };
+                                    if let Err(err) = vault.secrets.set_secret(SetScopedSecretParams {
+                                        name: spec.name,
+                                        value: Some(raw_value.to_owned()),
+                                        scope,
+                                        project_id: spec.project_id,
+                                        folder_scope: spec.folder_path,
+                                        stage,
+                                        exposure: Some(SecretExposure::Sealed),
+                                        binding: Some(SecretBindingKind::HostVault),
+                                        external_ref: None,
+                                    }) {
+                                        return RpcResponse::failure(
+                                            req.id,
+                                            RpcErrorCode::InternalError,
+                                            format!("failed to store human-filled secret: {err}"),
+                                        );
+                                    }
+                                    res.secret_stored = true;
+                                }
+                                self.emit_event(
+                                    "approval.resolved",
+                                    serde_json::to_value(&redacted).unwrap_or_default(),
+                                );
+                                serialize_ok(req.id, &res)
+                            }
+                            Err(err) => RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                err,
+                            ),
+                        }
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params: {err}"),
+                    ),
+                }
+            }
+            "vault.secret.requestFromUser" => {
+                match serde_json::from_value::<RequestSecretFromUserParams>(req.params) {
+                    Ok(p) => {
+                        let name = p.name.trim().to_owned();
+                        if name.is_empty() {
+                            return RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                "secret name must not be empty".to_owned(),
+                            );
+                        }
+                        let spec = SecretFillSpec {
+                            name: name.clone(),
+                            scope: p.scope.clone(),
+                            project_id: p.project_id.clone(),
+                            folder_path: p.folder_path.clone(),
+                            stage: p.stage.clone(),
+                            reason: p.reason.clone(),
+                        };
+                        let payload_sha256 = crate::agent_control::compute_payload_sha256(
+                            "vault.secret.requestFromUser",
+                            &serde_json::to_value(&spec).unwrap_or_default(),
+                        );
+                        let summary = format!(
+                            "Enter secret '{}' ({} scope): {}",
+                            name, p.scope, p.reason
+                        );
+                        let (full_rec, _) = self.agent_control.create_approval_request(
+                            "vault.secret.requestFromUser",
+                            AgentPolicyTier::RequireStrong2Fa,
+                            &caller,
+                            summary,
+                            payload_sha256,
+                            Some(spec),
+                        );
+                        self.emit_event(
+                            "approval.requested",
+                            serde_json::to_value(&full_rec).unwrap_or_default(),
+                        );
+                        serialize_ok(
+                            req.id,
+                            &RequestSecretFromUserResult {
+                                request_id: full_rec.id,
+                                status: full_rec.status,
+                                name,
+                                scope: p.scope,
+                                expires_at_ms: full_rec.expires_at_ms,
+                            },
+                        )
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params: {err}"),
+                    ),
+                }
+            }
+            "ui.state.get" => serialize_ok(req.id, &self.agent_control.get_ui_snapshot()),
+            "ui.state.report" => {
+                if !caller.is_human() {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::PolicyDenied,
+                        "only HumanUi may report live UI state".to_owned(),
+                    );
+                }
+                match serde_json::from_value::<UiSnapshot>(req.params) {
+                    Ok(snapshot) => {
+                        self.agent_control.set_ui_snapshot(snapshot);
+                        serialize_ok(req.id, &serde_json::json!({ "ok": true }))
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params: {err}"),
+                    ),
+                }
+            }
+            "ui.command.ack" => {
+                if !caller.is_human() {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::PolicyDenied,
+                        "only HumanUi may acknowledge UI commands".to_owned(),
+                    );
+                }
+                match serde_json::from_value::<UiCommandAckParams>(req.params) {
+                    Ok(ack) => {
+                        self.agent_control.record_ui_ack(ack);
+                        serialize_ok(req.id, &serde_json::json!({ "ok": true }))
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params: {err}"),
+                    ),
+                }
+            }
+            "ui.dispatch" => match serde_json::from_value::<UiDispatchParams>(req.params) {
+                Ok(p) => {
+                    let command_id = format!("uicmd-{}", uuid::Uuid::new_v4().simple());
+                    let event = UiCommandEvent {
+                        command_id: command_id.clone(),
+                        action: p.action,
+                        caller_kind: caller.kind,
+                        caller_agent: caller.agent_name.clone(),
+                    };
+                    self.emit_event(
+                        "ui.command",
+                        serde_json::to_value(&event).unwrap_or_default(),
+                    );
+                    if p.wait_for_ack {
+                        let timeout_ms = p.timeout_ms.unwrap_or(5_000);
+                        match self.agent_control.wait_for_ui_ack(&command_id, timeout_ms) {
+                            Some(ack) => serialize_ok(
+                                req.id,
+                                &UiDispatchResult {
+                                    command_id,
+                                    dispatched: true,
+                                    acknowledged: ack.ok,
+                                    error: ack.error,
+                                },
+                            ),
+                            None => serialize_ok(
+                                req.id,
+                                &UiDispatchResult {
+                                    command_id,
+                                    dispatched: true,
+                                    acknowledged: false,
+                                    error: Some("UI did not acknowledge command before timeout".to_owned()),
+                                },
+                            ),
+                        }
+                    } else {
+                        serialize_ok(
+                            req.id,
+                            &UiDispatchResult {
+                                command_id,
+                                dispatched: true,
+                                acknowledged: false,
+                                error: None,
+                            },
+                        )
+                    }
+                }
+                Err(err) => RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params: {err}"),
+                ),
+            },
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,
@@ -3946,6 +4313,7 @@ mod tests {
             method: "system.ping".to_owned(),
             params: serde_json::json!({ "message": "hello" }),
             target: None,
+            approval_grant_id: None,
         });
         assert!(ping.ok);
         assert_eq!(ping.protocol_version, PROTOCOL_VERSION);
@@ -3964,6 +4332,7 @@ mod tests {
             method: "system.ping".to_owned(),
             params: serde_json::Value::Null,
             target: None,
+            approval_grant_id: None,
         });
         assert!(default_ping.ok);
         let default_echo = default_ping
@@ -3977,6 +4346,7 @@ mod tests {
             method: "system.ping".to_owned(),
             params: serde_json::json!({ "message": 12345 }),
             target: None,
+            approval_grant_id: None,
         });
         assert!(!bad_ping.ok);
         assert_eq!(
@@ -3989,6 +4359,7 @@ mod tests {
             method: "system.info".to_owned(),
             params: serde_json::Value::Null,
             target: Some(HostTarget::Local),
+            approval_grant_id: None,
         });
         assert!(info.ok);
         let info_parsed = info
@@ -4007,6 +4378,7 @@ mod tests {
             method: "does.not.exist".to_owned(),
             params: serde_json::Value::Null,
             target: None,
+            approval_grant_id: None,
         });
         assert!(!unknown.ok);
         assert_eq!(
@@ -4021,6 +4393,7 @@ mod tests {
             target: Some(HostTarget::Remote {
                 id: "box-1".to_owned(),
             }),
+            approval_grant_id: None,
         });
         assert!(!remote.ok);
         assert_eq!(
@@ -4071,6 +4444,7 @@ mod tests {
                 method: method.to_owned(),
                 params,
                 target: None,
+                approval_grant_id: None,
             })
         };
 
@@ -4203,6 +4577,7 @@ mod tests {
                 method: method.to_owned(),
                 params,
                 target: None,
+                approval_grant_id: None,
             })
         };
 
@@ -4329,6 +4704,7 @@ mod tests {
                 method: method.to_owned(),
                 params,
                 target: None,
+                approval_grant_id: None,
             })
         };
 

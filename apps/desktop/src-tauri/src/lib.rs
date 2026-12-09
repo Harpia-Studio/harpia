@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
 use harpia_core::{HarpiaRuntime, resolve_instance_dir};
-use harpia_protocol::{AppChannel, BinaryFrame, BinaryOpcode, RpcRequest, RpcResponse};
+use harpia_protocol::{
+    AppChannel, BinaryFrame, BinaryOpcode, ControlEndpointFile, RpcRequest, RpcResponse,
+};
 use harpia_pty::{FIRST_PTY_CHANNEL_ID, PtyStreamEvent};
+use harpia_server::{start_agent_control_server, write_control_endpoint_file};
 use tauri::{Emitter, Manager, State};
 
 struct DesktopState {
@@ -106,8 +109,34 @@ pub fn run() {
             let channel =
                 AppChannel::from_identifier(bundle_id).unwrap_or_else(AppChannel::from_env);
             let instance_dir = resolve_instance_dir(channel);
+            let control_instance_dir = instance_dir.clone();
             let runtime = Arc::new(HarpiaRuntime::new(channel, instance_dir));
             let window_title = channel.identity().product_name;
+
+            // Start authenticated loopback Agent Control Server so local `harpia` CLI
+            // and `harpia mcp serve` can control this live Desktop instance under the
+            // fail-closed Agent Control Policy & 2FA Approval Modal.
+            let control_runtime = Arc::clone(&runtime);
+            let control_channel = channel.as_str().to_owned();
+            tauri::async_runtime::spawn(async move {
+                let token = format!(
+                    "{}{}",
+                    uuid::Uuid::new_v4().simple(),
+                    uuid::Uuid::new_v4().simple()
+                );
+                if let Ok((addr, _handle)) =
+                    start_agent_control_server(control_runtime, token.clone()).await
+                {
+                    let info = ControlEndpointFile {
+                        url: format!("http://{addr}"),
+                        token,
+                        pid: std::process::id(),
+                        channel: control_channel,
+                        started_at_ms: harpia_core::storage::now_ms(),
+                    };
+                    let _ = write_control_endpoint_file(&control_instance_dir, &info);
+                }
+            });
 
             // Bridge runtime push events to Tauri frontend listeners.
             let mut event_rx = runtime.subscribe_events();

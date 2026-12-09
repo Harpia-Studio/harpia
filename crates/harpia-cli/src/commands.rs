@@ -417,6 +417,7 @@ pub async fn call_rpc_raw_with_timeout(
         method: method.to_owned(),
         params,
         target: None,
+        approval_grant_id: None,
     };
 
     let resp: RpcResponse = if let Some(base) = url {
@@ -1905,6 +1906,12 @@ pub enum McpAction {
     List,
     /// Sync enabled MCP servers across all 11 agent targets
     Sync,
+    /// Run Harpia's native stdio MCP server for full governed AI control over Harpia
+    Serve {
+        /// Optional caller agent identifier shown in approval modals and audit logs
+        #[arg(long)]
+        agent_name: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -2062,6 +2069,16 @@ pub async fn handle_mcp(runtime: &HarpiaRuntime, url: Option<&str>, action: McpA
         }
         McpAction::Sync => {
             dispatch_rpc(runtime, url, "mcp.sync", serde_json::json!({}), false).await
+        }
+        McpAction::Serve { agent_name } => {
+            match crate::mcp_server::run_mcp_stdio_server(runtime, url, agent_name.as_deref()).await
+            {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("MCP server error: {err}");
+                    ExitCode::FAILURE
+                }
+            }
         }
     }
 }
@@ -2509,6 +2526,482 @@ pub async fn handle_computer(
                 false,
             )
             .await
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum UiAction {
+    /// Read the live UI snapshot of the connected Harpia window
+    State,
+    /// Switch active top-level view (workspace, dashboard, diagnostics)
+    View {
+        view: String,
+        #[arg(long)]
+        wait_ack: bool,
+    },
+    /// Switch active workbench tab (chat, terminal, editor, overview)
+    Tab {
+        tab: String,
+        #[arg(long)]
+        wait_ack: bool,
+    },
+    /// Select a workspace in the live UI
+    Workspace {
+        workspace_id: String,
+        #[arg(long)]
+        wait_ack: bool,
+    },
+    /// Open or close the Settings modal (optionally targeting a specific tab)
+    Settings {
+        #[arg(long)]
+        tab: Option<String>,
+        #[arg(long)]
+        close: bool,
+        #[arg(long)]
+        wait_ack: bool,
+    },
+    /// Toggle or resize the left sidebar
+    Sidebar {
+        #[arg(long)]
+        open: Option<bool>,
+        #[arg(long)]
+        width: Option<u32>,
+        #[arg(long)]
+        wait_ack: bool,
+    },
+    /// Show a non-intrusive notification in the live Harpia UI
+    Notify {
+        title: String,
+        message: String,
+        #[arg(long)]
+        level: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SettingsAction {
+    /// Read non-secret Harpia settings
+    Get { keys: Vec<String> },
+    /// Update a Harpia setting (sensitive keys trigger the 2FA Approval Modal)
+    Set {
+        key: String,
+        /// JSON value (e.g. '"dark"', 'true', '15')
+        value_json: String,
+        #[arg(long)]
+        grant: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ControlAction {
+    /// List fail-closed Agent Control policy tiers for all RPC methods
+    Policy {
+        #[arg(long)]
+        prefix: Option<String>,
+    },
+    /// List pending or recent human approval requests (challenge codes redacted)
+    Approvals {
+        #[arg(long)]
+        pending_only: bool,
+    },
+    /// Wait for the human user to approve or deny a pending approval request
+    Wait {
+        request_id: String,
+        #[arg(long, default_value_t = 60_000)]
+        timeout_ms: u64,
+    },
+    /// Ask the human user to type a secret directly into Harpia's protected 2FA modal
+    RequestSecret {
+        name: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long, default_value = "global")]
+        scope: String,
+        #[arg(long)]
+        project_id: Option<String>,
+        #[arg(long)]
+        folder_path: Option<String>,
+        #[arg(long)]
+        stage: Option<String>,
+    },
+    /// Invoke any Harpia RPC method governed by the Agent Control Policy Engine
+    Call {
+        method: String,
+        #[arg(long, default_value = "{}")]
+        params: String,
+        #[arg(long)]
+        grant: Option<String>,
+        #[arg(long)]
+        wait: bool,
+        #[arg(long, default_value_t = 60_000)]
+        timeout_ms: u64,
+    },
+}
+
+fn print_agent_rpc_response(resp: &RpcResponse) -> ExitCode {
+    if resp.ok {
+        print_json(resp.result.as_ref().unwrap_or(&serde_json::Value::Null))
+    } else {
+        let _ = print_json(&serde_json::json!({
+            "ok": false,
+            "error": resp.error,
+        }));
+        ExitCode::FAILURE
+    }
+}
+
+pub async fn handle_ui(runtime: &HarpiaRuntime, url: Option<&str>, action: UiAction) -> ExitCode {
+    match action {
+        UiAction::State => {
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "ui.state.get",
+                serde_json::Value::Null,
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+        UiAction::View { view, wait_ack } => {
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "ui.dispatch",
+                serde_json::json!({
+                    "action": { "kind": "setActiveView", "view": view },
+                    "waitForAck": wait_ack,
+                    "timeoutMs": 5000
+                }),
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+        UiAction::Tab { tab, wait_ack } => {
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "ui.dispatch",
+                serde_json::json!({
+                    "action": { "kind": "setWorkbenchTab", "tab": tab },
+                    "waitForAck": wait_ack,
+                    "timeoutMs": 5000
+                }),
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+        UiAction::Workspace {
+            workspace_id,
+            wait_ack,
+        } => {
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "ui.dispatch",
+                serde_json::json!({
+                    "action": { "kind": "selectWorkspace", "workspaceId": workspace_id },
+                    "waitForAck": wait_ack,
+                    "timeoutMs": 5000
+                }),
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+        UiAction::Settings {
+            tab,
+            close,
+            wait_ack,
+        } => {
+            let cmd = if close {
+                serde_json::json!({ "kind": "closeSettings" })
+            } else {
+                serde_json::json!({ "kind": "openSettings", "tab": tab })
+            };
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "ui.dispatch",
+                serde_json::json!({
+                    "action": cmd,
+                    "waitForAck": wait_ack,
+                    "timeoutMs": 5000
+                }),
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+        UiAction::Sidebar {
+            open,
+            width,
+            wait_ack,
+        } => {
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "ui.dispatch",
+                serde_json::json!({
+                    "action": { "kind": "setSidebar", "open": open, "width": width },
+                    "waitForAck": wait_ack,
+                    "timeoutMs": 5000
+                }),
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+        UiAction::Notify {
+            title,
+            message,
+            level,
+        } => {
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "ui.dispatch",
+                serde_json::json!({
+                    "action": { "kind": "notify", "title": title, "message": message, "level": level },
+                    "waitForAck": false
+                }),
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+    }
+}
+
+pub async fn handle_settings(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: SettingsAction,
+) -> ExitCode {
+    match action {
+        SettingsAction::Get { keys } => {
+            let params = if keys.is_empty() {
+                serde_json::json!({ "keys": null })
+            } else {
+                serde_json::json!({ "keys": keys })
+            };
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "settings.get",
+                params,
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+        SettingsAction::Set {
+            key,
+            value_json,
+            grant,
+        } => {
+            let parsed: serde_json::Value = match serde_json::from_str(&value_json) {
+                Ok(v) => v,
+                Err(_) => serde_json::Value::String(value_json),
+            };
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "settings.set",
+                serde_json::json!({ "key": key, "value": parsed }),
+                grant,
+                Duration::from_secs(15),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+    }
+}
+
+pub async fn handle_control(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: ControlAction,
+) -> ExitCode {
+    match action {
+        ControlAction::Policy { prefix } => {
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "control.policy.list",
+                serde_json::Value::Null,
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
+            if resp.ok
+                && let Some(pfx) = prefix
+                && let Some(arr) = resp.result.as_ref().and_then(|v| v.as_array())
+            {
+                let filtered: Vec<_> = arr
+                    .iter()
+                    .filter(|item| {
+                        item.get("method")
+                            .and_then(|m| m.as_str())
+                            .is_some_and(|m| m.starts_with(&pfx))
+                    })
+                    .cloned()
+                    .collect();
+                return print_json(&serde_json::Value::Array(filtered));
+            }
+            print_agent_rpc_response(&resp)
+        }
+        ControlAction::Approvals { pending_only } => {
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "control.approval.list",
+                serde_json::json!({ "pendingOnly": pending_only }),
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+        ControlAction::Wait {
+            request_id,
+            timeout_ms,
+        } => {
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "control.approval.wait",
+                serde_json::json!({ "requestId": request_id, "timeoutMs": timeout_ms }),
+                None,
+                Duration::from_millis(timeout_ms.min(120_000) + 5_000),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+        ControlAction::RequestSecret {
+            name,
+            reason,
+            scope,
+            project_id,
+            folder_path,
+            stage,
+        } => {
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "vault.secret.requestFromUser",
+                serde_json::json!({
+                    "name": name,
+                    "reason": reason,
+                    "scope": scope,
+                    "projectId": project_id,
+                    "folderPath": folder_path,
+                    "stage": stage
+                }),
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
+            print_agent_rpc_response(&resp)
+        }
+        ControlAction::Call {
+            method,
+            params,
+            grant,
+            wait,
+            timeout_ms,
+        } => {
+            let parsed_params: serde_json::Value = match serde_json::from_str(&params) {
+                Ok(v) => v,
+                Err(err) => {
+                    eprintln!("invalid --params JSON: {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                &method,
+                parsed_params.clone(),
+                grant,
+                Duration::from_secs(20),
+            )
+            .await;
+            if !resp.ok
+                && wait
+                && let Some(ref err) = resp.error
+                && err.code == harpia_protocol::RpcErrorCode::ApprovalRequired
+                && let Ok(pending) = serde_json::from_str::<serde_json::Value>(&err.message)
+                && let Some(req_id) = pending.get("id").and_then(|v| v.as_str())
+            {
+                let waited = crate::mcp_server::dispatch_agent_rpc(
+                    runtime,
+                    url,
+                    "agent-cli",
+                    None,
+                    "control.approval.wait",
+                    serde_json::json!({ "requestId": req_id, "timeoutMs": timeout_ms }),
+                    None,
+                    Duration::from_millis(timeout_ms.min(120_000) + 5_000),
+                )
+                .await;
+                if let Some(res) = waited.result
+                    && let Some(gid) = res.get("grantId").and_then(|v| v.as_str())
+                {
+                    let retried = crate::mcp_server::dispatch_agent_rpc(
+                        runtime,
+                        url,
+                        "agent-cli",
+                        None,
+                        &method,
+                        parsed_params,
+                        Some(gid.to_owned()),
+                        Duration::from_secs(20),
+                    )
+                    .await;
+                    return print_agent_rpc_response(&retried);
+                }
+            }
+            print_agent_rpc_response(&resp)
         }
     }
 }

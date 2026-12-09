@@ -2,6 +2,7 @@ pub mod agents;
 pub mod automation_ui;
 pub mod binary;
 pub mod channel;
+pub mod control;
 pub mod diagnostics;
 pub mod editor;
 pub mod extensions;
@@ -14,6 +15,7 @@ pub mod workspace;
 
 pub use agents::*;
 pub use automation_ui::*;
+pub use control::*;
 pub use diagnostics::*;
 pub use extensions::*;
 pub use orchestration::*;
