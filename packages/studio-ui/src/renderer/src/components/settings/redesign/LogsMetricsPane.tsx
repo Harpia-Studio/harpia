@@ -9,18 +9,18 @@ import {
   ChevronRight,
   Clock,
   Copy,
-  Database,
   FolderOpen,
   Gauge,
   Pause,
   Play,
   RefreshCw,
   Search,
-  Terminal,
   Trash2,
   X
 } from 'lucide-react'
 import { cn } from '@/lib/class-names'
+import { TopProgressBar } from '@/components/ui/skeleton'
+import { SettingsPaneSkeleton } from './SettingsSkeletons'
 import {
   harpiaTelemetry,
   type TelemetryDomain,
@@ -63,7 +63,7 @@ const SOURCE_FILTER_OPTIONS: readonly { value: 'all' | TelemetrySource; label: s
 ]
 
 function formatDurationMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined || Number.isNaN(ms)) return '—'
+  if (ms === null || ms === undefined || Number.isNaN(ms)) return '-'
   if (ms >= 1000) return `${(ms / 1000).toFixed(2)}s`
   if (ms >= 10) return `${Math.round(ms)}ms`
   return `${ms.toFixed(1)}ms`
@@ -96,30 +96,30 @@ function formatTimestamp(ms: number): string {
 
 function durationColorClass(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return 'text-muted-foreground'
-  if (ms > 500) return 'text-red-400 font-semibold'
-  if (ms > 100) return 'text-amber-400 font-medium'
+  if (ms > 500) return 'font-semibold text-destructive'
+  if (ms > 100) return 'font-medium text-[var(--harpia-rust-ink)]'
   return 'text-foreground/85'
 }
 
 function levelBadgeClass(level: TelemetryLevel): string {
   switch (level) {
     case 'error':
-      return 'border-red-500/35 bg-red-500/15 text-red-300'
+      return 'border-destructive/40 bg-destructive/10 text-destructive'
     case 'warn':
-      return 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+      return 'border-[var(--harpia-rust-ring)] bg-[var(--harpia-rust-soft)] text-[var(--harpia-rust-ink)]'
     case 'info':
-      return 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+      return 'border-border bg-muted/60 text-foreground/85'
     case 'debug':
     case 'trace':
     default:
-      return 'border-border bg-muted/60 text-muted-foreground'
+      return 'border-border bg-background text-muted-foreground'
   }
 }
 
 function sourceBadgeClass(source: TelemetrySource): string {
   return source === 'backend'
-    ? 'border-[#D9531E]/40 bg-[#D9531E]/15 text-[#F07B4A]'
-    : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
+    ? 'border-[var(--harpia-rust-ring)] bg-[var(--harpia-rust-soft)] text-[var(--harpia-rust-ink)]'
+    : 'border-border bg-muted/60 text-foreground/85'
 }
 
 export function LogsMetricsPane(): React.JSX.Element {
@@ -128,9 +128,13 @@ export function LogsMetricsPane(): React.JSX.Element {
   const [logs, setLogs] = useState<TelemetryLogEntry[]>([])
   const [totalBuffered, setTotalBuffered] = useState<number>(0)
   const [loading, setLoading] = useState<boolean>(false)
+  const [hasLoaded, setHasLoaded] = useState<boolean>(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
-  // Logs Explorer filters
+  const [storageOpen, setStorageOpen] = useState<boolean>(false)
+  const [showAllSlowOps, setShowAllSlowOps] = useState<boolean>(false)
+
+  // Logs filters
   const [sourceFilter, setSourceFilter] = useState<'all' | TelemetrySource>('all')
   const [levelFilter, setLevelFilter] = useState<'all' | TelemetryLevel>('all')
   const [domainFilter, setDomainFilter] = useState<'all' | TelemetryDomain>('all')
@@ -142,7 +146,6 @@ export function LogsMetricsPane(): React.JSX.Element {
   const [metricSortKey, setMetricSortKey] = useState<MetricSortKey>('p95Ms')
   const [metricSortAsc, setMetricSortAsc] = useState<boolean>(false)
 
-  // Copy feedback
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   const flashCopied = useCallback((key: string) => {
@@ -185,6 +188,7 @@ export function LogsMetricsPane(): React.JSX.Element {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
       setLoading(false)
+      setHasLoaded(true)
     }
   }, [domainFilter, levelFilter, searchText, sourceFilter])
 
@@ -239,6 +243,8 @@ export function LogsMetricsPane(): React.JSX.Element {
     return [...items].sort((a, b) => (b.durationMs ?? 0) - (a.durationMs ?? 0))
   }, [snapshot?.slowOperations])
 
+  const visibleSlowOperations = showAllSlowOps ? slowOperations : slowOperations.slice(0, 10)
+
   const sortedMetrics = useMemo(() => {
     const list = [...(snapshot?.metrics ?? [])]
     list.sort((a, b) => {
@@ -260,21 +266,30 @@ export function LogsMetricsPane(): React.JSX.Element {
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
+      {/* Compact Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1.5">
           <div className="flex items-center gap-2">
+            <Activity className="size-5 text-[var(--harpia-rust-ink)]" aria-hidden="true" />
             <h1 className="text-xl font-semibold tracking-tight text-foreground">
               Logs &amp; Metrics
             </h1>
-            <span className="rounded border border-[#D9531E]/40 bg-[#D9531E]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#F07B4A]">
+            <span className="rounded-md border border-[var(--harpia-rust-ring)] bg-[var(--harpia-rust-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--harpia-rust-ink)]">
               DEV
             </span>
           </div>
           <p className="text-sm text-muted-foreground">
-            Live backend and frontend telemetry, slow operations, and latency percentiles for local
-            profiling.
+            Live local telemetry, slow operations, and latency percentiles.
           </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+            <span>uptime {formatUptime(snapshot?.uptimeMs ?? 0)}</span>
+            <span aria-hidden="true">·</span>
+            <span>RSS {formatBytesMb(snapshot?.processStats.rssBytes)}</span>
+            <span aria-hidden="true">·</span>
+            <span>{snapshot?.processStats.activePtyCount ?? 0} PTYs</span>
+            <span aria-hidden="true">·</span>
+            <span>{snapshot?.processStats.bufferedLogs ?? totalBuffered} buffered</span>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -282,16 +297,16 @@ export function LogsMetricsPane(): React.JSX.Element {
             type="button"
             onClick={() => setAutoRefresh((v) => !v)}
             className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#D9531E]',
+              'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium outline-none motion-safe:transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]',
               autoRefresh
-                ? 'border-[#D9531E]/50 bg-[#D9531E]/15 text-foreground'
-                : 'border-border bg-card/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+                ? 'border-[var(--harpia-rust-ring)] bg-[var(--harpia-rust-soft)] text-foreground'
+                : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
             )}
           >
             {autoRefresh ? (
-              <Pause className="size-3.5 text-[#D9531E]" />
+              <Pause className="size-3.5 text-[var(--harpia-rust-ink)]" aria-hidden="true" />
             ) : (
-              <Play className="size-3.5" />
+              <Play className="size-3.5" aria-hidden="true" />
             )}
             <span>{autoRefresh ? 'Live (2s)' : 'Paused'}</span>
           </button>
@@ -300,38 +315,40 @@ export function LogsMetricsPane(): React.JSX.Element {
             type="button"
             onClick={() => void refreshData()}
             disabled={loading}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card/40 px-2.5 text-xs font-medium text-foreground outline-none transition-colors duration-150 hover:bg-muted disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground outline-none motion-safe:transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)] disabled:opacity-50"
           >
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+            <RefreshCw
+              aria-hidden="true"
+              className={cn(
+                'size-3.5',
+                loading && 'motion-safe:animate-spin motion-reduce:animate-none'
+              )}
+            />
             <span>Refresh</span>
           </button>
 
           <button
             type="button"
             onClick={() => void handleClear()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card/40 px-2.5 text-xs font-medium text-muted-foreground outline-none transition-colors duration-150 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300 focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground outline-none motion-safe:transition-colors duration-150 hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
           >
-            <Trash2 className="size-3.5" />
+            <Trash2 className="size-3.5" aria-hidden="true" />
             <span>Clear</span>
           </button>
         </div>
       </div>
 
-      {/* Sub-tabs */}
+      {/* Section Tabs (matching CLI & MCP tab bar) */}
       <div
         role="tablist"
         aria-label="Telemetry views"
-        className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5"
+        className="flex flex-wrap items-center gap-1.5 border-b border-border pb-2"
       >
         {(
           [
-            { id: 'overview', label: 'Overview & Bottlenecks', icon: Gauge },
-            { id: 'logs', label: `Logs Explorer (${logs.length})`, icon: Activity },
-            {
-              id: 'metrics',
-              label: `Metrics & Latency (${sortedMetrics.length})`,
-              icon: Clock
-            }
+            { id: 'overview', label: 'Overview', icon: Gauge },
+            { id: 'logs', label: `Logs (${logs.length})`, icon: Activity },
+            { id: 'metrics', label: `Metrics (${sortedMetrics.length})`, icon: Clock }
           ] as const
         ).map((tab) => {
           const Icon = tab.icon
@@ -344,87 +361,79 @@ export function LogsMetricsPane(): React.JSX.Element {
               aria-selected={active}
               onClick={() => setSubTab(tab.id)}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#D9531E]',
+                'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)] motion-safe:active:scale-[0.98] motion-reduce:transition-none',
                 active
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'border-[var(--harpia-rust-ring)] bg-[var(--harpia-rust-soft)] text-foreground'
+                  : 'border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground'
               )}
             >
-              <Icon className={cn('size-3.5', active ? 'text-[#D9531E]' : 'text-muted-foreground')} />
+              <Icon
+                aria-hidden="true"
+                className={cn('size-3.5', active && 'text-[var(--harpia-rust-ink)]')}
+              />
               <span>{tab.label}</span>
             </button>
           )
         })}
       </div>
 
+      <TopProgressBar
+        active={hasLoaded && loading && !autoRefresh}
+        label="Refreshing telemetry"
+        className="rounded-full"
+      />
+
       {errorMessage ? (
-        <div className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">
-          <AlertCircle className="size-4 shrink-0 text-red-400" />
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+        >
+          <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate">{errorMessage}</span>
         </div>
       ) : null}
 
-      {/* SUB-TAB 1: OVERVIEW & BOTTLENECKS */}
-      {subTab === 'overview' ? (
-        <div className="space-y-5">
-          {/* KPI Cards */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <KpiCard
-              label="Total Logs"
+      {!hasLoaded ? (
+        <SettingsPaneSkeleton variant="metrics" compact label="Loading telemetry" />
+      ) : null}
+
+      {/* TAB 1: OVERVIEW */}
+      {hasLoaded && subTab === 'overview' ? (
+        <div className="space-y-4">
+          {/* Essential Health Strip (3 actionable counters only) */}
+          <div className="grid grid-cols-3 gap-3">
+            <HealthStat
+              label="Logs"
               value={String(snapshot?.totalLogs ?? 0)}
-              subtext={`${snapshot?.processStats.bufferedLogs ?? totalBuffered} buffered`}
+              subtext={`${snapshot?.processStats.trackedMetricKeys ?? 0} tracked ops`}
               icon={Activity}
             />
-            <KpiCard
+            <HealthStat
               label="Errors"
               value={String(snapshot?.totalErrors ?? 0)}
               subtext={(snapshot?.totalErrors ?? 0) > 0 ? 'Needs attention' : 'All clear'}
               icon={AlertCircle}
               tone={(snapshot?.totalErrors ?? 0) > 0 ? 'danger' : 'default'}
             />
-            <KpiCard
+            <HealthStat
               label="Warnings"
               value={String(snapshot?.totalWarnings ?? 0)}
               subtext="Slow ops & warnings"
               icon={AlertTriangle}
               tone={(snapshot?.totalWarnings ?? 0) > 0 ? 'warn' : 'default'}
             />
-            <KpiCard
-              label="Process RSS"
-              value={formatBytesMb(snapshot?.processStats.rssBytes)}
-              subtext={`${snapshot?.processStats.trackedMetricKeys ?? 0} metric keys`}
-              icon={Database}
-            />
-            <KpiCard
-              label="Uptime"
-              value={formatUptime(snapshot?.uptimeMs ?? 0)}
-              subtext={
-                snapshot?.sessionStartedAtMs
-                  ? `Since ${formatTimestamp(snapshot.sessionStartedAtMs).slice(0, 8)}`
-                  : 'Current session'
-              }
-              icon={Clock}
-            />
-            <KpiCard
-              label="Active PTYs"
-              value={String(snapshot?.processStats.activePtyCount ?? 0)}
-              subtext={`${snapshot?.processStats.activeWorkspaceCount ?? 0} workspaces`}
-              icon={Terminal}
-            />
           </div>
 
-          {/* Slowest Operations */}
-          <section className="overflow-hidden rounded-xl border border-border bg-card/40">
-            <div className="flex items-center justify-between border-b border-border/60 px-4 py-3">
+          {/* Slowest Operations (page-level flow, no inner scroll box) */}
+          <section className="overflow-hidden rounded-xl border border-border bg-card/60">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-4 py-3">
               <div>
-                <h2 className="text-sm font-medium text-foreground">Slowest Operations</h2>
+                <h2 className="text-sm font-semibold text-foreground">Slowest Operations</h2>
                 <p className="text-xs text-muted-foreground">
-                  Sorted by duration descending.{' '}
-                  <span className="text-amber-400">&gt;100ms</span> amber,{' '}
-                  <span className="text-red-400">&gt;500ms</span> red.
+                  Sorted by duration. Highlighted above 100ms and 500ms.
                 </p>
               </div>
-              <span className="font-mono text-xs text-muted-foreground">
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">
                 {slowOperations.length} ops
               </span>
             </div>
@@ -434,128 +443,142 @@ export function LogsMetricsPane(): React.JSX.Element {
                 No slow operations recorded yet. Interact with the app to capture timings.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-border/60 bg-muted/20 text-[10px] uppercase tracking-wider text-muted-foreground">
-                      <th className="px-4 py-2 font-medium">Source</th>
-                      <th className="px-3 py-2 font-medium">Domain</th>
-                      <th className="px-3 py-2 font-medium">Operation</th>
-                      <th className="px-3 py-2 font-medium">Time</th>
-                      <th className="px-4 py-2 text-right font-medium">Duration</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/40 font-mono">
-                    {slowOperations.slice(0, 20).map((entry) => (
-                      <tr
-                        key={`${entry.source}-${entry.id}`}
-                        className="transition-colors hover:bg-muted/30"
-                      >
-                        <td className="whitespace-nowrap px-4 py-2">
-                          <span
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-border/60 bg-background/50 text-[10px] uppercase tracking-wider text-muted-foreground">
+                        <th className="px-4 py-2 font-medium">Source</th>
+                        <th className="px-3 py-2 font-medium">Domain</th>
+                        <th className="px-3 py-2 font-medium">Operation</th>
+                        <th className="px-3 py-2 font-medium">Time</th>
+                        <th className="px-4 py-2 text-right font-medium">Duration</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/50 font-mono">
+                      {visibleSlowOperations.map((entry) => (
+                        <tr
+                          key={`${entry.source}-${entry.id}`}
+                          className="motion-safe:transition-colors hover:bg-muted/30"
+                        >
+                          <td className="whitespace-nowrap px-4 py-2">
+                            <span
+                              className={cn(
+                                'inline-flex rounded-md border px-1.5 py-0.5 text-[10px] font-semibold uppercase',
+                                sourceBadgeClass(entry.source)
+                              )}
+                            >
+                              {entry.source}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2">
+                            <span className="inline-flex rounded-md border border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              {entry.domain}
+                            </span>
+                          </td>
+                          <td className="max-w-[320px] truncate px-3 py-2 text-foreground">
+                            <div>{entry.event}</div>
+                            {entry.message && entry.message !== entry.event ? (
+                              <div className="truncate font-sans text-[11px] text-muted-foreground">
+                                {entry.message}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 text-[11px] tabular-nums text-muted-foreground">
+                            {formatTimestamp(entry.timestampMs)}
+                          </td>
+                          <td
                             className={cn(
-                              'inline-flex rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase',
-                              sourceBadgeClass(entry.source)
+                              'whitespace-nowrap px-4 py-2 text-right tabular-nums',
+                              durationColorClass(entry.durationMs)
                             )}
                           >
-                            {entry.source}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2">
-                          <span className="inline-flex rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                            {entry.domain}
-                          </span>
-                        </td>
-                        <td className="max-w-[320px] truncate px-3 py-2 text-foreground">
-                          <div>{entry.event}</div>
-                          {entry.message && entry.message !== entry.event ? (
-                            <div className="truncate font-sans text-[11px] text-muted-foreground">
-                              {entry.message}
-                            </div>
-                          ) : null}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-[11px] text-muted-foreground">
-                          {formatTimestamp(entry.timestampMs)}
-                        </td>
-                        <td
-                          className={cn(
-                            'whitespace-nowrap px-4 py-2 text-right tabular-nums',
-                            durationColorClass(entry.durationMs)
-                          )}
-                        >
-                          {formatDurationMs(entry.durationMs)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                            {formatDurationMs(entry.durationMs)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {slowOperations.length > 10 ? (
+                  <div className="border-t border-border/60 px-4 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllSlowOps((prev) => !prev)}
+                      className="text-xs font-medium text-muted-foreground outline-none motion-safe:transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
+                    >
+                      {showAllSlowOps
+                        ? 'Show top 10 only'
+                        : `Show all ${slowOperations.length} slow operations`}
+                    </button>
+                  </div>
+                ) : null}
+              </>
             )}
           </section>
 
-          {/* Storage Location Card */}
-          <section className="rounded-xl border border-border bg-card/40 p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-start gap-2.5">
-                <FolderOpen className="mt-0.5 size-4 shrink-0 text-[#D9531E]" />
-                <div>
-                  <h2 className="text-sm font-medium text-foreground">Local Storage Location</h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    Logs and metrics are persisted locally in newline-delimited JSON (JSONL),
-                    structured for future Sentry and OpenTelemetry (OTLP) exporters.
-                  </p>
+          {/* Local Storage Paths: collapsed by default (progressive disclosure) */}
+          <section className="rounded-xl border border-border bg-card/40">
+            <button
+              type="button"
+              aria-expanded={storageOpen}
+              aria-controls="harpia-telemetry-storage-panel"
+              onClick={() => setStorageOpen((prev) => !prev)}
+              className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-xs font-medium text-foreground outline-none motion-safe:transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <FolderOpen className="size-3.5 text-[var(--harpia-rust-ink)]" aria-hidden="true" />
+                <span>Local storage &amp; JSONL paths</span>
+              </span>
+              <ChevronRight
+                aria-hidden="true"
+                className={cn(
+                  'size-4 shrink-0 text-muted-foreground motion-safe:transition-transform motion-safe:duration-150 motion-reduce:transition-none',
+                  storageOpen && 'rotate-90 text-foreground'
+                )}
+              />
+            </button>
+
+            {storageOpen ? (
+              <div
+                id="harpia-telemetry-storage-panel"
+                className="space-y-3 border-t border-border p-4"
+              >
+                <p className="text-xs text-muted-foreground">
+                  Logs and metrics are stored locally as newline-delimited JSON (JSONL) with
+                  automatic secret redaction.
+                </p>
+                <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3 font-mono text-[11px]">
+                  <PathRow
+                    label="Directory"
+                    value={snapshot?.storageDir || '-'}
+                    copied={copiedKey === 'dir'}
+                    onCopy={() => void copyText('dir', snapshot?.storageDir ?? '')}
+                  />
+                  <PathRow
+                    label="Logs JSONL"
+                    value={snapshot?.logFilePath || '-'}
+                    copied={copiedKey === 'logFile'}
+                    onCopy={() => void copyText('logFile', snapshot?.logFilePath ?? '')}
+                  />
+                  <PathRow
+                    label="Metrics JSONL"
+                    value={snapshot?.metricsFilePath || '-'}
+                    copied={copiedKey === 'metricsFile'}
+                    onCopy={() => void copyText('metricsFile', snapshot?.metricsFilePath ?? '')}
+                  />
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={!snapshot?.storageDir}
-                onClick={() => void copyText('storageDir', snapshot?.storageDir ?? '')}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#D9531E]"
-              >
-                {copiedKey === 'storageDir' ? (
-                  <>
-                    <Check className="size-3.5 text-emerald-400" />
-                    <span>Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="size-3.5 text-muted-foreground" />
-                    <span>Copy Path</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            <div className="mt-3 space-y-2 rounded-lg border border-border/60 bg-background/60 p-3 font-mono text-[11px]">
-              <PathRow
-                label="Directory"
-                value={snapshot?.storageDir || '—'}
-                copied={copiedKey === 'dir'}
-                onCopy={() => void copyText('dir', snapshot?.storageDir ?? '')}
-              />
-              <PathRow
-                label="Logs JSONL"
-                value={snapshot?.logFilePath || '—'}
-                copied={copiedKey === 'logFile'}
-                onCopy={() => void copyText('logFile', snapshot?.logFilePath ?? '')}
-              />
-              <PathRow
-                label="Metrics JSONL"
-                value={snapshot?.metricsFilePath || '—'}
-                copied={copiedKey === 'metricsFile'}
-                onCopy={() => void copyText('metricsFile', snapshot?.metricsFilePath ?? '')}
-              />
-            </div>
+            ) : null}
           </section>
         </div>
       ) : null}
 
-      {/* SUB-TAB 2: LOGS EXPLORER */}
+      {/* TAB 2: LOGS (page-level scroll only, zero inner scroll boxes) */}
       {subTab === 'logs' ? (
         <div className="space-y-3">
-          {/* Filter Bar */}
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card/40 p-3">
-            {/* Source segmented control */}
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card/60 p-3">
             <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5">
               {SOURCE_FILTER_OPTIONS.map((opt) => (
                 <button
@@ -563,9 +586,9 @@ export function LogsMetricsPane(): React.JSX.Element {
                   type="button"
                   onClick={() => setSourceFilter(opt.value)}
                   className={cn(
-                    'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors',
+                    'rounded-md px-2.5 py-1 text-[11px] font-medium outline-none motion-safe:transition-colors focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]',
                     sourceFilter === opt.value
-                      ? 'bg-[#D9531E]/20 text-foreground'
+                      ? 'bg-[var(--harpia-rust-soft)] text-foreground'
                       : 'text-muted-foreground hover:text-foreground'
                   )}
                 >
@@ -574,12 +597,11 @@ export function LogsMetricsPane(): React.JSX.Element {
               ))}
             </div>
 
-            {/* Level select */}
             <select
               aria-label="Filter by level"
               value={levelFilter}
               onChange={(e) => setLevelFilter(e.target.value as 'all' | TelemetryLevel)}
-              className="h-7 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+              className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
             >
               {LEVEL_FILTER_OPTIONS.map((lvl) => (
                 <option key={lvl} value={lvl}>
@@ -588,12 +610,11 @@ export function LogsMetricsPane(): React.JSX.Element {
               ))}
             </select>
 
-            {/* Domain select */}
             <select
               aria-label="Filter by domain"
               value={domainFilter}
               onChange={(e) => setDomainFilter(e.target.value as 'all' | TelemetryDomain)}
-              className="h-7 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+              className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
             >
               {DOMAIN_FILTER_OPTIONS.map((dom) => (
                 <option key={dom} value={dom}>
@@ -602,16 +623,18 @@ export function LogsMetricsPane(): React.JSX.Element {
               ))}
             </select>
 
-            {/* Search */}
             <div className="relative min-w-[180px] flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
               <input
                 type="text"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder="Search event or message..."
                 aria-label="Search telemetry logs"
-                className="h-7 w-full rounded-lg border border-border bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+                className="h-7 w-full rounded-md border border-border bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
               />
               {searchText ? (
                 <button
@@ -620,90 +643,85 @@ export function LogsMetricsPane(): React.JSX.Element {
                   aria-label="Clear log search"
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 >
-                  <X className="size-3" />
+                  <X className="size-3" aria-hidden="true" />
                 </button>
               ) : null}
             </div>
 
-            {/* Copy JSON */}
             <button
               type="button"
               onClick={() => void copyText('logsJson', JSON.stringify(logs, null, 2))}
-              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground outline-none motion-safe:transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
             >
               {copiedKey === 'logsJson' ? (
                 <>
-                  <Check className="size-3.5 text-emerald-400" />
+                  <Check className="size-3.5 text-[var(--harpia-rust-ink)]" aria-hidden="true" />
                   <span>Copied JSON</span>
                 </>
               ) : (
                 <>
-                  <Copy className="size-3.5 text-muted-foreground" />
+                  <Copy className="size-3.5 text-muted-foreground" aria-hidden="true" />
                   <span>Copy JSON</span>
                 </>
               )}
             </button>
           </div>
 
-          {/* Log Table */}
-          <div className="overflow-hidden rounded-xl border border-border bg-card/40">
+          <div className="overflow-x-auto rounded-xl border border-border bg-card/60">
             {logs.length === 0 ? (
               <div className="px-4 py-10 text-center text-xs text-muted-foreground">
                 No telemetry logs match the current filters.
               </div>
             ) : (
-              <div className="max-h-[540px] overflow-auto">
-                <table className="w-full text-left font-mono text-[11px]">
-                  <thead className="sticky top-0 z-10 border-b border-border/70 bg-background/95 text-[10px] uppercase tracking-wider text-muted-foreground backdrop-blur">
-                    <tr>
-                      <th className="w-6 px-2 py-2" />
-                      <th className="whitespace-nowrap px-2 py-2 font-medium">Time</th>
-                      <th className="whitespace-nowrap px-2 py-2 font-medium">Src</th>
-                      <th className="whitespace-nowrap px-2 py-2 font-medium">Lvl</th>
-                      <th className="whitespace-nowrap px-2 py-2 font-medium">Domain</th>
-                      <th className="whitespace-nowrap px-2 py-2 font-medium">Event</th>
-                      <th className="whitespace-nowrap px-2 py-2 text-right font-medium">Dur</th>
-                      <th className="px-3 py-2 font-medium">Message</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/40">
-                    {logs.map((entry) => {
-                      const hasAttrs =
-                        entry.attributes !== null &&
-                        entry.attributes !== undefined &&
-                        Object.keys(entry.attributes).length > 0
-                      const isExpanded = expandedLogIds.has(entry.id)
-                      return (
-                        <LogRow
-                          key={`${entry.source}-${entry.id}-${entry.timestampMs}`}
-                          entry={entry}
-                          hasAttrs={hasAttrs}
-                          isExpanded={isExpanded}
-                          onToggle={() => toggleExpandLog(entry.id)}
-                        />
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <table className="w-full text-left font-mono text-[11px]">
+                <thead className="border-b border-border/70 bg-background/60 text-[10px] uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="w-6 px-2 py-2" />
+                    <th className="whitespace-nowrap px-2 py-2 font-medium">Time</th>
+                    <th className="whitespace-nowrap px-2 py-2 font-medium">Src</th>
+                    <th className="whitespace-nowrap px-2 py-2 font-medium">Lvl</th>
+                    <th className="whitespace-nowrap px-2 py-2 font-medium">Domain</th>
+                    <th className="whitespace-nowrap px-2 py-2 font-medium">Event</th>
+                    <th className="whitespace-nowrap px-2 py-2 text-right font-medium">Dur</th>
+                    <th className="px-3 py-2 font-medium">Message</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {logs.map((entry) => {
+                    const hasAttrs =
+                      entry.attributes !== null &&
+                      entry.attributes !== undefined &&
+                      Object.keys(entry.attributes).length > 0
+                    const isExpanded = expandedLogIds.has(entry.id)
+                    return (
+                      <LogRow
+                        key={`${entry.source}-${entry.id}-${entry.timestampMs}`}
+                        entry={entry}
+                        hasAttrs={hasAttrs}
+                        isExpanded={isExpanded}
+                        onToggle={() => toggleExpandLog(entry.id)}
+                      />
+                    )
+                  })}
+                </tbody>
+              </table>
             )}
           </div>
         </div>
       ) : null}
 
-      {/* SUB-TAB 3: METRICS & LATENCY */}
+      {/* TAB 3: METRICS & LATENCY (page-level scroll only) */}
       {subTab === 'metrics' ? (
-        <section className="overflow-hidden rounded-xl border border-border bg-card/40">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+        <section className="overflow-hidden rounded-xl border border-border bg-card/60">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-4 py-3">
             <div>
-              <h2 className="text-sm font-medium text-foreground">Operation Latency Breakdown</h2>
+              <h2 className="text-sm font-semibold text-foreground">Operation Latency</h2>
               <p className="text-xs text-muted-foreground">
-                Click column headers to sort by P95, Max, Calls, or Errors. Inline bar shows P95
-                (solid) vs Max (translucent).
+                Click column headers to sort by Calls, Errors, P95, or Max.
               </p>
             </div>
-            <span className="font-mono text-xs text-muted-foreground">
-              {sortedMetrics.length} tracked operations
+            <span className="font-mono text-xs tabular-nums text-muted-foreground">
+              {sortedMetrics.length} tracked ops
             </span>
           </div>
 
@@ -715,7 +733,7 @@ export function LogsMetricsPane(): React.JSX.Element {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-border/60 bg-muted/20 text-[10px] uppercase tracking-wider text-muted-foreground">
+                  <tr className="border-b border-border/60 bg-background/50 text-[10px] uppercase tracking-wider text-muted-foreground">
                     <th className="px-4 py-2 font-medium">Operation</th>
                     <SortableHeader
                       label="Calls"
@@ -744,10 +762,10 @@ export function LogsMetricsPane(): React.JSX.Element {
                       asc={metricSortAsc}
                       onClick={() => handleSortMetric('maxMs')}
                     />
-                    <th className="w-36 px-4 py-2 font-medium">Latency Bar</th>
+                    <th className="w-36 px-4 py-2 font-medium">Latency</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border/40 font-mono text-[11px]">
+                <tbody className="divide-y divide-border/50 font-mono text-[11px]">
                   {sortedMetrics.map((metric) => (
                     <MetricRow
                       key={`${metric.source}:${metric.domain}:${metric.name}`}
@@ -765,7 +783,7 @@ export function LogsMetricsPane(): React.JSX.Element {
   )
 }
 
-function KpiCard({
+function HealthStat({
   label,
   value,
   subtext,
@@ -779,19 +797,20 @@ function KpiCard({
   tone?: 'default' | 'warn' | 'danger'
 }): React.JSX.Element {
   return (
-    <div className="rounded-xl border border-border bg-card/40 p-3.5">
+    <div className="rounded-xl border border-border bg-card/60 p-3.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
           {label}
         </span>
         <Icon
+          aria-hidden="true"
           className={cn(
             'size-3.5 shrink-0',
             tone === 'danger'
-              ? 'text-red-400'
+              ? 'text-destructive'
               : tone === 'warn'
-                ? 'text-amber-400'
-                : 'text-[#D9531E]'
+                ? 'text-[var(--harpia-rust-ink)]'
+                : 'text-muted-foreground'
           )}
         />
       </div>
@@ -799,9 +818,9 @@ function KpiCard({
         className={cn(
           'mt-1.5 font-mono text-xl font-semibold tabular-nums',
           tone === 'danger'
-            ? 'text-red-300'
+            ? 'text-destructive'
             : tone === 'warn'
-              ? 'text-amber-300'
+              ? 'text-[var(--harpia-rust-ink)]'
               : 'text-foreground'
         )}
       >
@@ -829,14 +848,18 @@ function PathRow({
       <span className="min-w-0 flex-1 truncate text-foreground/90" title={value}>
         {value}
       </span>
-      {value && value !== '—' ? (
+      {value && value !== '-' ? (
         <button
           type="button"
           onClick={onCopy}
           aria-label={`Copy ${label}`}
-          className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="shrink-0 rounded-md p-1 text-muted-foreground outline-none motion-safe:transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
         >
-          {copied ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
+          {copied ? (
+            <Check className="size-3 text-[var(--harpia-rust-ink)]" aria-hidden="true" />
+          ) : (
+            <Copy className="size-3" aria-hidden="true" />
+          )}
         </button>
       ) : null}
     </div>
@@ -859,27 +882,27 @@ function LogRow({
       <tr
         onClick={hasAttrs ? onToggle : undefined}
         className={cn(
-          'transition-colors hover:bg-muted/30',
+          'motion-safe:transition-colors hover:bg-muted/30',
           hasAttrs && 'cursor-pointer',
-          entry.level === 'error' && 'bg-red-500/[0.04]'
+          entry.level === 'error' && 'bg-destructive/[0.06]'
         )}
       >
         <td className="px-2 py-1.5 text-muted-foreground">
           {hasAttrs ? (
             isExpanded ? (
-              <ChevronDown className="size-3" />
+              <ChevronDown className="size-3" aria-hidden="true" />
             ) : (
-              <ChevronRight className="size-3" />
+              <ChevronRight className="size-3" aria-hidden="true" />
             )
           ) : null}
         </td>
-        <td className="whitespace-nowrap px-2 py-1.5 text-muted-foreground tabular-nums">
+        <td className="whitespace-nowrap px-2 py-1.5 tabular-nums text-muted-foreground">
           {formatTimestamp(entry.timestampMs)}
         </td>
         <td className="whitespace-nowrap px-2 py-1.5">
           <span
             className={cn(
-              'inline-flex rounded border px-1 py-0.5 text-[9px] font-semibold uppercase',
+              'inline-flex rounded-md border px-1.5 py-0.5 text-[9px] font-semibold uppercase',
               sourceBadgeClass(entry.source)
             )}
           >
@@ -889,7 +912,7 @@ function LogRow({
         <td className="whitespace-nowrap px-2 py-1.5">
           <span
             className={cn(
-              'inline-flex rounded border px-1 py-0.5 text-[9px] font-semibold uppercase',
+              'inline-flex rounded-md border px-1.5 py-0.5 text-[9px] font-semibold uppercase',
               levelBadgeClass(entry.level)
             )}
           >
@@ -897,7 +920,7 @@ function LogRow({
           </span>
         </td>
         <td className="whitespace-nowrap px-2 py-1.5">
-          <span className="inline-flex rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+          <span className="inline-flex rounded-md border border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">
             {entry.domain}
           </span>
         </td>
@@ -922,7 +945,7 @@ function LogRow({
       {hasAttrs && isExpanded ? (
         <tr className="bg-background/70">
           <td colSpan={8} className="px-4 py-2.5">
-            <pre className="max-h-48 overflow-auto rounded-lg border border-border/60 bg-background p-2.5 font-mono text-[11px] leading-relaxed text-foreground/90">
+            <pre className="overflow-x-auto rounded-lg border border-border/70 bg-background p-2.5 font-mono text-[11px] leading-relaxed text-foreground/90">
               {JSON.stringify(entry.attributes, null, 2)}
             </pre>
           </td>
@@ -949,12 +972,12 @@ function SortableHeader({
         type="button"
         onClick={onClick}
         className={cn(
-          'inline-flex items-center gap-1 uppercase transition-colors hover:text-foreground',
-          active ? 'text-[#D9531E]' : 'text-muted-foreground'
+          'inline-flex items-center gap-1 uppercase outline-none motion-safe:transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]',
+          active ? 'text-[var(--harpia-rust-ink)]' : 'text-muted-foreground'
         )}
       >
         <span>{label}</span>
-        <ArrowDownUp className="size-3" />
+        <ArrowDownUp className="size-3" aria-hidden="true" />
         {active ? <span className="sr-only">{asc ? 'ascending' : 'descending'}</span> : null}
       </button>
     </th>
@@ -970,26 +993,21 @@ function MetricRow({
 }): React.JSX.Element {
   const p95Pct = Math.min(100, Math.max(2, (metric.p95Ms / scaleMaxMs) * 100))
   const maxPct = Math.min(100, Math.max(p95Pct, (metric.maxMs / scaleMaxMs) * 100))
-  const barTone =
-    metric.p95Ms > 500
-      ? 'bg-red-500'
-      : metric.p95Ms > 100
-        ? 'bg-amber-500'
-        : 'bg-[#D9531E]'
+  const barTone = metric.p95Ms > 500 ? 'bg-destructive' : 'bg-[var(--harpia-rust)]'
 
   return (
-    <tr className="transition-colors hover:bg-muted/30">
+    <tr className="motion-safe:transition-colors hover:bg-muted/30">
       <td className="max-w-[260px] px-4 py-2">
         <div className="flex items-center gap-1.5">
           <span
             className={cn(
-              'inline-flex shrink-0 rounded border px-1 py-0.5 text-[9px] font-semibold uppercase',
+              'inline-flex shrink-0 rounded-md border px-1.5 py-0.5 text-[9px] font-semibold uppercase',
               sourceBadgeClass(metric.source)
             )}
           >
             {metric.source === 'backend' ? 'B' : 'F'}
           </span>
-          <span className="shrink-0 rounded border border-border bg-muted/40 px-1 py-0.5 text-[9px] text-muted-foreground">
+          <span className="shrink-0 rounded-md border border-border bg-background px-1.5 py-0.5 text-[9px] text-muted-foreground">
             {metric.domain}
           </span>
           <span className="truncate text-foreground" title={metric.name}>
@@ -1003,7 +1021,7 @@ function MetricRow({
       <td
         className={cn(
           'whitespace-nowrap px-2.5 py-2 text-right tabular-nums',
-          metric.errorCount > 0 ? 'font-semibold text-red-400' : 'text-muted-foreground'
+          metric.errorCount > 0 ? 'font-semibold text-destructive' : 'text-muted-foreground'
         )}
       >
         {metric.errorCount}

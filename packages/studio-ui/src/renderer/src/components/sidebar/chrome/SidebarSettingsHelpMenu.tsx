@@ -29,10 +29,11 @@ export function SettingsTooltipLabel(): React.JSX.Element {
   )
 }
 
-/** Milestones to show in Help, or null once core setup is done. Runs setup-guide refresh work while mounted. */
+/** Onboarding progress to show in Help, or null once skipped or finished. */
 export function useSetupMilestones(): SetupMilestones | null {
-  const setupProgress = useSetupGuideProgress(true, false, false)
-  const show = setupProgress.ready && setupProgress.coreDoneCount < setupProgress.coreTotal
+  const dismissed = useAppStore((s) => s.setupGuideSidebarDismissed)
+  const setupProgress = useSetupGuideProgress(!dismissed, false, false)
+  const show = !dismissed && setupProgress.ready && setupProgress.coreDoneCount < setupProgress.coreTotal
   const done = setupProgress.coreDoneCount
   const total = setupProgress.coreTotal
   return React.useMemo(() => (show ? { done, total } : null), [show, done, total])

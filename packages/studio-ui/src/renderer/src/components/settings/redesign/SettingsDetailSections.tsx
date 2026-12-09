@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState, type ComponentType } from 'react'
+import { Suspense, lazy, useMemo, type ComponentType } from 'react'
 import type { Translate } from '@/i18n/use-translate'
 import { translate } from '@/i18n/i18n'
 import { ActiveSettingsSectionProvider } from '../section-layout/SettingsSection'
@@ -7,6 +7,10 @@ import { getSettingsHostServerName, type SettingsRenderContext } from '../page/s
 import { PickedSettingsHostProvider } from '../host-scope/setting-scope-label'
 import { isBotsSettingsSection } from '../bots/bot-settings-section-ids'
 import { PROJECT_SETTINGS_SECTION_ID } from '../navigation/settings-navigation-types'
+import {
+  DelayedSettingsPaneSkeleton,
+  resolveSettingsSkeletonVariant
+} from './SettingsSkeletons'
 
 type LazySectionGroupProps = {
   context: SettingsRenderContext
@@ -257,25 +261,31 @@ function resolveLazySectionGroup(sectionId: string): LazySectionGroupComponent |
   return null
 }
 
-/** Anti-flicker fallback: delays 200ms so fast lazy chunks never flash a loading box. */
-function SettingsSectionLoadingFallback(): React.JSX.Element | null {
-  const [visible, setVisible] = useState(false)
-  useEffect(() => {
-    const timer = window.setTimeout(() => setVisible(true), 200)
-    return () => window.clearTimeout(timer)
-  }, [])
-  if (!visible) {
-    return null
+const SECTION_PREFETCH_BY_GROUP = new Map<LazySectionGroupComponent, () => Promise<unknown>>([
+  [LazyCapabilitySections, () => import('../page/settings-capability-section-renderers')],
+  [LazySetupWorkflowSections, () => import('../page/settings-setup-workflow-section-renderers')],
+  [LazyGitTaskSections, () => import('../page/settings-git-task-section-renderers')],
+  [LazyInterfacePrimarySections, () => import('../page/settings-interface-primary-section-renderers')],
+  [
+    LazyInterfaceSecondarySections,
+    () => import('../page/settings-interface-secondary-section-renderers')
+  ],
+  [LazyRemoteSecuritySections, () => import('../page/settings-remote-security-section-renderers')],
+  [LazyAdvancedSections, () => import('../page/settings-advanced-section-renderers')],
+  [LazyBotsSections, () => import('../bots/settings-bots-section-renderer')],
+  [LazyProjectSections, () => import('../page/settings-project-section-renderer')]
+])
+
+/** Warms the dynamic chunk for a detail section on sidebar hover/focus so navigation feels instant. */
+export function prefetchSettingsSectionGroup(sectionId: string): void {
+  const group = resolveLazySectionGroup(sectionId)
+  if (!group) {
+    return
   }
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="flex min-h-[10rem] items-center justify-center rounded-xl border border-border bg-card text-sm text-muted-foreground"
-    >
-      <span>Loading section…</span>
-    </div>
-  )
+  const loader = SECTION_PREFETCH_BY_GROUP.get(group)
+  if (loader) {
+    void loader().catch(() => {})
+  }
 }
 
 type SettingsDetailSectionsProps = {
@@ -312,7 +322,14 @@ export function SettingsDetailSections({
           value={model.isWebClient ? null : getSettingsHostServerName(model, t)}
         >
           {SectionGroup ? (
-            <Suspense fallback={<SettingsSectionLoadingFallback />}>
+            <Suspense
+              fallback={
+                <DelayedSettingsPaneSkeleton
+                  variant={resolveSettingsSkeletonVariant(sectionId)}
+                  label="Loading section"
+                />
+              }
+            >
               <SectionGroup context={detailContext} sectionId={sectionId} t={t} />
             </Suspense>
           ) : null}

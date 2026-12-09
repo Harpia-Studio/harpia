@@ -140,21 +140,21 @@ function SetupGuideModalContent({
         className="grid h-[min(780px,calc(100vh-2rem))] w-[min(1080px,calc(100vw-2rem))] max-w-none grid-rows-[auto_minmax(0,1fr)] gap-0 p-0 sm:max-w-none"
         tabIndex={-1}
       >
-        {/* Label Hide separately from Close; small layouts retain the sidebar’s hide control. */}
+        {/* Allow users to skip onboarding completely; once skipped or finished, it stays hidden. */}
         {setupGuideSidebarDismissed ? null : (
           <Button
             type="button"
             variant="ghost"
             size="xs"
             onClick={handleHideFromSidebar}
-            className="absolute right-11 top-3.5 hidden sm:inline-flex"
+            className="absolute right-11 top-3.5 inline-flex rounded-md text-muted-foreground hover:text-foreground"
           >
-            {t('auto.components.setup.guide.SetupGuideModal.f3b5ffb2a6', 'Hide checklist')}
+            {t('harpia.onboarding.skipAction', 'Skip onboarding')}
           </Button>
         )}
         <DialogHeader className="gap-1 border-b border-border px-7 py-4">
           <DialogTitle className="text-lg">
-            {t('auto.components.setup.guide.SetupGuideModal.48a9e5ef2d', 'Getting started')}
+            {t('harpia.onboarding.title', 'Onboarding')}
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
             {t(
