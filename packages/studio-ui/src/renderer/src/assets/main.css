@@ -539,12 +539,12 @@
   --harpia-canvas: #18181a;
   --harpia-rust: #d9531e;
   --harpia-rust-fill: #c94917;
-  --harpia-rust-ink: #f07a4b;
-  --harpia-rust-soft: rgb(217 83 30 / 0.14);
-  --harpia-rust-ring: rgb(217 83 30 / 0.42);
-  --background: #1d1d20;
-  --editor-surface: #1e1e21;
-  --foreground: #f4f4f5;
+  --harpia-rust-ink: #f38759;
+  --harpia-rust-soft: rgb(217 83 30 / 0.16);
+  --harpia-rust-ring: rgb(217 83 30 / 0.45);
+  --background: #22262b;
+  --editor-surface: #22262b;
+  --foreground: #eceff2;
   --chat-canvas-mix: 5%;
   --chat-foreground-mix: 88%;
   --chat-strong-mix: 98%;
@@ -562,27 +562,27 @@
   --chat-composer-border-mix: 9%;
   --chat-selection-mix: 40%;
   --chat-content-max-width: 46rem;
-  --card: #252529;
-  --card-foreground: #f4f4f5;
+  --card: #2c3138;
+  --card-foreground: #eceff2;
   --brand-mark: #fff;
-  --brand-mark-foreground: #18181a;
-  --popover: #252529;
-  --popover-foreground: #f4f4f5;
-  --floating-surface: rgba(24, 24, 26, 0.86);
-  --dialog-surface: rgba(37, 37, 41, 0.98);
-  --floating-border-default: rgb(255 255 255 / 0.14);
-  --menu-border-default: rgb(255 255 255 / 0.1);
-  --menu-separator-default: rgb(255 255 255 / 0.1);
-  --primary: #f4f4f5;
-  --primary-foreground: #1d1d20;
-  --secondary: #2e2e34;
-  --secondary-foreground: #f4f4f5;
-  --muted: #2e2e34;
-  --muted-foreground: #9a9aa3;
-  --accent: #35353c;
-  --accent-foreground: #f4f4f5;
-  --border: rgb(255 255 255 / 0.08);
-  --input: rgb(255 255 255 / 0.14);
+  --brand-mark-foreground: #1d2024;
+  --popover: #2c3138;
+  --popover-foreground: #eceff2;
+  --floating-surface: rgba(34, 38, 43, 0.9);
+  --dialog-surface: rgba(44, 49, 56, 0.98);
+  --floating-border-default: rgb(255 255 255 / 0.16);
+  --menu-border-default: rgb(255 255 255 / 0.12);
+  --menu-separator-default: rgb(255 255 255 / 0.12);
+  --primary: #eceff2;
+  --primary-foreground: #1f2226;
+  --secondary: #353b43;
+  --secondary-foreground: #eceff2;
+  --muted: #353b43;
+  --muted-foreground: #b4bac2;
+  --accent: #3d444d;
+  --accent-foreground: #eceff2;
+  --border: #3e454e;
+  --input: #4a525b;
   --ring: #d9531e;
   --terminal-pane-locate: var(--color-blue-400);
   --ai-action-accent: var(--color-violet-400);
@@ -602,22 +602,21 @@
   --chart-4: var(--color-blue-700);
   --chart-5: var(--color-blue-800);
   /* Mirror light mode’s lifted worktree sidebar above the dark canvas. */
-  --worktree-sidebar: #27272b;
-  --worktree-sidebar-foreground: #f4f4f5;
-  --worktree-sidebar-accent: #323238;
-  --worktree-sidebar-accent-foreground: #f4f4f5;
-  /* Match --border / --sidebar-border (8%) so the left sidebar's divider lines
-     aren't brighter than the rest of the UI in dark mode (#5906). */
-  --worktree-sidebar-border: rgb(255 255 255 / 0.08);
-  --worktree-sidebar-section-divider: rgb(255 255 255 / 0.14);
+  --worktree-sidebar: #272c32;
+  --worktree-sidebar-foreground: #eceff2;
+  --worktree-sidebar-accent: #353b43;
+  --worktree-sidebar-accent-foreground: #eceff2;
+  /* Match --border / --sidebar-border so the left sidebar's divider lines stay balanced. */
+  --worktree-sidebar-border: #3e454e;
+  --worktree-sidebar-section-divider: #4a525b;
   --worktree-sidebar-ring: #d9531e;
   --sidebar-seam-border: none;
-  --sidebar: #232327;
-  --sidebar-foreground: #f4f4f5;
+  --sidebar: #272c32;
+  --sidebar-foreground: #eceff2;
   --sidebar-primary: #d9531e;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #2e2e34;
-  --sidebar-accent-foreground: #f4f4f5;
+  --sidebar-accent: #353b43;
+  --sidebar-accent-foreground: #eceff2;
   --sidebar-border: rgb(255 255 255 / 0.08);
   --sidebar-ring: #d9531e;
   --terminal-pane-title-on-dark-fg: rgb(255 255 255 / 0.49);
@@ -2872,6 +2871,68 @@ html.native-shell .app-layout {
   .palette-skeleton-bar::after {
     animation: none;
     display: none;
+  }
+}
+
+/* Harpia Settings & Workspace Skeleton Loader — GPU-composited transform sweep. */
+.harpia-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+.harpia-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--foreground) 8%, transparent) 50%,
+    transparent 100%
+  );
+  animation: orca-palette-skeleton-shimmer 1.45s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+
+@keyframes harpia-top-loader-sweep {
+  0% {
+    transform: translateX(-100%) scaleX(0.35);
+  }
+  50% {
+    transform: translateX(35%) scaleX(0.55);
+  }
+  100% {
+    transform: translateX(135%) scaleX(0.35);
+  }
+}
+
+.harpia-top-loader-track {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--harpia-rust) 16%, transparent);
+}
+
+.harpia-top-loader-bar {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  transform-origin: left center;
+  background: var(--harpia-rust);
+  animation: harpia-top-loader-sweep 1.25s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .harpia-skeleton::after {
+    animation: none;
+    display: none;
+  }
+
+  .harpia-top-loader-bar {
+    animation: none;
+    transform: none;
+    opacity: 0.65;
   }
 }
 
@@ -5738,4 +5799,77 @@ body[data-tab-create-menu-open] [data-contextual-tour-overlay='workspace-agent-s
 /* Holding Alt fades the browser annotate palette so the page under it can be picked; its own tooltips go too. */
 :root[data-browser-annotate-see-through] [data-annotate-palette-tooltip] {
   display: none;
+}
+
+/* Lightweight compositor-only motion for the AppRail Profile submenu. */
+@keyframes harpia-profile-menu-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-6px, 4px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes harpia-profile-menu-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-4px, 2px, 0) scale(0.97);
+  }
+}
+
+.harpia-profile-menu-motion {
+  transform-origin: bottom left;
+}
+
+.harpia-profile-menu-motion[data-state='open'] {
+  animation: harpia-profile-menu-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.harpia-profile-menu-motion[data-state='closed'] {
+  animation: harpia-profile-menu-out 110ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .harpia-profile-menu-motion[data-state='open'],
+  .harpia-profile-menu-motion[data-state='closed'],
+  .harpia-approval-backdrop-motion,
+  .harpia-approval-dialog-motion {
+    animation: none;
+  }
+}
+
+/* Lightweight compositor-only motion for the Human Authorization modal. */
+@keyframes harpia-approval-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes harpia-approval-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.harpia-approval-backdrop-motion {
+  animation: harpia-approval-backdrop-in 120ms ease-out both;
+}
+
+.harpia-approval-dialog-motion {
+  animation: harpia-approval-dialog-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

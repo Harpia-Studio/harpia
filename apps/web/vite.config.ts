@@ -1,7 +1,30 @@
 import { resolve } from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import {
+  renderBootSplashMarkup,
+  renderBootSplashStyles,
+  renderBootSplashThemeScript,
+} from "../../packages/brand/src/boot-splash.ts";
+
+function harpiaBootSplashPlugin(): Plugin {
+  const styles = renderBootSplashStyles();
+  const themeScript = renderBootSplashThemeScript();
+  const markup = renderBootSplashMarkup();
+  return {
+    name: "harpia-boot-splash",
+    transformIndexHtml(html, ctx) {
+      const target = (ctx.filename ?? ctx.path ?? "").replace(/\\/g, "/");
+      if (!target.endsWith("/index.html") && target !== "index.html") {
+        return html;
+      }
+      return html
+        .replace("</head>", `  ${styles}\n  ${themeScript}\n  </head>`)
+        .replace("<body>", `<body>\n    ${markup}`);
+    },
+  };
+}
 
 const backendUrl = process.env.VITE_HARPIA_BACKEND_URL?.trim() || "http://127.0.0.1:4173";
 const rawChannel = (process.env.HARPIA_CHANNEL ?? process.env.HARPIA_BUILD_CHANNEL ?? "prod").trim().toLowerCase();
@@ -40,7 +63,7 @@ function studioManualChunks(id: string): string | undefined {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [harpiaBootSplashPlugin(), react(), tailwindcss()],
   define: {
     __HARPIA_CHANNEL__: JSON.stringify(buildChannel),
     ORCA_BUILD_COMMIT: JSON.stringify(`harpia-${buildChannel}`),

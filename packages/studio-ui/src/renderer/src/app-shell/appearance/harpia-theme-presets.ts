@@ -57,17 +57,17 @@ export const BUILTIN_DARK_PRESETS: readonly HarpiaThemePreset[] = [
   {
     id: 'harpia-graphite',
     name: 'Harpia Graphite',
-    description: 'Neutral charcoal gray with signature Rust accent.',
+    description: 'Lifted soft graphite dark mode tuned for bright rooms, with signature Rust accent.',
     mode: 'dark',
     builtIn: true,
     colors: {
-      canvas: '#18181A',
-      background: '#1D1D20',
-      sidebar: '#232327',
-      surface: '#252529',
-      elevated: '#2E2E34',
-      foreground: '#F4F4F5',
-      mutedForeground: '#9A9AA3',
+      canvas: '#1D2024',
+      background: '#22262B',
+      sidebar: '#272C32',
+      surface: '#2C3138',
+      elevated: '#353B43',
+      foreground: '#ECEFF2',
+      mutedForeground: '#B4BAC2',
       accent: '#D9531E'
     }
   },
@@ -684,6 +684,23 @@ export function applyHarpiaPresetToDocument(
   const tokens = buildCssTokensForPreset(preset)
   for (const [key, value] of Object.entries(tokens)) {
     root.style.setProperty(key, value)
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(
+        'harpia.bootTheme.v1',
+        JSON.stringify({
+          mode: preset.mode,
+          bg: preset.colors.canvas,
+          border: tokens['--border'] || (preset.mode === 'dark' ? '#30363f' : '#d4d4d8'),
+          fg: preset.colors.foreground,
+          muted: preset.colors.mutedForeground,
+          accent: preset.colors.accent
+        })
+      )
+    }
+  } catch {
+    // Storage unavailable (private/sandboxed contexts).
   }
 }
 
