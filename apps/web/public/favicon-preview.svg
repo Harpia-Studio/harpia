@@ -1,52 +1,81 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" fill="none">
   <title>Harpia Studio (preview)</title>
-  <rect width="1000" height="1000" rx="210" ry="210" fill="#0F1115"/>
-  <g id="harpia-mark">
-    <g id="harpia-facets">
-      <polygon id="cheek-upper-shadow-left" points="304,474 347,485 367,535 394,549 429,542 440,567 378,579 397,563 354,543 336,504 302,480" fill="#A2AAB6"/>
-      <polygon id="cheek-upper-shadow-right" points="698,480 664,504 646,543 603,563 622,579 560,567 571,542 606,549 633,535 653,485 696,474" fill="#A2AAB6"/>
-      <polygon id="cheek-lower-shadow-left" points="367,588 392,614 424,629 347,658 325,670 351,609 312,614 302,601" fill="#A2AAB6"/>
-      <polygon id="cheek-lower-shadow-right" points="698,601 688,614 649,609 675,670 653,658 576,629 608,614 633,588" fill="#A2AAB6"/>
-      <polygon id="beard-silver-chevron" points="500,768 418,679 422,650 360,670 408,814 414,711 500,814 586,711 592,814 640,670 578,650 582,679" fill="#A2AAB6"/>
-      <polygon id="crest-plume-1-inner-left" points="343,133 435,363 421,356 346,255 335,240 324,195" fill="#FFFFFF"/>
-      <polygon id="crest-plume-1-inner-right" points="676,195 665,240 654,255 579,356 565,363 657,133" fill="#FFFFFF"/>
-      <polygon id="crest-plume-2-tall-left" points="234,104 388,355 372,370 259,261 224,196" fill="#FFFFFF"/>
-      <polygon id="crest-plume-2-tall-right" points="776,196 741,261 628,370 612,355 766,104" fill="#FFFFFF"/>
-      <polygon id="crest-plume-3-mid-left" points="175,202 360,381 344,396 306,377 242,336 191,284" fill="#FFFFFF"/>
-      <polygon id="crest-plume-3-mid-right" points="809,284 758,336 694,377 656,396 640,381 825,202" fill="#FFFFFF"/>
-      <polygon id="crest-plume-4-outer-left" points="162,303 300,391 308,410 246,397 236,395 194,368" fill="#FFFFFF"/>
-      <polygon id="crest-plume-4-outer-right" points="806,368 764,395 754,397 692,410 700,391 838,303" fill="#FFFFFF"/>
-      <polygon id="crest-plume-5-lower-left" points="191,394 321,446 266,448 223,438" fill="#FFFFFF"/>
-      <polygon id="crest-plume-5-lower-right" points="777,438 734,448 679,446 809,394" fill="#FFFFFF"/>
-      <polygon id="beak-lower-wing-left" points="393,595 442,609 469,644 434,623 400,603" fill="#FFFFFF"/>
-      <polygon id="beak-lower-wing-right" points="600,603 566,623 531,644 558,609 607,595" fill="#FFFFFF"/>
-      <polygon id="cheek-outer-tuft-left" points="269,468 287,473 262,528 278,555 218,582" fill="#FFFFFF"/>
-      <polygon id="cheek-outer-tuft-right" points="782,582 722,555 738,528 713,473 731,468" fill="#FFFFFF"/>
-      <polygon id="cheek-main-plane-left" points="302,480 336,504 354,543 397,563 367,588 302,601 312,576 282,528" fill="#FFFFFF"/>
-      <polygon id="cheek-main-plane-right" points="718,528 688,576 698,601 633,588 603,563 646,543 664,504 698,480" fill="#FFFFFF"/>
-      <polygon id="cheek-ruff-feather-left" points="286,566 294,579 276,618 312,614 307,708 325,670 347,658 314,790 271,703 289,648 232,695 252,588" fill="#FFFFFF"/>
-      <polygon id="cheek-ruff-feather-right" points="748,588 768,695 711,648 729,703 686,790 653,658 675,670 693,708 688,614 724,618 706,579 714,566" fill="#FFFFFF"/>
-      <polygon id="beard-side-fang-left" points="360,670 408,814 406,837 341,753" fill="#FFFFFF"/>
-      <polygon id="beard-side-fang-right" points="659,753 594,837 592,814 640,670" fill="#FFFFFF"/>
-      <polygon id="crown" points="500,306 435,319 460,396 404,368 352,418 324,403 346,449 454,513 500,482 546,513 654,449 676,403 648,418 596,368 540,396 565,319" fill="#FFFFFF"/>
-      <path id="eye-left" d="M 375.72,486.43 A 30.5,30.5 0 1 0 427.95,517.77 L 416.78,511.07 A 17.5,17.5 0 1 1 386.9,493.14 Z" fill="#FFFFFF"/>
-      <path id="eye-right" d="M 624.28,486.43 A 30.5,30.5 0 1 1 572.05,517.77 L 583.22,511.07 A 17.5,17.5 0 1 0 613.1,493.14 Z" fill="#FFFFFF"/>
-      <path id="beak" d="M 500,501 L 463,526 L 448,576 L 395,587 L 447,601 L 476,632 L 500,704 L 524,632 L 553,601 L 605,587 L 552,576 L 537,526 Z M 473,543 C 466,544 462,554 460,570 L 477,558 C 478,548 477,543 473,543 Z M 527,543 C 534,544 538,554 540,570 L 523,558 C 522,548 523,543 527,543 Z" fill="#FFFFFF" fill-rule="evenodd"/>
-      <polygon id="beard-chin-apex" points="500,814 414,711 412,750 427,803 500,886 573,803 588,750 586,711" fill="#FFFFFF"/>
-      <polygon id="crest-accent-inner-left" points="346,255 421,356 400,348" fill="#D9531E"/>
-      <polygon id="crest-accent-inner-right" points="600,348 579,356 654,255" fill="#D9531E"/>
-      <polygon id="crest-accent-outer-left" points="246,397 308,410 314,427" fill="#D9531E"/>
-      <polygon id="crest-accent-outer-right" points="686,427 692,410 754,397" fill="#D9531E"/>
-      <polygon id="crest-accent-lower-left" points="266,448 321,446 327,464" fill="#D9531E"/>
-      <polygon id="crest-accent-lower-right" points="673,464 679,446 734,448" fill="#D9531E"/>
-      <polygon id="cheek-accent-dart-left" points="351,609 325,670 307,708 312,614" fill="#D9531E"/>
-      <polygon id="cheek-accent-dart-right" points="688,614 693,708 675,670 649,609" fill="#D9531E"/>
+  <defs>
+    <linearGradient id="harpia-rim-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#768094"/>
+      <stop offset="25%" stop-color="#3E4452"/>
+      <stop offset="70%" stop-color="#191C22"/>
+      <stop offset="100%" stop-color="#050608"/>
+    </linearGradient>
+    <linearGradient id="harpia-plate-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#383F4C"/>
+      <stop offset="35%" stop-color="#1B1F27"/>
+      <stop offset="75%" stop-color="#0E1015"/>
+      <stop offset="100%" stop-color="#050608"/>
+    </linearGradient>
+    <radialGradient id="harpia-plate-sheen" cx="50%" cy="18%" r="60%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.02"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="36" y="56" width="928" height="928" rx="210" fill="#000000" fill-opacity="0.34"/>
+  <rect x="36" y="46" width="928" height="928" rx="210" fill="#000000" fill-opacity="0.26"/>
+  <rect x="36" y="36" width="928" height="928" rx="210" fill="url(#harpia-rim-grad)"/>
+  <rect x="47" y="47" width="906" height="906" rx="201" fill="url(#harpia-plate-bg)"/>
+  <rect x="47" y="47" width="906" height="906" rx="201" fill="url(#harpia-plate-sheen)"/>
+  <g transform="translate(110, 120) scale(0.78)" opacity="0.55">
+    <polygon points="500,290 431,301 358,125 349,118 333,120 314,171 300,176 249,96 233,88 218,99 206,191 192,196 174,186 159,197 172,276 166,286 148,294 145,305 178,373 174,394 178,406 213,452 242,460 249,471 201,581 204,592 225,601 231,611 215,692 218,705 231,712 247,707 258,714 304,804 320,806 335,789 347,789 396,851 412,853 425,840 435,839 490,900 500,903 510,900 565,839 575,840 588,853 604,851 653,789 665,789 680,806 696,804 742,714 753,707 769,712 782,705 785,692 769,611 775,601 796,592 799,581 751,471 758,460 787,452 822,406 826,394 822,373 855,305 852,294 834,286 828,276 841,197 826,186 808,196 794,191 782,99 767,88 751,96 700,176 686,171 667,120 651,118 642,125 569,301" fill="#000000"/>
+  </g>
+  <g transform="translate(110, 106) scale(0.78)">
+    <g id="harpia-mark">
+      <g id="harpia-facets">
+        <polygon id="cheek-upper-shadow-left" points="304,474 347,485 367,535 394,549 429,542 440,567 378,579 397,563 354,543 336,504 302,480" fill="#A2AAB6"/>
+        <polygon id="cheek-upper-shadow-right" points="698,480 664,504 646,543 603,563 622,579 560,567 571,542 606,549 633,535 653,485 696,474" fill="#A2AAB6"/>
+        <polygon id="cheek-lower-shadow-left" points="367,588 392,614 424,629 347,658 325,670 351,609 312,614 302,601" fill="#A2AAB6"/>
+        <polygon id="cheek-lower-shadow-right" points="698,601 688,614 649,609 675,670 653,658 576,629 608,614 633,588" fill="#A2AAB6"/>
+        <polygon id="beard-silver-chevron" points="500,768 418,679 422,650 360,670 408,814 414,711 500,814 586,711 592,814 640,670 578,650 582,679" fill="#A2AAB6"/>
+        <polygon id="crest-plume-1-inner-left" points="343,133 435,363 421,356 346,255 335,240 324,195" fill="#FFFFFF"/>
+        <polygon id="crest-plume-1-inner-right" points="676,195 665,240 654,255 579,356 565,363 657,133" fill="#FFFFFF"/>
+        <polygon id="crest-plume-2-tall-left" points="234,104 388,355 372,370 259,261 224,196" fill="#FFFFFF"/>
+        <polygon id="crest-plume-2-tall-right" points="776,196 741,261 628,370 612,355 766,104" fill="#FFFFFF"/>
+        <polygon id="crest-plume-3-mid-left" points="175,202 360,381 344,396 306,377 242,336 191,284" fill="#FFFFFF"/>
+        <polygon id="crest-plume-3-mid-right" points="809,284 758,336 694,377 656,396 640,381 825,202" fill="#FFFFFF"/>
+        <polygon id="crest-plume-4-outer-left" points="162,303 300,391 308,410 246,397 236,395 194,368" fill="#FFFFFF"/>
+        <polygon id="crest-plume-4-outer-right" points="806,368 764,395 754,397 692,410 700,391 838,303" fill="#FFFFFF"/>
+        <polygon id="crest-plume-5-lower-left" points="191,394 321,446 266,448 223,438" fill="#FFFFFF"/>
+        <polygon id="crest-plume-5-lower-right" points="777,438 734,448 679,446 809,394" fill="#FFFFFF"/>
+        <polygon id="beak-lower-wing-left" points="393,595 442,609 469,644 434,623 400,603" fill="#FFFFFF"/>
+        <polygon id="beak-lower-wing-right" points="600,603 566,623 531,644 558,609 607,595" fill="#FFFFFF"/>
+        <polygon id="cheek-outer-tuft-left" points="269,468 287,473 262,528 278,555 218,582" fill="#FFFFFF"/>
+        <polygon id="cheek-outer-tuft-right" points="782,582 722,555 738,528 713,473 731,468" fill="#FFFFFF"/>
+        <polygon id="cheek-main-plane-left" points="302,480 336,504 354,543 397,563 367,588 302,601 312,576 282,528" fill="#FFFFFF"/>
+        <polygon id="cheek-main-plane-right" points="718,528 688,576 698,601 633,588 603,563 646,543 664,504 698,480" fill="#FFFFFF"/>
+        <polygon id="cheek-ruff-feather-left" points="286,566 294,579 276,618 312,614 307,708 325,670 347,658 314,790 271,703 289,648 232,695 252,588" fill="#FFFFFF"/>
+        <polygon id="cheek-ruff-feather-right" points="748,588 768,695 711,648 729,703 686,790 653,658 675,670 693,708 688,614 724,618 706,579 714,566" fill="#FFFFFF"/>
+        <polygon id="beard-side-fang-left" points="360,670 408,814 406,837 341,753" fill="#FFFFFF"/>
+        <polygon id="beard-side-fang-right" points="659,753 594,837 592,814 640,670" fill="#FFFFFF"/>
+        <polygon id="crown" points="500,306 435,319 460,396 404,368 352,418 324,403 346,449 454,513 500,482 546,513 654,449 676,403 648,418 596,368 540,396 565,319" fill="#FFFFFF"/>
+        <path id="eye-left" d="M 375.72,486.43 A 30.5,30.5 0 1 0 427.95,517.77 L 416.78,511.07 A 17.5,17.5 0 1 1 386.9,493.14 Z" fill="#FFFFFF"/>
+        <path id="eye-right" d="M 624.28,486.43 A 30.5,30.5 0 1 1 572.05,517.77 L 583.22,511.07 A 17.5,17.5 0 1 0 613.1,493.14 Z" fill="#FFFFFF"/>
+        <path id="beak" d="M 500,501 L 463,526 L 448,576 L 395,587 L 447,601 L 476,632 L 500,704 L 524,632 L 553,601 L 605,587 L 552,576 L 537,526 Z M 473,543 C 466,544 462,554 460,570 L 477,558 C 478,548 477,543 473,543 Z M 527,543 C 534,544 538,554 540,570 L 523,558 C 522,548 523,543 527,543 Z" fill="#FFFFFF" fill-rule="evenodd"/>
+        <polygon id="beard-chin-apex" points="500,814 414,711 412,750 427,803 500,886 573,803 588,750 586,711" fill="#FFFFFF"/>
+        <polygon id="crest-accent-inner-left" points="346,255 421,356 400,348" fill="#D9531E"/>
+        <polygon id="crest-accent-inner-right" points="600,348 579,356 654,255" fill="#D9531E"/>
+        <polygon id="crest-accent-outer-left" points="246,397 308,410 314,427" fill="#D9531E"/>
+        <polygon id="crest-accent-outer-right" points="686,427 692,410 754,397" fill="#D9531E"/>
+        <polygon id="crest-accent-lower-left" points="266,448 321,446 327,464" fill="#D9531E"/>
+        <polygon id="crest-accent-lower-right" points="673,464 679,446 734,448" fill="#D9531E"/>
+        <polygon id="cheek-accent-dart-left" points="351,609 325,670 307,708 312,614" fill="#D9531E"/>
+        <polygon id="cheek-accent-dart-right" points="688,614 693,708 675,670 649,609" fill="#D9531E"/>
+      </g>
     </g>
   </g>
   <g id="channel-badge">
-    <rect x="502" y="722" width="464" height="238" rx="52" fill="#0F1115"/>
-    <rect x="516" y="736" width="436" height="210" rx="42" fill="#EAB308"/>
-    <g id="channel-badge-label" transform="translate(564, 784.98) scale(1.02)" fill="#0F1115">
+    <rect x="496" y="696" width="414" height="212" rx="58" fill="#080A0D"/>
+    <rect x="508" y="708" width="390" height="188" rx="48" fill="#EAB308"/>
+    <rect x="511" y="711" width="384" height="182" rx="45" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="6"/>
+    <g id="channel-badge-label" transform="translate(552, 752.24) scale(0.9)" fill="#0F1115">
       <g transform="translate(0, 0)">
         <path d="M 0,0 H 22 V 110 H 0 Z"/>
         <path d="M 22,0 L 63,0 A 39,39 0 0 1 63,78 L 42,78 L 33,58 L 63,58 A 19,19 0 0 0 63,20 L 22,20 Z"/>

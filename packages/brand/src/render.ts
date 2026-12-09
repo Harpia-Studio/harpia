@@ -47,8 +47,13 @@ export interface RenderMarkOptions {
 export interface RenderAppIconOptions {
   readonly channel?: BrandChannel
   readonly size?: number
-  /** Corner radius in 1000-unit artboard space (0 for full-bleed square, 210 for rounded icon) */
+  /**
+   * Plate corner radius in 1000-unit artboard space.
+   * Defaults to 192 (macOS/Ubuntu squircle proportion inside the safe-zone inset).
+   */
   readonly cornerRadius?: number
+  /** Outer transparent safe-zone inset around the squircle plate (default 76). */
+  readonly inset?: number
 }
 
 function shapeFill(shape: MarkShape, palette: MarkPalette): { fill: string; opacity?: number } {
@@ -206,34 +211,138 @@ export function renderMarkSvg(options: RenderMarkOptions = {}): string {
   return `${lines.join('\n')}\n`
 }
 
-/** Render the desktop/mobile app icon SVG for a release channel (prod, preview, dev). */
+/**
+ * Render the OS desktop/mobile dock app icon SVG for a release channel.
+ *
+ * Uses a continuous macOS/Linux squircle silhouette with transparent outer
+ * breathing room, subtle studio gradient dome, specular bevel rim, and gentle
+ * inner elevation so the Harpia mark feels sculpted rather than a flat square.
+ */
 export function renderAppIconSvg(options: RenderAppIconOptions = {}): string {
   const channel = options.channel ?? 'prod'
   const sizeAttr =
     options.size !== undefined ? ` width="${options.size}" height="${options.size}"` : ''
-  const rxAttr =
-    options.cornerRadius && options.cornerRadius > 0
-      ? ` rx="${fmt(options.cornerRadius)}" ry="${fmt(options.cornerRadius)}"`
-      : ''
-
+  const inset = options.inset ?? 76
+  const plateSize = ARTBOARD.size - inset * 2
+  const rx = options.cornerRadius ?? 192
   const palette = MARK_PALETTES.dark
+
+  // Optically center the eagle boldly inside the squircle plate
+  const markScale = 0.78
+  const markX = (ARTBOARD.size - ARTBOARD.size * markScale) / 2
+  const markY = (ARTBOARD.size - ARTBOARD.size * markScale) / 2 - 4
+
   const lines: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ARTBOARD.size} ${ARTBOARD.size}"${sizeAttr} fill="none">`,
     `  <title>Harpia Studio (${channel})</title>`,
-    `  <rect width="${ARTBOARD.size}" height="${ARTBOARD.size}"${rxAttr} fill="${BRAND_COLORS.charcoal}"/>`,
-    indent(renderMarkGroup(palette, { includeBacking: false, id: 'harpia-mark' }), 2),
+    '  <defs>',
+    // Outer metallic bevel ring gradient (objectBoundingBox percentages work in ALL SVG renderers including ImageMagick)
+    '    <linearGradient id="harpia-rim-grad" x1="0%" y1="0%" x2="0%" y2="100%">',
+    '      <stop offset="0%" stop-color="#768094"/>',
+    '      <stop offset="25%" stop-color="#3E4452"/>',
+    '      <stop offset="70%" stop-color="#191C22"/>',
+    '      <stop offset="100%" stop-color="#050608"/>',
+    '    </linearGradient>',
+    // Sculpted obsidian dome gradient matching native macOS/Ubuntu dark glass icons
+    '    <linearGradient id="harpia-plate-bg" x1="0%" y1="0%" x2="0%" y2="100%">',
+    '      <stop offset="0%" stop-color="#383F4C"/>',
+    '      <stop offset="35%" stop-color="#1B1F27"/>',
+    '      <stop offset="75%" stop-color="#0E1015"/>',
+    '      <stop offset="100%" stop-color="#050608"/>',
+    '    </linearGradient>',
+    // Subtle overhead studio spotlight behind the eagle crown
+    '    <radialGradient id="harpia-plate-sheen" cx="50%" cy="18%" r="60%">',
+    '      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>',
+    '      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.02"/>',
+    '      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>',
+    '    </radialGradient>',
+    '  </defs>',
+    // Soft ambient drop shadow beneath the squircle
+    `  <rect x="${fmt(inset)}" y="${fmt(inset + 20)}" width="${fmt(plateSize)}" height="${fmt(plateSize)}" rx="${fmt(rx)}" fill="#000000" fill-opacity="0.34"/>`,
+    `  <rect x="${fmt(inset)}" y="${fmt(inset + 10)}" width="${fmt(plateSize)}" height="${fmt(plateSize)}" rx="${fmt(rx)}" fill="#000000" fill-opacity="0.26"/>`,
+    // Outer metallic bevel shell
+    `  <rect x="${fmt(inset)}" y="${fmt(inset)}" width="${fmt(plateSize)}" height="${fmt(plateSize)}" rx="${fmt(rx)}" fill="url(#harpia-rim-grad)"/>`,
+    // Inner sculpted obsidian squircle plate inset by 11px to reveal the crisp metallic rim
+    `  <rect x="${fmt(inset + 11)}" y="${fmt(inset + 11)}" width="${fmt(plateSize - 22)}" height="${fmt(plateSize - 22)}" rx="${fmt(Math.max(0, rx - 9))}" fill="url(#harpia-plate-bg)"/>`,
+    `  <rect x="${fmt(inset + 11)}" y="${fmt(inset + 11)}" width="${fmt(plateSize - 22)}" height="${fmt(plateSize - 22)}" rx="${fmt(Math.max(0, rx - 9))}" fill="url(#harpia-plate-sheen)"/>`,
+    // Soft elevation shadow directly behind the Harpia mark
+    `  <g transform="translate(${fmt(markX)}, ${fmt(markY + 14)}) scale(${fmt(markScale)})" opacity="0.55">`,
+    `    <polygon points="${polyPoints(SILHOUETTE_BACKING)}" fill="#000000"/>`,
+    '  </g>',
+    // Crisp Harpia Eagle mark
+    `  <g transform="translate(${fmt(markX)}, ${fmt(markY)}) scale(${fmt(markScale)})">`,
+    indent(renderMarkGroup(palette, { includeBacking: false, id: 'harpia-mark' }), 4),
+    '  </g>',
   ]
 
   if (channel !== 'prod') {
     const badge = CHANNEL_BADGES[channel]
     const badgeLayout = layoutVectorText(badge.label, 1.15)
-    const badgeW = 436
-    const badgeH = 210
-    const badgeX = 516
-    const badgeY = 736
-    const badgeRx = 42
-    // Scale pure-vector label to fit crisply inside the pill badge
-    const labelScale = Math.min((badgeW - 96) / badgeLayout.width, (badgeH - 84) / badgeLayout.height)
+    const badgeW = 390
+    const badgeH = 188
+    const badgeX = 508
+    const badgeY = 708
+    const badgeRx = 48
+    const labelScale = Math.min((badgeW - 88) / badgeLayout.width, (badgeH - 76) / badgeLayout.height)
+    const labelW = badgeLayout.width * labelScale
+    const labelH = badgeLayout.height * labelScale
+    const labelX = badgeX + (badgeW - labelW) / 2
+    const labelY = badgeY + (badgeH - labelH) / 2
+
+    lines.push('  <g id="channel-badge">')
+    lines.push(
+      `    <rect x="${badgeX - 12}" y="${badgeY - 12}" width="${badgeW + 24}" height="${badgeH + 24}" rx="${badgeRx + 10}" fill="#080A0D"/>`,
+    )
+    lines.push(
+      `    <rect x="${badgeX}" y="${badgeY}" width="${badgeW}" height="${badgeH}" rx="${badgeRx}" fill="${badge.fill}"/>`,
+    )
+    lines.push(
+      `    <rect x="${badgeX + 3}" y="${badgeY + 3}" width="${badgeW - 6}" height="${badgeH - 6}" rx="${badgeRx - 3}" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="6"/>`,
+    )
+    lines.push(
+      indent(
+        renderVectorTextGroup(badgeLayout, badge.ink, {
+          x: labelX,
+          y: labelY,
+          scale: labelScale,
+          id: 'channel-badge-label',
+        }),
+        4,
+      ),
+    )
+    lines.push('  </g>')
+  }
+
+  lines.push('</svg>')
+  return `${lines.join('\n')}\n`
+}
+
+/**
+ * Render a frameless transparent SVG logo for direct in-app embedding (titlebar,
+ * landing screen, onboarding, settings) with tight optical crop and zero card
+ * background so the app surface itself acts as the canvas.
+ */
+export function renderInAppLogoSvg(channel: BrandChannel = 'prod'): string {
+  const palette = MARK_PALETTES.transparent
+  // Tight balanced square viewBox framing the die-cut silhouette cleanly
+  const vbX = 90
+  const vbY = 76
+  const vbSize = 820
+  const lines: string[] = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbX} ${vbY} ${vbSize} ${vbSize}" fill="none">`,
+    `  <title>Harpia Studio (${channel})</title>`,
+    indent(renderMarkGroup(palette, { includeBacking: true, id: 'harpia-mark' }), 2),
+  ]
+
+  if (channel !== 'prod') {
+    const badge = CHANNEL_BADGES[channel]
+    const badgeLayout = layoutVectorText(badge.label, 1.1)
+    const badgeW = 330
+    const badgeH = 158
+    const badgeX = 560
+    const badgeY = 720
+    const badgeRx = 38
+    const labelScale = Math.min((badgeW - 72) / badgeLayout.width, (badgeH - 64) / badgeLayout.height)
     const labelW = badgeLayout.width * labelScale
     const labelH = badgeLayout.height * labelScale
     const labelX = badgeX + (badgeW - labelW) / 2
@@ -264,10 +373,11 @@ export function renderAppIconSvg(options: RenderAppIconOptions = {}): string {
   return `${lines.join('\n')}\n`
 }
 
-/** Render a crisp rounded-square browser/titlebar favicon SVG for any release channel. */
+/** Render a crisp browser tab favicon SVG for any release channel. */
 export function renderFaviconSvg(channel: BrandChannel = 'prod'): string {
   return renderAppIconSvg({
     channel,
+    inset: 36,
     cornerRadius: 210,
   })
 }

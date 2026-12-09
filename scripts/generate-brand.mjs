@@ -20,6 +20,7 @@ import {
   renderAppIconSvg,
   renderBannerSvg,
   renderFaviconSvg,
+  renderInAppLogoSvg,
   renderLockupSvg,
   renderMarkSvg,
   renderOgCardSvg,
@@ -74,10 +75,10 @@ const SVG_OUTPUTS = [
     'assets/brand/harpia-icon-blueprint.svg',
     renderMarkSvg({ theme: 'dark', blueprint: true, cornerRadius: 210, title: 'Harpia Blueprint' }),
   ],
-  ['packages/studio-ui/resources/logo.svg', renderFaviconSvg('prod')],
-  ['packages/studio-ui/resources/logo-prod.svg', renderFaviconSvg('prod')],
-  ['packages/studio-ui/resources/logo-preview.svg', renderFaviconSvg('preview')],
-  ['packages/studio-ui/resources/logo-dev.svg', renderFaviconSvg('dev')],
+  ['packages/studio-ui/resources/logo.svg', renderInAppLogoSvg('prod')],
+  ['packages/studio-ui/resources/logo-prod.svg', renderInAppLogoSvg('prod')],
+  ['packages/studio-ui/resources/logo-preview.svg', renderInAppLogoSvg('preview')],
+  ['packages/studio-ui/resources/logo-dev.svg', renderInAppLogoSvg('dev')],
   ['apps/web/public/favicon.svg', renderFaviconSvg('prod')],
   ['apps/web/public/favicon-preview.svg', renderFaviconSvg('preview')],
   ['apps/web/public/favicon-dev.svg', renderFaviconSvg('dev')],
@@ -128,47 +129,82 @@ function hasMagick() {
   return res.status === 0
 }
 
-if (!hasMagick()) {
+function hasPyRsvg() {
+  const res = spawnSync(
+    'python3',
+    ['-c', "import gi; gi.require_version('Rsvg','2.0'); from gi.repository import Rsvg; import cairo"],
+    { stdio: 'ignore' },
+  )
+  return res.status === 0
+}
+
+const USE_RSVG = hasPyRsvg()
+const HAS_MAGICK = hasMagick()
+
+if (!USE_RSVG && !HAS_MAGICK) {
   console.warn(
-    'WARN: ImageMagick (`magick`) not found on PATH; skipped PNG/ICO rasterization. SVGs are up to date.',
+    'WARN: Neither librsvg (python3 gi Rsvg+cairo) nor ImageMagick (`magick`) found; skipped PNG/ICO/WebP rasterization. SVGs are up to date.',
   )
   process.exit(0)
 }
+
+const PY_RSVG_SCRIPT = `
+import sys, gi, cairo
+gi.require_version('Rsvg', '2.0')
+from gi.repository import Rsvg
+
+src, dst, w, h = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+handle = Rsvg.Handle.new_from_file(src)
+surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+ctx = cairo.Context(surface)
+viewport = Rsvg.Rectangle()
+viewport.x = 0.0
+viewport.y = 0.0
+viewport.width = float(w)
+viewport.height = float(h)
+handle.render_document(ctx, viewport)
+surface.write_to_png(dst)
+`
 
 function rasterizePng(svgRelPath, outRelPath, width, height = width) {
   const src = resolve(ROOT, svgRelPath)
   const dst = resolve(ROOT, outRelPath)
   mkdirSync(dirname(dst), { recursive: true })
-  // Render at 2x density and filter down with Lanczos for crisp antialiased edges
-  execFileSync('magick', [
-    '-background',
-    'none',
-    '-density',
-    '288',
-    src,
-    '-resize',
-    `${width}x${height}!`,
-    '-strip',
-    `PNG32:${dst}`,
-  ])
+  if (USE_RSVG) {
+    execFileSync('python3', ['-c', PY_RSVG_SCRIPT, src, dst, String(width), String(height)])
+  } else {
+    execFileSync('magick', [
+      '-background',
+      'none',
+      '-density',
+      '288',
+      src,
+      '-resize',
+      `${width}x${height}!`,
+      '-strip',
+      `PNG32:${dst}`,
+    ])
+  }
   console.log(`png  ${outRelPath} (${width}x${height})`)
 }
 
-function rasterizeIco(svgRelPath, outRelPath) {
-  const src = resolve(ROOT, svgRelPath)
+function rasterizeIco(pngRelPath, outRelPath) {
+  if (!HAS_MAGICK) return
+  const src = resolve(ROOT, pngRelPath)
   const dst = resolve(ROOT, outRelPath)
   mkdirSync(dirname(dst), { recursive: true })
-  execFileSync('magick', [
-    '-background',
-    'none',
-    '-density',
-    '288',
-    src,
-    '-define',
-    'icon:auto-resize=256,128,64,48,32,24,16',
-    dst,
-  ])
+  execFileSync('magick', [src, '-define', 'icon:auto-resize=256,128,64,48,32,24,16', dst])
   console.log(`ico  ${outRelPath}`)
+}
+
+function rasterizeWebp(svgRelPath, outRelPath, size) {
+  if (!HAS_MAGICK) return
+  const dst = resolve(ROOT, outRelPath)
+  const tmpPng = `${dst}.tmp.png`
+  rasterizePng(svgRelPath, tmpPng, size, size)
+  execFileSync('magick', [tmpPng, '-strip', '-quality', '92', dst])
+  execFileSync('rm', ['-f', tmpPng])
+  console.log(`webp ${outRelPath} (${size}x${size})`)
 }
 
 // Desktop Tauri channel icon packs (prod / preview / dev)
@@ -179,31 +215,11 @@ for (const channel of ['prod', 'preview', 'dev']) {
   rasterizePng(svgSrc, `${dir}/128x128.png`, 128)
   rasterizePng(svgSrc, `${dir}/128x128@2x.png`, 256)
   rasterizePng(svgSrc, `${dir}/icon.png`, 512)
-  rasterizeIco(svgSrc, `${dir}/icon.ico`)
+  rasterizeIco(`${dir}/icon.png`, `${dir}/icon.ico`)
 }
 
-// Studio UI rounded app icons (replaces legacy placeholder & whale presets)
-rasterizePng('packages/studio-ui/resources/logo.svg', 'packages/studio-ui/resources/icon.png', 512)
-
-function rasterizeWebp(svgRelPath, outRelPath, size) {
-  const src = resolve(ROOT, svgRelPath)
-  const dst = resolve(ROOT, outRelPath)
-  mkdirSync(dirname(dst), { recursive: true })
-  execFileSync('magick', [
-    '-background',
-    'none',
-    '-density',
-    '288',
-    src,
-    '-resize',
-    `${size}x${size}!`,
-    '-strip',
-    '-quality',
-    '92',
-    dst,
-  ])
-  console.log(`webp ${outRelPath} (${size}x${size})`)
-}
+// Studio UI squircle app icon (Settings -> Appearance -> Classic preset)
+rasterizePng('assets/brand/harpia-icon-prod.svg', 'packages/studio-ui/resources/icon.png', 512)
 
 rasterizeWebp(
   'assets/brand/harpia-icon-light.svg',

@@ -190,7 +190,7 @@ export function TitlebarLeftControls({ layout }: { layout: AppChromeLayout }): R
                 className="titlebar-app-name flex items-center gap-1.5"
                 aria-label={t('auto.App.5096cbbc86', CHANNEL_APP_NAME)}
               >
-                <img src={CHANNEL_LOGO} alt="" aria-hidden className="h-[18px] w-[18px] shrink-0 rounded-[4px]" />
+                <img src={CHANNEL_LOGO} alt="" aria-hidden className="h-[20px] w-[20px] shrink-0 object-contain" />
                 <span className="titlebar-app-name-main">
                   {ACTIVE_CHANNEL === 'prod'
                     ? t('auto.App.5096cbbc86', 'Harpia')

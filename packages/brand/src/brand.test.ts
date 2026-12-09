@@ -112,7 +112,7 @@ describe('@harpia/brand geometric invariants', () => {
     expect(blueprint).not.toContain('NaN')
 
     const favicon = renderFaviconSvg()
-    expect(favicon).toContain(BRAND_COLORS.charcoal)
+    expect(favicon).toContain('harpia-plate-bg')
     expect(favicon).toContain('rx="210"')
   })
 

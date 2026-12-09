@@ -1,7 +1,15 @@
 import { ShortcutKeyCombo } from '../../ui/ShortcutKeyCombo'
 import type { ShortcutKeyComboDetails } from '@/lib/keyboard/useShortcutLabel'
-import logo from '../../../../../../resources/logo.svg'
-import { useTranslate } from '@/i18n/use-translate'
+import { HarpiaWordmark } from '@harpia/brand/react'
+import logoProd from '../../../../../../resources/logo-prod.svg'
+import logoPreview from '../../../../../../resources/logo-preview.svg'
+import logoDev from '../../../../../../resources/logo-dev.svg'
+
+declare const __HARPIA_CHANNEL__: string | undefined
+
+const ACTIVE_CHANNEL = typeof __HARPIA_CHANNEL__ === 'string' ? __HARPIA_CHANNEL__ : 'prod'
+const CHANNEL_LOGO =
+  ACTIVE_CHANNEL === 'dev' ? logoDev : ACTIVE_CHANNEL === 'preview' ? logoPreview : logoProd
 
 export type LandingShortcutItem = {
   id: string
@@ -14,15 +22,19 @@ export const LANDING_ACTION_BUTTON_CLASS =
 
 export function LandingBrand(): React.JSX.Element {
   return (
-    <>
-      <div
-        className="flex items-center justify-center size-20 rounded-2xl border border-border/80 shadow-lg shadow-black/40"
-        style={{ backgroundColor: '#0F1115' }}
-      >
-        <img src={logo} alt="Harpia Studio logo" className="size-12" />
-      </div>
-      <h1 className="text-4xl font-bold text-foreground tracking-tight">HARPIA</h1>
-    </>
+    <div className="flex flex-col items-center gap-3.5 select-none">
+      <img
+        src={CHANNEL_LOGO}
+        alt="Harpia Studio logo"
+        className="size-24 object-contain"
+      />
+      <HarpiaWordmark
+        height={30}
+        color="currentColor"
+        className="text-foreground"
+        title="HARPIA"
+      />
+    </div>
   )
 }
 

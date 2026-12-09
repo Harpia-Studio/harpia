@@ -25,11 +25,11 @@ import {
 import { openHelpLink } from './help-link-open'
 import type { HelpMenuDividers, SetupMilestones } from './help-menu-controller'
 
-const DOCS_URL = 'https://orca.dev/docs'
-const CHANGELOG_URL = 'https://orca.dev/changelog'
-const GITHUB_URL = 'https://github.com/stablyai/orca'
+const DOCS_URL = 'https://getharpia.dev/docs'
+const CHANGELOG_URL = 'https://getharpia.dev/changelog'
+const GITHUB_URL = 'https://github.com/Harpia-Studio/harpia'
 const DISCORD_URL = 'https://discord.gg/fzjDKHxv8Q'
-const X_URL = 'https://x.com/orca_build'
+const X_URL = 'https://x.com/getharpia'
 const NO_UPDATE_CHECK_MODIFIERS = {
   altKey: false,
   ctrlKey: false,
@@ -82,7 +82,7 @@ export function MilestonesMenuItemContent({
         src={logo}
         alt=""
         aria-hidden="true"
-        className="size-3.5 object-contain invert opacity-55 dark:invert-0"
+        className="size-4 object-contain"
       />
       {t('auto.components.sidebar.SidebarSettingsHelpMenu.f8a2c91d4e', 'Milestones')}
       {progress === 'badge' ? (

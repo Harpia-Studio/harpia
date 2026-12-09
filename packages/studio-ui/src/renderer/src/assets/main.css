@@ -2389,13 +2389,13 @@ html.native-shell .app-layout {
   height: calc(var(--browser-page-viewport-height) / var(--ui-zoom-factor, 1));
 }
 
-/* Custom titlebars show the full-color Harpia mark at crisp 18px size in both themes. */
+/* Custom titlebars show the frameless Harpia SVG mark directly on the app surface. */
 .titlebar-logo {
-  height: 18px;
-  width: 18px;
+  height: 20px;
+  width: 20px;
+  object-fit: contain;
   flex-shrink: 0;
   margin: 0 4px 0 10px;
-  border-radius: 4px;
   opacity: 1;
 }
 

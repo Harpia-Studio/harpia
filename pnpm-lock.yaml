@@ -281,6 +281,9 @@ importers:
       '@floating-ui/dom':
         specifier: ^1.8.0
         version: 1.8.0
+      '@harpia/brand':
+        specifier: workspace:*
+        version: link:../brand
       '@harpia/protocol':
         specifier: workspace:*
         version: link:../protocol

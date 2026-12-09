@@ -16,6 +16,6 @@ export function OrcaLogoSettingsIcon({ className }: LucideProps): React.JSX.Elem
     src: CHANNEL_LOGO,
     alt: '',
     'aria-hidden': true,
-    className: cn('rounded-[3px] object-contain', className)
+    className: cn('object-contain', className)
   })
 }
