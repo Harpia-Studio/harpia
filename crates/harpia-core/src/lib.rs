@@ -2811,7 +2811,7 @@ impl HarpiaRuntime {
                 if cancelled {
                     rt.emit_event(
                         "chat.status",
-                        serde_json::json!({ "sessionId": session_id, "status": "idle" }),
+                        serde_json::json!({ "sessionId": session_id, "status": "cancelled" }),
                     );
                 }
                 Ok(serde_json::json!({ "cancelled": cancelled }))
@@ -2849,9 +2849,38 @@ impl HarpiaRuntime {
                     prompt.clone()
                 };
                 let def = find_agent_definition(&agent_id).map_err(|e| e.to_string())?;
+                let canonical_agent_id = def.id.clone();
                 let mut spec = build_launch_spec(&def, Some(&safe_prompt), None)
                     .map_err(|e| e.to_string())?;
-                if agent_id == "claude" {
+                let is_safe_conv_id = |s: &str| -> bool {
+                    !s.is_empty()
+                        && s.len() <= 256
+                        && !s.starts_with('-')
+                        && !s.contains("..")
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+                };
+                let is_safe_model = |s: &str| -> bool {
+                    !s.is_empty()
+                        && s.len() <= 128
+                        && !s.starts_with('-')
+                        && s.bytes().all(|b| {
+                            b.is_ascii_alphanumeric()
+                                || matches!(b, b'.' | b'_' | b':' | b'/' | b'(' | b')' | b' ' | b'-')
+                        })
+                };
+                let valid_conv_id = p
+                    .get("conversationId")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| is_safe_conv_id(s));
+                let valid_model = p
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| is_safe_model(s));
+
+                if canonical_agent_id == "claude" {
                     let mut claude_args = vec![
                         "-p".to_owned(),
                         safe_prompt.clone(),
@@ -2859,24 +2888,35 @@ impl HarpiaRuntime {
                         "stream-json".to_owned(),
                         "--verbose".to_owned(),
                     ];
-                    if let Some(model) = p.get("model").and_then(|v| v.as_str())
-                        && !model.trim().is_empty()
-                        && !model.trim().starts_with('-')
-                    {
+                    if let Some(m) = valid_model {
                         claude_args.push("--model".to_owned());
-                        claude_args.push(model.trim().to_owned());
+                        claude_args.push(m.to_owned());
+                    }
+                    if let Some(c) = valid_conv_id {
+                        claude_args.push("--resume".to_owned());
+                        claude_args.push(c.to_owned());
                     }
                     spec.args = claude_args;
-                } else if agent_id == "codex" {
-                    spec.args = vec![
-                        "exec".to_owned(),
-                        "--json".to_owned(),
-                        "--".to_owned(),
-                        safe_prompt.clone(),
-                    ];
-                } else if agent_id == "copilot" {
+                } else if canonical_agent_id == "codex" {
+                    let mut codex_args = vec!["exec".to_owned()];
+                    if let Some(c) = valid_conv_id {
+                        codex_args.push("resume".to_owned());
+                        codex_args.push(c.to_owned());
+                    }
+                    codex_args.push("--json".to_owned());
+                    if let Some(m) = valid_model
+                        && !m.starts_with("claude-")
+                        && !m.starts_with("gemini-")
+                    {
+                        codex_args.push("--model".to_owned());
+                        codex_args.push(m.to_owned());
+                    }
+                    codex_args.push("--".to_owned());
+                    codex_args.push(prompt.clone());
+                    spec.args = codex_args;
+                } else if canonical_agent_id == "copilot" {
                     spec.args = vec!["-p".to_owned(), safe_prompt.clone(), "-s".to_owned()];
-                } else if agent_id == "antigravity" {
+                } else if canonical_agent_id == "antigravity" {
                     let mut agy_args = vec![
                         "-p".to_owned(),
                         safe_prompt.clone(),
@@ -2884,26 +2924,19 @@ impl HarpiaRuntime {
                         "stream-json".to_owned(),
                         "--dangerously-skip-permissions".to_owned(),
                     ];
-                    if let Some(model) = p.get("model").and_then(|v| v.as_str()) {
-                        let m = model.trim();
-                        if !m.is_empty()
-                            && !m.starts_with('-')
-                            && !m.starts_with("claude-sonnet-4-5")
-                            && !m.starts_with("gemini-3-")
-                        {
-                            agy_args.push("--model".to_owned());
-                            agy_args.push(m.to_owned());
-                        }
+                    if let Some(m) = valid_model
+                        && !m.starts_with("claude-sonnet-4-5")
+                        && !m.starts_with("gemini-3-")
+                    {
+                        agy_args.push("--model".to_owned());
+                        agy_args.push(m.to_owned());
                     }
-                    if let Some(conv_id) = p.get("conversationId").and_then(|v| v.as_str()) {
-                        let c = conv_id.trim();
-                        if !c.is_empty() && !c.starts_with('-') {
-                            agy_args.push("--conversation".to_owned());
-                            agy_args.push(c.to_owned());
-                        }
+                    if let Some(c) = valid_conv_id {
+                        agy_args.push("--conversation".to_owned());
+                        agy_args.push(c.to_owned());
                     }
                     spec.args = agy_args;
-                } else if agent_id == "gemini" {
+                } else if canonical_agent_id == "gemini" {
                     let mut gemini_args = vec![
                         "-p".to_owned(),
                         safe_prompt.clone(),
@@ -2911,22 +2944,16 @@ impl HarpiaRuntime {
                         "stream-json".to_owned(),
                         "--yolo".to_owned(),
                     ];
-                    if let Some(model) = p.get("model").and_then(|v| v.as_str()) {
-                        let m = model.trim();
-                        if !m.is_empty()
-                            && !m.starts_with('-')
-                            && !m.starts_with("claude-sonnet-4-5")
-                        {
-                            gemini_args.push("--model".to_owned());
-                            gemini_args.push(m.to_owned());
-                        }
+                    if let Some(m) = valid_model
+                        && !m.starts_with("claude-")
+                        && !m.starts_with("gpt-")
+                    {
+                        gemini_args.push("--model".to_owned());
+                        gemini_args.push(m.to_owned());
                     }
-                    if let Some(conv_id) = p.get("conversationId").and_then(|v| v.as_str()) {
-                        let c = conv_id.trim();
-                        if !c.is_empty() && !c.starts_with('-') {
-                            gemini_args.push("--resume".to_owned());
-                            gemini_args.push(c.to_owned());
-                        }
+                    if let Some(c) = valid_conv_id {
+                        gemini_args.push("--resume".to_owned());
+                        gemini_args.push(c.to_owned());
                     }
                     spec.args = gemini_args;
                 }
@@ -2936,7 +2963,7 @@ impl HarpiaRuntime {
                 let info = rt.agent_supervisor.spawn_structured_turn(
                     crate::agent_runner::StructuredTurnRequest {
                         session_id: &session_id,
-                        agent_id: &agent_id,
+                        agent_id: &canonical_agent_id,
                         program: &spec.program,
                         args: &spec.args,
                         cwd: std::path::Path::new(&ws.path),

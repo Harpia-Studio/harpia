@@ -86,12 +86,14 @@ export class HarpiaAgentSessionManager {
   private readonly sessionListeners = new Map<string, Set<FrameListener>>()
   private readonly statusListeners = new Set<FrameListener>()
   private transportUnsubscribe: (() => void) | null = null
+  private disposed = false
 
   constructor(transport: HarpiaTransport) {
     this.transport = transport
   }
 
   dispose(): void {
+    this.disposed = true
     this.transportUnsubscribe?.()
     this.transportUnsubscribe = null
     for (const s of this.sessions.values()) {
@@ -100,6 +102,8 @@ export class HarpiaAgentSessionManager {
         s.pendingStatusTimer = null
       }
     }
+    this.sessions.clear()
+    this.backendToSessionId.clear()
     this.sessionListeners.clear()
     this.statusListeners.clear()
   }
@@ -161,6 +165,29 @@ export class HarpiaAgentSessionManager {
           return
         }
 
+        if (kind === 'tool_calls_batch') {
+          if (text) {
+            this.appendAssistantDelta(session, text, false)
+          }
+          if (Array.isArray(data?.toolCalls)) {
+            this.upsertToolCallsBatch(
+              session,
+              data.toolCalls as Array<Record<string, unknown>>
+            )
+          }
+          return
+        }
+
+        if (kind === 'tool_results_batch') {
+          if (Array.isArray(data?.results)) {
+            this.applyToolResultsBatch(
+              session,
+              data.results as Array<Record<string, unknown>>
+            )
+          }
+          return
+        }
+
         if (
           kind === 'tool_call_start' ||
           kind === 'tool_call_done' ||
@@ -184,6 +211,12 @@ export class HarpiaAgentSessionManager {
         if (text) {
           this.appendAssistantDelta(session, text, kind === 'thinking')
         }
+        if (Array.isArray(data?.toolCalls) && data.toolCalls.length > 0) {
+          this.upsertToolCallsBatch(
+            session,
+            data.toolCalls as Array<Record<string, unknown>>
+          )
+        }
       } else if (topic === 'chat.status') {
         const st = String(payload.status ?? '')
         if (st === 'idle' || st === 'cancelled' || st === 'completed') {
@@ -202,6 +235,13 @@ export class HarpiaAgentSessionManager {
   }
 
   private publishStatusSummary(session: ManagedSession, immediate = true): void {
+    if (this.disposed || this.statusListeners.size === 0) {
+      if (session.pendingStatusTimer !== null) {
+        clearTimeout(session.pendingStatusTimer)
+        session.pendingStatusTimer = null
+      }
+      return
+    }
     const STATUS_THROTTLE_MS = 250
     const now = Date.now()
     if (!immediate && now - session.lastStatusPublishedAt < STATUS_THROTTLE_MS) {
@@ -225,33 +265,46 @@ export class HarpiaAgentSessionManager {
     }
   }
 
-  private buildStatusSummary(session: ManagedSession): Record<string, unknown> {
+  private buildBackgroundTaskState(session: ManagedSession): Record<string, unknown> | undefined {
     const runningWorkflows = [...session.workflows.values()].filter((w) => w.state === 'running')
     const settledWorkflows = [...session.workflows.values()].filter((w) => w.state !== 'running')
-    const backgroundTasks =
-      runningWorkflows.length > 0 || settledWorkflows.length > 0
-        ? {
-            state: 'monitoring',
-            tasks: runningWorkflows.map((w) => ({
-              id: w.callId,
-              kind: w.kind ?? 'workflow',
-              description: w.description,
-              state: 'working',
-              startedAt: w.startedAt,
-              stoppable: false
-            })),
-            settledTasks: settledWorkflows.map((w) => ({
-              id: w.callId,
-              kind: w.kind ?? 'workflow',
-              description: w.description,
-              state: w.state === 'failed' ? 'blocked' : 'done',
-              startedAt: w.startedAt,
-              stoppable: false
-            })),
-            supportsTaskStop: false,
-            supportsStopAll: false
-          }
-        : undefined
+    if (runningWorkflows.length === 0 && settledWorkflows.length === 0) {
+      return undefined
+    }
+    return {
+      state: 'monitoring',
+      tasks: runningWorkflows.map((w) => ({
+        id: w.callId,
+        kind: w.kind ?? 'workflow',
+        description: w.description,
+        state: 'working',
+        startedAt: w.startedAt,
+        stoppable: false
+      })),
+      settledTasks: settledWorkflows.map((w) => ({
+        id: w.callId,
+        kind: w.kind ?? 'workflow',
+        description: w.description,
+        state: w.state === 'failed' ? 'blocked' : 'done',
+        startedAt: w.startedAt,
+        stoppable: false
+      })),
+      supportsTaskStop: false,
+      supportsStopAll: false
+    }
+  }
+
+  private buildStatusSummary(session: ManagedSession): Record<string, unknown> {
+    const runningTasks = [...session.workflows.values()]
+      .filter((w) => w.state === 'running')
+      .map((w) => ({
+        id: w.callId,
+        kind: w.kind ?? 'workflow',
+        description: w.description,
+        state: 'working',
+        startedAt: w.startedAt,
+        stoppable: false
+      }))
     return {
       sessionId: session.sessionId,
       workspaceId: session.workspaceId,
@@ -266,7 +319,7 @@ export class HarpiaAgentSessionManager {
       lastAssistantMessage: session.lastAssistantMessage || undefined,
       conversationName: session.conversationName,
       updatedAt: session.updatedAt,
-      ...(backgroundTasks ? { backgroundTasks } : {})
+      ...(runningTasks.length > 0 ? { backgroundTasks: runningTasks } : {})
     }
   }
 
@@ -346,6 +399,131 @@ export class HarpiaAgentSessionManager {
     }))
   }
 
+  /** Bounds settled background-task entries and tool-call lookup maps so long sessions keep flat memory. */
+  private pruneSessionCaches(session: ManagedSession): void {
+    const MAX_SETTLED_WORKFLOWS = 50
+    const MAX_TOOL_ITEM_IDS = 500
+    let settledCount = 0
+    for (const wf of session.workflows.values()) {
+      if (wf.state !== 'running') settledCount += 1
+    }
+    if (settledCount > MAX_SETTLED_WORKFLOWS) {
+      let toDrop = settledCount - MAX_SETTLED_WORKFLOWS
+      for (const [key, wf] of session.workflows.entries()) {
+        if (toDrop <= 0) break
+        if (wf.state !== 'running') {
+          session.workflows.delete(key)
+          toDrop -= 1
+        }
+      }
+    }
+    if (session.toolItemIds.size > MAX_TOOL_ITEM_IDS) {
+      let toDrop = session.toolItemIds.size - MAX_TOOL_ITEM_IDS
+      for (const [key, itemId] of session.toolItemIds.entries()) {
+        if (toDrop <= 0) break
+        if (session.workflows.get(key)?.state === 'running') continue
+        const idx = session.itemIndexById.get(itemId)
+        if (idx !== undefined && session.items[idx]?.body.state === 'running') continue
+        session.toolItemIds.delete(key)
+        toDrop -= 1
+      }
+    }
+  }
+
+  /** Coalesces multiple parallel tool_use calls from a single provider message into ONE batch frame (1 React render). */
+  private upsertToolCallsBatch(
+    session: ManagedSession,
+    calls: Array<Record<string, unknown>>
+  ): void {
+    if (calls.length === 0) return
+    const now = Date.now()
+    session.updatedAt = now
+    const batch: JournalItem[] = []
+    const closedAsst = this.closeActiveAssistantMessage(session, now)
+    if (closedAsst) batch.push(closedAsst)
+
+    for (const data of calls) {
+      const callId = String(data.callId ?? `tool-${session.sequence + 1}`)
+      const name = String(data.name ?? 'tool')
+      const input = data.input ?? {}
+      const existingId = session.toolItemIds.get(callId)
+      const replaced = existingId
+        ? this.replaceJournalItem(session, existingId, (prevBody) => ({
+            ...prevBody,
+            name,
+            input,
+            callId,
+            state: 'running'
+          }))
+        : null
+      if (replaced) {
+        batch.push(replaced)
+      } else {
+        session.sequence += 1
+        const itemId = `tool-${callId}-${session.sequence}`
+        session.toolItemIds.set(callId, itemId)
+        const item: JournalItem = {
+          itemId,
+          sequence: session.sequence,
+          revision: 1,
+          observedAt: now,
+          ...(session.activeTurnItemId
+            ? { turnScope: { kind: 'turn', turnItemId: session.activeTurnItemId } }
+            : {}),
+          body: {
+            kind: 'tool-call',
+            name,
+            input,
+            callId,
+            state: 'running'
+          }
+        }
+        this.pushJournalItem(session, item)
+        batch.push(item)
+      }
+    }
+    if (batch.length > 0) {
+      this.emitBatch(session, batch)
+      this.publishStatusSummary(session, false)
+    }
+    this.pruneSessionCaches(session)
+  }
+
+  /** Coalesces multiple tool_result blocks from a single provider message into ONE batch frame. */
+  private applyToolResultsBatch(
+    session: ManagedSession,
+    results: Array<Record<string, unknown>>
+  ): void {
+    if (results.length === 0) return
+    const now = Date.now()
+    session.updatedAt = now
+    const batch: JournalItem[] = []
+
+    for (const data of results) {
+      const callId = String(data.callId ?? '')
+      if (!callId) continue
+      const isError = data.isError === true
+      const state = isError ? 'failed' : 'completed'
+      const outputStr = typeof data.output === 'string' && data.output.length > 0 ? data.output : null
+      const existingId = session.toolItemIds.get(callId)
+      const replaced = existingId
+        ? this.replaceJournalItem(session, existingId, (prevBody) => ({
+            ...prevBody,
+            state,
+            ...(outputStr ? { output: this.makeBoundedOutput(outputStr) } : {})
+          }))
+        : null
+      if (replaced) {
+        batch.push(replaced)
+      }
+    }
+    if (batch.length > 0) {
+      this.emitBatch(session, batch)
+      this.publishStatusSummary(session, false)
+    }
+    this.pruneSessionCaches(session)
+  }
+
   private upsertToolCallItem(
     session: ManagedSession,
     kind: 'tool_call_start' | 'tool_call_done' | 'tool_call_error',
@@ -388,12 +566,12 @@ export class HarpiaAgentSessionManager {
         : input && typeof input === 'object'
           ? (input as Record<string, unknown>)
           : {})
-    if (
+    const isBgTool =
       effectiveName === 'invoke_subagent' ||
       effectiveName === 'browser_subagent' ||
       effectiveName === 'codebase_investigator' ||
       effectiveName === 'schedule'
-    ) {
+    if (isBgTool) {
       const bgKind: 'agent' | 'monitor' = effectiveName === 'schedule' ? 'monitor' : 'agent'
       const label =
         effectiveName === 'schedule'
@@ -446,7 +624,10 @@ export class HarpiaAgentSessionManager {
       this.pushJournalItem(session, item)
       batch.push(item)
     }
-    this.emitBatch(session, batch)
+    if (kind !== 'tool_call_start') {
+      this.pruneSessionCaches(session)
+    }
+    this.emitBatch(session, batch, [], isBgTool)
     this.publishStatusSummary(session, kind !== 'tool_call_start')
   }
 
@@ -466,10 +647,29 @@ export class HarpiaAgentSessionManager {
           ? 'completed'
           : 'running'
     const prevTracked = session.workflows.get(callId)
-    // Ignore stale running updates once a workflow has already reached a terminal state.
-    if (prevTracked && prevTracked.state !== 'running' && kind === 'workflow_update') {
+    const existingId = session.toolItemIds.get(callId)
+    const existingIdx = existingId ? session.itemIndexById.get(existingId) : undefined
+    const existingItem = existingIdx !== undefined ? session.items[existingIdx] : undefined
+    // Ignore stale or duplicate events once a workflow has already reached a terminal state.
+    if (prevTracked && prevTracked.state !== 'running') {
       return
     }
+    if (
+      !prevTracked &&
+      existingItem &&
+      (existingItem.body.state === 'completed' || existingItem.body.state === 'failed')
+    ) {
+      return
+    }
+    const prevInput =
+      existingItem?.body.input && typeof existingItem.body.input === 'object'
+        ? (existingItem.body.input as Record<string, unknown>)
+        : null
+    const prevSnap =
+      prevInput?.__harpiaWorkflow && typeof prevInput.__harpiaWorkflow === 'object'
+        ? (prevInput.__harpiaWorkflow as Record<string, unknown>)
+        : null
+
     const startedAt = prevTracked?.startedAt ?? now
     const settledAt = wfState === 'running' ? undefined : (prevTracked?.settledAt ?? now)
     session.workflows.set(callId, {
@@ -480,6 +680,25 @@ export class HarpiaAgentSessionManager {
       settledAt
     })
 
+    const nextPhases =
+      Array.isArray(data.phases) && data.phases.length > 0
+        ? data.phases
+        : Array.isArray(prevSnap?.phases)
+          ? prevSnap.phases
+          : []
+    const nextAgents =
+      Array.isArray(data.agents) && data.agents.length > 0
+        ? data.agents
+        : Array.isArray(prevSnap?.agents)
+          ? prevSnap.agents
+          : []
+    const nextLogs =
+      Array.isArray(data.logs) && data.logs.length > 0
+        ? data.logs.slice(-200)
+        : Array.isArray(prevSnap?.logs)
+          ? (prevSnap.logs as unknown[]).slice(-200)
+          : []
+
     const workflowSnapshot = {
       callId,
       conversationId: typeof data.conversationId === 'string' ? data.conversationId : '',
@@ -489,12 +708,20 @@ export class HarpiaAgentSessionManager {
       startedAt,
       ...(settledAt !== undefined ? { settledAt } : {}),
       ...(typeof data.durationSeconds === 'number' ? { durationSeconds: data.durationSeconds } : {}),
-      ...(typeof data.currentPhase === 'string' ? { currentPhase: data.currentPhase } : {}),
-      phases: Array.isArray(data.phases) ? data.phases : [],
-      agents: Array.isArray(data.agents) ? data.agents : [],
-      logs: Array.isArray(data.logs) ? data.logs.slice(-200) : [],
+      ...(typeof data.currentPhase === 'string'
+        ? { currentPhase: data.currentPhase }
+        : typeof prevSnap?.currentPhase === 'string'
+          ? { currentPhase: prevSnap.currentPhase }
+          : {}),
+      phases: nextPhases,
+      agents: nextAgents,
+      logs: nextLogs,
       ...(typeof data.output === 'string' ? { output: data.output } : {}),
-      ...(typeof data.logPath === 'string' ? { logPath: data.logPath } : {})
+      ...(typeof data.logPath === 'string'
+        ? { logPath: data.logPath }
+        : typeof prevSnap?.logPath === 'string'
+          ? { logPath: prevSnap.logPath }
+          : {})
     }
 
     const rawOutput =
@@ -513,7 +740,6 @@ export class HarpiaAgentSessionManager {
       __harpiaWorkflow: workflowSnapshot
     }
 
-    const existingId = session.toolItemIds.get(callId)
     const replaced = existingId
       ? this.replaceJournalItem(session, existingId, (prevBody) => ({
           ...prevBody,
@@ -551,7 +777,10 @@ export class HarpiaAgentSessionManager {
       this.pushJournalItem(session, item)
       batch.push(item)
     }
-    this.emitBatch(session, batch)
+    if (kind !== 'workflow_update') {
+      this.pruneSessionCaches(session)
+    }
+    this.emitBatch(session, batch, [], true)
     this.publishStatusSummary(session, kind !== 'workflow_update')
   }
 
@@ -562,7 +791,7 @@ export class HarpiaAgentSessionManager {
       session.sequence += 1
       const itemId = `msg-asst-${session.sequence}`
       session.activeAssistantItemId = itemId
-      session.activeAssistantText = chunk
+      session.activeAssistantText = isThinking ? '' : chunk
       const item: JournalItem = {
         itemId,
         sequence: session.sequence,
@@ -581,11 +810,15 @@ export class HarpiaAgentSessionManager {
         }
       }
       this.pushJournalItem(session, item)
-      session.lastAssistantMessage = chunk.slice(0, 240)
+      if (!isThinking) {
+        session.lastAssistantMessage = chunk.slice(0, 240)
+      }
       this.emitBatch(session, [item])
     } else {
       const targetId = session.activeAssistantItemId
-      session.activeAssistantText = `${session.activeAssistantText}${chunk}`
+      if (!isThinking) {
+        session.activeAssistantText = `${session.activeAssistantText}${chunk}`
+      }
       const targetType = isThinking ? 'thinking' : 'text'
       const next = this.replaceJournalItem(session, targetId, (prevBody) => {
         const prevBlocks = Array.isArray(prevBody.blocks)
@@ -606,7 +839,9 @@ export class HarpiaAgentSessionManager {
         }
       })
       if (!next) return
-      session.lastAssistantMessage = session.activeAssistantText.slice(0, 240)
+      if (!isThinking) {
+        session.lastAssistantMessage = session.activeAssistantText.slice(0, 240)
+      }
       this.emitBatch(session, [next])
     }
     this.publishStatusSummary(session, false)
@@ -620,7 +855,11 @@ export class HarpiaAgentSessionManager {
       return
     }
     const targetId = session.activeAssistantItemId
-    const existing = session.items.find((i) => i.itemId === targetId)
+    const idx = session.itemIndexById.get(targetId)
+    const existing =
+      idx !== undefined && session.items[idx]?.itemId === targetId
+        ? session.items[idx]
+        : session.items.find((i) => i.itemId === targetId)
     if (!existing) {
       this.appendAssistantDelta(session, finalText, false)
       return
@@ -659,11 +898,13 @@ export class HarpiaAgentSessionManager {
     session.status = 'idle'
     const updated: JournalItem[] = []
 
+    let failedAnyWorkflow = false
     // Only force-fail running workflows if the turn itself failed/interrupted;
     // backgrounded workflows stay live until their task-<step>.log watcher emits workflow_done.
     if (state !== 'completed') {
       for (const [callId, wf] of session.workflows.entries()) {
         if (wf.state === 'running') {
+          failedAnyWorkflow = true
           wf.state = 'failed'
           wf.settledAt = now
           const itemId = session.toolItemIds.get(callId)
@@ -673,10 +914,36 @@ export class HarpiaAgentSessionManager {
                   prevBody.input && typeof prevBody.input === 'object'
                     ? (prevBody.input as Record<string, unknown>)
                     : {}
-                const prevSnap =
+                const hasWorkflowSnap =
                   prevInput.__harpiaWorkflow && typeof prevInput.__harpiaWorkflow === 'object'
-                    ? (prevInput.__harpiaWorkflow as Record<string, unknown>)
-                    : {}
+                if (!hasWorkflowSnap) {
+                  return {
+                    ...prevBody,
+                    state: 'failed'
+                  }
+                }
+                const prevSnap = prevInput.__harpiaWorkflow as Record<string, unknown>
+                const settleAgent = (a: unknown): unknown => {
+                  if (!a || typeof a !== 'object') return a
+                  const rec = a as Record<string, unknown>
+                  return rec.state === 'working' ? { ...rec, state: 'cancelled' } : rec
+                }
+                const settledPhases = Array.isArray(prevSnap.phases)
+                  ? prevSnap.phases.map((p) => {
+                      if (!p || typeof p !== 'object') return p
+                      const pRec = p as Record<string, unknown>
+                      return {
+                        ...pRec,
+                        status: pRec.status === 'running' ? 'failed' : pRec.status,
+                        ...(Array.isArray(pRec.agents)
+                          ? { agents: pRec.agents.map(settleAgent) }
+                          : {})
+                      }
+                    })
+                  : prevSnap.phases
+                const settledAgents = Array.isArray(prevSnap.agents)
+                  ? prevSnap.agents.map(settleAgent)
+                  : prevSnap.agents
                 return {
                   ...prevBody,
                   state: 'failed',
@@ -685,7 +952,9 @@ export class HarpiaAgentSessionManager {
                     __harpiaWorkflow: {
                       ...prevSnap,
                       state: 'failed',
-                      settledAt: now
+                      settledAt: now,
+                      ...(settledPhases !== undefined ? { phases: settledPhases } : {}),
+                      ...(settledAgents !== undefined ? { agents: settledAgents } : {})
                     }
                   }
                 }
@@ -705,10 +974,13 @@ export class HarpiaAgentSessionManager {
       if (nextAsst) updated.push(nextAsst)
     }
     if (session.activeTurnItemId) {
+      const turnState = state === 'interrupted' ? 'interrupted' : 'completed'
+      const turnOutcome =
+        state === 'failed' ? 'failure' : state === 'interrupted' ? 'cancellation' : 'success'
       const nextTurn = this.replaceJournalItem(session, session.activeTurnItemId, (prevBody) => ({
         ...prevBody,
-        state: state === 'failed' ? 'completed' : state,
-        ...(state === 'failed' ? { outcome: 'failed' } : { outcome: 'completed' }),
+        state: turnState,
+        outcome: turnOutcome,
         completedAt: now
       }))
       if (nextTurn) updated.push(nextTurn)
@@ -719,21 +991,28 @@ export class HarpiaAgentSessionManager {
     session.activeAssistantText = ''
 
     if (updated.length > 0) {
-      this.emitBatch(session, updated)
+      this.emitBatch(session, updated, [], failedAnyWorkflow)
     }
     this.publishStatusSummary(session)
   }
 
-  private emitBatch(session: ManagedSession, items: JournalItem[]): void {
+  private emitBatch(
+    session: ManagedSession,
+    items: JournalItem[],
+    submissions: Array<Record<string, unknown>> = [],
+    includeBackgroundTasks = false
+  ): void {
+    const bgState = includeBackgroundTasks ? this.buildBackgroundTaskState(session) : undefined
     this.publishSessionFrame(session.sessionId, {
       type: 'batch',
       sessionId: session.sessionId,
       fence: session.fence,
+      ...(bgState ? { backgroundTasks: bgState } : {}),
       batch: {
         cursor: { epoch: session.epoch, sequence: session.sequence },
         items,
         removedItemIds: [],
-        submissions: session.submissions
+        submissions
       }
     })
   }
@@ -817,6 +1096,7 @@ export class HarpiaAgentSessionManager {
       // In-memory session fallback if workspaceId is unset
     }
 
+    const defaultModel = String(this.getModelCatalog(agent).defaultModel ?? 'claude-sonnet-4-5')
     const sessionId = requestedSessionId || backendSessionId
     const session: ManagedSession = {
       sessionId,
@@ -824,7 +1104,7 @@ export class HarpiaAgentSessionManager {
       workspaceId,
       harpiaWorkspaceId,
       agent,
-      model: typeof params.model === 'string' && params.model ? params.model : 'claude-sonnet-4-5',
+      model: typeof params.model === 'string' && params.model ? params.model : defaultModel,
       effort: typeof params.effort === 'string' && params.effort ? params.effort : 'medium',
       permissionMode: 'default',
       epoch: `epoch-${now}`,
@@ -929,10 +1209,17 @@ export class HarpiaAgentSessionManager {
       extractTextFromBody(params.message)
     ).trim()
     if (!text) {
+      const emptyNow = Date.now()
       const emptySubmission = {
-        clientMessageId: String(params.clientMessageId ?? envelope?.clientOperationId ?? `msg-empty-${Date.now()}`),
+        clientMessageId: String(params.clientMessageId ?? envelope?.clientOperationId ?? `msg-empty-${emptyNow}`),
+        fence: session.fence,
+        payloadFingerprint: '',
         dispatchState: 'accepted',
-        observedAt: Date.now()
+        providerItemId: null,
+        reason: null,
+        submittedAt: emptyNow,
+        resolvedAt: emptyNow,
+        observedAt: emptyNow
       }
       return {
         ok: true,
@@ -943,6 +1230,9 @@ export class HarpiaAgentSessionManager {
       }
     }
 
+    if (session.activeTurnItemId) {
+      this.finishTurn(session, 'interrupted')
+    }
     const now = Date.now()
     const clientMessageId = String(
       params.clientMessageId ??
@@ -994,12 +1284,18 @@ export class HarpiaAgentSessionManager {
 
     const submission = {
       clientMessageId,
+      fence: session.fence,
+      payloadFingerprint: '',
       dispatchState: 'accepted',
+      providerItemId: null,
+      reason: null,
+      submittedAt: now,
+      resolvedAt: now,
       observedAt: now
     }
     session.submissions = [...session.submissions, submission]
 
-    this.emitBatch(session, [userItem, turnItem])
+    this.emitBatch(session, [userItem, turnItem], [submission])
     this.publishStatusSummary(session)
 
     try {
@@ -1013,8 +1309,10 @@ export class HarpiaAgentSessionManager {
       } as never)
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : String(e)
-      this.appendAssistantDelta(session, `Error launching ${session.agent}: ${errMsg}`, false)
-      this.finishTurn(session, 'failed')
+      if (session.activeTurnItemId === turnItemId) {
+        this.appendAssistantDelta(session, `Error launching ${session.agent}: ${errMsg}`, false)
+        this.finishTurn(session, 'failed')
+      }
       return {
         ok: false,
         refusal: {
@@ -1214,11 +1512,13 @@ export class HarpiaAgentSessionManager {
     set.add(listener)
 
     const session = this.sessions.get(sessionId)
+    const bgState = session ? this.buildBackgroundTaskState(session) : undefined
     onResponse(
       makeOk({
         type: 'snapshot',
         sessionId,
         fence: session?.fence ?? 1,
+        ...(bgState ? { backgroundTasks: bgState } : {}),
         page: session ? this.buildHistoryPage(session) : (this.getHistory(sessionId).page as Record<string, unknown>)
       })
     )

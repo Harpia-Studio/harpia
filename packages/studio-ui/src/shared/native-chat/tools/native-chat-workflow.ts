@@ -109,7 +109,9 @@ function parseFallbackWorkflowOutput(
   state: NativeChatWorkflowRunState
 ): Pick<NativeChatWorkflowSnapshot, 'currentPhase' | 'phases' | 'agents' | 'logs' | 'output'> {
   const phases: NativeChatWorkflowPhase[] = []
+  const phaseIndex = new Map<string, number>()
   const agents: NativeChatWorkflowAgent[] = []
+  const agentIndex = new Map<string, number>()
   const logs: string[] = []
   const outLines: string[] = []
   let inOutput = false
@@ -137,11 +139,19 @@ function parseFallbackWorkflowOutput(
     if (entry.startsWith('[phase]')) {
       const phaseName = entry.slice('[phase]'.length).trim()
       if (phaseName) {
-        const prev = phases[phases.length - 1]
-        if (prev && prev.status === 'running') {
-          prev.status = 'done'
+        for (const p of phases) {
+          if (p.status === 'running' && p.name !== phaseName) {
+            p.status = 'done'
+          }
         }
-        phases.push({ name: phaseName, status: 'running', logs: [], agents: [] })
+        const existingIdx = phaseIndex.get(phaseName)
+        if (existingIdx !== undefined) {
+          const existing = phases[existingIdx]
+          if (existing) existing.status = 'running'
+        } else {
+          phaseIndex.set(phaseName, phases.length)
+          phases.push({ name: phaseName, status: 'running', logs: [], agents: [] })
+        }
       }
       continue
     }
@@ -156,8 +166,9 @@ function parseFallbackWorkflowOutput(
       const convId = rawConv?.trim()
       const resultText = rawResult?.trim()
       const currentPhase = phases[phases.length - 1]
+      const agentKey = convId || `${currentPhase?.name ?? 'root'}::${role}`
       const agent: NativeChatWorkflowAgent = {
-        id: convId || `${currentPhase?.name ?? 'root'}::${role}`,
+        id: agentKey,
         agentType,
         role,
         state: normalizeAgentState(rawState),
@@ -165,8 +176,21 @@ function parseFallbackWorkflowOutput(
         ...(resultText ? { result: resultText } : {}),
         ...(currentPhase ? { phase: currentPhase.name } : {})
       }
-      agents.push(agent)
-      if (currentPhase) currentPhase.agents.push(agent)
+      const existingAgentIdx = agentIndex.get(agentKey)
+      if (existingAgentIdx !== undefined) {
+        agents[existingAgentIdx] = agent
+      } else {
+        agentIndex.set(agentKey, agents.length)
+        agents.push(agent)
+      }
+      if (currentPhase) {
+        const pIdx = currentPhase.agents.findIndex((a) => a.id === agentKey)
+        if (pIdx >= 0) {
+          currentPhase.agents[pIdx] = agent
+        } else {
+          currentPhase.agents.push(agent)
+        }
+      }
       continue
     }
     logs.push(entry)
@@ -192,11 +216,29 @@ export function isAntigravityWorkflowToolCall(block: NativeChatBlock): block is 
   return isToolCallBlock(block) && block.name === 'run_workflow'
 }
 
+const workflowSnapshotCache = new WeakMap<
+  NativeChatToolCallBlock,
+  { result: NativeChatToolResultBlock | undefined; snapshot: NativeChatWorkflowSnapshot | null }
+>()
+
 export function extractNativeChatWorkflow(
   block: NativeChatToolCallBlock,
   result?: NativeChatToolResultBlock
 ): NativeChatWorkflowSnapshot | null {
   if (block.name !== 'run_workflow') return null
+  const cached = workflowSnapshotCache.get(block)
+  if (cached && cached.result === result) {
+    return cached.snapshot
+  }
+  const snapshot = computeNativeChatWorkflow(block, result)
+  workflowSnapshotCache.set(block, { result, snapshot })
+  return snapshot
+}
+
+function computeNativeChatWorkflow(
+  block: NativeChatToolCallBlock,
+  result?: NativeChatToolResultBlock
+): NativeChatWorkflowSnapshot | null {
   const inputRec =
     block.input && typeof block.input === 'object'
       ? (block.input as Record<string, unknown>)

@@ -82,7 +82,12 @@ export function normalizeNativeChatTaskList(
     const status =
       item.status === 'in_progress' || (tool === 'update_plan' && item.status === 'inProgress')
         ? 'in_progress'
-        : item.status === 'completed' || item.status === 'done' || item.status === 'skipped'
+        : item.status === 'completed' ||
+            item.status === 'done' ||
+            item.status === 'skipped' ||
+            item.status === 'failed' ||
+            item.status === 'cancelled' ||
+            item.status === 'canceled'
           ? 'completed'
           : 'pending'
     const activeForm = tool === 'todowrite' ? nonemptyString(item.activeForm) : undefined

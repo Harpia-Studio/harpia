@@ -2,7 +2,8 @@ import {
   isToolCallBlock,
   isToolResultBlock,
   type NativeChatBlock,
-  type NativeChatToolCallBlock
+  type NativeChatToolCallBlock,
+  type NativeChatToolResultBlock
 } from '../native-chat-types'
 import { pairNativeChatToolResults } from './native-chat-tool-pairing'
 
@@ -13,13 +14,21 @@ export type NativeChatArtifactCardData = {
   summary: string
   requestFeedback: boolean
   contentPreview?: string
+  errorMessage?: string
   state: 'running' | 'completed' | 'failed'
 }
 
 export function isAntigravityArtifactToolCall(block: NativeChatBlock): block is NativeChatToolCallBlock {
   if (!isToolCallBlock(block)) return false
   const name = block.name.toLowerCase()
-  if (name !== 'write_file' && name !== 'edit_file' && name !== 'write_to_file') return false
+  if (
+    name !== 'write_file' &&
+    name !== 'edit_file' &&
+    name !== 'write_to_file' &&
+    name !== 'replace_file_content'
+  ) {
+    return false
+  }
   if (!block.input || typeof block.input !== 'object') return false
   const rec = block.input as Record<string, unknown>
   const meta = rec.ArtifactMetadata
@@ -28,8 +37,25 @@ export function isAntigravityArtifactToolCall(block: NativeChatBlock): block is 
   return metaRec.UserFacing !== false && typeof metaRec.Summary === 'string' && metaRec.Summary.trim().length > 0
 }
 
-export function extractNativeChatArtifact(block: NativeChatToolCallBlock): NativeChatArtifactCardData | null {
+const artifactCardCache = new WeakMap<
+  NativeChatToolCallBlock,
+  {
+    result: NativeChatToolResultBlock | undefined
+    blockIndex: number | undefined
+    data: NativeChatArtifactCardData | null
+  }
+>()
+
+export function extractNativeChatArtifact(
+  block: NativeChatToolCallBlock,
+  result?: NativeChatToolResultBlock,
+  blockIndex?: number
+): NativeChatArtifactCardData | null {
   if (!isAntigravityArtifactToolCall(block)) return null
+  const cached = artifactCardCache.get(block)
+  if (cached && cached.result === result && cached.blockIndex === blockIndex) {
+    return cached.data
+  }
   const rec = block.input as Record<string, unknown>
   const meta = rec.ArtifactMetadata as Record<string, unknown>
   const rawPath = String(rec.Path ?? rec.TargetFile ?? rec.path ?? 'artifact.md')
@@ -37,18 +63,33 @@ export function extractNativeChatArtifact(block: NativeChatToolCallBlock): Nativ
   const rawContent =
     typeof rec.Content === 'string'
       ? rec.Content
-      : typeof rec.Replacement === 'string'
-        ? rec.Replacement
-        : undefined
-  return {
-    callId: block.callId ?? `artifact-${fileName}`,
+      : typeof rec.CodeContent === 'string'
+        ? rec.CodeContent
+        : typeof rec.Replacement === 'string'
+          ? rec.Replacement
+          : typeof rec.ReplacementContent === 'string'
+            ? rec.ReplacementContent
+            : undefined
+  const isFailed = block.state === 'failed' || result?.isError === true
+  const state: 'running' | 'completed' | 'failed' = isFailed
+    ? 'failed'
+    : (block.state ?? (result !== undefined ? 'completed' : 'completed'))
+  const errorMessage =
+    isFailed && typeof result?.output === 'string' && result.output.trim()
+      ? result.output.trim().slice(0, 512)
+      : undefined
+  const data: NativeChatArtifactCardData = {
+    callId: block.callId ?? `artifact-${fileName}-${blockIndex ?? 0}`,
     path: rawPath,
     fileName,
     summary: String(meta.Summary ?? '').trim(),
     requestFeedback: meta.RequestFeedback === true,
     ...(rawContent ? { contentPreview: rawContent.slice(0, 4096) } : {}),
-    state: block.state ?? 'completed'
+    ...(errorMessage ? { errorMessage } : {}),
+    state
   }
+  artifactCardCache.set(block, { result, blockIndex, data })
+  return data
 }
 
 const NO_ARTIFACTS: NativeChatArtifactCardData[] = []
@@ -74,12 +115,14 @@ export function partitionArtifactToolBlocks(blocks: readonly NativeChatBlock[]):
   const consumedResults = new Set<NativeChatBlock>()
   const remainingBlocks: NativeChatBlock[] = []
 
-  for (const block of blocks) {
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]
+    if (!block) continue
     if (isAntigravityArtifactToolCall(block)) {
-      const artifact = extractNativeChatArtifact(block)
+      const paired = resultByCall.get(block)
+      const artifact = extractNativeChatArtifact(block, paired, i)
       if (artifact) {
         artifacts.push(artifact)
-        const paired = resultByCall.get(block)
         if (paired && pairedResults.has(paired)) {
           consumedResults.add(paired)
         }

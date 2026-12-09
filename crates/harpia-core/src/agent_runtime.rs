@@ -134,8 +134,10 @@ pub fn resolve_antigravity_task_log_path_with_base(
 ) -> Option<PathBuf> {
     let cid = conversation_id.trim();
     if cid.is_empty()
+        || cid == "."
         || cid.contains('/')
         || cid.contains('\\')
+        || cid.contains(':')
         || cid.contains("..")
         || cid.contains('\0')
     {
@@ -242,9 +244,13 @@ pub fn extract_declared_workflow_phases(script: &str) -> Vec<String> {
                 }
             }
             if let Some(end) = end_idx {
-                let name = inner[..end].trim();
-                if !name.is_empty() && !phases.iter().any(|p| p == name) {
-                    phases.push(name.to_owned());
+                let raw_name = inner[..end].trim();
+                // Skip f-string interpolation templates like `f"Stage {i}"` so they never stick as permanently pending.
+                if !raw_name.is_empty() && !raw_name.contains('{') {
+                    let unescaped = raw_name.replace("\\\"", "\"").replace("\\'", "'");
+                    if !unescaped.is_empty() && !phases.iter().any(|p| p == &unescaped) {
+                        phases.push(unescaped);
+                    }
                 }
             }
         }
@@ -436,7 +442,11 @@ pub fn parse_antigravity_workflow_log(
                 res.truncate(cut);
                 res.push('…');
             }
-            let key = (agent_entry.phase.clone(), agent_entry.role.clone());
+            let key = agent_entry
+                .conversation_id
+                .clone()
+                .map(|cid| (None, cid))
+                .unwrap_or_else(|| (agent_entry.phase.clone(), agent_entry.role.clone()));
             if let Some(&idx) = agent_index.get(&key) {
                 if let Some(slot) = agents.get_mut(idx) {
                     *slot = agent_entry.clone();
@@ -449,8 +459,17 @@ pub fn parse_antigravity_workflow_log(
             if let Some(p_idx) = active_phase_idx
                 && let Some(phase) = phases.get_mut(p_idx)
             {
-                if let Some(existing) = phase.agents.iter_mut().find(|a| a.role == agent_entry.role)
-                {
+                let match_existing = phase.agents.iter_mut().find(|a| {
+                    if let (Some(c1), Some(c2)) = (
+                        a.conversation_id.as_deref(),
+                        agent_entry.conversation_id.as_deref(),
+                    ) {
+                        c1 == c2
+                    } else {
+                        a.role == agent_entry.role
+                    }
+                });
+                if let Some(existing) = match_existing {
                     *existing = agent_entry;
                 } else {
                     phase.agents.push(agent_entry);
@@ -727,7 +746,7 @@ fn parse_antigravity_stream_event(
                             "agents": parsed.agents,
                             "logs": parsed.logs,
                             "output": parsed.output,
-                            "rawOutput": raw_output,
+                            "rawOutput": truncate_tool_output(raw_output),
                             "logPath": log_path,
                         })),
                     });
@@ -737,7 +756,7 @@ fn parse_antigravity_stream_event(
                 let output = tool_info
                     .and_then(|t| t.get("output"))
                     .and_then(|v| v.as_str())
-                    .map(ToOwned::to_owned);
+                    .map(truncate_tool_output);
                 return Some(NormalizedAgentEvent {
                     adapter: adapter.to_owned(),
                     kind: if is_active {
@@ -944,12 +963,12 @@ fn parse_gemini_cli_stream_event(
             let output = val
                 .get("output")
                 .and_then(|v| v.as_str())
-                .map(ToOwned::to_owned)
+                .map(truncate_tool_output)
                 .or_else(|| {
                     val.get("error")
                         .and_then(|e| e.get("message").or(Some(e)))
                         .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned)
+                        .map(truncate_tool_output)
                 });
             Some(NormalizedAgentEvent {
                 adapter: adapter.to_owned(),
@@ -1039,6 +1058,365 @@ fn parse_gemini_cli_stream_event(
     }
 }
 
+const MAX_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
+
+/// Truncates a tool output string to `MAX_TOOL_OUTPUT_BYTES` on a valid UTF-8 boundary
+/// before serializing over IPC/WebSocket so huge command outputs never stall the UI.
+pub fn truncate_tool_output(raw: &str) -> String {
+    if raw.len() <= MAX_TOOL_OUTPUT_BYTES {
+        return raw.to_owned();
+    }
+    let cut = raw.floor_char_boundary(MAX_TOOL_OUTPUT_BYTES);
+    let mut out = String::with_capacity(cut + 64);
+    out.push_str(&raw[..cut]);
+    out.push_str(&format!("\n… (truncated, {} bytes total)", raw.len()));
+    out
+}
+
+fn parse_claude_stream_event(
+    adapter: &str,
+    val: &serde_json::Value,
+) -> Option<NormalizedAgentEvent> {
+    let ev_type = val.get("type").and_then(|v| v.as_str())?;
+    match ev_type {
+        "system" => {
+            let subtype = val.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
+            if subtype == "init" {
+                let session_id = val
+                    .get("session_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_owned();
+                return Some(NormalizedAgentEvent {
+                    adapter: adapter.to_owned(),
+                    kind: "session_init".to_owned(),
+                    text: None,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cached_tokens: 0,
+                    data: Some(serde_json::json!({
+                        "conversationId": session_id,
+                        "model": val.get("model").and_then(|v| v.as_str()),
+                        "cwd": val.get("cwd").and_then(|v| v.as_str()),
+                    })),
+                });
+            }
+            None
+        }
+        "assistant" => {
+            let arr = val
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_array())?;
+            let tool_calls: Vec<serde_json::Value> = arr
+                .iter()
+                .filter(|item| item.get("type").and_then(|v| v.as_str()) == Some("tool_use"))
+                .filter_map(|item| {
+                    let name = item.get("name").and_then(|v| v.as_str())?;
+                    let call_id = item
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("claude-tool");
+                    let input = item
+                        .get("input")
+                        .cloned()
+                        .unwrap_or_else(|| serde_json::json!({}));
+                    Some(serde_json::json!({
+                        "callId": call_id,
+                        "name": name,
+                        "input": input,
+                    }))
+                })
+                .collect();
+            if tool_calls.is_empty() {
+                return None;
+            }
+            let text_parts: Vec<&str> = arr
+                .iter()
+                .filter(|item| item.get("type").and_then(|v| v.as_str()) == Some("text"))
+                .filter_map(|item| item.get("text").and_then(|v| v.as_str()))
+                .collect();
+            let text = if text_parts.is_empty() {
+                None
+            } else {
+                Some(text_parts.join("\n"))
+            };
+            let usage = val.get("message").and_then(|m| m.get("usage"));
+            let input_tokens = usage
+                .and_then(|u| u.get("input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let output_tokens = usage
+                .and_then(|u| u.get("output_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let cached_tokens = usage
+                .and_then(|u| u.get("cache_read_input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: if text.is_some() {
+                    "assistant".to_owned()
+                } else {
+                    "tool_calls_batch".to_owned()
+                },
+                text,
+                input_tokens,
+                output_tokens,
+                cached_tokens,
+                data: Some(serde_json::json!({ "toolCalls": tool_calls })),
+            })
+        }
+        "user" => {
+            let arr = val
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_array())?;
+            let results: Vec<serde_json::Value> = arr
+                .iter()
+                .filter(|item| item.get("type").and_then(|v| v.as_str()) == Some("tool_result"))
+                .map(|item| {
+                    let call_id = item
+                        .get("tool_use_id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("claude-tool");
+                    let is_error = item
+                        .get("is_error")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let raw_out = match item.get("content") {
+                        Some(serde_json::Value::String(s)) => s.clone(),
+                        Some(serde_json::Value::Array(parts)) => parts
+                            .iter()
+                            .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                        _ => String::new(),
+                    };
+                    serde_json::json!({
+                        "callId": call_id,
+                        "output": truncate_tool_output(&raw_out),
+                        "isError": is_error,
+                    })
+                })
+                .collect();
+            if results.is_empty() {
+                return None;
+            }
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "tool_results_batch".to_owned(),
+                text: None,
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: Some(serde_json::json!({ "results": results })),
+            })
+        }
+        "result" => {
+            let is_error = val
+                .get("is_error")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                || val
+                    .get("subtype")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case("error"));
+            let usage = val.get("usage");
+            let input_tokens = usage
+                .and_then(|u| u.get("input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let output_tokens = usage
+                .and_then(|u| u.get("output_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let cached_tokens = usage
+                .and_then(|u| u.get("cache_read_input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let final_text = val
+                .get("result")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            if is_error {
+                return Some(NormalizedAgentEvent {
+                    adapter: adapter.to_owned(),
+                    kind: "turn_error".to_owned(),
+                    text: Some(final_text.unwrap_or_else(|| "Claude turn failed".to_owned())),
+                    input_tokens,
+                    output_tokens,
+                    cached_tokens,
+                    data: None,
+                });
+            }
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "turn_result".to_owned(),
+                text: None,
+                input_tokens,
+                output_tokens,
+                cached_tokens,
+                data: Some(serde_json::json!({
+                    "conversationId": val.get("session_id").and_then(|v| v.as_str()),
+                    "finalText": final_text,
+                })),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn parse_codex_stream_event(
+    adapter: &str,
+    val: &serde_json::Value,
+) -> Option<NormalizedAgentEvent> {
+    let ev_type = val.get("type").and_then(|v| v.as_str())?;
+    match ev_type {
+        "thread.started" => {
+            let thread_id = val
+                .get("thread_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "session_init".to_owned(),
+                text: None,
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: Some(serde_json::json!({ "conversationId": thread_id })),
+            })
+        }
+        "item.started" | "item.updated" | "item.completed" => {
+            let item = val.get("item")?;
+            let item_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            if item_type == "command_execution"
+                || item_type == "mcp_tool_call"
+                || item_type == "file_change"
+            {
+                let call_id = item
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("codex-item")
+                    .to_owned();
+                let name = match item_type {
+                    "command_execution" => "exec".to_owned(),
+                    "file_change" => "edit_file".to_owned(),
+                    _ => item
+                        .get("tool")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("mcp_tool_call")
+                        .to_owned(),
+                };
+                let input = match item_type {
+                    "command_execution" => serde_json::json!({
+                        "command": item.get("command").and_then(|v| v.as_str()).unwrap_or(""),
+                    }),
+                    "file_change" => serde_json::json!({
+                        "changes": item.get("changes").cloned().unwrap_or_else(|| serde_json::json!([])),
+                    }),
+                    _ => item
+                        .get("arguments")
+                        .cloned()
+                        .unwrap_or_else(|| serde_json::json!({})),
+                };
+                let is_done = ev_type == "item.completed";
+                let exit_code = item.get("exit_code").and_then(|v| v.as_i64());
+                let is_error = is_done
+                    && (exit_code.is_some_and(|c| c != 0)
+                        || item.get("status").and_then(|v| v.as_str()) == Some("failed"));
+                let output = item
+                    .get("aggregated_output")
+                    .or_else(|| item.get("result"))
+                    .and_then(|v| v.as_str())
+                    .map(truncate_tool_output);
+                return Some(NormalizedAgentEvent {
+                    adapter: adapter.to_owned(),
+                    kind: if !is_done {
+                        "tool_call_start".to_owned()
+                    } else if is_error {
+                        "tool_call_error".to_owned()
+                    } else {
+                        "tool_call_done".to_owned()
+                    },
+                    text: None,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cached_tokens: 0,
+                    data: Some(serde_json::json!({
+                        "callId": call_id,
+                        "name": name,
+                        "input": input,
+                        "output": output,
+                        "isError": is_error,
+                    })),
+                });
+            }
+            None
+        }
+        "turn.completed" => {
+            let usage = val.get("usage");
+            let input_tokens = usage
+                .and_then(|u| u.get("input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let output_tokens = usage
+                .and_then(|u| u.get("output_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let cached_tokens = usage
+                .and_then(|u| u.get("cached_input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "turn_result".to_owned(),
+                text: None,
+                input_tokens,
+                output_tokens,
+                cached_tokens,
+                data: None,
+            })
+        }
+        "turn.failed" | "error" => {
+            let msg = val
+                .get("error")
+                .and_then(|e| e.get("message").or(Some(e)))
+                .or_else(|| val.get("message"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Codex turn failed")
+                .to_owned();
+            // Transient Codex stream retries emit {"type":"error","message":"Reconnecting... 1/5"};
+            // ignore them so we don't prematurely terminate the active turn while Codex retries.
+            if ev_type == "error" && msg.to_ascii_lowercase().starts_with("reconnecting") {
+                return Some(NormalizedAgentEvent {
+                    adapter: adapter.to_owned(),
+                    kind: "step_ignored".to_owned(),
+                    text: None,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cached_tokens: 0,
+                    data: None,
+                });
+            }
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "turn_error".to_owned(),
+                text: Some(msg),
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: None,
+            })
+        }
+        _ => None,
+    }
+}
+
 /// Parses structured JSONL lines from `claude` stream-json, `codex` App-Server, `antigravity` stream-json, `gemini` stream-json, or `pi` JSONL-RPC.
 pub fn parse_structured_agent_line(adapter: &str, line: &str) -> Option<NormalizedAgentEvent> {
     let trimmed = line.trim();
@@ -1050,6 +1428,16 @@ pub fn parse_structured_agent_line(adapter: &str, line: &str) -> Option<Normaliz
         && let Some(gem_ev) = parse_gemini_cli_stream_event(adapter, &val)
     {
         return Some(gem_ev);
+    }
+    if adapter == "claude"
+        && let Some(cl_ev) = parse_claude_stream_event(adapter, &val)
+    {
+        return Some(cl_ev);
+    }
+    if adapter == "codex"
+        && let Some(cx_ev) = parse_codex_stream_event(adapter, &val)
+    {
+        return Some(cx_ev);
     }
     if val.get("event").and_then(|v| v.as_str()).is_some()
         && (adapter == "antigravity"
@@ -1532,11 +1920,7 @@ phase("Phase 3: \"Quoted\"")
 "#;
         assert_eq!(
             extract_declared_workflow_phases(complex_script),
-            vec![
-                "Phase 1: Init",
-                "Phase 2: Parallel",
-                r#"Phase 3: \"Quoted\""#
-            ]
+            vec!["Phase 1: Init", "Phase 2: Parallel", r#"Phase 3: "Quoted""#]
         );
 
         // 2. No-phase workflow (agents + logs only) and failure transition in place
@@ -1646,5 +2030,92 @@ WorkflowError: agent failed
             assert_eq!(ev.output_tokens, 300);
             assert_eq!(ev.cached_tokens, 400);
         }
+    }
+
+    #[test]
+    fn parses_claude_and_codex_stream_events_and_truncates_large_tool_outputs() {
+        // Claude system/init
+        let claude_init = r#"{"type":"system","subtype":"init","session_id":"cl-42","model":"claude-sonnet-4-5"}"#;
+        let ev_ci = parse_structured_agent_line("claude", claude_init);
+        assert_eq!(
+            ev_ci.as_ref().map(|e| e.kind.as_str()),
+            Some("session_init")
+        );
+        assert_eq!(
+            ev_ci
+                .and_then(|e| e.data)
+                .and_then(|d| d
+                    .get("conversationId")
+                    .and_then(|v| v.as_str())
+                    .map(ToOwned::to_owned))
+                .as_deref(),
+            Some("cl-42")
+        );
+
+        // Claude assistant with named tool_use + text
+        let claude_tu = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Checking"},{"type":"tool_use","id":"tu-1","name":"Read","input":{"file_path":"a.rs"}}],"usage":{"input_tokens":500,"output_tokens":60,"cache_read_input_tokens":100}}}"#;
+        let ev_tu = parse_structured_agent_line("claude", claude_tu);
+        assert_eq!(ev_tu.as_ref().map(|e| e.kind.as_str()), Some("assistant"));
+        assert_eq!(
+            ev_tu.as_ref().and_then(|e| e.text.as_deref()),
+            Some("Checking")
+        );
+        assert_eq!(
+            ev_tu
+                .as_ref()
+                .and_then(|e| e.data.as_ref())
+                .and_then(|d| d.get("toolCalls"))
+                .and_then(|v| v.as_array())
+                .map(Vec::len),
+            Some(1)
+        );
+
+        // Claude user tool_result with >64KB output must be truncated safely
+        let huge = "x".repeat(80 * 1024);
+        let claude_tr = serde_json::json!({
+            "type": "user",
+            "message": {
+                "content": [{ "type": "tool_result", "tool_use_id": "tu-1", "content": huge, "is_error": false }]
+            }
+        })
+        .to_string();
+        let ev_tr = parse_structured_agent_line("claude", &claude_tr);
+        assert_eq!(
+            ev_tr.as_ref().map(|e| e.kind.as_str()),
+            Some("tool_results_batch")
+        );
+        let truncated_out = ev_tr
+            .and_then(|e| e.data)
+            .and_then(|d| d["results"][0]["output"].as_str().map(ToOwned::to_owned))
+            .unwrap_or_default();
+        assert!(truncated_out.len() < 70 * 1024);
+        assert!(truncated_out.contains("truncated"));
+
+        // Codex thread.started + command_execution + turn.completed
+        let cx_init = r#"{"type":"thread.started","thread_id":"thr-9"}"#;
+        assert_eq!(
+            parse_structured_agent_line("codex", cx_init)
+                .map(|e| e.kind)
+                .as_deref(),
+            Some("session_init")
+        );
+        let cx_cmd_start = r#"{"type":"item.started","item":{"id":"cmd-1","type":"command_execution","command":"cargo test"}}"#;
+        assert_eq!(
+            parse_structured_agent_line("codex", cx_cmd_start)
+                .map(|e| e.kind)
+                .as_deref(),
+            Some("tool_call_start")
+        );
+        let cx_cmd_done = r#"{"type":"item.completed","item":{"id":"cmd-1","type":"command_execution","command":"cargo test","exit_code":0,"aggregated_output":"ok"}}"#;
+        assert_eq!(
+            parse_structured_agent_line("codex", cx_cmd_done)
+                .map(|e| e.kind)
+                .as_deref(),
+            Some("tool_call_done")
+        );
+        let cx_turn_done = r#"{"type":"turn.completed","usage":{"input_tokens":800,"output_tokens":90,"cached_input_tokens":200}}"#;
+        let ev_td = parse_structured_agent_line("codex", cx_turn_done);
+        assert_eq!(ev_td.as_ref().map(|e| e.kind.as_str()), Some("turn_result"));
+        assert_eq!(ev_td.as_ref().map(|e| e.cached_tokens), Some(200));
     }
 }

@@ -748,4 +748,181 @@ describe('partitionWorkflowToolBlocks and extractNativeChatWorkflow', () => {
     expect((toolItem?.body as Record<string, unknown>).input).toEqual({ objective: 'Map auth module' })
     manager.dispose()
   })
+
+  it('coalesces parallel Claude tool_calls_batch/tool_results_batch into single frames and bounds settled workflows', async () => {
+    const fake = createFakeTransport()
+    const manager = new HarpiaAgentSessionManager(fake.transport)
+    const created = await manager.createSession({ agent: 'claude', workspaceId: 'ws-1' }, () => 'ws-1')
+    const sessionId = String(created.sessionId)
+
+    let batchFrames = 0
+    let reducerState: StructuredAgentSessionState = EMPTY_STRUCTURED_AGENT_SESSION
+    manager.subscribeSession(sessionId, (resp) => {
+      const event = resp.result as AgentSessionSubscribeEvent
+      if (event.type === 'batch') batchFrames += 1
+      reducerState = reduceStructuredAgentSession(reducerState, { type: 'event', event })
+    })
+
+    await manager.sendTurn({ sessionId, text: 'Inspect 3 files' })
+    const beforeCalls = batchFrames
+
+    // 3 parallel tool_use calls arrive in ONE batch frame
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'claude',
+        kind: 'tool_calls_batch',
+        data: {
+          toolCalls: [
+            { callId: 'c1', name: 'Read', input: { file_path: 'a.rs' } },
+            { callId: 'c2', name: 'Read', input: { file_path: 'b.rs' } },
+            { callId: 'c3', name: 'Read', input: { file_path: 'c.rs' } }
+          ]
+        }
+      }
+    })
+    expect(batchFrames - beforeCalls).toBe(1)
+
+    // 3 parallel tool_result blocks arrive in ONE batch frame
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'claude',
+        kind: 'tool_results_batch',
+        data: {
+          results: [
+            { callId: 'c1', output: 'A', isError: false },
+            { callId: 'c2', output: 'B', isError: false },
+            { callId: 'c3', output: 'C', isError: true }
+          ]
+        }
+      }
+    })
+    expect(batchFrames - beforeCalls).toBe(2)
+
+    const toolMsgs = projectStructuredItemsToNativeChat(reducerState.items).filter((m) =>
+      m.blocks.some((b) => b.type === 'tool-call')
+    )
+    expect(toolMsgs).toHaveLength(3)
+
+    // Eviction bound: 65 settled workflows should be capped at 50 in batch/snapshot backgroundTasks state
+    let lastBatchBg: { tasks?: unknown[]; settledTasks?: unknown[] } | undefined
+    const unsubInspect = manager.subscribeSession(sessionId, (resp) => {
+      const ev = resp.result as { type?: string; backgroundTasks?: { tasks?: unknown[]; settledTasks?: unknown[] } }
+      if (ev.backgroundTasks) {
+        lastBatchBg = ev.backgroundTasks
+      }
+    })
+    for (let i = 0; i < 65; i++) {
+      fake.emit('chat.delta', {
+        sessionId: 'backend-sess-1',
+        event: {
+          adapter: 'antigravity',
+          kind: 'workflow_done',
+          data: {
+            callId: `wf-cap-${i}`,
+            description: `WF ${i}`,
+            state: 'completed',
+            phases: [],
+            agents: [],
+            logs: []
+          }
+        }
+      })
+    }
+    unsubInspect.unsubscribe()
+    expect(lastBatchBg?.settledTasks?.length).toBeLessThanOrEqual(50)
+    // Status summary backgroundTasks is a flat array of running tasks (undefined when all settled)
+    const sessions = (manager.listSessions().sessions as Array<Record<string, unknown>>)
+    expect(sessions[0]?.backgroundTasks).toBeUndefined()
+
+    manager.dispose()
+  })
+
+  it('preserves submissions reference across deltas, emits valid turn outcomes, and exposes flat backgroundTasks array in status summary', async () => {
+    const fake = createFakeTransport()
+    const manager = new HarpiaAgentSessionManager(fake.transport)
+    const created = await manager.createSession({ agent: 'gemini', workspaceId: 'ws-1' }, () => 'ws-1')
+    const sessionId = String(created.sessionId)
+    expect((created.session as Record<string, unknown>).model).toBe('gemini-2.5-pro')
+
+    let reducerState: StructuredAgentSessionState = EMPTY_STRUCTURED_AGENT_SESSION
+    const deltaBatchSubmissionCounts: number[] = []
+    manager.subscribeSession(sessionId, (resp) => {
+      const event = resp.result as AgentSessionSubscribeEvent
+      if (event.type === 'batch') {
+        deltaBatchSubmissionCounts.push(event.batch.submissions?.length ?? 0)
+      }
+      reducerState = reduceStructuredAgentSession(reducerState, { type: 'event', event })
+    })
+
+    await manager.sendTurn({ sessionId, text: 'Hello' })
+    const submissionsRefAfterSend = reducerState.submissions
+
+    // Stream text deltas -> batch.submissions must be empty so reducerState.submissions keeps reference identity
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: { adapter: 'gemini', kind: 'text', text: 'Part 1 ' }
+    })
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: { adapter: 'gemini', kind: 'text', text: 'Part 2' }
+    })
+    expect(reducerState.submissions).toBe(submissionsRefAfterSend)
+    expect(deltaBatchSubmissionCounts[0]).toBe(1) // sendTurn
+    expect(deltaBatchSubmissionCounts[1]).toBe(0) // delta 1
+    expect(deltaBatchSubmissionCounts[2]).toBe(0) // delta 2
+
+    // Running workflow -> status summary backgroundTasks must be a flat array
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'antigravity',
+        kind: 'workflow_start',
+        data: { callId: 'wf-live', description: 'Live WF', phases: [], agents: [], logs: [] }
+      }
+    })
+    const liveSummary = (manager.listSessions().sessions as Array<Record<string, unknown>>)[0]
+    expect(Array.isArray(liveSummary?.backgroundTasks)).toBe(true)
+    expect((liveSummary?.backgroundTasks as unknown[]).length).toBe(1)
+
+    // Turn completion -> outcome must be 'success' (valid AGENT_JOURNAL_TURN_OUTCOMES)
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: { adapter: 'gemini', kind: 'turn_complete' }
+    })
+    const turnItem = reducerState.items.find((i) => i.body.kind === 'turn')
+    expect((turnItem?.body as Record<string, unknown>)?.outcome).toBe('success')
+
+    // Turn interruption via stopTurn -> outcome must be 'cancellation'
+    await manager.sendTurn({ sessionId, text: 'Cancel me' })
+    await manager.stopTurn(sessionId)
+    const turns = reducerState.items.filter((i) => i.body.kind === 'turn')
+    const cancelledTurn = turns[turns.length - 1]
+    expect((cancelledTurn?.body as Record<string, unknown>)?.state).toBe('interrupted')
+    expect((cancelledTurn?.body as Record<string, unknown>)?.outcome).toBe('cancellation')
+
+    // Artifact error pairing + WeakMap memo stability
+    const errBlocks: NativeChatBlock[] = [
+      {
+        type: 'tool-call',
+        name: 'replace_file_content',
+        callId: 'art-err',
+        input: {
+          TargetFile: '/brain/spec.md',
+          ReplacementContent: 'content',
+          ArtifactMetadata: { Summary: 'Spec update', UserFacing: true, RequestFeedback: false }
+        }
+      },
+      { type: 'tool-result', callId: 'art-err', isError: true, output: 'Permission denied' }
+    ]
+    const firstPart = partitionArtifactToolBlocks(errBlocks)
+    const secondPart = partitionArtifactToolBlocks(errBlocks)
+    expect(firstPart.artifacts).toHaveLength(1)
+    expect(firstPart.artifacts[0].state).toBe('failed')
+    expect(firstPart.artifacts[0].errorMessage).toBe('Permission denied')
+    expect(secondPart.artifacts[0]).toBe(firstPart.artifacts[0])
+
+    manager.dispose()
+  })
 })

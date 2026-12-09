@@ -1,4 +1,4 @@
-import { memo, useContext, useState } from 'react'
+import { memo, useContext, useMemo, useState } from 'react'
 import {
   Check,
   ChevronRight,
@@ -36,6 +36,7 @@ function WorkflowElapsed({
     return <>{formatNativeChatDuration(Math.max(0, durationSeconds))}</>
   }
   if (startedAt === undefined) return null
+  if (!running && settledAt === undefined) return null
   const end = running ? now : (settledAt ?? now)
   return <>{formatNativeChatDuration(Math.max(0, (end - startedAt) / 1000))}</>
 }
@@ -69,15 +70,15 @@ const PhaseSidebarTab = memo(function PhaseSidebarTab({
 }: {
   phase: NativeChatWorkflowPhase
   selected: boolean
-  onSelect: () => void
+  onSelect: (phaseName: string) => void
 }): React.JSX.Element {
   const doneCount = phase.agents.filter((a) => a.state === 'done').length
-  const countLabel = phase.agents.length > 0 ? `${doneCount}/${phase.agents.length}` : '—'
+  const countLabel = phase.agents.length > 0 ? `${doneCount}/${phase.agents.length}` : '-'
 
   return (
     <button
       type="button"
-      onClick={onSelect}
+      onClick={() => onSelect(phase.name)}
       aria-pressed={selected}
       className={cn(
         'flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
@@ -169,6 +170,7 @@ export const NativeChatWorkflowCard = memo(function NativeChatWorkflowCard({
 
   const visibleAgents = activePhase ? activePhase.agents : workflow.agents
   const hasLogsOrOutput = workflow.logs.length > 0 || Boolean(workflow.output)
+  const joinedLogs = useMemo(() => workflow.logs.join('\n'), [workflow.logs])
   const logFileName = workflow.logPath ? workflow.logPath.split(/[\\/]/).pop() : null
   const stateLabel = isRunning ? 'Running' : isFailed ? 'Failed' : 'Completed'
 
@@ -219,12 +221,12 @@ export const NativeChatWorkflowCard = memo(function NativeChatWorkflowCard({
             aria-label="Workflow phases"
             className="flex flex-col gap-0.5 border-b border-chat-code-border/70 bg-chat-pane/35 p-2 sm:border-b-0 sm:border-r"
           >
-            {workflow.phases.map((phase) => (
+            {workflow.phases.map((phase, idx) => (
               <PhaseSidebarTab
-                key={phase.name}
+                key={`${phase.name}:${idx}`}
                 phase={phase}
                 selected={activePhase?.name === phase.name}
-                onSelect={() => setPinnedPhaseName(phase.name)}
+                onSelect={setPinnedPhaseName}
               />
             ))}
           </div>
@@ -244,20 +246,22 @@ export const NativeChatWorkflowCard = memo(function NativeChatWorkflowCard({
 
           {visibleAgents.length > 0 ? (
             <div className="flex flex-col gap-1.5">
-              {visibleAgents.map((agent) => (
-                <InspectorAgentRow key={agent.id} agent={agent} />
+              {visibleAgents.map((agent, idx) => (
+                <InspectorAgentRow key={`${agent.id}:${idx}`} agent={agent} />
               ))}
             </div>
           ) : (
             <p className="text-xs text-chat-foreground-faint">
               {activePhase?.status === 'pending'
-                ? activePhase === workflow.phases[0]
-                  ? 'Starting phase…'
-                  : 'Waiting for previous phases to finish.'
-                : activePhase?.status === 'running' || isRunning
+                ? isRunning
+                  ? activePhase === workflow.phases[0]
+                    ? 'Starting phase...'
+                    : 'Waiting for previous phases to finish.'
+                  : 'Not reached.'
+                : isRunning
                   ? activePhase
-                    ? `Running phase "${activePhase.name}"…`
-                    : 'Starting workflow…'
+                    ? `Running phase "${activePhase.name}"...`
+                    : 'Starting workflow...'
                   : 'No agents recorded in this phase.'}
             </p>
           )}
@@ -289,37 +293,33 @@ export const NativeChatWorkflowCard = memo(function NativeChatWorkflowCard({
                 />
               </button>
               <NativeChatExpandable open={logsDisclosure.open}>
-                {logsDisclosure.open ? (
-                  <div
-                    data-native-chat-code-content
-                    className="mt-1.5 max-h-64 overflow-auto rounded-md border border-chat-code-border bg-chat-code-surface p-2 font-mono text-xs text-chat-foreground-faint scrollbar-sleek"
-                  >
-                    {workflow.logs.length > 0 ? (
-                      <pre className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                        {workflow.logs.join('\n')}
-                      </pre>
-                    ) : null}
-                    {workflow.output ? (
-                      <div
+                <div
+                  data-native-chat-code-content
+                  className="mt-1.5 max-h-64 overflow-auto rounded-md border border-chat-code-border bg-chat-code-surface p-2 font-mono text-xs text-chat-foreground-faint scrollbar-sleek"
+                >
+                  {workflow.logs.length > 0 ? (
+                    <pre className="whitespace-pre-wrap [overflow-wrap:anywhere]">{joinedLogs}</pre>
+                  ) : null}
+                  {workflow.output ? (
+                    <div
+                      className={cn(
+                        workflow.logs.length > 0 && 'mt-2 border-t border-chat-code-border pt-2'
+                      )}
+                    >
+                      <div className="mb-1 text-[10px] uppercase tracking-wider text-chat-foreground-faint/70">
+                        Output
+                      </div>
+                      <pre
                         className={cn(
-                          workflow.logs.length > 0 && 'mt-2 border-t border-chat-code-border pt-2'
+                          'whitespace-pre-wrap [overflow-wrap:anywhere]',
+                          isFailed ? 'text-destructive' : 'text-chat-foreground'
                         )}
                       >
-                        <div className="mb-1 text-[10px] uppercase tracking-wider text-chat-foreground-faint/70">
-                          Output
-                        </div>
-                        <pre
-                          className={cn(
-                            'whitespace-pre-wrap [overflow-wrap:anywhere]',
-                            isFailed ? 'text-destructive' : 'text-chat-foreground'
-                          )}
-                        >
-                          {workflow.output}
-                        </pre>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
+                        {workflow.output}
+                      </pre>
+                    </div>
+                  ) : null}
+                </div>
               </NativeChatExpandable>
             </div>
           ) : null}
