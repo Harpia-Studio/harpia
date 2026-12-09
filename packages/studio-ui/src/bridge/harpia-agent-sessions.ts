@@ -82,16 +82,79 @@ export class HarpiaAgentSessionManager {
   private readonly sessionListeners = new Map<string, Set<FrameListener>>()
   private readonly statusListeners = new Set<FrameListener>()
   private transportUnsubscribe: (() => void) | null = null
+  private installedAgentsCache: { expiresAt: number; ids: string[] } | null = null
+  private installedAgentsInFlight: Promise<string[]> | null = null
+  private installedAgentsGen = 0
+  private readonly pendingDeltaSessions = new Set<string>()
+  private deltaFlushRafId: number | null = null
+  private readonly lastStatusPublishAt = new Map<string, number>()
 
   constructor(transport: HarpiaTransport) {
     this.transport = transport
   }
 
+  invalidateCatalogCache(): void {
+    this.installedAgentsGen += 1
+    this.installedAgentsCache = null
+    this.installedAgentsInFlight = null
+  }
+
   dispose(): void {
+    if (this.deltaFlushRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.deltaFlushRafId)
+      this.deltaFlushRafId = null
+    }
+    this.pendingDeltaSessions.clear()
+    this.lastStatusPublishAt.clear()
     this.transportUnsubscribe?.()
     this.transportUnsubscribe = null
     this.sessionListeners.clear()
     this.statusListeners.clear()
+  }
+
+  private flushPendingDeltas(sessionId?: string): void {
+    if (sessionId) {
+      if (!this.pendingDeltaSessions.delete(sessionId)) return
+      const session = this.sessions.get(sessionId)
+      if (!session || !session.activeAssistantItemId) return
+      const existing = session.items.find((i) => i.itemId === session.activeAssistantItemId)
+      if (existing) {
+        this.emitBatch(session, [existing])
+      }
+      return
+    }
+    this.deltaFlushRafId = null
+    if (this.pendingDeltaSessions.size === 0) return
+    const ids = Array.from(this.pendingDeltaSessions)
+    this.pendingDeltaSessions.clear()
+    for (const id of ids) {
+      const session = this.sessions.get(id)
+      if (!session || !session.activeAssistantItemId) continue
+      const existing = session.items.find((i) => i.itemId === session.activeAssistantItemId)
+      if (existing) {
+        this.emitBatch(session, [existing])
+      }
+    }
+  }
+
+  private scheduleDeltaFlush(session: ManagedSession, existing: JournalItem): void {
+    if (typeof requestAnimationFrame !== 'function') {
+      this.emitBatch(session, [existing])
+      return
+    }
+    this.pendingDeltaSessions.add(session.sessionId)
+    if (this.deltaFlushRafId === null) {
+      this.deltaFlushRafId = requestAnimationFrame(() => this.flushPendingDeltas())
+    }
+  }
+
+  private publishStatusSummaryThrottled(session: ManagedSession): void {
+    const now = Date.now()
+    const last = this.lastStatusPublishAt.get(session.sessionId) ?? 0
+    if (now - last >= 250) {
+      this.lastStatusPublishAt.set(session.sessionId, now)
+      this.publishStatusSummary(session)
+    }
   }
 
   private ensureTransportSubscription(): void {
@@ -119,6 +182,18 @@ export class HarpiaAgentSessionManager {
           const cid = typeof data?.conversationId === 'string' ? data.conversationId.trim() : ''
           if (cid) {
             session.providerConversationId = cid
+          }
+          const finalText =
+            (typeof data?.finalText === 'string' && data.finalText) || text || ''
+          if (kind === 'turn_result' && finalText) {
+            this.reconcileFinalAssistantText(session, finalText)
+          }
+          return
+        }
+
+        if (kind === 'text_final') {
+          if (text) {
+            this.reconcileFinalAssistantText(session, text)
           }
           return
         }
@@ -286,6 +361,7 @@ export class HarpiaAgentSessionManager {
     kind: 'tool_call_start' | 'tool_call_done' | 'tool_call_error',
     data: Record<string, unknown>
   ): void {
+    this.flushPendingDeltas(session.sessionId)
     const now = Date.now()
     session.updatedAt = now
     const callId = String(data.callId ?? `tool-${session.sequence + 1}`)
@@ -349,6 +425,7 @@ export class HarpiaAgentSessionManager {
     kind: 'workflow_start' | 'workflow_update' | 'workflow_done' | 'workflow_error',
     data: Record<string, unknown>
   ): void {
+    this.flushPendingDeltas(session.sessionId)
     const now = Date.now()
     session.updatedAt = now
     const callId = String(data.callId ?? `wf-${session.sequence + 1}`)
@@ -360,6 +437,10 @@ export class HarpiaAgentSessionManager {
           ? 'completed'
           : 'running'
     const prevTracked = session.workflows.get(callId)
+    // Ignore stale running updates once a workflow has already reached a terminal state.
+    if (prevTracked && prevTracked.state !== 'running' && kind === 'workflow_update') {
+      return
+    }
     const startedAt = prevTracked?.startedAt ?? now
     const settledAt = wfState === 'running' ? undefined : (prevTracked?.settledAt ?? now)
     session.workflows.set(callId, {
@@ -473,6 +554,8 @@ export class HarpiaAgentSessionManager {
       session.items.push(item)
       session.lastAssistantMessage = chunk.slice(0, 240)
       this.emitBatch(session, [item])
+      this.lastStatusPublishAt.set(session.sessionId, now)
+      this.publishStatusSummary(session)
     } else {
       const existing = session.items.find((i) => i.itemId === session.activeAssistantItemId)
       if (!existing) return
@@ -493,47 +576,96 @@ export class HarpiaAgentSessionManager {
         blocks: prevBlocks
       }
       session.lastAssistantMessage = session.activeAssistantText.slice(0, 240)
-      this.emitBatch(session, [existing])
+      this.scheduleDeltaFlush(session, existing)
+      this.publishStatusSummaryThrottled(session)
     }
-    this.publishStatusSummary(session)
+  }
+
+  /** Reconciles the active assistant message against the provider's authoritative full text so no trailing tokens are ever cut off. */
+  private reconcileFinalAssistantText(session: ManagedSession, finalText: string): void {
+    this.flushPendingDeltas(session.sessionId)
+    const trimmed = finalText
+    if (!trimmed) return
+    if (!session.activeAssistantItemId) {
+      this.appendAssistantDelta(session, trimmed, false)
+      return
+    }
+    const existing = session.items.find((i) => i.itemId === session.activeAssistantItemId)
+    if (!existing) {
+      this.appendAssistantDelta(session, trimmed, false)
+      return
+    }
+    const prevBlocks = Array.isArray(existing.body.blocks)
+      ? ([...existing.body.blocks] as Array<Record<string, unknown>>)
+      : []
+    const lastTextIndex = [...prevBlocks]
+      .reverse()
+      .findIndex((b) => b && b.type === 'text')
+    const targetIdx = lastTextIndex === -1 ? -1 : prevBlocks.length - 1 - lastTextIndex
+    const currentText = targetIdx >= 0 ? String(prevBlocks[targetIdx].text ?? '') : ''
+    if (currentText === trimmed) {
+      return
+    }
+    // Only overwrite when the authoritative text is longer (fills missing tail) or replaces a prefix.
+    if (trimmed.length >= currentText.length || trimmed.startsWith(currentText)) {
+      if (targetIdx >= 0) {
+        prevBlocks[targetIdx] = { ...prevBlocks[targetIdx], type: 'text', text: trimmed }
+      } else {
+        prevBlocks.push({ type: 'text', text: trimmed })
+      }
+      session.activeAssistantText = trimmed
+      session.lastAssistantMessage = trimmed.slice(0, 240)
+      existing.revision += 1
+      existing.body = {
+        ...existing.body,
+        blocks: prevBlocks
+      }
+      this.emitBatch(session, [existing])
+      this.publishStatusSummary(session)
+    }
   }
 
   private finishTurn(session: ManagedSession, state: 'completed' | 'failed' | 'interrupted'): void {
+    this.flushPendingDeltas(session.sessionId)
+    this.lastStatusPublishAt.delete(session.sessionId)
     const now = Date.now()
     session.updatedAt = now
     session.status = 'idle'
     const updated: JournalItem[] = []
 
-    for (const [callId, wf] of session.workflows.entries()) {
-      if (wf.state === 'running') {
-        const finalState: 'completed' | 'failed' = state === 'completed' ? 'completed' : 'failed'
-        wf.state = finalState
-        wf.settledAt = now
-        const itemId = session.toolItemIds.get(callId)
-        const item = itemId ? session.items.find((i) => i.itemId === itemId) : undefined
-        if (item && item.body.kind === 'tool-call') {
-          item.revision += 1
-          const prevInput =
-            item.body.input && typeof item.body.input === 'object'
-              ? (item.body.input as Record<string, unknown>)
-              : {}
-          const prevSnap =
-            prevInput.__harpiaWorkflow && typeof prevInput.__harpiaWorkflow === 'object'
-              ? (prevInput.__harpiaWorkflow as Record<string, unknown>)
-              : {}
-          item.body = {
-            ...item.body,
-            state: finalState,
-            input: {
-              ...prevInput,
-              __harpiaWorkflow: {
-                ...prevSnap,
-                state: finalState,
-                settledAt: now
+    // Only force-fail running workflows if the turn itself failed/interrupted;
+    // backgrounded workflows stay live until their task-<step>.log watcher emits workflow_done.
+    if (state !== 'completed') {
+      for (const [callId, wf] of session.workflows.entries()) {
+        if (wf.state === 'running') {
+          wf.state = 'failed'
+          wf.settledAt = now
+          const itemId = session.toolItemIds.get(callId)
+          const item = itemId ? session.items.find((i) => i.itemId === itemId) : undefined
+          if (item && item.body.kind === 'tool-call') {
+            item.revision += 1
+            const prevInput =
+              item.body.input && typeof item.body.input === 'object'
+                ? (item.body.input as Record<string, unknown>)
+                : {}
+            const prevSnap =
+              prevInput.__harpiaWorkflow && typeof prevInput.__harpiaWorkflow === 'object'
+                ? (prevInput.__harpiaWorkflow as Record<string, unknown>)
+                : {}
+            item.body = {
+              ...item.body,
+              state: 'failed',
+              input: {
+                ...prevInput,
+                __harpiaWorkflow: {
+                  ...prevSnap,
+                  state: 'failed',
+                  settledAt: now
+                }
               }
             }
+            updated.push(item)
           }
-          updated.push(item)
         }
       }
     }
@@ -588,20 +720,40 @@ export class HarpiaAgentSessionManager {
     })
   }
 
-  async getInstalledAgentIds(): Promise<string[]> {
-    try {
-      const res = (await this.transport.call('agent.catalog' as never, {} as never)) as
-        | { agents?: Array<{ id?: string; installed?: boolean; available?: boolean; detected?: boolean }> }
-        | Array<{ id?: string; installed?: boolean; available?: boolean; detected?: boolean }>
-      const list = Array.isArray(res) ? res : (res?.agents ?? [])
-      const installed = list
-        .filter((a) => a.installed === true || a.available === true || a.detected === true)
-        .map((a) => String(a.id ?? ''))
-        .filter(Boolean)
-      return installed.length > 0 ? installed : ['claude', 'antigravity', 'copilot']
-    } catch {
-      return ['claude', 'antigravity', 'copilot']
+  async getInstalledAgentIds(force = false): Promise<string[]> {
+    const now = Date.now()
+    if (!force && this.installedAgentsCache && this.installedAgentsCache.expiresAt > now) {
+      return this.installedAgentsCache.ids
     }
+    if (!force && this.installedAgentsInFlight) {
+      return this.installedAgentsInFlight
+    }
+    const gen = force ? ++this.installedAgentsGen : this.installedAgentsGen
+    const req = (async () => {
+      try {
+        const res = (await this.transport.call('agent.catalog' as never, {} as never)) as
+          | { agents?: Array<{ id?: string; installed?: boolean; available?: boolean; detected?: boolean }> }
+          | Array<{ id?: string; installed?: boolean; available?: boolean; detected?: boolean }>
+        const list = Array.isArray(res) ? res : (res?.agents ?? [])
+        const installed = list
+          .filter((a) => a.installed === true || a.available === true || a.detected === true)
+          .map((a) => String(a.id ?? ''))
+          .filter(Boolean)
+        const ids = installed.length > 0 ? installed : ['claude', 'antigravity', 'copilot']
+        if (this.installedAgentsGen === gen) {
+          this.installedAgentsCache = { expiresAt: Date.now() + 30_000, ids }
+        }
+        return ids
+      } catch {
+        return ['claude', 'antigravity', 'copilot']
+      }
+    })().finally(() => {
+      if (this.installedAgentsInFlight === req) {
+        this.installedAgentsInFlight = null
+      }
+    })
+    this.installedAgentsInFlight = req
+    return req
   }
 
   async listRegisteredAgents(): Promise<Array<Record<string, unknown>>> {

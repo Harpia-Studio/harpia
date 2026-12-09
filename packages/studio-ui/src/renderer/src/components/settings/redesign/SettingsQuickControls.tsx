@@ -143,6 +143,9 @@ type SettingsQuickSetupPanelProps = {
   onOpenHubDetail: (hubId: SettingsHubId, sectionId: string) => void
 }
 
+// Module-level stale-while-revalidate cache keyed by transport so revisiting Quick Setup paints immediately without skeleton flash.
+const quickSetupAgentsCache = new WeakMap<object, InstalledAgentSummary[]>()
+
 export function SettingsQuickSetupPanel({
   context,
   onOpenHub,
@@ -150,9 +153,12 @@ export function SettingsQuickSetupPanel({
 }: SettingsQuickSetupPanelProps): React.JSX.Element {
   const { settings, updateSettings } = context.model
   const transport = useHarpiaTransport()
+  const cachedAgents = transport ? (quickSetupAgentsCache.get(transport) ?? null) : null
   const [copiedMcp, setCopiedMcp] = useState(false)
-  const [installedAgents, setInstalledAgents] = useState<InstalledAgentSummary[]>([])
-  const [agentsLoaded, setAgentsLoaded] = useState(false)
+  const [installedAgents, setInstalledAgents] = useState<InstalledAgentSummary[]>(
+    () => cachedAgents ?? []
+  )
+  const [agentsLoaded, setAgentsLoaded] = useState(() => cachedAgents !== null)
 
   const defaultSurface = normalizeAgentDefaultSurface(settings.agentDefaultSurface)
 
@@ -176,6 +182,7 @@ export function SettingsQuickSetupPanel({
             name: a.name || a.id,
             installed: a.installed !== false
           }))
+        quickSetupAgentsCache.set(transport, items)
         setInstalledAgents(items)
       })
       .catch(() => {})

@@ -1,4 +1,5 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
+import { useAppStore } from '../../../store/index'
 
 export type LandingStarState = 'loading' | 'starred' | 'not-starred' | 'web-fallback' | 'hidden'
 
@@ -8,8 +9,12 @@ export function useLandingOrcaStarState(): [
   Dispatch<SetStateAction<LandingStarState>>
 ] {
   const [state, setState] = useState<LandingStarState>('loading')
+  const persistedUIReady = useAppStore((s) => s.persistedUIReady)
 
   useEffect(() => {
+    if (!persistedUIReady) {
+      return
+    }
     let cancelled = false
     void window.api.gh.checkOrcaStarred().then((result) => {
       if (cancelled) {
@@ -24,7 +29,7 @@ export function useLandingOrcaStarState(): [
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [persistedUIReady])
 
   return [state, setState]
 }

@@ -38,6 +38,16 @@ const xtermLigaturesUmd = resolve(
 
 function studioManualChunks(id: string): string | undefined {
   const normalized = id.replace(/\\/g, "/");
+  // Keep Rollup/Vite runtime helpers out of lazy-only vendor chunks (otherwise main.js
+  // statically imports 11MB vendor-diffs / vendor-tiptap just to read __vitePreload).
+  if (
+    normalized.includes("vite/preload-helper") ||
+    normalized.includes("commonjsHelpers") ||
+    normalized.includes("commonjs-dynamic-modules") ||
+    normalized.includes("/node_modules/use-sync-external-store/")
+  ) {
+    return "vendor-react";
+  }
   if (!normalized.includes("/node_modules/")) return undefined;
   if (normalized.includes("monaco-editor")) return "vendor-monaco";
   if (normalized.includes("@xterm/")) return "vendor-xterm";
@@ -112,6 +122,7 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    assetsInlineLimit: 0,
     chunkSizeWarningLimit: 4000,
     target: "es2020",
     rollupOptions: {

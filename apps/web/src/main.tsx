@@ -1,7 +1,13 @@
 import { createRoot } from "react-dom/client";
 import { WebSocketTransport } from "@harpia/protocol";
 import { StudioAppRoot } from "@harpia/studio-ui";
-import thirdPartyLicenses from "../../../THIRD_PARTY_LICENSES.md?raw";
+
+interface HarpiaBootBridge {
+  setStage?: (step: number, label: string, progress: number) => void;
+  finish?: (label?: string) => void;
+}
+
+const bootBridge = (window as unknown as { __HARPIA_BOOT__?: HarpiaBootBridge }).__HARPIA_BOOT__;
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
@@ -23,53 +29,20 @@ function resolveSafeWsUrl(candidate: string | undefined): string | undefined {
   }
 }
 
+bootBridge?.setStage?.(2, "Connecting core", 0.52);
+
 const queryWs = resolveSafeWsUrl(
   new URLSearchParams(window.location.search).get("ws")?.trim()
 );
 const envWs = resolveSafeWsUrl((import.meta.env.VITE_HARPIA_WS_URL as string | undefined)?.trim());
 const transport = new WebSocketTransport(queryWs ?? envWs);
 
-const BOOT_SPLASH_ELEMENT_ID = "harpia-boot-splash";
-const BOOT_SPLASH_STYLE_ID = "harpia-boot-splash-style";
-const BOOT_SPLASH_SCRIPT_ID = "harpia-boot-splash-theme";
-
-function dismissBootSplash(): void {
-  const splash = document.getElementById(BOOT_SPLASH_ELEMENT_ID);
-  if (!splash) return;
-
-  const reducedMotion =
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const minBeatMs = reducedMotion ? 0 : 650;
-  const elapsedMs = typeof performance !== "undefined" ? performance.now() : minBeatMs;
-  const waitMs = Math.max(0, Math.round(minBeatMs - elapsedMs));
-
-  const removeNodes = () => {
-    splash.remove();
-    document.getElementById(BOOT_SPLASH_STYLE_ID)?.remove();
-    document.getElementById(BOOT_SPLASH_SCRIPT_ID)?.remove();
-    document.body.style.removeProperty("background");
-    document.body.style.removeProperty("margin");
-  };
-
-  window.setTimeout(() => {
-    splash.classList.add("is-leaving");
-    const safety = window.setTimeout(removeNodes, reducedMotion ? 160 : 320);
-    splash.addEventListener(
-      "transitionend",
-      () => {
-        window.clearTimeout(safety);
-        removeNodes();
-      },
-      { once: true }
-    );
-  }, waitMs);
-}
-
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
-    <StudioAppRoot transport={transport} thirdPartyLicensesText={thirdPartyLicenses} />
+    <StudioAppRoot transport={transport} />
   );
-  dismissBootSplash();
+  window.setTimeout(() => {
+    bootBridge?.finish?.("Ready");
+  }, 2400);
 }

@@ -162,12 +162,7 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
       }
     }),
     projects: patchNs('projects', {
-      list: async () => {
-        const res = (await transport.call('project.list' as never, {} as never).catch(() => [])) as
-          | { projects?: unknown[] }
-          | unknown[]
-        return Array.isArray(res) ? res : (res?.projects ?? [])
-      }
+      list: async () => harpiaClient.getProjectsRaw().catch(() => [])
     }),
     projectGroups: patchNs('projectGroups', {
       list: async () => []
@@ -180,45 +175,79 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
         return detected?.worktrees ?? []
       }
     }),
-    settings: patchNs('settings', {
-      get: async () => {
-        const base = (await (baseApi.settings as { get?: () => Promise<Record<string, unknown>> })?.get?.()) ?? {}
-        const hasExplicitSurface = localStorage.getItem('harpia.agentDefaultSurface.explicit') === '1'
-        const hasExplicitTheme = localStorage.getItem('harpia.theme.explicit') === '1'
-        return {
-          ...base,
-          theme: hasExplicitTheme ? (base.theme ?? 'dark') : 'dark',
-          agentDefaultSurface: hasExplicitSurface ? base.agentDefaultSurface : 'chat',
-          nativeChatProviders: {
-            claude: true,
-            codex: true,
-            copilot: true,
-            antigravity: true,
-            gemini: true,
-            ...((base.nativeChatProviders as Record<string, boolean> | undefined) ?? {})
+    settings: (() => {
+      let cachedExplicitSurface: boolean | null = null
+      let cachedExplicitTheme: boolean | null = null
+      const readExplicitSurface = (): boolean => {
+        if (cachedExplicitSurface === null) {
+          try {
+            cachedExplicitSurface = localStorage.getItem('harpia.agentDefaultSurface.explicit') === '1'
+          } catch {
+            cachedExplicitSurface = false
           }
         }
-      },
-      set: async (patch: Record<string, unknown>) => {
-        if (patch && 'agentDefaultSurface' in patch) {
-          localStorage.setItem('harpia.agentDefaultSurface.explicit', '1')
-        }
-        if (patch && 'theme' in patch) {
-          localStorage.setItem('harpia.theme.explicit', '1')
-        }
-        const baseSet = (baseApi.settings as { set?: (p: Record<string, unknown>) => Promise<unknown> })?.set
-        if (baseSet) {
-          // baseApi.settings.set already persists each key through HarpiaRuntimeClient -> transport.
-          return await baseSet(patch)
-        }
-        await Promise.all(
-          Object.entries(patch ?? {}).map(([key, value]) =>
-            transport.call('settings.set' as never, { key, value } as never).catch(() => {})
-          )
-        )
-        return patch
+        return cachedExplicitSurface
       }
-    }),
+      const readExplicitTheme = (): boolean => {
+        if (cachedExplicitTheme === null) {
+          try {
+            cachedExplicitTheme = localStorage.getItem('harpia.theme.explicit') === '1'
+          } catch {
+            cachedExplicitTheme = false
+          }
+        }
+        return cachedExplicitTheme
+      }
+      return patchNs('settings', {
+        get: async () => {
+          const base = (await (baseApi.settings as { get?: () => Promise<Record<string, unknown>> })?.get?.()) ?? {}
+          const hasExplicitSurface = readExplicitSurface()
+          const hasExplicitTheme = readExplicitTheme()
+          return {
+            ...base,
+            theme: hasExplicitTheme ? (base.theme ?? 'dark') : 'dark',
+            agentDefaultSurface: hasExplicitSurface ? base.agentDefaultSurface : 'chat',
+            nativeChatProviders: {
+              claude: true,
+              codex: true,
+              copilot: true,
+              antigravity: true,
+              gemini: true,
+              ...((base.nativeChatProviders as Record<string, boolean> | undefined) ?? {})
+            }
+          }
+        },
+        set: async (patch: Record<string, unknown>) => {
+          if (patch && 'agentDefaultSurface' in patch) {
+            cachedExplicitSurface = true
+            try {
+              localStorage.setItem('harpia.agentDefaultSurface.explicit', '1')
+            } catch {
+              // ignore storage errors
+            }
+          }
+          if (patch && 'theme' in patch) {
+            cachedExplicitTheme = true
+            try {
+              localStorage.setItem('harpia.theme.explicit', '1')
+            } catch {
+              // ignore storage errors
+            }
+          }
+          const baseSet = (baseApi.settings as { set?: (p: Record<string, unknown>) => Promise<unknown> })?.set
+          if (baseSet) {
+            // baseApi.settings.set already persists each key through HarpiaRuntimeClient -> transport.
+            return await baseSet(patch)
+          }
+          await Promise.all(
+            Object.entries(patch ?? {}).map(([key, value]) =>
+              transport.call('settings.set' as never, { key, value } as never).catch(() => {})
+            )
+          )
+          return patch
+        }
+      })
+    })(),
     skills: patchNs('skills', {
       bundledPlan: async (request: Record<string, unknown> = {}) => {
         const res = (await harpiaClient.call('skills.planBundledOrca', request)) as {
