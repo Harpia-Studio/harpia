@@ -12,6 +12,7 @@ import App from '../renderer/src/App'
 import { installHarpiaStudioApi } from './install-harpia-api'
 import { HarpiaTransportProvider } from './transport-context'
 import { StudioApprovalOverlay } from './StudioApprovalOverlay'
+import { DevInstanceHeaderBadge, getHarpiaDevMeta } from './DevInstanceHeaderBadge'
 
 let globalsInstalled = false
 
@@ -55,7 +56,15 @@ function ensureRendererGlobals(): void {
   installAppKeyboardRouter()
   installTauriTitlebarDrag()
   applyDocumentTheme('dark', { disableTransitions: false })
-  document.title = 'Harpia Studio'
+  const devMeta = getHarpiaDevMeta()
+  if (devMeta && devMeta.channel !== 'prod') {
+    const label = devMeta.branch ?? devMeta.worktree ?? devMeta.channel
+    const commit = devMeta.commit ? ` @ ${devMeta.commit}` : ''
+    const slot = devMeta.slot > 1 ? ` (#${devMeta.slot})` : ''
+    document.title = `Harpia ${devMeta.channel === 'dev' ? 'Dev' : 'Preview'} - ${label}${commit}${slot}`
+  } else {
+    document.title = 'Harpia Studio'
+  }
 }
 
 export interface StudioAppRootProps {
@@ -88,6 +97,7 @@ export function StudioAppRoot({ transport }: StudioAppRootProps): React.JSX.Elem
           description="The workspace shell could not finish rendering. Retry to remount it."
         >
           <App />
+          <DevInstanceHeaderBadge />
           <StudioApprovalOverlay transport={transport} />
         </RecoverableRenderErrorBoundary>
       </I18nProvider>

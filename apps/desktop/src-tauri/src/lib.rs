@@ -111,7 +111,27 @@ pub fn run() {
             let instance_dir = resolve_instance_dir(channel);
             let control_instance_dir = instance_dir.clone();
             let runtime = Arc::new(HarpiaRuntime::new(channel, instance_dir));
-            let window_title = channel.identity().product_name;
+            let window_title = if channel == AppChannel::Dev {
+                let branch = std::env::var("HARPIA_DEV_BRANCH")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty());
+                let commit = std::env::var("HARPIA_DEV_COMMIT")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty());
+                let slot = std::env::var("HARPIA_DEV_SLOT")
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .unwrap_or(1);
+                match (branch, commit) {
+                    (Some(b), Some(c)) if slot > 1 => format!("Harpia Dev - {b} @ {c} (#{slot})"),
+                    (Some(b), Some(c)) => format!("Harpia Dev - {b} @ {c}"),
+                    (Some(b), None) if slot > 1 => format!("Harpia Dev - {b} (#{slot})"),
+                    (Some(b), None) => format!("Harpia Dev - {b}"),
+                    _ => channel.identity().product_name.to_owned(),
+                }
+            } else {
+                channel.identity().product_name.to_owned()
+            };
 
             // Start authenticated loopback Agent Control Server so local `harpia` CLI
             // and `harpia mcp serve` can control this live Desktop instance under the
