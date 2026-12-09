@@ -40,18 +40,18 @@ use harpia_protocol::{
     AgentPolicyTier, AppChannel, ApprovalListParams, ApprovalResolveParams, ApprovalWaitParams,
     ApprovalWaitResult, ArtifactIdParams, BinaryError, BinaryFrame, CallerContext,
     ChatSearchParams, ChatSessionIdParams, CleanupRunParams, CliClassifyParams, CliRunParams,
-    CreateArtifactParams, CreateChatSessionParams, CreateCheckpointParams,
-    CreateMultiWorkspaceParams, CreateTerminalParams, CreateWorkspaceParams, DeleteApiKeyParams,
-    DeleteScopedSecretParams, DetachMemberParams, EditorDirtyStateParams, EnqueueChatMessageParams,
-    FileGuardCheckParams, ForkChatParams, GitBlameParams, GitCommitLogParams, GitCommitParams,
-    GitDiffMode, GitDiffParams, GitStageParams, HostTarget, ImportTerminalThemeParams,
-    LaunchAgentParams, LaunchAgentResult, ListAccountsParams, ListArtifactsParams, ListAuditParams,
-    ListChatSessionsParams, ListDirParams, ListScopedSecretsParams, PROTOCOL_VERSION,
-    PauseAccountParams, PingParams, PingResult, PushEvent, ReadTerminalParams,
-    ReadWorkspaceFileParams, ReorderAccountsParams, RequestSecretFromUserParams,
-    RequestSecretFromUserResult, ResizeTerminalParams, ResolveScopedSecretsParams,
-    RestoreCheckpointParams, RpcErrorCode, RpcRequest, RpcResponse, SearchParams,
-    SecretBindingKind, SecretExposure, SecretFillSpec, SecretScopeKind, SecretStage,
+    ControlAuditListParams, ControlAuditOutcome, CreateArtifactParams, CreateChatSessionParams,
+    CreateCheckpointParams, CreateMultiWorkspaceParams, CreateTerminalParams,
+    CreateWorkspaceParams, DeleteApiKeyParams, DeleteScopedSecretParams, DetachMemberParams,
+    EditorDirtyStateParams, EnqueueChatMessageParams, FileGuardCheckParams, ForkChatParams,
+    GitBlameParams, GitCommitLogParams, GitCommitParams, GitDiffMode, GitDiffParams,
+    GitStageParams, HostTarget, ImportTerminalThemeParams, LaunchAgentParams, LaunchAgentResult,
+    ListAccountsParams, ListArtifactsParams, ListAuditParams, ListChatSessionsParams,
+    ListDirParams, ListScopedSecretsParams, PROTOCOL_VERSION, PauseAccountParams, PingParams,
+    PingResult, PushEvent, ReadTerminalParams, ReadWorkspaceFileParams, ReorderAccountsParams,
+    RequestSecretFromUserParams, RequestSecretFromUserResult, ResizeTerminalParams,
+    ResolveScopedSecretsParams, RestoreCheckpointParams, RpcErrorCode, RpcRequest, RpcResponse,
+    SearchParams, SecretBindingKind, SecretExposure, SecretFillSpec, SecretScopeKind, SecretStage,
     SendChatMessageParams, SetChatStatusParams, SetScopedSecretParams, SettingsGetParams,
     SettingsMapResult, SettingsSetParams, SettingsSetResult, SubsystemStatus, SystemInfo,
     TerminalIdParams, UiCommandAckParams, UiCommandEvent, UiDispatchParams, UiDispatchResult,
@@ -484,7 +484,36 @@ impl HarpiaRuntime {
     }
 
     pub fn handle_rpc_with_caller(&self, req: RpcRequest, caller: CallerContext) -> RpcResponse {
+        let started = std::time::Instant::now();
+        let method_name = req.method.clone();
+        let decision = crate::agent_control::classify_rpc_policy(&req.method, &req.params);
+        let supplied_grant = req
+            .approval_grant_id
+            .clone()
+            .or_else(|| caller.approval_grant_id.clone());
+        let summary_text = crate::agent_control::summarize_rpc_request(&req.method, &req.params);
+
+        let record_and_emit = |outcome: ControlAuditOutcome, grant: Option<String>| {
+            if !caller.is_human() || method_name == "vault.secret.requestFromUser" {
+                let dur = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let entry = self.agent_control.record_audit_entry(
+                    &caller,
+                    &method_name,
+                    decision.tier,
+                    outcome,
+                    dur,
+                    summary_text.clone(),
+                    grant,
+                );
+                self.emit_event(
+                    "control.audit.entry",
+                    serde_json::to_value(&entry).unwrap_or_default(),
+                );
+            }
+        };
+
         if let Some(HostTarget::Remote { id }) = &req.target {
+            record_and_emit(ControlAuditOutcome::Error, None);
             return RpcResponse::failure(
                 req.id,
                 RpcErrorCode::HostUnavailable,
@@ -493,11 +522,12 @@ impl HarpiaRuntime {
         }
 
         // Enforce central fail-closed Agent Control Policy for all non-human callers.
+        let mut used_approval_grant: Option<String> = None;
         if !caller.is_human() {
-            let decision = crate::agent_control::classify_rpc_policy(&req.method, &req.params);
             match decision.tier {
                 AgentPolicyTier::AutoAllow | AgentPolicyTier::WorkspaceScoped => {}
                 AgentPolicyTier::HardDeny => {
+                    record_and_emit(ControlAuditOutcome::PolicyDenied, None);
                     return RpcResponse::failure(
                         req.id,
                         RpcErrorCode::PolicyDenied,
@@ -507,30 +537,29 @@ impl HarpiaRuntime {
                 AgentPolicyTier::RequireHumanApproval | AgentPolicyTier::RequireStrong2Fa => {
                     let payload_sha256 =
                         crate::agent_control::compute_payload_sha256(&req.method, &req.params);
-                    let supplied_grant = req
-                        .approval_grant_id
-                        .as_deref()
-                        .or(caller.approval_grant_id.as_deref());
-                    if let Some(grant_id) = supplied_grant {
+                    if let Some(ref grant_id) = supplied_grant {
                         if let Err(err) = self.agent_control.consume_approval_grant(
                             grant_id,
                             &req.method,
                             &payload_sha256,
                         ) {
+                            record_and_emit(
+                                ControlAuditOutcome::PolicyDenied,
+                                Some(grant_id.clone()),
+                            );
                             return RpcResponse::failure(
                                 req.id,
                                 RpcErrorCode::PolicyDenied,
                                 format!("invalid approval grant: {err}"),
                             );
                         }
+                        used_approval_grant = Some(grant_id.clone());
                     } else {
-                        let summary =
-                            crate::agent_control::summarize_rpc_request(&req.method, &req.params);
                         let (full_rec, redacted_rec) = self.agent_control.create_approval_request(
                             &req.method,
                             decision.tier,
                             &caller,
-                            summary,
+                            summary_text.clone(),
                             payload_sha256,
                             None,
                         );
@@ -538,6 +567,7 @@ impl HarpiaRuntime {
                             "approval.requested",
                             serde_json::to_value(&full_rec).unwrap_or_default(),
                         );
+                        record_and_emit(ControlAuditOutcome::ApprovalRequired, None);
                         let detail = serde_json::to_string(&redacted_rec)
                             .unwrap_or_else(|_| "human approval required".to_owned());
                         return RpcResponse::failure(
@@ -550,6 +580,19 @@ impl HarpiaRuntime {
             }
         }
 
+        let response = self.dispatch_rpc_inner(req, &caller);
+        let outcome = if !response.ok {
+            ControlAuditOutcome::Error
+        } else if used_approval_grant.is_some() {
+            ControlAuditOutcome::ApprovedAndExecuted
+        } else {
+            ControlAuditOutcome::Allowed
+        };
+        record_and_emit(outcome, used_approval_grant);
+        response
+    }
+
+    fn dispatch_rpc_inner(&self, req: RpcRequest, caller: &CallerContext) -> RpcResponse {
         match req.method.as_str() {
             "system.ping" => self.handle_ping(req),
             "system.info" => serialize_ok(req.id, &self.system_info()),
@@ -2879,6 +2922,23 @@ impl HarpiaRuntime {
             }),
             // Agent Control Plane, Human-in-the-Loop 2FA Approvals & Live UI Bridge
             "control.policy.list" => serialize_ok(req.id, &crate::agent_control::all_policy_rules()),
+            "control.audit.list" => {
+                let params = if req.params.is_null() {
+                    ControlAuditListParams::default()
+                } else {
+                    match serde_json::from_value::<ControlAuditListParams>(req.params) {
+                        Ok(p) => p,
+                        Err(err) => {
+                            return RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                format!("invalid params: {err}"),
+                            );
+                        }
+                    }
+                };
+                serialize_ok(req.id, &self.agent_control.list_audit_entries(&params))
+            }
             "control.approval.list" => {
                 let params = if req.params.is_null() {
                     ApprovalListParams::default()
@@ -2896,7 +2956,7 @@ impl HarpiaRuntime {
                 };
                 let items = self
                     .agent_control
-                    .list_approvals(&caller, params.pending_only);
+                    .list_approvals(caller, params.pending_only);
                 serialize_ok(req.id, &items)
             }
             "control.approval.wait" => {
@@ -2937,7 +2997,7 @@ impl HarpiaRuntime {
                 }
                 match serde_json::from_value::<ApprovalResolveParams>(req.params) {
                     Ok(p) => {
-                        match self.agent_control.resolve_approval(&caller, &p) {
+                        match self.agent_control.resolve_approval(caller, &p) {
                             Ok((mut res, redacted, secret_fill)) => {
                                 if let Some(spec) = secret_fill
                                     && p.approve
@@ -3038,7 +3098,7 @@ impl HarpiaRuntime {
                         let (full_rec, _) = self.agent_control.create_approval_request(
                             "vault.secret.requestFromUser",
                             AgentPolicyTier::RequireStrong2Fa,
-                            &caller,
+                            caller,
                             summary,
                             payload_sha256,
                             Some(spec),

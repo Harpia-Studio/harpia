@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use harpia_protocol::{
     AgentPolicyTier, ApprovalRequestRecord, ApprovalResolveParams, ApprovalResolveResult,
-    ApprovalStatus, CallerContext, CallerKind, PolicyRuleEntry, SecretFillSpec, UiCommandAckParams,
-    UiSnapshot,
+    ApprovalStatus, CallerContext, CallerKind, ControlAuditEntry, ControlAuditListParams,
+    ControlAuditOutcome, PolicyRuleEntry, SecretFillSpec, UiCommandAckParams, UiSnapshot,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -18,6 +18,8 @@ pub const DEFAULT_APPROVAL_TTL_MS: u64 = 90_000;
 pub const DEFAULT_GRANT_TTL_MS: u64 = 60_000;
 /// Maximum number of retained resolved approval records in memory.
 const MAX_RETAINED_APPROVALS: usize = 256;
+/// Maximum number of live CLI/MCP audit log entries retained in memory.
+const MAX_RETAINED_AUDIT_ENTRIES: usize = 500;
 /// Maximum wait timeout for blocking wait calls (120 seconds).
 pub const MAX_WAIT_TIMEOUT_MS: u64 = 120_000;
 
@@ -206,6 +208,11 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "control.policy.list",
         AgentPolicyTier::AutoAllow,
         "inspect agent control policy",
+    ),
+    (
+        "control.audit.list",
+        AgentPolicyTier::AutoAllow,
+        "list live CLI & MCP usage audit logs",
     ),
     (
         "control.approval.list",
@@ -1401,6 +1408,7 @@ struct ControlInner {
     grants_to_request: HashMap<String, String>,
     ui_snapshot: Option<UiSnapshot>,
     ui_acks: HashMap<String, UiCommandAckParams>,
+    audit_log: VecDeque<ControlAuditEntry>,
 }
 
 /// Thread-safe Agent Control Engine managing approval modals, single-use
@@ -1771,6 +1779,58 @@ impl AgentControlEngine {
             };
             guard = new_guard;
         }
+    }
+
+    /// Record a live CLI/MCP usage audit entry (bounded ring buffer, never stores secret values).
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_audit_entry(
+        &self,
+        caller: &CallerContext,
+        method: &str,
+        tier: AgentPolicyTier,
+        outcome: ControlAuditOutcome,
+        duration_ms: u64,
+        summary: String,
+        approval_grant_id: Option<String>,
+    ) -> ControlAuditEntry {
+        let entry = ControlAuditEntry {
+            id: format!("aud-{}", Uuid::new_v4().simple()),
+            timestamp_ms: now_ms(),
+            caller_kind: caller.kind,
+            caller_agent: caller.agent_name.clone(),
+            caller_session_id: caller.session_id.clone(),
+            method: method.to_owned(),
+            tier,
+            outcome,
+            duration_ms,
+            summary,
+            approval_grant_id,
+        };
+        if let Ok(mut guard) = self.inner.lock() {
+            if guard.audit_log.len() >= MAX_RETAINED_AUDIT_ENTRIES {
+                guard.audit_log.pop_back();
+            }
+            guard.audit_log.push_front(entry.clone());
+        }
+        entry
+    }
+
+    /// List live CLI/MCP audit entries (newest first).
+    pub fn list_audit_entries(&self, params: &ControlAuditListParams) -> Vec<ControlAuditEntry> {
+        let limit = usize::try_from(params.limit.unwrap_or(100))
+            .unwrap_or(100)
+            .min(MAX_RETAINED_AUDIT_ENTRIES);
+        let Ok(guard) = self.inner.lock() else {
+            return Vec::new();
+        };
+        guard
+            .audit_log
+            .iter()
+            .filter(|e| params.caller_kind.is_none_or(|k| e.caller_kind == k))
+            .filter(|e| params.outcome.is_none_or(|o| e.outcome == o))
+            .take(limit)
+            .cloned()
+            .collect()
     }
 
     fn expire_stale_locked(inner: &mut ControlInner, now: u64) {

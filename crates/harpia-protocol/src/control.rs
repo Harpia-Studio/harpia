@@ -382,3 +382,53 @@ pub struct ControlEndpointFile {
     pub channel: String,
     pub started_at_ms: u64,
 }
+
+/// Outcome of a governed CLI or MCP agent RPC call recorded in the live audit feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ControlAuditOutcome {
+    Allowed,
+    ApprovalRequired,
+    ApprovedAndExecuted,
+    PolicyDenied,
+    Error,
+}
+
+/// Live audit record of who used Harpia via CLI or MCP and what happened.
+///
+/// Structurally never contains raw secret values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ControlAuditEntry {
+    pub id: String,
+    #[ts(type = "number")]
+    pub timestamp_ms: u64,
+    pub caller_kind: CallerKind,
+    #[serde(default)]
+    pub caller_agent: Option<String>,
+    #[serde(default)]
+    pub caller_session_id: Option<String>,
+    pub method: String,
+    pub tier: AgentPolicyTier,
+    pub outcome: ControlAuditOutcome,
+    #[ts(type = "number")]
+    pub duration_ms: u64,
+    pub summary: String,
+    #[serde(default)]
+    pub approval_grant_id: Option<String>,
+}
+
+/// Params for `control.audit.list`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ControlAuditListParams {
+    #[serde(default)]
+    pub limit: Option<u32>,
+    #[serde(default)]
+    pub caller_kind: Option<CallerKind>,
+    #[serde(default)]
+    pub outcome: Option<ControlAuditOutcome>,
+}

@@ -66,15 +66,6 @@ export const SETTINGS_HUB_DEFINITIONS: readonly SettingsHubDefinition[] = [
     defaultDetailSectionId: 'agents'
   },
   {
-    id: 'harpia-cli',
-    title: 'Harpia CLI & MCP',
-    shortTitle: 'CLI & MCP',
-    description:
-      'Control Harpia via CLI and native MCP server with fail-closed policy tiers, 2FA approvals, and zero-plaintext secrets.',
-    icon: Terminal,
-    sectionIds: []
-  },
-  {
     id: 'workspace-dev',
     title: 'Workspace & Dev',
     shortTitle: 'Workspace',
@@ -175,7 +166,20 @@ export function isProjectOrBotSection(sectionId: string): boolean {
   )
 }
 
+export const CLI_MCP_HUB_DEFINITION: SettingsHubDefinition = {
+  id: 'harpia-cli',
+  title: 'CLI & MCP',
+  shortTitle: 'CLI & MCP',
+  description:
+    'Control Harpia via CLI and native MCP server with live usage audit logs, fail-closed policy tiers, 2FA modal approvals, and zero-plaintext secrets.',
+  icon: Terminal,
+  sectionIds: []
+}
+
 export function getHubById(hubId: SettingsHubId): SettingsHubDefinition {
+  if (hubId === 'harpia-cli') {
+    return CLI_MCP_HUB_DEFINITION
+  }
   return SETTINGS_HUB_DEFINITIONS.find((h) => h.id === hubId) ?? SETTINGS_HUB_DEFINITIONS[0]
 }
 

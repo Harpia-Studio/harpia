@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, FolderGit2, Search, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowLeft, FolderGit2, Search, SlidersHorizontal, Terminal, X } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { useAppStore } from '@/store/index'
 import type { SettingsRenderContext } from '../page/settings-render-context'
@@ -324,6 +324,34 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
               </div>
             </div>
           )}
+        </div>
+
+        {/* Dedicated Footer Navigation (always visible in all environments) */}
+        <div className="shrink-0 border-t border-border/60 p-2.5">
+          <button
+            type="button"
+            aria-current={!isProjectMode && activeHubId === 'harpia-cli' ? 'page' : undefined}
+            onClick={() => handleSelectHub('harpia-cli')}
+            className={cn(
+              'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#D9531E]',
+              !isProjectMode && activeHubId === 'harpia-cli'
+                ? 'bg-[#D9531E]/15 text-foreground ring-1 ring-[#D9531E]/40'
+                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+            )}
+          >
+            <Terminal
+              className={cn(
+                'size-4 shrink-0',
+                !isProjectMode && activeHubId === 'harpia-cli'
+                  ? 'text-[#D9531E]'
+                  : 'text-muted-foreground'
+              )}
+            />
+            <span className="truncate">CLI &amp; MCP</span>
+            <span className="ml-auto rounded border border-border/80 bg-background/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+              MCP
+            </span>
+          </button>
         </div>
       </aside>
 

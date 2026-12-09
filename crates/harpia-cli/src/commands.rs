@@ -2600,6 +2600,11 @@ pub enum ControlAction {
         #[arg(long)]
         prefix: Option<String>,
     },
+    /// View live CLI & MCP usage audit logs
+    Logs {
+        #[arg(long, default_value_t = 50)]
+        limit: u32,
+    },
     /// List pending or recent human approval requests (challenge codes redacted)
     Approvals {
         #[arg(long)]
@@ -2880,6 +2885,20 @@ pub async fn handle_control(
                     .collect();
                 return print_json(&serde_json::Value::Array(filtered));
             }
+            print_agent_rpc_response(&resp)
+        }
+        ControlAction::Logs { limit } => {
+            let resp = crate::mcp_server::dispatch_agent_rpc(
+                runtime,
+                url,
+                "agent-cli",
+                None,
+                "control.audit.list",
+                serde_json::json!({ "limit": limit }),
+                None,
+                Duration::from_secs(15),
+            )
+            .await;
             print_agent_rpc_response(&resp)
         }
         ControlAction::Approvals { pending_only } => {
