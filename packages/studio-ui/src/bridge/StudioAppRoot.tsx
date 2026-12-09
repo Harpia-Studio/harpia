@@ -10,6 +10,8 @@ import { installBodyOverlayAttributes } from '../renderer/src/lib/overlay-intera
 import { applyDocumentTheme } from '../renderer/src/app-shell/appearance/document-theme'
 import App from '../renderer/src/App'
 import { installHarpiaStudioApi } from './install-harpia-api'
+import { HarpiaTransportProvider } from './transport-context'
+import { StudioApprovalOverlay } from './StudioApprovalOverlay'
 
 let globalsInstalled = false
 
@@ -77,15 +79,18 @@ export function StudioAppRoot({ transport }: StudioAppRootProps): React.JSX.Elem
   }
 
   return (
-    <I18nProvider>
-      <RecoverableRenderErrorBoundary
-        boundaryId="harpia.root"
-        surface="app-root"
-        title="Harpia Studio hit a renderer error."
-        description="The workspace shell could not finish rendering. Retry to remount it."
-      >
-        <App />
-      </RecoverableRenderErrorBoundary>
-    </I18nProvider>
+    <HarpiaTransportProvider transport={transport}>
+      <I18nProvider>
+        <RecoverableRenderErrorBoundary
+          boundaryId="harpia.root"
+          surface="app-root"
+          title="Harpia Studio hit a renderer error."
+          description="The workspace shell could not finish rendering. Retry to remount it."
+        >
+          <App />
+          <StudioApprovalOverlay transport={transport} />
+        </RecoverableRenderErrorBoundary>
+      </I18nProvider>
+    </HarpiaTransportProvider>
   )
 }

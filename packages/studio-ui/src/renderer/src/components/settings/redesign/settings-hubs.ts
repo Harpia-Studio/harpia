@@ -8,6 +8,7 @@ import {
   Palette,
   Rocket,
   Shield,
+  Terminal,
   TerminalSquare,
   Workflow
 } from 'lucide-react'
@@ -16,6 +17,7 @@ import type { SettingsNavSection } from '../navigation/settings-navigation-types
 export type SettingsHubId =
   | 'quick-setup'
   | 'ai-agents'
+  | 'harpia-cli'
   | 'workspace-dev'
   | 'security-privacy'
   | 'interface-chat'
@@ -62,6 +64,15 @@ export const SETTINGS_HUB_DEFINITIONS: readonly SettingsHubDefinition[] = [
       'voice'
     ],
     defaultDetailSectionId: 'agents'
+  },
+  {
+    id: 'harpia-cli',
+    title: 'Harpia CLI & MCP',
+    shortTitle: 'CLI & MCP',
+    description:
+      'Control Harpia via CLI and native MCP server with fail-closed policy tiers, 2FA approvals, and zero-plaintext secrets.',
+    icon: Terminal,
+    sectionIds: []
   },
   {
     id: 'workspace-dev',
@@ -148,6 +159,9 @@ for (const hub of SETTINGS_HUB_DEFINITIONS) {
 export function resolveHubIdForSection(sectionId: string): SettingsHubId | null {
   if (sectionId === 'quick-setup') {
     return 'quick-setup'
+  }
+  if (sectionId === 'harpia-cli' || sectionId === 'cli') {
+    return 'harpia-cli'
   }
   return SECTION_TO_HUB_MAP.get(sectionId) ?? null
 }

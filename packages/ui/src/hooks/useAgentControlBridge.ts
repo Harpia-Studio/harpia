@@ -25,6 +25,7 @@ const VALID_SETTINGS_TABS = new Set<SettingsTabId>([
   "rules",
   "memory",
   "mcp",
+  "cli",
   "vault",
   "general",
   "bots",
