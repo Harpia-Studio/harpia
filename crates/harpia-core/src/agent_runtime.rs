@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -86,11 +86,623 @@ pub struct NormalizedAgentEvent {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub data: Option<serde_json::Value>,
 }
 
-/// Parses structured JSONL lines from `claude` stream-json, `codex` App-Server, or `pi` JSONL-RPC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityWorkflowAgent {
+    pub id: String,
+    pub role: String,
+    pub agent_type: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub conversation_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub result: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub phase: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityWorkflowPhase {
+    pub name: String,
+    pub status: String,
+    pub logs: Vec<String>,
+    pub agents: Vec<AntigravityWorkflowAgent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityWorkflowParsedLog {
+    pub current_phase: Option<String>,
+    pub phases: Vec<AntigravityWorkflowPhase>,
+    pub agents: Vec<AntigravityWorkflowAgent>,
+    pub logs: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub output: Option<String>,
+}
+
+/// Resolves the live `task-<step_index>.log` path under an explicit Antigravity data dir.
+/// Returns `None` if `conversation_id` contains path traversal characters.
+pub fn resolve_antigravity_task_log_path_with_base(
+    base: &Path,
+    conversation_id: &str,
+    step_index: u64,
+) -> Option<PathBuf> {
+    let cid = conversation_id.trim();
+    if cid.is_empty()
+        || cid.contains('/')
+        || cid.contains('\\')
+        || cid.contains("..")
+        || cid.contains('\0')
+    {
+        return None;
+    }
+    Some(
+        base.join("brain")
+            .join(cid)
+            .join(".system_generated")
+            .join("tasks")
+            .join(format!("task-{step_index}.log")),
+    )
+}
+
+/// Resolves the live `task-<step_index>.log` path for an Antigravity CLI conversation.
+/// Returns `None` if `conversation_id` contains path traversal characters or home cannot be resolved.
+pub fn resolve_antigravity_task_log_path(
+    conversation_id: &str,
+    step_index: u64,
+) -> Option<PathBuf> {
+    let base = if let Ok(custom) = std::env::var("HARPIA_AGY_DATA_DIR") {
+        let trimmed = custom.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        PathBuf::from(trimmed)
+    } else {
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+        PathBuf::from(home).join(".gemini").join("antigravity-cli")
+    };
+    resolve_antigravity_task_log_path_with_base(&base, conversation_id, step_index)
+}
+
+/// Statically extracts declared `phase("...")` or `phase('...')` names from a Python workflow script.
+pub fn extract_declared_workflow_phases(script: &str) -> Vec<String> {
+    let mut phases = Vec::new();
+    for raw_line in script.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        let mut rest = trimmed;
+        while let Some(idx) = rest.find("phase(") {
+            let after = &rest[idx + "phase(".len()..];
+            let after_ws = after.trim_start();
+            let quote = after_ws.chars().next();
+            if quote == Some('"') || quote == Some('\'') {
+                let q = quote.unwrap_or('"');
+                let inner = &after_ws[q.len_utf8()..];
+                if let Some(end) = inner.find(q) {
+                    let name = inner[..end].trim();
+                    if !name.is_empty() && !phases.iter().any(|p| p == name) {
+                        phases.push(name.to_owned());
+                    }
+                    rest = &inner[end + q.len_utf8()..];
+                    continue;
+                }
+            }
+            rest = after;
+        }
+    }
+    phases
+}
+
+fn normalize_workflow_agent_state(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "done" | "completed" | "success" | "succeeded" => "done",
+        "failed" | "error" | "errored" => "failed",
+        "cancelled" | "canceled" | "stopped" => "cancelled",
+        _ => "working",
+    }
+}
+
+/// Parses a single `- [agent:<type>] <Role>: <status> (<conv_id>): <result>` line.
+fn parse_workflow_agent_line(
+    line: &str,
+    current_phase: Option<&str>,
+) -> Option<AntigravityWorkflowAgent> {
+    let after_prefix = line.strip_prefix("[agent:")?;
+    let bracket_end = after_prefix.find(']')?;
+    let agent_type = after_prefix[..bracket_end].trim().to_owned();
+    let rest = after_prefix[bracket_end + 1..].trim();
+    let colon_idx = rest.find(':')?;
+    let role = rest[..colon_idx].trim().to_owned();
+    if role.is_empty() {
+        return None;
+    }
+    let status_and_more = rest[colon_idx + 1..].trim();
+    let mut tokens = status_and_more.splitn(2, char::is_whitespace);
+    let raw_state = tokens.next().unwrap_or("working").trim_end_matches(':');
+    let state = normalize_workflow_agent_state(raw_state).to_owned();
+    let remainder = tokens.next().unwrap_or("").trim();
+
+    let mut conversation_id: Option<String> = None;
+    let mut result: Option<String> = None;
+
+    if let Some(after_paren) = remainder.strip_prefix('(') {
+        if let Some(close_idx) = after_paren.find(')') {
+            let cid = after_paren[..close_idx].trim();
+            if !cid.is_empty() {
+                conversation_id = Some(cid.to_owned());
+            }
+            let after_close = after_paren[close_idx + 1..].trim();
+            let cleaned = after_close.strip_prefix(':').unwrap_or(after_close).trim();
+            if !cleaned.is_empty() {
+                result = Some(cleaned.to_owned());
+            }
+        } else if !remainder.is_empty() {
+            result = Some(remainder.to_owned());
+        }
+    } else if !remainder.is_empty() {
+        result = Some(remainder.to_owned());
+    }
+
+    let id = conversation_id.clone().unwrap_or_else(|| {
+        if let Some(phase) = current_phase {
+            format!("{phase}::{role}")
+        } else {
+            role.clone()
+        }
+    });
+
+    Some(AntigravityWorkflowAgent {
+        id,
+        role,
+        agent_type,
+        state,
+        conversation_id,
+        result,
+        phase: current_phase.map(ToOwned::to_owned),
+    })
+}
+
+/// Parses Antigravity `task-<step_index>.log` or `run_workflow` tool output into structured phases,
+/// agents, logs, and trailing stdout output.
+pub fn parse_antigravity_workflow_log(
+    raw: &str,
+    declared_phases: &[String],
+    is_done: bool,
+    is_failed: bool,
+) -> AntigravityWorkflowParsedLog {
+    let mut phases: Vec<AntigravityWorkflowPhase> = Vec::new();
+    let mut agents: Vec<AntigravityWorkflowAgent> = Vec::new();
+    let mut logs: Vec<String> = Vec::new();
+    let mut output_lines: Vec<String> = Vec::new();
+    let mut in_output = false;
+
+    for raw_line in raw.lines() {
+        let trimmed = raw_line.trim();
+        if in_output {
+            output_lines.push(raw_line.to_owned());
+            continue;
+        }
+        if trimmed == "Output:" {
+            in_output = true;
+            continue;
+        }
+        if trimmed.is_empty()
+            || trimmed == "Logs:"
+            || trimmed.starts_with("Duration:")
+            || (trimmed.starts_with("Workflow \"")
+                && (trimmed.ends_with("completed.") || trimmed.ends_with("failed.")))
+        {
+            continue;
+        }
+
+        let entry = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+        if let Some(phase_name) = entry.strip_prefix("[phase]").map(str::trim) {
+            if !phase_name.is_empty() {
+                if let Some(prev) = phases.last_mut()
+                    && prev.status == "running"
+                {
+                    prev.status = "done".to_owned();
+                }
+                if !phases.iter().any(|p| p.name == phase_name) {
+                    phases.push(AntigravityWorkflowPhase {
+                        name: phase_name.to_owned(),
+                        status: "running".to_owned(),
+                        logs: Vec::new(),
+                        agents: Vec::new(),
+                    });
+                } else if let Some(existing) = phases.iter_mut().find(|p| p.name == phase_name) {
+                    existing.status = "running".to_owned();
+                }
+            }
+            continue;
+        }
+
+        let current_phase_name = phases.last().map(|p| p.name.clone());
+        if let Some(agent_entry) = parse_workflow_agent_line(entry, current_phase_name.as_deref()) {
+            // Update existing agent entry for same role+phase if it transitioned from working -> done/failed.
+            if let Some(existing) = agents
+                .iter_mut()
+                .find(|a| a.role == agent_entry.role && a.phase == agent_entry.phase)
+            {
+                *existing = agent_entry.clone();
+            } else {
+                agents.push(agent_entry.clone());
+            }
+            if let Some(phase) = phases.last_mut() {
+                if let Some(existing) = phase.agents.iter_mut().find(|a| a.role == agent_entry.role)
+                {
+                    *existing = agent_entry;
+                } else {
+                    phase.agents.push(agent_entry);
+                }
+            }
+            continue;
+        }
+
+        logs.push(entry.to_owned());
+        if let Some(phase) = phases.last_mut() {
+            phase.logs.push(entry.to_owned());
+        }
+    }
+
+    // Settle the last observed phase if the workflow has ended.
+    let current_phase = phases.last().map(|p| p.name.clone());
+    if (is_done || is_failed)
+        && let Some(last) = phases.last_mut()
+    {
+        last.status = if is_failed {
+            "failed".to_owned()
+        } else {
+            "done".to_owned()
+        };
+    }
+
+    // Append any declared phases from the Python script that have not started yet.
+    for declared in declared_phases {
+        if !phases.iter().any(|p| &p.name == declared) {
+            phases.push(AntigravityWorkflowPhase {
+                name: declared.clone(),
+                status: "pending".to_owned(),
+                logs: Vec::new(),
+                agents: Vec::new(),
+            });
+        }
+    }
+
+    let output_text = output_lines.join("\n").trim().to_owned();
+    let output = if output_text.is_empty() {
+        None
+    } else {
+        Some(output_text)
+    };
+
+    AntigravityWorkflowParsedLog {
+        current_phase,
+        phases,
+        agents,
+        logs,
+        output,
+    }
+}
+
+fn parse_antigravity_stream_event(
+    adapter: &str,
+    val: &serde_json::Value,
+) -> Option<NormalizedAgentEvent> {
+    let ev_name = val.get("event").and_then(|v| v.as_str())?;
+    match ev_name {
+        "init" => {
+            let conversation_id = val
+                .get("conversation_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let model = val
+                .get("init")
+                .and_then(|i| i.get("model"))
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned);
+            let cwd = val
+                .get("init")
+                .and_then(|i| i.get("cwd"))
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned);
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "session_init".to_owned(),
+                text: None,
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: Some(serde_json::json!({
+                    "conversationId": conversation_id,
+                    "model": model,
+                    "cwd": cwd,
+                })),
+            })
+        }
+        "step_update" => {
+            let su = val.get("step_update")?;
+            let step_type = su.get("step_type").and_then(|v| v.as_str()).unwrap_or("");
+            let state = su.get("state").and_then(|v| v.as_str()).unwrap_or("");
+            let step_index = su.get("step_index").and_then(|v| v.as_u64()).unwrap_or(0);
+            let conversation_id = su
+                .get("conversation_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let duration_seconds = su.get("duration_seconds").and_then(|v| v.as_f64());
+
+            let usage = su.get("usage");
+            let input_tokens = usage
+                .and_then(|u| u.get("input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let output_tokens = usage
+                .and_then(|u| u.get("output_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let cached_tokens = usage
+                .and_then(|u| u.get("cache_read_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+
+            if step_type == "agent_response" {
+                if let Some(thinking) = su
+                    .get("thinking_delta")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(NormalizedAgentEvent {
+                        adapter: adapter.to_owned(),
+                        kind: "thinking".to_owned(),
+                        text: Some(thinking.to_owned()),
+                        input_tokens,
+                        output_tokens,
+                        cached_tokens,
+                        data: None,
+                    });
+                }
+                let text = su
+                    .get("text_delta")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                return Some(NormalizedAgentEvent {
+                    adapter: adapter.to_owned(),
+                    kind: "text".to_owned(),
+                    text,
+                    input_tokens,
+                    output_tokens,
+                    cached_tokens,
+                    data: None,
+                });
+            }
+
+            if step_type == "tool" {
+                let tool_info = su.get("tool_info");
+                let tool_name = su
+                    .get("tool_name")
+                    .or_else(|| tool_info.and_then(|t| t.get("name")))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("tool");
+                let parameters = tool_info
+                    .and_then(|t| t.get("parameters"))
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({}));
+                let call_id = format!("agy-step-{step_index}");
+                let is_active =
+                    state.eq_ignore_ascii_case("ACTIVE") || state.eq_ignore_ascii_case("RUNNING");
+                let is_failed = state.eq_ignore_ascii_case("ERROR")
+                    || state.eq_ignore_ascii_case("FAILED")
+                    || state.eq_ignore_ascii_case("CANCELLED");
+
+                if tool_name == "run_workflow" {
+                    let description = parameters
+                        .get("Description")
+                        .or_else(|| parameters.get("description"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Workflow")
+                        .to_owned();
+                    let script = parameters
+                        .get("Script")
+                        .or_else(|| parameters.get("script"))
+                        .and_then(|v| v.as_str())
+                        .map(ToOwned::to_owned);
+                    let script_path = parameters
+                        .get("ScriptPath")
+                        .or_else(|| parameters.get("scriptPath"))
+                        .and_then(|v| v.as_str())
+                        .map(ToOwned::to_owned);
+                    let declared_phases = script
+                        .as_deref()
+                        .map(extract_declared_workflow_phases)
+                        .unwrap_or_default();
+                    let log_path = resolve_antigravity_task_log_path(&conversation_id, step_index)
+                        .map(|p| p.to_string_lossy().into_owned());
+
+                    if is_active {
+                        let initial_phases: Vec<AntigravityWorkflowPhase> = declared_phases
+                            .iter()
+                            .map(|name| AntigravityWorkflowPhase {
+                                name: name.clone(),
+                                status: "pending".to_owned(),
+                                logs: Vec::new(),
+                                agents: Vec::new(),
+                            })
+                            .collect();
+                        return Some(NormalizedAgentEvent {
+                            adapter: adapter.to_owned(),
+                            kind: "workflow_start".to_owned(),
+                            text: None,
+                            input_tokens,
+                            output_tokens,
+                            cached_tokens,
+                            data: Some(serde_json::json!({
+                                "callId": call_id,
+                                "conversationId": conversation_id,
+                                "stepIndex": step_index,
+                                "description": description,
+                                "state": "running",
+                                "declaredPhases": declared_phases,
+                                "phases": initial_phases,
+                                "agents": [],
+                                "logs": [],
+                                "script": script,
+                                "scriptPath": script_path,
+                                "logPath": log_path,
+                            })),
+                        });
+                    }
+
+                    let raw_output = tool_info
+                        .and_then(|t| t.get("output"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let parsed = parse_antigravity_workflow_log(
+                        raw_output,
+                        &declared_phases,
+                        !is_failed,
+                        is_failed,
+                    );
+                    return Some(NormalizedAgentEvent {
+                        adapter: adapter.to_owned(),
+                        kind: if is_failed {
+                            "workflow_error".to_owned()
+                        } else {
+                            "workflow_done".to_owned()
+                        },
+                        text: None,
+                        input_tokens,
+                        output_tokens,
+                        cached_tokens,
+                        data: Some(serde_json::json!({
+                            "callId": call_id,
+                            "conversationId": conversation_id,
+                            "stepIndex": step_index,
+                            "description": description,
+                            "state": if is_failed { "failed" } else { "completed" },
+                            "durationSeconds": duration_seconds,
+                            "currentPhase": parsed.current_phase,
+                            "phases": parsed.phases,
+                            "agents": parsed.agents,
+                            "logs": parsed.logs,
+                            "output": parsed.output,
+                            "rawOutput": raw_output,
+                            "logPath": log_path,
+                        })),
+                    });
+                }
+
+                // Generic Antigravity tool call
+                let output = tool_info
+                    .and_then(|t| t.get("output"))
+                    .and_then(|v| v.as_str())
+                    .map(ToOwned::to_owned);
+                return Some(NormalizedAgentEvent {
+                    adapter: adapter.to_owned(),
+                    kind: if is_active {
+                        "tool_call_start".to_owned()
+                    } else if is_failed {
+                        "tool_call_error".to_owned()
+                    } else {
+                        "tool_call_done".to_owned()
+                    },
+                    text: None,
+                    input_tokens,
+                    output_tokens,
+                    cached_tokens,
+                    data: Some(serde_json::json!({
+                        "callId": call_id,
+                        "name": tool_name,
+                        "input": parameters,
+                        "output": output,
+                        "isError": is_failed,
+                        "durationSeconds": duration_seconds,
+                    })),
+                });
+            }
+
+            // Other step_types (user_input, system_message): ignore silently.
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "step_ignored".to_owned(),
+                text: None,
+                input_tokens,
+                output_tokens,
+                cached_tokens,
+                data: None,
+            })
+        }
+        "result" => {
+            let res = val.get("result")?;
+            let status = res.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            let usage = res.get("usage");
+            let input_tokens = usage
+                .and_then(|u| u.get("input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let output_tokens = usage
+                .and_then(|u| u.get("output_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let cached_tokens = usage
+                .and_then(|u| u.get("cache_read_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            if status.eq_ignore_ascii_case("ERROR") {
+                let err = res
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Antigravity turn failed")
+                    .to_owned();
+                return Some(NormalizedAgentEvent {
+                    adapter: adapter.to_owned(),
+                    kind: "turn_error".to_owned(),
+                    text: Some(err),
+                    input_tokens,
+                    output_tokens,
+                    cached_tokens,
+                    data: None,
+                });
+            }
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "turn_result".to_owned(),
+                text: None,
+                input_tokens,
+                output_tokens,
+                cached_tokens,
+                data: Some(serde_json::json!({
+                    "conversationId": res.get("conversation_id").and_then(|v| v.as_str()),
+                    "status": status,
+                    "durationSeconds": res.get("duration_seconds").and_then(|v| v.as_f64()),
+                })),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Parses structured JSONL lines from `claude` stream-json, `codex` App-Server, `antigravity` stream-json, or `pi` JSONL-RPC.
 pub fn parse_structured_agent_line(adapter: &str, line: &str) -> Option<NormalizedAgentEvent> {
     let val: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    if val.get("event").and_then(|v| v.as_str()).is_some()
+        && (adapter == "antigravity"
+            || val.get("step_update").is_some()
+            || val.get("init").is_some()
+            || val.get("result").is_some())
+        && let Some(agy_ev) = parse_antigravity_stream_event(adapter, &val)
+    {
+        return Some(agy_ev);
+    }
     let mut kind = val
         .get("type")
         .or_else(|| val.get("method"))
@@ -200,6 +812,7 @@ pub fn parse_structured_agent_line(adapter: &str, line: &str) -> Option<Normaliz
         input_tokens,
         output_tokens,
         cached_tokens,
+        data: None,
     })
 }
 
@@ -446,5 +1059,81 @@ mod tests {
 
         assert!(parse_structured_agent_line("claude", "").is_none());
         assert!(parse_structured_agent_line("claude", "not json").is_none());
+    }
+
+    #[test]
+    fn parses_antigravity_stream_json_and_workflow_logs_with_traversal_guard() {
+        let init_line = r#"{"event":"init","conversation_id":"conv-123","init":{"model":"Gemini 4 Neon (Medium)","cwd":"/tmp/repo"}}"#;
+        let init_ev = parse_structured_agent_line("antigravity", init_line);
+        assert!(init_ev.is_some());
+        let Some(init_ev) = init_ev else { return };
+        assert_eq!(init_ev.kind, "session_init");
+        assert_eq!(
+            init_ev
+                .data
+                .as_ref()
+                .and_then(|d| d.get("conversationId"))
+                .and_then(|v| v.as_str()),
+            Some("conv-123")
+        );
+
+        let wf_active = r#"{"event":"step_update","step_update":{"conversation_id":"conv-123","step_index":152,"state":"ACTIVE","step_type":"tool","tool_name":"run_workflow","tool_info":{"name":"run_workflow","parameters":{"Description":"Unified Plan","Script":"phase(\"Investigate\")\nphase(\"Plan\")\nphase(\"Review\")\nphase(\"Finalize\")\n"}}}}"#;
+        let wf_start = parse_structured_agent_line("antigravity", wf_active);
+        assert!(wf_start.is_some());
+        let Some(wf_start) = wf_start else { return };
+        assert_eq!(wf_start.kind, "workflow_start");
+        assert!(wf_start.data.is_some());
+        let Some(start_data) = wf_start.data else {
+            return;
+        };
+        assert_eq!(start_data["callId"], "agy-step-152");
+        assert_eq!(start_data["description"], "Unified Plan");
+        assert_eq!(start_data["phases"].as_array().map(Vec::len), Some(4));
+        assert_eq!(start_data["phases"][0]["name"], "Investigate");
+        assert_eq!(start_data["phases"][0]["status"], "pending");
+
+        let declared = extract_declared_workflow_phases(
+            "phase(\"Investigate\")\n# phase('Ignored')\nphase('Plan')\nphase(\"Review\")\nphase(\"Finalize\")",
+        );
+        assert_eq!(declared, vec!["Investigate", "Plan", "Review", "Finalize"]);
+
+        let mid_log = "\
+- [phase] Investigate
+- starting 4 investigators
+- [agent:self] Identity & UserType Invariants: done (uuid-1): \"ok\"
+- [agent:self] Email Ingestion & Candidates: done (uuid-2): \"ok\"
+- [agent:self] Web/Mobile UX & Prod Cleanup: done (uuid-3): \"ok\"
+- [agent:self] ManCo Billing Payee & Schema: running
+";
+        let parsed_mid = parse_antigravity_workflow_log(mid_log, &declared, false, false);
+        assert_eq!(parsed_mid.current_phase.as_deref(), Some("Investigate"));
+        assert_eq!(parsed_mid.phases.len(), 4);
+        assert_eq!(parsed_mid.phases[0].status, "running");
+        assert_eq!(parsed_mid.phases[1].status, "pending");
+        assert_eq!(parsed_mid.phases[2].status, "pending");
+        assert_eq!(parsed_mid.phases[3].status, "pending");
+        assert_eq!(parsed_mid.agents.len(), 4);
+        assert_eq!(parsed_mid.agents[3].state, "working");
+
+        let wf_done_line = r#"{"event":"step_update","step_update":{"conversation_id":"conv-123","step_index":152,"state":"DONE","step_type":"tool","tool_name":"run_workflow","duration_seconds":12.5,"tool_info":{"name":"run_workflow","parameters":{"Description":"Unified Plan","Script":"phase(\"Investigate\")\nphase(\"Finalize\")"},"output":"Duration: 12s\nWorkflow \"Unified Plan\" completed.\nLogs:\n- [phase] Investigate\n- [agent:self] Worker A: done (a-1): \"A\"\n- [phase] Finalize\n- all set\nOutput:\n['A']"}}}"#;
+        let wf_done = parse_structured_agent_line("antigravity", wf_done_line);
+        assert!(wf_done.is_some());
+        let Some(wf_done) = wf_done else { return };
+        assert_eq!(wf_done.kind, "workflow_done");
+        assert!(wf_done.data.is_some());
+        let Some(done_data) = wf_done.data else {
+            return;
+        };
+        assert_eq!(done_data["state"], "completed");
+        assert_eq!(done_data["output"], "['A']");
+        assert_eq!(done_data["phases"][0]["status"], "done");
+        assert_eq!(done_data["phases"][1]["status"], "done");
+
+        // Security negative control: path traversal conversation IDs must be rejected.
+        assert!(
+            resolve_antigravity_task_log_path_with_base(Path::new("/tmp"), "../etc", 3).is_none()
+        );
+        assert!(resolve_antigravity_task_log_path_with_base(Path::new("/tmp"), "a/b", 3).is_none());
+        assert!(resolve_antigravity_task_log_path_with_base(Path::new("/tmp"), "", 3).is_none());
     }
 }

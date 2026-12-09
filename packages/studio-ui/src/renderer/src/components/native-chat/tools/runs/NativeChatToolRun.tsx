@@ -22,6 +22,8 @@ import { nativeChatToolRunHeader } from '../../../../../../shared/native-chat/to
 import { nativeChatAskRunSubject } from '../../../../../../shared/native-chat/input/questions/native-chat-ask-row'
 import { NativeChatAwaitingInputRow } from '../../prompts/NativeChatAwaitingInputRow'
 import { NativeChatBackgroundTaskRun } from '../tasks/NativeChatBackgroundTaskRun'
+import { NativeChatWorkflowCard } from '../workflows/NativeChatWorkflowCard'
+import { partitionWorkflowToolBlocks } from '../../../../../../shared/native-chat/tools/native-chat-workflow'
 import { NativeChatSubagentRun } from '../../subagents/NativeChatSubagentRun'
 import { NativeChatToolRunIcon } from '../lines/NativeChatToolIcon'
 import { NativeChatToolRunCallCounts } from './NativeChatToolRunCallCounts'
@@ -97,6 +99,10 @@ export function NativeChatToolRun({
   const { open, setOpen } = useNativeChatDisclosure(runKey, revealedDiff ? true : expandSignal)
   const transcriptScroll = useContext(NativeChatTranscriptScrollContext)
 
+  const { workflows, remainingBlocks } = useMemo(
+    () => partitionWorkflowToolBlocks(blocks),
+    [blocks]
+  )
   // Share the renderability predicate with slot selection so childless groups cannot create empty margin wrappers.
   const subagentRows = subagentGroups
     .filter(isRenderableSubagentGroup)
@@ -108,9 +114,12 @@ export function NativeChatToolRun({
         onOpenSubagent={onOpenSubagent}
       />
     ))
-  // Roster/task rows bypass tool-header hiding because they carry durable state beyond the originating turn.
+  // Roster/task/workflow rows bypass tool-header hiding because they carry live structured state.
   const standaloneRows = [
     ...subagentRows,
+    ...workflows.map((workflow) => (
+      <NativeChatWorkflowCard key={workflow.callId} workflow={workflow} />
+    )),
     ...backgroundTasks.map((task) => <NativeChatBackgroundTaskRun key={task.taskId} block={task} />)
   ]
   const {
@@ -126,8 +135,8 @@ export function NativeChatToolRun({
     failedCallCount,
     interruptedCallCount
   } = useMemo(
-    () => nativeChatToolRunHeader(blocks, { activeTurnIsWorking, trailing }),
-    [activeTurnIsWorking, blocks, trailing]
+    () => nativeChatToolRunHeader(remainingBlocks, { activeTurnIsWorking, trailing }),
+    [activeTurnIsWorking, remainingBlocks, trailing]
   )
   const viewedImages = useMemo(() => nativeChatToolRunViewedImages(headerBlocks), [headerBlocks])
   const hasAskCall = asks.length > 0
@@ -143,8 +152,8 @@ export function NativeChatToolRun({
           defaultValue_one: '{{count}} tool call'
         })
 
-  // Standalone rosters/tasks have no tool calls for a header to summarize.
-  if (blocks.length === 0) {
+  // Standalone rosters/tasks/workflows have no remaining tool calls for a header to summarize.
+  if (remainingBlocks.length === 0) {
     return standaloneRows.length > 0 ? (
       <div className={cn(spacing, WORK_ROWS_CLASS)}>{standaloneRows}</div>
     ) : null
@@ -228,7 +237,7 @@ export function NativeChatToolRun({
       />
       <NativeChatExpandable open={open && showsHeader}>
         <NativeChatToolRunMemberList
-          blocks={blocks}
+          blocks={remainingBlocks}
           headerBlocks={headerBlocks}
           asides={asides}
           previousTodoWrite={previousTodoWrite}

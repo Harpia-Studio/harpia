@@ -8,7 +8,11 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent_runtime::{NormalizedAgentEvent, parse_structured_agent_line};
+use crate::agent_runtime::{
+    AntigravityWorkflowPhase, NormalizedAgentEvent, extract_declared_workflow_phases,
+    parse_antigravity_workflow_log, parse_structured_agent_line, resolve_antigravity_task_log_path,
+    resolve_antigravity_task_log_path_with_base,
+};
 
 /// ACP JSON-RPC 2.0 request envelope for stdio/socket agent servers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -259,14 +263,14 @@ impl AgentProcessSupervisor {
     }
 
     /// Spawns a structured CLI command in `cwd`, streams stdout lines through `parse_structured_agent_line`,
-    /// and invokes `on_event` for each parsed event until exit.
+    /// tails live Antigravity `run_workflow` task logs while active, and invokes `on_event` until exit.
     pub fn spawn_structured_turn<F>(
         self: &Arc<Self>,
         req: StructuredTurnRequest<'_>,
         on_event: F,
     ) -> Result<ActiveAgentRunInfo, String>
     where
-        F: Fn(NormalizedAgentEvent) + Send + 'static,
+        F: Fn(NormalizedAgentEvent) + Send + Sync + 'static,
     {
         let mut cmd = Command::new(req.program);
         cmd.args(req.args)
@@ -351,14 +355,24 @@ impl AgentProcessSupervisor {
                     .and_then(|g| g.get(sid).map(|r| r.run_id == run_id))
                     .unwrap_or(false)
         };
+        let agy_data_dir_override: Option<std::path::PathBuf> = req
+            .env_vars
+            .iter()
+            .find(|(k, _)| k == "HARPIA_AGY_DATA_DIR")
+            .map(|(_, v)| v.trim())
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from);
+        let on_event: Arc<dyn Fn(NormalizedAgentEvent) + Send + Sync> = Arc::new(on_event);
         std::thread::spawn(move || {
+            let mut workflow_watchers: HashMap<String, Arc<AtomicBool>> = HashMap::new();
+            let mut workflow_declared_phases: HashMap<String, Vec<String>> = HashMap::new();
             if let Some(out) = stdout {
                 let reader = BufReader::new(out);
                 for line in reader.lines().map_while(Result::ok) {
                     if !is_current_run(&sup, &session_id) {
                         break;
                     }
-                    if let Some(evt) = parse_structured_agent_line(&agent_id, &line) {
+                    if let Some(mut evt) = parse_structured_agent_line(&agent_id, &line) {
                         if evt.input_tokens > 0 || evt.output_tokens > 0 || evt.cached_tokens > 0 {
                             sup.record_usage(
                                 &agent_id,
@@ -367,8 +381,192 @@ impl AgentProcessSupervisor {
                                 evt.cached_tokens,
                             );
                         }
+                        if evt.kind == "step_ignored" {
+                            continue;
+                        }
+                        if evt.kind == "workflow_start"
+                            && let Some(data) = evt.data.as_mut()
+                        {
+                            let call_id = data
+                                .get("callId")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_owned();
+                            let conv_id = data
+                                .get("conversationId")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_owned();
+                            let step_index =
+                                data.get("stepIndex").and_then(|v| v.as_u64()).unwrap_or(0);
+                            let description = data
+                                .get("description")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Workflow")
+                                .to_owned();
+                            let mut declared_phases: Vec<String> = data
+                                .get("declaredPhases")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|x| x.as_str().map(ToOwned::to_owned))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            if declared_phases.is_empty()
+                                && let Some(script_path) =
+                                    data.get("scriptPath").and_then(|v| v.as_str())
+                                && let Ok(mut file) = std::fs::File::open(script_path)
+                            {
+                                use std::io::Read as _;
+                                let mut buf = String::new();
+                                let _ = file.by_ref().take(65_536).read_to_string(&mut buf);
+                                declared_phases = extract_declared_workflow_phases(&buf);
+                                if !declared_phases.is_empty()
+                                    && let Some(obj) = data.as_object_mut()
+                                {
+                                    let pending_phases: Vec<AntigravityWorkflowPhase> =
+                                        declared_phases
+                                            .iter()
+                                            .map(|name| AntigravityWorkflowPhase {
+                                                name: name.clone(),
+                                                status: "pending".to_owned(),
+                                                logs: Vec::new(),
+                                                agents: Vec::new(),
+                                            })
+                                            .collect();
+                                    obj.insert(
+                                        "declaredPhases".to_owned(),
+                                        serde_json::json!(declared_phases),
+                                    );
+                                    obj.insert(
+                                        "phases".to_owned(),
+                                        serde_json::json!(pending_phases),
+                                    );
+                                }
+                            }
+                            if !call_id.is_empty() {
+                                workflow_declared_phases
+                                    .insert(call_id.clone(), declared_phases.clone());
+                                let resolved_log_path = agy_data_dir_override
+                                    .as_deref()
+                                    .and_then(|base| {
+                                        resolve_antigravity_task_log_path_with_base(
+                                            base, &conv_id, step_index,
+                                        )
+                                    })
+                                    .or_else(|| {
+                                        resolve_antigravity_task_log_path(&conv_id, step_index)
+                                    });
+                                if let Some(log_path) = resolved_log_path {
+                                    let stop_flag = Arc::new(AtomicBool::new(false));
+                                    if let Some(prev) = workflow_watchers
+                                        .insert(call_id.clone(), Arc::clone(&stop_flag))
+                                    {
+                                        prev.store(true, Ordering::SeqCst);
+                                    }
+                                    let emit_cb = Arc::clone(&on_event);
+                                    let watch_adapter = agent_id.clone();
+                                    let watch_call_id = call_id.clone();
+                                    let watch_conv_id = conv_id.clone();
+                                    let watch_desc = description.clone();
+                                    let watch_cancelled = Arc::clone(&cancelled);
+                                    let log_path_str = log_path.to_string_lossy().into_owned();
+                                    std::thread::spawn(move || {
+                                        let mut last_content = String::new();
+                                        while !stop_flag.load(Ordering::SeqCst)
+                                            && !watch_cancelled.load(Ordering::SeqCst)
+                                        {
+                                            if let Ok(content) = std::fs::read_to_string(&log_path)
+                                                && !content.is_empty()
+                                                && content != last_content
+                                            {
+                                                last_content = content.clone();
+                                                let parsed = parse_antigravity_workflow_log(
+                                                    &content,
+                                                    &declared_phases,
+                                                    false,
+                                                    false,
+                                                );
+                                                emit_cb(NormalizedAgentEvent {
+                                                    adapter: watch_adapter.clone(),
+                                                    kind: "workflow_update".to_owned(),
+                                                    text: None,
+                                                    input_tokens: 0,
+                                                    output_tokens: 0,
+                                                    cached_tokens: 0,
+                                                    data: Some(serde_json::json!({
+                                                        "callId": watch_call_id,
+                                                        "conversationId": watch_conv_id,
+                                                        "stepIndex": step_index,
+                                                        "description": watch_desc,
+                                                        "state": "running",
+                                                        "currentPhase": parsed.current_phase,
+                                                        "phases": parsed.phases,
+                                                        "agents": parsed.agents,
+                                                        "logs": parsed.logs,
+                                                        "output": parsed.output,
+                                                        "rawOutput": content,
+                                                        "logPath": log_path_str,
+                                                    })),
+                                                });
+                                            }
+                                            std::thread::sleep(Duration::from_millis(350));
+                                        }
+                                    });
+                                }
+                            }
+                        } else if (evt.kind == "workflow_done" || evt.kind == "workflow_error")
+                            && let Some(data) = evt.data.as_mut()
+                        {
+                            let call_id = data
+                                .get("callId")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_owned();
+                            if let Some(stop_flag) = workflow_watchers.remove(&call_id) {
+                                stop_flag.store(true, Ordering::SeqCst);
+                            }
+                            if let Some(declared) = workflow_declared_phases.remove(&call_id)
+                                && !declared.is_empty()
+                                && let Some(raw_out) = data
+                                    .get("rawOutput")
+                                    .and_then(|v| v.as_str())
+                                    .map(ToOwned::to_owned)
+                            {
+                                let is_failed = evt.kind == "workflow_error";
+                                let parsed = parse_antigravity_workflow_log(
+                                    &raw_out, &declared, !is_failed, is_failed,
+                                );
+                                if let Some(obj) = data.as_object_mut() {
+                                    obj.insert(
+                                        "currentPhase".to_owned(),
+                                        serde_json::json!(parsed.current_phase),
+                                    );
+                                    obj.insert(
+                                        "phases".to_owned(),
+                                        serde_json::json!(parsed.phases),
+                                    );
+                                    obj.insert(
+                                        "agents".to_owned(),
+                                        serde_json::json!(parsed.agents),
+                                    );
+                                    obj.insert("logs".to_owned(), serde_json::json!(parsed.logs));
+                                    obj.insert(
+                                        "output".to_owned(),
+                                        serde_json::json!(parsed.output),
+                                    );
+                                }
+                            }
+                        }
                         on_event(evt);
                     } else if !line.trim().is_empty() {
+                        let trimmed = line.trim();
+                        if agent_id == "antigravity"
+                            && trimmed.starts_with("root agent idle; waiting for ")
+                        {
+                            continue;
+                        }
                         on_event(NormalizedAgentEvent {
                             adapter: agent_id.clone(),
                             kind: "text".to_owned(),
@@ -376,9 +574,13 @@ impl AgentProcessSupervisor {
                             input_tokens: 0,
                             output_tokens: 0,
                             cached_tokens: 0,
+                            data: None,
                         });
                     }
                 }
+            }
+            for (_, stop_flag) in workflow_watchers.drain() {
+                stop_flag.store(true, Ordering::SeqCst);
             }
             // Poll try_wait under short lock acquisitions so cancel_session/supersede never deadlocks on Mutex<Child>.
             let exit_ok = loop {
@@ -434,6 +636,7 @@ impl AgentProcessSupervisor {
                 input_tokens: 0,
                 output_tokens: 0,
                 cached_tokens: 0,
+                data: None,
             });
         });
 
@@ -626,5 +829,209 @@ mod tests {
         assert!(captured.iter().any(|e| e.kind == "turn_complete"));
         assert!(!captured.iter().any(|e| e.kind == "turn_error"));
         assert!(sup.list_active().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_structured_turn_tails_live_antigravity_workflow_log_and_suppresses_idle_noise() {
+        let tmp_base = std::env::temp_dir().join(format!("harpia-agy-wf-{}", uuid::Uuid::new_v4()));
+        let conv_id = "conv-live-wf";
+        let tasks_dir = tmp_base
+            .join("brain")
+            .join(conv_id)
+            .join(".system_generated")
+            .join("tasks");
+        assert!(std::fs::create_dir_all(&tasks_dir).is_ok());
+        let log_file = tasks_dir.join("task-7.log");
+
+        let sup = Arc::new(AgentProcessSupervisor::new());
+        let events = Arc::new(Mutex::new(Vec::<NormalizedAgentEvent>::new()));
+        let ev_clone = Arc::clone(&events);
+
+        let init_json = serde_json::json!({
+            "event": "init",
+            "conversation_id": conv_id,
+            "init": { "model": "Gemini 4 Neon (Medium)" }
+        })
+        .to_string();
+        let active_json = serde_json::json!({
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": conv_id,
+                "step_index": 7,
+                "state": "ACTIVE",
+                "step_type": "tool",
+                "tool_name": "run_workflow",
+                "tool_info": {
+                    "name": "run_workflow",
+                    "parameters": {
+                        "Description": "Live Plan",
+                        "Script": "phase(\"Investigate\")\nphase(\"Finalize\")"
+                    }
+                }
+            }
+        })
+        .to_string();
+        let done_json = serde_json::json!({
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": conv_id,
+                "step_index": 7,
+                "state": "DONE",
+                "step_type": "tool",
+                "tool_name": "run_workflow",
+                "duration_seconds": 1.1,
+                "tool_info": {
+                    "name": "run_workflow",
+                    "parameters": { "Description": "Live Plan" },
+                    "output": "Logs:\n- [phase] Investigate\n- [agent:self] Worker 1: done (w-1): \"ok\"\n- [phase] Finalize\n- done all\nOutput:\n[\"ok\"]"
+                }
+            }
+        })
+        .to_string();
+
+        let script = format!(
+            "printf '%s\\n' '{init_json}'\n\
+             printf '%s\\n' '{active_json}'\n\
+             printf -- '- [phase] Investigate\\n- [agent:self] Worker 1: done (w-1): \"ok\"\\n' > \"{log_path}\"\n\
+             printf 'root agent idle; waiting for 1 background task(s) to finish\\n'\n\
+             sleep 0.6\n\
+             printf -- '- [phase] Finalize\\n- done all\\nOutput:\\n[\"ok\"]\\n' >> \"{log_path}\"\n\
+             sleep 0.5\n\
+             printf '%s\\n' '{done_json}'\n",
+            log_path = log_file.display()
+        );
+        let args = vec!["-c".to_owned(), script];
+        let env_vars = vec![(
+            "HARPIA_AGY_DATA_DIR".to_owned(),
+            tmp_base.to_string_lossy().into_owned(),
+        )];
+        let spawned = sup.spawn_structured_turn(
+            StructuredTurnRequest {
+                session_id: "agy-live-1",
+                agent_id: "antigravity",
+                program: "sh",
+                args: &args,
+                cwd: Path::new("/tmp"),
+                env_vars: &env_vars,
+            },
+            move |e| {
+                if let Ok(mut g) = ev_clone.lock() {
+                    g.push(e);
+                }
+            },
+        );
+        assert!(spawned.is_ok());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        while std::time::Instant::now() < deadline {
+            if events
+                .lock()
+                .map(|g| g.iter().any(|e| e.kind == "turn_complete"))
+                .unwrap_or(false)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+
+        let captured = events.lock().map(|g| g.clone()).unwrap_or_default();
+        assert!(captured.iter().any(|e| e.kind == "workflow_start"));
+        let live_updates: Vec<_> = captured
+            .iter()
+            .filter(|e| e.kind == "workflow_update")
+            .collect();
+        assert!(
+            !live_updates.is_empty(),
+            "expected at least one live workflow_update from task-7.log, got: {captured:?}"
+        );
+        assert!(captured.iter().any(|e| e.kind == "workflow_done"));
+        assert!(
+            !captured.iter().any(|e| {
+                e.kind == "text"
+                    && e.text
+                        .as_deref()
+                        .is_some_and(|t| t.contains("root agent idle"))
+            }),
+            "raw background idle line must not leak as assistant text"
+        );
+        let _ = std::fs::remove_dir_all(&tmp_base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "runs real agy CLI against live Antigravity backend"]
+    fn live_antigravity_workflow_e2e() {
+        let sup = Arc::new(AgentProcessSupervisor::new());
+        let events = Arc::new(Mutex::new(Vec::<NormalizedAgentEvent>::new()));
+        let ev_clone = Arc::clone(&events);
+
+        let prompt = r#"Call run_workflow with Description="Harpia Live E2E" and Script:
+```python
+phase("Investigate")
+log("checking workspace")
+res = await parallel(["Alpha", "Beta"], lambda x: agent(f"Reply with just {x}", schema={"type": "string"}, role=f"Investigator {x}", model="flash_lite"))
+phase("Finalize")
+log(f"done: {res}")
+print(res)
+```
+Then reply with just OK."#;
+        let args = vec![
+            "-p".to_owned(),
+            prompt.to_owned(),
+            "--output-format".to_owned(),
+            "stream-json".to_owned(),
+            "--dangerously-skip-permissions".to_owned(),
+            "--model".to_owned(),
+            "Gemini 4 Hydrogen (Low)".to_owned(),
+        ];
+        let spawned = sup.spawn_structured_turn(
+            StructuredTurnRequest {
+                session_id: "agy-real-e2e",
+                agent_id: "antigravity",
+                program: "agy",
+                args: &args,
+                cwd: Path::new("/tmp"),
+                env_vars: &[],
+            },
+            move |e| {
+                if let Ok(mut g) = ev_clone.lock() {
+                    g.push(e);
+                }
+            },
+        );
+        assert!(spawned.is_ok());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(45);
+        while std::time::Instant::now() < deadline {
+            if events
+                .lock()
+                .map(|g| {
+                    g.iter()
+                        .any(|e| e.kind == "turn_complete" || e.kind == "turn_error")
+                })
+                .unwrap_or(false)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+
+        let captured = events.lock().map(|g| g.clone()).unwrap_or_default();
+        for ev in &captured {
+            println!(
+                "[EVENT] kind={} text={:?} data={}",
+                ev.kind,
+                ev.text,
+                ev.data
+                    .as_ref()
+                    .map(|d| d.to_string())
+                    .unwrap_or_else(|| "null".to_owned())
+            );
+        }
+        assert!(captured.iter().any(|e| e.kind == "session_init"));
+        assert!(captured.iter().any(|e| e.kind == "workflow_start"));
+        assert!(captured.iter().any(|e| e.kind == "workflow_done"));
+        assert!(captured.iter().any(|e| e.kind == "turn_complete"));
     }
 }
