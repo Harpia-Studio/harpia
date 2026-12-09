@@ -12,6 +12,7 @@ interface JournalItem {
 
 interface TrackedWorkflow {
   callId: string
+  kind?: 'workflow' | 'agent' | 'monitor'
   description: string
   state: 'running' | 'completed' | 'failed'
   startedAt: number
@@ -233,7 +234,7 @@ export class HarpiaAgentSessionManager {
             state: 'monitoring',
             tasks: runningWorkflows.map((w) => ({
               id: w.callId,
-              kind: 'workflow',
+              kind: w.kind ?? 'workflow',
               description: w.description,
               state: 'working',
               startedAt: w.startedAt,
@@ -241,7 +242,7 @@ export class HarpiaAgentSessionManager {
             })),
             settledTasks: settledWorkflows.map((w) => ({
               id: w.callId,
-              kind: 'workflow',
+              kind: w.kind ?? 'workflow',
               description: w.description,
               state: w.state === 'failed' ? 'blocked' : 'done',
               startedAt: w.startedAt,
@@ -284,7 +285,7 @@ export class HarpiaAgentSessionManager {
       direction: 'tail',
       items: [...session.items],
       removedItemIds: [],
-      submissions: [...session.submissions],
+      submissions: session.submissions,
       window: { oldest, newest, nextCursor },
       liveCursor: nextCursor,
       hasOlder: false,
@@ -368,16 +369,57 @@ export class HarpiaAgentSessionManager {
     if (closedAsst) batch.push(closedAsst)
 
     const existingId = session.toolItemIds.get(callId)
+    const hasExplicitName = typeof data.name === 'string' && data.name.trim() !== '' && data.name !== 'tool'
+    const hasExplicitInput = data.input !== undefined && data.input !== null
     const replaced = existingId
       ? this.replaceJournalItem(session, existingId, (prevBody) => ({
           ...prevBody,
-          name,
-          input,
+          name: hasExplicitName ? name : String(prevBody.name ?? name),
+          input: hasExplicitInput ? input : (prevBody.input ?? {}),
           callId,
           state,
           ...(outputStr ? { output: this.makeBoundedOutput(outputStr) } : {})
         }))
       : null
+    const effectiveName = String((replaced?.body.name ?? name) || 'tool').toLowerCase()
+    const effectiveInput =
+      (replaced?.body.input && typeof replaced.body.input === 'object'
+        ? (replaced.body.input as Record<string, unknown>)
+        : input && typeof input === 'object'
+          ? (input as Record<string, unknown>)
+          : {})
+    if (
+      effectiveName === 'invoke_subagent' ||
+      effectiveName === 'browser_subagent' ||
+      effectiveName === 'codebase_investigator' ||
+      effectiveName === 'schedule'
+    ) {
+      const bgKind: 'agent' | 'monitor' = effectiveName === 'schedule' ? 'monitor' : 'agent'
+      const label =
+        effectiveName === 'schedule'
+          ? String(
+              effectiveInput.CronExpression
+                ? `Cron: ${effectiveInput.CronExpression}`
+                : effectiveInput.DurationSeconds
+                  ? `Timer: ${effectiveInput.DurationSeconds}s`
+                  : 'Scheduled task'
+            )
+          : String(
+              effectiveInput.Role ??
+                effectiveInput.TypeName ??
+                effectiveInput.objective ??
+                effectiveName
+            )
+      const prevBg = session.workflows.get(callId)
+      session.workflows.set(callId, {
+        callId,
+        kind: bgKind,
+        description: label,
+        state,
+        startedAt: prevBg?.startedAt ?? now,
+        settledAt: state === 'running' ? undefined : (prevBg?.settledAt ?? now)
+      })
+    }
     if (replaced) {
       batch.push(replaced)
     } else {
@@ -955,7 +997,7 @@ export class HarpiaAgentSessionManager {
       dispatchState: 'accepted',
       observedAt: now
     }
-    session.submissions.push(submission)
+    session.submissions = [...session.submissions, submission]
 
     this.emitBatch(session, [userItem, turnItem])
     this.publishStatusSummary(session)
@@ -1073,6 +1115,37 @@ export class HarpiaAgentSessionManager {
           { id: 'gpt-5', label: 'GPT-5', isDefault: false, efforts: standardEfforts, defaultEffort: 'medium' }
         ],
         defaultModel: 'claude-sonnet-4.5',
+        discovered: true
+      }
+    }
+    if (agent === 'gemini') {
+      return {
+        origin: 'probe',
+        fetchedAt,
+        models: [
+          {
+            id: 'gemini-2.5-pro',
+            label: 'Gemini 2.5 Pro',
+            isDefault: true,
+            efforts: standardEfforts,
+            defaultEffort: 'medium'
+          },
+          {
+            id: 'gemini-2.5-flash',
+            label: 'Gemini 2.5 Flash',
+            isDefault: false,
+            efforts: standardEfforts,
+            defaultEffort: 'low'
+          },
+          {
+            id: 'gemini-2.5-flash-lite',
+            label: 'Gemini 2.5 Flash Lite',
+            isDefault: false,
+            efforts: [],
+            defaultEffort: undefined
+          }
+        ],
+        defaultModel: 'gemini-2.5-pro',
         discovered: true
       }
     }

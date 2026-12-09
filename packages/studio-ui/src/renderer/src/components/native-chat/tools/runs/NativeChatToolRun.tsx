@@ -23,7 +23,9 @@ import { nativeChatAskRunSubject } from '../../../../../../shared/native-chat/in
 import { NativeChatAwaitingInputRow } from '../../prompts/NativeChatAwaitingInputRow'
 import { NativeChatBackgroundTaskRun } from '../tasks/NativeChatBackgroundTaskRun'
 import { NativeChatWorkflowCard } from '../workflows/NativeChatWorkflowCard'
+import { NativeChatArtifactCard } from '../artifacts/NativeChatArtifactCard'
 import { partitionWorkflowToolBlocks } from '../../../../../../shared/native-chat/tools/native-chat-workflow'
+import { partitionArtifactToolBlocks } from '../../../../../../shared/native-chat/tools/native-chat-artifact'
 import { NativeChatSubagentRun } from '../../subagents/NativeChatSubagentRun'
 import { NativeChatToolRunIcon } from '../lines/NativeChatToolIcon'
 import { NativeChatToolRunCallCounts } from './NativeChatToolRunCallCounts'
@@ -99,10 +101,15 @@ export function NativeChatToolRun({
   const { open, setOpen } = useNativeChatDisclosure(runKey, revealedDiff ? true : expandSignal)
   const transcriptScroll = useContext(NativeChatTranscriptScrollContext)
 
-  const { workflows, remainingBlocks } = useMemo(
-    () => partitionWorkflowToolBlocks(blocks),
-    [blocks]
-  )
+  const { workflows, artifacts, remainingBlocks } = useMemo(() => {
+    const wfPart = partitionWorkflowToolBlocks(blocks)
+    const artPart = partitionArtifactToolBlocks(wfPart.remainingBlocks)
+    return {
+      workflows: wfPart.workflows,
+      artifacts: artPart.artifacts,
+      remainingBlocks: artPart.remainingBlocks
+    }
+  }, [blocks])
   // Share the renderability predicate with slot selection so childless groups cannot create empty margin wrappers.
   const subagentRows = subagentGroups
     .filter(isRenderableSubagentGroup)
@@ -114,11 +121,14 @@ export function NativeChatToolRun({
         onOpenSubagent={onOpenSubagent}
       />
     ))
-  // Roster/task/workflow rows bypass tool-header hiding because they carry live structured state.
+  // Roster/task/workflow/artifact rows bypass tool-header hiding because they carry live structured state.
   const standaloneRows = [
     ...subagentRows,
     ...workflows.map((workflow) => (
       <NativeChatWorkflowCard key={workflow.callId} workflow={workflow} />
+    )),
+    ...artifacts.map((artifact) => (
+      <NativeChatArtifactCard key={artifact.callId} artifact={artifact} />
     )),
     ...backgroundTasks.map((task) => <NativeChatBackgroundTaskRun key={task.taskId} block={task} />)
   ]

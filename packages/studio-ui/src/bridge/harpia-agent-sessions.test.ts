@@ -5,6 +5,8 @@ import {
   extractNativeChatWorkflow,
   partitionWorkflowToolBlocks
 } from '../shared/native-chat/tools/native-chat-workflow'
+import { partitionArtifactToolBlocks } from '../shared/native-chat/tools/native-chat-artifact'
+import { normalizeNativeChatTaskList } from '../shared/native-chat/input/task-lists/native-chat-task-list'
 import { projectStructuredItemsToNativeChat } from '../shared/agent-session/view/structured-agent-session-projection'
 import {
   EMPTY_STRUCTURED_AGENT_SESSION,
@@ -653,5 +655,97 @@ describe('partitionWorkflowToolBlocks and extractNativeChatWorkflow', () => {
         input: {}
       })
     ).toBeNull()
+  })
+
+  it('supports Antigravity update_steps, Gemini write_todos, ArtifactMetadata cards, and Gemini tool_result preservation', async () => {
+    // 1. Antigravity update_steps checklist normalization
+    const agySteps = normalizeNativeChatTaskList('update_steps', {
+      steps: [
+        { title: 'Investigate codebase', status: 'done' },
+        { title: 'Implement fix', status: 'in_progress' },
+        { title: 'Verify tests', status: 'pending' }
+      ]
+    })
+    expect(agySteps?.tasks).toEqual([
+      { content: 'Investigate codebase', status: 'completed' },
+      { content: 'Implement fix', status: 'in_progress' },
+      { content: 'Verify tests', status: 'pending' }
+    ])
+
+    // 2. Gemini CLI write_todos checklist normalization
+    const gemTodos = normalizeNativeChatTaskList('write_todos', {
+      todos: [
+        { description: 'Search docs', status: 'completed' },
+        { description: 'Patch parser', status: 'in_progress' }
+      ]
+    })
+    expect(gemTodos?.tasks).toEqual([
+      { content: 'Search docs', status: 'completed' },
+      { content: 'Patch parser', status: 'in_progress' }
+    ])
+
+    // 3. ArtifactMetadata card partitioning
+    const blocks: NativeChatBlock[] = [
+      {
+        type: 'tool-call',
+        name: 'write_file',
+        callId: 'art-1',
+        state: 'completed',
+        input: {
+          Path: '/brain/plan.md',
+          Content: '# Plan\nStep 1',
+          ArtifactMetadata: {
+            Summary: 'Implementation plan for Gemini CLI support',
+            UserFacing: true,
+            RequestFeedback: true
+          }
+        }
+      },
+      { type: 'tool-result', callId: 'art-1', output: 'Created file.' },
+      { type: 'tool-call', name: 'view_file', callId: 'v-1', input: { Path: 'a.ts' } }
+    ]
+    const { artifacts, remainingBlocks } = partitionArtifactToolBlocks(blocks)
+    expect(artifacts).toHaveLength(1)
+    expect(artifacts[0].fileName).toBe('plan.md')
+    expect(artifacts[0].requestFeedback).toBe(true)
+    expect(remainingBlocks).toHaveLength(1)
+
+    // 4. Gemini CLI tool_result omits name/input -> session manager preserves original name/input & tracks subagent
+    const fake = createFakeTransport()
+    const manager = new HarpiaAgentSessionManager(fake.transport)
+    const created = await manager.createSession({ agent: 'gemini', workspaceId: 'ws-1' }, () => 'ws-1')
+    const sessionId = String(created.sessionId)
+    expect((manager.getModelCatalog('gemini').models as unknown[]).length).toBeGreaterThanOrEqual(3)
+
+    await manager.sendTurn({ sessionId, text: 'Investigate' })
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'gemini',
+        kind: 'tool_call_start',
+        data: {
+          callId: 'g-tool-1',
+          name: 'codebase_investigator',
+          input: { objective: 'Map auth module' }
+        }
+      }
+    })
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'gemini',
+        kind: 'tool_call_done',
+        data: {
+          callId: 'g-tool-1',
+          name: 'tool',
+          output: 'Auth uses JWT'
+        }
+      }
+    })
+    const page = manager.getHistory(sessionId).page as { items: Array<Record<string, unknown>> }
+    const toolItem = page.items.find((i) => (i.body as Record<string, unknown>).callId === 'g-tool-1')
+    expect((toolItem?.body as Record<string, unknown>).name).toBe('codebase_investigator')
+    expect((toolItem?.body as Record<string, unknown>).input).toEqual({ objective: 'Map auth module' })
+    manager.dispose()
   })
 })

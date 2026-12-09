@@ -829,9 +829,228 @@ fn parse_antigravity_stream_event(
     }
 }
 
-/// Parses structured JSONL lines from `claude` stream-json, `codex` App-Server, `antigravity` stream-json, or `pi` JSONL-RPC.
+fn parse_gemini_cli_stream_event(
+    adapter: &str,
+    val: &serde_json::Value,
+) -> Option<NormalizedAgentEvent> {
+    let ev_type = val.get("type").and_then(|v| v.as_str())?;
+    match ev_type {
+        "init" => {
+            let session_id = val
+                .get("session_id")
+                .or_else(|| val.get("sessionId"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let model = val
+                .get("model")
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned);
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "session_init".to_owned(),
+                text: None,
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: Some(serde_json::json!({
+                    "conversationId": session_id,
+                    "model": model,
+                })),
+            })
+        }
+        "message" => {
+            let role = val
+                .get("role")
+                .and_then(|v| v.as_str())
+                .unwrap_or("assistant");
+            if role.eq_ignore_ascii_case("user") {
+                return Some(NormalizedAgentEvent {
+                    adapter: adapter.to_owned(),
+                    kind: "step_ignored".to_owned(),
+                    text: None,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cached_tokens: 0,
+                    data: None,
+                });
+            }
+            let content = val
+                .get("content")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let is_thinking = role.eq_ignore_ascii_case("thought")
+                || role.eq_ignore_ascii_case("thinking")
+                || val.get("thought").and_then(|v| v.as_bool()) == Some(true);
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: if is_thinking {
+                    "thinking".to_owned()
+                } else {
+                    "text".to_owned()
+                },
+                text: content,
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: None,
+            })
+        }
+        "tool_use" => {
+            let tool_name = val
+                .get("tool_name")
+                .or_else(|| val.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("tool");
+            let call_id = val
+                .get("tool_id")
+                .or_else(|| val.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("gemini-tool")
+                .to_owned();
+            let parameters = val
+                .get("parameters")
+                .or_else(|| val.get("args"))
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "tool_call_start".to_owned(),
+                text: None,
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: Some(serde_json::json!({
+                    "callId": call_id,
+                    "name": tool_name,
+                    "input": parameters,
+                })),
+            })
+        }
+        "tool_result" => {
+            let call_id = val
+                .get("tool_id")
+                .or_else(|| val.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("gemini-tool")
+                .to_owned();
+            let status = val
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("success");
+            let is_error =
+                status.eq_ignore_ascii_case("error") || status.eq_ignore_ascii_case("failed");
+            let output = val
+                .get("output")
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned)
+                .or_else(|| {
+                    val.get("error")
+                        .and_then(|e| e.get("message").or(Some(e)))
+                        .and_then(|v| v.as_str())
+                        .map(ToOwned::to_owned)
+                });
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: if is_error {
+                    "tool_call_error".to_owned()
+                } else {
+                    "tool_call_done".to_owned()
+                },
+                text: None,
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: Some(serde_json::json!({
+                    "callId": call_id,
+                    "name": val.get("tool_name").and_then(|v| v.as_str()).unwrap_or("tool"),
+                    "output": output,
+                    "isError": is_error,
+                })),
+            })
+        }
+        "error" => {
+            let msg = val
+                .get("message")
+                .or_else(|| val.get("error").and_then(|e| e.get("message")))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Gemini CLI error")
+                .to_owned();
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "turn_error".to_owned(),
+                text: Some(msg),
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: None,
+            })
+        }
+        "result" => {
+            let status = val
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("success");
+            let stats = val.get("stats");
+            let input_tokens = stats
+                .and_then(|s| s.get("input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let output_tokens = stats
+                .and_then(|s| s.get("output_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let cached_tokens = stats
+                .and_then(|s| s.get("cached").or_else(|| s.get("cached_tokens")))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            if status.eq_ignore_ascii_case("error") {
+                let err = val
+                    .get("error")
+                    .and_then(|e| e.get("message").or(Some(e)))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Gemini CLI turn failed")
+                    .to_owned();
+                return Some(NormalizedAgentEvent {
+                    adapter: adapter.to_owned(),
+                    kind: "turn_error".to_owned(),
+                    text: Some(err),
+                    input_tokens,
+                    output_tokens,
+                    cached_tokens,
+                    data: None,
+                });
+            }
+            Some(NormalizedAgentEvent {
+                adapter: adapter.to_owned(),
+                kind: "turn_result".to_owned(),
+                text: None,
+                input_tokens,
+                output_tokens,
+                cached_tokens,
+                data: Some(serde_json::json!({
+                    "status": status,
+                    "durationMs": stats.and_then(|s| s.get("duration_ms")).and_then(|v| v.as_u64()),
+                })),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Parses structured JSONL lines from `claude` stream-json, `codex` App-Server, `antigravity` stream-json, `gemini` stream-json, or `pi` JSONL-RPC.
 pub fn parse_structured_agent_line(adapter: &str, line: &str) -> Option<NormalizedAgentEvent> {
-    let val: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    let trimmed = line.trim();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    if adapter == "gemini"
+        && let Some(gem_ev) = parse_gemini_cli_stream_event(adapter, &val)
+    {
+        return Some(gem_ev);
+    }
     if val.get("event").and_then(|v| v.as_str()).is_some()
         && (adapter == "antigravity"
             || val.get("step_update").is_some()
@@ -1376,5 +1595,56 @@ WorkflowError: agent failed
             elapsed < std::time::Duration::from_millis(500),
             "50 parses of 500-line/50-agent log took too long: {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn parses_gemini_cli_stream_json_events() {
+        let init = r#"{"type":"init","session_id":"gem-sess-1","model":"gemini-2.5-pro"}"#;
+        let ev_init = parse_structured_agent_line("gemini", init);
+        assert!(ev_init.is_some());
+        if let Some(ev) = ev_init {
+            assert_eq!(ev.kind, "session_init");
+            assert_eq!(
+                ev.data
+                    .as_ref()
+                    .and_then(|d| d.get("conversationId"))
+                    .and_then(|v| v.as_str()),
+                Some("gem-sess-1")
+            );
+        }
+
+        let user_echo = r#"{"type":"message","role":"user","content":"hi"}"#;
+        let ev_user = parse_structured_agent_line("gemini", user_echo);
+        assert_eq!(ev_user.map(|e| e.kind).as_deref(), Some("step_ignored"));
+
+        let asst_msg = r#"{"type":"message","role":"assistant","content":"Hello","delta":true}"#;
+        let ev_msg = parse_structured_agent_line("gemini", asst_msg);
+        assert_eq!(ev_msg.as_ref().map(|e| e.kind.as_str()), Some("text"));
+        assert_eq!(ev_msg.and_then(|e| e.text).as_deref(), Some("Hello"));
+
+        let tool_use = r#"{"type":"tool_use","tool_name":"google_web_search","tool_id":"t-1","parameters":{"query":"harpia"}}"#;
+        let ev_tu = parse_structured_agent_line("gemini", tool_use);
+        assert_eq!(
+            ev_tu.as_ref().map(|e| e.kind.as_str()),
+            Some("tool_call_start")
+        );
+
+        let tool_res =
+            r#"{"type":"tool_result","tool_id":"t-1","status":"success","output":"3 results"}"#;
+        let ev_tr = parse_structured_agent_line("gemini", tool_res);
+        assert_eq!(
+            ev_tr.as_ref().map(|e| e.kind.as_str()),
+            Some("tool_call_done")
+        );
+
+        let result_line = r#"{"type":"result","status":"success","stats":{"input_tokens":1200,"output_tokens":300,"cached":400,"duration_ms":950}}"#;
+        let ev_res = parse_structured_agent_line("gemini", result_line);
+        assert!(ev_res.is_some());
+        if let Some(ev) = ev_res {
+            assert_eq!(ev.kind, "turn_result");
+            assert_eq!(ev.input_tokens, 1200);
+            assert_eq!(ev.output_tokens, 300);
+            assert_eq!(ev.cached_tokens, 400);
+        }
     }
 }

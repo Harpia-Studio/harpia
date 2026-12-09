@@ -265,10 +265,24 @@ export function extractNativeChatWorkflow(
   }
 }
 
+const NO_WORKFLOWS: NativeChatWorkflowSnapshot[] = []
+
 export function partitionWorkflowToolBlocks(blocks: readonly NativeChatBlock[]): {
   workflows: NativeChatWorkflowSnapshot[]
   remainingBlocks: NativeChatBlock[]
 } {
+  // Fast path: zero allocations when no run_workflow tool call is present in this run.
+  let hasWorkflow = false
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]
+    if (b && isAntigravityWorkflowToolCall(b)) {
+      hasWorkflow = true
+      break
+    }
+  }
+  if (!hasWorkflow) {
+    return { workflows: NO_WORKFLOWS, remainingBlocks: blocks as NativeChatBlock[] }
+  }
   const { resultByCall, pairedResults } = pairNativeChatToolResults(blocks)
   const workflows: NativeChatWorkflowSnapshot[] = []
   const consumedResults = new Set<NativeChatBlock>()

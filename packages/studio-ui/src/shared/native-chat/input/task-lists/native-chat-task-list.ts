@@ -13,7 +13,13 @@ export type NativeChatTaskListTool = 'todowrite' | 'update_plan'
 
 export function nativeChatTaskListTool(name: string): NativeChatTaskListTool | null {
   const normalized = name.trim().toLowerCase()
-  return normalized === 'todowrite' || normalized === 'update_plan' ? normalized : null
+  if (normalized === 'todowrite' || normalized === 'write_todos') {
+    return 'todowrite'
+  }
+  if (normalized === 'update_plan' || normalized === 'update_steps') {
+    return 'update_plan'
+  }
+  return null
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -34,6 +40,7 @@ export function normalizeNativeChatTaskList(
   if (!tool) {
     return null
   }
+  const rawName = name.trim().toLowerCase()
   if (typeof input === 'string') {
     try {
       input = JSON.parse(input)
@@ -42,21 +49,40 @@ export function normalizeNativeChatTaskList(
     }
   }
   const value = record(input)
-  const entries = tool === 'todowrite' ? value?.todos : value?.plan
+  const rawEntries =
+    rawName === 'update_steps'
+      ? value?.steps
+      : tool === 'todowrite'
+        ? value?.todos
+        : value?.plan
+  let entries: unknown = rawEntries
+  if (typeof entries === 'string') {
+    try {
+      entries = JSON.parse(entries)
+    } catch {
+      return null
+    }
+  }
   if (!Array.isArray(entries)) {
     return null
   }
   const tasks: NativeChatTask[] = []
   for (const entry of entries) {
     const item = record(entry)
-    const content = nonemptyString(tool === 'todowrite' ? item?.content : item?.step)
+    const content = nonemptyString(
+      rawName === 'update_steps'
+        ? (item?.title ?? item?.content ?? item?.step)
+        : tool === 'todowrite'
+          ? (item?.content ?? item?.description)
+          : (item?.step ?? item?.title)
+    )
     if (!item || !content) {
       continue
     }
     const status =
       item.status === 'in_progress' || (tool === 'update_plan' && item.status === 'inProgress')
         ? 'in_progress'
-        : item.status === 'completed'
+        : item.status === 'completed' || item.status === 'done' || item.status === 'skipped'
           ? 'completed'
           : 'pending'
     const activeForm = tool === 'todowrite' ? nonemptyString(item.activeForm) : undefined

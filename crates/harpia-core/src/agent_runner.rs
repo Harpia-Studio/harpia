@@ -368,8 +368,12 @@ impl AgentProcessSupervisor {
             let mut workflow_watchers: HashMap<String, Arc<AtomicBool>> = HashMap::new();
             let mut workflow_declared_phases: HashMap<String, Vec<String>> = HashMap::new();
             if let Some(out) = stdout {
-                let reader = BufReader::new(out);
-                for line in reader.lines().map_while(Result::ok) {
+                let mut reader = BufReader::with_capacity(64 * 1024, out);
+                let mut line = String::with_capacity(4096);
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    while line.ends_with('\n') || line.ends_with('\r') {
+                        line.pop();
+                    }
                     if !is_current_run(&sup, &session_id) {
                         break;
                     }
@@ -383,6 +387,7 @@ impl AgentProcessSupervisor {
                             );
                         }
                         if evt.kind == "step_ignored" {
+                            line.clear();
                             continue;
                         }
                         if evt.kind == "workflow_start"
@@ -649,6 +654,7 @@ impl AgentProcessSupervisor {
                         if agent_id == "antigravity"
                             && trimmed.starts_with("root agent idle; waiting for ")
                         {
+                            line.clear();
                             continue;
                         }
                         on_event(NormalizedAgentEvent {
@@ -661,6 +667,7 @@ impl AgentProcessSupervisor {
                             data: None,
                         });
                     }
+                    line.clear();
                 }
             }
             // Keep background workflow log watchers alive across turn completion so

@@ -5,6 +5,7 @@ import { deriveNativeChatRowContent } from '../row-content/native-chat-row-conte
 import { isStoppedBeforeStartBlock } from '../pending-sends/native-chat-stopped-before-start'
 import { pairToolBlocks } from '../../tools/native-chat-tool-pairs'
 import { isAntigravityWorkflowToolCall } from '../../tools/native-chat-workflow'
+import { isAntigravityArtifactToolCall } from '../../tools/native-chat-artifact'
 import type { NativeChatBlock, NativeChatMessage } from '../../native-chat-types'
 
 /** `lead`: the agent's words with calls already folded under them, which may head a run but
@@ -45,6 +46,7 @@ function deriveWorkRunMember(message: NativeChatMessage): NativeChatWorkRunMembe
       (block) =>
         isStoppedBeforeStartBlock(block) ||
         isAntigravityWorkflowToolCall(block) ||
+        isAntigravityArtifactToolCall(block) ||
         (block.type === 'text' && block.providerFrame)
     ) ||
     content.tools.some(isNativeChatAskCall)

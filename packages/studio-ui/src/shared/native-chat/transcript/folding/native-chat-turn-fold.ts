@@ -30,6 +30,7 @@ import {
 } from '../../native-chat-types'
 import { isNativeChatOrcaCard } from '../../native-chat-orca-card'
 import { isAntigravityWorkflowToolCall } from '../../tools/native-chat-workflow'
+import { isAntigravityArtifactToolCall } from '../../tools/native-chat-artifact'
 
 /** Each surface supplies its own row-content results so folding sees exactly the prose it renders. */
 export type NativeChatTurnFoldRow = {
@@ -125,7 +126,8 @@ function deriveTurnFoldRow(
           isSubagentGroupBlock(block) ||
           isBackgroundTaskBlock(block) ||
           isStoppedBeforeStartBlock(block) ||
-          isAntigravityWorkflowToolCall(block)
+          isAntigravityWorkflowToolCall(block) ||
+          isAntigravityArtifactToolCall(block)
       ),
     // A row about Orca's own stop is stored red for clients that predate it; it reports no failure.
     reportsFailure: message.blocks.some(

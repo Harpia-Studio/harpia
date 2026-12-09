@@ -2904,7 +2904,31 @@ impl HarpiaRuntime {
                     }
                     spec.args = agy_args;
                 } else if agent_id == "gemini" {
-                    spec.args = vec!["-p".to_owned(), safe_prompt.clone()];
+                    let mut gemini_args = vec![
+                        "-p".to_owned(),
+                        safe_prompt.clone(),
+                        "--output-format".to_owned(),
+                        "stream-json".to_owned(),
+                        "--yolo".to_owned(),
+                    ];
+                    if let Some(model) = p.get("model").and_then(|v| v.as_str()) {
+                        let m = model.trim();
+                        if !m.is_empty()
+                            && !m.starts_with('-')
+                            && !m.starts_with("claude-sonnet-4-5")
+                        {
+                            gemini_args.push("--model".to_owned());
+                            gemini_args.push(m.to_owned());
+                        }
+                    }
+                    if let Some(conv_id) = p.get("conversationId").and_then(|v| v.as_str()) {
+                        let c = conv_id.trim();
+                        if !c.is_empty() && !c.starts_with('-') {
+                            gemini_args.push("--resume".to_owned());
+                            gemini_args.push(c.to_owned());
+                        }
+                    }
+                    spec.args = gemini_args;
                 }
                 let env_vec: Vec<(String, String)> = spec.env.into_iter().collect();
                 let rt_clone = rt.clone();
