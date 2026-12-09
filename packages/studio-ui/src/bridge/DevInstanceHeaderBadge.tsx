@@ -56,9 +56,8 @@ export function DevInstanceHeaderBadge(): React.JSX.Element | null {
 
   return (
     <div
-      className="pointer-events-none fixed top-0 z-[110] flex items-center"
+      className="pointer-events-none fixed left-1/2 top-0 z-[110] flex -translate-x-1/2 items-center"
       style={{
-        right: 'calc(var(--window-controls-width, 138px) + 10px)',
         height: 'var(--app-header-height, 36px)'
       }}
     >
