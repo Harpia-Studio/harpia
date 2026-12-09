@@ -177,27 +177,17 @@ async function main() {
   const dynamicIdentifier = `dev.getharpia.dev.${slug}.${hash}${slotSuffix}`;
   const devPort = await getFreePort();
   const devUrl = `http://127.0.0.1:${devPort}`;
-  const windowTitle =
-    slot > 1
-      ? `Harpia Dev - ${gitBranch} @ ${gitCommit} (#${slot})`
-      : `Harpia Dev - ${gitBranch} @ ${gitCommit}`;
-
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "harpia-dev-cfg-"));
   const dynamicOverlayPath = path.join(tempDir, "overlay.json");
+  // Never override `app.windows` here: Tauri replaces the whole array and would
+  // drop `decorations: false` from tauri.conf.json. The dynamic title is set at
+  // runtime in apps/desktop/src-tauri/src/lib.rs via `window.set_title(...)`.
   writeFileSync(
     dynamicOverlayPath,
     JSON.stringify(
       {
         identifier: dynamicIdentifier,
         build: { devUrl },
-        app: {
-          windows: [
-            {
-              label: "main",
-              title: windowTitle,
-            },
-          ],
-        },
       },
       null,
       2
