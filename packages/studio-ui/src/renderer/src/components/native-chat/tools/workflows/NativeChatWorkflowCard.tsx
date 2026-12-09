@@ -247,7 +247,9 @@ export function NativeChatWorkflowCard({
           ) : (
             <p className="text-xs text-chat-foreground-faint">
               {activePhase?.status === 'pending'
-                ? 'Waiting for previous phases to finish.'
+                ? activePhase === workflow.phases[0]
+                  ? 'Starting phase…'
+                  : 'Waiting for previous phases to finish.'
                 : activePhase?.status === 'running' || isRunning
                   ? activePhase
                     ? `Running phase "${activePhase.name}"…`

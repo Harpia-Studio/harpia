@@ -169,33 +169,91 @@ pub fn resolve_antigravity_task_log_path(
     resolve_antigravity_task_log_path_with_base(&base, conversation_id, step_index)
 }
 
-/// Statically extracts declared `phase("...")` or `phase('...')` names from a Python workflow script.
+/// Statically extracts declared `phase(...)` names from a Python workflow script,
+/// supporting single-line and multi-line calls, positional or keyword (`name=`/`title=`) args,
+/// and `f`/`r`/`u` string prefixes while ignoring `#` comments.
 pub fn extract_declared_workflow_phases(script: &str) -> Vec<String> {
+    // Strip full-line `#` comments while preserving newlines so multi-line `phase(\n "...")` stays intact.
+    let uncommented: String = script
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with('#') {
+                ""
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
     let mut phases = Vec::new();
-    for raw_line in script.lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.starts_with('#') {
-            continue;
+    let bytes = uncommented.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = uncommented[cursor..].find("phase(") {
+        let abs = cursor + rel;
+        // Avoid matching identifiers like `my_phase(` or `on_phase(`.
+        if abs > 0 {
+            let prev = bytes[abs - 1];
+            if prev.is_ascii_alphanumeric() || prev == b'_' {
+                cursor = abs + "phase(".len();
+                continue;
+            }
         }
-        let mut rest = trimmed;
-        while let Some(idx) = rest.find("phase(") {
-            let after = &rest[idx + "phase(".len()..];
-            let after_ws = after.trim_start();
-            let quote = after_ws.chars().next();
-            if quote == Some('"') || quote == Some('\'') {
-                let q = quote.unwrap_or('"');
-                let inner = &after_ws[q.len_utf8()..];
-                if let Some(end) = inner.find(q) {
-                    let name = inner[..end].trim();
-                    if !name.is_empty() && !phases.iter().any(|p| p == name) {
-                        phases.push(name.to_owned());
-                    }
-                    rest = &inner[end + q.len_utf8()..];
+        let after_start = abs + "phase(".len();
+        let mut s = uncommented[after_start..].trim_start();
+        // Support optional keyword args like `name=...` or `title=...`.
+        for kw in ["name", "title", "label"] {
+            if let Some(rest_kw) = s.strip_prefix(kw) {
+                let rest_eq = rest_kw.trim_start();
+                if let Some(after_eq) = rest_eq.strip_prefix('=') {
+                    s = after_eq.trim_start();
+                    break;
+                }
+            }
+        }
+        // Support Python string prefixes like f"...", r"...", rf"...", u"...".
+        while let Some(first) = s.chars().next() {
+            if matches!(first, 'f' | 'F' | 'r' | 'R' | 'u' | 'U') {
+                let next_char = s[first.len_utf8()..].chars().next();
+                if matches!(
+                    next_char,
+                    Some('"') | Some('\'') | Some('f') | Some('F') | Some('r') | Some('R')
+                ) {
+                    s = &s[first.len_utf8()..];
                     continue;
                 }
             }
-            rest = after;
+            break;
         }
+        let quote = s.chars().next();
+        if quote == Some('"') || quote == Some('\'') {
+            let q = quote.unwrap_or('"');
+            let inner = &s[q.len_utf8()..];
+            // Walk char-by-char so escaped quotes (`\"` / `\'`) do not terminate early.
+            let mut end_idx = None;
+            let mut escaped = false;
+            for (i, ch) in inner.char_indices() {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if ch == '\\' {
+                    escaped = true;
+                    continue;
+                }
+                if ch == q {
+                    end_idx = Some(i);
+                    break;
+                }
+            }
+            if let Some(end) = end_idx {
+                let name = inner[..end].trim();
+                if !name.is_empty() && !phases.iter().any(|p| p == name) {
+                    phases.push(name.to_owned());
+                }
+            }
+        }
+        cursor = after_start;
     }
     phases
 }
@@ -207,6 +265,25 @@ fn normalize_workflow_agent_state(raw: &str) -> &'static str {
         "cancelled" | "canceled" | "stopped" => "cancelled",
         _ => "working",
     }
+}
+
+/// Detects whether a workflow `task-<step>.log` file has reached a terminal state.
+pub fn detect_workflow_log_terminal_state(raw: &str) -> (bool, bool) {
+    let mut is_completed = false;
+    let mut is_failed = false;
+    for raw_line in raw.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with("Workflow \"") && trimmed.ends_with("completed.") {
+            is_completed = true;
+        } else if (trimmed.starts_with("Workflow \"") && trimmed.ends_with("failed."))
+            || (trimmed.starts_with("Error:")
+                && raw.contains("Workflow \"")
+                && raw.contains("failed."))
+        {
+            is_failed = true;
+        }
+    }
+    (is_completed, is_failed)
 }
 
 /// Parses a single `- [agent:<type>] <Role>: <status> (<conv_id>): <result>` line.
@@ -455,6 +532,43 @@ fn parse_antigravity_stream_event(
                 .unwrap_or(0);
 
             if step_type == "agent_response" {
+                let text_delta = su
+                    .get("text_delta")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                let full_text = su
+                    .get("text")
+                    .or_else(|| su.get("response"))
+                    .or_else(|| su.get("content"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                let is_done =
+                    state.eq_ignore_ascii_case("DONE") || state.eq_ignore_ascii_case("COMPLETED");
+
+                if is_done && full_text.is_some() {
+                    return Some(NormalizedAgentEvent {
+                        adapter: adapter.to_owned(),
+                        kind: "text_final".to_owned(),
+                        text: full_text,
+                        input_tokens,
+                        output_tokens,
+                        cached_tokens,
+                        data: None,
+                    });
+                }
+                if text_delta.is_some() {
+                    return Some(NormalizedAgentEvent {
+                        adapter: adapter.to_owned(),
+                        kind: "text".to_owned(),
+                        text: text_delta,
+                        input_tokens,
+                        output_tokens,
+                        cached_tokens,
+                        data: None,
+                    });
+                }
                 if let Some(thinking) = su
                     .get("thinking_delta")
                     .and_then(|v| v.as_str())
@@ -470,15 +584,10 @@ fn parse_antigravity_stream_event(
                         data: None,
                     });
                 }
-                let text = su
-                    .get("text_delta")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned);
                 return Some(NormalizedAgentEvent {
                     adapter: adapter.to_owned(),
                     kind: "text".to_owned(),
-                    text,
+                    text: None,
                     input_tokens,
                     output_tokens,
                     cached_tokens,
@@ -673,10 +782,16 @@ fn parse_antigravity_stream_event(
                     data: None,
                 });
             }
+            let final_text = res
+                .get("response")
+                .or_else(|| res.get("text"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
             Some(NormalizedAgentEvent {
                 adapter: adapter.to_owned(),
                 kind: "turn_result".to_owned(),
-                text: None,
+                text: final_text.clone(),
                 input_tokens,
                 output_tokens,
                 cached_tokens,
@@ -684,6 +799,7 @@ fn parse_antigravity_stream_event(
                     "conversationId": res.get("conversation_id").and_then(|v| v.as_str()),
                     "status": status,
                     "durationSeconds": res.get("duration_seconds").and_then(|v| v.as_f64()),
+                    "finalText": final_text,
                 })),
             })
         }
@@ -1093,7 +1209,7 @@ mod tests {
         assert_eq!(start_data["phases"][0]["status"], "pending");
 
         let declared = extract_declared_workflow_phases(
-            "phase(\"Investigate\")\n# phase('Ignored')\nphase('Plan')\nphase(\"Review\")\nphase(\"Finalize\")",
+            "phase(\"Investigate\")\n# phase('Ignored')\nphase(\n  'Plan'\n)\nphase(name=\"Review\")\nwith phase(title=f'Finalize'):\n    pass\nmy_phase(\"NotAPhase\")",
         );
         assert_eq!(declared, vec!["Investigate", "Plan", "Review", "Finalize"]);
 

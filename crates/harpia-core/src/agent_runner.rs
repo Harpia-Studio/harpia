@@ -9,9 +9,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::agent_runtime::{
-    AntigravityWorkflowPhase, NormalizedAgentEvent, extract_declared_workflow_phases,
-    parse_antigravity_workflow_log, parse_structured_agent_line, resolve_antigravity_task_log_path,
-    resolve_antigravity_task_log_path_with_base,
+    AntigravityWorkflowPhase, NormalizedAgentEvent, detect_workflow_log_terminal_state,
+    extract_declared_workflow_phases, parse_antigravity_workflow_log, parse_structured_agent_line,
+    resolve_antigravity_task_log_path, resolve_antigravity_task_log_path_with_base,
 };
 
 /// ACP JSON-RPC 2.0 request envelope for stdio/socket agent servers.
@@ -474,23 +474,35 @@ impl AgentProcessSupervisor {
                                     let log_path_str = log_path.to_string_lossy().into_owned();
                                     std::thread::spawn(move || {
                                         let mut last_content = String::new();
+                                        let started = std::time::Instant::now();
+                                        let max_watch = Duration::from_secs(15 * 60);
                                         while !stop_flag.load(Ordering::SeqCst)
                                             && !watch_cancelled.load(Ordering::SeqCst)
+                                            && started.elapsed() < max_watch
                                         {
                                             if let Ok(content) = std::fs::read_to_string(&log_path)
                                                 && !content.is_empty()
                                                 && content != last_content
                                             {
                                                 last_content = content.clone();
+                                                let (is_completed, is_failed) =
+                                                    detect_workflow_log_terminal_state(&content);
                                                 let parsed = parse_antigravity_workflow_log(
                                                     &content,
                                                     &declared_phases,
-                                                    false,
-                                                    false,
+                                                    is_completed,
+                                                    is_failed,
                                                 );
+                                                let (evt_kind, state_str) = if is_failed {
+                                                    ("workflow_error", "failed")
+                                                } else if is_completed {
+                                                    ("workflow_done", "completed")
+                                                } else {
+                                                    ("workflow_update", "running")
+                                                };
                                                 emit_cb(NormalizedAgentEvent {
                                                     adapter: watch_adapter.clone(),
-                                                    kind: "workflow_update".to_owned(),
+                                                    kind: evt_kind.to_owned(),
                                                     text: None,
                                                     input_tokens: 0,
                                                     output_tokens: 0,
@@ -500,7 +512,7 @@ impl AgentProcessSupervisor {
                                                         "conversationId": watch_conv_id,
                                                         "stepIndex": step_index,
                                                         "description": watch_desc,
-                                                        "state": "running",
+                                                        "state": state_str,
                                                         "currentPhase": parsed.current_phase,
                                                         "phases": parsed.phases,
                                                         "agents": parsed.agents,
@@ -510,6 +522,9 @@ impl AgentProcessSupervisor {
                                                         "logPath": log_path_str,
                                                     })),
                                                 });
+                                                if is_completed || is_failed {
+                                                    break;
+                                                }
                                             }
                                             std::thread::sleep(Duration::from_millis(350));
                                         }
@@ -579,8 +594,13 @@ impl AgentProcessSupervisor {
                     }
                 }
             }
-            for (_, stop_flag) in workflow_watchers.drain() {
-                stop_flag.store(true, Ordering::SeqCst);
+            // Keep background workflow log watchers alive across turn completion so
+            // backgrounded workflows still transition to `workflow_done` when their log finishes.
+            // They self-terminate on terminal log line, session cancel, or 15m TTL.
+            if cancelled.load(Ordering::SeqCst) {
+                for (_, stop_flag) in workflow_watchers.drain() {
+                    stop_flag.store(true, Ordering::SeqCst);
+                }
             }
             // Poll try_wait under short lock acquisitions so cancel_session/supersede never deadlocks on Mutex<Child>.
             let exit_ok = loop {
