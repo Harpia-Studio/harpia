@@ -169,35 +169,118 @@ pub fn resolve_antigravity_task_log_path(
     resolve_antigravity_task_log_path_with_base(&base, conversation_id, step_index)
 }
 
-/// Statically extracts declared `phase("...")` or `phase('...')` names from a Python workflow script.
+/// Statically extracts declared `phase(...)` names from a Python workflow script,
+/// supporting single-line and multi-line calls, positional or keyword (`name=`/`title=`/`label=`) args,
+/// and `f`/`r`/`u` string prefixes while ignoring `#` comments.
 pub fn extract_declared_workflow_phases(script: &str) -> Vec<String> {
+    let uncommented: String = script
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with('#') {
+                ""
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
     let mut phases = Vec::new();
-    for raw_line in script.lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.starts_with('#') {
-            continue;
+    let bytes = uncommented.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = uncommented[cursor..].find("phase(") {
+        let abs = cursor + rel;
+        if abs > 0 {
+            let prev = bytes[abs - 1];
+            if prev.is_ascii_alphanumeric() || prev == b'_' {
+                cursor = abs + "phase(".len();
+                continue;
+            }
         }
-        let mut rest = trimmed;
-        while let Some(idx) = rest.find("phase(") {
-            let after = &rest[idx + "phase(".len()..];
-            let after_ws = after.trim_start();
-            let quote = after_ws.chars().next();
-            if quote == Some('"') || quote == Some('\'') {
-                let q = quote.unwrap_or('"');
-                let inner = &after_ws[q.len_utf8()..];
-                if let Some(end) = inner.find(q) {
-                    let name = inner[..end].trim();
-                    if !name.is_empty() && !phases.iter().any(|p| p == name) {
-                        phases.push(name.to_owned());
-                    }
-                    rest = &inner[end + q.len_utf8()..];
+        let after_start = abs + "phase(".len();
+        let mut s = uncommented[after_start..].trim_start();
+        for kw in ["name", "title", "label"] {
+            if let Some(rest_kw) = s.strip_prefix(kw) {
+                let rest_eq = rest_kw.trim_start();
+                if let Some(after_eq) = rest_eq.strip_prefix('=') {
+                    s = after_eq.trim_start();
+                    break;
+                }
+            }
+        }
+        while let Some(first) = s.chars().next() {
+            if matches!(first, 'f' | 'F' | 'r' | 'R' | 'u' | 'U') {
+                let next_char = s[first.len_utf8()..].chars().next();
+                if matches!(
+                    next_char,
+                    Some('"') | Some('\'') | Some('f') | Some('F') | Some('r') | Some('R')
+                ) {
+                    s = &s[first.len_utf8()..];
                     continue;
                 }
             }
-            rest = after;
+            break;
         }
+        let quote = s.chars().next();
+        if quote == Some('"') || quote == Some('\'') {
+            let q = quote.unwrap_or('"');
+            let inner = &s[q.len_utf8()..];
+            let mut end_idx = None;
+            let mut escaped = false;
+            for (i, ch) in inner.char_indices() {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if ch == '\\' {
+                    escaped = true;
+                    continue;
+                }
+                if ch == q {
+                    end_idx = Some(i);
+                    break;
+                }
+            }
+            if let Some(end) = end_idx {
+                let name = inner[..end].trim();
+                if !name.is_empty() && !phases.iter().any(|p| p == name) {
+                    phases.push(name.to_owned());
+                }
+            }
+        }
+        cursor = after_start;
     }
     phases
+}
+
+/// Detects whether a `task-<step>.log` file has reached a terminal completed or failed state.
+pub fn detect_workflow_log_terminal_state(raw: &str) -> (bool, bool) {
+    let mut saw_output_header = false;
+    let mut saw_completed_banner = false;
+    let mut saw_failed = false;
+    for raw_line in raw.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed == "Output:" {
+            saw_output_header = true;
+            continue;
+        }
+        if trimmed.starts_with("Workflow \"") && trimmed.ends_with("completed.") {
+            saw_completed_banner = true;
+        }
+        if (trimmed.starts_with("Workflow \"") && trimmed.ends_with("failed."))
+            || trimmed.starts_with("Traceback (most recent call last):")
+            || trimmed.starts_with("WorkflowError:")
+        {
+            saw_failed = true;
+        }
+    }
+    if saw_failed {
+        (false, true)
+    } else if saw_completed_banner || saw_output_header {
+        (true, false)
+    } else {
+        (false, false)
+    }
 }
 
 fn normalize_workflow_agent_state(raw: &str) -> &'static str {
@@ -271,24 +354,34 @@ fn parse_workflow_agent_line(
 
 /// Parses Antigravity `task-<step_index>.log` or `run_workflow` tool output into structured phases,
 /// agents, logs, and trailing stdout output.
+/// Uses O(1) index maps and bounds retained log lines / agent result previews to keep memory flat.
 pub fn parse_antigravity_workflow_log(
     raw: &str,
     declared_phases: &[String],
     is_done: bool,
     is_failed: bool,
 ) -> AntigravityWorkflowParsedLog {
-    let mut phases: Vec<AntigravityWorkflowPhase> = Vec::new();
+    const MAX_RETAINED_LOGS: usize = 200;
+    const MAX_RESULT_PREVIEW_BYTES: usize = 1024;
+
+    let mut phases: Vec<AntigravityWorkflowPhase> =
+        Vec::with_capacity(declared_phases.len().max(4));
+    let mut phase_index: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::with_capacity(declared_phases.len().max(4));
     let mut agents: Vec<AntigravityWorkflowAgent> = Vec::new();
-    let mut logs: Vec<String> = Vec::new();
-    let mut output_lines: Vec<String> = Vec::new();
+    let mut agent_index: std::collections::HashMap<(Option<String>, String), usize> =
+        std::collections::HashMap::new();
+    let mut logs: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    let mut output_lines: Vec<&str> = Vec::new();
     let mut in_output = false;
+    let mut active_phase_idx: Option<usize> = None;
 
     for raw_line in raw.lines() {
-        let trimmed = raw_line.trim();
         if in_output {
-            output_lines.push(raw_line.to_owned());
+            output_lines.push(raw_line);
             continue;
         }
+        let trimmed = raw_line.trim();
         if trimmed == "Output:" {
             in_output = true;
             continue;
@@ -305,37 +398,57 @@ pub fn parse_antigravity_workflow_log(
         let entry = trimmed.strip_prefix("- ").unwrap_or(trimmed);
         if let Some(phase_name) = entry.strip_prefix("[phase]").map(str::trim) {
             if !phase_name.is_empty() {
-                if let Some(prev) = phases.last_mut()
+                if let Some(prev_idx) = active_phase_idx
+                    && let Some(prev) = phases.get_mut(prev_idx)
                     && prev.status == "running"
                 {
                     prev.status = "done".to_owned();
                 }
-                if !phases.iter().any(|p| p.name == phase_name) {
+                if let Some(&existing_idx) = phase_index.get(phase_name) {
+                    if let Some(existing) = phases.get_mut(existing_idx) {
+                        existing.status = "running".to_owned();
+                    }
+                    active_phase_idx = Some(existing_idx);
+                } else {
+                    let idx = phases.len();
+                    let name_owned = phase_name.to_owned();
+                    phase_index.insert(name_owned.clone(), idx);
                     phases.push(AntigravityWorkflowPhase {
-                        name: phase_name.to_owned(),
+                        name: name_owned,
                         status: "running".to_owned(),
                         logs: Vec::new(),
                         agents: Vec::new(),
                     });
-                } else if let Some(existing) = phases.iter_mut().find(|p| p.name == phase_name) {
-                    existing.status = "running".to_owned();
+                    active_phase_idx = Some(idx);
                 }
             }
             continue;
         }
 
-        let current_phase_name = phases.last().map(|p| p.name.clone());
-        if let Some(agent_entry) = parse_workflow_agent_line(entry, current_phase_name.as_deref()) {
-            // Update existing agent entry for same role+phase if it transitioned from working -> done/failed.
-            if let Some(existing) = agents
-                .iter_mut()
-                .find(|a| a.role == agent_entry.role && a.phase == agent_entry.phase)
+        let current_phase_name = active_phase_idx
+            .and_then(|i| phases.get(i))
+            .map(|p| p.name.as_str());
+        if let Some(mut agent_entry) = parse_workflow_agent_line(entry, current_phase_name) {
+            if let Some(ref mut res) = agent_entry.result
+                && res.len() > MAX_RESULT_PREVIEW_BYTES
             {
-                *existing = agent_entry.clone();
+                let cut = res.floor_char_boundary(MAX_RESULT_PREVIEW_BYTES);
+                res.truncate(cut);
+                res.push('…');
+            }
+            let key = (agent_entry.phase.clone(), agent_entry.role.clone());
+            if let Some(&idx) = agent_index.get(&key) {
+                if let Some(slot) = agents.get_mut(idx) {
+                    *slot = agent_entry.clone();
+                }
             } else {
+                let idx = agents.len();
+                agent_index.insert(key, idx);
                 agents.push(agent_entry.clone());
             }
-            if let Some(phase) = phases.last_mut() {
+            if let Some(p_idx) = active_phase_idx
+                && let Some(phase) = phases.get_mut(p_idx)
+            {
                 if let Some(existing) = phase.agents.iter_mut().find(|a| a.role == agent_entry.role)
                 {
                     *existing = agent_entry;
@@ -346,16 +459,28 @@ pub fn parse_antigravity_workflow_log(
             continue;
         }
 
-        logs.push(entry.to_owned());
-        if let Some(phase) = phases.last_mut() {
-            phase.logs.push(entry.to_owned());
+        let log_owned = entry.to_owned();
+        if logs.len() >= MAX_RETAINED_LOGS {
+            logs.pop_front();
+        }
+        logs.push_back(log_owned.clone());
+        if let Some(p_idx) = active_phase_idx
+            && let Some(phase) = phases.get_mut(p_idx)
+        {
+            if phase.logs.len() >= MAX_RETAINED_LOGS {
+                phase.logs.remove(0);
+            }
+            phase.logs.push(log_owned);
         }
     }
 
     // Settle the last observed phase if the workflow has ended.
-    let current_phase = phases.last().map(|p| p.name.clone());
+    let current_phase = active_phase_idx
+        .and_then(|i| phases.get(i))
+        .map(|p| p.name.clone());
     if (is_done || is_failed)
-        && let Some(last) = phases.last_mut()
+        && let Some(p_idx) = active_phase_idx
+        && let Some(last) = phases.get_mut(p_idx)
     {
         last.status = if is_failed {
             "failed".to_owned()
@@ -366,7 +491,9 @@ pub fn parse_antigravity_workflow_log(
 
     // Append any declared phases from the Python script that have not started yet.
     for declared in declared_phases {
-        if !phases.iter().any(|p| &p.name == declared) {
+        if !phase_index.contains_key(declared.as_str()) {
+            let idx = phases.len();
+            phase_index.insert(declared.clone(), idx);
             phases.push(AntigravityWorkflowPhase {
                 name: declared.clone(),
                 status: "pending".to_owned(),
@@ -376,18 +503,23 @@ pub fn parse_antigravity_workflow_log(
         }
     }
 
-    let output_text = output_lines.join("\n").trim().to_owned();
-    let output = if output_text.is_empty() {
+    let output = if output_lines.is_empty() {
         None
     } else {
-        Some(output_text)
+        let joined = output_lines.join("\n");
+        let trimmed = joined.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        }
     };
 
     AntigravityWorkflowParsedLog {
         current_phase,
         phases,
         agents,
-        logs,
+        logs: logs.into_iter().collect(),
         output,
     }
 }
@@ -673,6 +805,11 @@ fn parse_antigravity_stream_event(
                     data: None,
                 });
             }
+            let final_text = res
+                .get("response")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
             Some(NormalizedAgentEvent {
                 adapter: adapter.to_owned(),
                 kind: "turn_result".to_owned(),
@@ -684,6 +821,7 @@ fn parse_antigravity_stream_event(
                     "conversationId": res.get("conversation_id").and_then(|v| v.as_str()),
                     "status": status,
                     "durationSeconds": res.get("duration_seconds").and_then(|v| v.as_f64()),
+                    "finalText": final_text,
                 })),
             })
         }
@@ -1135,5 +1273,108 @@ mod tests {
         );
         assert!(resolve_antigravity_task_log_path_with_base(Path::new("/tmp"), "a/b", 3).is_none());
         assert!(resolve_antigravity_task_log_path_with_base(Path::new("/tmp"), "", 3).is_none());
+
+        // Real 4-phase Portuguese task-10.log regression + terminal detection
+        let real_log = "\
+- [phase] Etapa 1: Descoberta
+- Iniciando descoberta básica do repositório prumo...
+- [agent:self] Descobrir arquivos: done (3f04a6e1): [\"README.md\"]
+- [phase] Etapa 2: Análise em Paralelo
+- [agent:self] Analisar [\"README.md\"]: done (67ebab76): \"Resumo do README\"
+- [phase] Etapa 3: Síntese
+- [agent:self] Sintetizar achados: done (a6028c98): \"Síntese\"
+- [phase] Etapa 4: Revisão Final
+- [agent:self] Revisão final: done (93f339bf): \"Veredito\"
+Output:
+Veredito final revisado.
+";
+        assert_eq!(detect_workflow_log_terminal_state(real_log), (true, false));
+        let parsed_real = parse_antigravity_workflow_log(real_log, &[], true, false);
+        assert_eq!(parsed_real.phases.len(), 4);
+        assert!(parsed_real.phases.iter().all(|p| p.status == "done"));
+        assert_eq!(parsed_real.agents.len(), 4);
+        assert_eq!(
+            parsed_real.output.as_deref(),
+            Some("Veredito final revisado.")
+        );
+    }
+
+    #[test]
+    fn workflow_parser_handles_edge_cases_failures_and_large_log_performance() {
+        // 1. Multiline, keyword arg, f-string, and escaped quote phase extraction
+        let complex_script = r#"
+# phase("Commented Out")
+my_phase("Not A Phase")
+phase(
+    name="Phase 1: Init"
+)
+phase(title=f'Phase 2: Parallel')
+phase("Phase 3: \"Quoted\"")
+"#;
+        assert_eq!(
+            extract_declared_workflow_phases(complex_script),
+            vec![
+                "Phase 1: Init",
+                "Phase 2: Parallel",
+                r#"Phase 3: \"Quoted\""#
+            ]
+        );
+
+        // 2. No-phase workflow (agents + logs only) and failure transition in place
+        let no_phase_fail = "\
+- starting standalone worker
+- [agent:research] Deep Audit: running (cid-9)
+- [agent:research] Deep Audit: failed (cid-9): timeout exceeded
+Traceback (most recent call last):
+  File \"wf.py\", line 4
+WorkflowError: agent failed
+";
+        assert_eq!(
+            detect_workflow_log_terminal_state(no_phase_fail),
+            (false, true)
+        );
+        let parsed_fail = parse_antigravity_workflow_log(no_phase_fail, &[], false, true);
+        assert!(parsed_fail.phases.is_empty());
+        assert_eq!(parsed_fail.agents.len(), 1);
+        assert_eq!(parsed_fail.agents[0].state, "failed");
+        assert_eq!(
+            parsed_fail.agents[0].result.as_deref(),
+            Some("timeout exceeded")
+        );
+
+        // 3. In-progress log is non-terminal
+        assert_eq!(
+            detect_workflow_log_terminal_state("- [phase] Step 1\n- working\n"),
+            (false, false)
+        );
+
+        // 4. Performance stress: 10 phases x 5 agents + 500 log lines parsed 50 times
+        let mut big_log = String::with_capacity(64 * 1024);
+        for p in 1..=10 {
+            big_log.push_str(&format!("- [phase] Phase {p}\n"));
+            for l in 1..=50 {
+                big_log.push_str(&format!("- phase {p} progress line {l}\n"));
+            }
+            for a in 1..=5 {
+                big_log.push_str(&format!(
+                    "- [agent:self] Worker {p}-{a}: done (u-{p}-{a}): \"result {p}-{a}\"\n"
+                ));
+            }
+        }
+        big_log.push_str("Output:\nALL_OK\n");
+
+        let start = std::time::Instant::now();
+        for _ in 0..50 {
+            let parsed = parse_antigravity_workflow_log(&big_log, &[], true, false);
+            assert_eq!(parsed.phases.len(), 10);
+            assert_eq!(parsed.agents.len(), 50);
+            assert_eq!(parsed.logs.len(), 200); // bounded to latest 200 lines for flat memory
+            assert_eq!(parsed.output.as_deref(), Some("ALL_OK"));
+        }
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "50 parses of 500-line/50-agent log took too long: {elapsed:?}"
+        );
     }
 }

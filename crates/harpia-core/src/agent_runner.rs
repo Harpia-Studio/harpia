@@ -9,9 +9,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::agent_runtime::{
-    AntigravityWorkflowPhase, NormalizedAgentEvent, extract_declared_workflow_phases,
-    parse_antigravity_workflow_log, parse_structured_agent_line, resolve_antigravity_task_log_path,
-    resolve_antigravity_task_log_path_with_base,
+    AntigravityWorkflowPhase, NormalizedAgentEvent, detect_workflow_log_terminal_state,
+    extract_declared_workflow_phases, parse_antigravity_workflow_log, parse_structured_agent_line,
+    resolve_antigravity_task_log_path, resolve_antigravity_task_log_path_with_base,
 };
 
 /// ACP JSON-RPC 2.0 request envelope for stdio/socket agent servers.
@@ -355,6 +355,7 @@ impl AgentProcessSupervisor {
                     .and_then(|g| g.get(sid).map(|r| r.run_id == run_id))
                     .unwrap_or(false)
         };
+        let cwd_buf = req.cwd.to_path_buf();
         let agy_data_dir_override: Option<std::path::PathBuf> = req
             .env_vars
             .iter()
@@ -416,33 +417,40 @@ impl AgentProcessSupervisor {
                             if declared_phases.is_empty()
                                 && let Some(script_path) =
                                     data.get("scriptPath").and_then(|v| v.as_str())
-                                && let Ok(mut file) = std::fs::File::open(script_path)
                             {
-                                use std::io::Read as _;
-                                let mut buf = String::new();
-                                let _ = file.by_ref().take(65_536).read_to_string(&mut buf);
-                                declared_phases = extract_declared_workflow_phases(&buf);
-                                if !declared_phases.is_empty()
-                                    && let Some(obj) = data.as_object_mut()
-                                {
-                                    let pending_phases: Vec<AntigravityWorkflowPhase> =
-                                        declared_phases
-                                            .iter()
-                                            .map(|name| AntigravityWorkflowPhase {
-                                                name: name.clone(),
-                                                status: "pending".to_owned(),
-                                                logs: Vec::new(),
-                                                agents: Vec::new(),
-                                            })
-                                            .collect();
-                                    obj.insert(
-                                        "declaredPhases".to_owned(),
-                                        serde_json::json!(declared_phases),
-                                    );
-                                    obj.insert(
-                                        "phases".to_owned(),
-                                        serde_json::json!(pending_phases),
-                                    );
+                                let script_p = Path::new(script_path);
+                                let full_script_path = if script_p.is_absolute() {
+                                    script_p.to_path_buf()
+                                } else {
+                                    cwd_buf.join(script_p)
+                                };
+                                if let Ok(mut file) = std::fs::File::open(&full_script_path) {
+                                    use std::io::Read as _;
+                                    let mut buf = String::new();
+                                    let _ = file.by_ref().take(65_536).read_to_string(&mut buf);
+                                    declared_phases = extract_declared_workflow_phases(&buf);
+                                    if !declared_phases.is_empty()
+                                        && let Some(obj) = data.as_object_mut()
+                                    {
+                                        let pending_phases: Vec<AntigravityWorkflowPhase> =
+                                            declared_phases
+                                                .iter()
+                                                .map(|name| AntigravityWorkflowPhase {
+                                                    name: name.clone(),
+                                                    status: "pending".to_owned(),
+                                                    logs: Vec::new(),
+                                                    agents: Vec::new(),
+                                                })
+                                                .collect();
+                                        obj.insert(
+                                            "declaredPhases".to_owned(),
+                                            serde_json::json!(declared_phases),
+                                        );
+                                        obj.insert(
+                                            "phases".to_owned(),
+                                            serde_json::json!(pending_phases),
+                                        );
+                                    }
                                 }
                             }
                             if !call_id.is_empty() {
@@ -473,45 +481,121 @@ impl AgentProcessSupervisor {
                                     let watch_cancelled = Arc::clone(&cancelled);
                                     let log_path_str = log_path.to_string_lossy().into_owned();
                                     std::thread::spawn(move || {
-                                        let mut last_content = String::new();
+                                        const MAX_WORKFLOW_LOG_BYTES: u64 = 512 * 1024;
+                                        let mut last_len: u64 = 0;
+                                        let mut last_mtime: Option<std::time::SystemTime> = None;
+                                        let mut idle_polls: u32 = 0;
+                                        let started = std::time::Instant::now();
+                                        let max_watch = Duration::from_secs(15 * 60);
                                         while !stop_flag.load(Ordering::SeqCst)
                                             && !watch_cancelled.load(Ordering::SeqCst)
+                                            && started.elapsed() < max_watch
                                         {
-                                            if let Ok(content) = std::fs::read_to_string(&log_path)
-                                                && !content.is_empty()
-                                                && content != last_content
-                                            {
-                                                last_content = content.clone();
-                                                let parsed = parse_antigravity_workflow_log(
-                                                    &content,
-                                                    &declared_phases,
-                                                    false,
-                                                    false,
-                                                );
-                                                emit_cb(NormalizedAgentEvent {
-                                                    adapter: watch_adapter.clone(),
-                                                    kind: "workflow_update".to_owned(),
-                                                    text: None,
-                                                    input_tokens: 0,
-                                                    output_tokens: 0,
-                                                    cached_tokens: 0,
-                                                    data: Some(serde_json::json!({
-                                                        "callId": watch_call_id,
-                                                        "conversationId": watch_conv_id,
-                                                        "stepIndex": step_index,
-                                                        "description": watch_desc,
-                                                        "state": "running",
-                                                        "currentPhase": parsed.current_phase,
-                                                        "phases": parsed.phases,
-                                                        "agents": parsed.agents,
-                                                        "logs": parsed.logs,
-                                                        "output": parsed.output,
-                                                        "rawOutput": content,
-                                                        "logPath": log_path_str,
-                                                    })),
-                                                });
+                                            let mut changed = false;
+                                            if let Ok(meta) = std::fs::metadata(&log_path) {
+                                                let len = meta.len();
+                                                let mtime = meta.modified().ok();
+                                                if len > 0
+                                                    && (len != last_len || mtime != last_mtime)
+                                                {
+                                                    last_len = len;
+                                                    last_mtime = mtime;
+                                                    if let Ok(mut f) =
+                                                        std::fs::File::open(&log_path)
+                                                    {
+                                                        use std::io::{
+                                                            Read as _, Seek as _, SeekFrom,
+                                                        };
+                                                        let mut buf = Vec::with_capacity(
+                                                            len.min(MAX_WORKFLOW_LOG_BYTES)
+                                                                as usize,
+                                                        );
+                                                        if len > MAX_WORKFLOW_LOG_BYTES {
+                                                            let _ = f.seek(SeekFrom::Start(
+                                                                len - MAX_WORKFLOW_LOG_BYTES,
+                                                            ));
+                                                        }
+                                                        if f.take(MAX_WORKFLOW_LOG_BYTES)
+                                                            .read_to_end(&mut buf)
+                                                            .is_ok()
+                                                        {
+                                                            let content =
+                                                                String::from_utf8_lossy(&buf);
+                                                            if !content.is_empty() {
+                                                                changed = true;
+                                                                let (is_completed, is_failed) =
+                                                                    detect_workflow_log_terminal_state(
+                                                                        &content,
+                                                                    );
+                                                                let parsed =
+                                                                    parse_antigravity_workflow_log(
+                                                                        &content,
+                                                                        &declared_phases,
+                                                                        is_completed,
+                                                                        is_failed,
+                                                                    );
+                                                                let (evt_kind, state_str) =
+                                                                    if is_failed {
+                                                                        ("workflow_error", "failed")
+                                                                    } else if is_completed {
+                                                                        (
+                                                                            "workflow_done",
+                                                                            "completed",
+                                                                        )
+                                                                    } else {
+                                                                        (
+                                                                            "workflow_update",
+                                                                            "running",
+                                                                        )
+                                                                    };
+                                                                let mut payload = serde_json::json!({
+                                                                    "callId": watch_call_id,
+                                                                    "conversationId": watch_conv_id,
+                                                                    "stepIndex": step_index,
+                                                                    "description": watch_desc,
+                                                                    "state": state_str,
+                                                                    "currentPhase": parsed.current_phase,
+                                                                    "phases": parsed.phases,
+                                                                    "agents": parsed.agents,
+                                                                    "logs": parsed.logs,
+                                                                    "output": parsed.output,
+                                                                    "logPath": log_path_str,
+                                                                });
+                                                                if (is_completed || is_failed)
+                                                                    && let Some(obj) =
+                                                                        payload.as_object_mut()
+                                                                {
+                                                                    obj.insert(
+                                                                        "rawOutput".to_owned(),
+                                                                        serde_json::json!(
+                                                                            content.as_ref()
+                                                                        ),
+                                                                    );
+                                                                }
+                                                                emit_cb(NormalizedAgentEvent {
+                                                                    adapter: watch_adapter.clone(),
+                                                                    kind: evt_kind.to_owned(),
+                                                                    text: None,
+                                                                    input_tokens: 0,
+                                                                    output_tokens: 0,
+                                                                    cached_tokens: 0,
+                                                                    data: Some(payload),
+                                                                });
+                                                                if is_completed || is_failed {
+                                                                    break;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
-                                            std::thread::sleep(Duration::from_millis(350));
+                                            if changed {
+                                                idle_polls = 0;
+                                            } else {
+                                                idle_polls = idle_polls.saturating_add(1);
+                                            }
+                                            let sleep_ms = if idle_polls < 5 { 200 } else { 500 };
+                                            std::thread::sleep(Duration::from_millis(sleep_ms));
                                         }
                                     });
                                 }
@@ -579,8 +663,13 @@ impl AgentProcessSupervisor {
                     }
                 }
             }
-            for (_, stop_flag) in workflow_watchers.drain() {
-                stop_flag.store(true, Ordering::SeqCst);
+            // Keep background workflow log watchers alive across turn completion so
+            // backgrounded workflows still transition to `workflow_done` when their log finishes.
+            // They self-terminate on terminal log line, session cancel, or 15m TTL.
+            if cancelled.load(Ordering::SeqCst) {
+                for (_, stop_flag) in workflow_watchers.drain() {
+                    stop_flag.store(true, Ordering::SeqCst);
+                }
             }
             // Poll try_wait under short lock acquisitions so cancel_session/supersede never deadlocks on Mutex<Child>.
             let exit_ok = loop {

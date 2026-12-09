@@ -5,6 +5,14 @@ import {
   extractNativeChatWorkflow,
   partitionWorkflowToolBlocks
 } from '../shared/native-chat/tools/native-chat-workflow'
+import { projectStructuredItemsToNativeChat } from '../shared/agent-session/view/structured-agent-session-projection'
+import {
+  EMPTY_STRUCTURED_AGENT_SESSION,
+  reduceStructuredAgentSession,
+  type StructuredAgentSessionState
+} from '../shared/agent-session/view/live-read/structured-agent-session-reducer'
+import type { AgentSessionSubscribeEvent } from '../shared/agent-session/agent-session-wire'
+import type { AgentJournalRenderItem } from '../shared/agent-session/journal/agent-session-journal-types'
 import type { NativeChatBlock } from '../shared/native-chat/native-chat-types'
 
 function createFakeTransport() {
@@ -167,6 +175,427 @@ describe('HarpiaAgentSessionManager Antigravity workflow integration', () => {
     const runTurnCalls = fake.calls.filter((c) => c.method === 'chat.runTurn')
     expect(runTurnCalls).toHaveLength(2)
     expect((runTurnCalls[1].params as Record<string, unknown>).conversationId).toBe('agy-conv-99')
+
+    manager.dispose()
+  })
+
+  it('produces fresh immutable JournalItem references so WeakMap projection never serves stale workflow or text revisions', async () => {
+    const fake = createFakeTransport()
+    const manager = new HarpiaAgentSessionManager(fake.transport)
+    const created = await manager.createSession(
+      { agent: 'antigravity', workspaceId: 'ws-1' },
+      () => 'ws-1'
+    )
+    const sessionId = String(created.sessionId)
+    await manager.sendTurn({ sessionId, text: 'Run 4-stage demo' })
+
+    const projectCurrent = () => {
+      const page = manager.getHistory(sessionId).page as { items: AgentJournalRenderItem[] }
+      return projectStructuredItemsToNativeChat(page.items)
+    }
+
+    // 1. workflow_start -> project populates WeakMap for revision 1
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'antigravity',
+        kind: 'workflow_start',
+        data: {
+          callId: 'agy-step-10',
+          conversationId: 'conv-10',
+          stepIndex: 10,
+          description: 'Demo 4 etapas',
+          state: 'running',
+          phases: [
+            { name: 'Etapa 1: Descoberta', status: 'pending', logs: [], agents: [] },
+            { name: 'Etapa 2: Análise', status: 'pending', logs: [], agents: [] }
+          ],
+          agents: [],
+          logs: [],
+          logPath: '/tmp/task-10.log'
+        }
+      }
+    })
+    let projected = projectCurrent()
+    let wfMsg = projected.find((m) => m.blocks.some((b) => b.type === 'tool-call' && b.name === 'run_workflow'))
+    expect(wfMsg).toBeDefined()
+    let wfSnap = partitionWorkflowToolBlocks(wfMsg!.blocks).workflows[0]
+    expect(wfSnap.state).toBe('running')
+    expect(wfSnap.agents).toHaveLength(0)
+
+    // 2. workflow_update -> MUST invalidate WeakMap via new object reference
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'antigravity',
+        kind: 'workflow_update',
+        data: {
+          callId: 'agy-step-10',
+          conversationId: 'conv-10',
+          stepIndex: 10,
+          description: 'Demo 4 etapas',
+          state: 'running',
+          currentPhase: 'Etapa 1: Descoberta',
+          phases: [
+            {
+              name: 'Etapa 1: Descoberta',
+              status: 'running',
+              logs: ['Iniciando descoberta...'],
+              agents: [{ id: 'a1', role: 'Descobrir arquivos', agentType: 'self', state: 'done', result: '["README.md"]' }]
+            },
+            { name: 'Etapa 2: Análise', status: 'pending', logs: [], agents: [] }
+          ],
+          agents: [{ id: 'a1', role: 'Descobrir arquivos', agentType: 'self', state: 'done', result: '["README.md"]' }],
+          logs: ['Iniciando descoberta...'],
+          logPath: '/tmp/task-10.log'
+        }
+      }
+    })
+    projected = projectCurrent()
+    wfMsg = projected.find((m) => m.blocks.some((b) => b.type === 'tool-call' && b.name === 'run_workflow'))
+    wfSnap = partitionWorkflowToolBlocks(wfMsg!.blocks).workflows[0]
+    expect(wfSnap.currentPhase).toBe('Etapa 1: Descoberta')
+    expect(wfSnap.phases[0].status).toBe('running')
+    expect(wfSnap.agents).toHaveLength(1)
+    expect(wfSnap.agents[0].role).toBe('Descobrir arquivos')
+
+    // 3. workflow_done -> MUST project completed state + output
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'antigravity',
+        kind: 'workflow_done',
+        data: {
+          callId: 'agy-step-10',
+          conversationId: 'conv-10',
+          stepIndex: 10,
+          description: 'Demo 4 etapas',
+          state: 'completed',
+          currentPhase: 'Etapa 2: Análise',
+          phases: [
+            { name: 'Etapa 1: Descoberta', status: 'done', logs: [], agents: [{ id: 'a1', role: 'Descobrir arquivos', agentType: 'self', state: 'done' }] },
+            { name: 'Etapa 2: Análise', status: 'done', logs: [], agents: [{ id: 'a2', role: 'Analisar README', agentType: 'self', state: 'done' }] }
+          ],
+          agents: [
+            { id: 'a1', role: 'Descobrir arquivos', agentType: 'self', state: 'done' },
+            { id: 'a2', role: 'Analisar README', agentType: 'self', state: 'done' }
+          ],
+          logs: ['Iniciando descoberta...', 'Concluído'],
+          output: 'Veredito final',
+          logPath: '/tmp/task-10.log'
+        }
+      }
+    })
+    projected = projectCurrent()
+    wfMsg = projected.find((m) => m.blocks.some((b) => b.type === 'tool-call' && b.name === 'run_workflow'))
+    wfSnap = partitionWorkflowToolBlocks(wfMsg!.blocks).workflows[0]
+    expect(wfSnap.state).toBe('completed')
+    expect(wfSnap.phases.every((p) => p.status === 'done')).toBe(true)
+    expect(wfSnap.output).toBe('Veredito final')
+
+    // 4. Multi-chunk assistant reply -> WeakMap must NOT freeze at chunk 1
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: { adapter: 'antigravity', kind: 'text', text: 'O workflow de 4 etapas já terminou' }
+    })
+    projectCurrent() // prime WeakMap with revision 1
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: { adapter: 'antigravity', kind: 'text', text: ' (levou 12s) - resumo completo!' }
+    })
+    projected = projectCurrent()
+    const asstMsg = projected.find((m) => m.role === 'assistant' && m.blocks.some((b) => b.type === 'text'))
+    const textBlock = asstMsg?.blocks.find((b) => b.type === 'text')
+    expect(textBlock && textBlock.type === 'text' ? textBlock.text : '').toBe(
+      'O workflow de 4 etapas já terminou (levou 12s) - resumo completo!'
+    )
+
+    manager.dispose()
+  })
+
+  it('delivers live workflow_update, workflow_done, and multi-chunk text through the real reduceStructuredAgentSession reducer', async () => {
+    const fake = createFakeTransport()
+    const manager = new HarpiaAgentSessionManager(fake.transport)
+    const created = await manager.createSession(
+      { agent: 'antigravity', workspaceId: 'ws-1' },
+      () => 'ws-1'
+    )
+    const sessionId = String(created.sessionId)
+
+    let reducerState: StructuredAgentSessionState = EMPTY_STRUCTURED_AGENT_SESSION
+    let stateChanges = 0
+    manager.subscribeSession(sessionId, (resp) => {
+      const event = resp.result as AgentSessionSubscribeEvent
+      const next = reduceStructuredAgentSession(reducerState, { type: 'event', event })
+      if (next !== reducerState) {
+        stateChanges += 1
+        reducerState = next
+      }
+    })
+
+    await manager.sendTurn({ sessionId, text: 'Run 4-stage demo' })
+    const changesBeforeStart = stateChanges
+
+    // 1. workflow_start
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'antigravity',
+        kind: 'workflow_start',
+        data: {
+          callId: 'agy-step-10',
+          conversationId: 'conv-10',
+          stepIndex: 10,
+          description: 'Demo 4 etapas',
+          state: 'running',
+          phases: [
+            { name: 'Etapa 1: Descoberta', status: 'pending', logs: [], agents: [] },
+            { name: 'Etapa 2: Análise', status: 'pending', logs: [], agents: [] }
+          ],
+          agents: [],
+          logs: [],
+          logPath: '/tmp/task-10.log'
+        }
+      }
+    })
+    expect(stateChanges).toBeGreaterThan(changesBeforeStart)
+    const changesAfterStart = stateChanges
+
+    // 2. workflow_update (same sequence, higher revision) MUST NOT be dropped as noop by reducer!
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'antigravity',
+        kind: 'workflow_update',
+        data: {
+          callId: 'agy-step-10',
+          conversationId: 'conv-10',
+          stepIndex: 10,
+          description: 'Demo 4 etapas',
+          state: 'running',
+          currentPhase: 'Etapa 1: Descoberta',
+          phases: [
+            {
+              name: 'Etapa 1: Descoberta',
+              status: 'running',
+              logs: ['Descobrindo...'],
+              agents: [{ id: 'a1', role: 'Descobrir arquivos', agentType: 'self', state: 'done', result: '["README.md"]' }]
+            },
+            { name: 'Etapa 2: Análise', status: 'pending', logs: [], agents: [] }
+          ],
+          agents: [{ id: 'a1', role: 'Descobrir arquivos', agentType: 'self', state: 'done', result: '["README.md"]' }],
+          logs: ['Descobrindo...'],
+          logPath: '/tmp/task-10.log'
+        }
+      }
+    })
+    expect(stateChanges).toBeGreaterThan(changesAfterStart)
+    let msgs = projectStructuredItemsToNativeChat(reducerState.items)
+    let wfMsg = msgs.find((m) => m.blocks.some((b) => b.type === 'tool-call' && b.name === 'run_workflow'))
+    expect(partitionWorkflowToolBlocks(wfMsg!.blocks).workflows[0].agents).toHaveLength(1)
+
+    // 3. workflow_done MUST transition reducer state to completed
+    const changesAfterUpdate = stateChanges
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'antigravity',
+        kind: 'workflow_done',
+        data: {
+          callId: 'agy-step-10',
+          conversationId: 'conv-10',
+          stepIndex: 10,
+          description: 'Demo 4 etapas',
+          state: 'completed',
+          currentPhase: 'Etapa 2: Análise',
+          phases: [
+            { name: 'Etapa 1: Descoberta', status: 'done', logs: [], agents: [{ id: 'a1', role: 'Descobrir arquivos', agentType: 'self', state: 'done' }] },
+            { name: 'Etapa 2: Análise', status: 'done', logs: [], agents: [{ id: 'a2', role: 'Analisar README', agentType: 'self', state: 'done' }] }
+          ],
+          agents: [
+            { id: 'a1', role: 'Descobrir arquivos', agentType: 'self', state: 'done' },
+            { id: 'a2', role: 'Analisar README', agentType: 'self', state: 'done' }
+          ],
+          logs: ['Descobrindo...', 'Pronto'],
+          output: 'Veredito final',
+          logPath: '/tmp/task-10.log'
+        }
+      }
+    })
+    expect(stateChanges).toBeGreaterThan(changesAfterUpdate)
+    msgs = projectStructuredItemsToNativeChat(reducerState.items)
+    wfMsg = msgs.find((m) => m.blocks.some((b) => b.type === 'tool-call' && b.name === 'run_workflow'))
+    const finalWf = partitionWorkflowToolBlocks(wfMsg!.blocks).workflows[0]
+    expect(finalWf.state).toBe('completed')
+    expect(finalWf.output).toBe('Veredito final')
+    expect(finalWf.phases.every((p) => p.status === 'done')).toBe(true)
+
+    manager.dispose()
+  })
+
+  it('ignores stale workflow_update after workflow_done and survives background workflow across turns', async () => {
+    const fake = createFakeTransport()
+    const manager = new HarpiaAgentSessionManager(fake.transport)
+    const created = await manager.createSession(
+      { agent: 'antigravity', workspaceId: 'ws-1' },
+      () => 'ws-1'
+    )
+    const sessionId = String(created.sessionId)
+
+    let reducerState: StructuredAgentSessionState = EMPTY_STRUCTURED_AGENT_SESSION
+    manager.subscribeSession(sessionId, (resp) => {
+      reducerState = reduceStructuredAgentSession(reducerState, {
+        type: 'event',
+        event: resp.result as AgentSessionSubscribeEvent
+      })
+    })
+
+    // Turn 1 starts a background workflow and finishes its own turn while workflow is still running
+    await manager.sendTurn({ sessionId, text: 'Start background workflow' })
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'antigravity',
+        kind: 'workflow_start',
+        data: {
+          callId: 'agy-bg-1',
+          description: 'BG Workflow',
+          state: 'running',
+          phases: [{ name: 'Stage 1', status: 'running', logs: [], agents: [] }],
+          agents: [],
+          logs: []
+        }
+      }
+    })
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: { adapter: 'antigravity', kind: 'turn_complete' }
+    })
+
+    // Workflow must STILL be running after Turn 1 completes
+    let wfMsg = projectStructuredItemsToNativeChat(reducerState.items).find((m) =>
+      m.blocks.some((b) => b.type === 'tool-call' && b.name === 'run_workflow')
+    )
+    expect(partitionWorkflowToolBlocks(wfMsg!.blocks).workflows[0].state).toBe('running')
+
+    // Turn 2 runs while background workflow completes
+    await manager.sendTurn({ sessionId, text: 'Vai me avisando' })
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'antigravity',
+        kind: 'workflow_done',
+        data: {
+          callId: 'agy-bg-1',
+          description: 'BG Workflow',
+          state: 'completed',
+          phases: [{ name: 'Stage 1', status: 'done', logs: [], agents: [] }],
+          agents: [{ id: 'a1', role: 'Worker 1', agentType: 'self', state: 'done' }],
+          logs: ['done'],
+          output: 'OK'
+        }
+      }
+    })
+
+    // Stale running update arriving AFTER workflow_done MUST be ignored
+    fake.emit('chat.delta', {
+      sessionId: 'backend-sess-1',
+      event: {
+        adapter: 'antigravity',
+        kind: 'workflow_update',
+        data: {
+          callId: 'agy-bg-1',
+          description: 'BG Workflow',
+          state: 'running',
+          phases: [{ name: 'Stage 1', status: 'running', logs: [], agents: [] }],
+          agents: [],
+          logs: []
+        }
+      }
+    })
+
+    wfMsg = projectStructuredItemsToNativeChat(reducerState.items).find((m) =>
+      m.blocks.some((b) => b.type === 'tool-call' && b.name === 'run_workflow')
+    )
+    const settled = partitionWorkflowToolBlocks(wfMsg!.blocks).workflows[0]
+    expect(settled.state).toBe('completed')
+    expect(settled.output).toBe('OK')
+
+    manager.dispose()
+  })
+
+  it('handles 100 rapid workflow updates and 300 streamed text chunks cleanly within performance budget', async () => {
+    const fake = createFakeTransport()
+    const manager = new HarpiaAgentSessionManager(fake.transport)
+    const created = await manager.createSession(
+      { agent: 'antigravity', workspaceId: 'ws-1' },
+      () => 'ws-1'
+    )
+    const sessionId = String(created.sessionId)
+
+    let reducerState: StructuredAgentSessionState = EMPTY_STRUCTURED_AGENT_SESSION
+    manager.subscribeSession(sessionId, (resp) => {
+      reducerState = reduceStructuredAgentSession(reducerState, {
+        type: 'event',
+        event: resp.result as AgentSessionSubscribeEvent
+      })
+    })
+
+    await manager.sendTurn({ sessionId, text: 'Stress test' })
+    const t0 = performance.now()
+
+    for (let i = 1; i <= 100; i++) {
+      fake.emit('chat.delta', {
+        sessionId: 'backend-sess-1',
+        event: {
+          adapter: 'antigravity',
+          kind: i === 1 ? 'workflow_start' : i === 100 ? 'workflow_done' : 'workflow_update',
+          data: {
+            callId: 'agy-stress',
+            description: 'Stress Workflow',
+            state: i === 100 ? 'completed' : 'running',
+            currentPhase: `Phase ${Math.ceil(i / 25)}`,
+            phases: [1, 2, 3, 4].map((p) => ({
+              name: `Phase ${p}`,
+              status: i === 100 ? 'done' : p < Math.ceil(i / 25) ? 'done' : p === Math.ceil(i / 25) ? 'running' : 'pending',
+              logs: [],
+              agents: []
+            })),
+            agents: Array.from({ length: Math.min(i, 20) }, (_, idx) => ({
+              id: `ag-${idx}`,
+              role: `Agent ${idx + 1}`,
+              agentType: 'self',
+              state: i === 100 ? 'done' : 'working'
+            })),
+            logs: [`tick ${i}`],
+            ...(i === 100 ? { output: 'STRESS_OK' } : {})
+          }
+        }
+      })
+    }
+
+    for (let i = 0; i < 300; i++) {
+      fake.emit('chat.delta', {
+        sessionId: 'backend-sess-1',
+        event: { adapter: 'antigravity', kind: 'text', text: `w${i} ` }
+      })
+    }
+
+    const projected = projectStructuredItemsToNativeChat(reducerState.items)
+    const elapsedMs = performance.now() - t0
+    expect(elapsedMs).toBeLessThan(1000)
+
+    const wfMsg = projected.find((m) =>
+      m.blocks.some((b) => b.type === 'tool-call' && b.name === 'run_workflow')
+    )
+    const wf = partitionWorkflowToolBlocks(wfMsg!.blocks).workflows[0]
+    expect(wf.state).toBe('completed')
+    expect(wf.agents).toHaveLength(20)
+    expect(wf.output).toBe('STRESS_OK')
+
+    const asstMsg = projected.find((m) => m.role === 'assistant' && m.blocks.some((b) => b.type === 'text'))
+    const txt = asstMsg?.blocks.find((b) => b.type === 'text')
+    expect(txt && txt.type === 'text' ? txt.text.endsWith('w299 ') : false).toBe(true)
 
     manager.dispose()
   })
