@@ -1,9 +1,14 @@
 import React from 'react'
-import { Loader2, LogIn, LogOut, Settings } from 'lucide-react'
+import { Command, Keyboard, Loader2, LogIn, LogOut, RefreshCw, Settings } from 'lucide-react'
 import { useAppStore } from '@/store/index'
 import { cn } from '@/lib/class-names'
 import { useTranslate } from '@/i18n/use-translate'
 import { useOptionalShortcutLabel } from '@/lib/keyboard/useShortcutLabel'
+import {
+  openCommandPalette,
+  openKeyboardShortcutsSettings,
+  restartInterfaceFromCommand
+} from '@/lib/app-commands/global-shortcut-actions'
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -46,13 +51,15 @@ export function AppRailAccountMenuContent({
   const reconnect = useAppStore((s) => s.orcaProfileAuthStatus?.state === 'reconnect-required')
   const signingIn = useAppStore((s) => Boolean(s.orcaProfileSignInProgress))
   const settingsShortcut = useOptionalShortcutLabel('app.settings')
+  const commandPaletteShortcut = useOptionalShortcutLabel('app.commandPalette')
+  const shortcutsShortcut = useOptionalShortcutLabel('app.shortcuts')
 
   return (
     <DropdownMenuContent
       side="right"
       align="end"
-      sideOffset={8}
-      className="w-52"
+      sideOffset={10}
+      className="harpia-profile-menu-motion w-56 rounded-xl border-border/80 p-1.5 shadow-xl"
       onCloseAutoFocus={(event) => {
         // Why: Settings and Keyboard Shortcuts open the settings page, which focuses its search (or the deep-linked
         // pane). Radix refocuses the trigger in a timeout after closing, which could land after the page's own
@@ -95,7 +102,7 @@ export function AppRailAccountMenuContent({
           onSelect={() => void useAppStore.getState().connectCurrentOrcaProfile()}
         >
           {signingIn ? (
-            <Loader2 className="size-3.5 animate-spin" />
+            <Loader2 className="size-3.5 motion-safe:animate-spin motion-reduce:animate-none" />
           ) : (
             <LogIn className="size-3.5" />
           )}
@@ -115,6 +122,24 @@ export function AppRailAccountMenuContent({
         <Settings className="size-3.5" />
         {settingsLabel}
         {settingsShortcut ? <DropdownMenuShortcut>{settingsShortcut}</DropdownMenuShortcut> : null}
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={openCommandPalette}>
+        <Command className="size-3.5" />
+        Command Palette
+        {commandPaletteShortcut ? (
+          <DropdownMenuShortcut>{commandPaletteShortcut}</DropdownMenuShortcut>
+        ) : null}
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={openKeyboardShortcutsSettings}>
+        <Keyboard className="size-3.5" />
+        Keyboard Shortcuts
+        {shortcutsShortcut ? (
+          <DropdownMenuShortcut>{shortcutsShortcut}</DropdownMenuShortcut>
+        ) : null}
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={restartInterfaceFromCommand}>
+        <RefreshCw className="size-3.5" />
+        Restart Interface
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       {help.items}
