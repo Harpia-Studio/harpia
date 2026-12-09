@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use harpia_protocol::{
     AgentCapabilities, AgentDefinition, AgentSurface, DetectedAgentInfo, ForkCapability,
@@ -44,8 +45,18 @@ pub fn validate_agent_definition(def: &AgentDefinition) -> Result<(), AgentCatal
     Ok(())
 }
 
+/// Cached built-in catalog of supported TUI/PTY, Native Structured, and ACP agents.
+pub fn builtin_agent_catalog_ref() -> &'static [AgentDefinition] {
+    static CATALOG: OnceLock<Vec<AgentDefinition>> = OnceLock::new();
+    CATALOG.get_or_init(build_builtin_agent_catalog)
+}
+
 /// Built-in catalog of supported TUI/PTY, Native Structured, and ACP agents.
 pub fn builtin_agent_catalog() -> Vec<AgentDefinition> {
+    builtin_agent_catalog_ref().to_vec()
+}
+
+fn build_builtin_agent_catalog() -> Vec<AgentDefinition> {
     let mut catalog = vec![
         AgentDefinition {
             id: "claude".to_owned(),

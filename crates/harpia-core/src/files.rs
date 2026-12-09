@@ -84,11 +84,12 @@ pub fn list_workspace_dir(
         {
             continue;
         }
-        let Ok(sym_meta) = fs::symlink_metadata(item.path()) else {
+        let entry_path = item.path();
+        let Ok(file_type) = item.file_type() else {
             continue;
         };
-        if sym_meta.file_type().is_symlink() {
-            let Ok(resolved_item) = resolve_authorized_path(&allowed, &item.path()) else {
+        let (is_dir, size_bytes) = if file_type.is_symlink() {
+            let Ok(resolved_item) = resolve_authorized_path(&allowed, &entry_path) else {
                 continue;
             };
             if let Ok(stripped) = resolved_item.strip_prefix(&canon_root)
@@ -96,20 +97,32 @@ pub fn list_workspace_dir(
             {
                 continue;
             }
-        }
-        let target_meta = fs::metadata(item.path()).unwrap_or(sym_meta);
-        let is_dir = target_meta.is_dir();
-        let rel_path = item
-            .path()
+            let target_meta = fs::metadata(&entry_path)
+                .or_else(|_| fs::symlink_metadata(&entry_path))
+                .ok();
+            let dir = target_meta.as_ref().is_some_and(|m| m.is_dir());
+            let len = if dir {
+                0
+            } else {
+                target_meta.map_or(0, |m| m.len())
+            };
+            (dir, len)
+        } else if file_type.is_dir() {
+            (true, 0)
+        } else {
+            let len = item.metadata().map_or(0, |m| m.len());
+            (false, len)
+        };
+        let rel_path = entry_path
             .strip_prefix(&canon_root)
-            .unwrap_or(&item.path())
+            .unwrap_or(&entry_path)
             .to_string_lossy()
             .replace('\\', "/");
         entries.push(FileTreeEntry {
             name,
             relative_path: rel_path,
             is_dir,
-            size_bytes: if is_dir { 0 } else { target_meta.len() },
+            size_bytes,
         });
     }
 
@@ -149,8 +162,8 @@ pub fn read_workspace_file(
         return Err(FileServiceError::ForbiddenGitPath(trimmed.to_owned()));
     }
 
-    let meta = fs::metadata(&resolved)?;
-    if !meta.is_file() {
+    // Pre-check metadata before open so a FIFO / named pipe cannot block indefinitely in File::open.
+    if !fs::metadata(&resolved)?.is_file() {
         return Err(FileServiceError::NotAFile(trimmed.to_owned()));
     }
     let cap = max_bytes
@@ -158,7 +171,13 @@ pub fn read_workspace_file(
         .clamp(1024, HARD_MAX_FILE_READ_BYTES);
 
     let file = fs::File::open(&resolved)?;
-    let mut buf = Vec::new();
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(FileServiceError::NotAFile(trimmed.to_owned()));
+    }
+    let prealloc =
+        usize::try_from(meta.len().min(u64::try_from(cap + 1).unwrap_or(u64::MAX))).unwrap_or(0);
+    let mut buf = Vec::with_capacity(prealloc);
     file.take(u64::try_from(cap + 1).unwrap_or(u64::MAX))
         .read_to_end(&mut buf)?;
     let truncated = buf.len() > cap;

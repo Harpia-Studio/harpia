@@ -71,12 +71,19 @@ pub fn descendant_pids(root_pid: u32) -> Vec<u32> {
 /// OS-native listening TCP port discovery (Linux `/proc/net/tcp` + `/proc/net/tcp6` + socket inode
 /// attribution to owning PIDs).
 pub fn discover_listening_ports() -> Vec<ListeningPortInfo> {
+    discover_listening_ports_with_priority(&[])
+}
+
+/// Same as [`discover_listening_ports`], scanning `priority_pids` first so Harpia terminal
+/// descendant listeners are attributed immediately with minimal `/proc` traversal.
+pub fn discover_listening_ports_with_priority(priority_pids: &[u32]) -> Vec<ListeningPortInfo> {
     #[cfg(target_os = "linux")]
     {
-        discover_linux_listening_ports()
+        discover_linux_listening_ports(priority_pids)
     }
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = priority_pids;
         Vec::new()
     }
 }
@@ -129,24 +136,33 @@ pub fn parse_linux_proc_stat(raw: &str) -> Option<(Option<i32>, Option<u64>)> {
 }
 
 #[cfg(target_os = "linux")]
-fn discover_linux_listening_ports() -> Vec<ListeningPortInfo> {
+fn discover_linux_listening_ports(priority_pids: &[u32]) -> Vec<ListeningPortInfo> {
+    use std::os::unix::fs::MetadataExt;
+    let self_uid = fs::metadata("/proc/self").ok().map(|m| m.uid());
     let mut entries = Vec::new();
     if let Ok(raw) = fs::read_to_string("/proc/net/tcp") {
-        entries.extend(parse_proc_net_tcp(&raw, false));
+        entries.extend(parse_proc_net_tcp_with_uid(&raw, false));
     }
     if let Ok(raw) = fs::read_to_string("/proc/net/tcp6") {
-        entries.extend(parse_proc_net_tcp(&raw, true));
+        entries.extend(parse_proc_net_tcp_with_uid(&raw, true));
     }
     if entries.is_empty() {
         return Vec::new();
     }
 
-    let wanted_inodes: HashSet<u64> = entries.iter().map(|(_, _, inode)| *inode).collect();
-    let inode_to_pid = map_socket_inodes_to_pids(&wanted_inodes);
+    // Only attempt `/proc/<pid>/fd` socket inode attribution for sockets owned by the current UID;
+    // unprivileged processes cannot read other users' `/proc/<pid>/fd` anyway, so excluding them
+    // from `wanted_inodes` enables early-exit once all own-UID listeners are resolved.
+    let wanted_inodes: HashSet<u64> = entries
+        .iter()
+        .filter(|(_, _, _, uid)| self_uid.is_none_or(|su| *uid == su))
+        .map(|(_, _, inode, _)| *inode)
+        .collect();
+    let inode_to_pid = map_socket_inodes_to_pids(&wanted_inodes, priority_pids);
 
     let mut seen = HashSet::<(String, u16)>::new();
     let mut result = Vec::new();
-    for (addr, port, inode) in entries {
+    for (addr, port, inode, _uid) in entries {
         if !seen.insert((addr.clone(), port)) {
             continue;
         }
@@ -173,6 +189,13 @@ fn discover_linux_listening_ports() -> Vec<ListeningPortInfo> {
 /// Parses Linux `/proc/net/tcp` or `/proc/net/tcp6` and returns `(address, port, inode)` for
 /// sockets in `TCP_LISTEN` (`0A`).
 pub fn parse_proc_net_tcp(raw: &str, ipv6: bool) -> Vec<(String, u16, u64)> {
+    parse_proc_net_tcp_with_uid(raw, ipv6)
+        .into_iter()
+        .map(|(addr, port, inode, _)| (addr, port, inode))
+        .collect()
+}
+
+fn parse_proc_net_tcp_with_uid(raw: &str, ipv6: bool) -> Vec<(String, u16, u64, u32)> {
     let mut out = Vec::new();
     for line in raw.lines().skip(1) {
         let cols: Vec<&str> = line.split_whitespace().collect();
@@ -192,6 +215,7 @@ pub fn parse_proc_net_tcp(raw: &str, ipv6: bool) -> Vec<(String, u16, u64)> {
         if port == 0 {
             continue;
         }
+        let uid = cols[7].parse::<u32>().unwrap_or(u32::MAX);
         let Ok(inode) = cols[9].parse::<u64>() else {
             continue;
         };
@@ -200,7 +224,7 @@ pub fn parse_proc_net_tcp(raw: &str, ipv6: bool) -> Vec<(String, u16, u64)> {
         } else {
             decode_proc_ipv4(addr_hex).unwrap_or_else(|| "0.0.0.0".to_owned())
         };
-        out.push((addr, port, inode));
+        out.push((addr, port, inode, uid));
     }
     out
 }
@@ -228,30 +252,81 @@ fn decode_proc_ipv6(hex: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn map_socket_inodes_to_pids(wanted: &HashSet<u64>) -> HashMap<u64, u32> {
-    let mut map = HashMap::new();
+fn scan_pid_fds_for_inodes(
+    pid: u32,
+    fd_dir: &std::path::Path,
+    wanted: &HashSet<u64>,
+    map: &mut HashMap<u64, u32>,
+) {
+    let Ok(fds) = fs::read_dir(fd_dir) else {
+        return;
+    };
+    for fd in fds.flatten() {
+        let Ok(target) = fs::read_link(fd.path()) else {
+            continue;
+        };
+        let s = target.to_string_lossy();
+        if let Some(inner) = s.strip_prefix("socket:[").and_then(|r| r.strip_suffix(']'))
+            && let Ok(inode) = inner.parse::<u64>()
+            && wanted.contains(&inode)
+        {
+            map.entry(inode).or_insert(pid);
+            if map.len() >= wanted.len() {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn map_socket_inodes_to_pids(wanted: &HashSet<u64>, priority_pids: &[u32]) -> HashMap<u64, u32> {
+    use std::os::unix::fs::MetadataExt;
+
+    let mut map = HashMap::with_capacity(wanted.len());
+    if wanted.is_empty() {
+        return map;
+    }
+
+    // 1. Scan Harpia's own terminal process trees first (typically <1ms).
+    let mut scanned_pids = HashSet::with_capacity(priority_pids.len());
+    for &pid in priority_pids {
+        if !scanned_pids.insert(pid) {
+            continue;
+        }
+        let fd_dir = std::path::PathBuf::from(format!("/proc/{pid}/fd"));
+        scan_pid_fds_for_inodes(pid, &fd_dir, wanted, &mut map);
+        if map.len() >= wanted.len() {
+            return map;
+        }
+    }
+
+    // 2. Scan remaining processes owned by the current UID (unprivileged processes cannot read
+    //    `/proc/<pid>/fd` of other UIDs anyway, so skipping them avoids hundreds of EACCES syscalls).
+    let self_uid = fs::metadata("/proc/self").ok().map(|m| m.uid());
     let Ok(proc_entries) = fs::read_dir("/proc") else {
         return map;
     };
     for entry in proc_entries.flatten() {
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+        let fname = entry.file_name();
+        let Some(fname_str) = fname.to_str() else {
             continue;
         };
+        let Ok(pid) = fname_str.parse::<u32>() else {
+            continue;
+        };
+        if scanned_pids.contains(&pid) {
+            continue;
+        }
+        if let Some(uid) = self_uid
+            && let Ok(meta) = entry.metadata()
+            && meta.uid() != uid
+        {
+            continue;
+        }
         let fd_dir = entry.path().join("fd");
-        let Ok(fds) = fs::read_dir(&fd_dir) else {
-            continue;
-        };
-        for fd in fds.flatten() {
-            let Ok(target) = fs::read_link(fd.path()) else {
-                continue;
-            };
-            let s = target.to_string_lossy();
-            if let Some(inner) = s.strip_prefix("socket:[").and_then(|r| r.strip_suffix(']'))
-                && let Ok(inode) = inner.parse::<u64>()
-                && wanted.contains(&inode)
-            {
-                map.entry(inode).or_insert(pid);
-            }
+        scan_pid_fds_for_inodes(pid, &fd_dir, wanted, &mut map);
+        if map.len() >= wanted.len() {
+            break;
         }
     }
     map

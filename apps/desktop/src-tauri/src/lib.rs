@@ -1,5 +1,9 @@
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 
 use harpia_core::telemetry::TelemetryTracingLayer;
 use harpia_core::{HarpiaRuntime, resolve_instance_dir};
@@ -17,9 +21,17 @@ struct DesktopState {
     runtime: Arc<HarpiaRuntime>,
 }
 
-const ICON_PROD_PNG: &[u8] = include_bytes!("../icons/prod/icon.png");
-const ICON_PREVIEW_PNG: &[u8] = include_bytes!("../icons/preview/icon.png");
-const ICON_DEV_PNG: &[u8] = include_bytes!("../icons/dev/icon.png");
+const ICON_PROD_PNG: &[u8] = include_bytes!("../icons/prod/128x128.png");
+const ICON_PREVIEW_PNG: &[u8] = include_bytes!("../icons/preview/128x128.png");
+const ICON_DEV_PNG: &[u8] = include_bytes!("../icons/dev/128x128.png");
+
+const PTY_COALESCE_WINDOW: Duration = Duration::from_millis(6);
+const PTY_COALESCE_MAX_BYTES: usize = 32 * 1024;
+
+fn emit_pty_binary(handle: &tauri::AppHandle, frame: BinaryFrame) {
+    let encoded = BASE64_STANDARD.encode(frame.encode());
+    let _ = handle.emit("harpia://binary", encoded);
+}
 
 fn channel_icon_bytes(channel: AppChannel) -> &'static [u8] {
     match channel {
@@ -39,9 +51,13 @@ async fn harpia_rpc(
     let started_at = Instant::now();
     let runtime = Arc::clone(&state.runtime);
     let telemetry = runtime.telemetry();
-    let res = tokio::task::spawn_blocking(move || runtime.handle_rpc(request))
-        .await
-        .map_err(|err| format!("rpc task failed: {err}"));
+    let res = if HarpiaRuntime::is_fast_inline_rpc(&method) {
+        Ok(runtime.handle_rpc(request))
+    } else {
+        tokio::task::spawn_blocking(move || runtime.handle_rpc(request))
+            .await
+            .map_err(|err| format!("rpc task failed: {err}"))
+    };
 
     if track_ipc {
         let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
@@ -152,17 +168,51 @@ fn harpia_window_set_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<(
 
 pub fn run() {
     let startup_started = Instant::now();
+    let context = tauri::generate_context!();
+    let bundle_id = context.config().identifier.as_str();
+    let channel = AppChannel::from_identifier(bundle_id).unwrap_or_else(AppChannel::from_env);
+    let instance_dir = resolve_instance_dir(channel);
+    let control_instance_dir = instance_dir.clone();
+    let runtime = Arc::new(HarpiaRuntime::new(channel, instance_dir));
+    let _ = tracing_subscriber::registry()
+        .with(TelemetryTracingLayer::new(runtime.telemetry()))
+        .try_init();
+
+    // Start the loopback Agent Control Server AND pre-warm ProfileStorage / WorkspaceManager
+    // concurrently BEFORE tauri::Builder::build() blocks ~280ms creating the WebKitGTK window.
+    let control_runtime = Arc::clone(&runtime);
+    let control_channel = channel.as_str().to_owned();
+    tauri::async_runtime::spawn(async move {
+        let token = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        if let Ok((addr, _handle)) =
+            start_agent_control_server(control_runtime, token.clone()).await
+        {
+            let info = ControlEndpointFile {
+                url: format!("http://{addr}"),
+                token,
+                pid: std::process::id(),
+                channel: control_channel,
+                started_at_ms: harpia_core::storage::now_ms(),
+            };
+            let _ = write_control_endpoint_file(&control_instance_dir, &info);
+        }
+    });
+    let warm_runtime = Arc::clone(&runtime);
+    tauri::async_runtime::spawn(async move {
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = warm_runtime.workspaces();
+        })
+        .await;
+    });
+
+    let setup_runtime = Arc::clone(&runtime);
     let app = tauri::Builder::default()
         .setup(move |app| {
-            let bundle_id = app.config().identifier.as_str();
-            let channel =
-                AppChannel::from_identifier(bundle_id).unwrap_or_else(AppChannel::from_env);
-            let instance_dir = resolve_instance_dir(channel);
-            let control_instance_dir = instance_dir.clone();
-            let runtime = Arc::new(HarpiaRuntime::new(channel, instance_dir));
-            let _ = tracing_subscriber::registry()
-                .with(TelemetryTracingLayer::new(runtime.telemetry()))
-                .try_init();
+            let runtime = setup_runtime;
             let window_title = if channel == AppChannel::Dev {
                 let branch = std::env::var("HARPIA_DEV_BRANCH")
                     .ok()
@@ -185,31 +235,6 @@ pub fn run() {
                 channel.identity().product_name.to_owned()
             };
 
-            // Start authenticated loopback Agent Control Server so local `harpia` CLI
-            // and `harpia mcp serve` can control this live Desktop instance under the
-            // fail-closed Agent Control Policy & 2FA Approval Modal.
-            let control_runtime = Arc::clone(&runtime);
-            let control_channel = channel.as_str().to_owned();
-            tauri::async_runtime::spawn(async move {
-                let token = format!(
-                    "{}{}",
-                    uuid::Uuid::new_v4().simple(),
-                    uuid::Uuid::new_v4().simple()
-                );
-                if let Ok((addr, _handle)) =
-                    start_agent_control_server(control_runtime, token.clone()).await
-                {
-                    let info = ControlEndpointFile {
-                        url: format!("http://{addr}"),
-                        token,
-                        pid: std::process::id(),
-                        channel: control_channel,
-                        started_at_ms: harpia_core::storage::now_ms(),
-                    };
-                    let _ = write_control_endpoint_file(&control_instance_dir, &info);
-                }
-            });
-
             // Bridge runtime push events to Tauri frontend listeners.
             let mut event_rx = runtime.subscribe_events();
             let event_handle = app.handle().clone();
@@ -226,21 +251,79 @@ pub fn run() {
             });
 
             // Bridge PTY binary output frames to Tauri frontend binary subscribers.
+            // Coalesce rapid PTY bursts per channel (up to 6ms / 32KB) and emit compact base64
+            // instead of JSON number arrays so heavy terminal output never floods WebView IPC.
             let mut pty_rx = runtime.pty().subscribe();
             let pty_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                let mut pending: HashMap<u32, Vec<u8>> = HashMap::new();
+                let mut flush_deadline: Option<tokio::time::Instant> = None;
+                let flush_all = |handle: &tauri::AppHandle, pending: &mut HashMap<u32, Vec<u8>>| {
+                    for (pty_id, buf) in pending.drain() {
+                        if !buf.is_empty() {
+                            emit_pty_binary(handle, BinaryFrame::data(pty_id, buf));
+                        }
+                    }
+                };
                 loop {
-                    match pty_rx.recv().await {
-                        Ok(PtyStreamEvent::Data { pty_id, data, .. }) => {
-                            let encoded = BinaryFrame::data(pty_id, data).encode();
-                            let _ = pty_handle.emit("harpia://binary", encoded);
+                    if pending.is_empty() {
+                        flush_deadline = None;
+                        match pty_rx.recv().await {
+                            Ok(PtyStreamEvent::Data { pty_id, data, .. }) => {
+                                if data.len() >= PTY_COALESCE_MAX_BYTES {
+                                    emit_pty_binary(&pty_handle, BinaryFrame::data(pty_id, data));
+                                } else {
+                                    pending.entry(pty_id).or_default().extend_from_slice(&data);
+                                    flush_deadline =
+                                        Some(tokio::time::Instant::now() + PTY_COALESCE_WINDOW);
+                                }
+                            }
+                            Ok(PtyStreamEvent::Exit { pty_id, .. }) => {
+                                emit_pty_binary(&pty_handle, BinaryFrame::close(pty_id));
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                         }
-                        Ok(PtyStreamEvent::Exit { pty_id, .. }) => {
-                            let encoded = BinaryFrame::close(pty_id).encode();
-                            let _ = pty_handle.emit("harpia://binary", encoded);
+                    } else {
+                        let deadline = flush_deadline
+                            .unwrap_or_else(|| tokio::time::Instant::now() + PTY_COALESCE_WINDOW);
+                        match tokio::time::timeout_at(deadline, pty_rx.recv()).await {
+                            Ok(Ok(PtyStreamEvent::Data { pty_id, data, .. })) => {
+                                let entry = pending.entry(pty_id).or_default();
+                                entry.extend_from_slice(&data);
+                                if entry.len() >= PTY_COALESCE_MAX_BYTES {
+                                    let buf = std::mem::take(entry);
+                                    pending.remove(&pty_id);
+                                    emit_pty_binary(&pty_handle, BinaryFrame::data(pty_id, buf));
+                                    if pending.is_empty() {
+                                        flush_deadline = None;
+                                    }
+                                }
+                            }
+                            Ok(Ok(PtyStreamEvent::Exit { pty_id, .. })) => {
+                                if let Some(buf) = pending.remove(&pty_id)
+                                    && !buf.is_empty()
+                                {
+                                    emit_pty_binary(&pty_handle, BinaryFrame::data(pty_id, buf));
+                                }
+                                emit_pty_binary(&pty_handle, BinaryFrame::close(pty_id));
+                                if pending.is_empty() {
+                                    flush_deadline = None;
+                                }
+                            }
+                            Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
+                                flush_all(&pty_handle, &mut pending);
+                                flush_deadline = None;
+                            }
+                            Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
+                                flush_all(&pty_handle, &mut pending);
+                                break;
+                            }
+                            Err(_) => {
+                                flush_all(&pty_handle, &mut pending);
+                                flush_deadline = None;
+                            }
                         }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
                 }
             });
@@ -250,9 +333,17 @@ pub fn run() {
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title(&window_title);
-                if let Ok(icon) = tauri::image::Image::from_bytes(channel_icon_bytes(channel)) {
-                    let _ = window.set_icon(icon);
-                }
+                let icon_window = window.clone();
+                let icon_bytes = channel_icon_bytes(channel);
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(Ok(icon)) = tokio::task::spawn_blocking(move || {
+                        tauri::image::Image::from_bytes(icon_bytes)
+                    })
+                    .await
+                    {
+                        let _ = icon_window.set_icon(icon);
+                    }
+                });
             }
             let startup_ms = startup_started.elapsed().as_secs_f64() * 1000.0;
             let _ = telemetry.record_duration(
@@ -277,7 +368,7 @@ pub fn run() {
             harpia_window_start_dragging,
             harpia_window_set_zoom
         ])
-        .build(tauri::generate_context!());
+        .build(context);
 
     match app {
         Ok(instance) => instance.run(|_, _| {}),

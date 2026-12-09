@@ -121,8 +121,8 @@ impl ProfileStorage {
         let db_path = instance_dir.join("harpia-state.sqlite");
 
         let mut quarantined_from = None;
-        let conn = match Self::open_and_validate_conn(&db_path) {
-            Ok(c) => c,
+        let (conn, version) = match Self::open_and_validate_conn(&db_path) {
+            Ok(pair) => pair,
             Err(StorageError::CorruptDb(_)) if db_path.exists() => {
                 // Only quarantine on confirmed SQLite corruption (never on BUSY/LOCKED/PERM/IOERR).
                 let q = Self::quarantine_corrupt_db(instance_dir, &db_path)?;
@@ -131,14 +131,6 @@ impl ProfileStorage {
             }
             Err(err) => return Err(err),
         };
-
-        let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > SCHEMA_VERSION {
-            return Err(StorageError::FutureSchema {
-                found: version,
-                supported: SCHEMA_VERSION,
-            });
-        }
 
         if version > 0 && version < SCHEMA_VERSION && db_path.exists() {
             // Flush any pending WAL frames into the main DB file before creating the pre-migration backup.
@@ -158,8 +150,7 @@ impl ProfileStorage {
         conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
-            PRAGMA synchronous = FULL;
-            PRAGMA checkpoint_fullfsync = ON;
+            PRAGMA synchronous = NORMAL;
             PRAGMA journal_size_limit = 8388608;
             PRAGMA auto_vacuum = INCREMENTAL;
             PRAGMA foreign_keys = ON;
@@ -184,7 +175,8 @@ impl ProfileStorage {
         )
     }
 
-    fn open_and_validate_conn(db_path: &Path) -> Result<Connection, StorageError> {
+    fn open_and_validate_conn(db_path: &Path) -> Result<(Connection, i32), StorageError> {
+        let existed_before_open = db_path.exists();
         let conn = Connection::open(db_path).map_err(|err| {
             if Self::is_sqlite_corruption(&err) {
                 StorageError::CorruptDb(err.to_string())
@@ -209,19 +201,21 @@ impl ProfileStorage {
                 supported: SCHEMA_VERSION,
             });
         }
-        let integrity: String = conn
-            .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-            .map_err(|err| {
-                if Self::is_sqlite_corruption(&err) {
-                    StorageError::CorruptDb(err.to_string())
-                } else {
-                    StorageError::Sqlite(err)
-                }
-            })?;
-        if !integrity.eq_ignore_ascii_case("ok") {
-            return Err(StorageError::CorruptDb(integrity));
+        if existed_before_open {
+            let integrity: String = conn
+                .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+                .map_err(|err| {
+                    if Self::is_sqlite_corruption(&err) {
+                        StorageError::CorruptDb(err.to_string())
+                    } else {
+                        StorageError::Sqlite(err)
+                    }
+                })?;
+            if !integrity.eq_ignore_ascii_case("ok") {
+                return Err(StorageError::CorruptDb(integrity));
+            }
         }
-        Ok(conn)
+        Ok((conn, version))
     }
 
     fn create_pre_migration_backup(

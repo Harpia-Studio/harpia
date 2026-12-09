@@ -431,24 +431,30 @@ impl OrchestrationStore {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        if db_path.exists() {
+        let existed_before_open = db_path.exists();
+        if existed_before_open {
             let ro = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let uv: u32 = ro.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
             if uv > ORCHESTRATION_SCHEMA_VERSION {
                 return Err(OrchestrationError::FutureSchemaVersion(uv));
             }
-            let check: String = ro.query_row("PRAGMA quick_check;", [], |r| r.get(0))?;
+            let check: String = ro.query_row("PRAGMA quick_check(1);", [], |r| r.get(0))?;
             if check != "ok" {
                 return Err(OrchestrationError::CorruptDb(check));
             }
         }
         let conn = Connection::open(&db_path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
+        let uv: u32 = conn.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
+        if uv > ORCHESTRATION_SCHEMA_VERSION {
+            return Err(OrchestrationError::FutureSchemaVersion(uv));
+        }
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.execute_batch(
-            "
+        if uv < ORCHESTRATION_SCHEMA_VERSION {
+            conn.execute_batch(
+                "
             CREATE TABLE IF NOT EXISTS runs (
                 id TEXT PRIMARY KEY,
                 objective TEXT NOT NULL,
@@ -520,8 +526,9 @@ impl OrchestrationStore {
             CREATE INDEX IF NOT EXISTS idx_messages_run ON messages(run_id, sequence);
             CREATE INDEX IF NOT EXISTS idx_peer_rate ON peer_rate_window(pair_key, sent_at_ms);
             ",
-        )?;
-        conn.pragma_update(None, "user_version", ORCHESTRATION_SCHEMA_VERSION)?;
+            )?;
+            conn.pragma_update(None, "user_version", ORCHESTRATION_SCHEMA_VERSION)?;
+        }
         Ok(Self {
             conn: Mutex::new(conn),
             grants: Mutex::new(HashMap::new()),

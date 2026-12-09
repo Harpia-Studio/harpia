@@ -86,7 +86,10 @@ fn run_git_c(repo_path: &Path, args: &[&str]) -> Result<Output, GitWorkflowError
     let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
     match result {
         Ok(out) => {
-            let ok = out.status.success();
+            // `git check-ignore` exits with code 1 when none of the queried paths are ignored;
+            // that is a normal non-error outcome (only exit codes >= 2 indicate a real error).
+            let ok = out.status.success()
+                || (subcommand == "check-ignore" && out.status.code() == Some(1));
             crate::telemetry::global_record_duration(
                 TelemetrySource::Backend,
                 TelemetryDomain::Git,

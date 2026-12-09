@@ -267,13 +267,38 @@ impl GitEngine {
                 return Some(candidate);
             }
         }
-        for candidate in ["main", "master", "develop", "HEAD"] {
-            if self
-                .run_git(worktree_path, &["rev-parse", "--verify", candidate])
-                .is_ok()
-            {
-                return Some(candidate.to_owned());
+        // Single git subprocess probe using full refnames to avoid tag/branch ambiguity.
+        if let Ok(out) = self.run_git(
+            worktree_path,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/heads/main",
+                "refs/heads/master",
+                "refs/heads/develop",
+            ],
+        ) {
+            let refs: std::collections::HashSet<&str> = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(str::trim)
+                .filter_map(|s| match s {
+                    "refs/heads/main" => Some("main"),
+                    "refs/heads/master" => Some("master"),
+                    "refs/heads/develop" => Some("develop"),
+                    _ => None,
+                })
+                .collect();
+            for candidate in ["main", "master", "develop"] {
+                if refs.contains(candidate) {
+                    return Some(candidate.to_owned());
+                }
             }
+        }
+        if self
+            .run_git(worktree_path, &["rev-parse", "--verify", "HEAD"])
+            .is_ok()
+        {
+            return Some("HEAD".to_owned());
         }
         None
     }

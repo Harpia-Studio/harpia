@@ -70,7 +70,12 @@ pub trait TelemetrySink: Send + Sync {
 }
 
 enum SinkCommand {
-    Write(String),
+    Write(Box<TelemetryLogEntry>),
+    WriteMetricsSnapshot {
+        storage_dir: PathBuf,
+        metrics_path: PathBuf,
+        payload: serde_json::Value,
+    },
     Flush(mpsc::SyncSender<()>),
     Clear,
     Shutdown,
@@ -107,21 +112,40 @@ impl LocalJsonlSink {
                 let mut writer: Option<BufWriter<File>> = None;
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
-                        SinkCommand::Write(line) => {
-                            if should_rotate(&path_owned) {
-                                if let Some(mut w) = writer.take() {
-                                    let _ = w.flush();
+                        SinkCommand::Write(entry) => {
+                            if let Ok(line) = serde_json::to_string(&*entry) {
+                                if should_rotate(&path_owned) {
+                                    if let Some(mut w) = writer.take() {
+                                        let _ = w.flush();
+                                    }
+                                    let _ = fs::rename(&path_owned, &rotated_path);
+                                    writer = open_jsonl_writer(&dir_owned, &path_owned);
                                 }
-                                let _ = fs::rename(&path_owned, &rotated_path);
-                                writer = open_jsonl_writer(&dir_owned, &path_owned);
+                                if writer.is_none() {
+                                    writer = open_jsonl_writer(&dir_owned, &path_owned);
+                                }
+                                if let Some(ref mut w) = writer
+                                    && writeln!(w, "{line}").is_err()
+                                {
+                                    writer = None;
+                                }
                             }
-                            if writer.is_none() {
-                                writer = open_jsonl_writer(&dir_owned, &path_owned);
-                            }
-                            if let Some(ref mut w) = writer
-                                && writeln!(w, "{line}").is_err()
+                        }
+                        SinkCommand::WriteMetricsSnapshot {
+                            storage_dir,
+                            metrics_path,
+                            payload,
+                        } => {
+                            if fs::create_dir_all(&storage_dir).is_ok()
+                                && let Ok(bytes) = serde_json::to_vec_pretty(&payload)
                             {
-                                writer = None;
+                                let tmp_path = storage_dir.join(format!(
+                                    "metrics-snapshot.{}.sink.tmp",
+                                    std::process::id()
+                                ));
+                                if fs::write(&tmp_path, bytes).is_ok() {
+                                    let _ = fs::rename(&tmp_path, &metrics_path);
+                                }
                             }
                         }
                         SinkCommand::Flush(ack) => {
@@ -136,6 +160,7 @@ impl LocalJsonlSink {
                             }
                             let _ = fs::remove_file(&path_owned);
                             let _ = fs::remove_file(&rotated_path);
+                            let _ = fs::remove_file(dir_owned.join("metrics-snapshot.json"));
                             writer = open_jsonl_writer(&dir_owned, &path_owned);
                         }
                         SinkCommand::Shutdown => {
@@ -159,14 +184,28 @@ impl LocalJsonlSink {
     pub fn clear_file(&self) {
         let _ = self.tx.try_send(SinkCommand::Clear);
     }
+
+    pub fn write_metrics_snapshot_async(
+        &self,
+        storage_dir: PathBuf,
+        metrics_path: PathBuf,
+        payload: serde_json::Value,
+    ) {
+        let _ = self.tx.try_send(SinkCommand::WriteMetricsSnapshot {
+            storage_dir,
+            metrics_path,
+            payload,
+        });
+    }
 }
 
 impl TelemetrySink for LocalJsonlSink {
     fn write_entry(&self, entry: &TelemetryLogEntry) {
-        if let Ok(line) = serde_json::to_string(entry) {
-            // Never block hot paths if the bounded channel is full.
-            let _ = self.tx.try_send(SinkCommand::Write(line));
-        }
+        // Offload JSON serialization and file I/O to the background sink thread so hot RPC paths
+        // never pay `serde_json::to_string` allocation cost.
+        let _ = self
+            .tx
+            .try_send(SinkCommand::Write(Box::new(entry.clone())));
     }
 
     fn flush(&self) {
@@ -487,7 +526,7 @@ impl TelemetryEngine {
         }
 
         if should_dump_metrics && let Some(metrics) = metrics_to_dump {
-            let _ = self.write_metrics_snapshot_file(&metrics);
+            self.enqueue_metrics_snapshot_write(&metrics);
         }
 
         entry
@@ -706,23 +745,45 @@ impl TelemetryEngine {
         })
     }
 
-    fn write_metrics_snapshot_file(
+    fn build_metrics_snapshot_payload(
         &self,
         metrics: &[TelemetryMetricSummary],
-    ) -> Result<(), String> {
-        fs::create_dir_all(&self.storage_dir)
-            .map_err(|err| format!("failed to create telemetry directory: {err}"))?;
-        let payload = serde_json::json!({
+    ) -> serde_json::Value {
+        serde_json::json!({
             "generatedAtMs": now_ms(),
             "sessionStartedAtMs": self.session_started_at_ms,
             "totalLogs": self.total_logs.load(Ordering::Relaxed),
             "totalErrors": self.total_errors.load(Ordering::Relaxed),
             "totalWarnings": self.total_warnings.load(Ordering::Relaxed),
             "metrics": metrics,
-        });
+        })
+    }
+
+    fn enqueue_metrics_snapshot_write(&self, metrics: &[TelemetryMetricSummary]) {
+        if let Some(ref sink) = self.local_sink {
+            let payload = self.build_metrics_snapshot_payload(metrics);
+            sink.write_metrics_snapshot_async(
+                self.storage_dir.clone(),
+                self.metrics_file_path.clone(),
+                payload,
+            );
+        }
+    }
+
+    fn write_metrics_snapshot_file(
+        &self,
+        metrics: &[TelemetryMetricSummary],
+    ) -> Result<(), String> {
+        fs::create_dir_all(&self.storage_dir)
+            .map_err(|err| format!("failed to create telemetry directory: {err}"))?;
+        let payload = self.build_metrics_snapshot_payload(metrics);
         let bytes = serde_json::to_vec_pretty(&payload)
             .map_err(|err| format!("failed to serialize metrics snapshot: {err}"))?;
-        let tmp_path = self.storage_dir.join("metrics-snapshot.json.tmp");
+        let tmp_path = self.storage_dir.join(format!(
+            "metrics-snapshot.{}.{}.export.tmp",
+            std::process::id(),
+            now_ms()
+        ));
         fs::write(&tmp_path, bytes)
             .map_err(|err| format!("failed to write metrics snapshot temp file: {err}"))?;
         fs::rename(&tmp_path, &self.metrics_file_path)
