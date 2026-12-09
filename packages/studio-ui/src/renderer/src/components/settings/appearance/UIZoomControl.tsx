@@ -80,7 +80,7 @@ export function UIZoomControl(): React.JSX.Element {
         })}
       </div>
 
-      {/* Fine dynamic control in clean 5% steps (75% to 200%) */}
+      {/* Fine dynamic control in clean 5% steps (80% to 200%) */}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"

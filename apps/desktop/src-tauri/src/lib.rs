@@ -333,6 +333,8 @@ pub fn run() {
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title(&window_title);
+                // Baseline logical 100% renders at 1.1x physical scale (matching previous 110% comfort scale).
+                let _ = window.set_zoom(1.1);
                 let icon_window = window.clone();
                 let icon_bytes = channel_icon_bytes(channel);
                 tauri::async_runtime::spawn(async move {

@@ -2,7 +2,11 @@ import { toast } from 'sonner'
 import { useAppStore } from '../../store/index'
 import { applyUIZoom } from '../../app-shell/chrome/ui-zoom'
 import { dispatchZoomLevelChanged } from '../../app-shell/chrome/zoom-events'
-import { uiZoomFactorFromLevel } from '../../../../shared/app-lifecycle/windows/ui-zoom-level'
+import {
+  stepInterfaceScalePercent,
+  zoomLevelFromPercent,
+  zoomLevelToPercent
+} from '../../../../shared/app-lifecycle/windows/ui-zoom-level'
 import { getVisibleWorktreeShortcutTargets } from '@/components/sidebar/worktree-list/listing/visible-worktrees'
 import { activateAndRevealWorkspace } from '@/lib/workspace/activation/worktree-activation'
 import { TOGGLE_FLOATING_TERMINAL_EVENT } from '@/components/floating-terminal/workspace/floating-workspace-open-intent'
@@ -10,10 +14,6 @@ import { TOGGLE_QUICK_COMMANDS_MENU_EVENT } from '@/lib/terminal/quick-commands/
 import { openNewWorkspaceFromShortcut } from '../../hooks/app-commands/new-workspace-command'
 import { toggleAgentDashboardFromShortcut } from '../../hooks/app-commands/agent-dashboard-command'
 import { restartHarpiaInterface } from './restart-interface'
-
-const MIN_UI_ZOOM_LEVEL = -2
-const MAX_UI_ZOOM_LEVEL = 4
-const UI_ZOOM_STEP = 0.5
 
 export function toggleCommandPalette(): void {
   const store = useAppStore.getState()
@@ -70,16 +70,11 @@ export function toggleAppTheme(): void {
 
 export function stepUiZoom(direction: 'in' | 'out' | 'reset'): void {
   const current = window.api?.ui?.getZoomLevel?.() ?? 0
-  const next =
-    direction === 'reset'
-      ? 0
-      : Math.max(
-          MIN_UI_ZOOM_LEVEL,
-          Math.min(MAX_UI_ZOOM_LEVEL, current + (direction === 'in' ? UI_ZOOM_STEP : -UI_ZOOM_STEP))
-        )
+  const nextPercent = stepInterfaceScalePercent(zoomLevelToPercent(current), direction)
+  const next = zoomLevelFromPercent(nextPercent)
   applyUIZoom(next)
-  const percent = Math.round(uiZoomFactorFromLevel(next) * 100)
-  dispatchZoomLevelChanged('ui', percent)
+  void window.api?.ui?.set?.({ uiZoomLevel: next })
+  dispatchZoomLevelChanged('ui', nextPercent)
 }
 
 export function toggleStatusBarVisibility(): void {

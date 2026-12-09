@@ -593,7 +593,7 @@ export function CommandPaletteModal(): React.JSX.Element | null {
   return createPortal(
     <div
       data-command-palette-backdrop=""
-      className="fixed inset-0 z-[80] flex items-start justify-center bg-black/55 px-4 pt-[12vh] backdrop-blur-[2px]"
+      className="fixed inset-0 z-[80] flex items-start justify-center bg-black/55 px-4 pt-[9vh] backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           closeModal()
@@ -605,9 +605,9 @@ export function CommandPaletteModal(): React.JSX.Element | null {
         aria-modal="true"
         aria-label="Command Palette"
         onKeyDown={handleKeyDown}
-        className="w-full max-w-[600px] overflow-hidden rounded-xl border border-border/90 bg-popover text-popover-foreground shadow-2xl"
+        className="w-full max-w-[min(800px,calc(100vw-3rem))] overflow-hidden rounded-xl border border-border/90 bg-popover text-popover-foreground shadow-2xl"
       >
-        <div className="flex items-center gap-2.5 border-b border-border px-3.5 py-2.5">
+        <div className="flex items-center gap-3 border-b border-border px-4 py-3">
           <Command aria-hidden="true" className="size-4 shrink-0 text-harpia-rust-ink" />
           <input
             ref={inputRef}
@@ -641,7 +641,7 @@ export function CommandPaletteModal(): React.JSX.Element | null {
           id="harpia-command-listbox"
           role="listbox"
           aria-label="Commands"
-          className="max-h-[54vh] overflow-y-auto p-1.5"
+          className="max-h-[min(620px,68vh)] overflow-y-auto p-2"
         >
           {filtered.length === 0 ? (
             <div className="px-4 py-10 text-center text-xs text-muted-foreground">
@@ -666,7 +666,7 @@ export function CommandPaletteModal(): React.JSX.Element | null {
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => executeEntry(entry)}
                   className={cn(
-                    'flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors duration-100',
+                    'flex w-full items-center justify-between gap-3 rounded-lg px-3.5 py-2.5 text-left transition-colors duration-100',
                     isSelected
                       ? 'bg-harpia-rust-soft text-foreground ring-1 ring-harpia-rust-ring'
                       : 'text-foreground hover:bg-muted/70'

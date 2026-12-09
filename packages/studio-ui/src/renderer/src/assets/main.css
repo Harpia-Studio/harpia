@@ -356,7 +356,7 @@
   --chat-composer-base: var(--chat-canvas);
   --chat-composer-border-mix: 11%;
   --chat-selection-mix: 30%;
-  --chat-content-max-width: 46rem;
+  --chat-content-max-width: 58rem;
   /* Why: unitless so each markdown surface multiplies it by its own font size; zoom keeps characters per line. */
   --markdown-reading-measure-em: 60;
   --card: #fff;
@@ -555,7 +555,7 @@
   --chat-composer-base: transparent;
   --chat-composer-border-mix: 9%;
   --chat-selection-mix: 40%;
-  --chat-content-max-width: 46rem;
+  --chat-content-max-width: 58rem;
   --card: #2c3138;
   --card-foreground: #eceff2;
   --brand-mark: #fff;
@@ -1318,6 +1318,15 @@ body[data-modal-overlay-open]
   scrollbar-gutter: stable;
   scrollbar-width: auto;
   scrollbar-color: auto;
+}
+
+/* Why: WebKitGTK and overlay-scrollbar engines reserve 0px for `scrollbar-gutter: stable`, which
+   leaves sidebar cards flush against the right seam (left inset is pl-1 4px + card ml-1 4px = 8px).
+   Subtracting the scroll container's content-box (`100%`, already minus pl-1 and any classic
+   scrollbar lane) from its host's inline size (`100cqi`) supplies exactly the missing right inset:
+   0px extra on Chromium/WebView2 (where the 8px lane is reserved) and 8px on overlay engines. */
+.worktree-sidebar-content {
+  margin-inline-end: max(0px, calc(12px - 100cqi + 100%));
 }
 
 .worktree-sidebar-scrollbar::-webkit-scrollbar,

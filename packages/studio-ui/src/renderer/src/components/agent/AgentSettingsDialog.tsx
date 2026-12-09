@@ -83,7 +83,7 @@ export default function AgentSettingsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* Allow name/pills/actions to fit; the agent list owns bounded height and scrolling. */}
-      <DialogContent className="sm:max-w-2xl" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent className="sm:max-w-[min(860px,calc(100vw-3rem))]" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle className="text-sm">
             {t('auto.components.agent.AgentSettingsDialog.fc0268e4ed', 'Agents')}

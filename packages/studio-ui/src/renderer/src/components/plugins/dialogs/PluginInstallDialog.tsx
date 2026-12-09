@@ -140,7 +140,7 @@ export function PluginInstallDialog({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => (nextOpen ? onOpenChange(true) : dismiss())}>
-      <DialogContent surface="security" scrollable className="sm:max-w-xl">
+      <DialogContent surface="security" scrollable className="sm:max-w-[min(780px,calc(100vw-3rem))]">
         <DialogHeader>
           <DialogTitle>
             {t('auto.components.settings.PluginInstallDialog.title', 'Install plugin')}

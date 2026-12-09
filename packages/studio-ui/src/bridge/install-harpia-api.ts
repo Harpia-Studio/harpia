@@ -4,7 +4,7 @@ import { installWebPreloadApi } from '../renderer/src/web/web-preload-api'
 import { withFallback } from '../renderer/src/web/preload-api/web-fallback-api'
 import { webRuntimeState } from '../renderer/src/web/runtime/client/web-runtime-session'
 import type { StoredWebRuntimeEnvironment } from '../renderer/src/web/pairing/web-runtime-environment'
-import { uiZoomFactorFromLevel } from '../shared/app-lifecycle/windows/ui-zoom-level'
+import { uiHostZoomFactorFromLevel } from '../shared/app-lifecycle/windows/ui-zoom-level'
 import { HarpiaRuntimeClient } from './harpia-runtime-client'
 
 const HARPIA_LOCAL_ENV_ID = 'harpia-local'
@@ -85,8 +85,7 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
   const applyHostZoomLevel = (level: number): void => {
     const baseSetZoom = (baseApi.ui as { setZoomLevel?: (l: number) => void } | undefined)?.setZoomLevel
     baseSetZoom?.(level)
-    const factor =
-      Math.round(Math.max(0.75, Math.min(2.0, uiZoomFactorFromLevel(level))) * 100) / 100
+    const factor = uiHostZoomFactorFromLevel(level)
     const res = tauriInvoke('harpia_window_set_zoom', { factor })
     if (res) {
       void res.catch(() => {})
@@ -390,9 +389,9 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
     }
   }) as unknown as PreloadApi
 
-  // Restore saved interface scale immediately on startup.
+  // Apply baseline/saved interface scale immediately on startup (including 100% -> 1.1x host scale).
   const initialZoomLevel = (baseApi.ui as { getZoomLevel?: () => number } | undefined)?.getZoomLevel?.() ?? 0
-  if (Number.isFinite(initialZoomLevel) && initialZoomLevel !== 0) {
+  if (Number.isFinite(initialZoomLevel)) {
     applyHostZoomLevel(initialZoomLevel)
   }
 }

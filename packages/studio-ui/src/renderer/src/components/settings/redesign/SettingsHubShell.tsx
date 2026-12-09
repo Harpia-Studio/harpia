@@ -379,7 +379,7 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
       <aside
         data-settings-sidebar=""
         aria-label="Settings navigation"
-        className="flex w-[200px] shrink-0 flex-col border-r border-border bg-sidebar sm:w-[228px] lg:w-[256px]"
+        className="flex w-[216px] shrink-0 flex-col border-r border-border bg-sidebar sm:w-[244px] lg:w-[276px] xl:w-[292px]"
       >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-3">
           <button
@@ -971,10 +971,10 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
             className={cn(
               'mx-auto w-full space-y-6',
               activeHubId === 'logs-metrics' || activeHubId === 'harpia-cli'
-                ? 'max-w-[980px]'
+                ? 'max-w-[1200px]'
                 : activeHubId === 'shortcuts'
-                  ? 'max-w-[920px]'
-                  : 'max-w-[840px]'
+                  ? 'max-w-[1120px]'
+                  : 'max-w-[1060px]'
             )}
           >
             {deferredPane.isProjectMode ? (
