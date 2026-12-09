@@ -24,5 +24,7 @@ harpia-protocol.workspace = true
 harpia-pty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tauri = { workspace = true, features = ["image-png"] }
+tauri = { workspace = true, features = ["image-png", "macos-private-api"] }
 tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

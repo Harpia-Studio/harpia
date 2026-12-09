@@ -4,6 +4,7 @@ import { installWebPreloadApi } from '../renderer/src/web/web-preload-api'
 import { withFallback } from '../renderer/src/web/preload-api/web-fallback-api'
 import { webRuntimeState } from '../renderer/src/web/runtime/client/web-runtime-session'
 import type { StoredWebRuntimeEnvironment } from '../renderer/src/web/pairing/web-runtime-environment'
+import { uiZoomFactorFromLevel } from '../shared/app-lifecycle/windows/ui-zoom-level'
 import { HarpiaRuntimeClient } from './harpia-runtime-client'
 
 const HARPIA_LOCAL_ENV_ID = 'harpia-local'
@@ -73,18 +74,32 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
       }
     })
   }
-  const tauriInvoke = (cmd: string): Promise<unknown> | null => {
+  const tauriInvoke = (cmd: string, args?: Record<string, unknown>): Promise<unknown> | null => {
     const internals = (
       window as unknown as {
         __TAURI_INTERNALS__?: { invoke?: (command: string, args?: Record<string, unknown>) => Promise<unknown> }
       }
     ).__TAURI_INTERNALS__
-    return internals?.invoke ? internals.invoke(cmd) : null
+    return internals?.invoke ? internals.invoke(cmd, args) : null
+  }
+  const applyHostZoomLevel = (level: number): void => {
+    const baseSetZoom = (baseApi.ui as { setZoomLevel?: (l: number) => void } | undefined)?.setZoomLevel
+    baseSetZoom?.(level)
+    const factor = Math.max(0.5, Math.min(2.5, uiZoomFactorFromLevel(level)))
+    const res = tauriInvoke('harpia_window_set_zoom', { factor })
+    if (res) {
+      void res.catch(() => {})
+    } else if (typeof document !== 'undefined') {
+      document.documentElement.style.zoom = Math.abs(factor - 1) < 0.005 ? '' : String(factor)
+    }
   }
   const maximizeListeners = new Set<(maximized: boolean) => void>()
 
   const patched: Record<string, unknown> = {
     ui: patchNs('ui', {
+      setZoomLevel: (level: number) => {
+        applyHostZoomLevel(level)
+      },
       minimize: () => {
         void tauriInvoke('harpia_window_minimize')?.catch(() => {})
       },
@@ -126,6 +141,36 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
           version: 1
         })
     }),
+    session: patchNs('session', {
+      patchEntries: undefined,
+      patch: async (patch: unknown, hostId?: string) => {
+        const basePatch = (
+          baseApi.session as { patch?: (p: unknown, h?: string) => Promise<unknown> }
+        )?.patch
+        if (basePatch) {
+          await basePatch(patch, hostId)
+        }
+        return { status: 'ok' as const }
+      }
+    }),
+    folderWorkspaces: patchNs('folderWorkspaces', {
+      list: async () => {
+        const baseList = (baseApi.folderWorkspaces as { list?: () => Promise<unknown> })?.list
+        const res = baseList ? await baseList().catch(() => []) : []
+        return Array.isArray(res) ? res : []
+      }
+    }),
+    projects: patchNs('projects', {
+      list: async () => {
+        const res = (await transport.call('project.list' as never, {} as never).catch(() => [])) as
+          | { projects?: unknown[] }
+          | unknown[]
+        return Array.isArray(res) ? res : (res?.projects ?? [])
+      }
+    }),
+    projectGroups: patchNs('projectGroups', {
+      list: async () => []
+    }),
     worktrees: patchNs('worktrees', {
       list: async ({ repoId }: { repoId: string }) => {
         const detected = await (
@@ -161,14 +206,20 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
           localStorage.setItem('harpia.theme.explicit', '1')
         }
         const baseSet = (baseApi.settings as { set?: (p: Record<string, unknown>) => Promise<unknown> })?.set
-        const res = baseSet ? await baseSet(patch) : patch
-        for (const [key, value] of Object.entries(patch ?? {})) {
-          void transport.call('settings.set' as never, { key, value } as never).catch(() => {})
+        if (baseSet) {
+          // baseApi.settings.set already persists each key through HarpiaRuntimeClient -> transport.
+          return await baseSet(patch)
         }
-        return res
+        await Promise.all(
+          Object.entries(patch ?? {}).map(([key, value]) =>
+            transport.call('settings.set' as never, { key, value } as never).catch(() => {})
+          )
+        )
+        return patch
       }
     }),
     cliVault: patchNs('cliVault', {
+      listPendingApprovals: async () => [],
       list: async () => {
         const res = (await transport.call('vault.cli.list' as never, {} as never).catch(() => [])) as
           | { profiles?: Array<Record<string, unknown>> }
@@ -277,4 +328,10 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
       return Reflect.get(target, prop, receiver)
     }
   }) as unknown as PreloadApi
+
+  // Restore saved interface scale immediately on startup.
+  const initialZoomLevel = (baseApi.ui as { getZoomLevel?: () => number } | undefined)?.getZoomLevel?.() ?? 0
+  if (Number.isFinite(initialZoomLevel) && initialZoomLevel !== 0) {
+    applyHostZoomLevel(initialZoomLevel)
+  }
 }

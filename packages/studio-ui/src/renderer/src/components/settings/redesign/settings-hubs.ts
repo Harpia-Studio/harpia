@@ -22,6 +22,7 @@ export type SettingsHubId =
   | 'automation-sharing'
   | 'remote-mobile'
   | 'system-labs'
+  | 'logs-metrics'
 
 export type SettingsHubDefinition = {
   id: SettingsHubId

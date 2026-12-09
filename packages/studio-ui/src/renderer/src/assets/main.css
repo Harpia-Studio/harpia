@@ -1768,6 +1768,26 @@ body[data-modal-overlay-open]
   border-left: var(--sidebar-seam-border, none);
 }
 
+/* Frameless Tauri desktop window: rounded outer corners when restored, flush when maximized. */
+:root[data-harpia-desktop-window],
+:root[data-harpia-desktop-window] body {
+  background-color: transparent !important;
+}
+
+:root[data-harpia-desktop-window] #root {
+  height: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background-color: var(--app-canvas);
+  box-sizing: border-box;
+}
+
+:root[data-harpia-desktop-window][data-harpia-window-maximized='true'] #root {
+  border-radius: 0;
+  border: none;
+}
+
 /* App-rail shell (AppWorkspaceShell [data-shell-card]): rail, header row, list, right sidebar and status bar share
    the frame color; the workspace content sits inside it as a rounded card flush at the top edge. */
 .app-shell-frame[data-shell-card] {
