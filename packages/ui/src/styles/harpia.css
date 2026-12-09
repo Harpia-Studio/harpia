@@ -3,41 +3,42 @@
 @source "../";
 
 @theme {
-  --color-harpia-bg: #0f1115;
-  --color-harpia-surface: #161920;
-  --color-harpia-elevated: #1d212b;
-  --color-harpia-border: #262b36;
-  --color-harpia-text: #f8fafc;
-  --color-harpia-muted: #94a3b8;
+  --color-harpia-bg: #1d1d20;
+  --color-harpia-surface: #252529;
+  --color-harpia-elevated: #2e2e34;
+  --color-harpia-border: rgb(255 255 255 / 0.08);
+  --color-harpia-text: #f4f4f5;
+  --color-harpia-muted: #9a9aa3;
   --color-harpia-accent: #d9531e;
-  --color-harpia-accent-hover: #ea622c;
+  --color-harpia-accent-hover: #c94917;
+  --color-harpia-accent-ink: #f07a4b;
 }
 
 :root,
 :root[data-theme="dark"] {
-  --background: #0f1115;
-  --foreground: #f8fafc;
-  --card: #161920;
-  --card-foreground: #f8fafc;
-  --popover: #1b1f29;
-  --popover-foreground: #f8fafc;
-  --muted: #1f2430;
-  --muted-foreground: #94a3b8;
+  --background: #1d1d20;
+  --foreground: #f4f4f5;
+  --card: #252529;
+  --card-foreground: #f4f4f5;
+  --popover: #252529;
+  --popover-foreground: #f4f4f5;
+  --muted: #2e2e34;
+  --muted-foreground: #9a9aa3;
   --destructive: #dc2626;
-  --border: #262b36;
+  --border: rgb(255 255 255 / 0.08);
   --ring: #d9531e;
 
-  --app-canvas: #0b0d11;
-  --shell-frame: #0f1115;
-  --worktree-sidebar: #12151c;
-  --floating-surface: #1a1e28;
-  --dialog-surface: #151820;
-  --input-surface: #101319;
+  --app-canvas: #18181a;
+  --shell-frame: #1d1d20;
+  --worktree-sidebar: #232327;
+  --floating-surface: #252529;
+  --dialog-surface: #252529;
+  --input-surface: #1d1d20;
 
-  --tab-bar: #11141b;
-  --tab-active: #1d222e;
+  --tab-bar: #1b1b1e;
+  --tab-active: #2e2e34;
   --tab-inactive: transparent;
-  --strip-border: #232833;
+  --strip-border: rgb(255 255 255 / 0.08);
 
   --agent-working: #38bdf8;
   --agent-question: #f59e0b;
