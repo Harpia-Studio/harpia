@@ -1073,6 +1073,16 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
     ),
     // --- Extensions, Rules, Memory, Skills, MCP & Plugins ---
     (
+        "extensions.discoverGlobal",
+        AgentPolicyTier::AutoAllow,
+        "discover globally installed plugin repos, skills, and MCP servers",
+    ),
+    (
+        "rules.read",
+        AgentPolicyTier::AutoAllow,
+        "read global agent rules",
+    ),
+    (
         "rules.sync",
         AgentPolicyTier::RequireHumanApproval,
         "sync global agent rules across targets",
@@ -1110,6 +1120,16 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "list MCP servers",
     ),
     (
+        "mcp.server.toggle",
+        AgentPolicyTier::WorkspaceScoped,
+        "enable or disable MCP server",
+    ),
+    (
+        "mcp.server.remove",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove MCP server",
+    ),
+    (
         "mcp.sync",
         AgentPolicyTier::RequireHumanApproval,
         "sync MCP config across agent targets",
@@ -1139,6 +1159,41 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "plugin.audit",
         AgentPolicyTier::AutoAllow,
         "read plugin audit trail",
+    ),
+    (
+        "plugin.source.list",
+        AgentPolicyTier::AutoAllow,
+        "list external plugin sources",
+    ),
+    (
+        "plugin.source.add",
+        AgentPolicyTier::RequireHumanApproval,
+        "add external plugin source",
+    ),
+    (
+        "plugin.source.sync",
+        AgentPolicyTier::WorkspaceScoped,
+        "sync external plugin source",
+    ),
+    (
+        "plugin.source.remove",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove external plugin source",
+    ),
+    (
+        "plugin.installFromSource",
+        AgentPolicyTier::RequireHumanApproval,
+        "install plugin from external source",
+    ),
+    (
+        "plugin.toggle",
+        AgentPolicyTier::WorkspaceScoped,
+        "enable or disable installed plugin",
+    ),
+    (
+        "plugin.uninstall",
+        AgentPolicyTier::RequireHumanApproval,
+        "uninstall plugin",
     ),
     // --- Remote, SSH, Pairing, WSL, VMs ---
     (

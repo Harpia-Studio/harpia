@@ -85,7 +85,8 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
   const applyHostZoomLevel = (level: number): void => {
     const baseSetZoom = (baseApi.ui as { setZoomLevel?: (l: number) => void } | undefined)?.setZoomLevel
     baseSetZoom?.(level)
-    const factor = Math.max(0.5, Math.min(2.5, uiZoomFactorFromLevel(level)))
+    const factor =
+      Math.round(Math.max(0.75, Math.min(2.0, uiZoomFactorFromLevel(level))) * 100) / 100
     const res = tauriInvoke('harpia_window_set_zoom', { factor })
     if (res) {
       void res.catch(() => {})
@@ -216,6 +217,37 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
           )
         )
         return patch
+      }
+    }),
+    skills: patchNs('skills', {
+      bundledPlan: async (request: Record<string, unknown> = {}) => {
+        const res = (await harpiaClient.call('skills.planBundledOrca', request)) as {
+          ok?: boolean
+          result?: unknown
+          error?: { message?: string }
+        }
+        if (res?.ok === false) {
+          throw new Error(res.error?.message ?? 'Failed to plan Harpia skills')
+        }
+        return res?.result
+      },
+      bundledExecute: async (payload: Record<string, unknown> = {}) => {
+        const res = (await harpiaClient.call('skills.executeBundledOrca', payload)) as {
+          ok?: boolean
+          result?: unknown
+          error?: { message?: string }
+        }
+        if (res?.ok === false) {
+          throw new Error(res.error?.message ?? 'Failed to install Harpia skills')
+        }
+        return res?.result
+      },
+      bundledAutoUpdate: async (request: Record<string, unknown> = {}) => {
+        const res = (await harpiaClient.call('skills.autoUpdateBundledOrca', request)) as {
+          ok?: boolean
+          result?: unknown
+        }
+        return res?.result ?? { updated: [] }
       }
     }),
     cliVault: patchNs('cliVault', {

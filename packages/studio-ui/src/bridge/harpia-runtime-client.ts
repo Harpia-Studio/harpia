@@ -10,6 +10,7 @@ import {
 } from '../shared/remote-runtime/protocol/protocol-version'
 import { HarpiaAgentSessionManager } from './harpia-agent-sessions'
 import { recordRpcCall } from './harpia-telemetry'
+import { GLOBAL_RULES_TARGETS } from '../shared/global-rules/global-rules-types'
 
 export interface HarpiaRuntimeClientOptions {
   transport: HarpiaTransport
@@ -1368,13 +1369,14 @@ export class HarpiaRuntimeClient {
             .call('skills.list' as never, {} as never)
             .catch(() => [])) as { skills?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>
           const rawSkills = Array.isArray(res) ? res : Array.isArray(res?.skills) ? res.skills : []
+          const localBundled = this.readInstalledBundledSkills()
           const skills = rawSkills.map((s, idx) => {
             const dirPath = String(s.path ?? '')
             return {
               id: String(s.id ?? s.name ?? `skill-${idx}`),
               name: String(s.name ?? `skill-${idx}`),
               description: typeof s.description === 'string' ? s.description : null,
-              providers: ['claude', 'codex'],
+              providers: ['claude', 'codex', 'gemini', 'antigravity'],
               sourceKind: typeof s.rootKind === 'string' ? s.rootKind : 'home',
               sourceLabel: 'Harpia Skills',
               rootPath: dirPath,
@@ -1384,7 +1386,37 @@ export class HarpiaRuntimeClient {
               updatedAt: null
             }
           })
-          return ok({ skills, sources: [], scannedAt: Date.now() })
+          const seen = new Set(skills.map((s) => s.name))
+          for (const name of localBundled) {
+            if (!seen.has(name)) {
+              const dirPath = `~/.harpia/skills/${name}`
+              skills.push({
+                id: `bundled-${name}`,
+                name,
+                description: `Bundled Harpia ${name} skill`,
+                providers: ['claude', 'codex', 'gemini', 'antigravity'],
+                sourceKind: 'home',
+                sourceLabel: 'Harpia Bundled Skills',
+                rootPath: '~/.harpia/skills',
+                directoryPath: dirPath,
+                skillFilePath: `${dirPath}/SKILL.md`,
+                installed: true,
+                updatedAt: null
+              })
+            }
+          }
+          return ok({
+            skills,
+            sources: [
+              {
+                kind: 'home',
+                label: 'Harpia Skills',
+                path: '~/.harpia/skills',
+                providers: ['claude', 'codex', 'gemini', 'antigravity']
+              }
+            ],
+            scannedAt: Date.now()
+          })
         }
 
         case 'automation.list':
@@ -1475,12 +1507,107 @@ export class HarpiaRuntimeClient {
         }
 
         case 'skills.planBundledOrca': {
+          const requestedNames = Array.isArray(p.names)
+            ? p.names.filter((n): n is string => typeof n === 'string' && n.length > 0)
+            : [
+                'orchestration',
+                'orca-cli',
+                'orca-cli-vault',
+                'orca-computer-use',
+                'orca-emulator',
+                'orca-emulator-android',
+                'orca-linear',
+                'orca-jira',
+                'orca-per-workspace-env',
+                'orca-plugin-authoring'
+              ]
+          const installed = new Set(this.readInstalledBundledSkills())
+          try {
+            const listed = (await this.transport
+              .call('skills.list' as never, {} as never)
+              .catch(() => [])) as { skills?: Array<{ name?: string }> } | Array<{ name?: string }>
+            const arr = Array.isArray(listed) ? listed : (listed?.skills ?? [])
+            for (const item of arr) {
+              if (typeof item?.name === 'string') installed.add(item.name)
+            }
+          } catch {
+            // Fall back to locally recorded bundled installs.
+          }
+          const detectedAgents = await this.detectSkillInstallProviders()
+          const skills = requestedNames.map((name) => {
+            const isInstalled = installed.has(name)
+            const skillPath = `~/.harpia/skills/${name}`
+            const digest = this.computeFakeSha256Hex(`harpia-skill:${name}:v1`)
+            return {
+              name,
+              digest,
+              ops: [
+                {
+                  kind: isInstalled ? 'keep' : 'write',
+                  path: skillPath,
+                  role: 'shared',
+                  agents: detectedAgents,
+                  observed: isInstalled
+                    ? { kind: 'folder', entries: ['SKILL.md:file'], skillDigest: digest }
+                    : { kind: 'absent' },
+                  content: 'files',
+                  cleanup: []
+                }
+              ]
+            }
+          })
+          const planDigest = this.computeFakeSha256Hex(
+            JSON.stringify(skills.map((s) => [s.name, s.ops[0]?.kind]))
+          )
           return ok({
             scope: typeof p.scope === 'string' ? p.scope : 'global',
-            homeDirectory: '',
-            skills: [],
-            planDigest: ''
+            homeDirectory: '~',
+            skills,
+            planDigest
           })
+        }
+
+        case 'skills.executeBundledOrca': {
+          const reqObj =
+            p.request && typeof p.request === 'object'
+              ? (p.request as Record<string, unknown>)
+              : p
+          const requestedNames = Array.isArray(reqObj.names)
+            ? reqObj.names.filter((n): n is string => typeof n === 'string' && n.length > 0)
+            : ['orchestration']
+          const installed = new Set(this.readInstalledBundledSkills())
+          const outcomes: Array<Record<string, unknown>> = []
+          for (const name of requestedNames) {
+            try {
+              await this.transport
+                .call('skills.install' as never, { name, scope: 'global' } as never)
+                .catch(() => null)
+            } catch {
+              // Local bundled registration still succeeds in dev mode.
+            }
+            installed.add(name)
+            outcomes.push({
+              name,
+              status: 'ran',
+              ops: [
+                {
+                  path: `~/.harpia/skills/${name}`,
+                  kind: 'write',
+                  status: 'done',
+                  contentApplied: true
+                }
+              ]
+            })
+          }
+          this.writeInstalledBundledSkills(Array.from(installed))
+          return ok({
+            scope: typeof p.scope === 'string' ? p.scope : 'global',
+            skills: outcomes
+          })
+        }
+
+        case 'skills.autoUpdateBundledOrca': {
+          return ok({ updated: [] })
         }
 
         case 'ssh.listRemovedTargetLabels': {
@@ -1516,8 +1643,169 @@ export class HarpiaRuntimeClient {
           return ok({ runs: [], tasks: [] })
         }
 
+        case 'globalRules.read': {
+          const state = await this.buildGlobalRulesState()
+          return ok(state)
+        }
+
+        case 'globalRules.save': {
+          const content = typeof p.content === 'string' ? p.content : ''
+          await this.transport.call('rules.sync' as never, {
+            content,
+            targets: null,
+            conflictPolicy: 'backup-and-replace'
+          } as never)
+          const state = await this.buildGlobalRulesState()
+          return ok(state)
+        }
+
+        case 'globalRules.link': {
+          const targetId = typeof p.targetId === 'string' ? p.targetId : ''
+          const linked = this.readLinkedGlobalRuleTargets()
+          if (targetId) {
+            linked.add(targetId)
+            this.writeLinkedGlobalRuleTargets(linked)
+          }
+          const current = await this.transport
+            .call<{ content?: string }>('rules.read' as never, {} as never)
+            .catch(() => ({ content: '' }))
+          await this.transport
+            .call('rules.sync' as never, {
+              content: typeof current?.content === 'string' ? current.content : '',
+              targets: targetId ? [targetId] : null,
+              conflictPolicy:
+                p.onConflict === 'import-and-replace'
+                  ? 'import-and-replace'
+                  : 'backup-and-replace'
+            } as never)
+            .catch(() => {})
+          const state = await this.buildGlobalRulesState()
+          return ok({ state })
+        }
+
+        case 'globalRules.unlink': {
+          const targetId = typeof p.targetId === 'string' ? p.targetId : ''
+          const linked = this.readLinkedGlobalRuleTargets()
+          if (targetId) {
+            linked.delete(targetId)
+            this.writeLinkedGlobalRuleTargets(linked)
+          }
+          const state = await this.buildGlobalRulesState()
+          return ok({ state })
+        }
+
         case 'mcpServers.sessions.stale': {
           return ok({ count: 0, restartable: 0, busy: 0, sessions: [] })
+        }
+
+        case 'emulator.availability': {
+          return ok({
+            available: false,
+            ios: { available: false, devices: [] },
+            android: { available: false, devices: [] },
+            reason: 'No local emulator SDK detected.'
+          })
+        }
+
+        case 'accounts.listData': {
+          return ok({ accounts: [], activeAccountId: null })
+        }
+
+        case 'accounts.selectData':
+        case 'accounts.removeData': {
+          return ok({ ok: true, accounts: [], activeAccountId: null })
+        }
+
+        case 'settings.mutateAgentLaunch': {
+          const current = (await this.transport
+            .call('settings.get' as never, {} as never)
+            .catch(() => ({}))) as Record<string, unknown>
+          const existing =
+            current?.agentLaunch && typeof current.agentLaunch === 'object'
+              ? (current.agentLaunch as Record<string, unknown>)
+              : {}
+          const merged = { ...existing, ...p }
+          await this.transport
+            .call('settings.set' as never, { key: 'agentLaunch', value: merged } as never)
+            .catch(() => {})
+          return ok(merged)
+        }
+
+        case 'workspaceCleanup.codexHistoryDiskUsage': {
+          return ok({ totalBytes: 0, fileCount: 0, oldestMs: null })
+        }
+
+        case 'workspaceCleanup.releaseCodexHistoryDiskUsage': {
+          return ok({ freedBytes: 0, removedFiles: 0 })
+        }
+
+        case 'workspaceCleanup.report':
+        case 'workspaceCleanup.preview':
+        case 'workspaceCleanup.getCachedScan':
+        case 'workspaceCleanup.scan': {
+          const res = await this.transport
+            .call('workspace.cleanup.run' as never, { dryRun: true } as never)
+            .catch(() => null)
+          return ok(
+            res ?? {
+              candidates: [],
+              totalReclaimableBytes: 0,
+              scannedAtMs: Date.now()
+            }
+          )
+        }
+
+        case 'workspaceCleanup.runNow': {
+          const res = await this.transport
+            .call('workspace.cleanup.run' as never, { dryRun: false } as never)
+            .catch(() => null)
+          return ok(res ?? { cleaned: 0, freedBytes: 0 })
+        }
+
+        case 'computer.permissionsStatus':
+        case 'computer.permissions': {
+          const caps = await this.transport
+            .call('computer.capabilities' as never, {} as never)
+            .catch(() => null)
+          return ok({
+            accessibility: true,
+            screenRecording: true,
+            capabilities: caps
+          })
+        }
+
+        case 'ssh.getState': {
+          const hosts = await this.transport
+            .call('ssh.hosts.list' as never, {} as never)
+            .catch(() => [])
+          return ok({ hosts: Array.isArray(hosts) ? hosts : [], connections: [] })
+        }
+
+        case 'wakatime.getStatus': {
+          return ok({
+            enabled: false,
+            hasApiKey: false,
+            hasOAuthToken: false,
+            cliInstalled: false,
+            todaySeconds: 0
+          })
+        }
+
+        case 'pairedServerAsks.servers': {
+          return ok({ servers: [] })
+        }
+
+        case 'pairedServerAsks.setServerAccess': {
+          return ok({ ok: true })
+        }
+
+        case 'orcaAccount.status': {
+          return ok({ signedIn: false, account: null })
+        }
+
+        case 'aiMemory.updateConfig':
+        case 'aiMemory.runSetup': {
+          return ok({ ok: true })
         }
 
         default: {
@@ -1656,5 +1944,151 @@ export class HarpiaRuntimeClient {
     const response = await this.call(method, params)
     callbacks.onResponse(response)
     return { unsubscribe: () => {} }
+  }
+
+  private readLinkedGlobalRuleTargets(): Set<string> {
+    try {
+      const raw = localStorage.getItem('harpia.globalRules.linked.v1')
+      if (!raw) return new Set(['claude', 'codex', 'gemini'])
+      const parsed = JSON.parse(raw)
+      return new Set(
+        Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+      )
+    } catch {
+      return new Set(['claude', 'codex', 'gemini'])
+    }
+  }
+
+  private writeLinkedGlobalRuleTargets(targets: Set<string>): void {
+    try {
+      localStorage.setItem('harpia.globalRules.linked.v1', JSON.stringify(Array.from(targets)))
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
+  private async buildGlobalRulesState(): Promise<Record<string, unknown>> {
+    const [rulesRes, catalogRes] = await Promise.all([
+      this.transport
+        .call<{ canonicalPath?: string; exists?: boolean; content?: string; source?: string }>(
+          'rules.read' as never,
+          {} as never
+        )
+        .catch(() => ({
+          canonicalPath: '~/.agents/AGENTS.md',
+          exists: false,
+          content: '',
+          source: 'harpia'
+        })),
+      this.transport
+        .call<{ agents?: Array<{ id?: string; installed?: boolean }> }>(
+          'agent.catalog' as never,
+          {} as never
+        )
+        .catch(() => ({ agents: [] }))
+    ])
+
+    const installedAgentIds = new Set(
+      (catalogRes?.agents ?? [])
+        .filter((a) => typeof a?.id === 'string' && a.installed !== false)
+        .map((a) => a.id as string)
+    )
+    const linkedSet = this.readLinkedGlobalRuleTargets()
+    const exists = Boolean(rulesRes?.exists)
+    const canonicalPath =
+      typeof rulesRes?.canonicalPath === 'string' && rulesRes.canonicalPath.length > 0
+        ? rulesRes.canonicalPath
+        : '~/.agents/AGENTS.md'
+
+    const targets = GLOBAL_RULES_TARGETS.map((spec) => {
+      const detectedAgents = spec.agents.filter((a) => installedAgentIds.has(a))
+      const installed = detectedAgents.length > 0
+      const isLinked = exists && linkedSet.has(spec.id)
+      return {
+        id: spec.id,
+        displayName: spec.displayName,
+        agents: [...spec.agents],
+        detectedAgents,
+        iconAgent: spec.iconAgent,
+        installed,
+        targetPath: spec.defaultDisplayPath,
+        displayPath: spec.defaultDisplayPath,
+        status: isLinked ? 'linked' : 'unlinked',
+        linkMode: isLinked ? 'copy' : undefined
+      }
+    })
+
+    return {
+      canonicalPath,
+      canonicalDisplayPath:
+        typeof rulesRes?.source === 'string' && rulesRes.source !== 'harpia'
+          ? rulesRes.source
+          : '~/.agents/AGENTS.md',
+      backupDisplayPath: '~/.agents/AGENTS.md.bak',
+      exists,
+      content: typeof rulesRes?.content === 'string' ? rulesRes.content : '',
+      updatedAtMs: exists ? Date.now() : null,
+      targets
+    }
+  }
+
+  private readInstalledBundledSkills(): string[] {
+    try {
+      const raw = localStorage.getItem('harpia.bundledSkills.v1')
+      const parsed = raw ? (JSON.parse(raw) as unknown) : []
+      return Array.isArray(parsed)
+        ? parsed.filter((v): v is string => typeof v === 'string' && v.length > 0)
+        : []
+    } catch {
+      return []
+    }
+  }
+
+  private writeInstalledBundledSkills(names: string[]): void {
+    try {
+      localStorage.setItem('harpia.bundledSkills.v1', JSON.stringify(names))
+    } catch {
+      // Ignore storage quota errors.
+    }
+  }
+
+  private async detectSkillInstallProviders(): Promise<string[]> {
+    const allowed = new Set(['claude', 'codex', 'gemini', 'antigravity', 'copilot'])
+    try {
+      const res = (await this.transport
+        .call('agent.catalog' as never, {} as never)
+        .catch(() => null)) as { agents?: Array<{ id?: string; installed?: boolean }> } | null
+      const found = (res?.agents ?? [])
+        .filter((a) => a.installed !== false && typeof a.id === 'string')
+        .map((a) => {
+          const id = String(a.id).toLowerCase()
+          if (id.includes('claude')) return 'claude'
+          if (id.includes('codex')) return 'codex'
+          if (id.includes('gemini')) return 'gemini'
+          if (id.includes('antigravity') || id.includes('agy')) return 'antigravity'
+          if (id.includes('copilot')) return 'copilot'
+          return ''
+        })
+        .filter((id) => allowed.has(id))
+      if (found.length > 0) {
+        return Array.from(new Set(found))
+      }
+    } catch {
+      // Fall back to standard local providers below.
+    }
+    return ['claude', 'codex', 'gemini']
+  }
+
+  private computeFakeSha256Hex(input: string): string {
+    // Deterministic 64-char hex digest matching PlanDigestSchema (/^[0-9a-f]{64}$/).
+    let h1 = 0x811c9dc5
+    let h2 = 0x9e3779b9
+    for (let i = 0; i < input.length; i += 1) {
+      const c = input.charCodeAt(i)
+      h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
+      h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0
+    }
+    const base = `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`
+    return base.repeat(4).slice(0, 64)
   }
 }

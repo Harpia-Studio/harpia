@@ -1560,6 +1560,16 @@ impl HarpiaRuntime {
                 })
             }
             // Milestone 8: Global Rules, AI Memory, Skills, MCP Servers & Plugins
+            "extensions.discoverGlobal" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?
+                    .discover_global()
+                    .map_err(|e| e.to_string())
+            }),
+            "rules.read" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?
+                    .read_global_rules()
+                    .map_err(|e| e.to_string())
+            }),
             "rules.sync" => {
                 self.handle_m7_rpc::<harpia_protocol::SyncGlobalRulesParams, _>(req, |rt, p| {
                     rt.extensions()?
@@ -1609,6 +1619,20 @@ impl HarpiaRuntime {
                     .list_mcp_servers()
                     .map_err(|e| e.to_string())
             }),
+            "mcp.server.toggle" => {
+                self.handle_m7_rpc::<harpia_protocol::ToggleMcpServerParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .toggle_mcp_server(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "mcp.server.remove" => {
+                self.handle_m7_rpc::<harpia_protocol::RemoveMcpServerParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .remove_mcp_server(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
             "mcp.sync" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
                 let targets: Option<Vec<harpia_protocol::McpAgentTarget>> = match p.get("targets") {
                     None | Some(serde_json::Value::Null) => None,
@@ -1662,6 +1686,56 @@ impl HarpiaRuntime {
                     .list_plugin_audit(limit)
                     .map_err(|e| e.to_string())
             }),
+            "plugin.source.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?
+                    .list_plugin_sources()
+                    .map_err(|e| e.to_string())
+            }),
+            "plugin.source.add" => {
+                self.handle_m7_rpc::<harpia_protocol::AddPluginSourceParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .add_plugin_source(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "plugin.source.sync" => {
+                self.handle_m7_rpc::<harpia_protocol::SyncPluginSourceParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .sync_plugin_source(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "plugin.source.remove" => {
+                self.handle_m7_rpc::<harpia_protocol::RemovePluginSourceParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .remove_plugin_source(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "plugin.installFromSource" => {
+                self.handle_m7_rpc::<harpia_protocol::InstallPluginFromSourceParams, _>(
+                    req,
+                    |rt, p| {
+                        rt.extensions()?
+                            .install_plugin_from_source(p)
+                            .map_err(|e| e.to_string())
+                    },
+                )
+            }
+            "plugin.toggle" => {
+                self.handle_m7_rpc::<harpia_protocol::TogglePluginParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .toggle_plugin(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "plugin.uninstall" => {
+                self.handle_m7_rpc::<harpia_protocol::UninstallPluginParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .uninstall_plugin(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
             // Milestone 9: Remote Execution, SSH, Paired Servers, WSL & Ephemeral VMs
             "remote.ssh.add" => self
                 .handle_m7_rpc::<harpia_protocol::AddSshHostParams, _>(req, |rt, p| {
@@ -5018,6 +5092,16 @@ mod tests {
                 }),
             )
             .ok
+        );
+        let read_rules_resp = call("rules.read", serde_json::json!({}));
+        assert!(read_rules_resp.ok);
+        assert_eq!(
+            read_rules_resp
+                .result
+                .as_ref()
+                .and_then(|v| v.get("exists"))
+                .and_then(|v| v.as_bool()),
+            Some(true)
         );
         assert!(
             call(
