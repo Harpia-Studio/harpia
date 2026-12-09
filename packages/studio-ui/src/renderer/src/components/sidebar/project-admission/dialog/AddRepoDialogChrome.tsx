@@ -44,8 +44,10 @@ export function AddRepoDialogChrome({
         onCloseAutoFocus={onCloseAutoFocus}
         // Closing the dialog aborts the clone; require an explicit close while it runs.
         onInteractOutside={preventOutsideDismissWhenDirty(() => isCloning)}
-        className={`min-w-0 overflow-hidden sm:max-w-lg [&>*]:min-w-0 ${
-          step === 'nested' ? 'max-h-[calc(100vh-2rem)] grid-rows-[auto_auto_minmax(0,1fr)]' : ''
+        className={`min-w-0 overflow-hidden sm:max-w-[min(680px,calc(100vw-3rem))] has-[[data-host-browser-split]]:sm:max-w-[min(1040px,calc(100vw-4rem))] has-[[data-host-browser-split]]:[&_[data-slot=add-repo-step-indicator]]:hidden [&>*]:min-w-0 ${
+          step === 'nested'
+            ? 'max-h-[calc(100vh-2rem)] grid-rows-[auto_auto_minmax(0,1fr)] sm:max-w-[min(860px,calc(100vw-3rem))]'
+            : ''
         }`}
       >
         <AddRepoStepIndicator step={step} isAdding={isAdding} hideBack={hideBack} onBack={onBack} />
