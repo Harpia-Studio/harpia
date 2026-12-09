@@ -43,12 +43,25 @@ const warnedFallbackNamespaces = new Set<string>()
 
 // Why: a missing web namespace otherwise fails silently with a default result (see #16802).
 function warnFallbackNamespaceOnce(path: string[]): void {
+  const name = path.at(-1) ?? ''
+  // Event subscriptions and benign capability/sync probes have intentional no-op defaults.
+  if (
+    name.startsWith('on') ||
+    name.startsWith('publish') ||
+    name.startsWith('sync') ||
+    name.startsWith('list') ||
+    name.startsWith('is') ||
+    name.startsWith('has') ||
+    name === 'desktopRelaysVersion'
+  ) {
+    return
+  }
   const namespace = path[0] ?? ''
   if (warnedFallbackNamespaces.has(namespace)) {
     return
   }
   warnedFallbackNamespaces.add(namespace)
-  console.warn(
+  console.debug(
     `[web] window.api.${path.join('.')} has no web implementation; returning a default result.`
   )
 }

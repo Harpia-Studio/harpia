@@ -24,6 +24,7 @@ pub mod search;
 pub mod ssh_wsl;
 pub mod stats;
 pub mod storage;
+pub mod telemetry;
 pub mod updater;
 pub mod watcher;
 pub mod workspaces;
@@ -126,6 +127,7 @@ pub struct HarpiaRuntime {
     remote: Arc<Mutex<CachedRemoteStore>>,
     automation_ui: Arc<AutomationUiManager>,
     diagnostics: Arc<DiagnosticsEngine>,
+    telemetry: Arc<crate::telemetry::TelemetryEngine>,
     pty: Arc<PtyManager>,
     label_proxy: Arc<LocalhostWorktreeLabelProxy>,
     gateway_leases: Arc<harpia_vault::advanced::ApiKeyGatewayLeaseManager>,
@@ -155,6 +157,10 @@ impl HarpiaRuntime {
     pub fn new(channel: AppChannel, instance_dir: PathBuf) -> Self {
         let pty = Arc::new(PtyManager::new(instance_dir.clone()));
         let stats = Arc::new(crate::stats::StatsCollector::open(&instance_dir));
+        let telemetry = Arc::new(crate::telemetry::TelemetryEngine::new(
+            instance_dir.join("telemetry"),
+        ));
+        crate::telemetry::register_global_telemetry(&telemetry);
         let (event_tx, _) = tokio::sync::broadcast::channel(512);
         Self {
             channel,
@@ -170,6 +176,7 @@ impl HarpiaRuntime {
             remote: Arc::new(Mutex::new(None)),
             automation_ui: Arc::new(AutomationUiManager::new()),
             diagnostics: Arc::new(DiagnosticsEngine::new()),
+            telemetry,
             pty,
             label_proxy: Arc::new(LocalhostWorktreeLabelProxy::new()),
             gateway_leases: Arc::new(harpia_vault::advanced::ApiKeyGatewayLeaseManager::new()),
@@ -198,6 +205,10 @@ impl HarpiaRuntime {
 
     pub fn pty(&self) -> &Arc<PtyManager> {
         &self.pty
+    }
+
+    pub fn telemetry(&self) -> Arc<crate::telemetry::TelemetryEngine> {
+        Arc::clone(&self.telemetry)
     }
 
     pub fn channel(&self) -> AppChannel {
@@ -469,6 +480,42 @@ impl HarpiaRuntime {
     }
 
     pub fn handle_rpc(&self, req: RpcRequest) -> RpcResponse {
+        let method = req.method.clone();
+        let track_telemetry = !method.starts_with("telemetry.");
+        let started_at = std::time::Instant::now();
+        let resp = self.handle_rpc_inner(req);
+
+        if track_telemetry {
+            let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+            let ok = resp.error.is_none();
+            let message = match &resp.error {
+                Some(err) => format!("RPC {method} failed: {}", err.message),
+                None => format!("RPC {method} completed in {duration_ms:.2}ms"),
+            };
+            let attrs = match &resp.error {
+                Some(err) => serde_json::json!({
+                    "method": method,
+                    "errorCode": err.code,
+                }),
+                None => serde_json::json!({
+                    "method": method,
+                }),
+            };
+            let _ = self.telemetry.record_duration(
+                harpia_protocol::TelemetrySource::Backend,
+                harpia_protocol::TelemetryDomain::Rpc,
+                method,
+                duration_ms,
+                ok,
+                message,
+                attrs,
+            );
+        }
+
+        resp
+    }
+
+    fn handle_rpc_inner(&self, req: RpcRequest) -> RpcResponse {
         if let Some(HostTarget::Remote { id }) = &req.target {
             return RpcResponse::failure(
                 req.id,
@@ -1787,6 +1834,44 @@ impl HarpiaRuntime {
                     )
                 })
             }
+            "telemetry.ingest" => {
+                #[derive(serde::Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct TelemetryIngestParams {
+                    items: Vec<harpia_protocol::TelemetryIngestItem>,
+                }
+                self.handle_m7_rpc::<TelemetryIngestParams, _>(req, |rt, p| {
+                    let accepted = rt.telemetry.ingest_batch(p.items);
+                    Ok(serde_json::json!({ "accepted": accepted }))
+                })
+            }
+            "telemetry.query" => self.handle_m7_rpc::<Option<harpia_protocol::TelemetryQueryParams>, _>(
+                req,
+                |rt, p| Ok(rt.telemetry.query(p.unwrap_or_default())),
+            ),
+            "telemetry.snapshot" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                    let active_pty = rt.pty.list().map(|v| v.len()).unwrap_or(0);
+                    let active_ws = rt
+                        .workspaces
+                        .lock()
+                        .ok()
+                        .and_then(|guard| {
+                            guard
+                                .as_ref()
+                                .and_then(|(_, wm)| wm.list_workspaces(false).ok().map(|v| v.len()))
+                        })
+                        .unwrap_or(0);
+                    Ok(rt.telemetry.snapshot(active_pty, active_ws))
+                })
+            }
+            "telemetry.clear" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.telemetry.clear();
+                Ok(serde_json::json!({ "cleared": true }))
+            }),
+            "telemetry.export" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.telemetry.export_jsonl()
+            }),
             "terminal.proxy.register" => {
                 self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
                     let label = p

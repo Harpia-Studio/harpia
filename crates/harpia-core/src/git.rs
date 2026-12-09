@@ -2,13 +2,22 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use harpia_protocol::{
     GitBlameInfo, GitChangedFile, GitCommitLogEntry, GitDiffMode, GitDiffResult, GitStatusSummary,
+    TelemetryDomain, TelemetrySource,
 };
 use thiserror::Error;
 
 use crate::git_scheduler::{GitAdmissionScheduler, GitCatFilePool, GitOpClass, GitPriority};
+
+fn git_subcommand<'a>(args: &[&'a str]) -> &'a str {
+    args.iter()
+        .copied()
+        .find(|arg| !arg.starts_with('-'))
+        .unwrap_or("unknown")
+}
 
 #[derive(Debug, Error)]
 pub enum GitError {
@@ -74,21 +83,69 @@ impl GitEngine {
         priority: GitPriority,
     ) -> Result<Output, GitError> {
         let _permit = self.scheduler.acquire(cwd, class, priority)?;
-        let output = Command::new("git")
+        let started_at = Instant::now();
+        let subcommand = git_subcommand(args);
+        let result = Command::new("git")
             .current_dir(cwd)
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never")
             .env("LC_ALL", "C")
             .env("LANGUAGE", "en")
-            .output()?;
-        if !output.status.success() {
-            return Err(GitError::CommandFailed {
-                code: output.status.code(),
-                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            });
+            .output();
+        let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+        let repo_label = cwd
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| cwd.to_string_lossy().into_owned());
+
+        match result {
+            Ok(output) => {
+                let ok = output.status.success();
+                let exit_code = output.status.code();
+                crate::telemetry::global_record_duration(
+                    TelemetrySource::Backend,
+                    TelemetryDomain::Git,
+                    format!("git.{subcommand}"),
+                    duration_ms,
+                    ok,
+                    if ok {
+                        format!("git {subcommand} completed in {duration_ms:.2}ms")
+                    } else {
+                        format!(
+                            "git {subcommand} failed (exit {exit_code:?}) in {duration_ms:.2}ms"
+                        )
+                    },
+                    serde_json::json!({
+                        "subcommand": subcommand,
+                        "exitCode": exit_code,
+                        "repo": repo_label,
+                    }),
+                );
+                if !ok {
+                    return Err(GitError::CommandFailed {
+                        code: exit_code,
+                        stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                    });
+                }
+                Ok(output)
+            }
+            Err(err) => {
+                crate::telemetry::global_record_duration(
+                    TelemetrySource::Backend,
+                    TelemetryDomain::Git,
+                    format!("git.{subcommand}"),
+                    duration_ms,
+                    false,
+                    format!("git {subcommand} spawn failed: {err}"),
+                    serde_json::json!({
+                        "subcommand": subcommand,
+                        "repo": repo_label,
+                    }),
+                );
+                Err(GitError::Spawn(err))
+            }
         }
-        Ok(output)
     }
 
     fn run_git(&self, cwd: &Path, args: &[&str]) -> Result<Output, GitError> {
@@ -127,12 +184,31 @@ impl GitEngine {
         let _permit =
             self.scheduler
                 .acquire(path, GitOpClass::General, GitPriority::Interactive)?;
+        let started_at = Instant::now();
         let out = Command::new("git")
             .current_dir(path)
             .args(["symbolic-ref", "--short", "HEAD"])
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never")
             .output()?;
+        let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+        let repo_label = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string_lossy().into_owned());
+        crate::telemetry::global_record_duration(
+            TelemetrySource::Backend,
+            TelemetryDomain::Git,
+            "git.symbolic-ref",
+            duration_ms,
+            out.status.success(),
+            format!("git symbolic-ref completed in {duration_ms:.2}ms"),
+            serde_json::json!({
+                "subcommand": "symbolic-ref",
+                "exitCode": out.status.code(),
+                "repo": repo_label,
+            }),
+        );
         if out.status.success() {
             let name = String::from_utf8_lossy(&out.stdout).trim().to_owned();
             return Ok(if name.is_empty() { None } else { Some(name) });
