@@ -73,7 +73,47 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
       }
     })
   }
+  const tauriInvoke = (cmd: string): Promise<unknown> | null => {
+    const internals = (
+      window as unknown as {
+        __TAURI_INTERNALS__?: { invoke?: (command: string, args?: Record<string, unknown>) => Promise<unknown> }
+      }
+    ).__TAURI_INTERNALS__
+    return internals?.invoke ? internals.invoke(cmd) : null
+  }
+  const maximizeListeners = new Set<(maximized: boolean) => void>()
+
   const patched: Record<string, unknown> = {
+    ui: patchNs('ui', {
+      minimize: () => {
+        void tauriInvoke('harpia_window_minimize')?.catch(() => {})
+      },
+      maximize: () => {
+        const res = tauriInvoke('harpia_window_toggle_maximize')
+        if (res) {
+          void res
+            .then((max) => {
+              const boolVal = Boolean(max)
+              for (const fn of maximizeListeners) fn(boolVal)
+            })
+            .catch(() => {})
+        }
+      },
+      requestClose: () => {
+        void tauriInvoke('harpia_window_close')?.catch(() => {})
+      },
+      isMaximized: async () => {
+        const res = tauriInvoke('harpia_window_is_maximized')
+        if (!res) return false
+        return Boolean(await res.catch(() => false))
+      },
+      onMaximizeChanged: (cb: (maximized: boolean) => void) => {
+        maximizeListeners.add(cb)
+        return () => {
+          maximizeListeners.delete(cb)
+        }
+      }
+    }),
     app: patchNs('app', {
       getAppName: () => Promise.resolve('Harpia Studio'),
       getVersion: () => Promise.resolve('0.1.0')
@@ -98,8 +138,10 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
       get: async () => {
         const base = (await (baseApi.settings as { get?: () => Promise<Record<string, unknown>> })?.get?.()) ?? {}
         const hasExplicitSurface = localStorage.getItem('harpia.agentDefaultSurface.explicit') === '1'
+        const hasExplicitTheme = localStorage.getItem('harpia.theme.explicit') === '1'
         return {
           ...base,
+          theme: hasExplicitTheme ? (base.theme ?? 'dark') : 'dark',
           agentDefaultSurface: hasExplicitSurface ? base.agentDefaultSurface : 'chat',
           nativeChatProviders: {
             claude: true,
@@ -114,6 +156,9 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
       set: async (patch: Record<string, unknown>) => {
         if (patch && 'agentDefaultSurface' in patch) {
           localStorage.setItem('harpia.agentDefaultSurface.explicit', '1')
+        }
+        if (patch && 'theme' in patch) {
+          localStorage.setItem('harpia.theme.explicit', '1')
         }
         const baseSet = (baseApi.settings as { set?: (p: Record<string, unknown>) => Promise<unknown> })?.set
         const res = baseSet ? await baseSet(patch) : patch

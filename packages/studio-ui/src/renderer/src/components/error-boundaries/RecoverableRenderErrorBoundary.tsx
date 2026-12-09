@@ -101,6 +101,14 @@ export class RecoverableRenderErrorBoundary extends React.Component<Props, State
                 'The rest of the app is still running. Retry this surface or switch away and come back.'
               )}
           </div>
+          {import.meta.env.DEV && this.state.error?.message ? (
+            <pre className="mt-1 max-w-lg overflow-x-auto rounded-md border border-border bg-muted/50 px-2.5 py-1.5 text-left font-mono text-[11px] text-destructive">
+              {this.state.error.name}: {this.state.error.message}
+              {(this.state.error as { cause?: unknown }).cause
+                ? `\nCause: ${String((this.state.error as { cause?: unknown }).cause)}`
+                : ''}
+            </pre>
+          ) : null}
         </div>
         <Button type="button" variant="outline" size="sm" onClick={this.handleReset}>
           <RotateCw className="size-3.5" />

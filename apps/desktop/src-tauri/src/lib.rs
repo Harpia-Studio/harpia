@@ -67,6 +67,38 @@ async fn harpia_binary_send(state: State<'_, DesktopState>, frame: Vec<u8>) -> R
     .map_err(|err| format!("binary send task failed: {err}"))?
 }
 
+#[tauri::command]
+fn harpia_window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn harpia_window_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
+    let is_max = window.is_maximized().map_err(|e| e.to_string())?;
+    if is_max {
+        window.unmaximize().map_err(|e| e.to_string())?;
+        Ok(false)
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn harpia_window_is_maximized(window: tauri::WebviewWindow) -> Result<bool, String> {
+    window.is_maximized().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn harpia_window_close(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn harpia_window_start_dragging(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .setup(|app| {
@@ -125,7 +157,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             harpia_rpc,
             harpia_binary_echo,
-            harpia_binary_send
+            harpia_binary_send,
+            harpia_window_minimize,
+            harpia_window_toggle_maximize,
+            harpia_window_is_maximized,
+            harpia_window_close,
+            harpia_window_start_dragging
         ])
         .build(tauri::generate_context!());
 

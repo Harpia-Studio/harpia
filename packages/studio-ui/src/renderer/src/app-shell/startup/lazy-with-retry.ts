@@ -38,7 +38,8 @@ export class LazyChunkLoadError extends Error {
   readonly reloadKey: string
 
   constructor(cause: unknown, reloadKey = 'unknown') {
-    super('Lazy chunk load failed after reload recovery was exhausted')
+    const detail = cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)
+    super(`Lazy chunk load failed (${reloadKey}): ${detail}`)
     this.name = 'LazyChunkLoadError'
     this.reloadKey = reloadKey
     ;(this as { cause?: unknown }).cause = cause
@@ -50,7 +51,7 @@ export function isLazyChunkLoadError(error: unknown): error is LazyChunkLoadErro
 }
 
 // Keep the session guard across landed reloads, but let a surviving document clear its own token for another bounded attempt.
-const RELOAD_GUARD_KEY = 'orca:lazy-chunk-reload-attempted'
+const RELOAD_GUARD_KEY = 'harpia:lazy-chunk-reload-attempted'
 // Reloading reevaluates this fallback, giving the new document a different token.
 const FALLBACK_RELOAD_TOKEN = `doc-${Math.random().toString(36).slice(2)}`
 const DEFAULT_RETRIES = 2

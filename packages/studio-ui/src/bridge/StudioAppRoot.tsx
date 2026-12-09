@@ -13,12 +13,45 @@ import { installHarpiaStudioApi } from './install-harpia-api'
 
 let globalsInstalled = false
 
+function installTauriTitlebarDrag(): void {
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return
+  document.addEventListener('mousedown', (event) => {
+    if (event.button !== 0) return
+    const target = event.target as HTMLElement | null
+    if (!target) return
+    if (
+      target.closest(
+        'button, a, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"], [contenteditable="true"]'
+      )
+    ) {
+      return
+    }
+    const isTopTitlebarBand = event.clientY <= 42
+    const hasDragAttr =
+      target.closest('[data-tauri-drag-region], .titlebar-drag-region, .window-drag-region, .app-drag-region') !==
+      null
+    if (!isTopTitlebarBand && !hasDragAttr) return
+    event.preventDefault()
+    const internals = (
+      window as unknown as {
+        __TAURI_INTERNALS__?: { invoke?: (command: string) => Promise<unknown> }
+      }
+    ).__TAURI_INTERNALS__
+    if (event.detail === 2) {
+      void internals?.invoke?.('harpia_window_toggle_maximize')?.catch(() => {})
+    } else {
+      void internals?.invoke?.('harpia_window_start_dragging')?.catch(() => {})
+    }
+  })
+}
+
 function ensureRendererGlobals(): void {
   if (globalsInstalled) return
   globalsInstalled = true
   installOsFileDropCancellationGuard()
   installBodyOverlayAttributes()
   installAppKeyboardRouter()
+  installTauriTitlebarDrag()
   applyDocumentTheme('dark', { disableTransitions: false })
   document.title = 'Harpia Studio'
 }
