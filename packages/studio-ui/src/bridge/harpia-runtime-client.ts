@@ -9,6 +9,7 @@ import {
   RUNTIME_PROTOCOL_VERSION
 } from '../shared/remote-runtime/protocol/protocol-version'
 import { HarpiaAgentSessionManager } from './harpia-agent-sessions'
+import { recordRpcCall } from './harpia-telemetry'
 
 export interface HarpiaRuntimeClientOptions {
   transport: HarpiaTransport
@@ -119,6 +120,10 @@ export class HarpiaRuntimeClient {
   private terminalUuidById = new Map<string, string>()
   private openTabs = new Map<string, Record<string, unknown>>()
   private tabSnapshotVersion = 1
+  private refreshWorkspaceIndexPromise: Promise<{
+    projects: RawProject[]
+    workspaces: RawWorkspace[]
+  }> | null = null
 
   readonly statusOwner = {
     read: (): RuntimeHostStatusSnapshot | null => this.cachedStatus,
@@ -174,25 +179,39 @@ export class HarpiaRuntimeClient {
     // Shared HarpiaTransport stays alive across renderer remounts.
   }
 
-  private async refreshWorkspaceIndex(): Promise<{ projects: RawProject[]; workspaces: RawWorkspace[] }> {
-    const projectsRes = (await this.transport.call('project.list' as never, {} as never)) as
-      | { projects?: RawProject[] }
-      | RawProject[]
-    const projects = Array.isArray(projectsRes) ? projectsRes : (projectsRes?.projects ?? [])
-    const workspacesRes = (await this.transport.call('workspace.list' as never, {} as never)) as
-      | { workspaces?: RawWorkspace[] }
-      | RawWorkspace[]
-    const workspaces = Array.isArray(workspacesRes)
-      ? workspacesRes
-      : (workspacesRes?.workspaces ?? [])
-    this.workspaceByPath.clear()
-    this.workspaceById.clear()
-    for (const ws of workspaces) {
-      this.workspaceByPath.set(ws.path, ws)
-      this.workspaceById.set(ws.id, ws)
-      this.workspaceById.set(`${ws.projectId}::${ws.path}`, ws)
+  private refreshWorkspaceIndex(): Promise<{ projects: RawProject[]; workspaces: RawWorkspace[] }> {
+    if (this.refreshWorkspaceIndexPromise) {
+      return this.refreshWorkspaceIndexPromise
     }
-    return { projects, workspaces }
+    const inFlight = Promise.all([
+      this.transport.call('project.list' as never, {} as never) as Promise<
+        { projects?: RawProject[] } | RawProject[]
+      >,
+      this.transport.call('workspace.list' as never, {} as never) as Promise<
+        { workspaces?: RawWorkspace[] } | RawWorkspace[]
+      >
+    ])
+      .then(([projectsRes, workspacesRes]) => {
+        const projects = Array.isArray(projectsRes) ? projectsRes : (projectsRes?.projects ?? [])
+        const workspaces = Array.isArray(workspacesRes)
+          ? workspacesRes
+          : (workspacesRes?.workspaces ?? [])
+        this.workspaceByPath.clear()
+        this.workspaceById.clear()
+        for (const ws of workspaces) {
+          this.workspaceByPath.set(ws.path, ws)
+          this.workspaceById.set(ws.id, ws)
+          this.workspaceById.set(`${ws.projectId}::${ws.path}`, ws)
+        }
+        return { projects, workspaces }
+      })
+      .finally(() => {
+        if (this.refreshWorkspaceIndexPromise === inFlight) {
+          this.refreshWorkspaceIndexPromise = null
+        }
+      })
+    this.refreshWorkspaceIndexPromise = inFlight
+    return inFlight
   }
 
   private resolveWorkspaceId(selector: unknown): string | undefined {
@@ -230,6 +249,19 @@ export class HarpiaRuntimeClient {
   }
 
   async call(
+    method: string,
+    params?: unknown,
+    opts?: { timeoutMs?: number; force?: boolean; expectedConnectionEpoch?: number }
+  ): Promise<RuntimeRpcResponse<unknown>> {
+    const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const response = await this.callInner(method, params, opts)
+    const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt
+    const errorMsg = !response.ok ? response.error?.message : undefined
+    recordRpcCall(method, elapsedMs, response.ok, errorMsg)
+    return response
+  }
+
+  private async callInner(
     method: string,
     params?: unknown,
     _opts?: { timeoutMs?: number; force?: boolean; expectedConnectionEpoch?: number }
@@ -332,7 +364,7 @@ export class HarpiaRuntimeClient {
           return ok({ groups: [] })
 
         case 'folderWorkspace.list':
-          return ok({ workspaces: [] })
+          return ok({ folderWorkspaces: [], workspaces: [] })
 
         case 'session.tabs.list': {
           const wtId = typeof p.worktree === 'string' ? p.worktree : typeof p.worktreeId === 'string' ? p.worktreeId : ''
@@ -1166,11 +1198,13 @@ export class HarpiaRuntimeClient {
               : Object.entries(
                   (p.patch && typeof p.patch === 'object' ? (p.patch as Record<string, unknown>) : p)
                 )
-          for (const [key, value] of entries) {
-            await this.transport
-              .call('settings.set' as never, { key, value } as never)
-              .catch(() => {})
-          }
+          await Promise.all(
+            entries.map(([key, value]) =>
+              this.transport
+                .call('settings.set' as never, { key, value } as never)
+                .catch(() => {})
+            )
+          )
           const latest = await this.call('settings.get')
           const latestRes = latest.ok ? (latest.result as Record<string, unknown>) : {}
           return ok({ ok: true, settings: latestRes.settings ?? latestRes })
@@ -1408,6 +1442,84 @@ export class HarpiaRuntimeClient {
           return ok({ entries: Array.isArray(res) ? res : (res?.entries ?? []) })
         }
 
+        case 'ui.get': {
+          try {
+            const raw = localStorage.getItem('harpia.ui.state')
+            const stored = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+            return ok({ ui: { workspaceStatuses: [], ...stored } })
+          } catch {
+            return ok({ ui: { workspaceStatuses: [] } })
+          }
+        }
+
+        case 'ui.set': {
+          try {
+            const raw = localStorage.getItem('harpia.ui.state')
+            const prev = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+            const next = { workspaceStatuses: [], ...prev, ...p }
+            localStorage.setItem('harpia.ui.state', JSON.stringify(next))
+            return ok({ ui: next })
+          } catch {
+            return ok({ ui: { workspaceStatuses: [], ...p } })
+          }
+        }
+
+        case 'host.wsl.isAvailable':
+        case 'host.pwsh.isAvailable':
+        case 'host.gitBash.isAvailable': {
+          return ok(false)
+        }
+
+        case 'host.wsl.listDistros': {
+          return ok([])
+        }
+
+        case 'skills.planBundledOrca': {
+          return ok({
+            scope: typeof p.scope === 'string' ? p.scope : 'global',
+            homeDirectory: '',
+            skills: [],
+            planDigest: ''
+          })
+        }
+
+        case 'ssh.listRemovedTargetLabels': {
+          return ok({ labels: [] })
+        }
+
+        case 'projectHostSetup.list': {
+          return ok({ setups: [] })
+        }
+
+        case 'terminal.setViewerColors':
+        case 'workspaceCleanup.reportUnsavedEditors': {
+          return ok({ ok: true })
+        }
+
+        case 'agentSession.restartResumable': {
+          return ok({ sessions: [], restarted: 0 })
+        }
+
+        case 'bots.access.list': {
+          return ok({ grants: [], entries: [] })
+        }
+
+        case 'bots.groups.list': {
+          return ok({ groups: [] })
+        }
+
+        case 'agentActivity.marks': {
+          return ok({ marks: [] })
+        }
+
+        case 'agentActivity.orchestration': {
+          return ok({ runs: [], tasks: [] })
+        }
+
+        case 'mcpServers.sessions.stale': {
+          return ok({ count: 0, restartable: 0, busy: 0, sessions: [] })
+        }
+
         default: {
           // Try direct passthrough to harpia-core for any matching method name.
           try {
@@ -1531,8 +1643,9 @@ export class HarpiaRuntimeClient {
     if (method === 'terminal.subscribe') {
       const channelId = Number(p.channelId ?? p.ptyId ?? 0)
       if (channelId > 0) {
+        const decoder = new TextDecoder()
         const unsub = this.transport.subscribeBinary(channelId, (bytes) => {
-          const text = new TextDecoder().decode(bytes)
+          const text = decoder.decode(bytes, { stream: true })
           callbacks.onResponse(ok({ type: 'data', data: text }))
         })
         return { unsubscribe: unsub }

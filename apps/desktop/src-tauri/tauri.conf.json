@@ -8,6 +8,7 @@
     "devUrl": "http://127.0.0.1:1420"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
@@ -18,7 +19,8 @@
         "minHeight": 560,
         "resizable": true,
         "decorations": false,
-        "backgroundColor": "#0F1115"
+        "transparent": true,
+        "shadow": true
       }
     ],
     "security": {

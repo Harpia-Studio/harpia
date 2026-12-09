@@ -1,12 +1,17 @@
 use std::sync::Arc;
+use std::time::Instant;
 
+use harpia_core::telemetry::TelemetryTracingLayer;
 use harpia_core::{HarpiaRuntime, resolve_instance_dir};
 use harpia_protocol::{
     AppChannel, BinaryFrame, BinaryOpcode, ControlEndpointFile, RpcRequest, RpcResponse,
+    TelemetryDomain, TelemetrySource,
 };
 use harpia_pty::{FIRST_PTY_CHANNEL_ID, PtyStreamEvent};
 use harpia_server::{start_agent_control_server, write_control_endpoint_file};
 use tauri::{Emitter, Manager, State};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 struct DesktopState {
     runtime: Arc<HarpiaRuntime>,
@@ -29,10 +34,43 @@ async fn harpia_rpc(
     state: State<'_, DesktopState>,
     request: RpcRequest,
 ) -> Result<RpcResponse, String> {
+    let method = request.method.clone();
+    let track_ipc = !method.starts_with("telemetry.");
+    let started_at = Instant::now();
     let runtime = Arc::clone(&state.runtime);
-    tokio::task::spawn_blocking(move || runtime.handle_rpc(request))
+    let telemetry = runtime.telemetry();
+    let res = tokio::task::spawn_blocking(move || runtime.handle_rpc(request))
         .await
-        .map_err(|err| format!("rpc task failed: {err}"))
+        .map_err(|err| format!("rpc task failed: {err}"));
+
+    if track_ipc {
+        let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+        let ok = res.as_ref().is_ok_and(|resp| resp.error.is_none());
+        let message = match &res {
+            Ok(resp) if resp.error.is_none() => {
+                format!("Tauri IPC {method} completed in {duration_ms:.2}ms")
+            }
+            Ok(resp) => format!(
+                "Tauri IPC {method} returned error: {}",
+                resp.error
+                    .as_ref()
+                    .map(|e| e.message.as_str())
+                    .unwrap_or("unknown")
+            ),
+            Err(err) => format!("Tauri IPC {method} join failed: {err}"),
+        };
+        let _ = telemetry.record_duration(
+            TelemetrySource::Backend,
+            TelemetryDomain::Ipc,
+            format!("ipc.{method}"),
+            duration_ms,
+            ok,
+            message,
+            serde_json::json!({ "method": method }),
+        );
+    }
+
+    res
 }
 
 #[tauri::command]
@@ -102,15 +140,29 @@ fn harpia_window_start_dragging(window: tauri::WebviewWindow) -> Result<(), Stri
     window.start_dragging().map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn harpia_window_set_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<(), String> {
+    let clamped = if factor.is_finite() {
+        factor.clamp(0.5, 2.5)
+    } else {
+        1.0
+    };
+    window.set_zoom(clamped).map_err(|e| e.to_string())
+}
+
 pub fn run() {
+    let startup_started = Instant::now();
     let app = tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
             let bundle_id = app.config().identifier.as_str();
             let channel =
                 AppChannel::from_identifier(bundle_id).unwrap_or_else(AppChannel::from_env);
             let instance_dir = resolve_instance_dir(channel);
             let control_instance_dir = instance_dir.clone();
             let runtime = Arc::new(HarpiaRuntime::new(channel, instance_dir));
+            let _ = tracing_subscriber::registry()
+                .with(TelemetryTracingLayer::new(runtime.telemetry()))
+                .try_init();
             let window_title = if channel == AppChannel::Dev {
                 let branch = std::env::var("HARPIA_DEV_BRANCH")
                     .ok()
@@ -193,6 +245,7 @@ pub fn run() {
                 }
             });
 
+            let telemetry = runtime.telemetry();
             app.manage(DesktopState { runtime });
 
             if let Some(window) = app.get_webview_window("main") {
@@ -201,6 +254,16 @@ pub fn run() {
                     let _ = window.set_icon(icon);
                 }
             }
+            let startup_ms = startup_started.elapsed().as_secs_f64() * 1000.0;
+            let _ = telemetry.record_duration(
+                TelemetrySource::Backend,
+                TelemetryDomain::Ipc,
+                "desktop.startup",
+                startup_ms,
+                true,
+                format!("Harpia Desktop initialized in {startup_ms:.2}ms"),
+                serde_json::json!({ "channel": channel.as_str() }),
+            );
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -211,7 +274,8 @@ pub fn run() {
             harpia_window_toggle_maximize,
             harpia_window_is_maximized,
             harpia_window_close,
-            harpia_window_start_dragging
+            harpia_window_start_dragging,
+            harpia_window_set_zoom
         ])
         .build(tauri::generate_context!());
 

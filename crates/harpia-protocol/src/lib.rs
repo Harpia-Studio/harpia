@@ -9,6 +9,7 @@ pub mod extensions;
 pub mod orchestration;
 pub mod remote;
 pub mod rpc;
+pub mod telemetry;
 pub mod terminal;
 pub mod vault;
 pub mod workspace;
@@ -20,6 +21,7 @@ pub use diagnostics::*;
 pub use extensions::*;
 pub use orchestration::*;
 pub use remote::*;
+pub use telemetry::*;
 pub use vault::*;
 
 pub use binary::{

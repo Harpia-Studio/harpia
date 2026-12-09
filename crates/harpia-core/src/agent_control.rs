@@ -159,6 +159,31 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "export diagnostic bundle",
     ),
     (
+        "telemetry.ingest",
+        AgentPolicyTier::WorkspaceScoped,
+        "ingest local telemetry items",
+    ),
+    (
+        "telemetry.query",
+        AgentPolicyTier::AutoAllow,
+        "query local telemetry logs",
+    ),
+    (
+        "telemetry.snapshot",
+        AgentPolicyTier::AutoAllow,
+        "read local telemetry snapshot",
+    ),
+    (
+        "telemetry.clear",
+        AgentPolicyTier::RequireHumanApproval,
+        "clear local telemetry buffer",
+    ),
+    (
+        "telemetry.export",
+        AgentPolicyTier::RequireHumanApproval,
+        "export local telemetry logs",
+    ),
+    (
         "os.bridges.status",
         AgentPolicyTier::AutoAllow,
         "read OS bridge status",

@@ -1,6 +1,5 @@
 import '../renderer/src/assets/main.css'
 
-import { useEffect, useState } from 'react'
 import type { HarpiaTransport } from '@harpia/protocol'
 import { I18nProvider } from '../renderer/src/i18n/I18nProvider'
 import { RecoverableRenderErrorBoundary } from '../renderer/src/components/error-boundaries/RecoverableRenderErrorBoundary'
@@ -8,11 +7,17 @@ import { installAppKeyboardRouter } from '../renderer/src/lib/keyboard/app-keybo
 import { installOsFileDropCancellationGuard } from '../renderer/src/lib/files/drop/os-file-drop-cancellation-guard'
 import { installBodyOverlayAttributes } from '../renderer/src/lib/overlay-interaction/body-overlay-attributes'
 import { applyDocumentTheme } from '../renderer/src/app-shell/appearance/document-theme'
+import {
+  applyHarpiaPresetToDocument,
+  readHarpiaThemePreferences,
+  resolveActiveHarpiaPreset
+} from '../renderer/src/app-shell/appearance/harpia-theme-presets'
 import App from '../renderer/src/App'
 import { installHarpiaStudioApi } from './install-harpia-api'
 import { HarpiaTransportProvider } from './transport-context'
 import { StudioApprovalOverlay } from './StudioApprovalOverlay'
 import { DevInstanceHeaderBadge, getHarpiaDevMeta } from './DevInstanceHeaderBadge'
+import { harpiaTelemetry } from './harpia-telemetry'
 
 let globalsInstalled = false
 
@@ -48,6 +53,32 @@ function installTauriTitlebarDrag(): void {
   })
 }
 
+function installTauriDesktopWindowFrame(): void {
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return
+  const root = document.documentElement
+  root.setAttribute('data-harpia-desktop-window', '')
+  const setMaximizedAttr = (maximized: boolean): void => {
+    if (maximized) {
+      root.setAttribute('data-harpia-window-maximized', 'true')
+    } else {
+      root.removeAttribute('data-harpia-window-maximized')
+    }
+  }
+  const syncMaximized = (): void => {
+    void window.api?.ui
+      ?.isMaximized?.()
+      .then((max) => setMaximizedAttr(Boolean(max)))
+      .catch(() => {})
+  }
+  syncMaximized()
+  window.api?.ui?.onMaximizeChanged?.((max) => setMaximizedAttr(Boolean(max)))
+  let resizeTimer: number | null = null
+  window.addEventListener('resize', () => {
+    if (resizeTimer !== null) window.clearTimeout(resizeTimer)
+    resizeTimer = window.setTimeout(syncMaximized, 80)
+  })
+}
+
 function ensureRendererGlobals(): void {
   if (globalsInstalled) return
   globalsInstalled = true
@@ -55,7 +86,13 @@ function ensureRendererGlobals(): void {
   installBodyOverlayAttributes()
   installAppKeyboardRouter()
   installTauriTitlebarDrag()
-  applyDocumentTheme('dark', { disableTransitions: false })
+  installTauriDesktopWindowFrame()
+  const initialThemePrefs = readHarpiaThemePreferences()
+  const initialMode = initialThemePrefs.customModeActive ? initialThemePrefs.customDraft.mode : 'dark'
+  applyDocumentTheme(initialMode, { disableTransitions: false })
+  applyHarpiaPresetToDocument(resolveActiveHarpiaPreset(initialThemePrefs, initialMode), {
+    syncDocumentMode: false
+  })
   const devMeta = getHarpiaDevMeta()
   if (devMeta && devMeta.channel !== 'prod') {
     const label = devMeta.branch ?? devMeta.worktree ?? devMeta.channel
@@ -73,19 +110,10 @@ export interface StudioAppRootProps {
 }
 
 export function StudioAppRoot({ transport }: StudioAppRootProps): React.JSX.Element {
-  const [ready, setReady] = useState(false)
-
-  // Install window.api synchronously before App renders.
+  // Install window.api and telemetry synchronously once per transport so <App /> mounts on the very first frame.
+  harpiaTelemetry.init(transport)
   installHarpiaStudioApi(transport)
   ensureRendererGlobals()
-
-  useEffect(() => {
-    setReady(true)
-  }, [])
-
-  if (!ready) {
-    return <div className="min-h-dvh bg-background" />
-  }
 
   return (
     <HarpiaTransportProvider transport={transport}>
