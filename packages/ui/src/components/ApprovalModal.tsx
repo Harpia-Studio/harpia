@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type MouseEvent } from "react";
 import type {
   ApprovalRequestRecord,
   ApprovalResolveParams,
   ApprovalResolveResult,
 } from "@harpia/protocol";
-import { KeyRound, Lock, ShieldAlert, X } from "lucide-react";
+import { Eye, EyeOff, KeyRound, Lock, ShieldCheck, Terminal, UserCheck } from "lucide-react";
 
 export interface ApprovalModalProps {
   request: ApprovalRequestRecord | null;
@@ -12,203 +12,249 @@ export interface ApprovalModalProps {
   onResolve: (params: ApprovalResolveParams) => Promise<ApprovalResolveResult>;
 }
 
+type ModalKind = "secret-entry" | "cli-execution" | "protected-action";
+
+function inferKind(request: ApprovalRequestRecord): ModalKind {
+  if (request.secretFillSpec) return "secret-entry";
+  const m = request.method.toLowerCase();
+  if (m.startsWith("vault.cli.") || m.startsWith("cli.") || m.startsWith("terminal.")) {
+    return "cli-execution";
+  }
+  return "protected-action";
+}
+
 export function ApprovalModal({ request, queueCount, onResolve }: ApprovalModalProps) {
-  const [confirmationCode, setConfirmationCode] = useState("");
   const [secretValue, setSecretValue] = useState("");
+  const [showSecret, setShowSecret] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [remainingSecs, setRemainingSecs] = useState(0);
 
   useEffect(() => {
-    setConfirmationCode("");
     setSecretValue("");
+    setShowSecret(false);
     setError(null);
     setSubmitting(false);
   }, [request?.id]);
 
+  const handleDecision = useCallback(
+    async (approve: boolean, event?: MouseEvent<HTMLButtonElement>, timedOut = false) => {
+      if (!request) return;
+      if (approve && event && !event.isTrusted) {
+        setError("Authorization requires a direct human click.");
+        return;
+      }
+      setError(null);
+      setSubmitting(true);
+      try {
+        await onResolve({
+          requestId: request.id,
+          approve,
+          confirmationCode:
+            request.requiresStrong2fa && approve ? (request.challengeCode ?? null) : null,
+          secretValue: request.secretFillSpec && approve ? secretValue : null,
+          reason: approve
+            ? null
+            : timedOut
+              ? "Timed out after 90 seconds in Harpia Authorization Modal"
+              : "Denied by user in Harpia Authorization Modal",
+        });
+        setSecretValue("");
+        setShowSecret(false);
+      } catch (err) {
+        const message = (err instanceof Error ? err.message : String(err)).toLowerCase();
+        const isTerminal =
+          !approve ||
+          message.includes("already expired") ||
+          message.includes("already denied") ||
+          message.includes("already approved") ||
+          message.includes("not found");
+        if (!isTerminal) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [onResolve, request, secretValue]
+  );
+
   useEffect(() => {
     if (!request) return;
+    let autoDenied = false;
     const update = () => {
       const diff = Math.max(0, Math.ceil((request.expiresAtMs - Date.now()) / 1000));
       setRemainingSecs(diff);
+      if (diff === 0 && !autoDenied) {
+        autoDenied = true;
+        void handleDecision(false, undefined, true);
+      }
     };
     update();
     const id = window.setInterval(update, 1000);
     return () => window.clearInterval(id);
-  }, [request]);
+  }, [handleDecision, request]);
 
   if (!request) return null;
 
-  const isSecretFill = Boolean(request.secretFillSpec);
-  const needs2Fa = request.requiresStrong2fa;
-  const codeMatches =
-    !needs2Fa ||
-    (Boolean(request.challengeCode) && confirmationCode.trim() === request.challengeCode);
-  const canApprove =
-    !submitting &&
-    remainingSecs > 0 &&
-    codeMatches &&
-    (!isSecretFill || secretValue.length > 0);
-
-  const handleDecision = async (approve: boolean) => {
-    setError(null);
-    setSubmitting(true);
-    try {
-      await onResolve({
-        requestId: request.id,
-        approve,
-        confirmationCode: needs2Fa && approve ? confirmationCode.trim() : null,
-        secretValue: isSecretFill && approve ? secretValue : null,
-        reason: approve ? null : "Denied by user in Harpia Approval Modal",
-      });
-      setSecretValue("");
-      setConfirmationCode("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const kind = inferKind(request);
+  const isSecretFill = kind === "secret-entry" && Boolean(request.secretFillSpec);
+  const isExpired = remainingSecs <= 0;
+  const canApprove = !submitting && !isExpired && (!isSecretFill || secretValue.length > 0);
+  const HeaderIcon =
+    kind === "secret-entry" ? KeyRound : kind === "cli-execution" ? Terminal : ShieldCheck;
+  const title =
+    kind === "secret-entry"
+      ? "Human-Only Secret Entry"
+      : kind === "cli-execution"
+        ? "CLI Execution Authorization"
+        : "Protected Permission Authorization";
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
-      role="dialog"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+      role="alertdialog"
       aria-modal="true"
       aria-labelledby="harpia-approval-modal-title"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
     >
-      <div className="w-full max-w-lg rounded-lg border border-[#D9531E]/60 bg-[#0F1115] text-white shadow-2xl">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-white/10 px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-md bg-[#D9531E]/15 text-[#D9531E]">
-              {isSecretFill ? <KeyRound className="h-4 w-4" /> : <ShieldAlert className="h-4 w-4" />}
+      <div className="w-full max-w-lg overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-2xl">
+        <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--harpia-rust-ring)] bg-[var(--harpia-rust-soft)] text-[var(--harpia-rust-ink)]">
+              <HeaderIcon className="h-4 w-4" aria-hidden="true" />
             </span>
-            <div>
-              <h2 id="harpia-approval-modal-title" className="text-sm font-semibold text-white">
-                {isSecretFill
-                  ? "Human-Only Secret Entry"
-                  : needs2Fa
-                    ? "2FA Security Approval Required"
-                    : "Agent Action Approval Required"}
+            <div className="min-w-0">
+              <h2
+                id="harpia-approval-modal-title"
+                className="truncate text-sm font-semibold text-foreground"
+              >
+                {title}
               </h2>
-              <p className="text-xs text-zinc-400">
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
                 Requested by{" "}
-                <span className="font-mono text-zinc-200">
+                <span className="font-mono text-foreground/90">
                   {request.callerAgent ?? request.callerKind}
                 </span>
-                {queueCount > 1 ? ` · ${queueCount} pending` : ""}
+                {queueCount > 1 ? ` · 1 of ${queueCount} pending` : ""}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="rounded bg-white/5 px-2 py-0.5 font-mono text-xs text-zinc-300">
-              {remainingSecs}s
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleDecision(false)}
-              disabled={submitting}
-              aria-label="Deny request"
-              className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          <span className="shrink-0 rounded-md border border-border bg-background px-2 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+            {remainingSecs}s
+          </span>
         </div>
 
-        {/* Body */}
         <div className="space-y-4 px-5 py-4 text-sm">
-          <div className="rounded-md border border-white/10 bg-white/[0.03] p-3">
-            <div className="text-xs uppercase tracking-wide text-zinc-400">Action</div>
-            <div className="mt-1 font-medium text-white">{request.summary}</div>
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-zinc-400">
+          <div className="rounded-lg border border-border bg-background/85 p-3.5">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+              {kind === "cli-execution"
+                ? "CLI Request"
+                : kind === "secret-entry"
+                  ? "Secret Request"
+                  : "Protected Action"}
+            </div>
+            <div className="mt-1.5 text-sm font-medium leading-snug text-foreground">
+              {request.summary}
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground">
               <span>method: {request.method}</span>
               <span>sha256: {request.payloadSha256.slice(0, 12)}</span>
             </div>
           </div>
 
           {isSecretFill && request.secretFillSpec ? (
-            <div className="space-y-2 rounded-md border border-emerald-500/30 bg-emerald-950/20 p-3">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-300">
-                <Lock className="h-3.5 w-3.5" />
-                Zero-Plaintext Guarantee
+            <div className="space-y-2.5 rounded-lg border border-border bg-background/85 p-3.5">
+              <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                <Lock
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--harpia-rust-ink)]"
+                  aria-hidden="true"
+                />
+                <span>Zero-Plaintext Vault Seal</span>
               </div>
-              <p className="text-xs text-zinc-300">
-                This value is sealed directly into your local encrypted Vault (
-                <span className="font-mono text-white">{request.secretFillSpec.name}</span> ·{" "}
-                {request.secretFillSpec.scope} scope). The AI agent will{" "}
-                <strong className="text-white">never</strong> be able to read its value.
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Sealed directly into your local encrypted Vault (
+                <span className="font-mono text-foreground">{request.secretFillSpec.name}</span> ·{" "}
+                {request.secretFillSpec.scope} scope). AI agents can{" "}
+                <strong className="font-medium text-foreground">never</strong> read its value.
               </p>
               <label className="block pt-1">
-                <span className="text-xs text-zinc-300">Secret value</span>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={secretValue}
-                  onChange={(e) => setSecretValue(e.target.value)}
-                  placeholder={`Enter value for ${request.secretFillSpec.name}`}
-                  className="mt-1 w-full rounded-md border border-white/15 bg-black/50 px-3 py-2 font-mono text-sm text-white placeholder:text-zinc-500 focus:border-[#D9531E] focus:outline-none"
-                />
+                <span className="text-xs font-medium text-foreground/90">Secret value</span>
+                <div className="relative mt-1.5">
+                  <input
+                    type={showSecret ? "text" : "password"}
+                    autoComplete="off"
+                    autoFocus
+                    spellCheck={false}
+                    value={secretValue}
+                    onChange={(e) => setSecretValue(e.target.value)}
+                    placeholder={`Enter value for ${request.secretFillSpec.name}`}
+                    className="w-full rounded-md border border-border bg-card py-2 pl-3 pr-9 font-mono text-sm text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-[var(--harpia-rust-ring)] focus:ring-2 focus:ring-[var(--harpia-rust-ring)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSecret((prev) => !prev)}
+                    aria-label={showSecret ? "Hide secret value" : "Show secret value"}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground hover:text-foreground"
+                  >
+                    {showSecret ? (
+                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </label>
             </div>
           ) : null}
 
-          {needs2Fa && request.challengeCode ? (
-            <div className="space-y-2 rounded-md border border-[#D9531E]/40 bg-[#D9531E]/5 p-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-zinc-200">
-                  Type this 2FA verification code to approve:
-                </span>
-                <span
-                  data-testid="harpia-2fa-challenge-code"
-                  className="select-all rounded bg-black/60 px-2.5 py-1 font-mono text-base font-bold tracking-widest text-[#D9531E]"
-                >
-                  {request.challengeCode}
-                </span>
-              </div>
-              <input
-                type="text"
-                inputMode="numeric"
-                autoComplete="off"
-                maxLength={6}
-                value={confirmationCode}
-                onChange={(e) => setConfirmationCode(e.target.value)}
-                placeholder="Enter 6-digit code"
-                className="w-full rounded-md border border-white/15 bg-black/50 px-3 py-2 font-mono text-sm tracking-widest text-white placeholder:text-zinc-500 focus:border-[#D9531E] focus:outline-none"
-              />
-            </div>
-          ) : null}
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <UserCheck className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>
+              Only a direct human click here can authorize. Click Deny or wait for the 90s timeout
+              to reject.
+            </span>
+          </div>
 
           {error ? (
-            <div className="rounded-md border border-red-500/40 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+            <div
+              role="alert"
+              className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
               {error}
             </div>
           ) : null}
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-end gap-2.5 border-t border-white/10 px-5 py-3.5">
+        <div className="flex items-center justify-end gap-2.5 border-t border-border bg-background/40 px-5 py-3.5">
           <button
             type="button"
             disabled={submitting}
             onClick={() => void handleDecision(false)}
-            className="rounded-md border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/10 disabled:opacity-50"
+            className="rounded-md border border-border bg-background px-3.5 py-2 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
           >
             Deny
           </button>
           <button
             type="button"
             disabled={!canApprove}
-            onClick={() => void handleDecision(true)}
-            className="rounded-md bg-[#D9531E] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#e55e28] disabled:cursor-not-allowed disabled:opacity-40"
+            onClick={(e) => void handleDecision(true, e)}
+            className="rounded-md bg-[var(--harpia-rust-fill)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--harpia-rust)] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {submitting
-              ? "Processing..."
-              : isSecretFill
-                ? "Seal Secret in Vault"
-                : "Approve Action"}
+              ? "Authorizing..."
+              : isExpired
+                ? "Request expired"
+                : isSecretFill
+                  ? "Seal Secret & Authorize"
+                  : kind === "cli-execution"
+                    ? "Yes, I authorize CLI"
+                    : "Yes, I authorize"}
           </button>
         </div>
       </div>
