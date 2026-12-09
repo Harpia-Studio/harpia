@@ -10,9 +10,18 @@ interface JournalItem {
   body: Record<string, unknown>
 }
 
+interface TrackedWorkflow {
+  callId: string
+  description: string
+  state: 'running' | 'completed' | 'failed'
+  startedAt: number
+  settledAt?: number
+}
+
 interface ManagedSession {
   sessionId: string
   backendSessionId: string
+  providerConversationId?: string
   workspaceId: string
   harpiaWorkspaceId: string
   agent: string
@@ -33,6 +42,8 @@ interface ManagedSession {
   activeAssistantItemId: string | null
   activeTurnItemId: string | null
   activeAssistantText: string
+  toolItemIds: Map<string, string>
+  workflows: Map<string, TrackedWorkflow>
 }
 
 type FrameListener = (event: Record<string, unknown>) => void
@@ -99,6 +110,45 @@ export class HarpiaAgentSessionManager {
         const inner = (payload.event ?? payload) as Record<string, unknown>
         const kind = String(inner.kind ?? 'text')
         const text = typeof inner.text === 'string' ? inner.text : ''
+        const data =
+          inner.data && typeof inner.data === 'object'
+            ? (inner.data as Record<string, unknown>)
+            : null
+
+        if (kind === 'session_init' || kind === 'turn_result') {
+          const cid = typeof data?.conversationId === 'string' ? data.conversationId.trim() : ''
+          if (cid) {
+            session.providerConversationId = cid
+          }
+          return
+        }
+
+        if (kind === 'step_ignored') {
+          return
+        }
+
+        if (
+          kind === 'workflow_start' ||
+          kind === 'workflow_update' ||
+          kind === 'workflow_done' ||
+          kind === 'workflow_error'
+        ) {
+          if (data) {
+            this.upsertWorkflowItem(session, kind, data)
+          }
+          return
+        }
+
+        if (
+          kind === 'tool_call_start' ||
+          kind === 'tool_call_done' ||
+          kind === 'tool_call_error'
+        ) {
+          if (data) {
+            this.upsertToolCallItem(session, kind, data)
+          }
+          return
+        }
 
         if (kind === 'turn_complete' || kind === 'turn_error') {
           if (kind === 'turn_error' && (text || !session.activeAssistantItemId)) {
@@ -137,6 +187,32 @@ export class HarpiaAgentSessionManager {
   }
 
   private buildStatusSummary(session: ManagedSession): Record<string, unknown> {
+    const runningWorkflows = [...session.workflows.values()].filter((w) => w.state === 'running')
+    const settledWorkflows = [...session.workflows.values()].filter((w) => w.state !== 'running')
+    const backgroundTasks =
+      runningWorkflows.length > 0 || settledWorkflows.length > 0
+        ? {
+            state: 'monitoring',
+            tasks: runningWorkflows.map((w) => ({
+              id: w.callId,
+              kind: 'workflow',
+              description: w.description,
+              state: 'working',
+              startedAt: w.startedAt,
+              stoppable: false
+            })),
+            settledTasks: settledWorkflows.map((w) => ({
+              id: w.callId,
+              kind: 'workflow',
+              description: w.description,
+              state: w.state === 'failed' ? 'blocked' : 'done',
+              startedAt: w.startedAt,
+              stoppable: false
+            })),
+            supportsTaskStop: false,
+            supportsStopAll: false
+          }
+        : undefined
     return {
       sessionId: session.sessionId,
       workspaceId: session.workspaceId,
@@ -150,7 +226,8 @@ export class HarpiaAgentSessionManager {
       permissionMode: session.permissionMode,
       lastAssistantMessage: session.lastAssistantMessage || undefined,
       conversationName: session.conversationName,
-      updatedAt: session.updatedAt
+      updatedAt: session.updatedAt,
+      ...(backgroundTasks ? { backgroundTasks } : {})
     }
   }
 
@@ -176,6 +253,196 @@ export class HarpiaAgentSessionManager {
       hasNewer: false,
       hostNow: Date.now()
     }
+  }
+
+  private makeBoundedOutput(raw: string): Record<string, unknown> {
+    const MAX_HEAD = 32_768
+    const truncated = raw.length > MAX_HEAD
+    return {
+      head: truncated ? raw.slice(0, MAX_HEAD) : raw,
+      byteLength: raw.length,
+      digest: `len-${raw.length}`,
+      truncated
+    }
+  }
+
+  private closeActiveAssistantMessage(session: ManagedSession, now: number): JournalItem | null {
+    if (!session.activeAssistantItemId) return null
+    const existing = session.items.find((i) => i.itemId === session.activeAssistantItemId)
+    session.activeAssistantItemId = null
+    session.activeAssistantText = ''
+    if (!existing) return null
+    existing.revision += 1
+    existing.body = {
+      ...existing.body,
+      state: 'completed',
+      completedAt: now
+    }
+    return existing
+  }
+
+  private upsertToolCallItem(
+    session: ManagedSession,
+    kind: 'tool_call_start' | 'tool_call_done' | 'tool_call_error',
+    data: Record<string, unknown>
+  ): void {
+    const now = Date.now()
+    session.updatedAt = now
+    const callId = String(data.callId ?? `tool-${session.sequence + 1}`)
+    const name = String(data.name ?? 'tool')
+    const input = data.input ?? {}
+    const state =
+      kind === 'tool_call_start'
+        ? 'running'
+        : kind === 'tool_call_error' || data.isError === true
+          ? 'failed'
+          : 'completed'
+    const outputStr = typeof data.output === 'string' && data.output.length > 0 ? data.output : null
+
+    const batch: JournalItem[] = []
+    const closedAsst = this.closeActiveAssistantMessage(session, now)
+    if (closedAsst) batch.push(closedAsst)
+
+    const existingId = session.toolItemIds.get(callId)
+    const existing = existingId ? session.items.find((i) => i.itemId === existingId) : undefined
+    if (existing) {
+      existing.revision += 1
+      existing.body = {
+        ...existing.body,
+        name,
+        input,
+        callId,
+        state,
+        ...(outputStr ? { output: this.makeBoundedOutput(outputStr) } : {})
+      }
+      batch.push(existing)
+    } else {
+      session.sequence += 1
+      const itemId = `tool-${callId}-${session.sequence}`
+      session.toolItemIds.set(callId, itemId)
+      const item: JournalItem = {
+        itemId,
+        sequence: session.sequence,
+        revision: 1,
+        observedAt: now,
+        ...(session.activeTurnItemId
+          ? { turnScope: { kind: 'turn', turnItemId: session.activeTurnItemId } }
+          : {}),
+        body: {
+          kind: 'tool-call',
+          name,
+          input,
+          callId,
+          state,
+          ...(outputStr ? { output: this.makeBoundedOutput(outputStr) } : {})
+        }
+      }
+      session.items.push(item)
+      batch.push(item)
+    }
+    this.emitBatch(session, batch)
+    this.publishStatusSummary(session)
+  }
+
+  private upsertWorkflowItem(
+    session: ManagedSession,
+    kind: 'workflow_start' | 'workflow_update' | 'workflow_done' | 'workflow_error',
+    data: Record<string, unknown>
+  ): void {
+    const now = Date.now()
+    session.updatedAt = now
+    const callId = String(data.callId ?? `wf-${session.sequence + 1}`)
+    const description = String(data.description ?? 'Workflow')
+    const wfState: 'running' | 'completed' | 'failed' =
+      kind === 'workflow_error'
+        ? 'failed'
+        : kind === 'workflow_done'
+          ? 'completed'
+          : 'running'
+    const prevTracked = session.workflows.get(callId)
+    const startedAt = prevTracked?.startedAt ?? now
+    const settledAt = wfState === 'running' ? undefined : (prevTracked?.settledAt ?? now)
+    session.workflows.set(callId, {
+      callId,
+      description,
+      state: wfState,
+      startedAt,
+      settledAt
+    })
+
+    const workflowSnapshot = {
+      callId,
+      conversationId: typeof data.conversationId === 'string' ? data.conversationId : '',
+      stepIndex: typeof data.stepIndex === 'number' ? data.stepIndex : 0,
+      description,
+      state: wfState,
+      startedAt,
+      ...(settledAt !== undefined ? { settledAt } : {}),
+      ...(typeof data.durationSeconds === 'number' ? { durationSeconds: data.durationSeconds } : {}),
+      ...(typeof data.currentPhase === 'string' ? { currentPhase: data.currentPhase } : {}),
+      phases: Array.isArray(data.phases) ? data.phases : [],
+      agents: Array.isArray(data.agents) ? data.agents : [],
+      logs: Array.isArray(data.logs) ? data.logs : [],
+      ...(typeof data.output === 'string' ? { output: data.output } : {}),
+      ...(typeof data.logPath === 'string' ? { logPath: data.logPath } : {})
+    }
+
+    const rawOutput =
+      typeof data.rawOutput === 'string' && data.rawOutput.length > 0
+        ? data.rawOutput
+        : typeof data.output === 'string' && data.output.length > 0
+          ? data.output
+          : null
+
+    const batch: JournalItem[] = []
+    const closedAsst = this.closeActiveAssistantMessage(session, now)
+    if (closedAsst) batch.push(closedAsst)
+
+    const toolInput = {
+      Description: description,
+      __harpiaWorkflow: workflowSnapshot
+    }
+
+    const existingId = session.toolItemIds.get(callId)
+    const existing = existingId ? session.items.find((i) => i.itemId === existingId) : undefined
+    if (existing) {
+      existing.revision += 1
+      existing.body = {
+        ...existing.body,
+        kind: 'tool-call',
+        name: 'run_workflow',
+        callId,
+        state: wfState,
+        input: toolInput,
+        ...(rawOutput ? { output: this.makeBoundedOutput(rawOutput) } : {})
+      }
+      batch.push(existing)
+    } else {
+      session.sequence += 1
+      const itemId = `workflow-${callId}-${session.sequence}`
+      session.toolItemIds.set(callId, itemId)
+      const item: JournalItem = {
+        itemId,
+        sequence: session.sequence,
+        revision: 1,
+        observedAt: now,
+        ...(session.activeTurnItemId
+          ? { turnScope: { kind: 'turn', turnItemId: session.activeTurnItemId } }
+          : {}),
+        body: {
+          kind: 'tool-call',
+          name: 'run_workflow',
+          callId,
+          state: wfState,
+          input: toolInput,
+          ...(rawOutput ? { output: this.makeBoundedOutput(rawOutput) } : {})
+        }
+      }
+      session.items.push(item)
+      batch.push(item)
+    }
+    this.emitBatch(session, batch)
+    this.publishStatusSummary(session)
   }
 
   private appendAssistantDelta(session: ManagedSession, chunk: string, isThinking: boolean): void {
@@ -236,6 +503,40 @@ export class HarpiaAgentSessionManager {
     session.updatedAt = now
     session.status = 'idle'
     const updated: JournalItem[] = []
+
+    for (const [callId, wf] of session.workflows.entries()) {
+      if (wf.state === 'running') {
+        const finalState: 'completed' | 'failed' = state === 'completed' ? 'completed' : 'failed'
+        wf.state = finalState
+        wf.settledAt = now
+        const itemId = session.toolItemIds.get(callId)
+        const item = itemId ? session.items.find((i) => i.itemId === itemId) : undefined
+        if (item && item.body.kind === 'tool-call') {
+          item.revision += 1
+          const prevInput =
+            item.body.input && typeof item.body.input === 'object'
+              ? (item.body.input as Record<string, unknown>)
+              : {}
+          const prevSnap =
+            prevInput.__harpiaWorkflow && typeof prevInput.__harpiaWorkflow === 'object'
+              ? (prevInput.__harpiaWorkflow as Record<string, unknown>)
+              : {}
+          item.body = {
+            ...item.body,
+            state: finalState,
+            input: {
+              ...prevInput,
+              __harpiaWorkflow: {
+                ...prevSnap,
+                state: finalState,
+                settledAt: now
+              }
+            }
+          }
+          updated.push(item)
+        }
+      }
+    }
 
     if (session.activeAssistantItemId) {
       const asst = session.items.find((i) => i.itemId === session.activeAssistantItemId)
@@ -389,7 +690,9 @@ export class HarpiaAgentSessionManager {
       submissions: [],
       activeAssistantItemId: null,
       activeTurnItemId: null,
-      activeAssistantText: ''
+      activeAssistantText: '',
+      toolItemIds: new Map(),
+      workflows: new Map()
     }
 
     this.sessions.set(sessionId, session)
@@ -552,7 +855,8 @@ export class HarpiaAgentSessionManager {
         workspaceId: session.harpiaWorkspaceId,
         agentId: session.agent,
         prompt: text,
-        model: session.model
+        model: session.model,
+        ...(session.providerConversationId ? { conversationId: session.providerConversationId } : {})
       } as never)
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : String(e)
@@ -666,10 +970,36 @@ export class HarpiaAgentSessionManager {
         origin: 'probe',
         fetchedAt,
         models: [
-          { id: 'gemini-3-pro', label: 'Gemini 3 Pro', isDefault: true, efforts: standardEfforts, defaultEffort: 'medium' },
-          { id: 'gemini-3-flash', label: 'Gemini 3 Flash', isDefault: false, efforts: standardEfforts, defaultEffort: 'low' }
+          {
+            id: 'Gemini 4 Neon (Medium)',
+            label: 'Gemini 4 Neon (Medium)',
+            isDefault: true,
+            efforts: standardEfforts,
+            defaultEffort: 'medium'
+          },
+          {
+            id: 'Gemini 4 Neon (High)',
+            label: 'Gemini 4 Neon (High)',
+            isDefault: false,
+            efforts: standardEfforts,
+            defaultEffort: 'high'
+          },
+          {
+            id: 'Gemini 4 Hydrogen (Medium)',
+            label: 'Gemini 4 Hydrogen (Medium)',
+            isDefault: false,
+            efforts: standardEfforts,
+            defaultEffort: 'medium'
+          },
+          {
+            id: 'Claude Sonnet 5.5 (Medium)',
+            label: 'Claude Sonnet 5.5 (Medium)',
+            isDefault: false,
+            efforts: standardEfforts,
+            defaultEffort: 'medium'
+          }
         ],
-        defaultModel: 'gemini-3-pro',
+        defaultModel: 'Gemini 4 Neon (Medium)',
         discovered: true
       }
     }
