@@ -16,6 +16,32 @@ const xtermLigaturesUmd = resolve(
   "../../packages/studio-ui/node_modules/@xterm/addon-ligatures/lib/addon-ligatures.js"
 );
 
+function studioManualChunks(id: string): string | undefined {
+  const normalized = id.replace(/\\/g, "/");
+  if (!normalized.includes("/node_modules/")) return undefined;
+  if (normalized.includes("monaco-editor")) return "vendor-monaco";
+  if (normalized.includes("@xterm/")) return "vendor-xterm";
+  if (normalized.includes("@tiptap/") || normalized.includes("prosemirror-")) return "vendor-tiptap";
+  if (
+    normalized.includes("/shiki/") ||
+    normalized.includes("@shikijs/") ||
+    normalized.includes("@pierre/diffs") ||
+    normalized.includes("@pierre/highlights")
+  ) {
+    return "vendor-diffs";
+  }
+  if (normalized.includes("pdfjs-dist")) return "vendor-pdfjs";
+  if (normalized.includes("lucide-react")) return "vendor-icons";
+  if (
+    normalized.includes("/node_modules/react/") ||
+    normalized.includes("/node_modules/react-dom/") ||
+    normalized.includes("/node_modules/scheduler/")
+  ) {
+    return "vendor-react";
+  }
+  return undefined;
+}
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
@@ -33,6 +59,22 @@ export default defineConfig({
       "@renderer": studioRendererSrc,
       "@": studioRendererSrc,
     },
+  },
+  optimizeDeps: {
+    include: [
+      "@harpia/studio-ui > lucide-react",
+      "@harpia/studio-ui > @xterm/xterm",
+      "@harpia/studio-ui > @xterm/addon-fit",
+      "@harpia/studio-ui > @xterm/addon-webgl",
+      "@harpia/studio-ui > @xterm/addon-web-links",
+      "@harpia/studio-ui > react-colorful",
+      "@harpia/studio-ui > html-to-image",
+      "@harpia/studio-ui > diff",
+      "@harpia/studio-ui > sonner",
+      "@harpia/studio-ui > zustand",
+      "@harpia/studio-ui > clsx",
+      "@harpia/studio-ui > tailwind-merge",
+    ],
   },
   server: {
     host: "127.0.0.1",
@@ -52,6 +94,9 @@ export default defineConfig({
         main: resolve(__dirname, "index.html"),
         popout: resolve(__dirname, "popout.html"),
         space: resolve(__dirname, "space.html"),
+      },
+      output: {
+        manualChunks: studioManualChunks,
       },
     },
   },
