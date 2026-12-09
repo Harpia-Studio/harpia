@@ -421,8 +421,35 @@ fn probe_binary(
 }
 
 /// Redacts common credential/token patterns from diagnostic text before export.
+fn may_contain_sensitive_material(input: &str) -> bool {
+    let bytes = input.as_bytes();
+    for &b in bytes {
+        if matches!(b, b':' | b'=' | b'-' | b'_' | b'@') {
+            return true;
+        }
+    }
+    // Check case-insensitive markers that don't require punctuation (`Bearer `, `Basic `, `AKIA`, `ASIA`, `AIza`, `eyJ`).
+    let lower = input.as_bytes();
+    for win in lower.windows(4) {
+        if win.eq_ignore_ascii_case(b"bear")
+            || win.eq_ignore_ascii_case(b"basi")
+            || win.eq_ignore_ascii_case(b"akia")
+            || win.eq_ignore_ascii_case(b"asia")
+            || win.eq_ignore_ascii_case(b"aiza")
+            || win == b"eyJ0"
+            || win.starts_with(b"eyJ")
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Idempotent: already-redacted `[REDACTED]` / `[REDACTED_PEM_BLOCK]` placeholders are not re-counted.
 pub fn redact_sensitive_text(input: &str) -> (String, u64) {
+    if !may_contain_sensitive_material(input) {
+        return (input.to_owned(), 0);
+    }
     let mut redactions: u64 = 0;
 
     // Pass 1: PEM private key blocks (multiline)

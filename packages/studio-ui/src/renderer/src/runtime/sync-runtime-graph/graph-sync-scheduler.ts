@@ -90,7 +90,7 @@ export function scheduleRuntimeGraphSyncIfGroupGridSizesChanged(): void {
 export function observeTabGroupBodyGridSize(body: HTMLElement): () => void {
   const insideWorkbench = body.closest('[data-terminal-workbench-container]') !== null
   trackTerminalGroupGridSizeObserver(1, insideWorkbench)
-  const observer = new ResizeObserver(scheduleRuntimeGraphSyncIfGroupGridSizesChanged)
+  const observer = new ResizeObserver(scheduleDeferredGridSizeRecheck)
   observer.observe(body)
   let active = true
   return () => {

@@ -485,6 +485,11 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "list workspace directory",
     ),
     (
+        "file.browseHostDir",
+        AgentPolicyTier::RequireHumanApproval,
+        "browse host filesystem directory outside workspace",
+    ),
+    (
         "file.read",
         AgentPolicyTier::AutoAllow,
         "read workspace file",
@@ -832,6 +837,11 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "vault.cli.list",
         AgentPolicyTier::AutoAllow,
         "list CLI vault profiles (metadata)",
+    ),
+    (
+        "vault.sandbox.status",
+        AgentPolicyTier::AutoAllow,
+        "inspect OS secret shield sandbox availability",
     ),
     (
         "vault.cli.classify",

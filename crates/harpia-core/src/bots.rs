@@ -281,24 +281,32 @@ impl BotStore {
         let bots_root = instance_dir.join("bots");
         fs::create_dir_all(&bots_root)?;
         let db_path = instance_dir.join("bots.db");
-        if db_path.exists() {
+        let existed_before_open = db_path.exists();
+        if existed_before_open {
+            // Read-only preflight guarantees future-schema DBs never suffer WAL/SHM mutation
+            // and corrupt existing DBs are caught even when user_version == 0.
             let ro = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let uv: u32 = ro.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
             if uv > BOTS_SCHEMA_VERSION {
                 return Err(BotError::FutureSchemaVersion(uv));
             }
-            let check: String = ro.query_row("PRAGMA quick_check;", [], |r| r.get(0))?;
+            let check: String = ro.query_row("PRAGMA quick_check(1);", [], |r| r.get(0))?;
             if check != "ok" {
                 return Err(BotError::CorruptDb(check));
             }
         }
         let conn = Connection::open(&db_path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
+        let uv: u32 = conn.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
+        if uv > BOTS_SCHEMA_VERSION {
+            return Err(BotError::FutureSchemaVersion(uv));
+        }
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.execute_batch(
-            "
+        if uv < BOTS_SCHEMA_VERSION {
+            conn.execute_batch(
+                "
             CREATE TABLE IF NOT EXISTS bots (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -345,8 +353,9 @@ impl BotStore {
                 created_at_ms INTEGER NOT NULL
             );
             ",
-        )?;
-        conn.pragma_update(None, "user_version", BOTS_SCHEMA_VERSION)?;
+            )?;
+            conn.pragma_update(None, "user_version", BOTS_SCHEMA_VERSION)?;
+        }
         Ok(Self {
             bots_root,
             conn: Mutex::new(conn),

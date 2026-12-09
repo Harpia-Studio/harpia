@@ -45,12 +45,18 @@ const QUICK_CAPABILITIES = [
   { skillName: 'orca-plugin-authoring', label: 'Plugin Authoring', icon: Puzzle }
 ] as const
 
+const quickCapabilitiesCache = new WeakMap<object, { installed: Set<string>; planDigest: string }>()
+
 export function QuickCapabilitiesCard(): React.JSX.Element {
-  const [installed, setInstalled] = useState<Set<string>>(() => new Set())
-  const [planDigest, setPlanDigest] = useState('')
+  const transport = useHarpiaTransport()
+  const cachedCapabilities = transport ? (quickCapabilitiesCache.get(transport) ?? null) : null
+  const [installed, setInstalled] = useState<Set<string>>(
+    () => (cachedCapabilities ? new Set(cachedCapabilities.installed) : new Set())
+  )
+  const [planDigest, setPlanDigest] = useState(() => cachedCapabilities?.planDigest ?? '')
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [showAll, setShowAll] = useState(false)
-  const [hasLoaded, setHasLoaded] = useState(false)
+  const [hasLoaded, setHasLoaded] = useState(() => cachedCapabilities !== null)
   const [error, setError] = useState<string | null>(null)
 
   const check = useCallback(async () => {
@@ -68,7 +74,11 @@ export function QuickCapabilitiesCard(): React.JSX.Element {
           next.add(entry.name)
         }
       }
-      setPlanDigest(plan?.planDigest ?? '')
+      const nextDigest = plan?.planDigest ?? ''
+      if (transport) {
+        quickCapabilitiesCache.set(transport, { installed: new Set(next), planDigest: nextDigest })
+      }
+      setPlanDigest(nextDigest)
       setInstalled(next)
       setError(null)
     } catch (err) {
@@ -76,7 +86,7 @@ export function QuickCapabilitiesCard(): React.JSX.Element {
     } finally {
       setHasLoaded(true)
     }
-  }, [])
+  }, [transport])
 
   useEffect(() => {
     void check()
@@ -220,20 +230,33 @@ type QuickMcpPluginsCardProps = {
   onOpenHub: (hubId: SettingsHubId) => void
 }
 
+const quickMcpPluginsCache = new WeakMap<
+  object,
+  {
+    servers: McpServerRecord[]
+    detectedMcps: GlobalDiscoveredMcpServer[]
+    pluginsCount: number
+    sourcesCount: number
+  }
+>()
+
 export function QuickMcpPluginsCard({
   onOpenHub
 }: QuickMcpPluginsCardProps): React.JSX.Element {
   const transport = useHarpiaTransport()
-  const [servers, setServers] = useState<McpServerRecord[]>([])
-  const [detectedMcps, setDetectedMcps] = useState<GlobalDiscoveredMcpServer[]>([])
-  const [pluginsCount, setPluginsCount] = useState(0)
-  const [sourcesCount, setSourcesCount] = useState(0)
+  const cached = transport ? (quickMcpPluginsCache.get(transport) ?? null) : null
+  const [servers, setServers] = useState<McpServerRecord[]>(() => cached?.servers ?? [])
+  const [detectedMcps, setDetectedMcps] = useState<GlobalDiscoveredMcpServer[]>(
+    () => cached?.detectedMcps ?? []
+  )
+  const [pluginsCount, setPluginsCount] = useState(() => cached?.pluginsCount ?? 0)
+  const [sourcesCount, setSourcesCount] = useState(() => cached?.sourcesCount ?? 0)
   const [addMode, setAddMode] = useState<'closed' | 'mcp' | 'repo'>('closed')
   const [mcpName, setMcpName] = useState('')
   const [mcpCommandOrUrl, setMcpCommandOrUrl] = useState('')
   const [repoLocation, setRepoLocation] = useState('')
   const [busyKey, setBusyKey] = useState<string | null>(null)
-  const [hasLoaded, setHasLoaded] = useState(false)
+  const [hasLoaded, setHasLoaded] = useState(() => cached !== null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -264,10 +287,18 @@ export function QuickMcpPluginsCard({
         (acc, s) => acc + s.plugins.filter((p) => p.installed).length,
         0
       )
+      const nextPluginsCount = (Array.isArray(pluginRes) ? pluginRes.length : 0) + extraPlugins
+      const nextSourcesCount = managedSrcs.length + extraSrcs.length
+      quickMcpPluginsCache.set(transport, {
+        servers: managedMcps,
+        detectedMcps: extraMcps,
+        pluginsCount: nextPluginsCount,
+        sourcesCount: nextSourcesCount
+      })
       setServers(managedMcps)
       setDetectedMcps(extraMcps)
-      setPluginsCount((Array.isArray(pluginRes) ? pluginRes.length : 0) + extraPlugins)
-      setSourcesCount(managedSrcs.length + extraSrcs.length)
+      setPluginsCount(nextPluginsCount)
+      setSourcesCount(nextSourcesCount)
     } catch {
       // Non-fatal in quick setup.
     } finally {
@@ -614,14 +645,20 @@ type QuickGlobalRulesCardProps = {
   onOpenHubDetail: (hubId: SettingsHubId, sectionId: string) => void
 }
 
+const quickGlobalRulesCache = new WeakMap<
+  object,
+  { savedContent: string; rulesSource: string | null }
+>()
+
 export function QuickGlobalRulesCard({
   onOpenHubDetail
 }: QuickGlobalRulesCardProps): React.JSX.Element {
   const transport = useHarpiaTransport()
-  const [savedContent, setSavedContent] = useState('')
-  const [rulesSource, setRulesSource] = useState<string | null>(null)
-  const [draft, setDraft] = useState('')
-  const [hasLoaded, setHasLoaded] = useState(false)
+  const cached = transport ? (quickGlobalRulesCache.get(transport) ?? null) : null
+  const [savedContent, setSavedContent] = useState(() => cached?.savedContent ?? '')
+  const [rulesSource, setRulesSource] = useState<string | null>(() => cached?.rulesSource ?? null)
+  const [draft, setDraft] = useState(() => cached?.savedContent ?? '')
+  const [hasLoaded, setHasLoaded] = useState(() => cached !== null)
   const [saving, setSaving] = useState(false)
   const [savedFlag, setSavedFlag] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -629,14 +666,17 @@ export function QuickGlobalRulesCard({
   useEffect(() => {
     if (!transport) return
     let cancelled = false
+    const prevSaved = quickGlobalRulesCache.get(transport)?.savedContent ?? ''
     transport
       .call<{ exists?: boolean; content?: string; source?: string }>('rules.read', {})
       .then((res) => {
         if (cancelled) return
         const text = typeof res?.content === 'string' ? res.content : ''
+        const source = typeof res?.source === 'string' && res.source !== 'harpia' ? res.source : null
+        quickGlobalRulesCache.set(transport, { savedContent: text, rulesSource: source })
         setSavedContent(text)
-        setDraft(text)
-        setRulesSource(typeof res?.source === 'string' && res.source !== 'harpia' ? res.source : null)
+        setDraft((curr) => (curr === prevSaved ? text : curr))
+        setRulesSource(source)
       })
       .catch(() => {})
       .finally(() => {
@@ -659,6 +699,7 @@ export function QuickGlobalRulesCard({
         targets: null,
         conflictPolicy: 'backup-and-replace'
       })
+      quickGlobalRulesCache.set(transport, { savedContent: draft, rulesSource })
       setSavedContent(draft)
       setSavedFlag(true)
       window.setTimeout(() => setSavedFlag(false), 1800)

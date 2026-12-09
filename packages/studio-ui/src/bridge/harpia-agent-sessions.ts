@@ -87,13 +87,23 @@ export class HarpiaAgentSessionManager {
   private readonly statusListeners = new Set<FrameListener>()
   private transportUnsubscribe: (() => void) | null = null
   private disposed = false
+  private installedAgentsCache: { expiresAt: number; ids: string[] } | null = null
+  private installedAgentsInFlight: Promise<string[]> | null = null
+  private installedAgentsGen = 0
 
   constructor(transport: HarpiaTransport) {
     this.transport = transport
   }
 
+  invalidateCatalogCache(): void {
+    this.installedAgentsGen += 1
+    this.installedAgentsCache = null
+    this.installedAgentsInFlight = null
+  }
+
   dispose(): void {
     this.disposed = true
+    this.invalidateCatalogCache()
     this.transportUnsubscribe?.()
     this.transportUnsubscribe = null
     for (const s of this.sessions.values()) {
@@ -1017,20 +1027,40 @@ export class HarpiaAgentSessionManager {
     })
   }
 
-  async getInstalledAgentIds(): Promise<string[]> {
-    try {
-      const res = (await this.transport.call('agent.catalog' as never, {} as never)) as
-        | { agents?: Array<{ id?: string; installed?: boolean; available?: boolean; detected?: boolean }> }
-        | Array<{ id?: string; installed?: boolean; available?: boolean; detected?: boolean }>
-      const list = Array.isArray(res) ? res : (res?.agents ?? [])
-      const installed = list
-        .filter((a) => a.installed === true || a.available === true || a.detected === true)
-        .map((a) => String(a.id ?? ''))
-        .filter(Boolean)
-      return installed.length > 0 ? installed : ['claude', 'antigravity', 'copilot']
-    } catch {
-      return ['claude', 'antigravity', 'copilot']
+  async getInstalledAgentIds(force = false): Promise<string[]> {
+    const now = Date.now()
+    if (!force && this.installedAgentsCache && this.installedAgentsCache.expiresAt > now) {
+      return this.installedAgentsCache.ids
     }
+    if (!force && this.installedAgentsInFlight) {
+      return this.installedAgentsInFlight
+    }
+    const gen = force ? ++this.installedAgentsGen : this.installedAgentsGen
+    const req = (async () => {
+      try {
+        const res = (await this.transport.call('agent.catalog' as never, {} as never)) as
+          | { agents?: Array<{ id?: string; installed?: boolean; available?: boolean; detected?: boolean }> }
+          | Array<{ id?: string; installed?: boolean; available?: boolean; detected?: boolean }>
+        const list = Array.isArray(res) ? res : (res?.agents ?? [])
+        const installed = list
+          .filter((a) => a.installed === true || a.available === true || a.detected === true)
+          .map((a) => String(a.id ?? ''))
+          .filter(Boolean)
+        const ids = installed.length > 0 ? installed : ['claude', 'antigravity', 'copilot']
+        if (this.installedAgentsGen === gen && !this.disposed) {
+          this.installedAgentsCache = { expiresAt: Date.now() + 30_000, ids }
+        }
+        return ids
+      } catch {
+        return ['claude', 'antigravity', 'copilot']
+      }
+    })().finally(() => {
+      if (this.installedAgentsInFlight === req) {
+        this.installedAgentsInFlight = null
+      }
+    })
+    this.installedAgentsInFlight = req
+    return req
   }
 
   async listRegisteredAgents(): Promise<Array<Record<string, unknown>>> {

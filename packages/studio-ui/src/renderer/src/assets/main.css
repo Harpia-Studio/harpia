@@ -4,12 +4,6 @@
 @source not '../**/*.test.{ts,tsx}';
 @source not '../**/*.spec.{ts,tsx}';
 @import 'tw-animate-css';
-@import '@xterm/xterm/css/xterm.css';
-@import 'katex/dist/katex.min.css';
-@import './rich-markdown-editor.css';
-@import './markdown-preview.css';
-@import './terminal.css';
-@import './mobile-page.css';
 @import './text-shimmer.css';
 @import '../../../shared/styles/scrollbar-sleek.css';
 
@@ -1797,9 +1791,14 @@ body[data-modal-overlay-open]
 [data-shell-card] [data-workspace-shell-content] {
   position: relative;
   isolation: isolate;
+  contain: layout style;
   border: 1px solid var(--sidebar-border);
   border-top: none;
   border-radius: var(--shell-card-radius);
+}
+
+[data-app-page-column] {
+  contain: layout style;
 }
 
 /* Non-workspace pages sit below a 36px .titlebar, so keep the top hairline visible there. */
@@ -1819,8 +1818,8 @@ body[data-modal-overlay-open]
 }
 
 /* Without the status bar below, keep a bottom frame band so the rounded bottom corners stay framed. */
-.app-shell-frame[data-shell-card]:not(:has(~ [data-orca-status-bar]))
-  :is([data-workspace-shell-content]:not(:has([data-settings-sidebar])), [data-settings-card]) {
+.app-shell-frame[data-shell-card]:not([data-status-bar-visible])
+  :is([data-workspace-shell-content]:not([data-settings-active]), [data-settings-card]) {
   margin-bottom: var(--shell-card-inset);
 }
 
@@ -1871,13 +1870,13 @@ body[data-modal-overlay-open]
 
 /* Settings: the nav sidebar sits on the frame and the page body is the floating rounded card, so unframe the
    outer wrapper around the sidebar and give [data-settings-card] the matching hairline border and radius. */
-[data-shell-card] [data-workspace-shell-content]:has([data-settings-sidebar]) {
+[data-shell-card] [data-workspace-shell-content][data-settings-active] {
   margin: 0;
   border: none;
   border-radius: 0;
 }
 
-[data-shell-card] [data-workspace-shell-content]:has([data-settings-sidebar])::before {
+[data-shell-card] [data-workspace-shell-content][data-settings-active]::before {
   background-color: transparent;
 }
 
@@ -2001,20 +2000,22 @@ body[data-modal-overlay-open]
   --tab-dock-fill: var(--tab-active-base);
 }
 
-/* Blur source regions independently so status-bar animation cannot re-filter the workspace. */
-:root:not([data-reduce-effects])
+/* Blur source regions independently so status-bar animation cannot re-filter the workspace.
+   Skip full-viewport CSS blur on desktop WebKitGTK windows where software compositing stalls modal open/close. */
+:root:not([data-reduce-effects]):not([data-harpia-desktop-window])
   body:is([data-modal-overlay-open], [data-onboarding-overlay-open])
   .app-layout {
   --app-layout-modal-blur: blur(2px);
 }
 
 /* Always applies, so it overrides any filter utility on a direct child of .app-layout. */
-.app-layout > :not(.window-controls) {
+:root:not([data-reduce-effects]):not([data-harpia-desktop-window])
+  .app-layout > :not(.window-controls) {
   --app-layout-modal-blur: inherit;
   filter: var(--app-layout-modal-blur);
 }
 
-:root:not([data-reduce-effects])
+:root:not([data-reduce-effects]):not([data-harpia-desktop-window])
   body
   > :is(
     [data-slot='dialog-content'],

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
@@ -40,34 +40,50 @@ fn canonical_key(root: &Path) -> PathBuf {
 /// Pure component-based path filter (zero `stat()` calls) that excludes heavy/trash dirs
 /// and implements shallow `.git` allowlisting for both main repos and linked worktrees.
 pub fn should_ignore_path(path: &Path) -> bool {
-    let segments: Vec<String> = path
-        .components()
-        .filter_map(|c| match c {
-            Component::Normal(os) => Some(os.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect();
+    let mut comps = path.components().filter_map(|c| match c {
+        Component::Normal(os) => Some(os),
+        _ => None,
+    });
 
-    for (idx, seg) in segments.iter().enumerate() {
-        if seg == "node_modules"
-            || seg == "target"
-            || seg.starts_with(".orca-trash-")
-            || seg.starts_with(".harpia-trash-")
-            || seg.starts_with(".harpia-canary-")
+    while let Some(seg) = comps.next() {
+        let seg_str = seg.to_string_lossy();
+        if seg_str == "node_modules"
+            || seg_str == "target"
+            || seg_str.starts_with(".orca-trash-")
+            || seg_str.starts_with(".harpia-trash-")
+            || seg_str.starts_with(".harpia-canary-")
         {
             return true;
         }
-        if seg == ".git" {
-            let rest = &segments[idx + 1..];
-            if rest.is_empty() {
+        if seg_str == ".git" {
+            let Some(a) = comps.next() else {
                 return false;
-            }
-            let allowed = match rest {
-                [a] => a == "HEAD" || a == "index",
-                [a, b] => a == "logs" && b == "HEAD",
-                [a, b, ..] if a == "refs" && b == "heads" => true,
-                [a, _wt, c] if a == "worktrees" => c == "HEAD" || c == "index",
-                [a, _wt, c, d] if a == "worktrees" => c == "logs" && d == "HEAD",
+            };
+            let a_str = a.to_string_lossy();
+            let b = comps.next();
+            let c = comps.next();
+            let d = comps.next();
+            let extra = comps.next();
+            let allowed = match (
+                a_str.as_ref(),
+                b.as_ref().map(|x| x.to_string_lossy()),
+                c.as_ref().map(|x| x.to_string_lossy()),
+                d.as_ref().map(|x| x.to_string_lossy()),
+                extra.is_some(),
+            ) {
+                ("HEAD" | "index", None, None, None, false) => true,
+                ("logs", Some(b_s), None, None, false) if b_s == "HEAD" => true,
+                ("refs", Some(b_s), _, _, _) if b_s == "heads" => true,
+                ("worktrees", Some(_), Some(c_s), None, false)
+                    if c_s == "HEAD" || c_s == "index" =>
+                {
+                    true
+                }
+                ("worktrees", Some(_), Some(c_s), Some(d_s), false)
+                    if c_s == "logs" && d_s == "HEAD" =>
+                {
+                    true
+                }
                 _ => false,
             };
             return !allowed;
@@ -80,32 +96,42 @@ pub fn should_ignore_path(path: &Path) -> bool {
 struct PendingState {
     paths: HashSet<PathBuf>,
     overflowed: bool,
+    stopped: bool,
 }
 
 pub struct NativeFileWatcher {
     watcher: RecommendedWatcher,
-    roots: Arc<Mutex<HashSet<PathBuf>>>,
+    roots: Arc<RwLock<HashSet<PathBuf>>>,
     raw_to_canonical: HashMap<PathBuf, PathBuf>,
     health: Arc<Mutex<HashMap<PathBuf, RootHealth>>>,
     canary_seen: Arc<Mutex<HashSet<OsString>>>,
+    pending: Arc<(Mutex<PendingState>, Condvar)>,
     stop_flag: Arc<AtomicBool>,
 }
 
 impl Drop for NativeFileWatcher {
     fn drop(&mut self) {
         self.stop_flag.store(true, Ordering::Relaxed);
+        if let Ok(mut guard) = self.pending.0.lock() {
+            guard.stopped = true;
+        }
+        self.pending.1.notify_all();
     }
 }
 
 impl NativeFileWatcher {
     pub fn start() -> Result<(Self, mpsc::Receiver<WatchBatch>), WatcherError> {
         let (tx, rx) = mpsc::channel::<WatchBatch>(MAX_PENDING_BATCHES);
-        let pending = Arc::new(Mutex::new(PendingState {
-            paths: HashSet::new(),
-            overflowed: false,
-        }));
+        let pending = Arc::new((
+            Mutex::new(PendingState {
+                paths: HashSet::new(),
+                overflowed: false,
+                stopped: false,
+            }),
+            Condvar::new(),
+        ));
         let stop_flag = Arc::new(AtomicBool::new(false));
-        let roots = Arc::new(Mutex::new(HashSet::<PathBuf>::new()));
+        let roots = Arc::new(RwLock::new(HashSet::<PathBuf>::new()));
         let health = Arc::new(Mutex::new(HashMap::<PathBuf, RootHealth>::new()));
         let canary_seen = Arc::new(Mutex::new(HashSet::<OsString>::new()));
 
@@ -113,20 +139,20 @@ impl NativeFileWatcher {
         let pending_cb = Arc::clone(&pending);
         let canary_cb = Arc::clone(&canary_seen);
         let watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
-            let Ok(mut guard) = pending_cb.lock() else {
+            let Ok(mut guard) = pending_cb.0.lock() else {
                 return;
             };
             let Ok(event) = res else {
                 guard.overflowed = true;
+                pending_cb.1.notify_one();
                 return;
             };
+            let mut woke = false;
             if event.need_rescan() {
                 guard.overflowed = true;
+                woke = true;
             }
-            let watched_roots: Vec<PathBuf> = roots_cb
-                .lock()
-                .map(|r| r.iter().cloned().collect())
-                .unwrap_or_default();
+            let roots_guard = roots_cb.read().ok();
             for p in event.paths {
                 // Record canary probes out-of-band without polluting or dropping live `rx` events.
                 if let Some(fname) = p.file_name()
@@ -138,25 +164,63 @@ impl NativeFileWatcher {
                     continue;
                 }
 
-                let rel = watched_roots
-                    .iter()
-                    .find_map(|root| p.strip_prefix(root).ok())
+                let rel = roots_guard
+                    .as_ref()
+                    .and_then(|r| r.iter().find_map(|root| p.strip_prefix(root).ok()))
                     .unwrap_or(p.as_path());
-                if !should_ignore_path(rel) {
-                    guard.paths.insert(p);
+                if !should_ignore_path(rel) && guard.paths.insert(p) {
+                    woke = true;
                 }
+            }
+            if woke {
+                pending_cb.1.notify_one();
             }
         })?;
 
         let pending_flush = Arc::clone(&pending);
         let stop_flush = Arc::clone(&stop_flag);
         std::thread::spawn(move || {
-            while !stop_flush.load(Ordering::Relaxed) {
-                std::thread::sleep(COALESCE_WINDOW);
+            let (lock, cvar) = &*pending_flush;
+            loop {
                 let batch = {
-                    let Ok(mut guard) = pending_flush.lock() else {
+                    let Ok(mut guard) = lock.lock() else {
                         break;
                     };
+                    // Block with 0 wakeups/sec while idle; wake immediately on event or Drop.
+                    while !guard.stopped
+                        && !stop_flush.load(Ordering::Relaxed)
+                        && !guard.overflowed
+                        && guard.paths.is_empty()
+                    {
+                        match cvar.wait(guard) {
+                            Ok(g) => guard = g,
+                            Err(_) => return,
+                        }
+                    }
+                    if guard.stopped || stop_flush.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    // Coalesce burst events over COALESCE_WINDOW before draining.
+                    let deadline = Instant::now() + COALESCE_WINDOW;
+                    while !guard.stopped && !stop_flush.load(Ordering::Relaxed) && !guard.overflowed
+                    {
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        if remaining.is_zero() {
+                            break;
+                        }
+                        match cvar.wait_timeout(guard, remaining) {
+                            Ok((g, res)) => {
+                                guard = g;
+                                if res.timed_out() {
+                                    break;
+                                }
+                            }
+                            Err(_) => return,
+                        }
+                    }
+                    if guard.stopped || stop_flush.load(Ordering::Relaxed) {
+                        break;
+                    }
                     if guard.overflowed {
                         guard.overflowed = false;
                         guard.paths.clear();
@@ -172,8 +236,11 @@ impl NativeFileWatcher {
                     match tx.try_send(item) {
                         Ok(()) => {}
                         Err(mpsc::error::TrySendError::Full(_)) => {
-                            if let Ok(mut guard) = pending_flush.lock() {
+                            if let Ok(mut guard) = lock.lock() {
                                 guard.overflowed = true;
+                                if !guard.stopped && !stop_flush.load(Ordering::Relaxed) {
+                                    let _ = cvar.wait_timeout(guard, COALESCE_WINDOW);
+                                }
                             }
                         }
                         Err(mpsc::error::TrySendError::Closed(_)) => break,
@@ -189,6 +256,7 @@ impl NativeFileWatcher {
                 raw_to_canonical: HashMap::new(),
                 health,
                 canary_seen,
+                pending,
                 stop_flag,
             },
             rx,
@@ -201,7 +269,7 @@ impl NativeFileWatcher {
             return Err(WatcherError::Quarantined(key));
         }
         // Register root BEFORE calling watcher.watch so early events always strip_prefix cleanly.
-        if let Ok(mut guard) = self.roots.lock() {
+        if let Ok(mut guard) = self.roots.write() {
             guard.insert(key.clone());
         }
         match self.watcher.watch(&key, RecursiveMode::Recursive) {
@@ -220,7 +288,7 @@ impl NativeFileWatcher {
                 Ok(())
             }
             Err(err) => {
-                if let Ok(mut guard) = self.roots.lock() {
+                if let Ok(mut guard) = self.roots.write() {
                     guard.remove(&key);
                 }
                 self.record_root_failure(&key);
@@ -235,7 +303,7 @@ impl NativeFileWatcher {
             .remove(root)
             .unwrap_or_else(|| canonical_key(root));
         let res = self.watcher.unwatch(&key);
-        if let Ok(mut guard) = self.roots.lock() {
+        if let Ok(mut guard) = self.roots.write() {
             guard.remove(&key);
         }
         res.map_err(WatcherError::Notify)

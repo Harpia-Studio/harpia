@@ -70,10 +70,18 @@ export function useNativeChatTranscriptWindow({
     [slots.length, revealIndex, newRowsMarkerIndex]
   )
   // Keep measured offsets through content-only growth to preserve the end anchor; rebuild only on structural changes.
-  // Encoded only when the slots change: scroll and range renders reuse it.
+  // Shallow array comparison avoids JSON.stringify + JSON.parse on every streamed token.
   const keySlots = stageBesideStreamedText(slots)
-  const encodedItemKeys = useMemo(() => JSON.stringify(keySlots.map(nativeChatSlotKey)), [keySlots])
-  const itemKeys = useMemo(() => JSON.parse(encodedItemKeys) as string[], [encodedItemKeys])
+  const prevItemKeysRef = useRef<string[]>([])
+  const itemKeys = useMemo(() => {
+    const next = keySlots.map(nativeChatSlotKey)
+    const prev = prevItemKeysRef.current
+    if (next.length === prev.length && next.every((k, i) => k === prev[i])) {
+      return prev
+    }
+    prevItemKeysRef.current = next
+    return next
+  }, [keySlots])
   const estimateSize = useCallback(
     (index: number) => slots[index]?.estimatedHeight ?? FALLBACK_ROW_PX,
     [slots]

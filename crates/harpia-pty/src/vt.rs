@@ -242,6 +242,7 @@ pub struct ScrollbackHistory {
     total_bytes: u64,
     disk_bytes_written: u64,
     log_path: Option<PathBuf>,
+    log_file: Option<fs::File>,
 }
 
 impl ScrollbackHistory {
@@ -268,6 +269,7 @@ impl ScrollbackHistory {
             total_bytes,
             disk_bytes_written,
             log_path,
+            log_file: None,
         }
     }
 
@@ -291,22 +293,31 @@ impl ScrollbackHistory {
 
         if let Some(ref p) = self.log_path
             && self.disk_bytes_written < MAX_DISK_LOG_BYTES
-            && let Ok(mut f) = OpenOptions::new().create(true).append(true).open(p)
         {
-            let _ = f.write_all(data);
-            self.disk_bytes_written = self.disk_bytes_written.saturating_add(chunk_u64);
+            if self.log_file.is_none() {
+                self.log_file = OpenOptions::new().create(true).append(true).open(p).ok();
+            }
+            if let Some(ref mut f) = self.log_file {
+                if f.write_all(data).is_ok() {
+                    self.disk_bytes_written = self.disk_bytes_written.saturating_add(chunk_u64);
+                } else {
+                    self.log_file = None;
+                }
+            }
         }
     }
 
     pub fn clear(&mut self) {
         self.ring.clear();
         self.disk_bytes_written = 0;
+        self.log_file = None;
         if let Some(ref p) = self.log_path {
             let _ = fs::write(p, b"");
         }
     }
 
     pub fn remove_disk_log(&mut self) {
+        self.log_file = None;
         if let Some(p) = self.log_path.take() {
             let _ = fs::remove_file(p);
         }

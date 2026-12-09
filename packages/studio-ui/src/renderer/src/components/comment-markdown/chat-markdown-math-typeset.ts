@@ -1,3 +1,4 @@
+import 'katex/dist/katex.min.css'
 import type { ElementContent, Root } from 'hast'
 import { fromHtmlIsomorphic } from 'hast-util-from-html-isomorphic'
 import { toText } from 'hast-util-to-text'

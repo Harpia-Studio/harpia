@@ -345,7 +345,6 @@ pub fn write_control_endpoint_file(
             .mode(0o600)
             .open(&tmp)?;
         f.write_all(&body)?;
-        f.sync_all()?;
         std::fs::rename(&tmp, &path)?;
     }
     #[cfg(not(unix))]
@@ -398,17 +397,23 @@ async fn rpc_handler(headers: HeaderMap, State(state): State<AppState>, body: By
     };
     let resp = match parse_rpc_payload(&body) {
         Ok(req) => {
-            let runtime = Arc::clone(&state.runtime);
-            let req_id = req.id.clone();
-            match tokio::task::spawn_blocking(move || runtime.handle_rpc_with_caller(req, caller))
+            if HarpiaRuntime::is_fast_inline_rpc(&req.method) {
+                state.runtime.handle_rpc_with_caller(req, caller)
+            } else {
+                let runtime = Arc::clone(&state.runtime);
+                let req_id = req.id.clone();
+                match tokio::task::spawn_blocking(move || {
+                    runtime.handle_rpc_with_caller(req, caller)
+                })
                 .await
-            {
-                Ok(r) => r,
-                Err(err) => RpcResponse::failure(
-                    req_id,
-                    RpcErrorCode::InternalError,
-                    format!("rpc worker failed: {err}"),
-                ),
+                {
+                    Ok(r) => r,
+                    Err(err) => RpcResponse::failure(
+                        req_id,
+                        RpcErrorCode::InternalError,
+                        format!("rpc worker failed: {err}"),
+                    ),
+                }
             }
         }
         Err(err_resp) => err_resp,

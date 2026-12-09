@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useSkillFreshness } from '@/hooks/skills/freshness/useSkillFreshness'
@@ -23,10 +23,23 @@ type ActiveFreshnessNudge = {
 }
 
 export function SkillFreshnessNudge(): null {
-  const target = useActiveProjectSkillRuntime().bundledSkillTarget
-  const targetKey = target ? bundledSkillTargetKey(target) : null
-  const state = useSkillFreshness(target)
   const settingsLoaded = useAppStore((store) => store.settings !== null)
+  const [freshnessCheckReady, setFreshnessCheckReady] = useState(false)
+  useEffect(() => {
+    if (!settingsLoaded || freshnessCheckReady) {
+      return
+    }
+    // Defer bundled-skill freshness planning off the startup critical path.
+    const timer = window.setTimeout(() => {
+      setFreshnessCheckReady(true)
+    }, 2500)
+    return () => window.clearTimeout(timer)
+  }, [freshnessCheckReady, settingsLoaded])
+
+  const target = useActiveProjectSkillRuntime().bundledSkillTarget
+  const effectiveTarget = freshnessCheckReady ? target : null
+  const targetKey = effectiveTarget ? bundledSkillTargetKey(effectiveTarget) : null
+  const state = useSkillFreshness(effectiveTarget)
   const dismissed = useAppStore(
     (store) => store.settings?.dismissedSkillFreshnessNudges ?? NO_DISMISSED_FRESHNESS_NUDGES
   )

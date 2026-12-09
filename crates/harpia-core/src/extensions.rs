@@ -403,9 +403,12 @@ impl Drop for StagingCleanupGuard {
     }
 }
 
+type CachedSkillsList = Option<(Option<std::time::SystemTime>, Vec<SkillManifest>)>;
+
 pub struct ExtensionsStore {
     root_dir: PathBuf,
     conn: Mutex<Connection>,
+    skills_cache: Mutex<CachedSkillsList>,
 }
 
 impl ExtensionsStore {
@@ -414,25 +417,30 @@ impl ExtensionsStore {
         ensure_not_symlink(&root_dir)?;
         fs::create_dir_all(&root_dir)?;
         let db_path = root_dir.join("extensions.db");
-        if db_path.exists() {
+        let existed_before_open = db_path.exists();
+        if existed_before_open {
             let ro = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let _ = ro.busy_timeout(Duration::from_secs(5));
             let uv: u32 = ro.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
             if uv > EXTENSIONS_SCHEMA_VERSION {
                 return Err(ExtensionError::FutureSchemaVersion(uv));
             }
-            let check: String = ro.query_row("PRAGMA quick_check;", [], |r| r.get(0))?;
+            let check: String = ro.query_row("PRAGMA quick_check(1);", [], |r| r.get(0))?;
             if check != "ok" {
                 return Err(ExtensionError::CorruptDb(check));
             }
         }
         let conn = Connection::open(&db_path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
+        let uv: u32 = conn.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
+        if uv > EXTENSIONS_SCHEMA_VERSION {
+            return Err(ExtensionError::FutureSchemaVersion(uv));
+        }
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.execute_batch(
-            "
+        if uv < EXTENSIONS_SCHEMA_VERSION {
+            conn.execute_batch(
+                "
             CREATE TABLE IF NOT EXISTS rules_managed_hashes (
                 target_key TEXT PRIMARY KEY,
                 sha256 TEXT NOT NULL,
@@ -494,11 +502,13 @@ impl ExtensionsStore {
                 last_synced_ms INTEGER NOT NULL
             );
             ",
-        )?;
-        conn.pragma_update(None, "user_version", EXTENSIONS_SCHEMA_VERSION)?;
+            )?;
+            conn.pragma_update(None, "user_version", EXTENSIONS_SCHEMA_VERSION)?;
+        }
         Ok(Self {
             root_dir,
             conn: Mutex::new(conn),
+            skills_cache: Mutex::new(None),
         })
     }
 
@@ -933,6 +943,9 @@ impl ExtensionsStore {
         if had_existing {
             let _ = fs::remove_dir_all(&backup);
         }
+        if let Ok(mut cache) = self.skills_cache.lock() {
+            *cache = None;
+        }
 
         let desc = normalized
             .get("SKILL.md")
@@ -951,10 +964,24 @@ impl ExtensionsStore {
     }
 
     pub fn list_skills(&self) -> Result<Vec<SkillManifest>, ExtensionError> {
-        let _lock = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+        // Serialize with skill/plugin mutations so an in-flight staging rename cannot race and poison skills_cache.
+        let _conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
         let skills_root = self.root_dir.join("skills");
         if !skills_root.exists() {
+            if let Ok(mut cache) = self.skills_cache.lock() {
+                *cache = None;
+            }
             return Ok(Vec::new());
+        }
+        let dir_mtime = fs::metadata(&skills_root)
+            .ok()
+            .and_then(|meta| meta.modified().ok());
+        if dir_mtime.is_some()
+            && let Ok(cache) = self.skills_cache.lock()
+            && let Some((cached_mtime, cached_list)) = cache.as_ref()
+            && *cached_mtime == dir_mtime
+        {
+            return Ok(cached_list.clone());
         }
         ensure_contained_no_symlinks(&self.root_dir, &skills_root)?;
         let mut out = Vec::new();
@@ -993,6 +1020,9 @@ impl ExtensionsStore {
             });
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
+        if let Ok(mut cache) = self.skills_cache.lock() {
+            *cache = Some((dir_mtime, out.clone()));
+        }
         Ok(out)
     }
 
@@ -1882,6 +1912,11 @@ impl ExtensionsStore {
                 installed_skill_names.push(skill_name);
             }
         }
+        if !installed_skill_names.is_empty()
+            && let Ok(mut cache) = self.skills_cache.lock()
+        {
+            *cache = None;
+        }
 
         let content_sha = format!("{:x}", hasher.finalize());
         let now = now_ms();
@@ -2019,6 +2054,9 @@ impl ExtensionsStore {
                         let _ = fs::remove_dir_all(&managed_dir);
                     }
                 }
+            }
+            if let Ok(mut cache) = self.skills_cache.lock() {
+                *cache = None;
             }
         }
         Ok(true)

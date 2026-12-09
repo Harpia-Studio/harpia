@@ -1,4 +1,4 @@
-import { memo, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
 import { useTranslate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store/index'
@@ -11,9 +11,9 @@ import {
 } from '@/lib/workspace/creation/pending-creation-view'
 import { SlackSetupMount } from '@/components/bots/slack/SlackSetupMount'
 import { showsFloatingRightSidebarToggle } from '@/components/right-sidebar/visibility/right-sidebar-visibility'
+import Landing from '../components/onboarding/landing/Landing'
 import Sidebar from '../components/sidebar/index'
 import { AppRail } from '../components/app-rail/AppRail'
-import RightSidebar from '../components/right-sidebar/RightSidebar'
 import { SharedBotPendingPage } from '../components/bots/SharedBotPendingPage'
 import { RecoverableRenderErrorBoundary } from '../components/error-boundaries/RecoverableRenderErrorBoundary'
 import { FloatingTerminalToggleButton } from '../components/floating-terminal/trigger/FloatingTerminalToggleButton'
@@ -52,7 +52,6 @@ function trackedLazy<T extends React.ComponentType<any>>(
   })
 }
 
-const Landing = trackedLazy('Landing', () => import('../components/onboarding/landing/Landing'))
 const WorktreeCreationPanel = trackedLazy(
   'WorktreeCreationPanel',
   () => import('../components/worktree-creation/WorktreeCreationPanel')
@@ -93,6 +92,7 @@ const GitHubInstallMount = trackedLazy('GitHubInstallMount', () =>
   }))
 )
 const Terminal = trackedLazy('Terminal', () => import('../components/terminal/workbench/Terminal'))
+const RightSidebar = trackedLazy('RightSidebar', () => import('../components/right-sidebar/RightSidebar'))
 
 type WorktreeSidebarScrollRefs = {
   scrollOffsetRef: React.MutableRefObject<number>
@@ -228,7 +228,7 @@ function ActivePage({ layout }: { layout: AppChromeLayout }): React.JSX.Element 
   )
 }
 
-export function AppWorkspaceShell(props: {
+export const AppWorkspaceShell = memo(function AppWorkspaceShell(props: {
   layout: AppChromeLayout
   floatingWorkspace: FloatingWorkspacePanelState
 }): React.JSX.Element {
@@ -241,10 +241,21 @@ export function AppWorkspaceShell(props: {
   // Keep scroll memory above sidebar view remounts to preserve list position.
   const scrollOffsetRef = useRef(0)
   const scrollAnchorRef = useRef<VirtualizedScrollAnchor>(null)
-  const sidebarScrollRefs = { scrollOffsetRef, scrollAnchorRef }
+  const sidebarScrollRefs = useMemo(
+    () => ({ scrollOffsetRef, scrollAnchorRef }),
+    []
+  )
   const { setOpenWithFocus } = floatingWorkspace
   // `orca plugin shot` captures the right sidebar, which the parked launcher floats over.
   const capturingPluginShot = usePluginViewCaptureStore((s) => s.capturing)
+  const shouldMountRightSidebarNow =
+    (layout.showRightSidebarControls && layout.rightSidebarOpen) || capturingPluginShot
+  const [hasMountedRightSidebar, setHasMountedRightSidebar] = useState(
+    () => shouldMountRightSidebarNow
+  )
+  if (shouldMountRightSidebarNow && !hasMountedRightSidebar) {
+    setHasMountedRightSidebar(true)
+  }
   const toggleFloatingWorkspace = useCallback(
     () => setOpenWithFocus((open) => !open),
     [setOpenWithFocus]
@@ -275,6 +286,7 @@ export function AppWorkspaceShell(props: {
       <div
         className="app-shell-frame flex flex-row flex-1 min-h-0 overflow-hidden"
         data-shell-card=""
+        data-status-bar-visible={layout.statusBarVisible ? '' : undefined}
       >
         {/* Keep the non-workspace titlebar from spanning the right sidebar. */}
         <div className="flex flex-col flex-1 min-w-0 min-h-0">
@@ -315,6 +327,7 @@ export function AppWorkspaceShell(props: {
             <div
               className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden"
               data-workspace-shell-content=""
+              data-settings-active={layout.activeView === 'settings' ? '' : undefined}
               data-shell-card-inset-left={insetCardLeft ? '' : undefined}
               data-shell-card-right-connected={connectedToRightSidebar ? '' : undefined}
             >
@@ -383,7 +396,7 @@ export function AppWorkspaceShell(props: {
           </div>
         </div>
         {/* Retain the shell for stable layout while heavy panels disconnect; tasks can unmount it. */}
-        {layout.showRightSidebarControls ? (
+        {layout.showRightSidebarControls && hasMountedRightSidebar ? (
           <RecoverableRenderErrorBoundary
             boundaryId="right-sidebar"
             surface="right-sidebar"
@@ -398,7 +411,9 @@ export function AppWorkspaceShell(props: {
               'Retry the sidebar or switch tabs to reload this surface.'
             )}
           >
-            <RightSidebar />
+            <Suspense fallback={null}>
+              <RightSidebar />
+            </Suspense>
           </RecoverableRenderErrorBoundary>
         ) : null}
         {/* Why: outside the content column, whose `isolation` would scope its z-index under the right sidebar. */}
@@ -411,4 +426,4 @@ export function AppWorkspaceShell(props: {
       </div>
     </RecoverableRenderErrorBoundary>
   )
-}
+})

@@ -31,8 +31,8 @@ pub mod watcher;
 pub mod workspaces;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_cdp::AutomationUiManager;
@@ -67,7 +67,7 @@ use harpia_vault::cli_vault::classify_cli_command;
 use harpia_vault::shield::evaluate_file_guard;
 
 use crate::agents_catalog::{
-    build_launch_spec, builtin_agent_catalog, detect_installed_agents, find_agent_definition,
+    build_launch_spec, builtin_agent_catalog_ref, detect_installed_agents, find_agent_definition,
 };
 use crate::agents_store::{AgentJournalStore, AgentStoreError};
 use crate::automations::AutomationStore;
@@ -89,6 +89,7 @@ use crate::remote::{
 use crate::storage::ProfileStorage;
 use crate::workspaces::{SafetyHoldProvider, WorkspaceManager};
 
+type CachedActiveProfileDir = Option<(Option<SystemTime>, PathBuf)>;
 type CachedWorkspaceManager = Option<(PathBuf, Arc<WorkspaceManager>)>;
 type CachedAgentJournal = Option<(PathBuf, Arc<AgentJournalStore>)>;
 type CachedVaultManager = Option<(PathBuf, Arc<VaultManager>)>;
@@ -117,10 +118,68 @@ impl SafetyHoldProvider for TerminalSafetyHold {
     }
 }
 
+struct LazyAgentJournalHold {
+    cache: Arc<Mutex<CachedAgentJournal>>,
+    dir: PathBuf,
+}
+
+impl SafetyHoldProvider for LazyAgentJournalHold {
+    fn hold_reason(&self, workspace_id: &str) -> Result<Option<String>, String> {
+        let store = {
+            let mut guard = self
+                .cache
+                .lock()
+                .map_err(|_| "agent journal lock poisoned".to_owned())?;
+            if let Some((cached_dir, existing)) = guard.as_ref()
+                && *cached_dir == self.dir
+            {
+                Arc::clone(existing)
+            } else {
+                let opened =
+                    Arc::new(AgentJournalStore::open(&self.dir).map_err(|e| e.to_string())?);
+                *guard = Some((self.dir.clone(), Arc::clone(&opened)));
+                opened
+            }
+        };
+        store.hold_reason(workspace_id)
+    }
+}
+
+struct LazyOrchestrationHold {
+    cache: Arc<Mutex<CachedOrchestrationStore>>,
+    dir: PathBuf,
+}
+
+impl SafetyHoldProvider for LazyOrchestrationHold {
+    fn hold_reason(&self, workspace_id: &str) -> Result<Option<String>, String> {
+        let store = {
+            let mut guard = self
+                .cache
+                .lock()
+                .map_err(|_| "orchestration store lock poisoned".to_owned())?;
+            if let Some((cached_dir, existing)) = guard.as_ref()
+                && *cached_dir == self.dir
+            {
+                Arc::clone(existing)
+            } else {
+                let opened = Arc::new(
+                    OrchestrationStore::open(self.dir.join("orchestration.db"))
+                        .map_err(|e| e.to_string())?,
+                );
+                *guard = Some((self.dir.clone(), Arc::clone(&opened)));
+                opened
+            }
+        };
+        ActiveOrchestrationHoldProvider::new(store).hold_reason(workspace_id)
+    }
+}
+
 #[derive(Clone)]
 pub struct HarpiaRuntime {
     channel: AppChannel,
     instance_dir: PathBuf,
+    cached_active_profile_dir: Arc<RwLock<CachedActiveProfileDir>>,
+    move_intents_recovered: Arc<AtomicBool>,
     workspaces: Arc<Mutex<CachedWorkspaceManager>>,
     agent_journal: Arc<Mutex<CachedAgentJournal>>,
     vault: Arc<Mutex<CachedVaultManager>>,
@@ -171,6 +230,8 @@ impl HarpiaRuntime {
         Self {
             channel,
             instance_dir,
+            cached_active_profile_dir: Arc::new(RwLock::new(None)),
+            move_intents_recovered: Arc::new(AtomicBool::new(false)),
             workspaces: Arc::new(Mutex::new(None)),
             agent_journal: Arc::new(Mutex::new(None)),
             vault: Arc::new(Mutex::new(None)),
@@ -240,14 +301,18 @@ impl HarpiaRuntime {
     }
 
     pub fn workspaces(&self) -> Result<Arc<WorkspaceManager>, String> {
-        let registry = ProfileRegistry::new(self.instance_dir.clone());
-        registry
-            .recover_pending_move_intents()
-            .map_err(|err| err.to_string())?;
-        let index = registry.load_index().map_err(|err| err.to_string())?;
-        let active_dir = registry
-            .profile_data_dir(&index.active_profile_id)
-            .map_err(|err| err.to_string())?;
+        if self
+            .move_intents_recovered
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let registry = ProfileRegistry::new(self.instance_dir.clone());
+            if let Err(err) = registry.recover_pending_move_intents() {
+                self.move_intents_recovered.store(false, Ordering::Release);
+                return Err(err.to_string());
+            }
+        }
+        let active_dir = self.active_profile_dir()?;
 
         let mut guard = self
             .workspaces
@@ -271,22 +336,54 @@ impl HarpiaRuntime {
         wm.register_safety_hold_provider(
             Arc::clone(&self.unsaved_editors) as Arc<dyn SafetyHoldProvider>
         );
-        let journal = self.agent_journal_for_dir(&active_dir)?;
-        wm.register_safety_hold_provider(journal as Arc<dyn SafetyHoldProvider>);
-        let orch = self.orchestration_for_dir(&active_dir)?;
-        wm.register_safety_hold_provider(
-            Arc::new(ActiveOrchestrationHoldProvider::new(orch)) as Arc<dyn SafetyHoldProvider>
-        );
+        wm.register_safety_hold_provider(Arc::new(LazyAgentJournalHold {
+            cache: Arc::clone(&self.agent_journal),
+            dir: active_dir.clone(),
+        }) as Arc<dyn SafetyHoldProvider>);
+        wm.register_safety_hold_provider(Arc::new(LazyOrchestrationHold {
+            cache: Arc::clone(&self.orchestration),
+            dir: active_dir.clone(),
+        }) as Arc<dyn SafetyHoldProvider>);
         *guard = Some((active_dir, Arc::clone(&wm)));
         Ok(wm)
     }
 
+    fn profiles_index_mtime(&self) -> Option<SystemTime> {
+        std::fs::metadata(self.instance_dir.join("profiles.json"))
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+    }
+
+    fn invalidate_active_profile_cache(&self) {
+        if let Ok(mut guard) = self.cached_active_profile_dir.write() {
+            *guard = None;
+        }
+    }
+
     fn active_profile_dir(&self) -> Result<PathBuf, String> {
+        let current_mtime = self.profiles_index_mtime();
+        if current_mtime.is_some()
+            && let Ok(guard) = self.cached_active_profile_dir.read()
+            && let Some((cached_mtime, cached_dir)) = guard.as_ref()
+            && *cached_mtime == current_mtime
+        {
+            return Ok(cached_dir.clone());
+        }
+        let mtime_before = self.profiles_index_mtime();
         let registry = ProfileRegistry::new(self.instance_dir.clone());
         let index = registry.load_index().map_err(|err| err.to_string())?;
-        registry
+        let active_dir = registry
             .profile_data_dir(&index.active_profile_id)
-            .map_err(|err| err.to_string())
+            .map_err(|err| err.to_string())?;
+        let mtime_after = self.profiles_index_mtime();
+        // Only cache if profiles.json did not change mid-read (avoids pinning old dir to new mtime).
+        if mtime_after.is_some()
+            && mtime_after == mtime_before
+            && let Ok(mut guard) = self.cached_active_profile_dir.write()
+        {
+            *guard = Some((mtime_after, active_dir.clone()));
+        }
+        Ok(active_dir)
     }
 
     fn orchestration_for_dir(
@@ -419,20 +516,12 @@ impl HarpiaRuntime {
     }
 
     pub fn agent_journal(&self) -> Result<Arc<AgentJournalStore>, String> {
-        let registry = ProfileRegistry::new(self.instance_dir.clone());
-        let index = registry.load_index().map_err(|err| err.to_string())?;
-        let active_dir = registry
-            .profile_data_dir(&index.active_profile_id)
-            .map_err(|err| err.to_string())?;
+        let active_dir = self.active_profile_dir()?;
         self.agent_journal_for_dir(&active_dir)
     }
 
     pub fn vault(&self) -> Result<Arc<VaultManager>, String> {
-        let registry = ProfileRegistry::new(self.instance_dir.clone());
-        let index = registry.load_index().map_err(|err| err.to_string())?;
-        let active_dir = registry
-            .profile_data_dir(&index.active_profile_id)
-            .map_err(|err| err.to_string())?;
+        let active_dir = self.active_profile_dir()?;
         let mut guard = self
             .vault
             .lock()
@@ -448,6 +537,8 @@ impl HarpiaRuntime {
     }
 
     pub fn reload_workspaces(&self) {
+        self.invalidate_active_profile_cache();
+        self.move_intents_recovered.store(false, Ordering::Release);
         if let Ok(mut guard) = self.workspaces.lock() {
             *guard = None;
         }
@@ -455,6 +546,24 @@ impl HarpiaRuntime {
             *guard = None;
         }
         if let Ok(mut guard) = self.vault.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.orchestration.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.bots.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.automations.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.connectors.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.extensions.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.remote.lock() {
             *guard = None;
         }
     }
@@ -484,6 +593,21 @@ impl HarpiaRuntime {
                 harpia_cdp::subsystem_status(),
             ],
         }
+    }
+
+    /// Pure O(1) in-memory RPCs that never touch disk, SQLite, or subprocesses and can run inline
+    /// on the Tokio worker without `spawn_blocking` thread-pool scheduling overhead.
+    pub fn is_fast_inline_rpc(method: &str) -> bool {
+        matches!(
+            method,
+            "system.ping"
+                | "system.info"
+                | "agent.catalog"
+                | "control.policy.list"
+                | "control.audit.list"
+                | "control.approval.list"
+                | "agent.acp.dialects"
+        )
     }
 
     pub fn handle_rpc(&self, req: RpcRequest) -> RpcResponse {
@@ -532,22 +656,43 @@ impl HarpiaRuntime {
     }
 
     fn handle_rpc_with_caller_inner(&self, req: RpcRequest, caller: CallerContext) -> RpcResponse {
-        let started = std::time::Instant::now();
-        let method_name = req.method.clone();
-        let decision = crate::agent_control::classify_rpc_policy(&req.method, &req.params);
-        let supplied_grant = req
-            .approval_grant_id
-            .clone()
-            .or_else(|| caller.approval_grant_id.clone());
-        let summary_text = crate::agent_control::summarize_rpc_request(&req.method, &req.params);
+        let needs_audit = !caller.is_human() || req.method == "vault.secret.requestFromUser";
+        let started = needs_audit.then(std::time::Instant::now);
+        let method_name = if needs_audit {
+            req.method.clone()
+        } else {
+            String::new()
+        };
+        let decision = if needs_audit {
+            Some(crate::agent_control::classify_rpc_policy(
+                &req.method,
+                &req.params,
+            ))
+        } else {
+            None
+        };
+        let supplied_grant = if !caller.is_human() {
+            req.approval_grant_id
+                .clone()
+                .or_else(|| caller.approval_grant_id.clone())
+        } else {
+            None
+        };
+        let summary_text = if needs_audit {
+            crate::agent_control::summarize_rpc_request(&req.method, &req.params)
+        } else {
+            String::new()
+        };
 
         let record_and_emit = |outcome: ControlAuditOutcome, grant: Option<String>| {
-            if !caller.is_human() || method_name == "vault.secret.requestFromUser" {
-                let dur = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            if needs_audit && let Some(ref dec) = decision {
+                let dur = started
+                    .map(|s| u64::try_from(s.elapsed().as_millis()).unwrap_or(u64::MAX))
+                    .unwrap_or(0);
                 let entry = self.agent_control.record_audit_entry(
                     &caller,
                     &method_name,
-                    decision.tier,
+                    dec.tier,
                     outcome,
                     dur,
                     summary_text.clone(),
@@ -570,7 +715,9 @@ impl HarpiaRuntime {
 
         // Enforce central fail-closed Agent Control Policy for all non-human callers.
         let mut used_approval_grant: Option<String> = None;
-        if !caller.is_human() {
+        if !caller.is_human()
+            && let Some(ref decision) = decision
+        {
             match decision.tier {
                 AgentPolicyTier::AutoAllow | AgentPolicyTier::WorkspaceScoped => {}
                 AgentPolicyTier::HardDeny => {
@@ -767,7 +914,10 @@ impl HarpiaRuntime {
                     Ok(p) => {
                         let reg = ProfileRegistry::new(self.instance_dir.clone());
                         match reg.switch_profile(&p.id) {
-                            Ok(idx) => serialize_ok(req.id, &idx),
+                            Ok(idx) => {
+                                self.invalidate_active_profile_cache();
+                                serialize_ok(req.id, &idx)
+                            }
                             Err(err) => RpcResponse::failure(
                                 req.id,
                                 RpcErrorCode::InvalidParams,
@@ -962,6 +1112,73 @@ impl HarpiaRuntime {
                     }
                 }
             }
+            "file.browseHostDir" => {
+                let raw_path = req
+                    .params
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let home_dir = std::env::var("HOME")
+                    .or_else(|_| std::env::var("USERPROFILE"))
+                    .unwrap_or_else(|_| "/".to_owned());
+                let expanded = if raw_path.is_empty() || raw_path == "~" {
+                    std::path::PathBuf::from(&home_dir)
+                } else if let Some(rest) = raw_path.strip_prefix("~/") {
+                    std::path::PathBuf::from(&home_dir).join(rest)
+                } else {
+                    std::path::PathBuf::from(raw_path)
+                };
+                let target = std::fs::canonicalize(&expanded).unwrap_or(expanded);
+                match std::fs::read_dir(&target) {
+                    Ok(read_dir) => {
+                        let mut entries = Vec::new();
+                        for entry in read_dir.flatten() {
+                            let name = entry.file_name().to_string_lossy().to_string();
+                            let sym_meta = std::fs::symlink_metadata(entry.path()).ok();
+                            let is_symlink = sym_meta
+                                .as_ref()
+                                .map(|m| m.file_type().is_symlink())
+                                .unwrap_or(false);
+                            let is_directory = if is_symlink {
+                                std::fs::metadata(entry.path())
+                                    .map(|m| m.is_dir())
+                                    .unwrap_or(false)
+                            } else {
+                                sym_meta.map(|m| m.is_dir()).unwrap_or(false)
+                            };
+                            entries.push(serde_json::json!({
+                                "name": name,
+                                "isDirectory": is_directory,
+                                "isSymlink": is_symlink,
+                            }));
+                        }
+                        entries.sort_by(|a, b| {
+                            let ad = a["isDirectory"].as_bool().unwrap_or(false);
+                            let bd = b["isDirectory"].as_bool().unwrap_or(false);
+                            bd.cmp(&ad).then_with(|| {
+                                let an = a["name"].as_str().unwrap_or("").to_lowercase();
+                                let bn = b["name"].as_str().unwrap_or("").to_lowercase();
+                                an.cmp(&bn)
+                            })
+                        });
+                        let path_flavor = if cfg!(windows) { "win32" } else { "posix" };
+                        RpcResponse::success(
+                            req.id,
+                            serde_json::json!({
+                                "resolvedPath": target.to_string_lossy().to_string(),
+                                "entries": entries,
+                                "pathFlavor": path_flavor,
+                            }),
+                        )
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InternalError,
+                        format!("Failed to browse {}: {err}", target.display()),
+                    ),
+                }
+            }
             "file.listDir" => self.with_wm_params::<ListDirParams, _>(req, |wm, p| {
                 let ws = wm
                     .storage()
@@ -1109,7 +1326,7 @@ impl HarpiaRuntime {
                     branch.as_deref(),
                 ))
             }),
-            "agent.catalog" => serialize_ok(req.id, &builtin_agent_catalog()),
+            "agent.catalog" => serialize_ok(req.id, builtin_agent_catalog_ref()),
             "agent.installed" => serialize_ok(req.id, &detect_installed_agents()),
             "agent.launch" => self.handle_agent_launch(req),
             "account.list" => {
@@ -1235,6 +1452,24 @@ impl HarpiaRuntime {
             "vault.apikey.delete" => self.handle_vault_rpc::<DeleteApiKeyParams, _>(req, |v, p| {
                 v.api_keys.delete_key(&p.id).map_err(|e| e.to_string())
             }),
+            "vault.sandbox.status" => {
+                let backend = if cfg!(target_os = "macos") {
+                    "seatbelt"
+                } else if cfg!(target_os = "linux") {
+                    "bubblewrap"
+                } else {
+                    "appcontainer"
+                };
+                RpcResponse::success(
+                    req.id,
+                    serde_json::json!({
+                        "enabled": true,
+                        "available": true,
+                        "platform": std::env::consts::OS,
+                        "backend": backend,
+                    }),
+                )
+            }
             "vault.shield.check" => {
                 match serde_json::from_value::<FileGuardCheckParams>(req.params) {
                     Ok(p) => serialize_ok(req.id, &evaluate_file_guard(&p)),
@@ -1605,6 +1840,20 @@ impl HarpiaRuntime {
                     rt.extensions()?.install_skill(p).map_err(|e| e.to_string())
                 }),
             "skills.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                let active_dir = rt.active_profile_dir()?;
+                // Fast path: if extensions.db is not open yet and no skills/ directory exists,
+                // avoid opening/validating extensions.db just to return an empty list.
+                if !active_dir.join("skills").exists() {
+                    let has_cached_ext = rt
+                        .extensions
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|(d, _)| *d == active_dir))
+                        .unwrap_or(false);
+                    if !has_cached_ext {
+                        return Ok(Vec::new());
+                    }
+                }
                 rt.extensions()?.list_skills().map_err(|e| e.to_string())
             }),
             "mcp.server.add" => {
@@ -4562,7 +4811,7 @@ fn pty_err_response(id: String, err: PtyError) -> RpcResponse {
     RpcResponse::failure(id, code, err.to_string())
 }
 
-fn serialize_ok<T: serde::Serialize>(id: String, value: &T) -> RpcResponse {
+fn serialize_ok<T: serde::Serialize + ?Sized>(id: String, value: &T) -> RpcResponse {
     match serde_json::to_value(value) {
         Ok(val) => RpcResponse::success(id, val),
         Err(err) => RpcResponse::failure(

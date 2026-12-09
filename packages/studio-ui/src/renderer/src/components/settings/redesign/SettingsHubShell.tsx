@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   ArrowLeft,
@@ -44,11 +44,16 @@ const loadSettingsDetailSections = () =>
   import('./SettingsDetailSections').then((m) => ({ default: m.SettingsDetailSections }))
 const loadLogsMetricsPane = () => import('./LogsMetricsPane')
 
+declare const __HARPIA_CHANNEL__: string | undefined
+const HARPIA_CHANNEL = typeof __HARPIA_CHANNEL__ === 'string' ? __HARPIA_CHANNEL__ : 'prod'
+const SHOW_LOGS_METRICS =
+  import.meta.env.DEV || HARPIA_CHANNEL === 'dev' || HARPIA_CHANNEL === 'preview'
+
 const LazyQuickSetupPanel = lazy(loadQuickSetupPanel)
 const LazyHarpiaCliSettingsPage = lazy(loadHarpiaCliPage)
 const LazyMcpPluginsHubPage = lazy(loadMcpPluginsPage)
 const LazySettingsDetailSections = lazy(loadSettingsDetailSections)
-const LazyLogsMetricsPane = import.meta.env.DEV ? lazy(loadLogsMetricsPane) : null
+const LazyLogsMetricsPane = SHOW_LOGS_METRICS ? lazy(loadLogsMetricsPane) : null
 
 function prefetchHubChunk(hubId: SettingsHubId, firstSectionId?: string): void {
   if (hubId === 'quick-setup') {
@@ -63,7 +68,7 @@ function prefetchHubChunk(hubId: SettingsHubId, firstSectionId?: string): void {
     void loadMcpPluginsPage().catch(() => {})
     return
   }
-  if (hubId === 'logs-metrics' && import.meta.env.DEV) {
+  if (hubId === 'logs-metrics' && SHOW_LOGS_METRICS) {
     void loadLogsMetricsPane().catch(() => {})
     return
   }
@@ -96,9 +101,11 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
   const shortcutsHubShortcut = useOptionalShortcutLabel('app.shortcuts')
   const commandPaletteShortcut = useOptionalShortcutLabel('app.commandPalette')
 
+  const initialTargetSection =
+    model.settingsNavigationTarget?.pane ?? model.activeSectionId
   const initialHub: SettingsHubId =
     model.settingsNavigationTarget != null
-      ? (resolveHubIdForSection(model.activeSectionId) ?? 'quick-setup')
+      ? (resolveHubIdForSection(initialTargetSection) ?? 'quick-setup')
       : 'quick-setup'
 
   const [activeHubId, setActiveHubId] = useState<SettingsHubId>(initialHub)
@@ -115,47 +122,70 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
       : null
   )
   const [projectsOpen, setProjectsOpen] = useState<boolean>(
-    isProjectOrBotSection(model.activeSectionId)
+    isProjectOrBotSection(initialTargetSection)
   )
   const [activeDetailSectionId, setActiveDetailSectionId] = useState<string>(
-    model.activeSectionId || 'agents'
+    initialTargetSection || 'agents'
   )
   const [isProjectMode, setIsProjectMode] = useState<boolean>(
-    isProjectOrBotSection(model.activeSectionId)
+    isProjectOrBotSection(initialTargetSection)
   )
-  const [mcpPluginsView, setMcpPluginsView] = useState<'plugins' | 'mcp'>('plugins')
+  const [mcpPluginsView, setMcpPluginsView] = useState<'plugins' | 'mcp'>(
+    initialTargetSection === 'mcp-servers' ? 'mcp' : 'plugins'
+  )
+  // Keep sidebar active highlight & accordion state urgent while deferring heavy right-pane switches.
+  const paneTarget = useMemo(
+    () => ({
+      activeHubId,
+      activeDetailSectionId,
+      isProjectMode,
+      mcpPluginsView
+    }),
+    [activeDetailSectionId, activeHubId, isProjectMode, mcpPluginsView]
+  )
+  const deferredPane = useDeferredValue(paneTarget)
+  const lastConsumedNavTickRef = useRef<number>(model.pendingNavRequestTick)
+  const lastConsumedTargetRef = useRef(model.settingsNavigationTarget)
 
   useEffect(() => {
     if (!model.activeSectionId) {
       return
     }
+    const tickAdvanced = model.pendingNavRequestTick > lastConsumedNavTickRef.current
+    const targetChanged =
+      model.settingsNavigationTarget != null &&
+      model.settingsNavigationTarget !== lastConsumedTargetRef.current
+    if (!tickAdvanced && !targetChanged) {
+      return
+    }
+    lastConsumedNavTickRef.current = model.pendingNavRequestTick
+    lastConsumedTargetRef.current = model.settingsNavigationTarget
+
     if (isProjectOrBotSection(model.activeSectionId)) {
       setIsProjectMode(true)
       setProjectsOpen(true)
       setActiveDetailSectionId(model.activeSectionId)
       return
     }
-    if (model.pendingNavRequestTick > 0 || model.settingsNavigationTarget != null) {
-      const mappedHub = resolveHubIdForSection(model.activeSectionId)
-      if (mappedHub) {
-        setIsProjectMode(false)
-        setActiveHubId(mappedHub)
-        setActiveDetailSectionId(model.activeSectionId)
-        if (mappedHub === 'mcp-plugins') {
-          setMcpPluginsView(model.activeSectionId === 'mcp-servers' ? 'mcp' : 'plugins')
-        }
-        if (
-          mappedHub !== 'quick-setup' &&
-          mappedHub !== 'logs-metrics' &&
-          mappedHub !== 'harpia-cli' &&
-          mappedHub !== 'secrets-vault' &&
-          mappedHub !== 'ai-memory' &&
-          mappedHub !== 'global-rules' &&
-          mappedHub !== 'orchestration' &&
-          mappedHub !== 'shortcuts'
-        ) {
-          setOpenHubId(mappedHub)
-        }
+    const mappedHub = resolveHubIdForSection(model.activeSectionId)
+    if (mappedHub) {
+      setIsProjectMode(false)
+      setActiveHubId(mappedHub)
+      setActiveDetailSectionId(model.activeSectionId)
+      if (mappedHub === 'mcp-plugins') {
+        setMcpPluginsView(model.activeSectionId === 'mcp-servers' ? 'mcp' : 'plugins')
+      }
+      if (
+        mappedHub !== 'quick-setup' &&
+        mappedHub !== 'logs-metrics' &&
+        mappedHub !== 'harpia-cli' &&
+        mappedHub !== 'secrets-vault' &&
+        mappedHub !== 'ai-memory' &&
+        mappedHub !== 'global-rules' &&
+        mappedHub !== 'orchestration' &&
+        mappedHub !== 'shortcuts'
+      ) {
+        setOpenHubId(mappedHub)
       }
     }
   }, [model.activeSectionId, model.pendingNavRequestTick, model.settingsNavigationTarget])
@@ -201,11 +231,15 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
       if (sections.length === 1) {
         setOpenHubId(null)
         setActiveDetailSectionId(sections[0].id)
-        void actions.scrollToSection(sections[0].id)
+        startTransition(() => {
+          void actions.scrollToSection(sections[0].id)
+        })
       } else if (sections.length > 1) {
         setOpenHubId(hubId)
         setActiveDetailSectionId(sections[0].id)
-        void actions.scrollToSection(sections[0].id)
+        startTransition(() => {
+          void actions.scrollToSection(sections[0].id)
+        })
       } else {
         setOpenHubId(null)
       }
@@ -249,7 +283,9 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
         setActiveHubId(hubId)
         setOpenHubId(null)
         setActiveDetailSectionId(target)
-        void actions.scrollToSection(target)
+        startTransition(() => {
+          void actions.scrollToSection(target)
+        })
         return
       }
 
@@ -271,7 +307,9 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
         : (sections[0]?.id ?? hub.defaultDetailSectionId ?? 'general')
       setActiveHubId(hubId)
       setActiveDetailSectionId(nextSectionId)
-      void actions.scrollToSection(nextSectionId)
+      startTransition(() => {
+        void actions.scrollToSection(nextSectionId)
+      })
     },
     [actions, activeDetailSectionId, activeHubId, isProjectMode, openHubId, sectionsByHub]
   )
@@ -282,7 +320,9 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
       setActiveHubId(hubId)
       setOpenHubId(hubId)
       setActiveDetailSectionId(sectionId)
-      void actions.scrollToSection(sectionId)
+      startTransition(() => {
+        void actions.scrollToSection(sectionId)
+      })
     },
     [actions]
   )
@@ -293,7 +333,9 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
       setProjectsOpen(true)
       setOpenHubId(null)
       setActiveDetailSectionId(sectionId)
-      void actions.scrollToSection(sectionId)
+      startTransition(() => {
+        void actions.scrollToSection(sectionId)
+      })
     },
     [actions]
   )
@@ -810,7 +852,7 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
           )}
         </nav>
 
-        {import.meta.env.DEV ? (
+        {SHOW_LOGS_METRICS ? (
           <div className="shrink-0 border-t border-border bg-sidebar p-2">
             <button
               type="button"
@@ -836,7 +878,7 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
               />
               <span className="min-w-0 flex-1 truncate">Logs &amp; Metrics</span>
               <span className="rounded-md border border-harpia-rust-ring bg-harpia-rust-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-harpia-rust-ink">
-                DEV
+                {HARPIA_CHANNEL === 'preview' ? 'PREVIEW' : 'DEV'}
               </span>
             </button>
           </div>
@@ -935,28 +977,33 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
                   : 'max-w-[840px]'
             )}
           >
-            {isProjectMode ? (
+            {deferredPane.isProjectMode ? (
               <Suspense
                 fallback={
                   <DelayedSettingsPaneSkeleton variant="form" label="Loading project settings" />
                 }
               >
-                <LazySettingsDetailSections context={context} sectionId={activeDetailSectionId} />
+                <LazySettingsDetailSections
+                  context={context}
+                  sectionId={deferredPane.activeDetailSectionId}
+                />
               </Suspense>
-            ) : activeHubId === 'mcp-plugins' ? (
+            ) : deferredPane.activeHubId === 'mcp-plugins' ? (
               <Suspense
                 fallback={
                   <DelayedSettingsPaneSkeleton
-                    variant={mcpPluginsView === 'mcp' ? 'mcp' : 'plugins'}
+                    variant={deferredPane.mcpPluginsView === 'mcp' ? 'mcp' : 'plugins'}
                     label={
-                      mcpPluginsView === 'mcp' ? 'Loading MCP servers' : 'Loading plugins'
+                      deferredPane.mcpPluginsView === 'mcp'
+                        ? 'Loading MCP servers'
+                        : 'Loading plugins'
                     }
                   />
                 }
               >
-                <LazyMcpPluginsHubPage activeView={mcpPluginsView} />
+                <LazyMcpPluginsHubPage activeView={deferredPane.mcpPluginsView} />
               </Suspense>
-            ) : activeHubId === 'harpia-cli' ? (
+            ) : deferredPane.activeHubId === 'harpia-cli' ? (
               <Suspense
                 fallback={
                   <DelayedSettingsPaneSkeleton variant="cli" label="Loading Harpia CLI" />
@@ -964,7 +1011,9 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
               >
                 <LazyHarpiaCliSettingsPage />
               </Suspense>
-            ) : import.meta.env.DEV && activeHubId === 'logs-metrics' && LazyLogsMetricsPane ? (
+            ) : SHOW_LOGS_METRICS &&
+              deferredPane.activeHubId === 'logs-metrics' &&
+              LazyLogsMetricsPane ? (
               <Suspense
                 fallback={
                   <DelayedSettingsPaneSkeleton
@@ -975,11 +1024,11 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
               >
                 <LazyLogsMetricsPane />
               </Suspense>
-            ) : activeHubId === 'quick-setup' ? (
+            ) : deferredPane.activeHubId === 'quick-setup' ? (
               <>
                 <div className="space-y-1">
                   <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                    {activeHub.title}
+                    {getHubById('quick-setup').title}
                   </h1>
                   <p className="text-sm text-muted-foreground">
                     Essentials first. Everything else lives in the sidebar.
@@ -1004,12 +1053,15 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
               <Suspense
                 fallback={
                   <DelayedSettingsPaneSkeleton
-                    variant={resolveSettingsSkeletonVariant(activeDetailSectionId)}
+                    variant={resolveSettingsSkeletonVariant(deferredPane.activeDetailSectionId)}
                     label="Loading settings section"
                   />
                 }
               >
-                <LazySettingsDetailSections context={context} sectionId={activeDetailSectionId} />
+                <LazySettingsDetailSections
+                  context={context}
+                  sectionId={deferredPane.activeDetailSectionId}
+                />
               </Suspense>
             )}
           </div>

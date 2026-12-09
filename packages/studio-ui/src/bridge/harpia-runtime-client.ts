@@ -11,6 +11,7 @@ import {
 import { HarpiaAgentSessionManager } from './harpia-agent-sessions'
 import { recordRpcCall } from './harpia-telemetry'
 import { GLOBAL_RULES_TARGETS } from '../shared/global-rules/global-rules-types'
+import { handleExtendedRuntimeRpc } from './harpia-runtime-rpc-extended'
 
 export interface HarpiaRuntimeClientOptions {
   transport: HarpiaTransport
@@ -60,11 +61,12 @@ function ok<T>(result: T, runtimeId = 'harpia-local-runtime'): RuntimeRpcRespons
   } as RuntimeRpcResponse<T>
 }
 
-function err(code: string, message: string): RuntimeRpcResponse<never> {
+function err(code: string, message: string, runtimeId = 'harpia-local-runtime'): RuntimeRpcResponse<never> {
   return {
     id: `harpia-err-${Date.now()}`,
     ok: false,
-    error: { code, message }
+    error: { code, message },
+    _meta: { runtimeId }
   } as RuntimeRpcResponse<never>
 }
 
@@ -125,6 +127,17 @@ export class HarpiaRuntimeClient {
     projects: RawProject[]
     workspaces: RawWorkspace[]
   }> | null = null
+  private workspaceIndexCache: {
+    expiresAt: number
+    data: { projects: RawProject[]; workspaces: RawWorkspace[] }
+  } | null = null
+  private readonly rpcCache = new Map<string, { expiresAt: number; value: unknown }>()
+  private readonly rpcInFlight = new Map<string, Promise<unknown>>()
+  private readonly rpcCacheGen = new Map<string, number>()
+  private workspaceIndexGen = 0
+  private cachedUiState: Record<string, unknown> | null = null
+  private uiStatePersistScheduled = false
+  private cachedInstalledBundledSkills: string[] | null = null
 
   readonly statusOwner = {
     read: (): RuntimeHostStatusSnapshot | null => this.cachedStatus,
@@ -180,10 +193,177 @@ export class HarpiaRuntimeClient {
     // Shared HarpiaTransport stays alive across renderer remounts.
   }
 
-  private refreshWorkspaceIndex(): Promise<{ projects: RawProject[]; workspaces: RawWorkspace[] }> {
-    if (this.refreshWorkspaceIndexPromise) {
+  async getProjectsRaw(force = false): Promise<RawProject[]> {
+    const { projects } = await this.refreshWorkspaceIndex(force)
+    return projects
+  }
+
+  private bumpCacheGen(key: string): number {
+    const next = (this.rpcCacheGen.get(key) ?? 0) + 1
+    this.rpcCacheGen.set(key, next)
+    return next
+  }
+
+  private cachedFetch<T>(
+    key: string,
+    ttlMs: number,
+    fetcher: () => Promise<T>,
+    force = false
+  ): Promise<T> {
+    const now = Date.now()
+    if (!force) {
+      const hit = this.rpcCache.get(key)
+      if (hit && hit.expiresAt > now) {
+        return Promise.resolve(hit.value as T)
+      }
+      const existing = this.rpcInFlight.get(key)
+      if (existing) {
+        return existing as Promise<T>
+      }
+    }
+    const gen = force ? this.bumpCacheGen(key) : (this.rpcCacheGen.get(key) ?? 0)
+    const promise = fetcher()
+      .then((value) => {
+        if (ttlMs > 0 && (this.rpcCacheGen.get(key) ?? 0) === gen) {
+          this.rpcCache.set(key, {
+            expiresAt: Number.isFinite(ttlMs) ? Date.now() + ttlMs : Number.POSITIVE_INFINITY,
+            value
+          })
+        }
+        return value
+      })
+      .finally(() => {
+        if (this.rpcInFlight.get(key) === promise) {
+          this.rpcInFlight.delete(key)
+        }
+      })
+    this.rpcInFlight.set(key, promise)
+    return promise
+  }
+
+  private invalidateCache(...prefixes: string[]): void {
+    const matchingKeys = new Set<string>(prefixes)
+    for (const key of this.rpcCache.keys()) {
+      if (prefixes.some((prefix) => key === prefix || key.startsWith(`${prefix}:`))) {
+        matchingKeys.add(key)
+      }
+    }
+    for (const key of this.rpcInFlight.keys()) {
+      if (prefixes.some((prefix) => key === prefix || key.startsWith(`${prefix}:`))) {
+        matchingKeys.add(key)
+      }
+    }
+    for (const key of matchingKeys) {
+      this.rpcCache.delete(key)
+      this.rpcInFlight.delete(key)
+      this.bumpCacheGen(key)
+    }
+  }
+
+  private invalidateCachesForMutation(method: string): void {
+    const isRead =
+      /\.(list|get|read|show|search|discover|status|check|preview|scan|history|diff|stat|info|catalog|runs)$/i.test(
+        method
+      )
+    if (isRead) return
+    if (method.startsWith('profile.') || method.startsWith('profiles.')) {
+      this.workspaceIndexGen += 1
+      this.workspaceIndexCache = null
+      this.refreshWorkspaceIndexPromise = null
+      this.workspaceByPath.clear()
+      this.workspaceById.clear()
+      this.rpcCache.clear()
+      this.rpcInFlight.clear()
+      for (const key of Array.from(this.rpcCacheGen.keys())) {
+        this.bumpCacheGen(key)
+      }
+      this.agentSessions.invalidateCatalogCache()
+      return
+    }
+    if (
+      method.startsWith('repo.') ||
+      method.startsWith('project.') ||
+      method.startsWith('folderWorkspace.') ||
+      method.startsWith('worktree.') ||
+      method.startsWith('workspace.')
+    ) {
+      this.workspaceIndexGen += 1
+      this.workspaceIndexCache = null
+      this.refreshWorkspaceIndexPromise = null
+    }
+    if (method.startsWith('bot.') || method.startsWith('bots.')) {
+      this.invalidateCache('bots.list')
+    }
+    if (method.startsWith('account.') || method.startsWith('accounts.')) {
+      this.invalidateCache('accounts.list')
+    }
+    if (method.startsWith('skills.') || method.startsWith('plugin.') || method.startsWith('plugins.')) {
+      this.invalidateCache('skills.list', 'skills.planBundledOrca')
+    }
+    if (method.startsWith('settings.')) {
+      this.invalidateCache('settings.get')
+    }
+  }
+
+  private getSystemInfoCached(): Promise<Record<string, unknown>> {
+    return this.cachedFetch(
+      'system.info',
+      Number.POSITIVE_INFINITY,
+      () =>
+        this.transport.call('system.info' as never, {} as never) as Promise<
+          Record<string, unknown>
+        >
+    )
+  }
+
+  private getSkillsListCached(force = false): Promise<Array<Record<string, unknown>>> {
+    return this.cachedFetch(
+      'skills.list',
+      5_000,
+      async () => {
+        const res = (await this.transport
+          .call('skills.list' as never, {} as never)
+          .catch(() => [])) as
+          | { skills?: Array<Record<string, unknown>> }
+          | Array<Record<string, unknown>>
+        return Array.isArray(res) ? res : Array.isArray(res?.skills) ? res.skills : []
+      },
+      force
+    )
+  }
+
+  private getAgentCatalogCached(
+    force = false
+  ): Promise<{ agents?: Array<{ id?: string; installed?: boolean }> }> {
+    return this.cachedFetch(
+      'agent.catalog',
+      30_000,
+      async () => {
+        const res = (await this.transport
+          .call('agent.catalog' as never, {} as never)
+          .catch(() => null)) as
+          | { agents?: Array<{ id?: string; installed?: boolean }> }
+          | Array<{ id?: string; installed?: boolean }>
+          | null
+        if (Array.isArray(res)) {
+          return { agents: res }
+        }
+        return res ?? { agents: [] }
+      },
+      force
+    )
+  }
+
+  private refreshWorkspaceIndex(
+    force = false
+  ): Promise<{ projects: RawProject[]; workspaces: RawWorkspace[] }> {
+    if (!force && this.workspaceIndexCache && this.workspaceIndexCache.expiresAt > Date.now()) {
+      return Promise.resolve(this.workspaceIndexCache.data)
+    }
+    if (!force && this.refreshWorkspaceIndexPromise) {
       return this.refreshWorkspaceIndexPromise
     }
+    const gen = force ? ++this.workspaceIndexGen : this.workspaceIndexGen
     const inFlight = Promise.all([
       this.transport.call('project.list' as never, {} as never) as Promise<
         { projects?: RawProject[] } | RawProject[]
@@ -197,14 +377,18 @@ export class HarpiaRuntimeClient {
         const workspaces = Array.isArray(workspacesRes)
           ? workspacesRes
           : (workspacesRes?.workspaces ?? [])
-        this.workspaceByPath.clear()
-        this.workspaceById.clear()
-        for (const ws of workspaces) {
-          this.workspaceByPath.set(ws.path, ws)
-          this.workspaceById.set(ws.id, ws)
-          this.workspaceById.set(`${ws.projectId}::${ws.path}`, ws)
+        const data = { projects, workspaces }
+        if (this.workspaceIndexGen === gen) {
+          this.workspaceByPath.clear()
+          this.workspaceById.clear()
+          for (const ws of workspaces) {
+            this.workspaceByPath.set(ws.path, ws)
+            this.workspaceById.set(ws.id, ws)
+            this.workspaceById.set(`${ws.projectId}::${ws.path}`, ws)
+          }
+          this.workspaceIndexCache = { expiresAt: Date.now() + 15_000, data }
         }
-        return { projects, workspaces }
+        return data
       })
       .finally(() => {
         if (this.refreshWorkspaceIndexPromise === inFlight) {
@@ -265,76 +449,86 @@ export class HarpiaRuntimeClient {
   private async callInner(
     method: string,
     params?: unknown,
-    _opts?: { timeoutMs?: number; force?: boolean; expectedConnectionEpoch?: number }
+    opts?: { timeoutMs?: number; force?: boolean; expectedConnectionEpoch?: number }
   ): Promise<RuntimeRpcResponse<unknown>> {
     const p = (params ?? {}) as Record<string, unknown>
     try {
       switch (method) {
         case 'status.get': {
-          const info = (await this.transport.call('system.info' as never, {} as never)) as Record<
-            string,
-            unknown
-          >
-          const rawOs = String(info?.os ?? 'linux').toLowerCase()
-          const hostPlatform =
-            rawOs === 'macos' || rawOs === 'darwin'
-              ? 'darwin'
-              : rawOs === 'windows' || rawOs === 'win32'
-                ? 'win32'
-                : 'linux'
-          const status = {
-            ready: true,
-            runtimeId: 'harpia-local-runtime',
-            rendererGraphEpoch: 1,
-            graphStatus: 'ready' as const,
-            authoritativeWindowId: 1,
-            desktopWindowStatus: 'available' as const,
-            liveTabCount: 0,
-            liveLeafCount: 0,
-            runtimeProtocolVersion: RUNTIME_PROTOCOL_VERSION,
-            protocolVersion: RUNTIME_PROTOCOL_VERSION,
-            serverProtocolVersion: RUNTIME_PROTOCOL_VERSION,
-            capabilities: [...HARPIA_RUNTIME_CAPABILITIES],
-            appVersion: String(info?.version ?? '0.1.0'),
-            hostPlatform,
-            machineName: 'Harpia Local',
-            app: {
-              running: true,
-              version: String(info?.version ?? '0.1.0'),
-              platform: hostPlatform,
-              arch: String(info?.arch ?? 'x86_64')
-            },
-            runtime: {
-              id: 'harpia-local-runtime',
-              version: String(info?.version ?? '0.1.0'),
-              platform: hostPlatform,
-              protocolVersion: RUNTIME_PROTOCOL_VERSION,
-              capabilities: {
-                nativeChat: 1,
-                transcriptPending: 1,
-                transcriptSourceOrder: 1,
-                linkedItems: 1
+          const status = await this.cachedFetch(
+            'status.get',
+            3_000,
+            async () => {
+              const info = await this.getSystemInfoCached()
+              const rawOs = String(info?.os ?? 'linux').toLowerCase()
+              const hostPlatform =
+                rawOs === 'macos' || rawOs === 'darwin'
+                  ? 'darwin'
+                  : rawOs === 'windows' || rawOs === 'win32'
+                    ? 'win32'
+                    : 'linux'
+              const nextStatus = {
+                ready: true,
+                runtimeId: 'harpia-local-runtime',
+                rendererGraphEpoch: 1,
+                graphStatus: 'ready' as const,
+                authoritativeWindowId: 1,
+                desktopWindowStatus: 'available' as const,
+                liveTabCount: 0,
+                liveLeafCount: 0,
+                runtimeProtocolVersion: RUNTIME_PROTOCOL_VERSION,
+                protocolVersion: RUNTIME_PROTOCOL_VERSION,
+                serverProtocolVersion: RUNTIME_PROTOCOL_VERSION,
+                capabilities: [...HARPIA_RUNTIME_CAPABILITIES],
+                appVersion: String(info?.version ?? '0.1.0'),
+                hostPlatform,
+                machineName: 'Harpia Local',
+                app: {
+                  running: true,
+                  version: String(info?.version ?? '0.1.0'),
+                  platform: hostPlatform,
+                  arch: String(info?.arch ?? 'x86_64')
+                },
+                runtime: {
+                  id: 'harpia-local-runtime',
+                  version: String(info?.version ?? '0.1.0'),
+                  platform: hostPlatform,
+                  protocolVersion: RUNTIME_PROTOCOL_VERSION,
+                  capabilities: {
+                    nativeChat: 1,
+                    transcriptPending: 1,
+                    transcriptSourceOrder: 1,
+                    linkedItems: 1
+                  }
+                },
+                graph: { ready: true }
               }
+              this.statusSequence += 1
+              const snapshot: RuntimeHostStatusSnapshot = {
+                environmentId: this.environmentId,
+                pairingRevision: this.pairingRevision,
+                sequence: this.statusSequence,
+                checkedAt: Date.now(),
+                status: nextStatus as unknown as RuntimeHostStatusSnapshot['status'],
+                verification: 'verified',
+                transport: 'ready'
+              }
+              this.cachedStatus = snapshot
+              this.publishStatus?.(snapshot)
+              return nextStatus
             },
-            graph: { ready: true }
-          }
-          this.statusSequence += 1
-          const snapshot: RuntimeHostStatusSnapshot = {
-            environmentId: this.environmentId,
-            pairingRevision: this.pairingRevision,
-            sequence: this.statusSequence,
-            checkedAt: Date.now(),
-            status: status as unknown as RuntimeHostStatusSnapshot['status'],
-            verification: 'verified',
-            transport: 'ready'
-          }
-          this.cachedStatus = snapshot
-          this.publishStatus?.(snapshot)
+            opts?.force === true
+          )
           return ok(status)
         }
 
+        case 'project.list': {
+          const projects = await this.getProjectsRaw(opts?.force === true)
+          return ok({ projects })
+        }
+
         case 'repo.list': {
-          const { projects } = await this.refreshWorkspaceIndex()
+          const { projects } = await this.refreshWorkspaceIndex(opts?.force === true)
           return ok({ repos: projects.map(mapProjectToRepo) })
         }
 
@@ -344,14 +538,16 @@ export class HarpiaRuntimeClient {
             name: typeof p.displayName === 'string' && p.displayName.trim() ? p.displayName.trim() : undefined
           } as never)) as { project?: RawProject } & RawProject
           const project = added.project ?? added
-          await this.refreshWorkspaceIndex()
+          this.workspaceIndexCache = null
+          await this.refreshWorkspaceIndex(true)
           return ok({ repo: mapProjectToRepo(project) })
         }
 
         case 'repo.remove': {
           const id = String(p.repo ?? p.repoId ?? p.id ?? '')
           await this.transport.call('project.remove' as never, { id } as never)
-          await this.refreshWorkspaceIndex()
+          this.workspaceIndexCache = null
+          await this.refreshWorkspaceIndex(true)
           return ok({ removed: true })
         }
 
@@ -400,17 +596,33 @@ export class HarpiaRuntimeClient {
         }
 
         case 'workspacePorts.scan': {
-          const ports = await this.transport
-            .call('terminal.ports' as never, {} as never)
-            .catch(() => [])
-          return ok({ ports: Array.isArray(ports) ? ports : [] })
+          const ports = await this.cachedFetch(
+            'workspacePorts.scan',
+            2_500,
+            async () => {
+              const raw = await this.transport
+                .call('terminal.ports' as never, {} as never)
+                .catch(() => [])
+              return Array.isArray(raw) ? raw : []
+            },
+            opts?.force === true
+          )
+          return ok({ ports })
         }
 
         case 'accounts.list': {
-          const accounts = await this.transport
-            .call('account.list' as never, {} as never)
-            .catch(() => [])
-          return ok({ accounts: Array.isArray(accounts) ? accounts : [] })
+          const accounts = await this.cachedFetch(
+            'accounts.list',
+            3_000,
+            async () => {
+              const raw = await this.transport
+                .call('account.list' as never, {} as never)
+                .catch(() => [])
+              return Array.isArray(raw) ? raw : []
+            },
+            opts?.force === true
+          )
+          return ok({ accounts })
         }
 
         case 'ssh.listTargetSummaries':
@@ -510,7 +722,8 @@ export class HarpiaRuntimeClient {
               : {})
           } as never)) as { workspace?: RawWorkspace } & RawWorkspace
           const ws = created.workspace ?? created
-          await this.refreshWorkspaceIndex()
+          this.workspaceIndexCache = null
+          await this.refreshWorkspaceIndex(true)
           return ok({ worktree: mapWorkspaceToWorktree(ws) })
         }
 
@@ -518,7 +731,8 @@ export class HarpiaRuntimeClient {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreeId ?? p.id)
           if (wsId) {
             await this.transport.call('workspace.archive' as never, { id: wsId } as never)
-            await this.refreshWorkspaceIndex()
+            this.workspaceIndexCache = null
+            await this.refreshWorkspaceIndex(true)
           }
           return ok({ archived: true })
         }
@@ -527,7 +741,8 @@ export class HarpiaRuntimeClient {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreeId ?? p.id)
           if (wsId) {
             await this.transport.call('workspace.restore' as never, { id: wsId } as never)
-            await this.refreshWorkspaceIndex()
+            this.workspaceIndexCache = null
+            await this.refreshWorkspaceIndex(true)
           }
           return ok({ restored: true })
         }
@@ -538,7 +753,8 @@ export class HarpiaRuntimeClient {
           if (wsId) {
             const rpc = p.archive === true ? 'workspace.archive' : 'workspace.deletePermanent'
             await this.transport.call(rpc as never, { id: wsId } as never)
-            await this.refreshWorkspaceIndex()
+            this.workspaceIndexCache = null
+            await this.refreshWorkspaceIndex(true)
           }
           return ok({ removed: true })
         }
@@ -547,6 +763,7 @@ export class HarpiaRuntimeClient {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreeId)
           if (wsId) {
             await this.transport.call('workspace.sleep' as never, { id: wsId, sleeping: true } as never)
+            this.workspaceIndexCache = null
           }
           return ok({ outcome: 'slept' })
         }
@@ -555,6 +772,7 @@ export class HarpiaRuntimeClient {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreeId)
           if (wsId) {
             await this.transport.call('workspace.sleep' as never, { id: wsId, sleeping: false } as never)
+            this.workspaceIndexCache = null
           }
           return ok({ outcome: 'awake' })
         }
@@ -830,7 +1048,9 @@ export class HarpiaRuntimeClient {
         }
 
         case 'preflight.refreshAgents': {
-          const agents = await this.agentSessions.getInstalledAgentIds()
+          this.invalidateCache('agent.catalog')
+          this.agentSessions.invalidateCatalogCache()
+          const agents = await this.agentSessions.getInstalledAgentIds(true)
           return ok({
             agents,
             addedPathSegments: [],
@@ -1162,33 +1382,40 @@ export class HarpiaRuntimeClient {
           return ok(null)
 
         case 'settings.get': {
-          const defaults = {
-            theme: 'dark',
-            agentDefaultSurface: 'chat',
-            nativeChatProviders: {
-              claude: true,
-              codex: true,
-              copilot: true,
-              antigravity: true,
-              gemini: true
-            }
-          }
-          try {
-            const res = (await this.transport.call('settings.get' as never, {} as never)) as Record<
-              string,
-              unknown
-            >
-            const saved =
-              res && typeof res.entries === 'object' && res.entries !== null
-                ? (res.entries as Record<string, unknown>)
-                : res && typeof res.settings === 'object' && res.settings !== null
-                  ? (res.settings as Record<string, unknown>)
-                  : {}
-            const merged = { ...defaults, ...saved }
-            return ok({ ...merged, settings: merged })
-          } catch {
-            return ok({ ...defaults, settings: defaults })
-          }
+          const merged = await this.cachedFetch(
+            'settings.get',
+            3_000,
+            async () => {
+              const defaults = {
+                theme: 'dark',
+                agentDefaultSurface: 'chat',
+                nativeChatProviders: {
+                  claude: true,
+                  codex: true,
+                  copilot: true,
+                  antigravity: true,
+                  gemini: true
+                }
+              }
+              try {
+                const res = (await this.transport.call('settings.get' as never, {} as never)) as Record<
+                  string,
+                  unknown
+                >
+                const saved =
+                  res && typeof res.entries === 'object' && res.entries !== null
+                    ? (res.entries as Record<string, unknown>)
+                    : res && typeof res.settings === 'object' && res.settings !== null
+                      ? (res.settings as Record<string, unknown>)
+                      : {}
+                return { ...defaults, ...saved }
+              } catch {
+                return defaults
+              }
+            },
+            opts?.force === true
+          )
+          return ok({ ...merged, settings: merged })
         }
 
         case 'settings.set':
@@ -1206,7 +1433,8 @@ export class HarpiaRuntimeClient {
                 .catch(() => {})
             )
           )
-          const latest = await this.call('settings.get')
+          this.invalidateCache('settings.get')
+          const latest = await this.call('settings.get', undefined, { force: true })
           const latestRes = latest.ok ? (latest.result as Record<string, unknown>) : {}
           return ok({ ok: true, settings: latestRes.settings ?? latestRes })
         }
@@ -1361,14 +1589,20 @@ export class HarpiaRuntimeClient {
         }
 
         case 'github.listWorkItems':
-          return ok({ items: [], hasMore: false })
+          return ok({
+            items: [],
+            hasMore: false,
+            sources: {
+              issues: null,
+              prs: null,
+              originCandidate: null,
+              upstreamCandidate: null
+            }
+          })
 
         case 'skills.discover':
         case 'skills.list': {
-          const res = (await this.transport
-            .call('skills.list' as never, {} as never)
-            .catch(() => [])) as { skills?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>
-          const rawSkills = Array.isArray(res) ? res : Array.isArray(res?.skills) ? res.skills : []
+          const rawSkills = await this.getSkillsListCached(opts?.force === true)
           const localBundled = this.readInstalledBundledSkills()
           const skills = rawSkills.map((s, idx) => {
             const dirPath = String(s.path ?? '')
@@ -1457,10 +1691,17 @@ export class HarpiaRuntimeClient {
         }
 
         case 'bots.list': {
-          const res = (await this.transport
-            .call('bot.list' as never, {} as never)
-            .catch(() => ({ bots: [] }))) as { bots?: unknown[] } | unknown[]
-          const bots = Array.isArray(res) ? res : (res?.bots ?? [])
+          const bots = await this.cachedFetch(
+            'bots.list',
+            3_000,
+            async () => {
+              const res = (await this.transport
+                .call('bot.list' as never, {} as never)
+                .catch(() => ({ bots: [] }))) as { bots?: unknown[] } | unknown[]
+              return Array.isArray(res) ? res : (res?.bots ?? [])
+            },
+            opts?.force === true
+          )
           return ok({ bots })
         }
 
@@ -1475,25 +1716,15 @@ export class HarpiaRuntimeClient {
         }
 
         case 'ui.get': {
-          try {
-            const raw = localStorage.getItem('harpia.ui.state')
-            const stored = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
-            return ok({ ui: { workspaceStatuses: [], ...stored } })
-          } catch {
-            return ok({ ui: { workspaceStatuses: [] } })
-          }
+          return ok({ ui: { ...this.readUiStateCached() } })
         }
 
         case 'ui.set': {
-          try {
-            const raw = localStorage.getItem('harpia.ui.state')
-            const prev = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
-            const next = { workspaceStatuses: [], ...prev, ...p }
-            localStorage.setItem('harpia.ui.state', JSON.stringify(next))
-            return ok({ ui: next })
-          } catch {
-            return ok({ ui: { workspaceStatuses: [], ...p } })
-          }
+          const prev = this.readUiStateCached()
+          const next = { ...prev, ...p }
+          this.cachedUiState = next
+          this.scheduleUiStatePersist()
+          return ok({ ui: { ...next } })
         }
 
         case 'host.wsl.isAvailable':
@@ -1507,6 +1738,7 @@ export class HarpiaRuntimeClient {
         }
 
         case 'skills.planBundledOrca': {
+          const scope = typeof p.scope === 'string' ? p.scope : 'global'
           const requestedNames = Array.isArray(p.names)
             ? p.names.filter((n): n is string => typeof n === 'string' && n.length > 0)
             : [
@@ -1521,50 +1753,54 @@ export class HarpiaRuntimeClient {
                 'orca-per-workspace-env',
                 'orca-plugin-authoring'
               ]
-          const installed = new Set(this.readInstalledBundledSkills())
-          try {
-            const listed = (await this.transport
-              .call('skills.list' as never, {} as never)
-              .catch(() => [])) as { skills?: Array<{ name?: string }> } | Array<{ name?: string }>
-            const arr = Array.isArray(listed) ? listed : (listed?.skills ?? [])
-            for (const item of arr) {
-              if (typeof item?.name === 'string') installed.add(item.name)
-            }
-          } catch {
-            // Fall back to locally recorded bundled installs.
-          }
-          const detectedAgents = await this.detectSkillInstallProviders()
-          const skills = requestedNames.map((name) => {
-            const isInstalled = installed.has(name)
-            const skillPath = `~/.harpia/skills/${name}`
-            const digest = this.computeFakeSha256Hex(`harpia-skill:${name}:v1`)
-            return {
-              name,
-              digest,
-              ops: [
-                {
-                  kind: isInstalled ? 'keep' : 'write',
-                  path: skillPath,
-                  role: 'shared',
-                  agents: detectedAgents,
-                  observed: isInstalled
-                    ? { kind: 'folder', entries: ['SKILL.md:file'], skillDigest: digest }
-                    : { kind: 'absent' },
-                  content: 'files',
-                  cleanup: []
+          const cacheKey = `skills.planBundledOrca:${scope}:${requestedNames.join(',')}`
+          const planResult = await this.cachedFetch(
+            cacheKey,
+            5_000,
+            async () => {
+              const installed = new Set(this.readInstalledBundledSkills())
+              const [listed, detectedAgents] = await Promise.all([
+                this.getSkillsListCached(opts?.force === true).catch(() => []),
+                this.detectSkillInstallProviders()
+              ])
+              for (const item of listed) {
+                if (typeof item?.name === 'string') installed.add(item.name)
+              }
+              const skills = requestedNames.map((name) => {
+                const isInstalled = installed.has(name)
+                const skillPath = `~/.harpia/skills/${name}`
+                const digest = this.computeFakeSha256Hex(`harpia-skill:${name}:v1`)
+                return {
+                  name,
+                  digest,
+                  ops: [
+                    {
+                      kind: isInstalled ? 'keep' : 'write',
+                      path: skillPath,
+                      role: 'shared',
+                      agents: detectedAgents,
+                      observed: isInstalled
+                        ? { kind: 'folder', entries: ['SKILL.md:file'], skillDigest: digest }
+                        : { kind: 'absent' },
+                      content: 'files',
+                      cleanup: []
+                    }
+                  ]
                 }
-              ]
-            }
-          })
-          const planDigest = this.computeFakeSha256Hex(
-            JSON.stringify(skills.map((s) => [s.name, s.ops[0]?.kind]))
+              })
+              const planDigest = this.computeFakeSha256Hex(
+                JSON.stringify(skills.map((s) => [s.name, s.ops[0]?.kind]))
+              )
+              return {
+                scope,
+                homeDirectory: '~',
+                skills,
+                planDigest
+              }
+            },
+            opts?.force === true
           )
-          return ok({
-            scope: typeof p.scope === 'string' ? p.scope : 'global',
-            homeDirectory: '~',
-            skills,
-            planDigest
-          })
+          return ok(planResult)
         }
 
         case 'skills.executeBundledOrca': {
@@ -1600,6 +1836,7 @@ export class HarpiaRuntimeClient {
             })
           }
           this.writeInstalledBundledSkills(Array.from(installed))
+          this.invalidateCache('skills.list', 'skills.planBundledOrca')
           return ok({
             scope: typeof p.scope === 'string' ? p.scope : 'global',
             skills: outcomes
@@ -1728,6 +1965,7 @@ export class HarpiaRuntimeClient {
           await this.transport
             .call('settings.set' as never, { key: 'agentLaunch', value: merged } as never)
             .catch(() => {})
+          this.invalidateCache('settings.get')
           return ok(merged)
         }
 
@@ -1809,12 +2047,75 @@ export class HarpiaRuntimeClient {
         }
 
         default: {
+          const extended = await handleExtendedRuntimeRpc(
+            {
+              transport: this.transport,
+              resolveWorktreeId: async (params) => {
+                const directId =
+                  (typeof params.workspaceId === 'string' && params.workspaceId) ||
+                  (typeof params.worktreeId === 'string' && params.worktreeId) ||
+                  (params.worktree &&
+                  typeof params.worktree === 'object' &&
+                  typeof (params.worktree as Record<string, unknown>).id === 'string'
+                    ? String((params.worktree as Record<string, unknown>).id)
+                    : null)
+                if (directId) return directId
+                const pathVal =
+                  (typeof params.worktreePath === 'string' && params.worktreePath) ||
+                  (typeof params.repoPath === 'string' && params.repoPath) ||
+                  (typeof params.path === 'string' && params.path) ||
+                  null
+                if (!pathVal) return null
+                const list = await this.transport
+                  .call('workspace.list' as never, {} as never)
+                  .catch(() => [])
+                if (Array.isArray(list)) {
+                  const found = list.find(
+                    (w: Record<string, unknown>) =>
+                      w.path === pathVal || (typeof w.path === 'string' && pathVal.startsWith(w.path))
+                  )
+                  if (found && typeof (found as Record<string, unknown>).id === 'string') {
+                    return String((found as Record<string, unknown>).id)
+                  }
+                }
+                return null
+              },
+              resolveProjectId: async (params) => {
+                const directId =
+                  (typeof params.projectId === 'string' && params.projectId) ||
+                  (typeof params.repoId === 'string' && params.repoId) ||
+                  null
+                if (directId) return directId
+                const pathVal =
+                  (typeof params.rootPath === 'string' && params.rootPath) ||
+                  (typeof params.path === 'string' && params.path) ||
+                  null
+                if (!pathVal) return null
+                const list = await this.getProjectsRaw().catch(() => [])
+                const found = list.find((proj) => proj.rootPath === pathVal)
+                if (found && typeof found.id === 'string') {
+                  return String(found.id)
+                }
+                return null
+              }
+            },
+            method,
+            p
+          )
+          if (extended !== null) {
+            if (extended.ok) {
+              this.invalidateCachesForMutation(method)
+            }
+            return extended
+          }
+
           // Try direct passthrough to harpia-core for any matching method name.
           try {
             const direct = await this.transport.call(method as never, p as never)
             if (direct === null || direct === undefined) {
               return err('method_not_found', `Method not implemented: ${method}`)
             }
+            this.invalidateCachesForMutation(method)
             return ok(direct)
           } catch {
             return err('method_not_found', `Method not implemented: ${method}`)
@@ -1980,12 +2281,7 @@ export class HarpiaRuntimeClient {
           content: '',
           source: 'harpia'
         })),
-      this.transport
-        .call<{ agents?: Array<{ id?: string; installed?: boolean }> }>(
-          'agent.catalog' as never,
-          {} as never
-        )
-        .catch(() => ({ agents: [] }))
+      this.getAgentCatalogCached()
     ])
 
     const installedAgentIds = new Set(
@@ -2032,19 +2328,60 @@ export class HarpiaRuntimeClient {
     }
   }
 
+  private readUiStateCached(): Record<string, unknown> {
+    if (this.cachedUiState) {
+      return this.cachedUiState
+    }
+    try {
+      const raw = localStorage.getItem('harpia.ui.state')
+      const stored = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+      this.cachedUiState = {
+        workspaceStatuses: [],
+        contextualToursAutoEligible: false,
+        ...stored
+      }
+    } catch {
+      this.cachedUiState = {
+        workspaceStatuses: [],
+        contextualToursAutoEligible: false
+      }
+    }
+    return this.cachedUiState
+  }
+
+  private scheduleUiStatePersist(): void {
+    if (this.uiStatePersistScheduled) return
+    this.uiStatePersistScheduled = true
+    queueMicrotask(() => {
+      this.uiStatePersistScheduled = false
+      if (!this.cachedUiState) return
+      try {
+        localStorage.setItem('harpia.ui.state', JSON.stringify(this.cachedUiState))
+      } catch {
+        // Ignore storage quota errors.
+      }
+    })
+  }
+
   private readInstalledBundledSkills(): string[] {
+    if (this.cachedInstalledBundledSkills !== null) {
+      return [...this.cachedInstalledBundledSkills]
+    }
     try {
       const raw = localStorage.getItem('harpia.bundledSkills.v1')
       const parsed = raw ? (JSON.parse(raw) as unknown) : []
-      return Array.isArray(parsed)
+      this.cachedInstalledBundledSkills = Array.isArray(parsed)
         ? parsed.filter((v): v is string => typeof v === 'string' && v.length > 0)
         : []
+      return [...this.cachedInstalledBundledSkills]
     } catch {
+      this.cachedInstalledBundledSkills = []
       return []
     }
   }
 
   private writeInstalledBundledSkills(names: string[]): void {
+    this.cachedInstalledBundledSkills = [...names]
     try {
       localStorage.setItem('harpia.bundledSkills.v1', JSON.stringify(names))
     } catch {
@@ -2055,9 +2392,7 @@ export class HarpiaRuntimeClient {
   private async detectSkillInstallProviders(): Promise<string[]> {
     const allowed = new Set(['claude', 'codex', 'gemini', 'antigravity', 'copilot'])
     try {
-      const res = (await this.transport
-        .call('agent.catalog' as never, {} as never)
-        .catch(() => null)) as { agents?: Array<{ id?: string; installed?: boolean }> } | null
+      const res = await this.getAgentCatalogCached()
       const found = (res?.agents ?? [])
         .filter((a) => a.installed !== false && typeof a.id === 'string')
         .map((a) => {

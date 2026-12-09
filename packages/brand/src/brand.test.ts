@@ -148,16 +148,25 @@ describe('@harpia/brand geometric invariants', () => {
     expect(termPlain.split('\n').length).toBeGreaterThan(10)
   })
 
-  it('generates a self-contained CAD Blueprint boot splash with all mark facets and reduced-motion support', () => {
+  it('generates a self-contained CAD Blueprint boot splash with all mark facets, stage progress, and reduced-motion support', () => {
     const markup = renderBootSplashMarkup()
     const styles = renderBootSplashStyles()
-    const facetCount = (markup.match(/class="hb-facet"/g) ?? []).length
+    const facetCount = (markup.match(/class="hb-facet\b/g) ?? []).length
+    const explicitFillAndStrokeCount = (
+      markup.match(/class="hb-facet[^"]*" fill="#[0-9A-Fa-f]{6}" stroke="#[0-9A-Fa-f]{6}"/g) ?? []
+    ).length
 
     expect(markup).toContain(`id="${BOOT_SPLASH_ELEMENT_ID}"`)
-    expect(markup).toContain('Starting Harpia…')
+    expect(markup).toContain('1/4')
+    expect(markup).toContain('Loading UI')
+    expect(markup).toContain('class="hb-fill"')
     expect(markup).not.toContain('HARPIA STUDIO')
     expect(markup).not.toContain('NaN')
     expect(facetCount).toBe(MARK_SHAPES.length)
+    expect(explicitFillAndStrokeCount).toBe(MARK_SHAPES.length)
+    expect(styles).toContain('@keyframes hb-stroke-draw')
+    expect(styles).toContain('@keyframes hb-facet-fill')
+    expect(styles).toContain('stroke-dasharray: 900;')
     expect(styles).toContain('@media (prefers-reduced-motion: reduce)')
   })
 })

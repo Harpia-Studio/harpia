@@ -1708,6 +1708,7 @@ dependencies = [
 name = "harpia-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "harpia-core",
  "harpia-protocol",
  "harpia-pty",
