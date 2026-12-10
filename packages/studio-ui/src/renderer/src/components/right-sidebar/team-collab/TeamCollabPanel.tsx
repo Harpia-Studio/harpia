@@ -50,9 +50,11 @@ type TopicFilter = 'all' | 'waiting' | 'resolved'
 
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return '?'
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+  const first = parts[0]
+  if (!first) return '?'
+  if (parts.length === 1) return first.slice(0, 2).toUpperCase()
+  const last = parts[parts.length - 1] ?? first
+  return `${first[0] ?? ''}${last[0] ?? ''}`.toUpperCase()
 }
 
 function formatShortTime(tsMs: number): string {
@@ -237,6 +239,7 @@ export default function TeamCollabPanel(): React.JSX.Element {
   const updateTopic = useTeamCollabStore((s) => s.updateTopic)
   const deleteTopic = useTeamCollabStore((s) => s.deleteTopic)
   const selectTopic = useTeamCollabStore((s) => s.selectTopic)
+  const loadMessages = useTeamCollabStore((s) => s.loadMessages)
   const openArtifactViewer = useTeamCollabStore((s) => s.openArtifactViewer)
   const hubConnection = useHarpiaHubStore((s) => s.connection)
   const hubConnectionState = useHarpiaHubStore((s) => s.connectionState)
@@ -464,6 +467,10 @@ export default function TeamCollabPanel(): React.JSX.Element {
 
   const handleInstantDbScanShare = async (): Promise<void> => {
     if (!activeTopic) return
+    if (!transport) {
+      toast.error('Harpia runtime transport unavailable')
+      return
+    }
     setDbQuickBusy(true)
     try {
       const res = await transport.call<DbDiagramResult>('studio.db.renderDiagram', {
@@ -489,6 +496,10 @@ export default function TeamCollabPanel(): React.JSX.Element {
   }
 
   const handleInstantUiLint = async (): Promise<void> => {
+    if (!transport) {
+      toast.error('Harpia runtime transport unavailable')
+      return
+    }
     setLintQuickBusy(true)
     try {
       const report = await transport.call<UiLintReport>('studio.ui.lint', {

@@ -8,6 +8,7 @@ import {
   Layers,
   List,
   PanelLeftDashed,
+  Radio,
   Settings,
   Smartphone
 } from 'lucide-react'
@@ -248,6 +249,8 @@ export function AppRail({
         return t('auto.components.sidebar.SidebarNav.skills', 'Skills')
       case 'ai-memory':
         return t('aiMemory.sidebarNav.label', 'AI Memory')
+      case 'harpia-hub':
+        return 'Harpia Hub'
       case 'plugins':
         return t('auto.components.settings.PluginsSettingsSection.title', 'Plugins')
       case 'mobile':
@@ -272,6 +275,8 @@ export function AppRail({
         return <BookOpen {...props} />
       case 'ai-memory':
         return <Brain {...props} />
+      case 'harpia-hub':
+        return <Radio {...props} />
       case 'plugins':
         return <Blocks {...props} />
       case 'mobile':

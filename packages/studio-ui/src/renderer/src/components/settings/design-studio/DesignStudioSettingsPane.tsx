@@ -64,6 +64,10 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
   const [dbError, setDbError] = useState<string | null>(null)
 
   const loadPlaybooks = useCallback(async () => {
+    if (!transport) {
+      setLoadingPlaybooks(false)
+      return
+    }
     setLoadingPlaybooks(true)
     try {
       const list = await transport.call<StudioPlaybookSummary[]>('studio.playbook.list', {})
@@ -86,6 +90,7 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
     }
     setExpandedId(id)
     if (!playbookDetail[id]) {
+      if (!transport) return
       try {
         const detail = await transport.call<StudioPlaybookDetail>('studio.playbook.get', { id })
         setPlaybookDetail((prev) => ({ ...prev, [id]: detail }))
@@ -96,6 +101,10 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
   }
 
   const handleSyncSkills = async (): Promise<void> => {
+    if (!transport) {
+      toast.error('Harpia runtime transport unavailable')
+      return
+    }
     setSyncingSkills(true)
     try {
       const res = await transport.call<StudioSyncResult>('studio.skills.sync', {})
@@ -109,6 +118,10 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
   }
 
   const handleRunLint = async (): Promise<void> => {
+    if (!transport) {
+      setLintError('Harpia runtime transport unavailable')
+      return
+    }
     setRunningLint(true)
     setLintError(null)
     try {
@@ -133,6 +146,10 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
   }
 
   const handleGenerateDbDiagram = async (): Promise<void> => {
+    if (!transport) {
+      setDbError('Harpia runtime transport unavailable')
+      return
+    }
     setBuildingDb(true)
     setDbError(null)
     try {

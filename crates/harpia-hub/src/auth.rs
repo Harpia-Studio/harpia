@@ -1691,6 +1691,37 @@ mod tests {
         let del_owner = store.delete_user(&owner_auth.user.id);
         assert!(matches!(del_owner, Err(HubAuthError::Conflict(_))));
 
+        // Passwordless invite join generates strong random Argon2id password and issues valid bearer session
+        let pwless_invite = store.create_invite(
+            &owner_auth.user.id,
+            HubCreateInviteParams {
+                label: Some("Designer".to_owned()),
+                role: Some(HubUserRole::Member),
+                max_uses: Some(1),
+                expires_in_hours: Some(24),
+            },
+            None,
+        );
+        assert!(pwless_invite.is_ok());
+        if let Ok(inv) = pwless_invite {
+            let joined = store.accept_invite(
+                HubAcceptInviteParams {
+                    invite_token: inv.token,
+                    name: "Alex Reviewer".to_owned(),
+                    handle: None,
+                    email: None,
+                    password: String::new(),
+                    device_name: Some("Harpia Preview".to_owned()),
+                },
+                2,
+            );
+            assert!(joined.is_ok());
+            if let Ok(auth) = joined {
+                assert!(!auth.token.is_empty());
+                assert!(store.verify_token(&auth.token, &HashSet::new()).is_ok());
+            }
+        }
+
         let _ = fs::remove_dir_all(dir);
     }
 }

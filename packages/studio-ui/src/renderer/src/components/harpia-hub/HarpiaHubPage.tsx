@@ -51,9 +51,11 @@ type TopicFilter = 'all' | 'waiting' | 'resolved'
 
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return '?'
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+  const first = parts[0]
+  if (!first) return '?'
+  if (parts.length === 1) return first.slice(0, 2).toUpperCase()
+  const last = parts[parts.length - 1] ?? first
+  return `${first[0] ?? ''}${last[0] ?? ''}`.toUpperCase()
 }
 
 function formatShortTime(tsMs: number): string {
@@ -216,7 +218,7 @@ function HubMessageAttachment({
 
   return (
     <div className="mt-2 flex items-center gap-2 rounded-lg border border-border/80 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-      {attachment.kind === 'code-snippet' ? (
+      {attachment.kind === 'markdown-artifact' ? (
         <FileCode2 className="size-3.5 shrink-0 text-[#F97316]" />
       ) : (
         <FileText className="size-3.5 shrink-0 text-muted-foreground" />
@@ -229,17 +231,21 @@ function HubMessageAttachment({
 export function HarpiaHubPage(): React.JSX.Element {
   const transport = useHarpiaTransport()
   const activeWorktreeId = useAppStore((s) => s.activeWorktreeId)
-  const openSettingsPage = useAppStore((s) => s.openSettingsPage)
+
+  const handleOpenHubSettings = (): void => {
+    const app = useAppStore.getState()
+    app.openSettingsTarget({ pane: 'harpia-hub', repoId: null })
+    app.openSettingsPage()
+  }
 
   const members = useTeamCollabStore((s) => s.members)
   const topics = useTeamCollabStore((s) => s.topics)
   const activeTopicId = useTeamCollabStore((s) => s.activeTopicId)
   const messagesByTopic = useTeamCollabStore((s) => s.messagesByTopic)
   const annotationsByMessage = useTeamCollabStore((s) => s.annotationsByMessage)
-  const initialized = useTeamCollabStore((s) => s.initialized)
+  const hydrated = useTeamCollabStore((s) => s.hydrated)
   const loading = useTeamCollabStore((s) => s.loading)
-  const initialize = useTeamCollabStore((s) => s.initialize)
-  const refreshTopics = useTeamCollabStore((s) => s.refreshTopics)
+  const hydrate = useTeamCollabStore((s) => s.hydrate)
   const selectTopic = useTeamCollabStore((s) => s.selectTopic)
   const loadMessages = useTeamCollabStore((s) => s.loadMessages)
   const createTopic = useTeamCollabStore((s) => s.createTopic)
@@ -274,10 +280,10 @@ export function HarpiaHubPage(): React.JSX.Element {
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    if (!initialized) {
-      void initialize()
+    if (!hydrated) {
+      void hydrate(null)
     }
-  }, [initialized, initialize])
+  }, [hydrated, hydrate])
 
   const activeTopic = useMemo(
     () => topics.find((t) => t.id === activeTopicId) ?? null,
@@ -338,7 +344,9 @@ export function HarpiaHubPage(): React.JSX.Element {
       setNewDesc('')
       setSelectedMemberIds([])
       setShowNewTopic(false)
-      await selectTopic(created.id)
+      if (created) {
+        await selectTopic(created.id)
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not create topic')
     } finally {
@@ -380,10 +388,12 @@ export function HarpiaHubPage(): React.JSX.Element {
         isSelf: false
       })
       setNewMemberName('')
-      if (activeTopic && !activeTopic.memberIds.includes(added.id)) {
-        await toggleTopicMember(added.id)
+      if (added) {
+        if (activeTopic && !activeTopic.memberIds.includes(added.id)) {
+          await toggleTopicMember(added.id)
+        }
+        toast.success(`Added ${added.name}`)
       }
-      toast.success(`Added ${added.name}`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not add teammate')
     }
@@ -457,6 +467,10 @@ export function HarpiaHubPage(): React.JSX.Element {
 
   const handleInstantDbScanShare = async (): Promise<void> => {
     if (!activeTopic) return
+    if (!transport) {
+      toast.error('Harpia runtime transport unavailable')
+      return
+    }
     setDbQuickBusy(true)
     try {
       const res = await transport.call<DbDiagramResult>('studio.db.renderDiagram', {
@@ -482,6 +496,10 @@ export function HarpiaHubPage(): React.JSX.Element {
   }
 
   const handleInstantUiLint = async (): Promise<void> => {
+    if (!transport) {
+      toast.error('Harpia runtime transport unavailable')
+      return
+    }
     setLintQuickBusy(true)
     try {
       const report = await transport.call<UiLintReport>('studio.ui.lint', {
@@ -582,7 +600,7 @@ export function HarpiaHubPage(): React.JSX.Element {
 
           <button
             type="button"
-            onClick={() => void refreshTopics()}
+            onClick={() => void hydrate(null)}
             title="Refresh topics"
             className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
           >
@@ -601,7 +619,7 @@ export function HarpiaHubPage(): React.JSX.Element {
 
           <button
             type="button"
-            onClick={() => openSettingsPage('harpia-hub')}
+            onClick={handleOpenHubSettings}
             title="Open Harpia Hub Settings"
             className="inline-flex size-8 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:text-foreground"
           >
@@ -670,14 +688,14 @@ export function HarpiaHubPage(): React.JSX.Element {
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                   placeholder="Topic title (e.g. Packages Screen Redesign)"
-                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:border-[#D9531E] focus:outline-none"
+                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:border-[#D9531E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D9531E]/40"
                 />
                 <input
                   type="text"
                   value={newDesc}
                   onChange={(e) => setNewDesc(e.target.value)}
                   placeholder="Short context (optional)"
-                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:border-[#D9531E] focus:outline-none"
+                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:border-[#D9531E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D9531E]/40"
                 />
                 {members.length > 0 ? (
                   <div className="flex flex-wrap gap-1">
@@ -923,7 +941,7 @@ export function HarpiaHubPage(): React.JSX.Element {
                             value={activeTopic.linkedSessionId ?? ''}
                             onChange={(e) => void updateTopicLinkedSession(e.target.value)}
                             aria-label="Linked AI session"
-                            className="max-w-[160px] truncate bg-transparent text-xs text-foreground focus:outline-none"
+                            className="max-w-[160px] truncate bg-transparent text-xs text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D9531E]/40"
                           >
                             <option value="">No AI linked</option>
                             {liveSessions.map((s) => (
@@ -993,7 +1011,7 @@ export function HarpiaHubPage(): React.JSX.Element {
                         value={newMemberName}
                         onChange={(e) => setNewMemberName(e.target.value)}
                         placeholder="Add participant name..."
-                        className="h-7 flex-1 rounded-md border border-border bg-background px-2.5 text-xs focus:border-[#D9531E] focus:outline-none"
+                        className="h-7 flex-1 rounded-md border border-border bg-background px-2.5 text-xs focus:border-[#D9531E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D9531E]/40"
                       />
                       <button
                         type="submit"
@@ -1056,14 +1074,14 @@ export function HarpiaHubPage(): React.JSX.Element {
                           value={dbQuickPath}
                           onChange={(e) => setDbQuickPath(e.target.value)}
                           placeholder="Schema subdir (optional)"
-                          className="h-7 w-44 rounded border border-border bg-background px-2 text-xs focus:border-sky-500 focus:outline-none"
+                          className="h-7 w-44 rounded border border-border bg-background px-2 text-xs focus:border-sky-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40"
                         />
                         <input
                           type="text"
                           value={dbQuickBeforeRef}
                           onChange={(e) => setDbQuickBeforeRef(e.target.value)}
                           placeholder="Before Git ref (e.g. main)"
-                          className="h-7 w-44 rounded border border-border bg-background px-2 text-xs focus:border-sky-500 focus:outline-none"
+                          className="h-7 w-44 rounded border border-border bg-background px-2 text-xs focus:border-sky-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40"
                         />
                         <button
                           type="button"

@@ -50,6 +50,12 @@ export function shouldShowAiMemoryButton(
   return settings?.showAiMemoryButton !== false
 }
 
+export function shouldShowHarpiaHubButton(
+  settings: Partial<Pick<GlobalSettings, 'showHarpiaHubButton'>> | null | undefined
+): boolean {
+  return settings?.showHarpiaHubButton !== false
+}
+
 export function shouldShowAgentDashboardButton(
   settings: Partial<Pick<GlobalSettings, 'experimentalAgentDashboardPopout'>> | null | undefined
 ): boolean {
@@ -88,6 +94,7 @@ const SidebarNav = React.memo(function SidebarNav() {
   const showArtifactsButton = useAppStore((s) => shouldShowArtifactsButton(s.settings))
   const showSkillsButton = useAppStore((s) => shouldShowSkillsButton(s.settings))
   const showAiMemoryButton = useAppStore((s) => shouldShowAiMemoryButton(s.settings))
+  const showHarpiaHubButton = useAppStore((s) => shouldShowHarpiaHubButton(s.settings))
   const automationsActive = activeView === 'automations'
   // With the experimental rail on, Tasks, Automations, Artifacts, Skills and Orca Mobile live on the rail instead.
   const appRailVisible = useAppStore(selectAppRailVisible)
@@ -251,44 +258,46 @@ const SidebarNav = React.memo(function SidebarNav() {
           <HideSidebarMenu onHide={hideAiMemoryButton} />
         </ContextMenu>
       ) : null}
-      <button
-        type="button"
-        onClick={openHarpiaHubPage}
-        aria-current={harpiaHubActive ? 'page' : undefined}
-        data-testid="sidebar-harpia-hub-nav"
-        className={cn(
-          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-medium tracking-tight transition-colors',
-          harpiaHubActive
-            ? 'bg-worktree-sidebar-accent text-worktree-sidebar-accent-foreground'
-            : 'text-worktree-sidebar-foreground/60 hover:bg-worktree-sidebar-foreground/8'
-        )}
-      >
-        <span className="relative inline-flex shrink-0">
-          <Radio
-            className={cn(
-              'size-4 shrink-0',
-              !harpiaHubActive && SIDEBAR_NAV_DIMMED_ICON_CLASS_NAME
-            )}
-            strokeWidth={harpiaHubActive ? 2.25 : 1.75}
-          />
-          {hubConnected ? (
-            <span className="absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-400 ring-1 ring-background" />
-          ) : null}
-        </span>
-        <span className="flex-1 truncate">Harpia Hub</span>
-        {hubBadgeCount > 0 ? (
-          <span
-            className={cn(
-              'shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold',
-              hubPendingCount > 0
-                ? 'bg-[#D9531E] text-white'
-                : 'bg-worktree-sidebar-foreground/15 text-worktree-sidebar-foreground'
-            )}
-          >
-            {hubBadgeCount}
+      {showHarpiaHubButton && !appRailVisible ? (
+        <button
+          type="button"
+          onClick={openHarpiaHubPage}
+          aria-current={harpiaHubActive ? 'page' : undefined}
+          data-testid="sidebar-harpia-hub-nav"
+          className={cn(
+            'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-medium tracking-tight transition-colors',
+            harpiaHubActive
+              ? 'bg-worktree-sidebar-accent text-worktree-sidebar-accent-foreground'
+              : 'text-worktree-sidebar-foreground/60 hover:bg-worktree-sidebar-foreground/8'
+          )}
+        >
+          <span className="relative inline-flex shrink-0">
+            <Radio
+              className={cn(
+                'size-4 shrink-0',
+                !harpiaHubActive && SIDEBAR_NAV_DIMMED_ICON_CLASS_NAME
+              )}
+              strokeWidth={harpiaHubActive ? 2.25 : 1.75}
+            />
+            {hubConnected ? (
+              <span className="absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-400 ring-1 ring-background" />
+            ) : null}
           </span>
-        ) : null}
-      </button>
+          <span className="flex-1 truncate">Harpia Hub</span>
+          {hubBadgeCount > 0 ? (
+            <span
+              className={cn(
+                'shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold',
+                hubPendingCount > 0
+                  ? 'bg-[#D9531E] text-white'
+                  : 'bg-worktree-sidebar-foreground/15 text-worktree-sidebar-foreground'
+              )}
+            >
+              {hubBadgeCount}
+            </span>
+          ) : null}
+        </button>
+      ) : null}
       {showAutomationsButton && !appRailVisible ? (
         <ContextMenu>
           <ContextMenuTrigger asChild>
