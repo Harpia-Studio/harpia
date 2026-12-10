@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import type {
+  CollabAnnotationRecord,
   CollabDecisionAnsweredEvent,
   CollabMessageRecord,
   CollabTopicRecord,
@@ -66,8 +67,60 @@ export function TeamCollabBridge(): React.JSX.Element {
           .applyTopicEvent(ev.payload as CollabTopicRecord | { deletedId?: string })
         return
       }
+      if (ev.topic === 'collab.annotation.changed') {
+        useTeamCollabStore
+          .getState()
+          .applyAnnotationEvent(
+            ev.payload as
+              | CollabAnnotationRecord
+              | { deletedId?: string; topicId?: string; messageId?: string; attachmentId?: string }
+          )
+        return
+      }
       if (ev.topic === 'collab.message.created') {
-        useTeamCollabStore.getState().applyMessageEvent(ev.payload as CollabMessageRecord)
+        const msg = ev.payload as CollabMessageRecord
+        useTeamCollabStore.getState().applyMessageEvent(msg)
+
+        // Instant fast-pace reviewer notification when a teammate shares a design or decision.
+        const hubState = useHarpiaHubStore.getState()
+        const myUserId = hubState.connection?.userId ?? null
+        const fromOtherUser = Boolean(
+          myUserId && msg?.senderMemberId && msg.senderMemberId !== myUserId
+        )
+        const reviewableAtt = msg?.attachments?.find(
+          (a) => a.kind === 'html-artifact' || a.kind === 'image'
+        )
+        if (
+          fromOtherUser &&
+          hubState.collabPrefs.desktopNotifications &&
+          (msg.decision || reviewableAtt)
+        ) {
+          const openReviewNow = (): void => {
+            const app = useAppStore.getState()
+            if (!app.rightSidebarOpen) {
+              app.toggleRightSidebar()
+            }
+            app.setRightSidebarTab('team-collab')
+            const collab = useTeamCollabStore.getState()
+            void collab.selectTopic(msg.topicId)
+            if (reviewableAtt) {
+              collab.openArtifactViewer(msg.topicId, msg, reviewableAtt.id, 1)
+            }
+          }
+          toast.info(
+            msg.decision
+              ? `${msg.senderName} requested your design decision`
+              : `${msg.senderName} shared ${reviewableAtt?.title ?? 'a design preview'}`,
+            {
+              description: msg.decision?.question ?? (msg.body || reviewableAtt?.title),
+              duration: 10000,
+              action: {
+                label: reviewableAtt ? 'Inspect & Review' : 'Open Topic',
+                onClick: openReviewNow
+              }
+            }
+          )
+        }
         return
       }
       if (ev.topic === 'collab.decision.answered') {
@@ -77,6 +130,11 @@ export function TeamCollabBridge(): React.JSX.Element {
         useTeamCollabStore.getState().applyDecisionAnsweredEvent(event)
 
         const chosen = event.selectedOptionLabel ?? event.customAnswer ?? 'Answered'
+        const verdictPrefix =
+          event.verdict === 'revise' ? 'requested revision on' : 'approved'
+        const noteCount = event.annotations?.filter((a) => a.status === 'open').length ?? 0
+        const noteBadge =
+          noteCount > 0 ? ` (${noteCount} area note${noteCount === 1 ? '' : 's'})` : ''
         const openTopic = (): void => {
           const app = useAppStore.getState()
           if (!app.rightSidebarOpen) {
@@ -89,11 +147,11 @@ export function TeamCollabBridge(): React.JSX.Element {
         const hubState = useHarpiaHubStore.getState()
         const pqBadge = event.pqSignatureVerified ? ' [PQ Verified]' : ''
         if (hubState.collabPrefs.desktopNotifications) {
-          toast.success(`${event.answeredByName} chose "${chosen}"${pqBadge}`, {
+          toast.success(`${event.answeredByName} ${verdictPrefix} "${chosen}"${noteBadge}${pqBadge}`, {
             description: event.comment
               ? `${event.topicTitle}: "${event.comment}"`
               : `Topic: ${event.topicTitle}`,
-            duration: 8000,
+            duration: 9000,
             action: {
               label: 'Open Topic',
               onClick: openTopic
@@ -166,6 +224,7 @@ export function TeamCollabBridge(): React.JSX.Element {
       unsubs.push(transport.subscribe('collab.topic.changed', handleCollabEvent))
       unsubs.push(transport.subscribe('collab.message.created', handleCollabEvent))
       unsubs.push(transport.subscribe('collab.decision.answered', handleCollabEvent))
+      unsubs.push(transport.subscribe('collab.annotation.changed', handleCollabEvent))
     }
 
     return () => {

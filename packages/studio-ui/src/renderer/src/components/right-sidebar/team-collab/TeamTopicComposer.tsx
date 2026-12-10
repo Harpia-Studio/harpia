@@ -116,6 +116,26 @@ export function TeamTopicComposer({
             setQuestion(`Which design direction from ${file.name} should we build?`)
           }
           toast.success(`Detected ${detected.length} UI directions from ${file.name}`)
+        } else {
+          setOptions([
+            {
+              id: 'approve',
+              label: 'Looks great (Approve)',
+              description: 'Ready to implement as shown',
+              variantIndex: null
+            },
+            {
+              id: 'revise',
+              label: 'Needs changes (see area notes)',
+              description: 'Iterate based on spatial area feedback',
+              variantIndex: null
+            }
+          ])
+          setAskDecision(true)
+          if (!question.trim()) {
+            setQuestion(`Review ${file.name} - approve or request changes with area notes?`)
+          }
+          toast.success(`Attached interactive HTML preview ${file.name}`)
         }
       }
     } catch {

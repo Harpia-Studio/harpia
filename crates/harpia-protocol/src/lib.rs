@@ -11,6 +11,7 @@ pub mod hub;
 pub mod orchestration;
 pub mod remote;
 pub mod rpc;
+pub mod studio;
 pub mod telemetry;
 pub mod terminal;
 pub mod vault;
@@ -25,6 +26,7 @@ pub use extensions::*;
 pub use hub::*;
 pub use orchestration::*;
 pub use remote::*;
+pub use studio::*;
 pub use telemetry::*;
 pub use vault::*;
 

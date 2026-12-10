@@ -15,12 +15,13 @@ use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use harpia_protocol::{
     AnswerCollabDecisionParams, CancelCollabDecisionParams, CollabAttachmentKind,
-    CollabReviewContext, CollabSenderKind, CollabTopicIdParams, CreateCollabTopicParams,
+    CollabFeedbackBundleParams, CollabReviewContext, CollabSenderKind, CollabTopicIdParams,
+    CreateCollabAnnotationParams, CreateCollabTopicParams, DeleteCollabAnnotationParams,
     HubAcceptInviteParams, HubBootstrapParams, HubCreateInviteParams, HubCreateUserParams,
     HubHostUpdatePublicUrlParams, HubLoginParams, HubUpdateUserParams, HubUserRecord, HubUserRole,
-    ListCollabDecisionsParams, ListCollabMessagesParams, ListCollabTopicsParams,
-    MarkDecisionResumedParams, PushEvent, RpcErrorCode, RpcRequest, RpcResponse,
-    SendCollabMessageParams, UpdateCollabTopicParams,
+    ListCollabAnnotationsParams, ListCollabDecisionsParams, ListCollabMessagesParams,
+    ListCollabTopicsParams, MarkDecisionResumedParams, PushEvent, RpcErrorCode, RpcRequest,
+    RpcResponse, SendCollabMessageParams, UpdateCollabAnnotationParams, UpdateCollabTopicParams,
 };
 use serde::Deserialize;
 use thiserror::Error;
@@ -30,7 +31,7 @@ use tokio::task::JoinHandle;
 use tower_http::cors::{Any, CorsLayer};
 
 use crate::auth::{HubAuthError, HubAuthStore, role_to_str};
-use crate::collab_store::{CollabStore, CollabStoreError};
+use crate::collab_store::{CollabStore, CollabStoreError, decision_verdict_to_str};
 use crate::pqc::{
     DECISION_SIG_DOMAIN, HybridIdentityKeypair, HybridIdentityPublicKey, HybridSignature,
     PQ_SUITE_ID, PqChannel, PqEnvelope, PqHandshakeFinish, PqcError, ServerPendingHandshake,
@@ -1197,6 +1198,7 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                         .as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty()),
+                    params.verdict.map(decision_verdict_to_str),
                     &user.id,
                 );
                 if let Err(e) =
@@ -1289,6 +1291,139 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
             };
             match state.collab.mark_decision_resumed(&params.decision_id) {
                 Ok(decision) => ok_json(req.id, &decision),
+                Err(e) => collab_err(req.id, e),
+            }
+        }
+        "collab.annotation.list" => {
+            let params: ListCollabAnnotationsParams = match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(e) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        e.to_string(),
+                    );
+                }
+            };
+            match state.collab.list_annotations(params) {
+                Ok(list) => ok_json(req.id, &list),
+                Err(e) => collab_err(req.id, e),
+            }
+        }
+        "collab.annotation.create" => {
+            let mut params: CreateCollabAnnotationParams = match serde_json::from_value(req.params)
+            {
+                Ok(p) => p,
+                Err(e) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        e.to_string(),
+                    );
+                }
+            };
+            // Bind author strictly to the authenticated Hub session user.
+            params.author_member_id = Some(user.id.clone());
+            params.author_name = Some(user.name.clone());
+            match state.collab.create_annotation(params) {
+                Ok(ann) => {
+                    if let Ok(v) = serde_json::to_value(&ann) {
+                        state.emit_event("collab.annotation.changed", v);
+                    }
+                    ok_json(req.id, &ann)
+                }
+                Err(e) => collab_err(req.id, e),
+            }
+        }
+        "collab.annotation.update" => {
+            let mut params: UpdateCollabAnnotationParams = match serde_json::from_value(req.params)
+            {
+                Ok(p) => p,
+                Err(e) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        e.to_string(),
+                    );
+                }
+            };
+            // Only the original author or Owner/Admin may edit someone else's comment text.
+            if params.comment.is_some()
+                && !matches!(user.role, HubUserRole::Owner | HubUserRole::Admin)
+                && let Ok(Some(existing)) = state.collab.get_annotation(&params.id)
+                && existing.author_member_id.as_deref() != Some(user.id.as_str())
+            {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::PolicyDenied,
+                    "only the annotation author or a Hub admin may edit this note".to_owned(),
+                );
+            }
+            if params.status.is_some() {
+                params.resolved_by_name = Some(user.name.clone());
+            }
+            match state.collab.update_annotation(params) {
+                Ok(ann) => {
+                    if let Ok(v) = serde_json::to_value(&ann) {
+                        state.emit_event("collab.annotation.changed", v);
+                    }
+                    ok_json(req.id, &ann)
+                }
+                Err(e) => collab_err(req.id, e),
+            }
+        }
+        "collab.annotation.delete" => {
+            let params: DeleteCollabAnnotationParams = match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(e) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        e.to_string(),
+                    );
+                }
+            };
+            if !matches!(user.role, HubUserRole::Owner | HubUserRole::Admin)
+                && let Ok(Some(existing)) = state.collab.get_annotation(&params.id)
+                && existing.author_member_id.as_deref() != Some(user.id.as_str())
+            {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::PolicyDenied,
+                    "only the annotation author or a Hub admin may delete this note".to_owned(),
+                );
+            }
+            match state.collab.delete_annotation(params) {
+                Ok(deleted) => {
+                    if let Some(ref removed) = deleted {
+                        state.emit_event(
+                            "collab.annotation.changed",
+                            serde_json::json!({
+                                "deletedId": removed.id,
+                                "topicId": removed.topic_id,
+                                "messageId": removed.message_id,
+                                "attachmentId": removed.attachment_id
+                            }),
+                        );
+                    }
+                    ok_json(req.id, &deleted.is_some())
+                }
+                Err(e) => collab_err(req.id, e),
+            }
+        }
+        "collab.feedback.bundle" => {
+            let params: CollabFeedbackBundleParams = match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(e) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        e.to_string(),
+                    );
+                }
+            };
+            match state.collab.build_feedback_bundle(params) {
+                Ok(bundle) => ok_json(req.id, &bundle),
                 Err(e) => collab_err(req.id, e),
             }
         }
@@ -1697,6 +1832,7 @@ async fn review_answer_handler(
             selected_option_id: payload.selected_option_id,
             custom_answer: payload.custom_answer,
             comment: payload.comment,
+            verdict: None,
             answered_by_member_id: payload.answered_by_member_id,
             answered_by_name: payload.answered_by_name,
             pq_signature_json: None,

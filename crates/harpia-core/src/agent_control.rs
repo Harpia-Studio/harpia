@@ -1362,6 +1362,227 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         AgentPolicyTier::AutoAllow,
         "check computer-use safety guard",
     ),
+    // --- Harpia Hub Collab (Team Design Reviews & Spatial Feedback) ---
+    (
+        "collab.member.list",
+        AgentPolicyTier::AutoAllow,
+        "list team collaboration members",
+    ),
+    (
+        "collab.member.upsert",
+        AgentPolicyTier::RequireHumanApproval,
+        "add or modify local team collaboration member",
+    ),
+    (
+        "collab.member.delete",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete local team collaboration member",
+    ),
+    (
+        "collab.topic.list",
+        AgentPolicyTier::AutoAllow,
+        "list team collaboration topics",
+    ),
+    (
+        "collab.topic.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "create team collaboration topic",
+    ),
+    (
+        "collab.topic.update",
+        AgentPolicyTier::WorkspaceScoped,
+        "update team collaboration topic",
+    ),
+    (
+        "collab.topic.markRead",
+        AgentPolicyTier::WorkspaceScoped,
+        "mark team collaboration topic read",
+    ),
+    (
+        "collab.topic.delete",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete team collaboration topic",
+    ),
+    (
+        "collab.message.list",
+        AgentPolicyTier::AutoAllow,
+        "list team collaboration topic messages",
+    ),
+    (
+        "collab.message.send",
+        AgentPolicyTier::WorkspaceScoped,
+        "share artifact or message to team collaboration topic",
+    ),
+    (
+        "collab.decision.list",
+        AgentPolicyTier::AutoAllow,
+        "list team collaboration decisions",
+    ),
+    (
+        "collab.decision.answer",
+        AgentPolicyTier::RequireHumanApproval,
+        "submit decision answer (requires human confirmation)",
+    ),
+    (
+        "collab.decision.cancel",
+        AgentPolicyTier::RequireHumanApproval,
+        "cancel pending team decision",
+    ),
+    (
+        "collab.decision.markResumed",
+        AgentPolicyTier::WorkspaceScoped,
+        "mark team decision as resumed by agent",
+    ),
+    (
+        "collab.annotation.list",
+        AgentPolicyTier::AutoAllow,
+        "list spatial design review annotations",
+    ),
+    (
+        "collab.annotation.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "add spatial design review annotation",
+    ),
+    (
+        "collab.annotation.update",
+        AgentPolicyTier::WorkspaceScoped,
+        "resolve or update spatial design review annotation",
+    ),
+    (
+        "collab.annotation.delete",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete spatial design review annotation",
+    ),
+    (
+        "collab.feedback.bundle",
+        AgentPolicyTier::AutoAllow,
+        "read structured design review feedback bundle and spatial notes",
+    ),
+    (
+        "hub.host.status",
+        AgentPolicyTier::AutoAllow,
+        "inspect local embedded Harpia Hub host status",
+    ),
+    (
+        "hub.host.detectTunnels",
+        AgentPolicyTier::AutoAllow,
+        "detect local Tailscale or ngrok tunnel endpoints",
+    ),
+    (
+        "hub.host.start",
+        AgentPolicyTier::RequireHumanApproval,
+        "start local embedded Harpia Hub Server",
+    ),
+    (
+        "hub.host.stop",
+        AgentPolicyTier::RequireHumanApproval,
+        "stop local embedded Harpia Hub Server",
+    ),
+    (
+        "hub.host.updatePublicUrl",
+        AgentPolicyTier::RequireHumanApproval,
+        "update public invite URL of local Harpia Hub Server",
+    ),
+    (
+        "hub.connection.get",
+        AgentPolicyTier::HardDeny,
+        "Hub connection profile contains bearer token; never readable by AI agents",
+    ),
+    (
+        "hub.connection.save",
+        AgentPolicyTier::RequireStrong2Fa,
+        "save sealed Harpia Hub connection credentials and fingerprint",
+    ),
+    (
+        "hub.connection.clear",
+        AgentPolicyTier::RequireStrong2Fa,
+        "clear saved Harpia Hub connection credentials",
+    ),
+    (
+        "hub.pq.status",
+        AgentPolicyTier::AutoAllow,
+        "inspect active Harpia Hub post-quantum security posture",
+    ),
+    (
+        "hub.pq.connect",
+        AgentPolicyTier::RequireStrong2Fa,
+        "establish Harpia Hub post-quantum channel with pinned server fingerprint",
+    ),
+    (
+        "hub.pq.disconnect",
+        AgentPolicyTier::RequireHumanApproval,
+        "disconnect Harpia Hub post-quantum channel",
+    ),
+    (
+        "hub.pq.rpc",
+        AgentPolicyTier::HardDeny,
+        "raw PQ RPC tunnel is human-UI only; agents must call governed collab.* RPCs",
+    ),
+    (
+        "hub.pq.verifyDecision",
+        AgentPolicyTier::AutoAllow,
+        "verify hybrid Ed25519 + ML-DSA-87 decision signature locally",
+    ),
+    (
+        "studio.playbook.list",
+        AgentPolicyTier::AutoAllow,
+        "list native Harpia UI Studio and Database Diagram playbooks",
+    ),
+    (
+        "studio.playbook.get",
+        AgentPolicyTier::AutoAllow,
+        "read native Harpia UI Studio or Database Diagram workflow playbook",
+    ),
+    (
+        "studio.skills.sync",
+        AgentPolicyTier::RequireHumanApproval,
+        "sync native Harpia Studio delegation skills into global agent skill directories",
+    ),
+    (
+        "studio.ui.lint",
+        AgentPolicyTier::AutoAllow,
+        "run pure-Rust deterministic UI slop and craft linter on workspace files",
+    ),
+    (
+        "studio.ui.wiring.snapshot",
+        AgentPolicyTier::AutoAllow,
+        "capture interactive wiring snapshot before UI refactor",
+    ),
+    (
+        "studio.ui.wiring.compare",
+        AgentPolicyTier::AutoAllow,
+        "verify zero dropped interactive controls or test IDs after UI refactor",
+    ),
+    (
+        "studio.ui.breakFixtures",
+        AgentPolicyTier::AutoAllow,
+        "fetch realistic adversarial Break-UI stress-test fixtures",
+    ),
+    (
+        "studio.ui.buildShow",
+        AgentPolicyTier::WorkspaceScoped,
+        "compile zero-emulator UI Show preview artifact and optionally share to Collab",
+    ),
+    (
+        "studio.ui.buildExplore",
+        AgentPolicyTier::WorkspaceScoped,
+        "compile divergent 2-5 variant UI Explore artifact and optionally share to Collab",
+    ),
+    (
+        "studio.db.introspect",
+        AgentPolicyTier::AutoAllow,
+        "introspect SQL, Prisma, TypeORM, or Drizzle database schema from workspace or Git ref",
+    ),
+    (
+        "studio.db.diff",
+        AgentPolicyTier::AutoAllow,
+        "compute Before/After database schema diff with migration risks and SQL preview",
+    ),
+    (
+        "studio.db.renderDiagram",
+        AgentPolicyTier::WorkspaceScoped,
+        "render interactive Database ERD or Before/After Diff HTML diagram and optionally share to Collab",
+    ),
 ];
 
 /// Classify an RPC call for an AI / external caller.

@@ -574,6 +574,13 @@ async fn pq_hybrid_channel_signed_decision_and_forgery_rejection_e2e() {
     let Ok(send_rpc): Result<RpcResponse, _> = serde_json::from_slice(&send_plain) else {
         unreachable!("invalid send RpcResponse");
     };
+    let message_id = send_rpc
+        .result
+        .as_ref()
+        .and_then(|v| v.get("id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
     let decision_id = send_rpc
         .result
         .as_ref()
@@ -582,6 +589,63 @@ async fn pq_hybrid_channel_signed_decision_and_forgery_rejection_e2e() {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_owned();
+
+    // 5b. Kermit adds a spatial region annotation over PQ-encrypted RPC.
+    let ann_req = RpcRequest {
+        id: "pq-ann-1".to_owned(),
+        method: "collab.annotation.create".to_owned(),
+        params: serde_json::json!({
+            "topicId": topic_id,
+            "messageId": message_id,
+            "attachmentId": "att-preview",
+            "kind": "region",
+            "x": 0.15,
+            "y": 0.1,
+            "width": 0.4,
+            "height": 0.12,
+            "variantIndex": 2,
+            "variantLabel": "Variant B",
+            "viewportPreset": "mobile",
+            "domSelector": "header > button.cta",
+            "elementText": "Approve Bid",
+            "comment": "Make mobile CTA less bright",
+            "authorMemberId": null,
+            "authorName": null
+        }),
+        target: None,
+        approval_grant_id: None,
+    };
+    let Ok(ann_env) = kermit_rpc_ch.seal(&serde_json::to_vec(&ann_req).unwrap_or_default()) else {
+        unreachable!("seal ann failed");
+    };
+    let ann_http = match client
+        .post(format!("{base}/api/hub/v1/collab/pq-rpc"))
+        .bearer_auth(&kermit.token)
+        .json(&ann_env)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => unreachable!("pq-rpc ann failed"),
+    };
+    let Ok(ann_resp_env): Result<PqEnvelope, _> = ann_http.json().await else {
+        unreachable!("invalid ann envelope");
+    };
+    let Ok(ann_plain) = kermit_rpc_ch.open(&ann_resp_env) else {
+        unreachable!("open ann failed");
+    };
+    let Ok(ann_rpc): Result<RpcResponse, _> = serde_json::from_slice(&ann_plain) else {
+        unreachable!("invalid ann rpc");
+    };
+    assert!(ann_rpc.ok, "spatial annotation create must succeed");
+    assert_eq!(
+        ann_rpc
+            .result
+            .as_ref()
+            .and_then(|v| v.get("authorName"))
+            .and_then(|v| v.as_str()),
+        Some("Kermit")
+    );
 
     // 6. Negative control: forged / mismatched hybrid signature MUST be rejected fail-closed!
     let attacker_kp = HybridIdentityKeypair::generate();
@@ -592,6 +656,7 @@ async fn pq_hybrid_channel_signed_decision_and_forgery_rejection_e2e() {
         Some("v1"),
         None,
         Some("forged"),
+        Some("approve"),
         &kermit.user.id,
     );
     let forged_sig = attacker_kp.sign(DECISION_SIG_DOMAIN, &payload);
@@ -644,6 +709,7 @@ async fn pq_hybrid_channel_signed_decision_and_forgery_rejection_e2e() {
         Some("v2"),
         None,
         Some("Signed with Ed25519 + ML-DSA-87"),
+        Some("revise"),
         &kermit.user.id,
     );
     let valid_sig = kermit_kp.sign(DECISION_SIG_DOMAIN, &valid_payload);
@@ -653,6 +719,7 @@ async fn pq_hybrid_channel_signed_decision_and_forgery_rejection_e2e() {
         params: serde_json::json!({
             "decisionId": decision_id,
             "selectedOptionId": "v2",
+            "verdict": "revise",
             "comment": "Signed with Ed25519 + ML-DSA-87",
             "pqSignatureJson": serde_json::to_string(&valid_sig).unwrap_or_default(),
             "pqSignerPublicKeyJson": serde_json::to_string(kermit_kp.public_key()).unwrap_or_default()
@@ -720,6 +787,19 @@ async fn pq_hybrid_channel_signed_decision_and_forgery_rejection_e2e() {
                     p.and_then(|x| x.get("pqSignatureVerified"))
                         .and_then(|v| v.as_bool()),
                     Some(true)
+                );
+                assert_eq!(
+                    p.and_then(|x| x.get("verdict")).and_then(|v| v.as_str()),
+                    Some("revise")
+                );
+                let prompt_txt = p
+                    .and_then(|x| x.get("resumePrompt"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                assert!(
+                    prompt_txt.contains("Make mobile CTA less bright")
+                        && prompt_txt.contains("REVISION REQUESTED"),
+                    "PQ WS resumePrompt must carry spatial note and revise verdict: {prompt_txt}"
                 );
                 let sig_str = p
                     .and_then(|x| x.get("pqSignatureJson"))

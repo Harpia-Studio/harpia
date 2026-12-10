@@ -8,6 +8,7 @@ pub mod automations;
 pub mod bots;
 pub mod collab;
 pub mod connectors;
+pub mod db_diagram;
 pub mod diagnostics;
 pub mod extensions;
 pub mod files;
@@ -28,6 +29,7 @@ pub mod ssh_wsl;
 pub mod stats;
 pub mod storage;
 pub mod telemetry;
+pub mod ui_studio;
 pub mod updater;
 pub mod watcher;
 pub mod workspaces;
@@ -44,26 +46,28 @@ use harpia_protocol::{
     ApprovalResolveParams, ApprovalWaitParams, ApprovalWaitResult, ArtifactIdParams, BinaryError,
     BinaryFrame, CallerContext, CancelCollabDecisionParams, ChatSearchParams, ChatSessionIdParams,
     CleanupRunParams, CliClassifyParams, CliRunParams, CollabDecisionAnsweredEvent,
-    CollabTopicIdParams, ControlAuditListParams, ControlAuditOutcome, CreateArtifactParams,
-    CreateChatSessionParams, CreateCheckpointParams, CreateCollabTopicParams,
-    CreateMultiWorkspaceParams, CreateTerminalParams, CreateWorkspaceParams, DeleteApiKeyParams,
+    CollabFeedbackBundleParams, CollabTopicIdParams, ControlAuditListParams, ControlAuditOutcome,
+    CreateArtifactParams, CreateChatSessionParams, CreateCheckpointParams,
+    CreateCollabAnnotationParams, CreateCollabTopicParams, CreateMultiWorkspaceParams,
+    CreateTerminalParams, CreateWorkspaceParams, DeleteApiKeyParams, DeleteCollabAnnotationParams,
     DeleteScopedSecretParams, DeleteTeamMemberParams, DetachMemberParams, EditorDirtyStateParams,
     EnqueueChatMessageParams, FileGuardCheckParams, ForkChatParams, GitBlameParams,
     GitCommitLogParams, GitCommitParams, GitDiffMode, GitDiffParams, GitStageParams, HostTarget,
     HubConnectionProfile, HubHostStartParams, HubHostUpdatePublicUrlParams, HubPqConnectParams,
     ImportTerminalThemeParams, LaunchAgentParams, LaunchAgentResult, ListAccountsParams,
-    ListArtifactsParams, ListAuditParams, ListChatSessionsParams, ListCollabDecisionsParams,
-    ListCollabMessagesParams, ListCollabTopicsParams, ListDirParams, ListScopedSecretsParams,
-    MarkDecisionResumedParams, PROTOCOL_VERSION, PauseAccountParams, PingParams, PingResult,
-    PushEvent, ReadTerminalParams, ReadWorkspaceFileParams, ReorderAccountsParams,
-    RequestSecretFromUserParams, RequestSecretFromUserResult, ResizeTerminalParams,
-    ResolveScopedSecretsParams, RestoreCheckpointParams, RpcErrorCode, RpcRequest, RpcResponse,
-    SearchParams, SecretBindingKind, SecretExposure, SecretFillSpec, SecretScopeKind, SecretStage,
-    SendChatMessageParams, SendCollabMessageParams, SetChatStatusParams, SetScopedSecretParams,
-    SettingsGetParams, SettingsMapResult, SettingsSetParams, SettingsSetResult, SubsystemStatus,
-    SystemInfo, TerminalIdParams, UiCommandAckParams, UiCommandEvent, UiDispatchParams,
-    UiDispatchResult, UiSnapshot, UiStateGetParams, UiStateGetResult, UiStateSaveParams,
-    UiStateSaveResult, UpdateArtifactParams, UpdateCollabTopicParams, UpdateProjectParams,
+    ListArtifactsParams, ListAuditParams, ListChatSessionsParams, ListCollabAnnotationsParams,
+    ListCollabDecisionsParams, ListCollabMessagesParams, ListCollabTopicsParams, ListDirParams,
+    ListScopedSecretsParams, MarkDecisionResumedParams, PROTOCOL_VERSION, PauseAccountParams,
+    PingParams, PingResult, PushEvent, ReadTerminalParams, ReadWorkspaceFileParams,
+    ReorderAccountsParams, RequestSecretFromUserParams, RequestSecretFromUserResult,
+    ResizeTerminalParams, ResolveScopedSecretsParams, RestoreCheckpointParams, RpcErrorCode,
+    RpcRequest, RpcResponse, SearchParams, SecretBindingKind, SecretExposure, SecretFillSpec,
+    SecretScopeKind, SecretStage, SendChatMessageParams, SendCollabMessageParams,
+    SetChatStatusParams, SetScopedSecretParams, SettingsGetParams, SettingsMapResult,
+    SettingsSetParams, SettingsSetResult, SubsystemStatus, SystemInfo, TerminalIdParams,
+    UiCommandAckParams, UiCommandEvent, UiDispatchParams, UiDispatchResult, UiSnapshot,
+    UiStateGetParams, UiStateGetResult, UiStateSaveParams, UiStateSaveResult, UpdateArtifactParams,
+    UpdateCollabAnnotationParams, UpdateCollabTopicParams, UpdateProjectParams,
     UpdateWorkspaceParams, UpsertTeamMemberParams, WaitTerminalParams, WorkspaceIdParams,
     WorkspaceMemberParams, WorkspaceSleepParams, WriteTerminalParams, WriteWorkspaceFileParams,
 };
@@ -1449,6 +1453,27 @@ impl HarpiaRuntime {
                 self.with_journal_params::<ListArtifactsParams, _>(req, |j, p| j.list_artifacts(p))
             }
             "artifact.delete" => self.handle_artifact_delete(req),
+            "collab.member.list"
+            | "collab.topic.list"
+            | "collab.topic.create"
+            | "collab.topic.update"
+            | "collab.topic.markRead"
+            | "collab.topic.delete"
+            | "collab.message.list"
+            | "collab.message.send"
+            | "collab.decision.answer"
+            | "collab.decision.cancel"
+            | "collab.decision.list"
+            | "collab.decision.markResumed"
+            | "collab.annotation.list"
+            | "collab.annotation.create"
+            | "collab.annotation.update"
+            | "collab.annotation.delete"
+            | "collab.feedback.bundle"
+                if self.has_active_hub_pq_channel() =>
+            {
+                self.forward_collab_via_hub_pq(req)
+            }
             "collab.member.list" => self.handle_collab_member_list(req),
             "collab.member.upsert" => self.handle_collab_member_upsert(req),
             "collab.member.delete" => self.handle_collab_member_delete(req),
@@ -1463,6 +1488,11 @@ impl HarpiaRuntime {
             "collab.decision.cancel" => self.handle_collab_decision_cancel(req),
             "collab.decision.list" => self.handle_collab_decision_list(req),
             "collab.decision.markResumed" => self.handle_collab_decision_mark_resumed(req),
+            "collab.annotation.list" => self.handle_collab_annotation_list(req),
+            "collab.annotation.create" => self.handle_collab_annotation_create(req),
+            "collab.annotation.update" => self.handle_collab_annotation_update(req),
+            "collab.annotation.delete" => self.handle_collab_annotation_delete(req),
+            "collab.feedback.bundle" => self.handle_collab_feedback_bundle(req),
             "hub.host.status" => self.handle_hub_host_status(req),
             "hub.host.start" => self.handle_hub_host_start(req),
             "hub.host.stop" => self.handle_hub_host_stop(req),
@@ -1476,6 +1506,18 @@ impl HarpiaRuntime {
             "hub.pq.disconnect" => self.handle_hub_pq_disconnect(req),
             "hub.pq.rpc" => self.handle_hub_pq_rpc(req),
             "hub.pq.verifyDecision" => self.handle_hub_pq_verify_decision(req),
+            "studio.playbook.list" => serialize_ok(req.id, &ui_studio::list_playbooks()),
+            "studio.playbook.get" => self.handle_studio_playbook_get(req),
+            "studio.skills.sync" => self.handle_studio_skills_sync(req),
+            "studio.ui.lint" => self.handle_studio_ui_lint(req),
+            "studio.ui.wiring.snapshot" => self.handle_studio_ui_wiring_snapshot(req),
+            "studio.ui.wiring.compare" => self.handle_studio_ui_wiring_compare(req),
+            "studio.ui.breakFixtures" => serialize_ok(req.id, &ui_studio::break_ui_fixtures()),
+            "studio.ui.buildShow" => self.handle_studio_ui_build_show(req),
+            "studio.ui.buildExplore" => self.handle_studio_ui_build_explore(req),
+            "studio.db.introspect" => self.handle_studio_db_introspect(req),
+            "studio.db.diff" => self.handle_studio_db_diff(req),
+            "studio.db.renderDiagram" => self.handle_studio_db_render_diagram(req),
             "vault.status" => match self.vault() {
                 Ok(v) => serialize_ok(req.id, &v.status()),
                 Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
@@ -5166,11 +5208,506 @@ impl HarpiaRuntime {
         }
     }
 
+    fn has_active_hub_pq_channel(&self) -> bool {
+        self.hub_pq
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|c| c.status().pq_channel_active))
+            .unwrap_or(false)
+    }
+
+    fn forward_collab_via_hub_pq(&self, req: RpcRequest) -> RpcResponse {
+        let pq = match self.hub_pq_client() {
+            Ok(p) => p,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match pq.call_collab_rpc(&self.hub_host, &req.method, req.params) {
+            Ok(result) => RpcResponse::success(req.id, result),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::HostUnavailable, err),
+        }
+    }
+
+    fn handle_collab_annotation_list(&self, req: RpcRequest) -> RpcResponse {
+        let params: ListCollabAnnotationsParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.annotation.list: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.list_annotations(params) {
+            Ok(list) => serialize_ok(req.id, &list),
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_annotation_create(&self, req: RpcRequest) -> RpcResponse {
+        let params: CreateCollabAnnotationParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.annotation.create: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.create_annotation(params) {
+            Ok(ann) => {
+                if let Ok(val) = serde_json::to_value(&ann) {
+                    self.emit_event("collab.annotation.changed", val);
+                }
+                serialize_ok(req.id, &ann)
+            }
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_annotation_update(&self, req: RpcRequest) -> RpcResponse {
+        let params: UpdateCollabAnnotationParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.annotation.update: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.update_annotation(params) {
+            Ok(ann) => {
+                if let Ok(val) = serde_json::to_value(&ann) {
+                    self.emit_event("collab.annotation.changed", val);
+                }
+                serialize_ok(req.id, &ann)
+            }
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_annotation_delete(&self, req: RpcRequest) -> RpcResponse {
+        let params: DeleteCollabAnnotationParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.annotation.delete: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.delete_annotation(params) {
+            Ok(deleted) => {
+                if let Some(ref removed) = deleted {
+                    self.emit_event(
+                        "collab.annotation.changed",
+                        serde_json::json!({
+                            "deletedId": removed.id,
+                            "topicId": removed.topic_id,
+                            "messageId": removed.message_id,
+                            "attachmentId": removed.attachment_id
+                        }),
+                    );
+                }
+                serialize_ok(req.id, &deleted.is_some())
+            }
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_feedback_bundle(&self, req: RpcRequest) -> RpcResponse {
+        let params: CollabFeedbackBundleParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.feedback.bundle: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.build_feedback_bundle(params) {
+            Ok(bundle) => serialize_ok(req.id, &bundle),
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
     fn handle_hub_host_status(&self, req: RpcRequest) -> RpcResponse {
         match self.hub_host.status() {
             Ok(st) => serialize_ok(req.id, &st),
             Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
         }
+    }
+
+    fn resolve_studio_root(&self, workspace_id: Option<&str>) -> PathBuf {
+        if let Some(ws_id) = workspace_id
+            && let Ok(wm) = self.workspaces()
+            && let Ok(list) = wm.list_workspaces(false)
+            && let Some(ws) = list.into_iter().find(|w| w.id == ws_id)
+        {
+            return PathBuf::from(ws.path);
+        }
+        std::env::current_dir().unwrap_or_else(|_| self.instance_dir().to_path_buf())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn share_studio_artifact_to_collab(
+        &self,
+        topic_id: &str,
+        title: &str,
+        kind_label: &str,
+        html: &str,
+        ask_decision: bool,
+        decision_question: Option<String>,
+        options: Vec<harpia_protocol::CollabDecisionOptionInput>,
+    ) -> Result<(String, Option<String>), String> {
+        let send_params = harpia_protocol::SendCollabMessageParams {
+            topic_id: topic_id.to_owned(),
+            sender_member_id: None,
+            sender_name: Some("Harpia Studio".to_owned()),
+            sender_kind: Some(harpia_protocol::CollabSenderKind::Agent),
+            source_session_id: None,
+            body: format!(
+                "Shared native {kind_label} artifact: {title}. Inspect it in Spatial Review, select any area/element to drop notes, and submit Approve or Request Revision."
+            ),
+            attachments: Some(vec![harpia_protocol::CollabAttachmentInput {
+                kind: harpia_protocol::CollabAttachmentKind::HtmlArtifact,
+                title: title.to_owned(),
+                mime_type: Some("text/html".to_owned()),
+                content: Some(html.to_owned()),
+                url: None,
+                artifact_id: None,
+                source_path: None,
+            }]),
+            decision: if ask_decision {
+                Some(harpia_protocol::CollabDecisionRequestInput {
+                    question: decision_question.unwrap_or_else(|| {
+                        format!("Review '{title}' and pick a direction or request revisions")
+                    }),
+                    options,
+                    allow_custom_answer: Some(true),
+                    assigned_member_ids: None,
+                    auto_resume_agent: Some(true),
+                    linked_session_id: None,
+                })
+            } else {
+                None
+            },
+        };
+
+        let params_val = serde_json::to_value(send_params)
+            .map_err(|e| format!("serialize share params: {e}"))?;
+        let rpc_req = RpcRequest {
+            id: format!("studio-share-{}", uuid::Uuid::new_v4().simple()),
+            method: "collab.message.send".to_owned(),
+            params: params_val,
+            target: None,
+            approval_grant_id: None,
+        };
+        let resp = if self.has_active_hub_pq_channel() {
+            self.forward_collab_via_hub_pq(rpc_req)
+        } else {
+            self.handle_collab_message_send(rpc_req)
+        };
+        if !resp.ok {
+            let msg = resp
+                .error
+                .map(|e| e.message)
+                .unwrap_or_else(|| "failed to share artifact to collab topic".to_owned());
+            return Err(msg);
+        }
+        let msg_val = resp.result.unwrap_or(serde_json::Value::Null);
+        let msg_id = msg_val
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let dec_id = msg_val
+            .get("decision")
+            .and_then(|d| d.get("id"))
+            .and_then(|v| v.as_str())
+            .map(ToOwned::to_owned);
+        Ok((msg_id, dec_id))
+    }
+
+    fn handle_studio_playbook_get(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::GetStudioPlaybookParams =
+            match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for studio.playbook.get: {err}"),
+                    );
+                }
+            };
+        serialize_ok(req.id, &ui_studio::playbook_detail(params.id))
+    }
+
+    fn handle_studio_skills_sync(&self, req: RpcRequest) -> RpcResponse {
+        match ui_studio::sync_studio_skills_to_agents(self.instance_dir()) {
+            Ok(res) => serialize_ok(req.id, &res),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        }
+    }
+
+    fn handle_studio_ui_lint(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::UiLintParams =
+            serde_json::from_value(req.params).unwrap_or_default();
+        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        match ui_studio::lint_ui(&root, &params) {
+            Ok(report) => serialize_ok(req.id, &report),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        }
+    }
+
+    fn handle_studio_ui_wiring_snapshot(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::UiWiringSnapshotParams =
+            serde_json::from_value(req.params).unwrap_or_default();
+        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        match ui_studio::capture_wiring_snapshot(&root, &params) {
+            Ok(snap) => serialize_ok(req.id, &snap),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        }
+    }
+
+    fn handle_studio_ui_wiring_compare(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::UiWiringCompareParams =
+            match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for studio.ui.wiring.compare: {err}"),
+                    );
+                }
+            };
+        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        match ui_studio::compare_wiring_snapshot(&root, &params) {
+            Ok(report) => serialize_ok(req.id, &report),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        }
+    }
+
+    fn handle_studio_ui_build_show(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::UiShowBuildParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for studio.ui.buildShow: {err}"),
+                );
+            }
+        };
+        let mut built = match ui_studio::build_show_artifact(&params) {
+            Ok(b) => b,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
+        if let Some(ref topic_id) = params.share_topic_id {
+            let options = vec![
+                harpia_protocol::CollabDecisionOptionInput {
+                    id: None,
+                    label: "Looks great (Approve)".to_owned(),
+                    description: Some("Approve this UI direction as shown".to_owned()),
+                    variant_index: Some(1),
+                },
+                harpia_protocol::CollabDecisionOptionInput {
+                    id: None,
+                    label: "Needs changes (see area notes)".to_owned(),
+                    description: Some("Request revisions using spatial area notes".to_owned()),
+                    variant_index: Some(1),
+                },
+            ];
+            match self.share_studio_artifact_to_collab(
+                topic_id,
+                &built.title,
+                "UI Show preview",
+                &built.html,
+                params.ask_decision,
+                params.decision_question.clone(),
+                options,
+            ) {
+                Ok((msg_id, dec_id)) => {
+                    built.shared_message_id = Some(msg_id);
+                    built.shared_decision_id = dec_id;
+                }
+                Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            }
+        }
+        serialize_ok(req.id, &built)
+    }
+
+    fn handle_studio_ui_build_explore(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::UiExploreBuildParams = match serde_json::from_value(req.params)
+        {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for studio.ui.buildExplore: {err}"),
+                );
+            }
+        };
+        let mut built = match ui_studio::build_explore_artifact(&params) {
+            Ok(b) => b,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
+        if let Some(ref topic_id) = params.share_topic_id {
+            let options: Vec<harpia_protocol::CollabDecisionOptionInput> = params
+                .variants
+                .iter()
+                .enumerate()
+                .map(|(idx, v)| harpia_protocol::CollabDecisionOptionInput {
+                    id: None,
+                    label: format!("{}. {}", idx + 1, v.name),
+                    description: v.description.clone(),
+                    variant_index: Some(u32::try_from(idx + 1).unwrap_or(1)),
+                })
+                .collect();
+            match self.share_studio_artifact_to_collab(
+                topic_id,
+                &built.title,
+                "UI Explore variations",
+                &built.html,
+                params.ask_decision,
+                params.decision_question.clone(),
+                options,
+            ) {
+                Ok((msg_id, dec_id)) => {
+                    built.shared_message_id = Some(msg_id);
+                    built.shared_decision_id = dec_id;
+                }
+                Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            }
+        }
+        serialize_ok(req.id, &built)
+    }
+
+    fn handle_studio_db_introspect(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::DbIntrospectParams =
+            serde_json::from_value(req.params).unwrap_or_default();
+        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        match db_diagram::introspect_db_schema(&root, &params) {
+            Ok(schema) => serialize_ok(req.id, &schema),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        }
+    }
+
+    fn handle_studio_db_diff(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::DbDiffParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for studio.db.diff: {err}"),
+                );
+            }
+        };
+        serialize_ok(
+            req.id,
+            &db_diagram::diff_db_schemas(&params.before, &params.after),
+        )
+    }
+
+    fn handle_studio_db_render_diagram(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::DbDiagramRenderParams =
+            match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for studio.db.renderDiagram: {err}"),
+                    );
+                }
+            };
+        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        let mut rendered = match db_diagram::render_db_diagram(&root, &params) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
+        if let Some(ref topic_id) = params.share_topic_id {
+            let options = if rendered.mode == "diff" {
+                vec![
+                    harpia_protocol::CollabDecisionOptionInput {
+                        id: None,
+                        label: "Approve schema changes & generate migration".to_owned(),
+                        description: Some("Sign off on the Before -> After DB diff".to_owned()),
+                        variant_index: Some(1),
+                    },
+                    harpia_protocol::CollabDecisionOptionInput {
+                        id: None,
+                        label: "Revise schema (see table/column area notes)".to_owned(),
+                        description: Some("Iterate on schema diagram before migration".to_owned()),
+                        variant_index: Some(1),
+                    },
+                ]
+            } else {
+                vec![
+                    harpia_protocol::CollabDecisionOptionInput {
+                        id: None,
+                        label: "Approve new database schema".to_owned(),
+                        description: Some("Proceed to create entities & migrations".to_owned()),
+                        variant_index: Some(1),
+                    },
+                    harpia_protocol::CollabDecisionOptionInput {
+                        id: None,
+                        label: "Revise tables/relations (see notes)".to_owned(),
+                        description: Some("Update ERD before coding".to_owned()),
+                        variant_index: Some(1),
+                    },
+                ]
+            };
+            let kind_label = if rendered.mode == "diff" {
+                "Database Before/After Diff"
+            } else {
+                "Database ERD"
+            };
+            match self.share_studio_artifact_to_collab(
+                topic_id,
+                &rendered.title,
+                kind_label,
+                &rendered.html,
+                params.ask_decision,
+                params.decision_question.clone(),
+                options,
+            ) {
+                Ok((msg_id, dec_id)) => {
+                    rendered.shared_message_id = Some(msg_id);
+                    rendered.shared_decision_id = dec_id;
+                }
+                Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            }
+        }
+        serialize_ok(req.id, &rendered)
     }
 
     fn handle_hub_host_start(&self, req: RpcRequest) -> RpcResponse {

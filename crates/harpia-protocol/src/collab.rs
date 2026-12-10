@@ -179,6 +179,132 @@ pub enum CollabDecisionStatus {
     Cancelled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum CollabDecisionVerdict {
+    Approve,
+    Revise,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum CollabAnnotationKind {
+    Region,
+    Pin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum CollabAnnotationStatus {
+    Open,
+    Resolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CollabAnnotationRecord {
+    pub id: String,
+    pub topic_id: String,
+    pub message_id: String,
+    pub attachment_id: String,
+    pub number: u32,
+    pub kind: CollabAnnotationKind,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub variant_index: Option<u32>,
+    pub variant_label: Option<String>,
+    pub viewport_preset: Option<String>,
+    pub dom_selector: Option<String>,
+    pub element_text: Option<String>,
+    pub comment: String,
+    pub author_member_id: Option<String>,
+    pub author_name: String,
+    pub status: CollabAnnotationStatus,
+    pub resolved_by_name: Option<String>,
+    #[ts(type = "number | null")]
+    pub resolved_at_ms: Option<u64>,
+    #[ts(type = "number")]
+    pub created_at_ms: u64,
+    #[ts(type = "number")]
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ListCollabAnnotationsParams {
+    pub topic_id: String,
+    pub message_id: Option<String>,
+    pub attachment_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CreateCollabAnnotationParams {
+    pub topic_id: String,
+    pub message_id: String,
+    pub attachment_id: String,
+    pub kind: CollabAnnotationKind,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub variant_index: Option<u32>,
+    pub variant_label: Option<String>,
+    pub viewport_preset: Option<String>,
+    pub dom_selector: Option<String>,
+    pub element_text: Option<String>,
+    pub comment: String,
+    pub author_member_id: Option<String>,
+    pub author_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpdateCollabAnnotationParams {
+    pub id: String,
+    pub comment: Option<String>,
+    pub status: Option<CollabAnnotationStatus>,
+    pub resolved_by_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DeleteCollabAnnotationParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CollabFeedbackBundleParams {
+    pub topic_id: String,
+    pub message_id: Option<String>,
+    pub include_resolved: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CollabFeedbackBundle {
+    pub topic: CollabTopicRecord,
+    pub latest_decision: Option<CollabDecisionRecord>,
+    pub annotations: Vec<CollabAnnotationRecord>,
+    pub open_annotation_count: u32,
+    pub markdown_brief: String,
+    #[ts(type = "number")]
+    pub generated_at_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -205,6 +331,8 @@ pub struct CollabDecisionRecord {
     pub linked_session_id: Option<String>,
     pub auto_resume_agent: bool,
     pub status: CollabDecisionStatus,
+    #[serde(default)]
+    pub verdict: Option<CollabDecisionVerdict>,
     pub selected_option_id: Option<String>,
     pub selected_option_label: Option<String>,
     pub custom_answer: Option<String>,
@@ -288,6 +416,8 @@ pub struct AnswerCollabDecisionParams {
     pub selected_option_id: Option<String>,
     pub custom_answer: Option<String>,
     pub comment: Option<String>,
+    #[serde(default)]
+    pub verdict: Option<CollabDecisionVerdict>,
     pub answered_by_member_id: Option<String>,
     pub answered_by_name: Option<String>,
     #[serde(default)]
@@ -318,7 +448,7 @@ pub struct MarkDecisionResumedParams {
     pub decision_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CollabDecisionAnsweredEvent {
@@ -326,6 +456,8 @@ pub struct CollabDecisionAnsweredEvent {
     pub topic_title: String,
     pub decision_id: String,
     pub question: String,
+    #[serde(default)]
+    pub verdict: Option<CollabDecisionVerdict>,
     pub selected_option_id: Option<String>,
     pub selected_option_label: Option<String>,
     pub custom_answer: Option<String>,
@@ -335,6 +467,8 @@ pub struct CollabDecisionAnsweredEvent {
     pub linked_session_id: Option<String>,
     pub auto_resume_agent: bool,
     pub resume_prompt: String,
+    #[serde(default)]
+    pub annotations: Vec<CollabAnnotationRecord>,
     #[serde(default)]
     pub pq_signature_verified: bool,
     #[serde(default)]
@@ -347,7 +481,7 @@ pub struct CollabDecisionAnsweredEvent {
     pub answered_at_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CollabReviewContext {
@@ -355,4 +489,6 @@ pub struct CollabReviewContext {
     pub message: CollabMessageRecord,
     pub decision: CollabDecisionRecord,
     pub members: Vec<TeamMemberRecord>,
+    #[serde(default)]
+    pub annotations: Vec<CollabAnnotationRecord>,
 }

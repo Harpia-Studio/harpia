@@ -591,6 +591,199 @@ pub fn mcp_tool_definitions() -> Value {
             }
         }),
         json!({
+            "name": "harpia_collab_list_topics",
+            "description": "List Harpia Hub Team collaboration topics (with pending decision counts, participants, and unread previews). Automatically routes over the active PQ-encrypted Team Hub when connected.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "workspaceId": { "type": "string" },
+                    "includeArchived": { "type": "boolean", "default": false }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_collab_get_feedback",
+            "description": "Read a complete AI-ready design feedback bundle for a Team collaboration topic: latest decision verdict (approve vs revise), chosen direction, reviewer comment, every spatial area/pin annotation (variant, viewport, normalized box coordinates, DOM selector/text, comment, status), and a formatted Markdown brief.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["topicId"],
+                "properties": {
+                    "topicId": { "type": "string", "description": "Collab topic ID" },
+                    "messageId": { "type": "string", "description": "Optional specific message/artifact ID" },
+                    "includeResolved": { "type": "boolean", "default": true }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_collab_send_artifact",
+            "description": "Share an interactive HTML prototype (e.g. from /ui-show or /ui-explore) or Markdown artifact to a Team collaboration topic and optionally request a teammate decision with clickable options.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["topicId"],
+                "properties": {
+                    "topicId": { "type": "string" },
+                    "body": { "type": "string", "default": "" },
+                    "artifactTitle": { "type": "string", "description": "Display title for the shared HTML/Markdown artifact" },
+                    "artifactFilePath": { "type": "string", "description": "Optional path to a local .html/.htm/.md file (<= 2 MB) to attach inline" },
+                    "artifactHtml": { "type": "string", "description": "Optional inline HTML content if not reading from artifactFilePath" },
+                    "question": { "type": "string", "description": "Optional decision question (e.g. 'Which direction should we build?')" },
+                    "options": {
+                        "type": "array",
+                        "description": "Optional clickable decision options (e.g. [{ label: 'Direction 1', variantIndex: 1 }, ...])",
+                        "items": {
+                            "type": "object",
+                            "required": ["label"],
+                            "properties": {
+                                "id": { "type": "string" },
+                                "label": { "type": "string" },
+                                "description": { "type": "string" },
+                                "variantIndex": { "type": "integer" }
+                            }
+                        }
+                    },
+                    "assignedMemberIds": { "type": "array", "items": { "type": "string" } },
+                    "linkedSessionId": { "type": "string" },
+                    "autoResumeAgent": { "type": "boolean", "default": true }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_collab_resolve_annotation",
+            "description": "Mark a teammate's spatial area/pin annotation as resolved (or reopen it) after addressing their design feedback.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["annotationId"],
+                "properties": {
+                    "annotationId": { "type": "string" },
+                    "status": { "type": "string", "enum": ["resolved", "open"], "default": "resolved" },
+                    "resolvedByName": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_collab_wait_decision",
+            "description": "Check or poll until a teammate submits their decision and spatial feedback on a pending decision ID, returning the decision record and spatial feedback bundle.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["decisionId"],
+                "properties": {
+                    "decisionId": { "type": "string" },
+                    "timeoutMs": { "type": "integer", "default": 30000, "description": "Max wait duration in ms (capped at 120000)" }
+                }
+            }
+        }),
+        // --- Native Design & Database Diagrams Studio ---
+        json!({
+            "name": "harpia_studio_playbook",
+            "description": "Load a native Harpia Studio playbook (ui-show, ui-explore, ui-design, ui-motion, ui-review, ui-qa, or db-diagram) with workflow steps, anti-slop rules, and checklists, or omit 'id' to list all native playbooks.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "enum": ["ui-show", "ui-explore", "ui-design", "ui-motion", "ui-review", "ui-qa", "db-diagram"] }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_studio_ui_lint",
+            "description": "Run Harpia's pure-Rust deterministic UI slop, motion, and craft linter across workspace files or uncommitted Git changes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "workspaceId": { "type": "string" },
+                    "path": { "type": "string" },
+                    "files": { "type": "array", "items": { "type": "string" } },
+                    "gitDiff": { "type": "boolean", "default": false },
+                    "radiusScale": { "type": "array", "items": { "type": "integer" } },
+                    "failOn": { "type": "string", "enum": ["error", "warning", "info"] }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_studio_ui_build_show",
+            "description": "Compile a zero-emulator interactive HTML preview of current UI from a template + JSON fixtures with inline vector SVG icons, optionally sharing it directly to a Harpia Collab topic for spatial review.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["title", "templateHtml"],
+                "properties": {
+                    "title": { "type": "string" },
+                    "templateHtml": { "type": "string" },
+                    "dataJson": { "type": "string" },
+                    "outPath": { "type": "string" },
+                    "shareTopicId": { "type": "string" },
+                    "askDecision": { "type": "boolean", "default": false },
+                    "decisionQuestion": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_studio_ui_build_explore",
+            "description": "Compile 2 to 5 genuinely divergent HTML UI variants into one interactive Harpia Explore artifact (keyboard 1-N switcher, arrows, R replay, Spatial Review bridge), optionally sharing directly to Harpia Collab.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["title", "variants"],
+                "properties": {
+                    "title": { "type": "string" },
+                    "variants": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["name", "html"],
+                            "properties": {
+                                "name": { "type": "string" },
+                                "description": { "type": "string" },
+                                "html": { "type": "string" }
+                            }
+                        }
+                    },
+                    "defaultVariant": { "type": "integer", "default": 1 },
+                    "outPath": { "type": "string" },
+                    "shareTopicId": { "type": "string" },
+                    "askDecision": { "type": "boolean", "default": false },
+                    "decisionQuestion": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_studio_ui_break_fixtures",
+            "description": "Return realistic adversarial worst-case Break-UI QA payloads (long international names, stacked diacritics, German compounds, ZWJ emoji, RTL, numeric/aspect-ratio edges) for resilience testing.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "harpia_studio_db_introspect",
+            "description": "Auto-introspect SQL DDL, TypeORM entities, Prisma schema, or Drizzle tables from a workspace path or any Git ref without requiring a live database connection.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "workspaceId": { "type": "string" },
+                    "path": { "type": "string" },
+                    "gitRef": { "type": "string", "description": "Optional Git ref (e.g. 'main' or 'HEAD') to inspect historical schema" },
+                    "format": { "type": "string", "enum": ["auto", "sql", "prisma", "typeorm", "drizzle", "json"], "default": "auto" }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_studio_db_diagram",
+            "description": "Generate an interactive zoomable HTML Database ERD (new schema) or Before/After Schema Diff Diagram (with migration risk flags, SQL DDL preview, and table/column spatial review bridge), optionally sharing directly to a Harpia Collab topic.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["title"],
+                "properties": {
+                    "title": { "type": "string" },
+                    "description": { "type": "string" },
+                    "schema": { "type": "object", "description": "DbSchemaSpec for a brand-new database diagram" },
+                    "beforeSchema": { "type": "object", "description": "Before DbSchemaSpec for Before/After diff mode" },
+                    "afterSchema": { "type": "object", "description": "After DbSchemaSpec for Before/After diff mode" },
+                    "workspaceId": { "type": "string" },
+                    "path": { "type": "string", "description": "Auto-introspect repo directory when schema/afterSchema are omitted" },
+                    "beforeGitRef": { "type": "string", "description": "Auto-introspect Before schema from Git ref (e.g. main or HEAD)" },
+                    "outPath": { "type": "string" },
+                    "shareTopicId": { "type": "string" },
+                    "askDecision": { "type": "boolean", "default": false },
+                    "decisionQuestion": { "type": "string" }
+                }
+            }
+        }),
+        json!({
             "name": "harpia_diagnostics",
             "description": "Inspect Harpia runtime health, environment doctor checks, local telemetry logs/snapshot, usage stats, and OS footprint.",
             "inputSchema": {
@@ -1828,6 +2021,402 @@ async fn execute_mcp_tool(
             )
             .await
         }
+        "harpia_collab_list_topics" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "collab.topic.list",
+                json!({
+                    "workspaceId": args.get("workspaceId").cloned().unwrap_or(Value::Null),
+                    "includeArchived": args.get("includeArchived").and_then(Value::as_bool).unwrap_or(false)
+                }),
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_collab_get_feedback" => {
+            let Some(topic_id) = args.get("topicId").and_then(Value::as_str) else {
+                return (false, json!({ "error": "missing required field 'topicId'" }));
+            };
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "collab.feedback.bundle",
+                json!({
+                    "topicId": topic_id,
+                    "messageId": args.get("messageId").cloned().unwrap_or(Value::Null),
+                    "includeResolved": args.get("includeResolved").and_then(Value::as_bool).unwrap_or(true)
+                }),
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_collab_send_artifact" => {
+            let Some(topic_id) = args.get("topicId").and_then(Value::as_str) else {
+                return (false, json!({ "error": "missing required field 'topicId'" }));
+            };
+            let body = args
+                .get("body")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let mut attachments = Vec::new();
+            if let Some(file_path) = args
+                .get("artifactFilePath")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let path = Path::new(file_path);
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                if !matches!(ext.as_str(), "html" | "htm" | "md" | "markdown") {
+                    return (
+                        false,
+                        json!({ "error": "artifactFilePath must be an .html, .htm, or .md file" }),
+                    );
+                }
+                let content = match std::fs::read_to_string(path) {
+                    Ok(c) if c.len() <= 2 * 1024 * 1024 => c,
+                    Ok(_) => {
+                        return (
+                            false,
+                            json!({ "error": "artifact file exceeds 2 MiB inline limit" }),
+                        );
+                    }
+                    Err(e) => {
+                        return (
+                            false,
+                            json!({ "error": format!("failed to read artifactFilePath: {e}") }),
+                        );
+                    }
+                };
+                let title = args
+                    .get("artifactTitle")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+                    .or_else(|| {
+                        path.file_name()
+                            .and_then(|n| n.to_str())
+                            .map(ToOwned::to_owned)
+                    })
+                    .unwrap_or_else(|| "design-preview.html".to_owned());
+                let is_html = ext == "html" || ext == "htm";
+                attachments.push(json!({
+                    "kind": if is_html { "html-artifact" } else { "markdown-artifact" },
+                    "title": title,
+                    "mimeType": if is_html { "text/html" } else { "text/markdown" },
+                    "url": Value::Null,
+                    "artifactId": Value::Null,
+                    "content": content,
+                    "sourcePath": file_path
+                }));
+            } else if let Some(html) = args
+                .get("artifactHtml")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
+                if html.len() > 2 * 1024 * 1024 {
+                    return (
+                        false,
+                        json!({ "error": "artifactHtml exceeds 2 MiB inline limit" }),
+                    );
+                }
+                let title = args
+                    .get("artifactTitle")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("design-preview.html");
+                attachments.push(json!({
+                    "kind": "html-artifact",
+                    "title": title,
+                    "mimeType": "text/html",
+                    "url": Value::Null,
+                    "artifactId": Value::Null,
+                    "content": html,
+                    "sourcePath": Value::Null
+                }));
+            }
+
+            let decision = args
+                .get("question")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|question| {
+                    let options = args
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .filter(|arr| !arr.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            vec![
+                                json!({ "id": "approve", "label": "Approve & Build", "variantIndex": 1 }),
+                                json!({ "id": "revise", "label": "Needs Changes (see notes)", "variantIndex": 2 }),
+                            ]
+                        });
+                    json!({
+                        "question": question,
+                        "options": options,
+                        "allowCustomAnswer": true,
+                        "assignedMemberIds": args.get("assignedMemberIds").cloned().unwrap_or_else(|| json!([])),
+                        "linkedSessionId": args.get("linkedSessionId").cloned().unwrap_or(Value::Null),
+                        "autoResumeAgent": args.get("autoResumeAgent").and_then(Value::as_bool).unwrap_or(true)
+                    })
+                });
+
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "collab.message.send",
+                json!({
+                    "topicId": topic_id,
+                    "senderKind": "agent",
+                    "senderName": agent_name.unwrap_or("AI Agent"),
+                    "sourceSessionId": args.get("linkedSessionId").cloned().unwrap_or(Value::Null),
+                    "body": body,
+                    "attachments": attachments,
+                    "decision": decision
+                }),
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_collab_resolve_annotation" => {
+            let Some(ann_id) = args.get("annotationId").and_then(Value::as_str) else {
+                return (
+                    false,
+                    json!({ "error": "missing required field 'annotationId'" }),
+                );
+            };
+            let status = args
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("resolved");
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "collab.annotation.update",
+                json!({
+                    "id": ann_id,
+                    "comment": Value::Null,
+                    "status": status,
+                    "resolvedByName": args
+                        .get("resolvedByName")
+                        .and_then(Value::as_str)
+                        .or(agent_name)
+                        .unwrap_or("AI Agent")
+                }),
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_collab_wait_decision" => {
+            let Some(decision_id) = args.get("decisionId").and_then(Value::as_str) else {
+                return (
+                    false,
+                    json!({ "error": "missing required field 'decisionId'" }),
+                );
+            };
+            let timeout_ms = args
+                .get("timeoutMs")
+                .and_then(Value::as_u64)
+                .unwrap_or(30_000)
+                .min(120_000);
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+            loop {
+                let resp = dispatch_agent_rpc(
+                    runtime,
+                    url,
+                    "agent-mcp",
+                    agent_name,
+                    "collab.decision.list",
+                    json!({ "pendingOnly": false }),
+                    None,
+                    default_timeout,
+                )
+                .await;
+                if !resp.ok {
+                    let msg = resp
+                        .error
+                        .map(|e| e.message)
+                        .unwrap_or_else(|| "failed to list decisions".to_owned());
+                    return (false, json!({ "error": msg }));
+                }
+                if let Some(arr) = resp.result.as_ref().and_then(Value::as_array) {
+                    if let Some(found) = arr
+                        .iter()
+                        .find(|d| d.get("id").and_then(Value::as_str) == Some(decision_id))
+                    {
+                        let status = found
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .unwrap_or("pending");
+                        if status != "pending" {
+                            let topic_id = found
+                                .get("topicId")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            let msg_id = found.get("messageId").and_then(Value::as_str);
+                            let bundle = if !topic_id.is_empty() {
+                                dispatch_agent_rpc(
+                                    runtime,
+                                    url,
+                                    "agent-mcp",
+                                    agent_name,
+                                    "collab.feedback.bundle",
+                                    json!({
+                                        "topicId": topic_id,
+                                        "messageId": msg_id,
+                                        "includeResolved": true
+                                    }),
+                                    None,
+                                    default_timeout,
+                                )
+                                .await
+                                .result
+                            } else {
+                                None
+                            };
+                            return (
+                                true,
+                                json!({
+                                    "decision": found,
+                                    "feedbackBundle": bundle
+                                }),
+                            );
+                        }
+                    } else {
+                        return (
+                            false,
+                            json!({ "error": format!("decision '{decision_id}' not found") }),
+                        );
+                    }
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return (
+                        true,
+                        json!({
+                            "decisionId": decision_id,
+                            "status": "pending",
+                            "timedOut": true
+                        }),
+                    );
+                }
+                tokio::time::sleep(Duration::from_millis(1000)).await;
+            }
+        }
+        "harpia_studio_playbook" => {
+            if let Some(id) = args.get("id").and_then(Value::as_str) {
+                forward_mcp_rpc(
+                    runtime,
+                    url,
+                    agent_name,
+                    "studio.playbook.get",
+                    json!({ "id": id }),
+                    None,
+                    default_timeout,
+                )
+                .await
+            } else {
+                forward_mcp_rpc(
+                    runtime,
+                    url,
+                    agent_name,
+                    "studio.playbook.list",
+                    json!({}),
+                    None,
+                    default_timeout,
+                )
+                .await
+            }
+        }
+        "harpia_studio_ui_lint" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "studio.ui.lint",
+                args,
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_studio_ui_build_show" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "studio.ui.buildShow",
+                args,
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_studio_ui_build_explore" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "studio.ui.buildExplore",
+                args,
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_studio_ui_break_fixtures" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "studio.ui.breakFixtures",
+                json!({}),
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_studio_db_introspect" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "studio.db.introspect",
+                args,
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_studio_db_diagram" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "studio.db.renderDiagram",
+                args,
+                None,
+                default_timeout,
+            )
+            .await
+        }
         "harpia_diagnostics" => {
             let action = args
                 .get("action")
@@ -2016,7 +2605,7 @@ mod tests {
         .expect("init reply");
         assert_eq!(init["result"]["serverInfo"]["name"], "harpia-studio-mcp");
 
-        // 2. Tools list has full domain coverage (40 tools) with valid schemas
+        // 2. Tools list has full domain coverage (52 tools, including Harpia Collab & Native Studio) with valid schemas
         let tools = handle_mcp_message(
             &rt,
             None,
@@ -2026,7 +2615,28 @@ mod tests {
         .await
         .expect("tools reply");
         let tool_list = tools["result"]["tools"].as_array().unwrap();
-        assert_eq!(tool_list.len(), 40);
+        assert_eq!(tool_list.len(), 52);
+        for required_tool in [
+            "harpia_collab_list_topics",
+            "harpia_collab_get_feedback",
+            "harpia_collab_send_artifact",
+            "harpia_collab_resolve_annotation",
+            "harpia_collab_wait_decision",
+            "harpia_studio_playbook",
+            "harpia_studio_ui_lint",
+            "harpia_studio_ui_build_show",
+            "harpia_studio_ui_build_explore",
+            "harpia_studio_ui_break_fixtures",
+            "harpia_studio_db_introspect",
+            "harpia_studio_db_diagram",
+        ] {
+            assert!(
+                tool_list
+                    .iter()
+                    .any(|t| t["name"].as_str() == Some(required_tool)),
+                "missing expected MCP tool '{required_tool}'"
+            );
+        }
         for tool in tool_list {
             assert!(
                 tool["name"]
@@ -2081,6 +2691,32 @@ mod tests {
         let txt = sensitive["result"]["content"][0]["text"].as_str().unwrap();
         assert!(txt.contains("APPROVAL_REQUIRED"));
         assert!(!txt.contains("challengeCode\":\""));
+
+        // 5. Negative control: AI agent CANNOT vote on a teammate's decision without human approval.
+        let forged_vote = handle_mcp_message(
+            &rt,
+            None,
+            Some("test-mcp-client"),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "harpia_rpc_call",
+                    "arguments": {
+                        "method": "collab.decision.answer",
+                        "params": { "decisionId": "dec-1", "selectedOptionId": "v1" }
+                    }
+                }
+            }),
+        )
+        .await
+        .expect("forged vote reply");
+        assert_eq!(forged_vote["result"]["isError"], json!(true));
+        let vote_txt = forged_vote["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(vote_txt.contains("APPROVAL_REQUIRED"));
 
         // 5. Git push via harpia_git_sync requires human approval.
         let git_push = handle_mcp_message(

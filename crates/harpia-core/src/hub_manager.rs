@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use harpia_hub::collab_store::decision_verdict_to_str;
 use harpia_hub::pqc::{
     DECISION_SIG_DOMAIN, HybridIdentityKeypair, HybridIdentityPublicKey, HybridSignature,
     PQ_SUITE_ID, PqChannel, PqEnvelope, PqHandshakeComplete, PqHandshakeOffer,
@@ -655,6 +656,7 @@ impl HubPqClient {
                         .as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty()),
+                    ans.verdict.map(decision_verdict_to_str),
                     &user_id,
                 );
                 let sig = self.device_identity.sign(DECISION_SIG_DOMAIN, &payload);
@@ -788,6 +790,7 @@ impl HubPqClient {
             event.selected_option_id.as_deref(),
             event.custom_answer.as_deref(),
             event.comment.as_deref(),
+            event.verdict.map(decision_verdict_to_str),
             voter_id,
         );
         verify_hybrid_signature(&pk, DECISION_SIG_DOMAIN, &payload, &sig)

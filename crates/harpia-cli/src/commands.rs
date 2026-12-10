@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -4123,6 +4124,30 @@ pub enum CollabAction {
         #[arg(long, default_value_t = 1000)]
         poll_ms: u64,
     },
+    /// Print the AI-ready design feedback bundle (decision + spatial area notes) for a topic
+    Feedback {
+        topic_id: String,
+        #[arg(long)]
+        message_id: Option<String>,
+        #[arg(long)]
+        open_only: bool,
+        #[arg(long)]
+        markdown: bool,
+    },
+    /// List spatial region/pin annotations on a topic or artifact
+    Annotations {
+        topic_id: String,
+        #[arg(long)]
+        message_id: Option<String>,
+        #[arg(long)]
+        attachment_id: Option<String>,
+    },
+    /// Mark a spatial annotation as resolved (or reopen it)
+    ResolveAnnotation {
+        annotation_id: String,
+        #[arg(long)]
+        reopen: bool,
+    },
 }
 
 pub async fn handle_collab(
@@ -4369,6 +4394,76 @@ pub async fn handle_collab(
                 }
                 tokio::time::sleep(interval).await;
             }
+        }
+        CollabAction::Feedback {
+            topic_id,
+            message_id,
+            open_only,
+            markdown,
+        } => {
+            match call_rpc_raw(
+                runtime,
+                url,
+                "collab.feedback.bundle",
+                serde_json::json!({
+                    "topicId": topic_id,
+                    "messageId": message_id,
+                    "includeResolved": !open_only
+                }),
+                false,
+            )
+            .await
+            {
+                Ok(val) => {
+                    if markdown && let Some(md) = val.get("markdownBrief").and_then(|v| v.as_str())
+                    {
+                        println!("{md}");
+                        ExitCode::SUCCESS
+                    } else {
+                        print_json(&val)
+                    }
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        CollabAction::Annotations {
+            topic_id,
+            message_id,
+            attachment_id,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "collab.annotation.list",
+                serde_json::json!({
+                    "topicId": topic_id,
+                    "messageId": message_id,
+                    "attachmentId": attachment_id
+                }),
+                false,
+            )
+            .await
+        }
+        CollabAction::ResolveAnnotation {
+            annotation_id,
+            reopen,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "collab.annotation.update",
+                serde_json::json!({
+                    "id": annotation_id,
+                    "comment": serde_json::Value::Null,
+                    "status": if reopen { "open" } else { "resolved" },
+                    "resolvedByName": "CLI"
+                }),
+                false,
+            )
+            .await
         }
     }
 }
@@ -5233,5 +5328,395 @@ pub async fn handle_control(
             }
             print_agent_rpc_response(&resp)
         }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum StudioAction {
+    /// List all native Harpia UI Studio & Database Diagram playbooks
+    Playbooks,
+    /// Print a native Harpia Studio playbook (ui-show, ui-explore, ui-design, ui-motion, ui-review, ui-qa, db-diagram)
+    Playbook {
+        /// Playbook slug (ui-show | ui-explore | ui-design | ui-motion | ui-review | ui-qa | db-diagram)
+        name: String,
+    },
+    /// Sync native Harpia Studio delegation skills to detected coding agents
+    SyncSkills,
+    /// Native UI Studio tools (lint, show, explore, break-fixtures)
+    Ui {
+        #[command(subcommand)]
+        action: StudioUiAction,
+    },
+    /// Native Database Diagrams & Before/After Schema Diff tools
+    Db {
+        #[command(subcommand)]
+        action: StudioDbAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum StudioUiAction {
+    /// Run pure-Rust deterministic static UI slop & craft linter
+    Lint {
+        /// Target workspace ID
+        #[arg(long)]
+        workspace_id: Option<String>,
+        /// Optional path or directory to scan
+        #[arg(long)]
+        path: Option<String>,
+        /// Lint uncommitted Git files only
+        #[arg(long)]
+        git: bool,
+        /// Optional locked border-radius scale in px (e.g. --radius 4,8,12)
+        #[arg(long)]
+        radius: Option<String>,
+        /// Failure threshold: error | warning | info
+        #[arg(long)]
+        fail_on: Option<String>,
+        /// Explicit file paths to lint
+        files: Vec<String>,
+    },
+    /// Compile a zero-emulator current-UI preview from HTML template + JSON data
+    Show {
+        /// Preview title
+        #[arg(long)]
+        title: String,
+        /// HTML template file containing <!--__UI_SHOW_ICONS__--> and /*__UI_SHOW_DATA__*/
+        #[arg(long)]
+        template: PathBuf,
+        /// Optional structured JSON fixture file
+        #[arg(long)]
+        data: Option<PathBuf>,
+        /// Output HTML path
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Optional Harpia Collab topic ID to share directly for team review
+        #[arg(long)]
+        share_topic: Option<String>,
+        /// Attach a decision request when sharing to Collab
+        #[arg(long)]
+        ask_decision: bool,
+    },
+    /// Compile 2-5 divergent UI HTML variants into one interactive Harpia Explore artifact
+    Explore {
+        /// Exploration title
+        #[arg(long)]
+        title: String,
+        /// JSON file containing array of { name, description?, html } variants
+        #[arg(long)]
+        variants: PathBuf,
+        /// Output HTML path
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Optional Harpia Collab topic ID to share directly for team review
+        #[arg(long)]
+        share_topic: Option<String>,
+        /// Attach a decision request when sharing to Collab
+        #[arg(long)]
+        ask_decision: bool,
+    },
+    /// Print production-grade adversarial Break-UI stress-test fixtures
+    BreakFixtures,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum StudioDbAction {
+    /// Introspect SQL, TypeORM, Prisma, or Drizzle database schema from workspace or Git ref
+    Introspect {
+        /// Target workspace ID
+        #[arg(long)]
+        workspace_id: Option<String>,
+        /// Directory or schema file path
+        #[arg(long)]
+        path: Option<String>,
+        /// Optional Git ref (e.g. main, HEAD) to introspect historical schema
+        #[arg(long)]
+        git_ref: Option<String>,
+        /// Format filter: auto | sql | prisma | typeorm | drizzle | json
+        #[arg(long, default_value = "auto")]
+        format: String,
+    },
+    /// Render an interactive Database ERD or Before/After Schema Diff HTML diagram
+    Diagram {
+        /// Diagram title
+        #[arg(long)]
+        title: String,
+        /// Optional description
+        #[arg(long)]
+        description: Option<String>,
+        /// Target workspace ID
+        #[arg(long)]
+        workspace_id: Option<String>,
+        /// Directory or schema file path to introspect
+        #[arg(long)]
+        path: Option<String>,
+        /// Git ref for Before state (e.g. main or HEAD) to build Before/After diff diagram
+        #[arg(long)]
+        before_ref: Option<String>,
+        /// Explicit Before schema JSON file
+        #[arg(long)]
+        before_json: Option<PathBuf>,
+        /// Explicit After (or New) schema JSON file
+        #[arg(long)]
+        after_json: Option<PathBuf>,
+        /// Output HTML path
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Optional Harpia Collab topic ID to share directly for team review
+        #[arg(long)]
+        share_topic: Option<String>,
+        /// Attach a decision request when sharing to Collab
+        #[arg(long)]
+        ask_decision: bool,
+    },
+}
+
+#[allow(clippy::too_many_lines)]
+pub async fn handle_studio(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: StudioAction,
+) -> ExitCode {
+    match action {
+        StudioAction::Playbooks => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "studio.playbook.list",
+                serde_json::json!({}),
+                false,
+            )
+            .await
+        }
+        StudioAction::Playbook { name } => {
+            let Some(id) = harpia_protocol::StudioPlaybookId::parse_slug(&name) else {
+                eprintln!(
+                    "unknown playbook '{name}'; expected one of: ui-show, ui-explore, ui-design, ui-motion, ui-review, ui-qa, db-diagram"
+                );
+                return ExitCode::FAILURE;
+            };
+            dispatch_rpc(
+                runtime,
+                url,
+                "studio.playbook.get",
+                serde_json::json!({ "id": id }),
+                false,
+            )
+            .await
+        }
+        StudioAction::SyncSkills => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "studio.skills.sync",
+                serde_json::json!({}),
+                false,
+            )
+            .await
+        }
+        StudioAction::Ui { action } => match action {
+            StudioUiAction::Lint {
+                workspace_id,
+                path,
+                git,
+                radius,
+                fail_on,
+                files,
+            } => {
+                let radius_scale: Vec<u32> = radius
+                    .unwrap_or_default()
+                    .split(',')
+                    .filter_map(|s| s.trim().parse::<u32>().ok())
+                    .collect();
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "studio.ui.lint",
+                    serde_json::json!({
+                        "workspaceId": workspace_id,
+                        "path": path,
+                        "files": files,
+                        "gitDiff": git,
+                        "radiusScale": radius_scale,
+                        "failOn": fail_on
+                    }),
+                    false,
+                )
+                .await
+            }
+            StudioUiAction::Show {
+                title,
+                template,
+                data,
+                out,
+                share_topic,
+                ask_decision,
+            } => {
+                let template_html = match std::fs::read_to_string(&template) {
+                    Ok(s) => s,
+                    Err(err) => {
+                        eprintln!("failed to read template '{}': {err}", template.display());
+                        return ExitCode::FAILURE;
+                    }
+                };
+                let data_json = match data {
+                    Some(p) => match std::fs::read_to_string(&p) {
+                        Ok(s) => Some(s),
+                        Err(err) => {
+                            eprintln!("failed to read data JSON '{}': {err}", p.display());
+                            return ExitCode::FAILURE;
+                        }
+                    },
+                    None => None,
+                };
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "studio.ui.buildShow",
+                    serde_json::json!({
+                        "title": title,
+                        "templateHtml": template_html,
+                        "dataJson": data_json,
+                        "outPath": out.map(|p| p.display().to_string()),
+                        "shareTopicId": share_topic,
+                        "askDecision": ask_decision
+                    }),
+                    false,
+                )
+                .await
+            }
+            StudioUiAction::Explore {
+                title,
+                variants,
+                out,
+                share_topic,
+                ask_decision,
+            } => {
+                let raw = match std::fs::read_to_string(&variants) {
+                    Ok(s) => s,
+                    Err(err) => {
+                        eprintln!(
+                            "failed to read variants JSON '{}': {err}",
+                            variants.display()
+                        );
+                        return ExitCode::FAILURE;
+                    }
+                };
+                let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        eprintln!("invalid variants JSON: {err}");
+                        return ExitCode::FAILURE;
+                    }
+                };
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "studio.ui.buildExplore",
+                    serde_json::json!({
+                        "title": title,
+                        "variants": parsed,
+                        "outPath": out.map(|p| p.display().to_string()),
+                        "shareTopicId": share_topic,
+                        "askDecision": ask_decision
+                    }),
+                    false,
+                )
+                .await
+            }
+            StudioUiAction::BreakFixtures => {
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "studio.ui.breakFixtures",
+                    serde_json::json!({}),
+                    false,
+                )
+                .await
+            }
+        },
+        StudioAction::Db { action } => match action {
+            StudioDbAction::Introspect {
+                workspace_id,
+                path,
+                git_ref,
+                format,
+            } => {
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "studio.db.introspect",
+                    serde_json::json!({
+                        "workspaceId": workspace_id,
+                        "path": path,
+                        "gitRef": git_ref,
+                        "format": format
+                    }),
+                    false,
+                )
+                .await
+            }
+            StudioDbAction::Diagram {
+                title,
+                description,
+                workspace_id,
+                path,
+                before_ref,
+                before_json,
+                after_json,
+                out,
+                share_topic,
+                ask_decision,
+            } => {
+                let read_spec =
+                    |opt: Option<PathBuf>| -> Result<Option<serde_json::Value>, String> {
+                        match opt {
+                            None => Ok(None),
+                            Some(p) => {
+                                let s = std::fs::read_to_string(&p).map_err(|e| {
+                                    format!("failed to read '{}': {e}", p.display())
+                                })?;
+                                let v = serde_json::from_str(&s).map_err(|e| {
+                                    format!("invalid JSON in '{}': {e}", p.display())
+                                })?;
+                                Ok(Some(v))
+                            }
+                        }
+                    };
+                let before_schema = match read_spec(before_json) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                };
+                let after_schema = match read_spec(after_json) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                };
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "studio.db.renderDiagram",
+                    serde_json::json!({
+                        "title": title,
+                        "description": description,
+                        "workspaceId": workspace_id,
+                        "path": path,
+                        "beforeGitRef": before_ref,
+                        "beforeSchema": before_schema,
+                        "afterSchema": after_schema,
+                        "outPath": out.map(|p| p.display().to_string()),
+                        "shareTopicId": share_topic,
+                        "askDecision": ask_decision
+                    }),
+                    false,
+                )
+                .await
+            }
+        },
     }
 }

@@ -24,6 +24,7 @@ import type { SettingsNavSection } from '../navigation/settings-navigation-types
 export type SettingsHubId =
   | 'quick-setup'
   | 'harpia-hub'
+  | 'design-studio'
   | 'harpia-cli'
   | 'mcp-plugins'
   | 'secrets-vault'
@@ -117,6 +118,16 @@ export const HARPIA_FEATURE_HUBS: readonly SettingsHubDefinition[] = [
     icon: Radio,
     sectionIds: ['harpia-hub'],
     defaultDetailSectionId: 'harpia-hub'
+  },
+  {
+    id: 'design-studio',
+    title: 'Design & DB Studio',
+    shortTitle: 'Design & DB',
+    description:
+      'Native UI Studio (Show, Explore, Design, Motion, Review, QA) and Database Diagrams with Before/After schema diffing.',
+    icon: Palette,
+    sectionIds: ['design-studio'],
+    defaultDetailSectionId: 'design-studio'
   },
   {
     id: 'harpia-cli',

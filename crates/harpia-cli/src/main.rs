@@ -16,15 +16,15 @@ use crate::commands::{
     BrowserAction, ChatAction, CliVaultAction, CollabAction, ComputerAction, ConnectorAction,
     ControlAction, DiagnosticsAction, EmulatorAction, FileAction, GitAction, HostAction,
     KeysAction, McpAction, MemoryAction, OrchestrationAction, PairAction, PluginAction,
-    RulesAction, SecretsAction, SettingsAction, ShieldAction, SkillsAction, TelemetryAction,
-    UiAction, VmAction, call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc,
+    RulesAction, SecretsAction, SettingsAction, ShieldAction, SkillsAction, StudioAction,
+    TelemetryAction, UiAction, VmAction, call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc,
     dispatch_rpc_with_timeout, handle_account, handle_agent, handle_artifacts, handle_audit,
     handle_automation, handle_bot, handle_browser, handle_chat, handle_cli_vault, handle_collab,
     handle_computer, handle_connector, handle_control, handle_diagnostics, handle_emulator,
     handle_file, handle_git, handle_host, handle_keys, handle_mcp, handle_memory,
     handle_orchestration, handle_pair, handle_plugin, handle_rules, handle_secrets,
-    handle_settings, handle_shield, handle_skills, handle_telemetry, handle_ui, handle_vm,
-    set_global_cli_options,
+    handle_settings, handle_shield, handle_skills, handle_studio, handle_telemetry, handle_ui,
+    handle_vm, set_global_cli_options,
 };
 
 #[derive(Debug, Parser)]
@@ -254,6 +254,11 @@ enum Commands {
     Collab {
         #[command(subcommand)]
         action: CollabAction,
+    },
+    /// Native Design & Database Diagrams Studio (UI Show/Explore/Design/Motion/Review/QA + DB ERD & Diff)
+    Studio {
+        #[command(subcommand)]
+        action: StudioAction,
     },
     /// Run or inspect a lightweight Harpia Hub Server (Linux/macOS/Windows)
     Hub {
@@ -1449,6 +1454,7 @@ async fn main() -> ExitCode {
             handle_computer(&runtime, global_url.as_deref(), action).await
         }
         Commands::Collab { action } => handle_collab(&runtime, global_url.as_deref(), action).await,
+        Commands::Studio { action } => handle_studio(&runtime, global_url.as_deref(), action).await,
         Commands::Hub { action } => match action {
             HubCliAction::Serve {
                 host,

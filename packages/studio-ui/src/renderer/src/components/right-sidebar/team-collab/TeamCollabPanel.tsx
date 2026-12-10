@@ -4,9 +4,12 @@ import {
   Bot,
   CheckCircle2,
   Clock,
+  Database,
   ExternalLink,
+  Eye,
   FileCode2,
   FileText,
+  GitCompare,
   Layers,
   Link2,
   MessagesSquare,
@@ -14,8 +17,10 @@ import {
   Search,
   Server,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
+  SquareDashedMousePointer,
   Trash2,
   UserPlus,
   Users,
@@ -24,12 +29,20 @@ import {
   X
 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { CollabAttachment, CollabMessageRecord, TeamMemberRecord } from '@harpia/protocol'
+import type {
+  CollabAttachment,
+  CollabMessageRecord,
+  DbDiagramResult,
+  TeamMemberRecord,
+  UiLintReport
+} from '@harpia/protocol'
 import { cn } from '@/lib/class-names'
 import { useAppStore } from '@/store/index'
 import { useTeamCollabStore } from '@/store/collab/team-collab-store'
+import { detectStudioArtifactKind } from '@/store/collab/ui-explore-parser'
 import { useHarpiaHubStore } from '@/store/hub/harpia-hub-store'
 import { getActiveHarpiaRuntimeClient } from '../../../../../bridge/install-harpia-api'
+import { useHarpiaTransport } from '../../../../../bridge/transport-context'
 import { TeamDecisionCard } from './TeamDecisionCard'
 import { TeamTopicComposer } from './TeamTopicComposer'
 
@@ -85,25 +98,52 @@ function MemberAvatar({
 function MessageAttachmentView({
   topicId,
   message,
-  attachment
+  attachment,
+  openNoteCount = 0
 }: {
   topicId: string
   message: CollabMessageRecord
   attachment: CollabAttachment
+  openNoteCount?: number
 }): React.JSX.Element {
   const openArtifactViewer = useTeamCollabStore((s) => s.openArtifactViewer)
 
   if (attachment.kind === 'html-artifact') {
+    const artKind = detectStudioArtifactKind(attachment.content)
+    const isDb = artKind === 'db-diagram' || artKind === 'db-diff'
+    const subtitle =
+      artKind === 'db-diff'
+        ? 'Before / After DB Diff'
+        : artKind === 'db-diagram'
+          ? 'Interactive DB ERD'
+          : artKind === 'ui-explore'
+            ? 'UI Variations Prototype'
+            : artKind === 'ui-show'
+              ? 'Current UI Preview'
+              : 'Interactive HTML Preview'
     return (
       <div className="mt-1.5 rounded-lg border border-border/80 bg-[#14171F] p-2.5">
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-[#D9531E]/15 text-[#F97316]">
-              <Layers className="size-4" />
+            <span
+              className={cn(
+                'flex size-7 shrink-0 items-center justify-center rounded-md',
+                isDb ? 'bg-sky-500/15 text-sky-400' : 'bg-[#D9531E]/15 text-[#F97316]'
+              )}
+            >
+              {isDb ? <Database className="size-4" /> : <Layers className="size-4" />}
             </span>
             <div className="min-w-0">
               <p className="truncate text-xs font-medium text-foreground">{attachment.title}</p>
-              <p className="text-[10px] text-muted-foreground">Interactive HTML Artifact</p>
+              <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                <span>{subtitle}</span>
+                {openNoteCount > 0 ? (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-[#D9531E]/20 px-1 py-0.2 font-medium text-[#FDBA74]">
+                    <SquareDashedMousePointer className="size-2.5" />
+                    {openNoteCount} note{openNoteCount === 1 ? '' : 's'}
+                  </span>
+                ) : null}
+              </div>
             </div>
           </div>
           <button
@@ -111,7 +151,7 @@ function MessageAttachmentView({
             onClick={() => openArtifactViewer(topicId, message, attachment.id, 1)}
             className="shrink-0 rounded-md bg-[#D9531E] px-2 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-95"
           >
-            {message.decision ? 'Inspect & Decide' : 'Open Preview'}
+            {message.decision ? 'Inspect & Review' : 'Open & Annotate'}
           </button>
         </div>
       </div>
@@ -125,11 +165,20 @@ function MessageAttachmentView({
         <img
           src={src}
           alt={attachment.title}
-          className="max-h-48 w-full object-cover"
+          onClick={() => openArtifactViewer(topicId, message, attachment.id, null)}
+          className="max-h-48 w-full cursor-pointer object-cover transition-opacity hover:opacity-90"
           loading="lazy"
         />
-        <figcaption className="truncate px-2 py-1 text-[10px] text-muted-foreground">
-          {attachment.title}
+        <figcaption className="flex items-center justify-between gap-2 px-2 py-1 text-[10px] text-muted-foreground">
+          <span className="truncate">{attachment.title}</span>
+          <button
+            type="button"
+            onClick={() => openArtifactViewer(topicId, message, attachment.id, null)}
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-border/70 bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:border-[#D9531E]/60"
+          >
+            <SquareDashedMousePointer className="size-2.5 text-[#F97316]" />
+            {openNoteCount > 0 ? `${openNoteCount} notes` : 'Annotate'}
+          </button>
         </figcaption>
       </figure>
     )
@@ -179,6 +228,7 @@ export default function TeamCollabPanel(): React.JSX.Element {
   const topics = useTeamCollabStore((s) => s.topics)
   const activeTopicId = useTeamCollabStore((s) => s.activeTopicId)
   const messagesByTopic = useTeamCollabStore((s) => s.messagesByTopic)
+  const annotationsByMessage = useTeamCollabStore((s) => s.annotationsByMessage)
   const hydrated = useTeamCollabStore((s) => s.hydrated)
   const hydrate = useTeamCollabStore((s) => s.hydrate)
   const upsertMember = useTeamCollabStore((s) => s.upsertMember)
@@ -363,6 +413,108 @@ export default function TeamCollabPanel(): React.JSX.Element {
     }
   }
 
+  const transport = useHarpiaTransport()
+  const activeWorktreeId = useAppStore((s) => s.activeWorktreeId)
+  const [showDbQuickForm, setShowDbQuickForm] = useState(false)
+  const [dbQuickBeforeRef, setDbQuickBeforeRef] = useState('')
+  const [dbQuickPath, setDbQuickPath] = useState('')
+  const [dbQuickBusy, setDbQuickBusy] = useState(false)
+  const [lintQuickBusy, setLintQuickBusy] = useState(false)
+
+  const triggerFastUiAiPrompt = async (
+    kind: 'ui-show' | 'ui-explore' | 'db-diagram'
+  ): Promise<void> => {
+    if (!activeTopic) return
+    const runtimeClient = getActiveHarpiaRuntimeClient()
+    if (!runtimeClient) {
+      toast.error('No active AI runtime available')
+      return
+    }
+    const targetSessionId =
+      activeTopic.linkedSessionId &&
+      runtimeClient.agentSessions.hasSession(activeTopic.linkedSessionId)
+        ? activeTopic.linkedSessionId
+        : liveSessions[0]?.sessionId
+    if (!targetSessionId) {
+      toast.error('Open an AI chat session first to generate a UI preview, variation, or DB diagram')
+      return
+    }
+    const prompt =
+      kind === 'ui-show'
+        ? `Use Harpia's native UI Studio (harpia_studio_playbook id="ui-show" + harpia_studio_ui_build_show) to render an interactive, faithful HTML preview of the current UI for "${activeTopic.title}" directly from the real source code (no emulator needed), and share it directly to Harpia Collab topic "${activeTopic.title}" (shareTopicId: "${activeTopic.id}", askDecision: true).`
+        : kind === 'ui-explore'
+          ? `Use Harpia's native UI Studio (harpia_studio_playbook id="ui-explore" + harpia_studio_ui_build_explore) to build 3 genuinely divergent interactive HTML design variations for "${activeTopic.title}" (no emulator needed), and share it directly to Harpia Collab topic "${activeTopic.title}" (shareTopicId: "${activeTopic.id}", askDecision: true).`
+          : `Use Harpia's native Database Diagrams engine (harpia_studio_playbook id="db-diagram" + harpia_studio_db_introspect + harpia_studio_db_diagram) to design or diff the database schema for "${activeTopic.title}" (use beforeSchema + afterSchema or beforeGitRef for Before/After changes, or schema for a brand-new ERD), and share it directly to Harpia Collab topic "${activeTopic.title}" (shareTopicId: "${activeTopic.id}", askDecision: true).`
+    try {
+      await runtimeClient.agentSessions.sendTurn({
+        sessionId: targetSessionId,
+        text: prompt
+      })
+      toast.success(
+        kind === 'ui-show'
+          ? 'Asked AI to build current UI preview (Harpia UI Studio)'
+          : kind === 'ui-explore'
+            ? 'Asked AI to build 3 design variations (Harpia UI Studio)'
+            : 'Asked AI to generate Database Diagram (Harpia DB Studio)'
+      )
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not send prompt to AI chat')
+    }
+  }
+
+  const handleInstantDbScanShare = async (): Promise<void> => {
+    if (!activeTopic) return
+    setDbQuickBusy(true)
+    try {
+      const res = await transport.rpc<DbDiagramResult>('studio.db.renderDiagram', {
+        title: `${activeTopic.title} - DB Schema`,
+        workspaceId: activeWorktreeId ?? null,
+        path: dbQuickPath.trim() || null,
+        beforeGitRef: dbQuickBeforeRef.trim() || null,
+        shareTopicId: activeTopic.id,
+        askDecision: true
+      })
+      await loadMessages(activeTopic.id)
+      setShowDbQuickForm(false)
+      toast.success(
+        res.mode === 'diff'
+          ? `Shared Before/After DB diff (${res.tableCount} tables) to topic`
+          : `Shared interactive DB ERD (${res.tableCount} tables) to topic`
+      )
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not scan and share DB diagram')
+    } finally {
+      setDbQuickBusy(false)
+    }
+  }
+
+  const handleInstantUiLint = async (): Promise<void> => {
+    setLintQuickBusy(true)
+    try {
+      const report = await transport.rpc<UiLintReport>('studio.ui.lint', {
+        workspaceId: activeWorktreeId ?? null,
+        gitDiff: true,
+        files: [],
+        radiusScale: []
+      })
+      if (report.passed && report.warningCount === 0) {
+        toast.success(`UI Lint PASS (${report.filesScanned} changed file(s), 0 issues)`)
+      } else if (report.passed) {
+        toast.info(
+          `UI Lint PASS with ${report.warningCount} warning(s) across ${report.filesScanned} file(s)`
+        )
+      } else {
+        toast.error(
+          `UI Lint FAIL: ${report.errorCount} error(s), ${report.warningCount} warning(s). Open Settings -> Design & DB Studio for file:line details.`
+        )
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'UI lint failed')
+    } finally {
+      setLintQuickBusy(false)
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Active Topic Thread View
   // ---------------------------------------------------------------------------
@@ -494,6 +646,109 @@ export default function TeamCollabPanel(): React.JSX.Element {
               {activeTopic.autoResumeAgent ? 'Auto-resume ON' : 'Auto-resume OFF'}
             </button>
           </div>
+
+          {/* Native Harpia Studio Quick-Actions (UI Show, UI Explore, DB Diagram, UI Lint) */}
+          <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => void triggerFastUiAiPrompt('ui-show')}
+              title="Generate faithful current UI preview without an emulator (Native Harpia UI Show)"
+              className="inline-flex items-center justify-center gap-1 rounded-md border border-border/70 bg-background/60 px-2 py-1 text-[10px] font-medium text-foreground/90 transition-colors hover:border-[#D9531E]/60 hover:text-foreground"
+            >
+              <Eye className="size-3 text-[#F97316]" />
+              <span>Preview UI</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void triggerFastUiAiPrompt('ui-explore')}
+              title="Generate 3 divergent interactive UI variations (Native Harpia UI Explore)"
+              className="inline-flex items-center justify-center gap-1 rounded-md border border-border/70 bg-background/60 px-2 py-1 text-[10px] font-medium text-foreground/90 transition-colors hover:border-[#D9531E]/60 hover:text-foreground"
+            >
+              <Layers className="size-3 text-[#F97316]" />
+              <span>3 Variations</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDbQuickForm((v) => !v)}
+              title="Scan repo schema or ask AI for a New / Before-After Database Diagram"
+              className={cn(
+                'inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors',
+                showDbQuickForm
+                  ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
+                  : 'border-border/70 bg-background/60 text-foreground/90 hover:border-sky-500/60 hover:text-foreground'
+              )}
+            >
+              <Database className="size-3 text-sky-400" />
+              <span>DB Diagram</span>
+            </button>
+            <button
+              type="button"
+              disabled={lintQuickBusy}
+              onClick={() => void handleInstantUiLint()}
+              title="Run Harpia's pure-Rust UI slop & craft linter on changed Git files"
+              className="inline-flex items-center justify-center gap-1 rounded-md border border-border/70 bg-background/60 px-2 py-1 text-[10px] font-medium text-foreground/90 transition-colors hover:border-[#D9531E]/60 hover:text-foreground disabled:opacity-60"
+            >
+              <ShieldAlert className="size-3 text-amber-400" />
+              <span>{lintQuickBusy ? 'Linting...' : 'UI Lint'}</span>
+            </button>
+          </div>
+
+          {showDbQuickForm ? (
+            <div className="mt-1.5 space-y-1.5 rounded-lg border border-sky-500/35 bg-sky-500/5 p-2 text-[10px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-sky-200">Native Database Diagram</span>
+                <button
+                  type="button"
+                  onClick={() => setShowDbQuickForm(false)}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="text"
+                  value={dbQuickPath}
+                  onChange={(e) => setDbQuickPath(e.target.value)}
+                  placeholder="Subdir (optional)"
+                  className="rounded border border-border bg-background px-1.5 py-1 text-[10px] text-foreground focus:border-sky-500 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={dbQuickBeforeRef}
+                  onChange={(e) => setDbQuickBeforeRef(e.target.value)}
+                  placeholder="Before Git ref (e.g. main)"
+                  className="rounded border border-border bg-background px-1.5 py-1 text-[10px] text-foreground focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={dbQuickBusy}
+                  onClick={() => void handleInstantDbScanShare()}
+                  className="inline-flex items-center justify-center gap-1 rounded bg-sky-600 px-2 py-1 font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-60"
+                >
+                  <GitCompare className="size-3" />
+                  {dbQuickBusy
+                    ? 'Scanning...'
+                    : dbQuickBeforeRef.trim()
+                      ? 'Scan Diff & Share'
+                      : 'Scan ERD & Share'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDbQuickForm(false)
+                    void triggerFastUiAiPrompt('db-diagram')
+                  }}
+                  className="inline-flex items-center justify-center gap-1 rounded border border-border bg-background px-2 py-1 font-medium text-foreground hover:border-sky-500/60"
+                >
+                  <Bot className="size-3 text-sky-400" />
+                  Ask AI to Design
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-2.5 py-3 scrollbar-sleek">
@@ -512,6 +767,9 @@ export default function TeamCollabPanel(): React.JSX.Element {
                 ? members.find((m) => m.id === msg.senderMemberId)
                 : null
               const htmlAttachment = msg.attachments.find((a) => a.kind === 'html-artifact')
+              const msgOpenNotes = (annotationsByMessage[msg.id] ?? []).filter(
+                (a) => a.status === 'open'
+              )
               return (
                 <article
                   key={msg.id}
@@ -556,6 +814,9 @@ export default function TeamCollabPanel(): React.JSX.Element {
                       topicId={activeTopic.id}
                       message={msg}
                       attachment={att}
+                      openNoteCount={
+                        msgOpenNotes.filter((a) => a.attachmentId === att.id).length
+                      }
                     />
                   ))}
 
@@ -565,6 +826,7 @@ export default function TeamCollabPanel(): React.JSX.Element {
                       members={members}
                       topicTitle={activeTopic.title}
                       hasHtmlArtifact={Boolean(htmlAttachment)}
+                      openAnnotationCount={msgOpenNotes.length}
                       onOpenArtifact={
                         htmlAttachment
                           ? (variantIdx) =>
@@ -693,6 +955,54 @@ export default function TeamCollabPanel(): React.JSX.Element {
             Harpia Hub Settings
           </button>
         </div>
+
+        {/* Fast Team Quick-Start when not yet connected to a Team Hub */}
+        {!hubConnection ? (
+          <div className="mt-2 rounded-lg border border-[#D9531E]/35 bg-[#D9531E]/[0.06] p-2.5 text-xs">
+            <p className="font-semibold text-foreground">Work live with your team</p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-muted-foreground">
+              Create a PQ-encrypted Team on your PC or paste an invite link to join your co-founder.
+            </p>
+            <div className="mt-2 grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => openHubModal('host')}
+                className="rounded-md bg-[#D9531E] px-2 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-95"
+              >
+                Create Team
+              </button>
+              <button
+                type="button"
+                onClick={() => openHubModal('connect')}
+                className="rounded-md border border-border bg-background/80 px-2 py-1 text-[11px] font-medium text-foreground hover:border-[#D9531E]/60"
+              >
+                Join Team
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Fast Pending Review Inbox Strip */}
+        {topics.some((t) => t.pendingDecisionCount > 0) ? (
+          <div className="mt-2 rounded-lg border border-amber-500/35 bg-amber-500/[0.07] p-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">
+                <Clock className="size-3" />
+                Needs Review ({topics.reduce((n, t) => n + t.pendingDecisionCount, 0)})
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const first = topics.find((t) => t.pendingDecisionCount > 0)
+                  if (first) void selectTopic(first.id)
+                }}
+                className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-500/30"
+              >
+                Open Next -&gt;
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {showRoster ? (
           <div className="mt-2 rounded-lg border border-border bg-muted/25 p-2.5 text-xs">

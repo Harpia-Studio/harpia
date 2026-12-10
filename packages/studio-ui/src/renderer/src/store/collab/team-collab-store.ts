@@ -1,16 +1,20 @@
 import { create } from 'zustand'
 import type {
   AnswerCollabDecisionParams,
+  CollabAnnotationRecord,
   CollabAttachmentInput,
   CollabDecisionAnsweredEvent,
   CollabDecisionOptionInput,
   CollabDecisionRecord,
+  CollabFeedbackBundle,
   CollabMessageRecord,
   CollabTopicRecord,
+  CreateCollabAnnotationParams,
   CreateCollabTopicParams,
   HarpiaTransport,
   SendCollabMessageParams,
   TeamMemberRecord,
+  UpdateCollabAnnotationParams,
   UpdateCollabTopicParams,
   UpsertTeamMemberParams
 } from '@harpia/protocol'
@@ -60,6 +64,7 @@ export interface TeamCollabState {
   topics: CollabTopicRecord[]
   activeTopicId: string | null
   messagesByTopic: Record<string, CollabMessageRecord[]>
+  annotationsByMessage: Record<string, CollabAnnotationRecord[]>
   loading: boolean
   hydrated: boolean
   error: string | null
@@ -84,6 +89,16 @@ export interface TeamCollabState {
   cancelDecision: (decisionId: string) => Promise<CollabDecisionRecord | null>
   markDecisionResumed: (decisionId: string) => Promise<CollabDecisionRecord | null>
 
+  loadAnnotations: (topicId: string, messageId?: string | null) => Promise<CollabAnnotationRecord[]>
+  createAnnotation: (params: CreateCollabAnnotationParams) => Promise<CollabAnnotationRecord | null>
+  updateAnnotation: (params: UpdateCollabAnnotationParams) => Promise<CollabAnnotationRecord | null>
+  deleteAnnotation: (id: string, messageId?: string) => Promise<boolean>
+  getFeedbackBundle: (
+    topicId: string,
+    messageId?: string | null,
+    includeResolved?: boolean
+  ) => Promise<CollabFeedbackBundle | null>
+
   openShareModal: (draft: ShareToTeamDraft) => void
   closeShareModal: () => void
   openArtifactViewer: (
@@ -97,6 +112,11 @@ export interface TeamCollabState {
   applyTopicEvent: (topic: CollabTopicRecord | { deletedId?: string }) => void
   applyMessageEvent: (message: CollabMessageRecord) => void
   applyDecisionAnsweredEvent: (event: CollabDecisionAnsweredEvent) => void
+  applyAnnotationEvent: (
+    payload:
+      | CollabAnnotationRecord
+      | { deletedId?: string; topicId?: string; messageId?: string; attachmentId?: string }
+  ) => void
 }
 
 function upsertById<T extends { id: string }>(items: T[], item: T, prepend = false): T[] {
@@ -114,6 +134,7 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
   topics: [],
   activeTopicId: null,
   messagesByTopic: {},
+  annotationsByMessage: {},
   loading: false,
   hydrated: false,
   error: null,
@@ -201,6 +222,7 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
     set({ activeTopicId: id })
     if (!id) return
     await get().loadMessages(id)
+    void get().loadAnnotations(id)
     const topic = get().topics.find((t) => t.id === id)
     if (topic && topic.unreadCount > 0) {
       try {
@@ -285,11 +307,72 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
     return decision
   },
 
+  loadAnnotations: async (topicId, messageId = null) => {
+    const list = await callCollabRpc<CollabAnnotationRecord[]>('collab.annotation.list', {
+      topicId,
+      messageId,
+      attachmentId: null
+    })
+    const safeList = Array.isArray(list) ? list : []
+    set((s) => {
+      const next = { ...s.annotationsByMessage }
+      if (messageId) {
+        next[messageId] = safeList
+      } else {
+        const grouped: Record<string, CollabAnnotationRecord[]> = {}
+        for (const msg of s.messagesByTopic[topicId] ?? []) {
+          grouped[msg.id] = []
+        }
+        for (const ann of safeList) {
+          if (!grouped[ann.messageId]) grouped[ann.messageId] = []
+          grouped[ann.messageId].push(ann)
+        }
+        for (const [mid, anns] of Object.entries(grouped)) {
+          next[mid] = anns
+        }
+      }
+      return { annotationsByMessage: next }
+    })
+    return safeList
+  },
+
+  createAnnotation: async (params) => {
+    const created = await callCollabRpc<CollabAnnotationRecord>('collab.annotation.create', params)
+    if (!created) return null
+    get().applyAnnotationEvent(created)
+    return created
+  },
+
+  updateAnnotation: async (params) => {
+    const updated = await callCollabRpc<CollabAnnotationRecord>('collab.annotation.update', params)
+    if (!updated) return null
+    get().applyAnnotationEvent(updated)
+    return updated
+  },
+
+  deleteAnnotation: async (id, messageId) => {
+    const deleted = await callCollabRpc<boolean>('collab.annotation.delete', { id })
+    if (deleted) {
+      get().applyAnnotationEvent({ deletedId: id, messageId })
+    }
+    return Boolean(deleted)
+  },
+
+  getFeedbackBundle: async (topicId, messageId = null, includeResolved = true) => {
+    return callCollabRpc<CollabFeedbackBundle>('collab.feedback.bundle', {
+      topicId,
+      messageId,
+      includeResolved
+    })
+  },
+
   openShareModal: (draft) => set({ shareDraft: draft }),
   closeShareModal: () => set({ shareDraft: null }),
 
-  openArtifactViewer: (topicId, message, attachmentId, initialVariant = null) =>
-    set({ viewerState: { topicId, message, attachmentId, initialVariant } }),
+  openArtifactViewer: (topicId, message, attachmentId, initialVariant = null) => {
+    set({ viewerState: { topicId, message, attachmentId, initialVariant } })
+    void get().loadAnnotations(topicId, message.id)
+  },
   closeArtifactViewer: () => set({ viewerState: null }),
 
   applyTopicEvent: (payload) => {
@@ -331,13 +414,18 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
           decision: {
             ...msg.decision,
             status: 'answered' as const,
+            verdict: event.verdict ?? msg.decision.verdict,
             selectedOptionId: event.selectedOptionId,
             selectedOptionLabel: event.selectedOptionLabel,
             customAnswer: event.customAnswer,
             comment: event.comment,
             answeredByMemberId: event.answeredByMemberId,
             answeredByName: event.answeredByName,
-            answeredAtMs: event.answeredAtMs
+            answeredAtMs: event.answeredAtMs,
+            pqSignatureVerified: event.pqSignatureVerified,
+            pqSignerFingerprint: event.pqSignerFingerprint,
+            pqSignatureJson: event.pqSignatureJson,
+            pqSignerPublicKeyJson: event.pqSignerPublicKeyJson
           }
         }
       })
@@ -348,12 +436,43 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
               message: updated.find((m) => m.id === s.viewerState?.message.id) ?? s.viewerState.message
             }
           : s.viewerState
+      const nextAnnotations = { ...s.annotationsByMessage }
+      if (event.annotations && event.annotations.length > 0) {
+        const targetMsgId = event.annotations[0].messageId
+        nextAnnotations[targetMsgId] = event.annotations
+      }
       return {
         messagesByTopic: {
           ...s.messagesByTopic,
           [event.topicId]: updated
         },
+        annotationsByMessage: nextAnnotations,
         viewerState: viewer
+      }
+    })
+  },
+
+  applyAnnotationEvent: (payload) => {
+    if ('deletedId' in payload && payload.deletedId) {
+      const deletedId = payload.deletedId
+      set((s) => {
+        const next: Record<string, CollabAnnotationRecord[]> = {}
+        for (const [mid, list] of Object.entries(s.annotationsByMessage)) {
+          next[mid] = list.filter((a) => a.id !== deletedId)
+        }
+        return { annotationsByMessage: next }
+      })
+      return
+    }
+    const ann = payload as CollabAnnotationRecord
+    if (!ann?.id || !ann.messageId) return
+    set((s) => {
+      const existing = s.annotationsByMessage[ann.messageId] ?? []
+      return {
+        annotationsByMessage: {
+          ...s.annotationsByMessage,
+          [ann.messageId]: upsertById(existing, ann).sort((a, b) => a.number - b.number)
+        }
       }
     })
   }

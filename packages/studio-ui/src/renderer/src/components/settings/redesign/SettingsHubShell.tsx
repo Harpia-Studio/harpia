@@ -42,6 +42,10 @@ const loadHarpiaHubPage = () =>
   import('../harpia-hub/HarpiaHubSettingsPane').then((m) => ({
     default: m.HarpiaHubSettingsPane
   }))
+const loadDesignStudioPage = () =>
+  import('../design-studio/DesignStudioSettingsPane').then((m) => ({
+    default: m.DesignStudioSettingsPane
+  }))
 const loadMcpPluginsPage = () =>
   import('../plugins/McpPluginsHubPage').then((m) => ({ default: m.McpPluginsHubPage }))
 const loadSettingsDetailSections = () =>
@@ -56,6 +60,7 @@ const SHOW_LOGS_METRICS =
 const LazyQuickSetupPanel = lazy(loadQuickSetupPanel)
 const LazyHarpiaCliSettingsPage = lazy(loadHarpiaCliPage)
 const LazyHarpiaHubSettingsPane = lazy(loadHarpiaHubPage)
+const LazyDesignStudioSettingsPane = lazy(loadDesignStudioPage)
 const LazyMcpPluginsHubPage = lazy(loadMcpPluginsPage)
 const LazySettingsDetailSections = lazy(loadSettingsDetailSections)
 const LazyLogsMetricsPane = SHOW_LOGS_METRICS ? lazy(loadLogsMetricsPane) : null
@@ -67,6 +72,10 @@ function prefetchHubChunk(hubId: SettingsHubId, firstSectionId?: string): void {
   }
   if (hubId === 'harpia-hub') {
     void loadHarpiaHubPage().catch(() => {})
+    return
+  }
+  if (hubId === 'design-studio') {
+    void loadDesignStudioPage().catch(() => {})
     return
   }
   if (hubId === 'harpia-cli') {
@@ -122,6 +131,7 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
     initialHub !== 'quick-setup' &&
       initialHub !== 'logs-metrics' &&
       initialHub !== 'harpia-hub' &&
+      initialHub !== 'design-studio' &&
       initialHub !== 'harpia-cli' &&
       initialHub !== 'secrets-vault' &&
       initialHub !== 'ai-memory' &&
@@ -189,6 +199,7 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
         mappedHub !== 'quick-setup' &&
         mappedHub !== 'logs-metrics' &&
         mappedHub !== 'harpia-hub' &&
+        mappedHub !== 'design-studio' &&
         mappedHub !== 'harpia-cli' &&
         mappedHub !== 'secrets-vault' &&
         mappedHub !== 'ai-memory' &&
@@ -227,6 +238,12 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
   const handleSelectHarpiaHub = useCallback(() => {
     setIsProjectMode(false)
     setActiveHubId('harpia-hub')
+    setOpenHubId(null)
+  }, [])
+
+  const handleSelectDesignStudio = useCallback(() => {
+    setIsProjectMode(false)
+    setActiveHubId('design-studio')
     setOpenHubId(null)
   }, [])
 
@@ -512,15 +529,18 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
                   const Icon = hub.icon
                   const isActiveHub = !isProjectMode && activeHubId === hub.id
 
-                  if (hub.id === 'harpia-hub') {
+                  if (hub.id === 'harpia-hub' || hub.id === 'design-studio') {
+                    const isDesignStudio = hub.id === 'design-studio'
                     return (
                       <button
                         key={hub.id}
                         type="button"
                         aria-current={isActiveHub ? 'page' : undefined}
-                        onClick={handleSelectHarpiaHub}
-                        onMouseEnter={() => prefetchHubChunk('harpia-hub')}
-                        onFocus={() => prefetchHubChunk('harpia-hub')}
+                        onClick={
+                          isDesignStudio ? handleSelectDesignStudio : handleSelectHarpiaHub
+                        }
+                        onMouseEnter={() => prefetchHubChunk(hub.id)}
+                        onFocus={() => prefetchHubChunk(hub.id)}
                         className={cn(
                           'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
                           isActiveHub
@@ -970,6 +990,10 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
               <span aria-current="page" className="truncate font-medium text-foreground">
                 Harpia Hub
               </span>
+            ) : activeHubId === 'design-studio' ? (
+              <span aria-current="page" className="truncate font-medium text-foreground">
+                Design &amp; DB Studio
+              </span>
             ) : activeHubId === 'harpia-cli' ? (
               <span aria-current="page" className="truncate font-medium text-foreground">
                 Harpia CLI
@@ -1021,7 +1045,9 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
               'mx-auto w-full space-y-6',
               activeHubId === 'logs-metrics' || activeHubId === 'harpia-cli'
                 ? 'max-w-[1200px]'
-                : activeHubId === 'shortcuts' || activeHubId === 'harpia-hub'
+                : activeHubId === 'shortcuts' ||
+                    activeHubId === 'harpia-hub' ||
+                    activeHubId === 'design-studio'
                   ? 'max-w-[1120px]'
                   : 'max-w-[1060px]'
             )}
@@ -1044,6 +1070,14 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
                 }
               >
                 <LazyHarpiaHubSettingsPane />
+              </Suspense>
+            ) : deferredPane.activeHubId === 'design-studio' ? (
+              <Suspense
+                fallback={
+                  <DelayedSettingsPaneSkeleton variant="form" label="Loading Design & DB Studio" />
+                }
+              >
+                <LazyDesignStudioSettingsPane />
               </Suspense>
             ) : deferredPane.activeHubId === 'mcp-plugins' ? (
               <Suspense

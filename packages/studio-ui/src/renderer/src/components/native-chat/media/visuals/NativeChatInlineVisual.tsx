@@ -168,14 +168,26 @@ export function NativeChatInlineVisual({
           sourcePath: state.document.path
         }
       ],
-      suggestedQuestion: `Which direction from "${label}" should we build?`,
+      suggestedQuestion:
+        detectedOptions.length >= 2
+          ? `Which direction from "${label}" should we build?`
+          : `Review "${label}" - approve as-is or request changes with area notes?`,
       suggestedOptions:
         detectedOptions.length >= 2
           ? detectedOptions
           : [
-              { id: 'variant-1', label: 'Direction 1', description: null, variantIndex: 1 },
-              { id: 'variant-2', label: 'Direction 2', description: null, variantIndex: 2 },
-              { id: 'variant-3', label: 'Direction 3', description: null, variantIndex: 3 }
+              {
+                id: 'approve',
+                label: 'Looks great (Approve)',
+                description: 'Ready to implement as shown',
+                variantIndex: null
+              },
+              {
+                id: 'revise',
+                label: 'Needs changes (see area notes)',
+                description: 'Generate next iteration addressing my spatial notes',
+                variantIndex: null
+              }
             ],
       linkedSessionId: owner.sessionId,
       defaultAutoResume: true

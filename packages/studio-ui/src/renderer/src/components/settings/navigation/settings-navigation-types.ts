@@ -59,6 +59,7 @@ const SETTINGS_NAV_TARGETS = [
   'linear',
   'setup-guide',
   'harpia-hub',
+  'design-studio',
   'servers',
   'mobile',
   'mobile-emulator',

@@ -362,6 +362,8 @@ pub fn verify_hybrid_signature(
 }
 
 /// Canonical byte payload signed when answering a Harpia Collab decision.
+/// Binds `verdict` ("approve" | "revise") so a MITM cannot flip a revision request into an approval.
+#[allow(clippy::too_many_arguments)]
 pub fn canonical_decision_payload(
     hub_id: &str,
     topic_id: &str,
@@ -369,17 +371,19 @@ pub fn canonical_decision_payload(
     selected_option_id: Option<&str>,
     custom_answer: Option<&str>,
     comment: Option<&str>,
+    verdict: Option<&str>,
     answered_by_user_id: &str,
 ) -> Vec<u8> {
     let comment_hash = comment.map(|c| sha384_hex(c.as_bytes()));
     let canonical = serde_json::json!({
-        "v": 1,
+        "v": 2,
         "hubId": hub_id,
         "topicId": topic_id,
         "decisionId": decision_id,
         "selectedOptionId": selected_option_id,
         "customAnswer": custom_answer,
         "commentSha384": comment_hash,
+        "verdict": verdict.unwrap_or("approve"),
         "answeredByUserId": answered_by_user_id,
     });
     serde_json::to_vec(&canonical).unwrap_or_default()
@@ -1031,6 +1035,36 @@ mod tests {
         let mut downgraded = sig;
         downgraded.suite_id = "classical-ed25519-only".to_owned();
         assert!(verify_hybrid_signature(&pk, DECISION_SIG_DOMAIN, payload, &downgraded).is_err());
+
+        // Negative control 5: flipping verdict from "revise" -> "approve" MUST fail closed.
+        let revise_payload = canonical_decision_payload(
+            "hub-1",
+            "topic-1",
+            "dec-1",
+            Some("v2"),
+            None,
+            Some("tweak header"),
+            Some("revise"),
+            "kermit",
+        );
+        let approve_payload = canonical_decision_payload(
+            "hub-1",
+            "topic-1",
+            "dec-1",
+            Some("v2"),
+            None,
+            Some("tweak header"),
+            Some("approve"),
+            "kermit",
+        );
+        let revise_sig = kp.sign(DECISION_SIG_DOMAIN, &revise_payload);
+        assert!(
+            verify_hybrid_signature(&pk, DECISION_SIG_DOMAIN, &revise_payload, &revise_sig).is_ok()
+        );
+        assert!(
+            verify_hybrid_signature(&pk, DECISION_SIG_DOMAIN, &approve_payload, &revise_sig)
+                .is_err()
+        );
     }
 
     #[test]

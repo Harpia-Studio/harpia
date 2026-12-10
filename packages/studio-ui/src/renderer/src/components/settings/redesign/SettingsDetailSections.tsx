@@ -149,6 +149,8 @@ const LazyRemoteSecuritySections = lazy(async () => {
     switch (sectionId) {
       case 'harpia-hub':
         return mod.renderHarpiaHubSettingsSection(context)
+      case 'design-studio':
+        return mod.renderDesignStudioSettingsSection(context)
       case 'servers':
         return mod.renderServersSettingsSection(context, t)
       case 'ssh':
@@ -236,6 +238,7 @@ const SECTION_GROUP_BY_ID: Record<string, LazySectionGroupComponent> = {
   shortcuts: LazyInterfaceSecondarySections,
   stats: LazyInterfaceSecondarySections,
   'harpia-hub': LazyRemoteSecuritySections,
+  'design-studio': LazyRemoteSecuritySections,
   servers: LazyRemoteSecuritySections,
   ssh: LazyRemoteSecuritySections,
   'developer-permissions': LazyRemoteSecuritySections,

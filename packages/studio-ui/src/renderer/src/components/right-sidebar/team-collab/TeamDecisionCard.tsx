@@ -4,8 +4,8 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Copy,
   Link2,
+  RefreshCw,
   Send,
   ShieldCheck,
   Sparkles,
@@ -13,9 +13,14 @@ import {
   XCircle
 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { CollabDecisionRecord, TeamMemberRecord } from '@harpia/protocol'
+import type {
+  CollabDecisionRecord,
+  CollabDecisionVerdict,
+  TeamMemberRecord
+} from '@harpia/protocol'
 import { cn } from '@/lib/class-names'
 import { useTeamCollabStore } from '@/store/collab/team-collab-store'
+import { formatDesignFeedbackPrompt } from '@/store/collab/ui-explore-parser'
 import { useHarpiaHubStore } from '@/store/hub/harpia-hub-store'
 import { getActiveHarpiaRuntimeClient } from '../../../../../bridge/install-harpia-api'
 
@@ -28,6 +33,7 @@ interface TeamDecisionCardProps {
   onOpenArtifact?: (variantIndex?: number | null) => void
   hasHtmlArtifact?: boolean
   compact?: boolean
+  openAnnotationCount?: number
 }
 
 export function TeamDecisionCard({
@@ -38,11 +44,13 @@ export function TeamDecisionCard({
   onPreviewVariant,
   onOpenArtifact,
   hasHtmlArtifact = false,
-  compact = false
+  compact = false,
+  openAnnotationCount = 0
 }: TeamDecisionCardProps): React.JSX.Element {
   const answerDecision = useTeamCollabStore((s) => s.answerDecision)
   const cancelDecision = useTeamCollabStore((s) => s.cancelDecision)
   const markDecisionResumed = useTeamCollabStore((s) => s.markDecisionResumed)
+  const annotationsByMessage = useTeamCollabStore((s) => s.annotationsByMessage)
   const hubConnection = useHarpiaHubStore((s) => s.connection)
   const hubServerInfo = useHarpiaHubStore((s) => s.serverInfo)
 
@@ -58,6 +66,7 @@ export function TeamDecisionCard({
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(
     decision.selectedOptionId ?? null
   )
+  const [verdict, setVerdict] = useState<CollabDecisionVerdict>('approve')
   const [customAnswer, setCustomAnswer] = useState('')
   const [useCustom, setUseCustom] = useState(false)
   const [comment, setComment] = useState('')
@@ -106,7 +115,8 @@ export function TeamDecisionCard({
     }
   }
 
-  const handleSubmit = async (): Promise<void> => {
+  const handleSubmit = async (overrideVerdict?: CollabDecisionVerdict): Promise<void> => {
+    const finalVerdict = overrideVerdict ?? verdict
     if (!useCustom && !selectedOptionId) {
       toast.error('Select an option first')
       return
@@ -124,6 +134,7 @@ export function TeamDecisionCard({
         selectedOptionId: useCustom ? null : selectedOptionId,
         customAnswer: useCustom ? customAnswer.trim() : null,
         comment: comment.trim() || null,
+        verdict: finalVerdict,
         answeredByMemberId: responder?.id ?? null,
         answeredByName: responder?.name ?? null,
         pqSignatureJson: null,
@@ -150,25 +161,23 @@ export function TeamDecisionCard({
       toast.error('Open an AI chat session first to deliver this decision')
       return
     }
-    const choice = decision.selectedOptionLabel ?? decision.customAnswer ?? 'Approved'
-    const lines = [
-      `[Team Collaboration Decision - Topic: "${topicTitle}"]`,
-      `Teammate: ${decision.answeredByName ?? 'Teammate'}`,
-      `Question: ${decision.question}`,
-      `Chosen direction: ${choice}`
-    ]
-    if (decision.comment) {
-      lines.push(`Teammate note: ${decision.comment}`)
-    }
-    lines.push('Continue the implementation based on this decision.')
+    const openAnns = (annotationsByMessage[decision.messageId] ?? []).filter(
+      (a) => a.status === 'open'
+    )
+    const prompt = formatDesignFeedbackPrompt({
+      topicTitle,
+      decision,
+      annotations: openAnns,
+      mode: decision.verdict === 'revise' ? 'revise' : 'implement'
+    })
     setResumingManually(true)
     try {
       await runtimeClient.agentSessions.sendTurn({
         sessionId: targetSessionId,
-        text: lines.join('\n')
+        text: prompt
       })
       await markDecisionResumed(decision.id)
-      toast.success('Decision delivered to AI chat')
+      toast.success('Feedback delivered to AI chat')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not send decision to AI chat')
     } finally {
@@ -178,12 +187,29 @@ export function TeamDecisionCard({
 
   if (decision.status === 'answered') {
     const chosen = decision.selectedOptionLabel ?? decision.customAnswer ?? 'Decided'
+    const isRevise = decision.verdict === 'revise'
     return (
-      <div className="mt-2 rounded-lg border border-emerald-500/30 bg-emerald-500/8 p-2.5 text-xs">
+      <div
+        className={cn(
+          'mt-2 rounded-lg border p-2.5 text-xs',
+          isRevise
+            ? 'border-amber-500/35 bg-amber-500/8'
+            : 'border-emerald-500/30 bg-emerald-500/8'
+        )}
+      >
         <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-1.5 font-medium text-emerald-300">
-            <CheckCircle2 className="size-3.5 shrink-0" />
-            <span>Decision resolved</span>
+          <div
+            className={cn(
+              'flex items-center gap-1.5 font-medium',
+              isRevise ? 'text-amber-300' : 'text-emerald-300'
+            )}
+          >
+            {isRevise ? (
+              <RefreshCw className="size-3.5 shrink-0" />
+            ) : (
+              <CheckCircle2 className="size-3.5 shrink-0" />
+            )}
+            <span>{isRevise ? 'Revision requested (Next Round)' : 'Approved to build'}</span>
           </div>
           {decision.agentResumed ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
@@ -385,10 +411,41 @@ export function TeamDecisionCard({
         />
       )}
 
+      {/* Verdict selector: Approve & Build vs Request Revision */}
+      <div className="mt-2 grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={() => setVerdict('approve')}
+          className={cn(
+            'flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors',
+            verdict === 'approve'
+              ? 'border-emerald-500/70 bg-emerald-500/18 text-emerald-100'
+              : 'border-border/70 bg-background/50 text-muted-foreground hover:text-foreground'
+          )}
+        >
+          <CheckCircle2 className="size-3" />
+          Approve &amp; Build
+        </button>
+        <button
+          type="button"
+          onClick={() => setVerdict('revise')}
+          className={cn(
+            'flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors',
+            verdict === 'revise'
+              ? 'border-amber-500/70 bg-amber-500/18 text-amber-100'
+              : 'border-border/70 bg-background/50 text-muted-foreground hover:text-foreground'
+          )}
+        >
+          <RefreshCw className="size-3" />
+          Request Revision
+          {openAnnotationCount > 0 ? ` (${openAnnotationCount})` : ''}
+        </button>
+      </div>
+
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         {hubConnection ? (
           <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-            <User className="size-3" />
+            <ShieldCheck className="size-3 text-emerald-400" />
             <span>
               As <strong className="font-medium text-foreground">{hubConnection.userName}</strong>
             </span>
@@ -430,9 +487,11 @@ export function TeamDecisionCard({
             <Check className="size-3" />
             {submitting
               ? 'Sending...'
-              : decision.autoResumeAgent
-                ? 'Choose & Resume AI'
-                : 'Confirm Choice'}
+              : verdict === 'revise'
+                ? 'Send Revision Notes'
+                : decision.autoResumeAgent
+                  ? 'Approve & Resume AI'
+                  : 'Approve Choice'}
           </button>
         </div>
       </div>

@@ -135,6 +135,7 @@ pub async fn review_answer_handler(
             selected_option_id: payload.selected_option_id,
             custom_answer: payload.custom_answer,
             comment: payload.comment,
+            verdict: None,
             answered_by_member_id: payload.answered_by_member_id,
             answered_by_name: payload.answered_by_name,
             pq_signature_json: None,

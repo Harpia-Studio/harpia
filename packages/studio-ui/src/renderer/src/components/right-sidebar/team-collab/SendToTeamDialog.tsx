@@ -10,6 +10,7 @@ import { getActiveHarpiaRuntimeClient } from '../../../../../bridge/install-harp
 export function SendToTeamDialog(): React.JSX.Element | null {
   const shareDraft = useTeamCollabStore((s) => s.shareDraft)
   const topics = useTeamCollabStore((s) => s.topics)
+  const activeTopicId = useTeamCollabStore((s) => s.activeTopicId)
   const members = useTeamCollabStore((s) => s.members)
   const hydrated = useTeamCollabStore((s) => s.hydrated)
   const hydrate = useTeamCollabStore((s) => s.hydrate)
@@ -54,7 +55,11 @@ export function SendToTeamDialog(): React.JSX.Element | null {
     setAutoResumeAgent(shareDraft.defaultAutoResume ?? true)
     if (topics.length > 0) {
       setTargetMode('existing')
-      setSelectedTopicId(topics[0].id)
+      const preferred =
+        activeTopicId && topics.some((t) => t.id === activeTopicId)
+          ? activeTopicId
+          : topics[0].id
+      setSelectedTopicId(preferred)
     } else {
       setTargetMode('new')
       setNewTopicTitle(shareDraft.sourceLabel ?? 'UI Design Review')
@@ -62,7 +67,7 @@ export function SendToTeamDialog(): React.JSX.Element | null {
     const teammate = members.find((m) => !m.isSelf)
     setAssignedMemberId(teammate?.id ?? '')
     setNewTopicMembers(teammate ? [teammate.id] : [])
-  }, [shareDraft, hydrated, hydrate, topics, members])
+  }, [shareDraft, hydrated, hydrate, topics, activeTopicId, members])
 
   useEffect(() => {
     if (!shareDraft) return

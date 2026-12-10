@@ -15,6 +15,7 @@ import { getSettingsGroupSectionId } from '@/components/settings/navigation/sett
 import { groupSettingsCheckoutsByHost } from './settings-checkout-list'
 import { getSshPaneSearchEntries } from '@/components/settings/ssh/ssh-search'
 import { getHarpiaHubPaneSearchEntries } from '@/components/settings/harpia-hub/harpia-hub-search'
+import { getDesignStudioPaneSearchEntries } from '@/components/settings/design-studio/design-studio-search'
 import { translate } from '@/i18n/i18n'
 import type { Translate } from '@/i18n/use-translate'
 import {
@@ -30,6 +31,7 @@ import {
   FlaskConical,
   FolderGit2,
   Lock,
+  Palette,
   Radio,
   Server,
   ShieldCheck,
@@ -58,6 +60,15 @@ export function buildRemoteSettingsSections(
         'Harpia Hub Collab, Post-Quantum Harpia Hub Server hosting, invites, and standalone server download.',
       icon: Radio,
       searchEntries: getHarpiaHubPaneSearchEntries(),
+      group: 'remote'
+    },
+    {
+      id: 'design-studio',
+      title: 'Design & DB Studio',
+      description:
+        'Native UI Studio (Show, Explore, Design, Motion, Review, QA) and Database Diagrams with Before/After schema diffing.',
+      icon: Palette,
+      searchEntries: getDesignStudioPaneSearchEntries(),
       group: 'remote'
     },
     ...(showDesktopOnlySettings
