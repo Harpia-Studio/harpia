@@ -4,6 +4,7 @@ import { getProviderAccountsOwnerKey } from '@/runtime/provider-accounts/observa
 import { AgentsPane } from '../agents/AgentsPane'
 import { AgentDefaultSurfaceSection } from '../agents/surfaces/AgentDefaultSurfaceSection'
 import { ComputerUsePane } from '../computer-use/ComputerUsePane'
+import { ManagedSudoPane } from '../secrets-vault/ManagedSudoPane'
 import { SecretsVaultPane } from '../secrets-vault/SecretsVaultPane'
 import { LinearAgentSkillPane } from '../skills/linear/LinearAgentSkillPane'
 import { OrchestrationPane } from '../orchestration/OrchestrationPane'
@@ -268,6 +269,18 @@ export function renderDesktopCapabilitySettingsSections(
         searchEntries={navigation.getSectionSearchEntries('api-keys')}
       >
         {view.isSectionMounted('api-keys') ? <SecretsVaultPane /> : null}
+      </SettingsSection>
+
+      <SettingsSection
+        id="managed-sudo"
+        title={t('settings.managedSudo.title', 'Managed Sudo')}
+        description={t(
+          'settings.managedSudo.description',
+          'Pre-authorized elevated commands, encrypted RAM sudo session, and interactive approval modal for agents.'
+        )}
+        searchEntries={navigation.getSectionSearchEntries('managed-sudo')}
+      >
+        {view.isSectionMounted('managed-sudo') ? <ManagedSudoPane /> : null}
       </SettingsSection>
 
       {model.showDesktopOnlySettings ? (

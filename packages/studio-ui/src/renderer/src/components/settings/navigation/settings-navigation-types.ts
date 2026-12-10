@@ -34,6 +34,7 @@ const SETTINGS_NAV_TARGETS = [
   'notifications',
   'computer-use',
   'api-keys',
+  'managed-sudo',
   'developer-permissions',
   'privacy',
   'advanced',

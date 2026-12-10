@@ -327,3 +327,177 @@ pub struct AuditEntryRecord {
 pub struct ListAuditParams {
     pub limit: Option<u32>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum SudoCommandClass {
+    PreAuthorized,
+    RequireApproval,
+    Denied,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoRule {
+    pub id: String,
+    pub label: String,
+    pub executable: String,
+    pub args_prefix: Vec<String>,
+    pub allow_extra_args: bool,
+    pub enabled: bool,
+    #[ts(type = "number")]
+    pub created_at_ms: u64,
+    #[ts(type = "number | null")]
+    pub last_used_at_ms: Option<u64>,
+    pub use_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoAddRuleParams {
+    pub label: String,
+    pub executable: String,
+    #[serde(default)]
+    pub args_prefix: Vec<String>,
+    #[serde(default)]
+    pub allow_extra_args: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoDeleteRuleParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoToggleRuleParams {
+    pub id: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoClassifyParams {
+    pub executable: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoClassifyResult {
+    pub class: SudoCommandClass,
+    pub matched_rule_id: Option<String>,
+    pub matched_rule_label: Option<String>,
+    pub can_save_rule: bool,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoSessionStatus {
+    pub enabled: bool,
+    pub unlocked: bool,
+    #[ts(type = "number | null")]
+    pub expires_at_ms: Option<u64>,
+    #[ts(type = "number")]
+    pub default_ttl_seconds: u64,
+    pub rule_count: u32,
+    pub pending_count: u32,
+    pub os_sudo_cached_warning: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoSetEnabledParams {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoUnlockParams {
+    pub password: String,
+    #[ts(type = "number | null")]
+    pub ttl_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoRunParams {
+    pub executable: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub requester: Option<String>,
+    pub workspace_id: Option<String>,
+    pub approval_grant: Option<String>,
+    #[ts(type = "number | null")]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoRunResult {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub rule_id: Option<String>,
+    pub was_pre_authorized: bool,
+    pub scrubbed_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoApprovalRequest {
+    pub id: String,
+    pub executable: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub requester: String,
+    pub workspace_id: Option<String>,
+    pub risk_reason: String,
+    pub can_save_rule: bool,
+    pub session_unlocked: bool,
+    #[ts(type = "number")]
+    pub created_at_ms: u64,
+    #[ts(type = "number")]
+    pub expires_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoApprovalDecisionParams {
+    pub id: String,
+    pub approved: bool,
+    pub password: Option<String>,
+    #[ts(type = "number | null")]
+    pub unlock_ttl_seconds: Option<u64>,
+    #[serde(default)]
+    pub save_as_rule: bool,
+    pub rule_label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SudoApprovalDecisionResult {
+    pub id: String,
+    pub resolved: bool,
+    pub approved: bool,
+    pub saved_rule: Option<SudoRule>,
+}

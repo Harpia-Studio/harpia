@@ -1,4 +1,15 @@
 import type {
+  SudoAddRuleParams,
+  SudoApprovalDecisionParams,
+  SudoApprovalDecisionResult,
+  SudoApprovalRequest,
+  SudoClassifyParams,
+  SudoClassifyResult,
+  SudoRule,
+  SudoSessionStatus,
+  SudoUnlockParams
+} from '@harpia/protocol'
+import type {
   AntigravityAccountsApi,
   ClaudeAccountsApi,
   CodexAccountsApi,
@@ -169,6 +180,24 @@ export type PreloadApi = {
   browserPasswords: BrowserPasswordsApi
   apiKeys: ApiKeysApi
   cliVault: CliVaultApi
+  managedSudo?: {
+    status: () => Promise<SudoSessionStatus>
+    setEnabled: (enabled: boolean) => Promise<SudoSessionStatus>
+    unlock: (params: SudoUnlockParams) => Promise<SudoSessionStatus>
+    lock: () => Promise<SudoSessionStatus>
+    listRules: () => Promise<SudoRule[]>
+    addRule: (params: SudoAddRuleParams) => Promise<SudoRule>
+    deleteRule: (id: string) => Promise<boolean>
+    toggleRule: (id: string, enabled: boolean) => Promise<SudoRule>
+    classify: (params: SudoClassifyParams) => Promise<SudoClassifyResult>
+    listPendingApprovals: () => Promise<SudoApprovalRequest[]>
+    respondApproval: (params: SudoApprovalDecisionParams) => Promise<SudoApprovalDecisionResult>
+    onApprovalRequested: (listener: (request: SudoApprovalRequest) => void) => () => void
+    onApprovalResolved: (listener: (payload: { id: string; approved: boolean }) => void) => () => void
+    onSessionChanged: (
+      listener: (payload: { enabled: boolean; unlocked: boolean; expiresAtMs: number | null }) => void
+    ) => () => void
+  }
   emulator: EmulatorApi
   hooks: HooksApi
   ephemeralVm: EphemeralVmApi

@@ -27,6 +27,7 @@ const DEFAULT_HARD_PATTERNS: &[&str] = &[
     "host-master.key",
     "scoped-secrets.json",
     "cli-profiles.json",
+    "sudo-rules.json",
     "api-keys.json",
     "sealed-audit.ndjson",
 ];

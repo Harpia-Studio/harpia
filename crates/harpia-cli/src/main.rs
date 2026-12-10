@@ -14,13 +14,13 @@ use crate::commands::{
     AccountAction, AgentAction, ArtifactsAction, AuditAction, AutomationAction, BotAction,
     BrowserAction, ChatAction, CliVaultAction, ComputerAction, ConnectorAction, EmulatorAction,
     FileAction, GitAction, HostAction, KeysAction, McpAction, MemoryAction, OrchestrationAction,
-    PairAction, PluginAction, RulesAction, SecretsAction, ShieldAction, SkillsAction, VmAction,
-    call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc, dispatch_rpc_with_timeout,
+    PairAction, PluginAction, RulesAction, SecretsAction, ShieldAction, SkillsAction, SudoAction,
+    VmAction, call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc, dispatch_rpc_with_timeout,
     handle_account, handle_agent, handle_artifacts, handle_audit, handle_automation, handle_bot,
     handle_browser, handle_chat, handle_cli_vault, handle_computer, handle_connector,
     handle_emulator, handle_file, handle_git, handle_host, handle_keys, handle_mcp, handle_memory,
     handle_orchestration, handle_pair, handle_plugin, handle_rules, handle_secrets, handle_shield,
-    handle_skills, handle_vm,
+    handle_skills, handle_sudo, handle_vm,
 };
 
 #[derive(Debug, Parser)]
@@ -159,6 +159,11 @@ enum Commands {
     Shield {
         #[command(subcommand)]
         action: ShieldAction,
+    },
+    /// Encrypted Managed Sudo broker with pre-authorized rules and Harpia approval modal
+    Sudo {
+        #[command(subcommand)]
+        action: SudoAction,
     },
     /// Two-phase encrypted SealedAuditLog viewer
     Audit {
@@ -1093,6 +1098,7 @@ async fn main() -> ExitCode {
         }
         Commands::Keys { action } => handle_keys(&runtime, global_url.as_deref(), action).await,
         Commands::Shield { action } => handle_shield(&runtime, global_url.as_deref(), action).await,
+        Commands::Sudo { action } => handle_sudo(&runtime, global_url.as_deref(), action).await,
         Commands::Audit { action } => handle_audit(&runtime, global_url.as_deref(), action).await,
         Commands::Orchestration { action } => {
             handle_orchestration(&runtime, global_url.as_deref(), action).await

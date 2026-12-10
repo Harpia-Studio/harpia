@@ -50,14 +50,17 @@ use harpia_protocol::{
     ResolveScopedSecretsParams, RestoreCheckpointParams, RpcErrorCode, RpcRequest, RpcResponse,
     SearchParams, SendChatMessageParams, SetChatStatusParams, SetScopedSecretParams,
     SettingsGetParams, SettingsMapResult, SettingsSetParams, SettingsSetResult, SubsystemStatus,
-    SystemInfo, TerminalIdParams, UiStateGetParams, UiStateGetResult, UiStateSaveParams,
-    UiStateSaveResult, UpdateArtifactParams, UpdateProjectParams, UpdateWorkspaceParams,
-    WaitTerminalParams, WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams,
-    WriteTerminalParams, WriteWorkspaceFileParams,
+    SudoAddRuleParams, SudoApprovalDecisionParams, SudoClassifyParams, SudoDeleteRuleParams,
+    SudoRunParams, SudoSetEnabledParams, SudoToggleRuleParams, SudoUnlockParams, SystemInfo,
+    TerminalIdParams, UiStateGetParams, UiStateGetResult, UiStateSaveParams, UiStateSaveResult,
+    UpdateArtifactParams, UpdateProjectParams, UpdateWorkspaceParams, WaitTerminalParams,
+    WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams, WriteTerminalParams,
+    WriteWorkspaceFileParams,
 };
 use harpia_pty::{LocalhostWorktreeLabelProxy, PtyError, PtyManager, import_terminal_theme};
 use harpia_vault::VaultManager;
 use harpia_vault::cli_vault::classify_cli_command;
+use harpia_vault::managed_sudo::SudoLifecycleEvent;
 use harpia_vault::shield::evaluate_file_guard;
 
 use crate::agents_catalog::{
@@ -425,6 +428,34 @@ impl HarpiaRuntime {
             return Ok(Arc::clone(existing));
         }
         let vm = Arc::new(VaultManager::open(&active_dir).map_err(|e| e.to_string())?);
+        let tx = self.event_tx.clone();
+        let seq_counter = Arc::clone(&self.event_seq);
+        vm.managed_sudo.set_event_hook(Arc::new(move |evt| {
+            let (topic, payload) = match evt {
+                SudoLifecycleEvent::ApprovalRequested(req) => {
+                    ("vault.sudo.approval_requested", serde_json::json!(req))
+                }
+                SudoLifecycleEvent::ApprovalResolved { id, approved } => (
+                    "vault.sudo.approval_resolved",
+                    serde_json::json!({ "id": id, "approved": approved }),
+                ),
+                SudoLifecycleEvent::SessionChanged {
+                    enabled,
+                    unlocked,
+                    expires_at_ms,
+                } => (
+                    "vault.sudo.session_changed",
+                    serde_json::json!({ "enabled": enabled, "unlocked": unlocked, "expiresAtMs": expires_at_ms }),
+                ),
+            };
+            let seq = seq_counter.fetch_add(1, Ordering::Relaxed) + 1;
+            let _ = tx.send(PushEvent {
+                topic: topic.to_owned(),
+                seq,
+                timestamp_ms: crate::storage::now_ms(),
+                payload,
+            });
+        }));
         *guard = Some((active_dir, Arc::clone(&vm)));
         Ok(vm)
     }
@@ -1086,6 +1117,81 @@ impl HarpiaRuntime {
                 v.audit
                     .list_recent(usize::try_from(p.limit.unwrap_or(50)).unwrap_or(50))
                     .map_err(|e| e.to_string())
+            }),
+            "vault.sudo.status" => match self.vault() {
+                Ok(v) => match v.managed_sudo.status() {
+                    Ok(st) => serialize_ok(req.id, &st),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InternalError, err.to_string())
+                    }
+                },
+                Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            },
+            "vault.sudo.set_enabled" => {
+                self.handle_vault_rpc::<SudoSetEnabledParams, _>(req, |v, p| {
+                    v.managed_sudo
+                        .set_enabled(p.enabled)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "vault.sudo.unlock" => self.handle_vault_rpc::<SudoUnlockParams, _>(req, |v, p| {
+                v.managed_sudo
+                    .unlock(p.password, p.ttl_seconds)
+                    .map_err(|e| e.to_string())
+            }),
+            "vault.sudo.lock" => match self.vault() {
+                Ok(v) => match v.managed_sudo.lock() {
+                    Ok(st) => serialize_ok(req.id, &st),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InternalError, err.to_string())
+                    }
+                },
+                Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            },
+            "vault.sudo.rules.list" => match self.vault() {
+                Ok(v) => match v.managed_sudo.list_rules() {
+                    Ok(rules) => serialize_ok(req.id, &rules),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InternalError, err.to_string())
+                    }
+                },
+                Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            },
+            "vault.sudo.rules.add" => self.handle_vault_rpc::<SudoAddRuleParams, _>(req, |v, p| {
+                v.managed_sudo.add_rule(p).map_err(|e| e.to_string())
+            }),
+            "vault.sudo.rules.delete" => {
+                self.handle_vault_rpc::<SudoDeleteRuleParams, _>(req, |v, p| {
+                    v.managed_sudo.delete_rule(&p.id).map_err(|e| e.to_string())
+                })
+            }
+            "vault.sudo.rules.toggle" => {
+                self.handle_vault_rpc::<SudoToggleRuleParams, _>(req, |v, p| {
+                    v.managed_sudo
+                        .toggle_rule(&p.id, p.enabled)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "vault.sudo.classify" => {
+                self.handle_vault_rpc::<SudoClassifyParams, _>(req, |v, p| {
+                    v.managed_sudo
+                        .classify(&p.executable, &p.args)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "vault.sudo.pending.list" => match self.vault() {
+                Ok(v) => serialize_ok(req.id, &v.managed_sudo.list_pending_approvals()),
+                Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            },
+            "vault.sudo.pending.respond" => {
+                self.handle_vault_rpc::<SudoApprovalDecisionParams, _>(req, |v, p| {
+                    v.managed_sudo
+                        .respond_approval(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "vault.sudo.run" => self.handle_vault_rpc::<SudoRunParams, _>(req, |v, p| {
+                v.managed_sudo.run(p).map_err(|e| e.to_string())
             }),
             // Milestone 7: Orchestration, Bots, Automations & External Connectors
             "orchestration.run.create" => self
