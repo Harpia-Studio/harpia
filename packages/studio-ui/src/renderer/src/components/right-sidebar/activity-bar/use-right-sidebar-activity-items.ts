@@ -36,6 +36,10 @@ import { usePublishedBotsNeedsYou } from '../../bots/bot-needs-you-published'
 import { useBotGroupMembers } from '../../bots/use-bot-group-members'
 import { useCanViewTeammates } from '@/runtime/teammate-view/teammate-view-owner'
 import { useRightSidebarAiMemoryAvailable } from '../ai-memory/use-ai-memory-availability'
+import {
+  selectTeamCollabAttentionCount,
+  useTeamCollabStore
+} from '@/store/collab/team-collab-store'
 
 export type RightSidebarActivityItems = {
   visibleItems: ActivityBarItem[]
@@ -96,6 +100,7 @@ export function useRightSidebarActivityItems({
     rightSidebarOpen && !isBot && !isGroupHome,
     activeWorktreeId
   )
+  const teamCollabAttentionCount = useTeamCollabStore(selectTeamCollabAttentionCount)
   const pluginSystemEnabled = useAppStore((s) => s.settings?.pluginSystemEnabled === true)
   const pluginPanels = usePluginPanels()
   const visiblePluginPanels = useMemo(
@@ -127,7 +132,8 @@ export function useRightSidebarActivityItems({
       showsHomeTab,
       needsYou,
       connectorsNeedingOwner,
-      showsPeopleTab
+      showsPeopleTab,
+      teamCollabAttentionCount
     })
     return [
       ...builtInItems,
@@ -155,6 +161,7 @@ export function useRightSidebarActivityItems({
     needsYou,
     connectorsNeedingOwner,
     showsPeopleTab,
+    teamCollabAttentionCount,
     languageRevision,
     t
   ])

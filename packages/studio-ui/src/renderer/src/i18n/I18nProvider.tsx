@@ -32,6 +32,11 @@ export function I18nProvider({ children }: { children: ReactNode }): React.JSX.E
     if (uiLanguage === null) {
       return
     }
+    // Fast path: English is already initialized synchronously at boot; avoid redundant changeLanguage + detection work.
+    if (uiLanguage === 'en' && i18n.language === 'en') {
+      useLanguageReadiness.setState({ ready: true, error: false, loading: false })
+      return
+    }
     const request = ++generation.current
     let cancelled = false
     const applyLocale = async (locale: string, error: boolean): Promise<void> => {

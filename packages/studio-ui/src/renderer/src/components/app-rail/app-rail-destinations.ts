@@ -4,6 +4,7 @@ import {
   shouldShowAiMemoryButton,
   shouldShowArtifactsButton,
   shouldShowAutomationsButton,
+  shouldShowHarpiaHubButton,
   shouldShowMobileButton,
   shouldShowSkillsButton
 } from '@/components/sidebar/chrome/SidebarNav'
@@ -23,6 +24,7 @@ const DESTINATION_VISIBLE: Record<
   artifacts: shouldShowArtifactsButton,
   skills: shouldShowSkillsButton,
   'ai-memory': shouldShowAiMemoryButton,
+  'harpia-hub': shouldShowHarpiaHubButton,
   plugins: shouldShowPluginsRailPage,
   mobile: shouldShowMobileButton
 }
@@ -35,6 +37,7 @@ const DESTINATION_SETTING: Record<
   | 'showArtifactsButton'
   | 'showSkillsButton'
   | 'showAiMemoryButton'
+  | 'showHarpiaHubButton'
   | 'showPluginsButton'
   | 'showMobileButton'
 > = {
@@ -43,6 +46,7 @@ const DESTINATION_SETTING: Record<
   artifacts: 'showArtifactsButton',
   skills: 'showSkillsButton',
   'ai-memory': 'showAiMemoryButton',
+  'harpia-hub': 'showHarpiaHubButton',
   plugins: 'showPluginsButton',
   mobile: 'showMobileButton'
 }
@@ -58,6 +62,7 @@ const DESTINATION_OPEN: Record<AppRailDestinationId, (state: AppState) => void> 
   artifacts: (state) => state.openArtifactsPage(),
   skills: (state) => state.openSkillsPage(),
   'ai-memory': (state) => state.openAiMemoryPage(),
+  'harpia-hub': (state) => state.openHarpiaHubPage(),
   plugins: (state) => state.openPluginsPage(),
   mobile: (state) => state.openMobilePage()
 }

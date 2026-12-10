@@ -297,7 +297,7 @@ function WorkspaceCleanupDialogContent({
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && closeModal()}>
       <DialogContent
         showCloseButton={false}
-        className="flex h-[min(820px,90vh)] w-[calc(100vw-3rem)] max-w-[calc(100vw-3rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-3rem)] xl:w-[980px] xl:max-w-[980px]"
+        className="flex h-[min(860px,92vh)] w-[calc(100vw-3rem)] max-w-[calc(100vw-3rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-3rem)] xl:w-[min(1140px,calc(100vw-3rem))] xl:max-w-[min(1140px,calc(100vw-3rem))]"
       >
         {removal.agentStopRequest ? (
           <WorkspaceCleanupConfirmStopAgents

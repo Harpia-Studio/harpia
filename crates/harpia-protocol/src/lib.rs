@@ -2,22 +2,38 @@ pub mod agents;
 pub mod automation_ui;
 pub mod binary;
 pub mod channel;
+pub mod collab;
+pub mod control;
 pub mod diagnostics;
 pub mod editor;
+pub mod env_sanitizer;
 pub mod extensions;
+pub mod hub;
 pub mod orchestration;
+pub mod policy_gate;
 pub mod remote;
 pub mod rpc;
+pub mod studio;
+pub mod telemetry;
 pub mod terminal;
 pub mod vault;
 pub mod workspace;
 
 pub use agents::*;
 pub use automation_ui::*;
+pub use collab::*;
+pub use control::*;
 pub use diagnostics::*;
+pub use env_sanitizer::{
+    EnvSanitizationTier, SAFE_ALLOWLIST_ENV_KEYS, sanitize_env_pairs, should_strip_env_key,
+};
 pub use extensions::*;
+pub use hub::*;
 pub use orchestration::*;
+pub use policy_gate::*;
 pub use remote::*;
+pub use studio::*;
+pub use telemetry::*;
 pub use vault::*;
 
 pub use binary::{

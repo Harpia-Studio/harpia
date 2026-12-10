@@ -1,13 +1,13 @@
-import { uiZoomFactorFromLevel } from '../../../../shared/app-lifecycle/windows/ui-zoom-level'
+import { uiHostZoomFactorFromLevel } from '../../../../shared/app-lifecycle/windows/ui-zoom-level'
 
 const isMac = navigator.userAgent.includes('Mac')
 
 /** Mirror UI zoom for fixed-DIP CSS compensation, including main.css traffic-light padding. */
 const UI_ZOOM_FACTOR_CSS_VAR = '--ui-zoom-factor'
 
-/** Scale applied to this renderer's CSS pixels, or the persisted level in the web client. */
+/** Effective physical scale applied to this renderer's CSS pixels. */
 export function getUIZoomFactor(): number {
-  return uiZoomFactorFromLevel(window.api?.ui?.getZoomLevel?.() ?? 0)
+  return uiHostZoomFactorFromLevel(window.api?.ui?.getZoomLevel?.() ?? 0)
 }
 
 /** Convert window DIP to CSS pixels for exact native-sized boxes, such as emulated guest viewports. */
@@ -22,13 +22,15 @@ function publishZoomFactor(zoomFactor: number): void {
   }
 }
 
-/** Update webFrame zoom, compensating CSS and native macOS traffic-light positioning together. */
+/** Update host zoom, compensating CSS and native macOS traffic-light positioning together. */
 export function applyUIZoom(level: number): void {
   window.api.ui.setZoomLevel(level)
-  publishZoomFactor(uiZoomFactorFromLevel(level))
+  publishZoomFactor(uiHostZoomFactorFromLevel(level))
 }
 
-/** Sync CSS after main restores webFrame zoom at startup. */
+/** Sync host zoom and CSS variable after startup hydration restores the persisted zoom level. */
 export function syncZoomCSSVar(): void {
-  publishZoomFactor(getUIZoomFactor())
+  const level = window.api?.ui?.getZoomLevel?.() ?? 0
+  window.api?.ui?.setZoomLevel?.(level)
+  publishZoomFactor(uiHostZoomFactorFromLevel(level))
 }

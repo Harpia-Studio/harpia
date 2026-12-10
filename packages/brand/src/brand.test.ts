@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ALL_MARK_VERTICES,
   ARTBOARD,
+  BOOT_SPLASH_ELEMENT_ID,
   BRAND_COLORS,
   HARPIA_WORDMARK,
   MARK_BOUNDS,
@@ -9,6 +10,10 @@ import {
   layoutVectorText,
   renderAppIconSvg,
   renderBannerSvg,
+  renderBootSplashFxScript,
+  renderBootSplashMarkup,
+  renderBootSplashStyles,
+  renderStandaloneBootSplashHtml,
   renderFaviconSvg,
   renderLockupSvg,
   renderMarkSvg,
@@ -143,5 +148,36 @@ describe('@harpia/brand geometric invariants', () => {
     expect(termColor).toContain('\x1b[38;2;217;83;30m')
     expect(termPlain).not.toContain('\x1b[')
     expect(termPlain.split('\n').length).toBeGreaterThan(10)
+  })
+
+  it('generates a self-contained CAD Blueprint boot splash with all mark facets, stage progress, and reduced-motion support', () => {
+    const markup = renderBootSplashMarkup()
+    const styles = renderBootSplashStyles()
+    const facetCount = (markup.match(/class="hb-facet\b/g) ?? []).length
+    const explicitFillAndStrokeCount = (
+      markup.match(/class="hb-facet[^"]*" fill="#[0-9A-Fa-f]{6}" stroke="#[0-9A-Fa-f]{6}"/g) ?? []
+    ).length
+
+    expect(markup).toContain(`id="${BOOT_SPLASH_ELEMENT_ID}"`)
+    expect(markup).toContain('1/4')
+    expect(markup).toContain('Loading UI')
+    expect(markup).toContain('class="hb-fill"')
+    expect(markup).not.toContain('HARPIA STUDIO')
+    expect(markup).not.toContain('NaN')
+    expect(facetCount).toBe(MARK_SHAPES.length)
+    expect(explicitFillAndStrokeCount).toBe(MARK_SHAPES.length)
+    expect(styles).toContain('@keyframes hb-stroke-draw')
+    expect(styles).toContain('@keyframes hb-facet-fill')
+    expect(styles).toContain('stroke-dasharray: 900;')
+    expect(styles).toContain('@media (prefers-reduced-motion: reduce)')
+    expect(markup).toContain('class="hb-pcb-canvas"')
+
+    const fxScript = renderBootSplashFxScript()
+    expect(() => new Function(fxScript)).not.toThrow()
+    expect(fxScript).toContain('prefers-reduced-motion: reduce')
+
+    const standalone = renderStandaloneBootSplashHtml()
+    expect(standalone).toContain('<script src="/splash-fx.js" defer></script>')
+    expect(standalone).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/)
   })
 })

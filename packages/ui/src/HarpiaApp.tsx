@@ -41,6 +41,8 @@ import { CommandPalette } from "./components/CommandPalette";
 import { AgentDashboard } from "./components/AgentDashboard";
 import { StatusBar } from "./components/StatusBar";
 import { SettingsModal } from "./components/SettingsModal";
+import { ApprovalModal } from "./components/ApprovalModal";
+import { useAgentControlBridge } from "./hooks/useAgentControlBridge";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ConfirmationDialogProvider, Toaster } from "./components/ui";
 import {
@@ -192,6 +194,7 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
   const toggleRightSidebar = useLayoutStore((s) => s.toggleRightSidebar);
   const setRightSidebarTab = useLayoutStore((s) => s.setRightSidebarTab);
   const cycleRecentTab = useTabsStore((s) => s.cycleRecentTab);
+  const agentControl = useAgentControlBridge(transport);
 
   useEffect(() => {
     resetForTransport();
@@ -1396,6 +1399,35 @@ export function HarpiaApp({ transport, thirdPartyLicensesText }: HarpiaAppProps)
       {/* Zoom Overlay & Toast Stack */}
       <ZoomOverlay zoomPercent={appearancePrefs.zoomPercent} />
       <Toaster />
+
+      {/* Agent Notification Banner */}
+      {agentControl.lastNotification ? (
+        <div
+          role="status"
+          className="fixed bottom-12 right-4 z-[90] max-w-sm rounded-md border border-[#D9531E]/50 bg-[#0F1115] px-4 py-3 text-xs text-white shadow-xl"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="font-semibold text-white">{agentControl.lastNotification.title}</div>
+              <div className="mt-0.5 text-zinc-300">{agentControl.lastNotification.message}</div>
+            </div>
+            <button
+              type="button"
+              onClick={agentControl.dismissNotification}
+              className="rounded px-1.5 py-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Human-in-the-Loop 2FA Security Approval Modal */}
+      <ApprovalModal
+        request={agentControl.activeApproval}
+        queueCount={agentControl.pendingApprovals.length}
+        onResolve={agentControl.resolveApproval}
+      />
 
       {/* Universal Command Palette */}
       <CommandPalette

@@ -1,4 +1,7 @@
 import { DeveloperPermissionsPane } from '../developer-permissions/DeveloperPermissionsPane'
+import { GlobalAgentPolicyPane } from '../agent-policy/GlobalAgentPolicyPane'
+import { HarpiaHubSettingsPane } from '../harpia-hub/HarpiaHubSettingsPane'
+import { DesignStudioSettingsPane } from '../design-studio/DesignStudioSettingsPane'
 import { PrivacyPane } from '../privacy/PrivacyPane'
 import { RuntimeEnvironmentsPane } from '../runtime-environments/catalog/RuntimeEnvironmentsPane'
 import { RuntimeServersPageProvider } from '../runtime-environments/runtime-servers-page-context'
@@ -8,6 +11,38 @@ import { SettingsSection } from '../section-layout/SettingsSection'
 import { translate } from '@/i18n/i18n'
 import type { Translate } from '@/i18n/use-translate'
 import type { SettingsRenderContext } from './settings-render-context'
+
+export function renderHarpiaHubSettingsSection(
+  context: SettingsRenderContext
+): React.JSX.Element {
+  const { navigation, view } = context
+  return (
+    <SettingsSection
+      id="harpia-hub"
+      title="Harpia Hub"
+      description="Harpia Hub Collab, Post-Quantum Harpia Hub Server hosting, team invites, and standalone server download."
+      searchEntries={navigation.getSectionSearchEntries('harpia-hub')}
+    >
+      {view.isSectionMounted('harpia-hub') ? <HarpiaHubSettingsPane /> : null}
+    </SettingsSection>
+  )
+}
+
+export function renderDesignStudioSettingsSection(
+  context: SettingsRenderContext
+): React.JSX.Element {
+  const { navigation, view } = context
+  return (
+    <SettingsSection
+      id="design-studio"
+      title="Design & DB Studio"
+      description="Native UI Studio (Show, Explore, Design, Motion, Review, QA) and Database Diagrams with Before/After schema diffing."
+      searchEntries={navigation.getSectionSearchEntries('design-studio')}
+    >
+      {view.isSectionMounted('design-studio') ? <DesignStudioSettingsPane /> : null}
+    </SettingsSection>
+  )
+}
 
 export function renderServersSettingsSection(
   context: SettingsRenderContext,
@@ -67,6 +102,26 @@ export function renderSshSettingsSection(
       </SettingsSection>
     </SshHostsHeaderSlotProvider>
   ) : null
+}
+
+export function renderAgentPolicySettingsSection(
+  context: SettingsRenderContext,
+  t: Translate = translate
+): React.JSX.Element {
+  const { navigation, view } = context
+  return (
+    <SettingsSection
+      id="agent-policy"
+      title={t('settings.agentPolicy.title', 'Agent Policy Gate')}
+      description={t(
+        'settings.agentPolicy.desc',
+        'Enforce global Trust Pyramid rules across all AI agents with interactive approval modals.'
+      )}
+      searchEntries={navigation.getSectionSearchEntries('agent-policy')}
+    >
+      {view.isSectionMounted('agent-policy') ? <GlobalAgentPolicyPane /> : null}
+    </SettingsSection>
+  )
 }
 
 export function renderDeveloperPermissionsSettingsSection(

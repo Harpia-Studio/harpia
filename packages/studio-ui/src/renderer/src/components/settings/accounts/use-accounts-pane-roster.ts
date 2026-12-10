@@ -34,11 +34,11 @@ export function useAccountsPaneRoster(scopeEnvironmentId: string | null) {
     const watcher = watchProviderAccounts(owner, {
       onSnapshot: (snapshot) => {
         // Failed-provider rosters are substituted empty data; retain prior state and keep the loaded gate shut.
-        if (!snapshot.failedProviders?.includes('codex')) {
+        if (!snapshot.failedProviders?.includes('codex') && Array.isArray(snapshot.codex?.accounts)) {
           setCodexAccounts(snapshot.codex)
           setCodexAccountsLoaded(true)
         }
-        if (!snapshot.failedProviders?.includes('claude')) {
+        if (!snapshot.failedProviders?.includes('claude') && Array.isArray(snapshot.claude?.accounts)) {
           setClaudeAccounts(snapshot.claude)
         }
         if (scopeEnvironmentId) {

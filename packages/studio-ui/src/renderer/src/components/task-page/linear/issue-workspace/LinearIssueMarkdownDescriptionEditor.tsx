@@ -1,3 +1,4 @@
+import '@/assets/rich-markdown-editor.css'
 import React, { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { EditorContent, useEditor } from '@tiptap/react'

@@ -99,6 +99,7 @@ export const STATIC_RIGHT_SIDEBAR_TABS = [
   'explorer',
   'search',
   'vault',
+  'team-collab',
   'workspaces',
   'pr-checks',
   'source-control',
@@ -139,6 +140,7 @@ export type TopLevelView =
   | 'space'
   | 'skills'
   | 'ai-memory'
+  | 'harpia-hub'
   | 'plugins'
   | 'artifacts'
   | 'mobile'

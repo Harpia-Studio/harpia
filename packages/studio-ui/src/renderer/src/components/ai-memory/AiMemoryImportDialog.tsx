@@ -103,7 +103,7 @@ export function AiMemoryImportDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-[680px]">
         <DialogHeader>
           <DialogTitle>
             <span className="inline-flex items-center gap-2">

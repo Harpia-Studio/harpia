@@ -129,8 +129,17 @@ fn run_workspace_hook(
     cmd.current_dir(workspace_path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("HARPIA_WORKSPACE_PATH", workspace_path)
+        .stderr(Stdio::piped());
+    // Strip ambient cloud/AI/loader secrets before executing repository `harpia.yaml` hooks.
+    for (k, _) in std::env::vars() {
+        if harpia_protocol::should_strip_env_key(
+            &k,
+            harpia_protocol::EnvSanitizationTier::AgentAndVault,
+        ) {
+            cmd.env_remove(&k);
+        }
+    }
+    cmd.env("HARPIA_WORKSPACE_PATH", workspace_path)
         .env("HARPIA_REPO_PATH", repo_root);
     if let Some(b) = branch {
         cmd.env("HARPIA_BRANCH", b);

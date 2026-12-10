@@ -69,7 +69,7 @@ export function SkillUsageExampleDialog(props: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-[560px]">
+      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-[740px]">
         <div className="px-6 pt-6 pr-14">
           <DialogHeader className="gap-3">
             <div className="flex items-start gap-3">

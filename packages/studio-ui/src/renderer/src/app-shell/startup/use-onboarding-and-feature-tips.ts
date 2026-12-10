@@ -37,7 +37,8 @@ export function useOnboardingAndFeatureTips() {
   const chatUiLaunchTipVariant = useAppStore((s) => s.chatUiLaunchTipVariant)
   const contextualToursAutoEligible = useAppStore((s) => s.contextualToursAutoEligible)
   const botsEnabled = useBotsEnabled()
-  const hasBot = useHasBot(botsEnabled && !isWebClientLocation())
+  // Wait for persistedUIReady so Frame 1 does not fire a speculative bots.list before settings hydrate.
+  const hasBot = useHasBot(persistedUIReady && botsEnabled && !isWebClientLocation())
   const actions = useAppStore(
     useShallow((s) => ({
       openModal: s.openModal,

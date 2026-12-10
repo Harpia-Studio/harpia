@@ -14,6 +14,8 @@ import { buildSettingsProjectList } from '@/components/settings/navigation/setti
 import { getSettingsGroupSectionId } from '@/components/settings/navigation/settings-project-tree'
 import { groupSettingsCheckoutsByHost } from './settings-checkout-list'
 import { getSshPaneSearchEntries } from '@/components/settings/ssh/ssh-search'
+import { getHarpiaHubPaneSearchEntries } from '@/components/settings/harpia-hub/harpia-hub-search'
+import { getDesignStudioPaneSearchEntries } from '@/components/settings/design-studio/design-studio-search'
 import { translate } from '@/i18n/i18n'
 import type { Translate } from '@/i18n/use-translate'
 import {
@@ -29,6 +31,8 @@ import {
   FlaskConical,
   FolderGit2,
   Lock,
+  Palette,
+  Radio,
   Server,
   ShieldCheck,
   SlidersHorizontal,
@@ -49,6 +53,24 @@ export function buildRemoteSettingsSections(
 ): SettingsNavSection[] {
   const showDesktopOnlySettings = !isWebClient
   return [
+    {
+      id: 'harpia-hub',
+      title: 'Harpia Hub',
+      description:
+        'Harpia Hub Collab, Post-Quantum Harpia Hub Server hosting, invites, and standalone server download.',
+      icon: Radio,
+      searchEntries: getHarpiaHubPaneSearchEntries(),
+      group: 'remote'
+    },
+    {
+      id: 'design-studio',
+      title: 'Design & DB Studio',
+      description:
+        'Native UI Studio (Show, Explore, Design, Motion, Review, QA) and Database Diagrams with Before/After schema diffing.',
+      icon: Palette,
+      searchEntries: getDesignStudioPaneSearchEntries(),
+      group: 'remote'
+    },
     ...(showDesktopOnlySettings
       ? [
           {
@@ -76,6 +98,41 @@ export function buildRemoteSettingsSections(
       icon: Server,
       searchEntries: [runtimeEnvironmentsSearchEntry, ...getWslHostsSearchEntries()],
       group: 'remote'
+    },
+    {
+      id: 'agent-policy',
+      title: t('settings.agentPolicy.title', 'Agent Policy Gate'),
+      description: t(
+        'settings.agentPolicy.desc',
+        'Global Trust Pyramid rules, allowed temp/plan paths, approval modal, and agent hooks.'
+      ),
+      icon: ShieldCheck,
+      searchEntries: [
+        {
+          id: 'agent-policy-gate',
+          title: 'Agent Policy Gate (Trust Pyramid)',
+          description:
+            'Global Trust Pyramid rules, allowed temp/plan paths, approval modal, OS sandbox, and agent hooks.',
+          keywords: [
+            'policy',
+            'trust pyramid',
+            'guard',
+            'markdown',
+            'md',
+            'git push',
+            'approval',
+            'modal',
+            'always allow',
+            'hooks',
+            'sandbox',
+            'bubblewrap',
+            'bwrap',
+            'filewatcher',
+            'self-protection'
+          ]
+        }
+      ],
+      group: 'security'
     },
     ...(showDesktopOnlySettings && isMac
       ? [

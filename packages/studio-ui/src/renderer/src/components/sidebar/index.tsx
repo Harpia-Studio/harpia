@@ -20,7 +20,6 @@ import WslMovedProjectsSection from '../wsl-move/WslMovedProjectsSection'
 import HiddenProjectsSection from './hidden-projects/HiddenProjectsSection'
 import SidebarToolbar from './chrome/SidebarToolbar'
 import { RecentlyDeletedWorkspacesBar } from './workspace-actions/deletion/RecentlyDeletedWorkspacesBar'
-import WorkspaceKanbanDrawer from './workspace-board/surface/WorkspaceKanbanDrawer'
 import type { VirtualizedScrollAnchor } from '@/lib/list-interaction/virtualized-scrolling/useVirtualizedScrollAnchor'
 import { cn } from '@/lib/class-names'
 import { FolderPlus, Loader2 } from 'lucide-react'
@@ -60,6 +59,10 @@ const SidebarBotsSection = lazyWithRetry(() =>
 
 const AgentDashboardSidebarHost = lazyWithRetry(
   () => import('../dashboard/sidebar/AgentDashboardSidebarHost')
+)
+
+const WorkspaceKanbanDrawer = lazyWithRetry(
+  () => import('./workspace-board/surface/WorkspaceKanbanDrawer')
 )
 
 const MIN_WIDTH = 220
@@ -103,6 +106,7 @@ function Sidebar({
   const sidebarWidth = useAppStore((s) => s.sidebarWidth)
   const setSidebarWidth = useAppStore((s) => s.setSidebarWidth)
   const repos = useAppStore((s) => s.repos)
+  const persistedUIReady = useAppStore((s) => s.persistedUIReady)
   const botsEnabled = useBotsEnabled()
   const startupWorktreeRefreshCompleted = useAppStore((s) => s.startupWorktreeRefreshCompleted)
   const settings = useAppStore((s) => s.settings)
@@ -210,7 +214,7 @@ function Sidebar({
     useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } })
   )
-  const botsShown = sidebarBody !== 'agents' && botsEnabled
+  const botsShown = persistedUIReady && sidebarBody !== 'agents' && botsEnabled
   // Projects folds only when Bots is shown, so turning bots off always brings the list back.
   const projectsCollapsed = useAppStore(
     (s) => botsShown && s.collapsedGroups.has(PROJECTS_SECTION_GROUP_KEY)
@@ -389,16 +393,18 @@ function Sidebar({
       </div>
 
       <SidebarModalHost activeModal={activeModal} />
-      {sidebarOpen ? (
-        <WorkspaceKanbanDrawer
-          leftSidebarStyle={leftSidebarStyle}
-          open={workspaceBoardRenderedOpen}
-          statusBarVisible={statusBarVisible}
-          dragPreview={workspaceBoardDragPreviewOpen}
-          preserveOpenForMenu={workspaceBoardMenuOpen}
-          onOpenChange={handleWorkspaceBoardOpenChange}
-          onMenuOpenChange={setWorkspaceBoardMenuOpen}
-        />
+      {sidebarOpen && workspaceBoardRenderedOpen ? (
+        <React.Suspense fallback={null}>
+          <WorkspaceKanbanDrawer
+            leftSidebarStyle={leftSidebarStyle}
+            open={workspaceBoardRenderedOpen}
+            statusBarVisible={statusBarVisible}
+            dragPreview={workspaceBoardDragPreviewOpen}
+            preserveOpenForMenu={workspaceBoardMenuOpen}
+            onOpenChange={handleWorkspaceBoardOpenChange}
+            onMenuOpenChange={setWorkspaceBoardMenuOpen}
+          />
+        </React.Suspense>
       ) : null}
       {showAgentDashboard ? (
         <React.Suspense fallback={null}>

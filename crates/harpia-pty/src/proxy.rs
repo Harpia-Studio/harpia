@@ -83,13 +83,25 @@ fn parse_and_rewrite_http_head(raw_head: &[u8], target_port: u16) -> Option<Pars
     let head_str = std::str::from_utf8(raw_head).ok()?;
     let mut lines = head_str.split("\r\n");
     let request_line = lines.next()?;
-    if request_line.is_empty() || request_line.contains('\r') || request_line.contains('\n') {
+    if request_line.is_empty()
+        || request_line.contains('\r')
+        || request_line.contains('\n')
+        || request_line.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return None;
+    }
+    // Reject CONNECT tunneling and HTTP/2 cleartext preface (PRI)
+    let method = request_line.split(' ').next().unwrap_or("");
+    if method.eq_ignore_ascii_case("CONNECT") || method.eq_ignore_ascii_case("PRI") {
         return None;
     }
 
     let mut host: Option<String> = None;
+    let mut origin: Option<String> = None;
     let mut is_upgrade_ws = false;
     let mut has_conn_upgrade = false;
+    let mut has_transfer_encoding = false;
+    let mut content_length_count: usize = 0;
     let mut headers: Vec<(&str, &str)> = Vec::new();
 
     for line in lines {
@@ -107,7 +119,7 @@ fn parse_and_rewrite_http_head(raw_head: &[u8], target_port: u16) -> Option<Pars
         if name.is_empty()
             || !name
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
         {
             return None;
         }
@@ -119,6 +131,21 @@ fn parse_and_rewrite_http_head(raw_head: &[u8], target_port: u16) -> Option<Pars
             }
             host = Some(val_trimmed.to_owned());
             continue;
+        }
+        if name.eq_ignore_ascii_case("origin") {
+            if origin.is_some() {
+                return None;
+            }
+            origin = Some(val_trimmed.to_owned());
+        }
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            has_transfer_encoding = true;
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            content_length_count = content_length_count.saturating_add(1);
+            if val_trimmed.is_empty() || !val_trimmed.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
         }
         if name.eq_ignore_ascii_case("upgrade") && val_trimmed.eq_ignore_ascii_case("websocket") {
             is_upgrade_ws = true;
@@ -133,8 +160,55 @@ fn parse_and_rewrite_http_head(raw_head: &[u8], target_port: u16) -> Option<Pars
         headers.push((name, val_trimmed));
     }
 
+    // RFC 9112 §6.3 anti-smuggling: reject TE+CL conflicts and duplicate Content-Length headers.
+    if (has_transfer_encoding && content_length_count > 0) || content_length_count > 1 {
+        return None;
+    }
+
     let host = host?;
     let is_websocket_upgrade = is_upgrade_ws && has_conn_upgrade;
+    if is_websocket_upgrade && let Some(ref orig) = origin {
+        let lower = orig.to_ascii_lowercase();
+        let rest = lower
+            .strip_prefix("http://")
+            .or_else(|| lower.strip_prefix("https://"))?;
+        if rest.contains('/')
+            || rest.contains('@')
+            || rest.contains('?')
+            || rest.contains('#')
+            || rest.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return None;
+        }
+        let (host_part, port_opt) = if let Some(after_bracket) = rest.strip_prefix("[::1]") {
+            if after_bracket.is_empty() {
+                ("[::1]", None)
+            } else {
+                let p = after_bracket.strip_prefix(':')?;
+                ("[::1]", Some(p))
+            }
+        } else if let Some((h, p)) = rest.split_once(':') {
+            (h, Some(p))
+        } else {
+            (rest, None)
+        };
+        if let Some(port) = port_opt
+            && (port.is_empty()
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || !port.parse::<u16>().is_ok_and(|p| p > 0))
+        {
+            return None;
+        }
+        let is_local = host_part == "localhost"
+            || host_part == "127.0.0.1"
+            || host_part == "[::1]"
+            || host_part
+                .strip_suffix(".harpia.localhost")
+                .is_some_and(|lbl| validate_worktree_label(lbl).is_ok());
+        if !is_local {
+            return None;
+        }
+    }
 
     let mut out = String::with_capacity(head_str.len() + 64);
     out.push_str(request_line);
@@ -143,7 +217,11 @@ fn parse_and_rewrite_http_head(raw_head: &[u8], target_port: u16) -> Option<Pars
 
     for (name, val) in headers {
         if !is_websocket_upgrade
-            && (name.eq_ignore_ascii_case("connection") || name.eq_ignore_ascii_case("keep-alive"))
+            && (name.eq_ignore_ascii_case("connection")
+                || name.eq_ignore_ascii_case("keep-alive")
+                || name.eq_ignore_ascii_case("upgrade")
+                || name.eq_ignore_ascii_case("http2-settings")
+                || name.to_ascii_lowercase().starts_with("sec-websocket-"))
         {
             continue;
         }
@@ -279,10 +357,16 @@ impl LocalhostWorktreeLabelProxy {
             *guard = Some(bound_port);
         }
         let routes = Arc::clone(&self.routes);
+        let conn_limit = Arc::new(tokio::sync::Semaphore::new(128));
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
+                let Ok(permit) = Arc::clone(&conn_limit).try_acquire_owned() else {
+                    drop(client);
+                    continue;
+                };
                 let routes_clone = Arc::clone(&routes);
                 tokio::spawn(async move {
+                    let _permit = permit;
                     let _ = handle_proxy_connection(client, routes_clone, bound_port).await;
                 });
             }
@@ -436,6 +520,44 @@ mod tests {
         // Bare LF smuggling must be rejected
         let smuggled = b"GET / HTTP/1.1\r\nX-Pad: 1\nHost: evil.com\r\nHost: feat.harpia.localhost";
         assert!(parse_and_rewrite_http_head(smuggled, 3000).is_none());
+
+        // CONNECT tunneling & TE+CL smuggling & duplicate Content-Length must be rejected
+        assert!(
+            parse_and_rewrite_http_head(
+                b"CONNECT evil.com:443 HTTP/1.1\r\nHost: feat.harpia.localhost",
+                3000
+            )
+            .is_none()
+        );
+        assert!(
+            parse_and_rewrite_http_head(
+                b"POST / HTTP/1.1\r\nHost: feat.harpia.localhost\r\nTransfer-Encoding: chunked\r\nContent-Length: 5",
+                3000
+            )
+            .is_none()
+        );
+        assert!(
+            parse_and_rewrite_http_head(
+                b"POST / HTTP/1.1\r\nHost: feat.harpia.localhost\r\nContent-Length: 5\r\nContent-Length: 10",
+                3000
+            )
+            .is_none()
+        );
+        // Spoofed IPv6 Origin `[::1]evil.com` and signed port `+4173` on WS upgrade must be rejected
+        assert!(
+            parse_and_rewrite_http_head(
+                b"GET /ws HTTP/1.1\r\nHost: feat.harpia.localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nOrigin: http://[::1]evil.com",
+                3000
+            )
+            .is_none()
+        );
+        assert!(
+            parse_and_rewrite_http_head(
+                b"GET /ws HTTP/1.1\r\nHost: feat.harpia.localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nOrigin: http://localhost:+4173",
+                3000
+            )
+            .is_none()
+        );
 
         // Duplicate Host must be rejected
         let dup_host = b"GET / HTTP/1.1\r\nHost: a.harpia.localhost\r\nHost: b.harpia.localhost";

@@ -35,7 +35,7 @@ export function BrowserNewProfileDialog({
         }
       }}
     >
-      <DialogContent className="sm:max-w-sm" showCloseButton={false}>
+      <DialogContent className="sm:max-w-[460px]" showCloseButton={false}>
         <DialogHeader>
           <DialogTitle className="text-base">
             {t('auto.components.settings.BrowserPane.f36182ff2f', 'New browser profile')}

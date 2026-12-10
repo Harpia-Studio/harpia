@@ -1,60 +1,125 @@
-import { useMemo } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
+  ArrowRight,
   ArrowUpRight,
+  Bot,
+  Brain,
   Check,
-  CheckCircle2,
-  Circle,
-  Lock,
-  Monitor,
-  Moon,
+  Copy,
+  GitBranch,
+  KeyRound,
+  Keyboard,
+  MessageSquare,
+  Palette,
   ShieldCheck,
-  Sun
+  Terminal
 } from 'lucide-react'
 import { cn } from '@/lib/class-names'
+import { useOptionalShortcutLabel } from '@/lib/keyboard/useShortcutLabel'
+import { openCommandPalette } from '@/lib/app-commands/global-shortcut-actions'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { GlobalSettings } from '../../../../../shared/settings/global-settings-types'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
-import type { SettingsNavSection } from '../navigation/settings-navigation-types'
+import { normalizeAgentDefaultSurface } from '../../../../../shared/native-chat/settings/native-chat-providers'
+import { useHarpiaTransport } from '../../../../../bridge/transport-context'
 import type { SettingsRenderContext } from '../page/settings-render-context'
 import type { SettingsHubId } from './settings-hubs'
+import {
+  QuickCapabilitiesCard,
+  QuickGlobalRulesCard,
+  QuickMcpPluginsCard
+} from './QuickSetupInlineCards'
 
-const PRIMARY_AGENT_CHOICES: readonly { id: TuiAgent | null; label: string; hint: string }[] = [
-  { id: null, label: 'Auto-detect', hint: 'First installed agent' },
-  { id: 'antigravity', label: 'Antigravity', hint: 'Gemini / agy CLI' },
-  { id: 'copilot', label: 'GitHub Copilot', hint: 'copilot CLI' },
-  { id: 'claude', label: 'Claude Code', hint: 'claude CLI' },
-  { id: 'codex', label: 'Codex', hint: 'codex CLI' },
-  { id: 'gemini', label: 'Gemini CLI', hint: 'gemini CLI' }
+const MCP_SNIPPET = JSON.stringify(
+  {
+    mcpServers: {
+      harpia: {
+        command: 'harpia',
+        args: ['mcp', 'serve']
+      }
+    }
+  },
+  null,
+  2
+)
+
+const PRIMARY_AGENT_CHOICES: readonly { id: TuiAgent | null; label: string; cli: string }[] = [
+  { id: null, label: 'Auto-detect', cli: 'first found' },
+  { id: 'antigravity', label: 'Antigravity', cli: 'agy' },
+  { id: 'claude', label: 'Claude Code', cli: 'claude' },
+  { id: 'codex', label: 'Codex', cli: 'codex' },
+  { id: 'gemini', label: 'Gemini CLI', cli: 'gemini' },
+  { id: 'copilot', label: 'Copilot', cli: 'copilot' }
 ]
+
+const SECONDARY_SHORTCUTS: readonly {
+  id: string
+  title: string
+  cue: string
+  icon: typeof Brain
+  target: { kind: 'hub'; hubId: SettingsHubId } | { kind: 'detail'; hubId: SettingsHubId; sectionId: string }
+}[] = [
+  {
+    id: 'agent-policy',
+    title: 'Agent Policy Gate',
+    cue: 'Trust Pyramid & guardrails',
+    icon: ShieldCheck,
+    target: { kind: 'hub', hubId: 'agent-policy' }
+  },
+  {
+    id: 'secrets-vault',
+    title: 'Secrets & Vault',
+    cue: 'Keys & shield',
+    icon: KeyRound,
+    target: { kind: 'hub', hubId: 'secrets-vault' }
+  },
+  {
+    id: 'ai-memory',
+    title: 'AI Memory',
+    cue: 'Project context',
+    icon: Brain,
+    target: { kind: 'hub', hubId: 'ai-memory' }
+  },
+  {
+    id: 'appearance',
+    title: 'Theme & Scale',
+    cue: 'Colors & zoom',
+    icon: Palette,
+    target: { kind: 'detail', hubId: 'interface-chat', sectionId: 'appearance' }
+  }
+]
+
+type InstalledAgentSummary = {
+  id: string
+  name: string
+  installed: boolean
+}
 
 type QuickToggleRowProps = {
   id: string
   label: string
-  description: string
+  hint?: string
   checked: boolean
   onChange: (checked: boolean) => void
-  compact?: boolean
 }
 
 export function QuickToggleRow({
   id,
   label,
-  description,
+  hint,
   checked,
-  onChange,
-  compact = false
+  onChange
 }: QuickToggleRowProps): React.JSX.Element {
   return (
-    <div
-      className={cn(
-        'flex items-center justify-between gap-4',
-        compact ? 'py-2.5' : 'py-3.5'
-      )}
-    >
+    <div className="flex items-center justify-between gap-4 py-2.5">
       <div className="min-w-0 flex-1">
-        <label htmlFor={id} className="block cursor-pointer text-sm font-medium text-foreground">
+        <label
+          htmlFor={id}
+          className="block cursor-pointer text-[13px] font-medium text-foreground"
+        >
           {label}
         </label>
-        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</p>
+        {hint ? <p className="text-[11px] text-muted-foreground">{hint}</p> : null}
       </div>
       <button
         id={id}
@@ -63,15 +128,15 @@ export function QuickToggleRow({
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         className={cn(
-          'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[#D9531E] focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none',
+          'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none',
           checked
-            ? 'border-[#D9531E] bg-[#D9531E]'
+            ? 'border-[var(--harpia-rust)] bg-[var(--harpia-rust)]'
             : 'border-border bg-muted'
         )}
       >
         <span
           className={cn(
-            'pointer-events-none block size-3.5 rounded-full bg-white shadow-sm transition-transform duration-150 motion-reduce:transition-none',
+            'pointer-events-none block size-3.5 rounded-full bg-white shadow-sm motion-safe:transition-transform motion-safe:duration-150 motion-reduce:transition-none',
             checked ? 'translate-x-[18px]' : 'translate-x-[2px]'
           )}
         />
@@ -80,800 +145,434 @@ export function QuickToggleRow({
   )
 }
 
-type QuickSegmentProps<T extends string> = {
-  label: string
-  description?: string
-  value: T
-  options: readonly { value: T; label: string; icon?: React.ReactNode }[]
-  onChange: (value: T) => void
-  compact?: boolean
-  stacked?: boolean
-}
-
-export function QuickSegmentRow<T extends string>({
-  label,
-  description,
-  value,
-  options,
-  onChange,
-  compact = false,
-  stacked = false
-}: QuickSegmentProps<T>): React.JSX.Element {
-  return (
-    <div
-      className={cn(
-        stacked
-          ? 'flex flex-col items-start gap-2.5'
-          : 'flex flex-wrap items-center justify-between gap-3',
-        compact ? 'py-2.5' : 'py-3.5'
-      )}
-    >
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-foreground">{label}</p>
-        {description ? (
-          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</p>
-        ) : null}
-      </div>
-      <div
-        role="radiogroup"
-        aria-label={label}
-        className="inline-flex shrink-0 items-center rounded-lg border border-border bg-muted/40 p-0.5"
-      >
-        {options.map((opt) => {
-          const active = opt.value === value
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              onClick={() => onChange(opt.value)}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#D9531E] motion-reduce:transition-none',
-                active
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              {opt.icon}
-              <span>{opt.label}</span>
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
-type QuickSetupProps = {
+type SettingsQuickSetupPanelProps = {
   context: SettingsRenderContext
-  layout?: 'cards' | 'steps' | 'ledger'
+  onOpenHub: (hubId: SettingsHubId) => void
   onOpenHubDetail: (hubId: SettingsHubId, sectionId: string) => void
 }
 
+// Module-level stale-while-revalidate cache keyed by transport so revisiting Quick Setup paints immediately without skeleton flash.
+const quickSetupAgentsCache = new WeakMap<object, InstalledAgentSummary[]>()
+
 export function SettingsQuickSetupPanel({
   context,
-  layout = 'cards',
+  onOpenHub,
   onOpenHubDetail
-}: QuickSetupProps): React.JSX.Element {
-  const { model } = context
-  const settings = model.settings
-  const update = (patch: Partial<GlobalSettings>): void => {
-    void model.updateSettings(patch)
+}: SettingsQuickSetupPanelProps): React.JSX.Element {
+  const { settings, updateSettings } = context.model
+  const transport = useHarpiaTransport()
+  const cachedAgents = transport ? (quickSetupAgentsCache.get(transport) ?? null) : null
+  const [copiedMcp, setCopiedMcp] = useState(false)
+  const [installedAgents, setInstalledAgents] = useState<InstalledAgentSummary[]>(
+    () => cachedAgents ?? []
+  )
+  const [agentsLoaded, setAgentsLoaded] = useState(() => cachedAgents !== null)
+
+  const defaultSurface = normalizeAgentDefaultSurface(settings.agentDefaultSurface)
+
+  useEffect(() => {
+    if (!transport) return
+    let cancelled = false
+    transport
+      .call<{ agents?: Array<{ id?: string; name?: string; installed?: boolean }> }>(
+        'agent.catalog',
+        {}
+      )
+      .then((res) => {
+        if (cancelled) return
+        const items = (res?.agents ?? [])
+          .filter((a): a is { id: string; name?: string; installed?: boolean } =>
+            typeof a?.id === 'string'
+          )
+          .slice(0, 8)
+          .map((a) => ({
+            id: a.id,
+            name: a.name || a.id,
+            installed: a.installed !== false
+          }))
+        quickSetupAgentsCache.set(transport, items)
+        setInstalledAgents(items)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setAgentsLoaded(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [transport])
+
+  const patch = (updates: Partial<GlobalSettings>) => {
+    void updateSettings(updates)
   }
 
-  const readinessItems = useMemo(() => {
-    const hasDefaultAgent = settings.defaultTuiAgent !== 'blank'
-    const hasThemeSet = Boolean(settings.theme)
-    const hasGitFlow = settings.autoRenameBranchFromWork || settings.refreshLocalBaseRefOnWorktreeCreate
-    const privacyConfigured = settings.telemetry?.optedIn !== undefined
-    return [
-      { id: 'agent', label: 'Default AI agent', done: hasDefaultAgent },
-      { id: 'theme', label: 'Appearance theme', done: hasThemeSet },
-      { id: 'git', label: 'Git workflow', done: hasGitFlow },
-      { id: 'privacy', label: 'Privacy choice', done: privacyConfigured }
-    ]
-  }, [settings])
-
-  const readyCount = readinessItems.filter((item) => item.done).length
-  const progressPct = Math.round((readyCount / readinessItems.length) * 100)
-
-  const currentAgentValue =
-    settings.defaultTuiAgent === 'blank' ? null : (settings.defaultTuiAgent ?? null)
+  const handleCopyMcp = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(MCP_SNIPPET)
+      setCopiedMcp(true)
+      window.setTimeout(() => setCopiedMcp(false), 1600)
+    } catch {
+      // Clipboard unavailable in non-secure context.
+    }
+  }, [])
 
   return (
-    <div className="space-y-5">
-      {/* Compact Readiness Bar */}
-      <div
-        className={cn(
-          'rounded-xl border border-border bg-card/60',
-          layout === 'ledger' ? 'px-4 py-3' : 'p-4'
-        )}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-foreground">
-              Workspace readiness
-            </h3>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {readyCount} of {readinessItems.length} core defaults configured. Every control below saves immediately.
+    <div className="space-y-4">
+      {/* 1. AI can configure Harpia via MCP or CLI */}
+      <section className="rounded-xl border border-border bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-foreground">
+                <Bot className="size-3.5 text-[var(--harpia-rust-ink)]" aria-hidden="true" />
+                Your AI
+              </span>
+              <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--harpia-rust-ring)] bg-[var(--harpia-rust-soft)] px-2 py-1 font-mono text-[11px] text-[var(--harpia-rust-ink)]">
+                <Terminal className="size-3" aria-hidden="true" />
+                MCP / CLI
+              </span>
+              <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <span className="inline-flex items-center rounded-md border border-border bg-background px-2 py-1 text-foreground">
+                Harpia
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Your agent can configure Harpia for you. Protected changes still ask for your click.
             </p>
           </div>
-          <span className="rounded-md bg-muted px-2 py-1 font-mono text-xs font-medium text-foreground">
-            {progressPct}%
-          </span>
-        </div>
-        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full bg-[#D9531E] transition-[width] duration-200 motion-reduce:transition-none"
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
-        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
-          {readinessItems.map((item) => (
-            <span
-              key={item.id}
-              className={cn(
-                'inline-flex items-center gap-1.5 text-xs',
-                item.done ? 'text-foreground' : 'text-muted-foreground'
-              )}
-            >
-              {item.done ? (
-                <CheckCircle2 className="size-3.5 text-[#D9531E]" />
-              ) : (
-                <Circle className="size-3.5 text-muted-foreground/60" />
-              )}
-              <span>{item.label}</span>
-            </span>
-          ))}
-        </div>
-      </div>
 
-      {/* Essential Quick Setup Controls */}
-      <div
-        className={cn(
-          layout === 'cards' && 'grid grid-cols-1 gap-4 lg:grid-cols-2',
-          layout === 'steps' && 'space-y-4',
-          layout === 'ledger' && 'divide-y divide-border rounded-xl border border-border bg-card/40'
-        )}
-      >
-        {/* Block 1: AI Engine */}
-        <section
-          className={cn(
-            layout === 'ledger'
-              ? 'p-4'
-              : 'rounded-xl border border-border bg-card/50 p-4'
-          )}
-        >
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/60">
-            <div>
-              <h4 className="text-sm font-semibold text-foreground">
-                {layout === 'steps' ? '1. AI Engine & Chat' : 'AI Engine & Chat'}
-              </h4>
-              <p className="text-xs text-muted-foreground">
-                Pick the agent launched in new chats and workspaces.
-              </p>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopyMcp()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--harpia-rust-fill)] px-3 text-xs font-semibold text-white outline-none motion-safe:transition-colors hover:bg-[var(--harpia-rust)] focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
+            >
+              {copiedMcp ? (
+                <Check className="size-3.5" aria-hidden="true" />
+              ) : (
+                <Copy className="size-3.5" aria-hidden="true" />
+              )}
+              <span>{copiedMcp ? 'Copied' : 'Copy MCP'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenHub('harpia-cli')}
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground outline-none motion-safe:transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
+            >
+              <span>Harpia CLI</span>
+              <ArrowUpRight className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Agents: Open as + Default agent + Installed agents */}
+      <section className="space-y-4 rounded-xl border border-border bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Bot className="size-4 text-[var(--harpia-rust-ink)]" aria-hidden="true" />
+            <h2 className="text-sm font-semibold text-foreground">Agents</h2>
+          </div>
+
+          {/* Open agents as */}
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground">Open as</span>
+            <div
+              role="radiogroup"
+              aria-label="Open agents as"
+              className="inline-flex items-center rounded-lg border border-border bg-background p-0.5"
+            >
+              {(
+                [
+                  { id: 'chat', label: 'Chat', icon: MessageSquare },
+                  { id: 'terminal', label: 'Terminal', icon: Terminal }
+                ] as const
+              ).map((opt) => {
+                const Icon = opt.icon
+                const active = defaultSurface === opt.id
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => patch({ agentDefaultSurface: opt.id })}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium outline-none motion-safe:transition-colors focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]',
+                      active
+                        ? 'bg-[var(--harpia-rust-soft)] text-foreground ring-1 ring-[var(--harpia-rust-ring)]'
+                        : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    <Icon className="size-3" aria-hidden="true" />
+                    <span>{opt.label}</span>
+                  </button>
+                )
+              })}
             </div>
+          </div>
+        </div>
+
+        {/* Default Agent */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-muted-foreground">Default agent</span>
             <button
               type="button"
               onClick={() => onOpenHubDetail('ai-agents', 'agents')}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium text-muted-foreground outline-none transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-[var(--harpia-rust-ink)] outline-none motion-safe:transition-colors hover:underline focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
             >
-              <span>All agent settings</span>
-              <ArrowUpRight className="size-3.5" />
+              Manage agents
+              <ArrowUpRight className="size-3" aria-hidden="true" />
             </button>
           </div>
-
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {PRIMARY_AGENT_CHOICES.map((choice) => {
-              const selected = currentAgentValue === choice.id
+          <div
+            role="radiogroup"
+            aria-label="Default AI coding agent"
+            className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6"
+          >
+            {PRIMARY_AGENT_CHOICES.map((agent) => {
+              const selected = (settings.defaultTuiAgent ?? null) === agent.id
               return (
                 <button
-                  key={choice.id ?? 'auto'}
+                  key={agent.label}
                   type="button"
-                  onClick={() => update({ defaultTuiAgent: choice.id })}
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => patch({ defaultTuiAgent: agent.id })}
                   className={cn(
-                    'flex flex-col items-start rounded-lg border px-3 py-2 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#D9531E] motion-reduce:transition-none',
+                    'flex flex-col items-start rounded-lg border px-3 py-2 text-left outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)] motion-reduce:transition-none',
                     selected
-                      ? 'border-[#D9531E] bg-[#D9531E]/10 text-foreground'
-                      : 'border-border bg-background/60 text-foreground hover:border-foreground/25 hover:bg-muted/40'
+                      ? 'border-[var(--harpia-rust-ring)] bg-[var(--harpia-rust-soft)] text-foreground'
+                      : 'border-border bg-background/60 text-foreground/85 hover:bg-muted'
                   )}
                 >
                   <span className="flex w-full items-center justify-between gap-1 text-xs font-medium">
-                    <span className="truncate">{choice.label}</span>
-                    {selected ? <Check className="size-3.5 shrink-0 text-[#D9531E]" /> : null}
+                    <span className="truncate">{agent.label}</span>
+                    {selected ? (
+                      <Check
+                        className="size-3 shrink-0 text-[var(--harpia-rust-ink)]"
+                        aria-hidden="true"
+                      />
+                    ) : null}
                   </span>
-                  <span className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                    {choice.hint}
+                  <span className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                    {agent.cli}
                   </span>
                 </button>
               )
             })}
           </div>
+        </div>
 
-          <div className="mt-2 divide-y divide-border/50">
-            <QuickToggleRow
-              id="qs-resume-chat"
-              label="Resume active chats after restart"
-              description="Restore in-progress native chats when reopening Harpia."
-              checked={settings.nativeChatResumeWorkOnRestart ?? true}
-              onChange={(checked) => update({ nativeChatResumeWorkOnRestart: checked })}
-              compact
-            />
-            <QuickToggleRow
-              id="qs-queue-followups"
-              label="Queue follow-up messages"
-              description="Send follow-ups while the agent is still working."
-              checked={settings.nativeChatQueueFollowUps ?? true}
-              onChange={(checked) => update({ nativeChatQueueFollowUps: checked })}
-              compact
-            />
+        {/* Installed Agents status strip */}
+        {!agentsLoaded ? (
+          <div
+            role="status"
+            aria-label="Detecting installed agents"
+            className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3"
+          >
+            <span className="mr-1 text-xs font-medium text-muted-foreground">Installed</span>
+            <Skeleton className="h-5 w-20 rounded-md" />
+            <Skeleton className="h-5 w-16 rounded-md" />
+            <Skeleton className="h-5 w-24 rounded-md" />
           </div>
-        </section>
+        ) : installedAgents.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
+            <span className="mr-1 text-xs font-medium text-muted-foreground">Installed</span>
+            {installedAgents.map((agent) => (
+              <span
+                key={agent.id}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium',
+                  agent.installed
+                    ? 'border-[var(--harpia-rust-ring)] bg-[var(--harpia-rust-soft)] text-foreground'
+                    : 'border-border bg-background/50 text-muted-foreground'
+                )}
+              >
+                {agent.installed ? (
+                  <Check className="size-3 text-[var(--harpia-rust-ink)]" aria-hidden="true" />
+                ) : null}
+                <span>{agent.name}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
 
-        {/* Block 2: Appearance & Terminal */}
-        <section
-          className={cn(
-            layout === 'ledger'
-              ? 'p-4'
-              : 'rounded-xl border border-border bg-card/50 p-4'
-          )}
-        >
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/60">
-            <div>
-              <h4 className="text-sm font-semibold text-foreground">
-                {layout === 'steps' ? '2. Appearance & Terminal' : 'Appearance & Terminal'}
-              </h4>
-              <p className="text-xs text-muted-foreground">
-                Theme, editor defaults, and terminal ergonomics.
-              </p>
-            </div>
+        <div className="grid gap-x-6 divide-y divide-border/60 border-t border-border/60 sm:grid-cols-2 sm:divide-y-0">
+          <QuickToggleRow
+            id="qs-resume-native-chat"
+            label="Resume chats on restart"
+            checked={settings.nativeChatResumeOnRestart !== false}
+            onChange={(checked) => patch({ nativeChatResumeOnRestart: checked })}
+          />
+          <QuickToggleRow
+            id="qs-queue-follow-ups"
+            label="Queue follow-up messages"
+            checked={settings.nativeChatQueueFollowUps !== false}
+            onChange={(checked) => patch({ nativeChatQueueFollowUps: checked })}
+          />
+        </div>
+      </section>
+
+      {/* 3. Inline Quick Setup: Agent Skills, MCP & Plugins, Global Rules */}
+      <QuickCapabilitiesCard />
+      <QuickMcpPluginsCard onOpenHub={onOpenHub} />
+      <QuickGlobalRulesCard onOpenHubDetail={onOpenHubDetail} />
+
+      {/* 4. Secondary shortcuts (dedicated full pages) */}
+      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        {SECONDARY_SHORTCUTS.map((item) => {
+          const Icon = item.icon
+          return (
             <button
+              key={item.id}
               type="button"
-              onClick={() => onOpenHubDetail('interface-chat', 'appearance')}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium text-muted-foreground outline-none transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-[#D9531E]"
-            >
-              <span>Customize UI</span>
-              <ArrowUpRight className="size-3.5" />
-            </button>
-          </div>
-
-          <div className="mt-1 divide-y divide-border/50">
-            <QuickSegmentRow
-              label="Theme"
-              description="Switch between dark charcoal, light, or OS preference."
-              value={settings.theme}
-              options={[
-                { value: 'dark', label: 'Dark', icon: <Moon className="size-3" /> },
-                { value: 'light', label: 'Light', icon: <Sun className="size-3" /> },
-                { value: 'system', label: 'System', icon: <Monitor className="size-3" /> }
-              ]}
-              onChange={(theme) => update({ theme })}
-              compact
-            />
-            <QuickSegmentRow
-              label="Diff layout"
-              description="Default view in Source Control and code reviews."
-              value={settings.diffDefaultView}
-              options={[
-                { value: 'side-by-side', label: 'Side by side' },
-                { value: 'inline', label: 'Inline' }
-              ]}
-              onChange={(diffDefaultView) => update({ diffDefaultView })}
-              compact
-            />
-            <QuickToggleRow
-              id="qs-autosave"
-              label="Auto-save edited files"
-              description="Persist editor changes automatically after a short pause."
-              checked={settings.editorAutoSave}
-              onChange={(editorAutoSave) => update({ editorAutoSave })}
-              compact
-            />
-          </div>
-        </section>
-
-        {/* Block 3: Git & Workspaces */}
-        <section
-          className={cn(
-            layout === 'ledger'
-              ? 'p-4'
-              : 'rounded-xl border border-border bg-card/50 p-4'
-          )}
-        >
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/60">
-            <div>
-              <h4 className="text-sm font-semibold text-foreground">
-                {layout === 'steps' ? '3. Git & Workspaces' : 'Git & Workspaces'}
-              </h4>
-              <p className="text-xs text-muted-foreground">
-                Worktree branch automation and base-ref behavior.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onOpenHubDetail('workspace-dev', 'git')}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium text-muted-foreground outline-none transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-[#D9531E]"
-            >
-              <span>Git details</span>
-              <ArrowUpRight className="size-3.5" />
-            </button>
-          </div>
-
-          <div className="mt-1 divide-y divide-border/50">
-            <QuickToggleRow
-              id="qs-auto-rename-branch"
-              label="Auto-name branches from first prompt"
-              description="Rename generated worktree branches based on the task."
-              checked={settings.autoRenameBranchFromWork}
-              onChange={(autoRenameBranchFromWork) => update({ autoRenameBranchFromWork })}
-              compact
-            />
-            <QuickToggleRow
-              id="qs-refresh-base-ref"
-              label="Refresh base branch on create"
-              description="Fast-forward local base ref before creating new worktrees."
-              checked={settings.refreshLocalBaseRefOnWorktreeCreate}
-              onChange={(refreshLocalBaseRefOnWorktreeCreate) =>
-                update({ refreshLocalBaseRefOnWorktreeCreate })
+              onClick={() =>
+                item.target.kind === 'hub'
+                  ? onOpenHub(item.target.hubId)
+                  : onOpenHubDetail(item.target.hubId, item.target.sectionId)
               }
-              compact
-            />
-            <QuickToggleRow
-              id="qs-scope-history"
-              label="Isolate shell history per worktree"
-              description="Keep Up-arrow shell history scoped to each workspace."
-              checked={settings.terminalScopeHistoryByWorktree}
-              onChange={(terminalScopeHistoryByWorktree) =>
-                update({ terminalScopeHistoryByWorktree })
-              }
-              compact
-            />
-          </div>
-        </section>
-
-        {/* Block 4: Security & Privacy */}
-        <section
-          className={cn(
-            layout === 'ledger'
-              ? 'p-4'
-              : 'rounded-xl border border-border bg-card/50 p-4'
-          )}
-        >
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/60">
-            <div>
-              <h4 className="text-sm font-semibold text-foreground">
-                {layout === 'steps' ? '4. Security, Vault & Privacy' : 'Security, Vault & Privacy'}
-              </h4>
-              <p className="text-xs text-muted-foreground">
-                Sealed credentials, API keys, and anonymous telemetry.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onOpenHubDetail('security-privacy', 'api-keys')}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium text-muted-foreground outline-none transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+              className="group flex items-center justify-between gap-2.5 rounded-xl border border-border bg-card p-3.5 text-left outline-none motion-safe:transition-colors hover:border-[var(--harpia-rust-ring)] hover:bg-card/80 focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
             >
-              <span>Open Vault</span>
-              <ArrowUpRight className="size-3.5" />
-            </button>
-          </div>
-
-          <div className="mt-1 divide-y divide-border/50">
-            <QuickToggleRow
-              id="qs-telemetry"
-              label="Anonymous usage telemetry"
-              description="Help improve Harpia without sending code, paths, or secrets."
-              checked={Boolean(settings.telemetry?.optedIn)}
-              onChange={(optedIn) =>
-                update({
-                  telemetry: {
-                    ...(settings.telemetry ?? { optedIn: false }),
-                    optedIn
-                  }
-                })
-              }
-              compact
-            />
-            <div className="flex items-center justify-between gap-3 py-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <ShieldCheck className="size-4 shrink-0 text-[#D9531E]" />
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-[var(--harpia-rust-ink)]">
+                  <Icon className="size-4" aria-hidden="true" />
+                </span>
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground">Sealed CLI Vault & API Keys</p>
-                  <p className="text-xs text-muted-foreground">
-                    Manage aws, gh, gcloud, sentry profiles and OS sandbox rules.
-                  </p>
+                  <div className="truncate text-xs font-semibold text-foreground">{item.title}</div>
+                  <div className="truncate text-[11px] text-muted-foreground">{item.cue}</div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenHubDetail('security-privacy', 'api-keys')}
-                className="shrink-0 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#D9531E]"
-              >
-                Configure
-              </button>
-            </div>
+              <ArrowUpRight
+                className="size-3.5 shrink-0 text-muted-foreground motion-safe:transition-colors group-hover:text-[var(--harpia-rust-ink)]"
+                aria-hidden="true"
+              />
+            </button>
+          )
+        })}
+      </section>
+
+      {/* 4. Git & Worktrees */}
+      <section className="rounded-xl border border-border bg-card p-4">
+        <div className="flex items-center justify-between gap-2 pb-1">
+          <div className="flex items-center gap-2">
+            <GitBranch className="size-4 text-[var(--harpia-rust-ink)]" aria-hidden="true" />
+            <h2 className="text-sm font-semibold text-foreground">Git &amp; Worktrees</h2>
           </div>
-        </section>
-      </div>
+          <button
+            type="button"
+            onClick={() => onOpenHubDetail('workspace-dev', 'git')}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--harpia-rust-ink)] outline-none motion-safe:transition-colors hover:underline focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
+          >
+            Git settings
+            <ArrowUpRight className="size-3" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="divide-y divide-border/60">
+          <QuickToggleRow
+            id="qs-auto-name-branch"
+            label="Auto-name branches"
+            hint="From your first prompt"
+            checked={Boolean(settings.autoRenameWorktreeOnFirstPrompt)}
+            onChange={(checked) => patch({ autoRenameWorktreeOnFirstPrompt: checked })}
+          />
+          <QuickToggleRow
+            id="qs-refresh-base"
+            label="Refresh base branch"
+            hint="Before creating a worktree"
+            checked={Boolean(settings.refreshBaseBranchOnCreate)}
+            onChange={(checked) => patch({ refreshBaseBranchOnCreate: checked })}
+          />
+          <QuickToggleRow
+            id="qs-isolate-history"
+            label="Isolate shell history"
+            hint="Scoped per worktree"
+            checked={Boolean(settings.isolateTerminalHistoryByWorktree)}
+            onChange={(checked) => patch({ isolateTerminalHistoryByWorktree: checked })}
+          />
+        </div>
+      </section>
+
+      {/* 5. Keyboard Shortcuts & Command Palette */}
+      <QuickShortcutsCard onOpenShortcuts={() => onOpenHub('shortcuts')} />
     </div>
   )
 }
 
-type HubQuickPanelProps = {
-  hubId: SettingsHubId
-  context: SettingsRenderContext
-  sections: readonly SettingsNavSection[]
-  compact?: boolean
-  stacked?: boolean
-  onOpenDetailSection: (sectionId: string) => void
-}
+function QuickShortcutsCard({
+  onOpenShortcuts
+}: {
+  onOpenShortcuts: () => void
+}): React.JSX.Element {
+  const commandPalette = useOptionalShortcutLabel('app.commandPalette')
+  const shortcuts = useOptionalShortcutLabel('app.shortcuts')
+  const searchEverything = useOptionalShortcutLabel('worktree.palette')
+  const quickOpen = useOptionalShortcutLabel('worktree.quickOpen')
+  const newWorktree = useOptionalShortcutLabel('workspace.create')
+  const toggleTheme = useOptionalShortcutLabel('app.toggleTheme')
 
-export function SettingsHubQuickPanel({
-  hubId,
-  context,
-  sections,
-  compact = false,
-  stacked = false,
-  onOpenDetailSection
-}: HubQuickPanelProps): React.JSX.Element {
-  const { model } = context
-  const settings = model.settings
-  const update = (patch: Partial<GlobalSettings>): void => {
-    void model.updateSettings(patch)
-  }
-
-  const renderControls = (): React.ReactNode => {
-    switch (hubId) {
-      case 'ai-agents':
-        return (
-          <>
-            <QuickSegmentRow
-              label="Default agent"
-              description="Agent launched by default in new workspaces and chats."
-              value={(settings.defaultTuiAgent === 'blank' ? 'auto' : settings.defaultTuiAgent ?? 'auto') as string}
-              options={[
-                { value: 'auto', label: 'Auto' },
-                { value: 'antigravity', label: 'Antigravity' },
-                { value: 'copilot', label: 'Copilot' },
-                { value: 'claude', label: 'Claude' }
-              ]}
-              onChange={(val) =>
-                update({ defaultTuiAgent: val === 'auto' ? null : (val as TuiAgent) })
-              }
-              compact={compact}
-              stacked={stacked}
-            />
-            <QuickToggleRow
-              id="q-ai-resume"
-              label="Resume working chats on restart"
-              description="Keep structured agent sessions alive across app restarts."
-              checked={settings.nativeChatResumeWorkOnRestart ?? true}
-              onChange={(nativeChatResumeWorkOnRestart) => update({ nativeChatResumeWorkOnRestart })}
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-ai-visuals"
-              label="Inline visuals in Native Chat"
-              description="Allow agents to render interactive charts and diagrams inline."
-              checked={settings.nativeChatInlineVisuals ?? true}
-              onChange={(nativeChatInlineVisuals) => update({ nativeChatInlineVisuals })}
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-ai-memory-btn"
-              label="Show AI Memory in sidebar"
-              description="Pin quick access to persistent cross-session memory."
-              checked={settings.showAiMemoryButton ?? true}
-              onChange={(showAiMemoryButton) => update({ showAiMemoryButton })}
-              compact={compact}
-            />
-          </>
-        )
-
-      case 'workspace-dev':
-        return (
-          <>
-            <QuickSegmentRow
-              label="Diff view mode"
-              description="How file changes open in Source Control."
-              value={settings.diffDefaultView}
-              options={[
-                { value: 'side-by-side', label: 'Side by side' },
-                { value: 'inline', label: 'Inline' }
-              ]}
-              onChange={(diffDefaultView) => update({ diffDefaultView })}
-              compact={compact}
-              stacked={stacked}
-            />
-            <QuickToggleRow
-              id="q-ws-branch"
-              label="Auto-rename branch from work"
-              description="Derive readable branch names from your first prompt."
-              checked={settings.autoRenameBranchFromWork}
-              onChange={(autoRenameBranchFromWork) => update({ autoRenameBranchFromWork })}
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-ws-history"
-              label="Scope shell history per worktree"
-              description="Prevent Up-arrow from mixing commands across unrelated tasks."
-              checked={settings.terminalScopeHistoryByWorktree}
-              onChange={(terminalScopeHistoryByWorktree) =>
-                update({ terminalScopeHistoryByWorktree })
-              }
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-ws-autosave"
-              label="Editor auto-save"
-              description="Automatically write modified files to disk."
-              checked={settings.editorAutoSave}
-              onChange={(editorAutoSave) => update({ editorAutoSave })}
-              compact={compact}
-            />
-          </>
-        )
-
-      case 'security-privacy':
-        return (
-          <>
-            <QuickToggleRow
-              id="q-sec-telemetry"
-              label="Anonymous telemetry"
-              description="Share anonymized feature usage; code and credentials are never sent."
-              checked={Boolean(settings.telemetry?.optedIn)}
-              onChange={(optedIn) =>
-                update({
-                  telemetry: {
-                    ...(settings.telemetry ?? { optedIn: false }),
-                    optedIn
-                  }
-                })
-              }
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-sec-osc52"
-              label="Allow terminal OSC 52 clipboard writes"
-              description="Let TUI tools copy to clipboard; clipboard read queries remain blocked."
-              checked={settings.terminalAllowOsc52Clipboard}
-              onChange={(terminalAllowOsc52Clipboard) => update({ terminalAllowOsc52Clipboard })}
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-sec-coord-approve"
-              label="Coordinator worker approvals"
-              description="Allow coordinator agents to approve worker permission prompts locally."
-              checked={settings.orchestrationCoordinatorApprovalsEnabled ?? false}
-              onChange={(orchestrationCoordinatorApprovalsEnabled) =>
-                update({ orchestrationCoordinatorApprovalsEnabled })
-              }
-              compact={compact}
-            />
-            <div className="flex items-center justify-between gap-3 py-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Lock className="size-4 shrink-0 text-[#D9531E]" />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground">
-                    Secrets, CLI Vault & OS Sandbox
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    All credential vaults, sealed env secrets, and API keys live together in Detail.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onOpenDetailSection('api-keys')}
-                className="shrink-0 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#D9531E]"
-              >
-                Manage Vault
-              </button>
-            </div>
-          </>
-        )
-
-      case 'interface-chat':
-        return (
-          <>
-            <QuickSegmentRow
-              label="Appearance theme"
-              description="Global color scheme for Harpia Studio."
-              value={settings.theme}
-              options={[
-                { value: 'dark', label: 'Dark', icon: <Moon className="size-3" /> },
-                { value: 'light', label: 'Light', icon: <Sun className="size-3" /> },
-                { value: 'system', label: 'System', icon: <Monitor className="size-3" /> }
-              ]}
-              onChange={(theme) => update({ theme })}
-              compact={compact}
-              stacked={stacked}
-            />
-            <QuickToggleRow
-              id="q-ui-queue"
-              label="Queue chat follow-ups"
-              description="Let you type and queue the next prompt while an agent is responding."
-              checked={settings.nativeChatQueueFollowUps ?? true}
-              onChange={(nativeChatQueueFollowUps) => update({ nativeChatQueueFollowUps })}
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-ui-spellcheck"
-              label="Chat composer spellcheck"
-              description="Underline typos and enable system text replacements in chat."
-              checked={settings.nativeChatComposerSpellcheck ?? true}
-              onChange={(nativeChatComposerSpellcheck) => update({ nativeChatComposerSpellcheck })}
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-ui-titlebar"
-              label="Show app name in titlebar"
-              description="Display the Harpia Studio label in the top window bar."
-              checked={settings.showTitlebarAppName}
-              onChange={(showTitlebarAppName) => update({ showTitlebarAppName })}
-              compact={compact}
-            />
-          </>
-        )
-
-      case 'automation-sharing':
-        return (
-          <>
-            <QuickToggleRow
-              id="q-auto-sidebar"
-              label="Show Automations in sidebar"
-              description="Keep scheduled agent runs pinned in the left navigation."
-              checked={settings.showAutomationsButton ?? true}
-              onChange={(showAutomationsButton) => update({ showAutomationsButton })}
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-auto-tasks"
-              label="Show Tasks in sidebar"
-              description="Quick access to Linear, GitHub Issues, and Jira work items."
-              checked={settings.showTasksButton}
-              onChange={(showTasksButton) => update({ showTasksButton })}
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-auto-artifacts"
-              label="Allow public artifact sharing"
-              description="Enable unlisted links for HTML and Markdown artifacts."
-              checked={settings.artifactSharingEnabled ?? true}
-              onChange={(artifactSharingEnabled) => update({ artifactSharingEnabled })}
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-auto-skills"
-              label="Show Skills in sidebar"
-              description="Browse and manage installed agent skills from the sidebar."
-              checked={settings.showSkillsButton ?? true}
-              onChange={(showSkillsButton) => update({ showSkillsButton })}
-              compact={compact}
-            />
-          </>
-        )
-
-      case 'remote-mobile':
-        return (
-          <>
-            <QuickToggleRow
-              id="q-rem-mobile-btn"
-              label="Show Mobile companion in sidebar"
-              description="Quick access to pairing QR code and mobile remote control."
-              checked={settings.showMobileButton ?? false}
-              onChange={(showMobileButton) => update({ showMobileButton })}
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-rem-ssh-browser"
-              label="Route SSH workspace browser traffic"
-              description="Open localhost URLs inside SSH workspaces through the remote host."
-              checked={settings.browserSshWorkspaceRoutingEnabled ?? false}
-              onChange={(browserSshWorkspaceRoutingEnabled) =>
-                update({ browserSshWorkspaceRoutingEnabled })
-              }
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-rem-inapp-links"
-              label="Open links in embedded browser"
-              description="Launch workspace links in Harpia instead of your system browser."
-              checked={settings.openLinksInApp}
-              onChange={(openLinksInApp) => update({ openLinksInApp })}
-              compact={compact}
-            />
-          </>
-        )
-
-      case 'system-labs':
-      default:
-        return (
-          <>
-            <QuickSegmentRow
-              label="Terminal GPU acceleration"
-              description="Use WebGL when supported for high-throughput terminal output."
-              value={settings.terminalGpuAcceleration}
-              options={[
-                { value: 'auto', label: 'Auto' },
-                { value: 'on', label: 'On' },
-                { value: 'off', label: 'Off' }
-              ]}
-              onChange={(terminalGpuAcceleration) => update({ terminalGpuAcceleration })}
-              compact={compact}
-              stacked={stacked}
-            />
-            <QuickToggleRow
-              id="q-sys-floating"
-              label="Floating workspace"
-              description="Keep a global terminal and markdown scratchpad outside repos."
-              checked={settings.floatingTerminalEnabled}
-              onChange={(floatingTerminalEnabled) => update({ floatingTerminalEnabled })}
-              compact={compact}
-            />
-            <QuickToggleRow
-              id="q-sys-http1"
-              label="HTTP/1.1 compatibility mode"
-              description="Work around corporate TLS proxies that break HTTP/2 streams."
-              checked={settings.electronHttp1CompatibilityMode ?? false}
-              onChange={(electronHttp1CompatibilityMode) =>
-                update({ electronHttp1CompatibilityMode })
-              }
-              compact={compact}
-            />
-          </>
-        )
-    }
-  }
+  const items: Array<{ label: string; keys: string | null; onClick?: () => void }> = [
+    { label: 'Command Palette', keys: commandPalette, onClick: openCommandPalette },
+    { label: 'Keyboard Shortcuts', keys: shortcuts, onClick: onOpenShortcuts },
+    { label: 'Search Everything', keys: searchEverything },
+    { label: 'Go to File', keys: quickOpen },
+    { label: 'Create Worktree', keys: newWorktree },
+    { label: 'Toggle Theme', keys: toggleTheme }
+  ]
 
   return (
-    <div className="space-y-5">
-      <div className="divide-y divide-border/60 rounded-xl border border-border bg-card/50 px-4">
-        {renderControls()}
+    <section className="rounded-xl border border-border bg-card p-4">
+      <div className="flex items-center justify-between gap-2 pb-3">
+        <div className="flex items-center gap-2">
+          <Keyboard className="size-4 text-[var(--harpia-rust-ink)]" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-foreground">
+            Keyboard Shortcuts &amp; Command Palette
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenShortcuts}
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--harpia-rust-ink)] outline-none motion-safe:transition-colors hover:underline focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
+        >
+          All shortcuts
+          <ArrowUpRight className="size-3" aria-hidden="true" />
+        </button>
       </div>
 
-      {/* Direct jump tiles to consolidated Detail modules */}
-      {sections.length > 0 ? (
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              Detailed modules in this group ({sections.length})
-            </h3>
-          </div>
-          <div
-            className={cn(
-              'grid grid-cols-1 gap-2',
-              sections.length > 1 && !stacked && 'sm:grid-cols-2'
-            )}
-          >
-            {sections.map((section) => {
-              const Icon = section.icon
-              return (
-                <button
-                  key={section.id}
-                  type="button"
-                  onClick={() => onOpenDetailSection(section.id)}
-                  className="group flex items-start gap-3 rounded-lg border border-border/80 bg-card/40 p-3 text-left outline-none transition-colors duration-150 hover:border-foreground/25 hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-[#D9531E] motion-reduce:transition-none"
-                >
-                  <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-colors duration-150 group-hover:text-foreground" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {section.title}
-                      </span>
-                      <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground/70 transition-colors duration-150 group-hover:text-foreground" />
-                    </div>
-                    <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                      {section.description}
-                    </p>
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      ) : null}
-    </div>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {items.map((item) => {
+          const inner = (
+            <>
+              <span className="truncate text-xs text-foreground">{item.label}</span>
+              {item.keys ? (
+                <kbd className="shrink-0 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                  {item.keys}
+                </kbd>
+              ) : null}
+            </>
+          )
+          return item.onClick ? (
+            <button
+              key={item.label}
+              type="button"
+              onClick={item.onClick}
+              className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-background/60 px-2.5 py-2 text-left transition-colors hover:border-[var(--harpia-rust-ring)] hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harpia-rust-ring)]"
+            >
+              {inner}
+            </button>
+          ) : (
+            <div
+              key={item.label}
+              className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/40 px-2.5 py-2"
+            >
+              {inner}
+            </div>
+          )
+        })}
+      </div>
+    </section>
   )
 }

@@ -90,9 +90,24 @@ const CATEGORY_BY_ROW_WORD = new Map<string, NativeChatToolCategory>([
   ['update_plan', 'todoList'],
   // Antigravity's plan tool; its manage_task and schedule stay uncategorized and get their verbs from the row label.
   ['update_steps', 'todoList'],
+  ['write_todos', 'todoList'],
   ['web search', 'webSearch'],
   ['websearch', 'webSearch'],
-  ['web_search', 'webSearch']
+  ['web_search', 'webSearch'],
+  // Gemini CLI & Antigravity specialized tools
+  ['google_web_search', 'webSearch'],
+  ['web_fetch', 'webSearch'],
+  ['read_many_files', 'read'],
+  ['list_directory', 'listFiles'],
+  ['run_shell_command', 'unknown'],
+  ['codebase_investigator', 'subAgentActivity'],
+  ['invoke_subagent', 'subAgentActivity'],
+  ['browser_subagent', 'browser'],
+  ['swarm', 'subAgentActivity'],
+  ['run_workflow', 'subAgentActivity'],
+  ['call_mcp_tool', 'mcpToolCall'],
+  ['list_resources', 'mcpToolCall'],
+  ['read_resource', 'mcpToolCall']
 ])
 
 /** Use edit-only names: isEditToolName also admits command inputs that quote patches, which remain shell activity. */
