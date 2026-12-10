@@ -14,13 +14,13 @@ use crate::commands::{
     AccountAction, AgentAction, ArtifactsAction, AuditAction, AutomationAction, BotAction,
     BrowserAction, ChatAction, CliVaultAction, ComputerAction, ConnectorAction, EmulatorAction,
     FileAction, GitAction, HostAction, KeysAction, McpAction, MemoryAction, OrchestrationAction,
-    PairAction, PluginAction, RulesAction, SecretsAction, ShieldAction, SkillsAction, VmAction,
-    call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc, dispatch_rpc_with_timeout,
+    PairAction, PluginAction, PolicyAction, RulesAction, SecretsAction, ShieldAction, SkillsAction,
+    VmAction, call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc, dispatch_rpc_with_timeout,
     handle_account, handle_agent, handle_artifacts, handle_audit, handle_automation, handle_bot,
     handle_browser, handle_chat, handle_cli_vault, handle_computer, handle_connector,
     handle_emulator, handle_file, handle_git, handle_host, handle_keys, handle_mcp, handle_memory,
-    handle_orchestration, handle_pair, handle_plugin, handle_rules, handle_secrets, handle_shield,
-    handle_skills, handle_vm,
+    handle_orchestration, handle_pair, handle_plugin, handle_policy, handle_rules, handle_secrets,
+    handle_shield, handle_skills, handle_vm,
 };
 
 #[derive(Debug, Parser)]
@@ -239,6 +239,11 @@ enum Commands {
     Computer {
         #[command(subcommand)]
         action: ComputerAction,
+    },
+    /// Agent Policy Gate (Trust Pyramid) checks, hooks, and interactive modal requests
+    Policy {
+        #[command(subcommand)]
+        action: PolicyAction,
     },
     /// Show cumulative Harpia Studio usage and workspace statistics
     Stats,
@@ -459,8 +464,23 @@ pub(crate) fn print_json<T: serde::Serialize>(val: &T) -> ExitCode {
     }
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    if let Some(code) = crate::commands::try_fast_policy_hook_main() {
+        return code;
+    }
+    match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt.block_on(async_main()),
+        Err(err) => {
+            eprintln!("failed to initialize async runtime: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn async_main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(
@@ -1121,6 +1141,7 @@ async fn main() -> ExitCode {
         Commands::Computer { action } => {
             handle_computer(&runtime, global_url.as_deref(), action).await
         }
+        Commands::Policy { action } => handle_policy(&runtime, global_url.as_deref(), action).await,
         Commands::Doctor { bundle } => {
             let method = if bundle {
                 "diagnostics.bundle.export"

@@ -17,6 +17,7 @@ pub mod git_workflows;
 pub mod orchestration;
 pub mod os_bridges;
 pub mod policy;
+pub mod policy_gate;
 pub mod profiles;
 pub mod remote;
 pub mod runtime_loops;
@@ -58,7 +59,9 @@ use harpia_protocol::{
 use harpia_pty::{LocalhostWorktreeLabelProxy, PtyError, PtyManager, import_terminal_theme};
 use harpia_vault::VaultManager;
 use harpia_vault::cli_vault::classify_cli_command;
-use harpia_vault::shield::evaluate_file_guard;
+use harpia_vault::shield::{
+    SandboxPolicyConfig, detect_sandbox_engine, evaluate_file_guard, wrap_command_with_sandbox,
+};
 
 use crate::agents_catalog::{
     build_launch_spec, builtin_agent_catalog, detect_installed_agents, find_agent_definition,
@@ -75,6 +78,11 @@ use crate::files::{
 use crate::forges::detect_hosted_review_for_worktree;
 use crate::orchestration::{ActiveOrchestrationHoldProvider, OrchestrationStore};
 use crate::policy::LoadedPolicy;
+use crate::policy_gate::{
+    AgentPolicyGate, build_policy_hook_snippet, ensure_claude_runtime_settings_file,
+    inspect_repo_trust_status, install_agent_hook, resolve_harpia_hook_bin,
+    resolve_policy_readonly_paths,
+};
 use crate::profiles::ProfileRegistry;
 use crate::remote::{
     RemoteStore, can_boot_wsl_distro, evaluate_network_source, is_rpc_allowed_for_role,
@@ -92,6 +100,7 @@ type CachedAutomationStore = Option<(PathBuf, Arc<AutomationStore>)>;
 type CachedConnectorStore = Option<(PathBuf, Arc<ConnectorStore>)>;
 type CachedExtensionsStore = Option<(PathBuf, Arc<ExtensionsStore>)>;
 type CachedRemoteStore = Option<(PathBuf, Arc<RemoteStore>)>;
+type CachedPolicyGate = Option<(PathBuf, Arc<AgentPolicyGate>)>;
 
 struct TerminalSafetyHold {
     pty: Arc<PtyManager>,
@@ -111,6 +120,36 @@ impl SafetyHoldProvider for TerminalSafetyHold {
     }
 }
 
+pub struct AgentPolicyLaunchContext<'a> {
+    pub project_id: &'a str,
+    pub workspace_id: &'a str,
+    pub ws_path: &'a str,
+    pub agent_id: &'a str,
+    pub is_pty: bool,
+}
+
+struct CachedProjectRootEntry {
+    project_id: String,
+    project_name: String,
+    raw_root: PathBuf,
+    canon_root: PathBuf,
+}
+
+struct CachedWorkspaceRootEntry {
+    workspace_id: String,
+    project_id: String,
+    project_name: Option<String>,
+    raw_path: PathBuf,
+    canon_path: PathBuf,
+}
+
+struct CachedProjectContextIndex {
+    profile_dir: PathBuf,
+    refreshed_at: std::time::Instant,
+    workspaces: Vec<CachedWorkspaceRootEntry>,
+    projects: Vec<CachedProjectRootEntry>,
+}
+
 #[derive(Clone)]
 pub struct HarpiaRuntime {
     channel: AppChannel,
@@ -124,6 +163,11 @@ pub struct HarpiaRuntime {
     connectors: Arc<Mutex<CachedConnectorStore>>,
     extensions: Arc<Mutex<CachedExtensionsStore>>,
     remote: Arc<Mutex<CachedRemoteStore>>,
+    policy_gate: Arc<Mutex<CachedPolicyGate>>,
+    policy_broker_token: String,
+    policy_broker_url: Arc<Mutex<Option<String>>>,
+    policy_watchers: Arc<Mutex<std::collections::HashSet<String>>>,
+    project_context_cache: Arc<std::sync::RwLock<Option<Arc<CachedProjectContextIndex>>>>,
     automation_ui: Arc<AutomationUiManager>,
     diagnostics: Arc<DiagnosticsEngine>,
     pty: Arc<PtyManager>,
@@ -168,6 +212,15 @@ impl HarpiaRuntime {
             connectors: Arc::new(Mutex::new(None)),
             extensions: Arc::new(Mutex::new(None)),
             remote: Arc::new(Mutex::new(None)),
+            policy_gate: Arc::new(Mutex::new(None)),
+            policy_broker_token: format!(
+                "{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            ),
+            policy_broker_url: Arc::new(Mutex::new(None)),
+            policy_watchers: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            project_context_cache: Arc::new(std::sync::RwLock::new(None)),
             automation_ui: Arc::new(AutomationUiManager::new()),
             diagnostics: Arc::new(DiagnosticsEngine::new()),
             pty,
@@ -206,6 +259,416 @@ impl HarpiaRuntime {
 
     pub fn instance_dir(&self) -> &PathBuf {
         &self.instance_dir
+    }
+
+    pub fn policy_broker_token(&self) -> &str {
+        &self.policy_broker_token
+    }
+
+    pub fn set_policy_broker_url(&self, url: String) {
+        if let Ok(mut guard) = self.policy_broker_url.lock() {
+            *guard = Some(url);
+        }
+    }
+
+    pub fn policy_broker_url(&self) -> Option<String> {
+        self.policy_broker_url.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn policy_gate(&self) -> Result<Arc<AgentPolicyGate>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .policy_gate
+            .lock()
+            .map_err(|_| "policy gate lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let gate = Arc::new(AgentPolicyGate::open(&active_dir).map_err(|e| e.to_string())?);
+        let rt = self.clone();
+        gate.set_event_sink(Arc::new(move |topic, payload| {
+            rt.emit_event(topic, payload);
+        }));
+        *guard = Some((active_dir, Arc::clone(&gate)));
+        Ok(gate)
+    }
+
+    pub fn policy_env_for_workspace(
+        &self,
+        project_id: &str,
+        workspace_id: &str,
+        ws_path: &str,
+        session_id: &str,
+        agent_id: &str,
+    ) -> std::collections::BTreeMap<String, String> {
+        let mut env = std::collections::BTreeMap::new();
+        if let Some(url) = self.policy_broker_url() {
+            env.insert("HARPIA_POLICY_URL".to_owned(), url);
+            env.insert(
+                "HARPIA_POLICY_TOKEN".to_owned(),
+                self.policy_broker_token.clone(),
+            );
+        }
+        env.insert("HARPIA_POLICY_PROJECT_ID".to_owned(), project_id.to_owned());
+        env.insert(
+            "HARPIA_POLICY_WORKSPACE_ID".to_owned(),
+            workspace_id.to_owned(),
+        );
+        env.insert("HARPIA_POLICY_SESSION_ID".to_owned(), session_id.to_owned());
+        env.insert("HARPIA_POLICY_AGENT_ID".to_owned(), agent_id.to_owned());
+        let tmp_dir = std::path::Path::new(ws_path).join(".harpia").join("tmp");
+        env.insert("HARPIA_AGENT_TMP".to_owned(), tmp_dir.display().to_string());
+        env
+    }
+
+    pub fn evaluate_agent_policy(
+        &self,
+        req: &harpia_protocol::PolicyEvalRequest,
+    ) -> Result<harpia_protocol::PolicyEvalDecision, String> {
+        let gate = self.policy_gate()?;
+        let (resolved_project_id, repo_root, project_name) = self.resolve_project_context(
+            req.project_id.as_deref(),
+            req.workspace_id.as_deref(),
+            req.cwd.as_deref(),
+        );
+        let effective_req = if resolved_project_id.is_some()
+            && req.project_id.as_deref() != resolved_project_id.as_deref()
+        {
+            let mut cloned = req.clone();
+            cloned.project_id = resolved_project_id;
+            cloned
+        } else {
+            req.clone()
+        };
+        gate.evaluate(
+            &effective_req,
+            repo_root.as_deref(),
+            project_name.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    fn invalidate_project_context_cache(&self) {
+        if let Ok(mut guard) = self.project_context_cache.write() {
+            *guard = None;
+        }
+    }
+
+    fn load_project_context_index(&self) -> Option<Arc<CachedProjectContextIndex>> {
+        const CONTEXT_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+        let active_dir = self.active_profile_dir().ok()?;
+        if let Ok(guard) = self.project_context_cache.read()
+            && let Some(ref idx) = *guard
+            && idx.profile_dir == active_dir
+            && idx.refreshed_at.elapsed() < CONTEXT_CACHE_TTL
+        {
+            return Some(Arc::clone(idx));
+        }
+        let wm = self.workspaces().ok()?;
+        let raw_projects = wm.storage().list_projects().unwrap_or_default();
+        let raw_workspaces = wm.storage().list_workspaces(false).unwrap_or_default();
+
+        let mut projects: Vec<CachedProjectRootEntry> = raw_projects
+            .iter()
+            .map(|p| {
+                let raw_root = PathBuf::from(&p.root_path);
+                let canon_root =
+                    std::fs::canonicalize(&raw_root).unwrap_or_else(|_| raw_root.clone());
+                CachedProjectRootEntry {
+                    project_id: p.id.clone(),
+                    project_name: p.name.clone(),
+                    raw_root,
+                    canon_root,
+                }
+            })
+            .collect();
+        // Sort deepest path first so the first prefix match is always the most specific root.
+        projects.sort_by(|a, b| {
+            b.canon_root
+                .as_os_str()
+                .len()
+                .cmp(&a.canon_root.as_os_str().len())
+        });
+
+        let mut workspaces: Vec<CachedWorkspaceRootEntry> = raw_workspaces
+            .into_iter()
+            .map(|ws| {
+                let raw_path = PathBuf::from(&ws.path);
+                let canon_path =
+                    std::fs::canonicalize(&raw_path).unwrap_or_else(|_| raw_path.clone());
+                let project_name = raw_projects
+                    .iter()
+                    .find(|p| p.id == ws.project_id)
+                    .map(|p| p.name.clone());
+                CachedWorkspaceRootEntry {
+                    workspace_id: ws.id,
+                    project_id: ws.project_id,
+                    project_name,
+                    raw_path,
+                    canon_path,
+                }
+            })
+            .collect();
+        workspaces.sort_by(|a, b| {
+            b.canon_path
+                .as_os_str()
+                .len()
+                .cmp(&a.canon_path.as_os_str().len())
+        });
+
+        let idx = Arc::new(CachedProjectContextIndex {
+            profile_dir: active_dir,
+            refreshed_at: std::time::Instant::now(),
+            workspaces,
+            projects,
+        });
+        if let Ok(mut guard) = self.project_context_cache.write() {
+            *guard = Some(Arc::clone(&idx));
+        }
+        Some(idx)
+    }
+
+    /// Resolves `(project_id, repo_root, project_name)` with anti-spoofing reverse `cwd` lookup.
+    /// Uses an in-memory canonical root index (2s TTL + mutation invalidation) to avoid per-call
+    /// SQLite queries and `O(N)` `fs::canonicalize()` syscalls.
+    fn resolve_project_context(
+        &self,
+        project_id: Option<&str>,
+        workspace_id: Option<&str>,
+        cwd: Option<&str>,
+    ) -> (Option<String>, Option<PathBuf>, Option<String>) {
+        let Some(index) = self.load_project_context_index() else {
+            return (
+                project_id.map(ToOwned::to_owned),
+                cwd.map(PathBuf::from),
+                None,
+            );
+        };
+
+        // 1. Reverse-match canonical `cwd` against cached workspaces (sorted deepest-first)
+        //    and projects so an agent cannot bypass project policy by unsetting/spoofing env vars.
+        if let Some(raw_cwd) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+            let cwd_path = PathBuf::from(raw_cwd);
+            let canon_cwd = std::fs::canonicalize(&cwd_path).unwrap_or(cwd_path);
+
+            for ws in &index.workspaces {
+                if canon_cwd.starts_with(&ws.canon_path) {
+                    return (
+                        Some(ws.project_id.clone()),
+                        Some(ws.raw_path.clone()),
+                        ws.project_name.clone(),
+                    );
+                }
+            }
+            for proj in &index.projects {
+                if canon_cwd.starts_with(&proj.canon_root) {
+                    return (
+                        Some(proj.project_id.clone()),
+                        Some(proj.raw_root.clone()),
+                        Some(proj.project_name.clone()),
+                    );
+                }
+            }
+        }
+
+        // 2. Fall back to explicit workspace_id or project_id from the cached index.
+        if let Some(ws_id) = workspace_id.map(str::trim).filter(|s| !s.is_empty())
+            && let Some(ws) = index.workspaces.iter().find(|w| w.workspace_id == ws_id)
+        {
+            return (
+                Some(ws.project_id.clone()),
+                Some(ws.raw_path.clone()),
+                ws.project_name.clone(),
+            );
+        }
+        if let Some(pid) = project_id.map(str::trim).filter(|s| !s.is_empty())
+            && let Some(proj) = index.projects.iter().find(|p| p.project_id == pid)
+        {
+            return (
+                Some(proj.project_id.clone()),
+                Some(proj.raw_root.clone()),
+                Some(proj.project_name.clone()),
+            );
+        }
+        (
+            project_id.map(ToOwned::to_owned),
+            cwd.map(PathBuf::from),
+            None,
+        )
+    }
+
+    fn resolve_project_root_and_name(
+        &self,
+        project_id: Option<&str>,
+        workspace_id: Option<&str>,
+        cwd: Option<&str>,
+    ) -> (Option<PathBuf>, Option<String>) {
+        let (_, root, name) = self.resolve_project_context(project_id, workspace_id, cwd);
+        (root, name)
+    }
+
+    /// Computes the OS sandbox configuration for a project workspace (self-protection paths +
+    /// Harpia's policy store/hooks + project `Deny` protected paths).
+    pub fn build_sandbox_policy_for_workspace(
+        &self,
+        project_id: Option<&str>,
+        repo_root: Option<&std::path::Path>,
+        is_pty: bool,
+        force: bool,
+    ) -> Option<SandboxPolicyConfig> {
+        let gate = self.policy_gate().ok()?;
+        let global = gate.get_global_policy().ok()?;
+        if !force && (!global.enabled || !global.os_sandbox_enforce_deny_paths) {
+            return None;
+        }
+        let project = project_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|pid| gate.get_project_policy(pid).ok());
+        let profile_dir = self.active_profile_dir().ok();
+        let readonly_paths = resolve_policy_readonly_paths(
+            repo_root,
+            profile_dir.as_deref(),
+            &global,
+            project.as_ref(),
+        );
+        if readonly_paths.is_empty() {
+            return None;
+        }
+        Some(SandboxPolicyConfig {
+            hidden_dirs: Vec::new(),
+            hidden_files: Vec::new(),
+            readonly_paths,
+            unshare_pid: false,
+            unshare_net: false,
+            new_session: !is_pty,
+        })
+    }
+
+    pub fn wrap_command_for_policy_sandbox(
+        &self,
+        project_id: Option<&str>,
+        repo_root: Option<&std::path::Path>,
+        is_pty: bool,
+        program: &str,
+        args: &[String],
+    ) -> (String, Vec<String>) {
+        if let Some(cfg) =
+            self.build_sandbox_policy_for_workspace(project_id, repo_root, is_pty, true)
+            && let Some(wrapped) = wrap_command_with_sandbox(&cfg, program, args)
+        {
+            return wrapped;
+        }
+        (program.to_owned(), args.to_vec())
+    }
+
+    /// Applies Harpia's automatic policy enforcement before launching an AI agent:
+    /// 1. Auto-injects runtime hook config (e.g. Claude Code `--settings`) when enabled.
+    /// 2. Wraps the command inside the OS sandbox (`bwrap` / `sandbox-exec`) for read-only
+    ///    enforcement of self-protection and project `Deny` paths when available.
+    /// 3. Starts the background workspace FileWatcher post-write monitor for unhooked agents.
+    pub fn prepare_agent_policy_launch(
+        &self,
+        ctx: &AgentPolicyLaunchContext<'_>,
+        program: String,
+        mut args: Vec<String>,
+    ) -> (String, Vec<String>) {
+        let Ok(gate) = self.policy_gate() else {
+            return (program, args);
+        };
+        let Ok(global) = gate.get_global_policy() else {
+            return (program, args);
+        };
+        if !global.enabled {
+            return (program, args);
+        }
+
+        // 1. Auto-inject PreToolUse hook for agents supporting runtime settings flags.
+        if global.auto_inject_hooks
+            && ctx.agent_id.eq_ignore_ascii_case("claude")
+            && !args.iter().any(|a| a == "--settings")
+            && let Ok(profile_dir) = self.active_profile_dir()
+        {
+            let harpia_bin = resolve_harpia_hook_bin();
+            if let Ok(settings_path) =
+                ensure_claude_runtime_settings_file(&profile_dir, &harpia_bin)
+            {
+                args.push("--settings".to_owned());
+                args.push(settings_path.display().to_string());
+            }
+        }
+
+        // 2. Start post-write FileWatcher monitor for unhooked agents.
+        if global.post_write_monitor_enabled {
+            self.ensure_workspace_policy_watcher(ctx.project_id, ctx.workspace_id, ctx.ws_path);
+        }
+
+        // 3. Enforce OS sandbox read-only mounts for self-protection & Deny protected paths.
+        if global.os_sandbox_enforce_deny_paths
+            && let Some(sandbox_cfg) = self.build_sandbox_policy_for_workspace(
+                Some(ctx.project_id),
+                Some(std::path::Path::new(ctx.ws_path)),
+                ctx.is_pty,
+                false,
+            )
+            && let Some((wrapped_prog, wrapped_args)) =
+                wrap_command_with_sandbox(&sandbox_cfg, &program, &args)
+        {
+            return (wrapped_prog, wrapped_args);
+        }
+
+        (program, args)
+    }
+
+    pub fn ensure_workspace_policy_watcher(
+        &self,
+        project_id: &str,
+        workspace_id: &str,
+        ws_path: &str,
+    ) {
+        let root = PathBuf::from(ws_path);
+        if !root.is_dir() {
+            return;
+        }
+        let Ok(mut watched) = self.policy_watchers.lock() else {
+            return;
+        };
+        if !watched.insert(workspace_id.to_owned()) {
+            return;
+        }
+        drop(watched);
+
+        let rt = self.clone();
+        let pid = project_id.to_owned();
+        let wid = workspace_id.to_owned();
+        std::thread::spawn(move || {
+            let Ok((mut watcher, mut rx)) = crate::watcher::NativeFileWatcher::start() else {
+                if let Ok(mut w) = rt.policy_watchers.lock() {
+                    w.remove(&wid);
+                }
+                return;
+            };
+            if watcher.watch_root(&root).is_err() {
+                if let Ok(mut w) = rt.policy_watchers.lock() {
+                    w.remove(&wid);
+                }
+                return;
+            }
+            // Keep `watcher` alive on this dedicated OS thread until the channel closes.
+            let _keep_alive = watcher;
+            while let Some(batch) = rx.blocking_recv() {
+                if let crate::watcher::WatchBatch::Changed(paths) = batch
+                    && let Ok(gate) = rt.policy_gate()
+                {
+                    let _ = gate.evaluate_post_write_paths(&pid, &wid, &root, &paths);
+                }
+            }
+            if let Ok(mut w) = rt.policy_watchers.lock() {
+                w.remove(&wid);
+            }
+        });
     }
 
     fn peek_active_profile_dir_readonly(&self) -> Option<PathBuf> {
@@ -482,7 +945,10 @@ impl HarpiaRuntime {
             "system.info" => serialize_ok(req.id, &self.system_info()),
             "project.list" => self.with_wm(req.id, |wm| wm.list_projects()),
             "project.add" => {
-                self.with_wm_params::<AddProjectParams, _>(req, |wm, p| wm.add_project(p))
+                let res =
+                    self.with_wm_params::<AddProjectParams, _>(req, |wm, p| wm.add_project(p));
+                self.invalidate_project_context_cache();
+                res
             }
             "project.update" => {
                 self.with_wm_params::<UpdateProjectParams, _>(req, |wm, p| wm.update_project(p))
@@ -500,6 +966,7 @@ impl HarpiaRuntime {
                     .collect();
                 let removed = wm.remove_project(&p.id)?;
                 if removed {
+                    self.invalidate_project_context_cache();
                     let journal = self.agent_journal().ok();
                     for ws_id in ws_ids {
                         let _ = self.pty.kill_terminals_for_workspace(&ws_id);
@@ -514,12 +981,19 @@ impl HarpiaRuntime {
             "workspace.list" => self.with_wm(req.id, |wm| wm.list_workspaces(false)),
             "workspace.listDeleted" => self.with_wm(req.id, |wm| wm.list_deleted_workspaces()),
             "workspace.create" => {
-                self.with_wm_params::<CreateWorkspaceParams, _>(req, |wm, p| wm.create_workspace(p))
+                let res = self.with_wm_params::<CreateWorkspaceParams, _>(req, |wm, p| {
+                    wm.create_workspace(p)
+                });
+                self.invalidate_project_context_cache();
+                res
             }
-            "workspace.createMulti" => self
-                .with_wm_params::<CreateMultiWorkspaceParams, _>(req, |wm, p| {
+            "workspace.createMulti" => {
+                let res = self.with_wm_params::<CreateMultiWorkspaceParams, _>(req, |wm, p| {
                     wm.create_multi_workspace(p)
-                }),
+                });
+                self.invalidate_project_context_cache();
+                res
+            }
             "workspace.members" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
                 wm.list_workspace_members(&p.id)
             }),
@@ -535,11 +1009,25 @@ impl HarpiaRuntime {
                 self.with_wm_params::<UpdateWorkspaceParams, _>(req, |wm, p| wm.update_workspace(p))
             }
             "workspace.sleep" => self.handle_workspace_sleep(req),
-            "workspace.archive" => self
-                .with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| wm.archive_workspace(&p.id)),
-            "workspace.restore" => self
-                .with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| wm.restore_workspace(&p.id)),
-            "workspace.deletePermanent" => self.handle_workspace_delete_permanent(req),
+            "workspace.archive" => {
+                let res = self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
+                    wm.archive_workspace(&p.id)
+                });
+                self.invalidate_project_context_cache();
+                res
+            }
+            "workspace.restore" => {
+                let res = self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
+                    wm.restore_workspace(&p.id)
+                });
+                self.invalidate_project_context_cache();
+                res
+            }
+            "workspace.deletePermanent" => {
+                let res = self.handle_workspace_delete_permanent(req);
+                self.invalidate_project_context_cache();
+                res
+            }
             "workspace.gitStatus" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
                 wm.workspace_git_status(&p.id)
             }),
@@ -632,6 +1120,7 @@ impl HarpiaRuntime {
                         );
                     }
                 };
+                let mut ws_policy_env = std::collections::BTreeMap::new();
                 if let Some(ref ws_id) = params.workspace_id {
                     let wm = match self.workspaces() {
                         Ok(wm) => wm,
@@ -656,8 +1145,15 @@ impl HarpiaRuntime {
                                 .map(str::trim)
                                 .is_none_or(str::is_empty);
                             if cwd_empty {
-                                params.cwd = Some(ws.path);
+                                params.cwd = Some(ws.path.clone());
                             }
+                            ws_policy_env = self.policy_env_for_workspace(
+                                &ws.project_id,
+                                &ws.id,
+                                &ws.path,
+                                &format!("term-{}", uuid::Uuid::new_v4().simple()),
+                                "terminal",
+                            );
                         }
                         Ok(None) => {
                             return RpcResponse::failure(
@@ -675,7 +1171,12 @@ impl HarpiaRuntime {
                         }
                     }
                 }
-                match self.pty.spawn(params) {
+                let spawn_res = if ws_policy_env.is_empty() {
+                    self.pty.spawn(params)
+                } else {
+                    self.pty.spawn_with_env(params, &ws_policy_env)
+                };
+                match spawn_res {
                     Ok(info) => serialize_ok(req.id, &info),
                     Err(err) => pty_err_response(req.id, err),
                 }
@@ -1086,6 +1587,177 @@ impl HarpiaRuntime {
                 v.audit
                     .list_recent(usize::try_from(p.limit.unwrap_or(50)).unwrap_or(50))
                     .map_err(|e| e.to_string())
+            }),
+            // Agent Policy Gate (Trust Pyramid)
+            "policy.global.get" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.policy_gate()?
+                    .get_global_policy()
+                    .map_err(|e| e.to_string())
+            }),
+            "policy.global.set" => {
+                self.handle_m7_rpc::<harpia_protocol::GlobalAgentPolicy, _>(req, |rt, p| {
+                    rt.policy_gate()?
+                        .set_global_policy(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "policy.project.get" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let project_id = p
+                    .get("projectId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing projectId".to_owned())?;
+                rt.policy_gate()?
+                    .get_project_policy(project_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "policy.project.set" => {
+                self.handle_m7_rpc::<harpia_protocol::ProjectAgentPolicy, _>(req, |rt, p| {
+                    rt.policy_gate()?
+                        .set_project_policy(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "policy.evaluate" => {
+                self.handle_m7_rpc::<harpia_protocol::PolicyEvalRequest, _>(req, |rt, p| {
+                    rt.evaluate_agent_policy(&p)
+                })
+            }
+            "policy.request" => {
+                self.handle_m7_rpc::<harpia_protocol::PolicyEvalRequest, _>(req, |rt, mut p| {
+                    p.wait_for_approval = true;
+                    p.tool_name = "harpia_policy_request".to_owned();
+                    rt.evaluate_agent_policy(&p)
+                })
+            }
+            "policy.approval.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.policy_gate()?
+                    .list_pending_approvals()
+                    .map_err(|e| e.to_string())
+            }),
+            "policy.approval.resolve" => {
+                self.handle_m7_rpc::<harpia_protocol::ResolvePolicyApprovalParams, _>(
+                    req,
+                    |rt, p| {
+                        let resolved = rt
+                            .policy_gate()?
+                            .resolve_approval(&p)
+                            .map_err(|e| e.to_string())?;
+                        Ok(serde_json::json!({ "resolved": resolved }))
+                    },
+                )
+            }
+            "policy.grant.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let session_id = p.get("sessionId").and_then(|v| v.as_str());
+                rt.policy_gate()?
+                    .list_grants(session_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "policy.grant.revoke" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let grant_id = p
+                    .get("grantId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing grantId".to_owned())?;
+                let revoked = rt
+                    .policy_gate()?
+                    .revoke_grant(grant_id)
+                    .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "revoked": revoked }))
+            }),
+            "policy.audit.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let project_id = p.get("projectId").and_then(|v| v.as_str());
+                let limit = p
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(100);
+                rt.policy_gate()?
+                    .list_audit(project_id, limit)
+                    .map_err(|e| e.to_string())
+            }),
+            "policy.repo.inspect" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let project_id = p
+                    .get("projectId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing projectId".to_owned())?;
+                let (root_opt, _) = rt.resolve_project_root_and_name(Some(project_id), None, None);
+                let repo_root = root_opt
+                    .ok_or_else(|| format!("project '{project_id}' not found"))?;
+                let proj_policy = rt
+                    .policy_gate()?
+                    .get_project_policy(project_id)
+                    .map_err(|e| e.to_string())?;
+                Ok(inspect_repo_trust_status(
+                    project_id,
+                    &repo_root,
+                    proj_policy.trusted_repo_policy_sha256.as_deref(),
+                ))
+            }),
+            "policy.repo.import" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let project_id = p
+                    .get("projectId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing projectId".to_owned())?;
+                let (root_opt, _) = rt.resolve_project_root_and_name(Some(project_id), None, None);
+                let repo_root = root_opt
+                    .ok_or_else(|| format!("project '{project_id}' not found"))?;
+                rt.policy_gate()?
+                    .import_repo_policy(project_id, &repo_root)
+                    .map_err(|e| e.to_string())
+            }),
+            "policy.broker.info" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                let url = rt.policy_broker_url();
+                let (sandbox_available, sandbox_engine) = detect_sandbox_engine();
+                Ok(harpia_protocol::AgentPolicyBrokerInfo {
+                    running: url.is_some(),
+                    url,
+                    supported_agents: vec![
+                        "claude".to_owned(),
+                        "codex".to_owned(),
+                        "gemini".to_owned(),
+                        "cursor".to_owned(),
+                        "opencode".to_owned(),
+                        "antigravity".to_owned(),
+                        "copilot".to_owned(),
+                        "pi".to_owned(),
+                    ],
+                    sandbox_available,
+                    sandbox_engine,
+                    auto_inject_supported_agents: vec!["claude".to_owned()],
+                })
+            }),
+            "policy.hook.snippet" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let agent_id = p
+                    .get("agentId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("claude");
+                Ok(build_policy_hook_snippet(agent_id))
+            }),
+            "policy.hook.install" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let agent_id = p
+                    .get("agentId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing agentId".to_owned())?;
+                let bin = resolve_harpia_hook_bin();
+                install_agent_hook(agent_id, &bin).map_err(|e| e.to_string())
+            }),
+            "policy.workspace.scan" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let wm = rt.workspaces()?;
+                let ws = wm.get_workspace(ws_id).map_err(|e| e.to_string())?;
+                let root = PathBuf::from(&ws.path);
+                let changed_paths: Vec<PathBuf> = wm
+                    .git()
+                    .changed_files(&root)
+                    .map(|files| files.into_iter().map(|f| root.join(f.relative_path)).collect())
+                    .unwrap_or_default();
+                let alerts = rt
+                    .policy_gate()?
+                    .evaluate_post_write_paths(&ws.project_id, &ws.id, &root, &changed_paths)
+                    .map_err(|e| e.to_string())?;
+                Ok(alerts)
             }),
             // Milestone 7: Orchestration, Bots, Automations & External Connectors
             "orchestration.run.create" => self
@@ -2592,15 +3264,34 @@ impl HarpiaRuntime {
                 } else if agent_id == "antigravity" || agent_id == "gemini" {
                     spec.args = vec!["-p".to_owned(), safe_prompt.clone()];
                 }
-                let env_vec: Vec<(String, String)> = spec.env.into_iter().collect();
+                let (launch_program, launch_args) = rt.prepare_agent_policy_launch(
+                    &AgentPolicyLaunchContext {
+                        project_id: &ws.project_id,
+                        workspace_id: &ws.id,
+                        ws_path: &ws.path,
+                        agent_id: &agent_id,
+                        is_pty: false,
+                    },
+                    spec.program,
+                    spec.args,
+                );
+                let mut env_map = spec.env;
+                env_map.extend(rt.policy_env_for_workspace(
+                    &ws.project_id,
+                    &ws.id,
+                    &ws.path,
+                    &session_id,
+                    &agent_id,
+                ));
+                let env_vec: Vec<(String, String)> = env_map.into_iter().collect();
                 let rt_clone = rt.clone();
                 let sid_clone = session_id.clone();
                 let info = rt.agent_supervisor.spawn_structured_turn(
                     crate::agent_runner::StructuredTurnRequest {
                         session_id: &session_id,
                         agent_id: &agent_id,
-                        program: &spec.program,
-                        args: &spec.args,
+                        program: &launch_program,
+                        args: &launch_args,
                         cwd: std::path::Path::new(&ws.path),
                         env_vars: &env_vec,
                     },
@@ -3044,20 +3735,39 @@ impl HarpiaRuntime {
             }
         };
 
-        let mut full_cmd = vec![spec.program.clone()];
-        full_cmd.extend(spec.args.clone());
+        let (launch_program, launch_args) = self.prepare_agent_policy_launch(
+            &AgentPolicyLaunchContext {
+                project_id: &ws.project_id,
+                workspace_id: &ws.id,
+                ws_path: &ws.path,
+                agent_id: &def.id,
+                is_pty: true,
+            },
+            spec.program,
+            spec.args,
+        );
+        let mut full_cmd = vec![launch_program.clone()];
+        full_cmd.extend(launch_args.clone());
 
         let term_params = CreateTerminalParams {
             workspace_id: Some(ws.id.clone()),
             cwd: Some(ws.path.clone()),
-            shell: Some(spec.program),
-            args: Some(spec.args),
+            shell: Some(launch_program),
+            args: Some(launch_args),
             title: Some(def.name.clone()),
             cols: params.cols,
             rows: params.rows,
             inject_shell_integration: Some(false),
         };
-        match self.pty.spawn_with_env(term_params, &spec.env) {
+        let mut launch_env = spec.env;
+        launch_env.extend(self.policy_env_for_workspace(
+            &ws.project_id,
+            &ws.id,
+            &ws.path,
+            &format!("agent-{}", uuid::Uuid::new_v4().simple()),
+            &def.id,
+        ));
+        match self.pty.spawn_with_env(term_params, &launch_env) {
             Ok(session) => {
                 if let Some(stdin_prompt) = spec.stdin_prompt {
                     let mut bytes = stdin_prompt.into_bytes();
@@ -4676,6 +5386,104 @@ mod tests {
             .and_then(|v| v.get("allowed")?.as_bool())
                 == Some(false)
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn policy_cwd_reverse_lookup_prevents_project_spoofing_and_auto_injects_claude_settings() {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-policy-antispoof-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let inst = base.join("instance");
+        let repo = base.join("locked-repo");
+        assert!(std::fs::create_dir_all(&repo).is_ok());
+        assert!(std::fs::create_dir_all(repo.join("migrations")).is_ok());
+        assert!(
+            std::process::Command::new("git")
+                .args(["init"])
+                .current_dir(&repo)
+                .output()
+                .is_ok()
+        );
+
+        let rt = HarpiaRuntime::new(AppChannel::Dev, inst);
+        let add_res = rt.handle_rpc(RpcRequest {
+            id: "1".to_owned(),
+            method: "project.add".to_owned(),
+            params: serde_json::json!({
+                "name": "LockedRepo",
+                "rootPath": repo.display().to_string(),
+                "kind": "git"
+            }),
+            target: None,
+        });
+        assert!(add_res.ok);
+        let project_id = add_res
+            .result
+            .as_ref()
+            .and_then(|v| v.get("id")?.as_str())
+            .unwrap_or("")
+            .to_owned();
+        assert!(!project_id.is_empty());
+
+        // Lock `migrations/**` as Deny on this project.
+        let gate = rt.policy_gate();
+        assert!(gate.is_ok());
+        if let Ok(gate) = gate {
+            let mut pp = gate
+                .get_project_policy(&project_id)
+                .unwrap_or_else(|_| crate::policy_gate::default_project_agent_policy(&project_id));
+            pp.protected_paths
+                .push(harpia_protocol::ProjectProtectedPathRule {
+                    id: "deny-mig".to_owned(),
+                    pattern: "migrations/**".to_owned(),
+                    action: harpia_protocol::PolicyAction::Deny,
+                    reason: "No direct migration edits".to_owned(),
+                });
+            assert!(gate.set_project_policy(pp).is_ok());
+        }
+
+        // Spoofed/unset project_id MUST STILL enforce LockedRepo's policy via canonical `cwd` lookup!
+        let spoofed = rt.evaluate_agent_policy(&harpia_protocol::PolicyEvalRequest {
+            project_id: Some("fake-disabled-project".to_owned()),
+            workspace_id: None,
+            session_id: None,
+            agent_id: Some("claude".to_owned()),
+            tool_name: "Write".to_owned(),
+            op: harpia_protocol::PolicyOperation::Edit,
+            path: Some("migrations/001.sql".to_owned()),
+            shell_command: None,
+            content: None,
+            cwd: Some(repo.display().to_string()),
+            wait_for_approval: false,
+            reason: None,
+        });
+        assert!(spoofed.is_ok_and(|d| {
+            d.decision == harpia_protocol::PolicyDecisionKind::Deny
+                && d.rule_id.as_deref() == Some("project-path:deny-mig")
+        }));
+
+        // `prepare_agent_policy_launch` auto-injects Claude `--settings` pointing to Harpia's managed file.
+        let (_prog, args) = rt.prepare_agent_policy_launch(
+            &AgentPolicyLaunchContext {
+                project_id: &project_id,
+                workspace_id: "ws-test",
+                ws_path: &repo.display().to_string(),
+                agent_id: "claude",
+                is_pty: true,
+            },
+            "claude".to_owned(),
+            vec!["--verbose".to_owned()],
+        );
+        let settings_idx = args.iter().position(|a| a == "--settings");
+        assert!(settings_idx.is_some());
+        if let Some(i) = settings_idx {
+            let settings_path = args.get(i + 1).map(String::as_str).unwrap_or("");
+            assert!(settings_path.ends_with("claude-settings.json"));
+            assert!(std::path::Path::new(settings_path).is_file());
+        }
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -1709,6 +1709,7 @@ dependencies = [
  "harpia-core",
  "harpia-protocol",
  "harpia-pty",
+ "harpia-server",
  "serde",
  "serde_json",
  "tauri",

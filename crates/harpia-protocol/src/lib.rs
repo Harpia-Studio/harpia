@@ -6,6 +6,7 @@ pub mod diagnostics;
 pub mod editor;
 pub mod extensions;
 pub mod orchestration;
+pub mod policy_gate;
 pub mod remote;
 pub mod rpc;
 pub mod terminal;
@@ -17,6 +18,7 @@ pub use automation_ui::*;
 pub use diagnostics::*;
 pub use extensions::*;
 pub use orchestration::*;
+pub use policy_gate::*;
 pub use remote::*;
 pub use vault::*;
 

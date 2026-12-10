@@ -15,7 +15,8 @@ use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use harpia_core::HarpiaRuntime;
 use harpia_protocol::{
-    BinaryFrame, BinaryOpcode, PROTOCOL_VERSION, RpcErrorCode, RpcRequest, RpcResponse,
+    BinaryFrame, BinaryOpcode, PROTOCOL_VERSION, PolicyEvalRequest, RpcErrorCode, RpcRequest,
+    RpcResponse,
 };
 use harpia_pty::{FIRST_PTY_CHANNEL_ID, PtyStreamEvent};
 use serde::Serialize;
@@ -162,6 +163,10 @@ pub fn build_router(runtime: Arc<HarpiaRuntime>, web_dir: Option<PathBuf>) -> Ro
             "/api/rpc",
             post(rpc_handler).layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES)),
         )
+        .route(
+            "/api/policy/evaluate",
+            post(policy_evaluate_handler).layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES)),
+        )
         .route("/ws", get(ws_handler))
         .with_state(state);
 
@@ -208,6 +213,7 @@ where
             source,
         })?;
     let local_addr = listener.local_addr().map_err(ServerError::LocalAddr)?;
+    runtime.set_policy_broker_url(format!("http://{local_addr}/api/policy/evaluate"));
     let router = build_router(runtime, web_dir);
 
     let handle = tokio::spawn(async move {
@@ -217,6 +223,90 @@ where
     });
 
     Ok((local_addr, handle))
+}
+
+/// Starts a minimal loopback-only Policy Gate broker (`127.0.0.1:0`) exposing ONLY
+/// `/health` and bearer-authenticated `/api/policy/evaluate` for desktop-spawned AI agents.
+pub async fn start_policy_broker(
+    runtime: Arc<HarpiaRuntime>,
+) -> Result<(SocketAddr, JoinHandle<Result<(), std::io::Error>>), ServerError> {
+    let bind_addr: SocketAddr = ([127, 0, 0, 1], 0).into();
+    let listener = TcpListener::bind(bind_addr)
+        .await
+        .map_err(|source| ServerError::Bind {
+            addr: bind_addr,
+            source,
+        })?;
+    let local_addr = listener.local_addr().map_err(ServerError::LocalAddr)?;
+    runtime.set_policy_broker_url(format!("http://{local_addr}/api/policy/evaluate"));
+    let state = AppState { runtime };
+    let router = Router::new()
+        .route("/health", get(health_handler))
+        .route(
+            "/api/policy/evaluate",
+            post(policy_evaluate_handler).layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES)),
+        )
+        .with_state(state)
+        .layer(middleware::from_fn(host_guard_middleware));
+
+    let handle = tokio::spawn(async move { axum::serve(listener, router).await });
+    Ok((local_addr, handle))
+}
+
+fn constant_time_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+async fn policy_evaluate_handler(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Response {
+    if let Err(forbidden) = check_origin_header(&headers) {
+        return forbidden;
+    }
+    let expected = state.runtime.policy_broker_token();
+    let provided = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .unwrap_or("");
+    if expected.is_empty() || !constant_time_eq_bytes(provided.as_bytes(), expected.as_bytes()) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            "invalid or missing policy broker token",
+        )
+            .into_response();
+    }
+
+    let req: PolicyEvalRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("invalid policy evaluate payload: {err}"),
+            )
+                .into_response();
+        }
+    };
+
+    let runtime = Arc::clone(&state.runtime);
+    match tokio::task::spawn_blocking(move || runtime.evaluate_agent_policy(&req)).await {
+        Ok(Ok(decision)) => Json(decision).into_response(),
+        Ok(Err(err)) => (StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("policy broker task failed: {err}"),
+        )
+            .into_response(),
+    }
 }
 
 async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
@@ -517,5 +607,58 @@ mod tests {
                 Some(RpcErrorCode::InvalidParams)
             );
         }
+    }
+
+    #[tokio::test]
+    async fn policy_broker_requires_bearer_token_and_blocks_unsolicited_markdown() {
+        let dir = std::env::temp_dir().join(format!("harpia-srv-pol-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let runtime = Arc::new(HarpiaRuntime::new(
+            harpia_protocol::AppChannel::Dev,
+            dir.clone(),
+        ));
+        let started = start_policy_broker(Arc::clone(&runtime)).await;
+        assert!(started.is_ok());
+        let Ok((addr, handle)) = started else { return };
+        let url = format!("http://{addr}/api/policy/evaluate");
+
+        let client = reqwest::Client::new();
+        let body = serde_json::json!({
+            "toolName": "Write",
+            "op": "create",
+            "path": "/repo/SUMMARY.md",
+            "waitForApproval": false
+        });
+
+        // Missing token -> 401
+        let unauth = client.post(&url).json(&body).send().await;
+        assert!(unauth.is_ok());
+        if let Ok(resp) = unauth {
+            assert_eq!(resp.status(), reqwest::StatusCode::UNAUTHORIZED);
+        }
+
+        // Valid token -> Ask for unsolicited markdown
+        let auth = client
+            .post(&url)
+            .header(
+                "Authorization",
+                format!("Bearer {}", runtime.policy_broker_token()),
+            )
+            .json(&body)
+            .send()
+            .await;
+        assert!(auth.is_ok());
+        if let Ok(resp) = auth {
+            assert_eq!(resp.status(), reqwest::StatusCode::OK);
+            let parsed = resp.json::<harpia_protocol::PolicyEvalDecision>().await;
+            assert!(parsed.is_ok());
+            if let Ok(dec) = parsed {
+                assert!(!dec.allowed);
+                assert_eq!(dec.rule_id.as_deref(), Some("no-unsolicited-md"));
+            }
+        }
+
+        handle.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
