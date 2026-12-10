@@ -233,6 +233,7 @@ fn terminal_safety_hold_blocks_cleanup_until_workspace_sleep_kills_pty() {
             "shell": shell,
         }),
         target: None,
+        approval_grant_id: None,
     });
     assert!(create_term.ok, "terminal.create failed: {create_term:?}");
 
@@ -250,6 +251,7 @@ fn terminal_safety_hold_blocks_cleanup_until_workspace_sleep_kills_pty() {
         method: "workspace.sleep".to_owned(),
         params: serde_json::json!({ "id": ws.id, "sleeping": true }),
         target: None,
+        approval_grant_id: None,
     });
     assert!(sleep_resp.ok);
 

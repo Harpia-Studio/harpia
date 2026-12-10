@@ -107,7 +107,7 @@ export function BotTidyUpReview({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-lg"
+        className="sm:max-w-[680px]"
         scrollable
         // Done, not Undo: opening the summary should never leave a whole-run Undo one key away.
         onOpenAutoFocus={(event) => {

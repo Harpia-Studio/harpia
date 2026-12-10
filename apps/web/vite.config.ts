@@ -1,7 +1,30 @@
 import { resolve } from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import {
+  renderBootSplashMarkup,
+  renderBootSplashStyles,
+  renderBootSplashThemeScript,
+} from "../../packages/brand/src/boot-splash.ts";
+
+function harpiaBootSplashPlugin(): Plugin {
+  const styles = renderBootSplashStyles();
+  const themeScript = renderBootSplashThemeScript();
+  const markup = renderBootSplashMarkup();
+  return {
+    name: "harpia-boot-splash",
+    transformIndexHtml(html, ctx) {
+      const target = (ctx.filename ?? ctx.path ?? "").replace(/\\/g, "/");
+      if (!target.endsWith("/index.html") && target !== "index.html") {
+        return html;
+      }
+      return html
+        .replace("</head>", `  ${styles}\n  ${themeScript}\n  </head>`)
+        .replace("<body>", `<body>\n    ${markup}`);
+    },
+  };
+}
 
 const backendUrl = process.env.VITE_HARPIA_BACKEND_URL?.trim() || "http://127.0.0.1:4173";
 const rawChannel = (process.env.HARPIA_CHANNEL ?? process.env.HARPIA_BUILD_CHANNEL ?? "prod").trim().toLowerCase();
@@ -51,11 +74,20 @@ function getStaticEntryModules(meta: RollupChunkMeta): Set<string> {
 }
 
 function studioManualChunks(id: string, meta: RollupChunkMeta): string | undefined {
+  const normalized = id.replaceAll("\\", "/");
+  // Keep Rollup/Vite runtime helpers out of lazy-only vendor chunks.
+  if (
+    normalized.includes("vite/preload-helper") ||
+    normalized.includes("commonjsHelpers") ||
+    normalized.includes("commonjs-dynamic-modules") ||
+    normalized.includes("/node_modules/use-sync-external-store/")
+  ) {
+    return "vendor-react";
+  }
   // Never hoist dynamically imported lazy modules into eager chunks.
   if (!getStaticEntryModules(meta).has(id)) {
     return undefined;
   }
-  const normalized = id.replaceAll("\\", "/");
   if (normalized.includes("/node_modules/")) {
     if (/\/node_modules\/(react|react-dom|scheduler)\//.test(normalized)) return "vendor-react";
     if (/\/node_modules\/(radix-ui|@radix-ui|@floating-ui)\//.test(normalized)) return "vendor-radix";
@@ -104,7 +136,7 @@ function studioManualChunks(id: string, meta: RollupChunkMeta): string | undefin
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [harpiaBootSplashPlugin(), react(), tailwindcss()],
   define: {
     __HARPIA_CHANNEL__: JSON.stringify(buildChannel),
     ORCA_BUILD_COMMIT: JSON.stringify(`harpia-${buildChannel}`),
@@ -119,6 +151,22 @@ export default defineConfig({
       "@renderer": studioRendererSrc,
       "@": studioRendererSrc,
     },
+  },
+  optimizeDeps: {
+    include: [
+      "@harpia/studio-ui > lucide-react",
+      "@harpia/studio-ui > @xterm/xterm",
+      "@harpia/studio-ui > @xterm/addon-fit",
+      "@harpia/studio-ui > @xterm/addon-webgl",
+      "@harpia/studio-ui > @xterm/addon-web-links",
+      "@harpia/studio-ui > react-colorful",
+      "@harpia/studio-ui > html-to-image",
+      "@harpia/studio-ui > diff",
+      "@harpia/studio-ui > sonner",
+      "@harpia/studio-ui > zustand",
+      "@harpia/studio-ui > clsx",
+      "@harpia/studio-ui > tailwind-merge",
+    ],
   },
   server: {
     strictPort: false,
@@ -138,6 +186,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     cssCodeSplit: true,
+    assetsInlineLimit: 0,
     chunkSizeWarningLimit: 4000,
     target: "es2022",
     rollupOptions: {

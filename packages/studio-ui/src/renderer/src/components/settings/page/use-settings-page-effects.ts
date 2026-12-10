@@ -87,12 +87,18 @@ export function useSettingsPageEffects(
   }, [activeSectionId, settingsHostKey, setMcpServerSubPage])
 
   useEffect(() => {
-    fetchSettings()
-    fetchKeybindings()
-  }, [fetchKeybindings, fetchSettings])
+    if (!settings) {
+      fetchSettings()
+    }
+  }, [fetchSettings, settings])
 
   useEffect(() => {
-    if (!showDesktopOnlySettings) {
+    fetchKeybindings()
+  }, [fetchKeybindings])
+
+  const isSpeechSettingsActive = activeSectionId === 'voice' || activeSectionId === 'audio'
+  useEffect(() => {
+    if (!showDesktopOnlySettings || !isSpeechSettingsActive) {
       setVoiceModelStatesLoading(false)
       return
     }
@@ -107,7 +113,12 @@ export function useSettingsPageEffects(
     return () => {
       canceled = true
     }
-  }, [refreshModelStates, setVoiceModelStatesLoading, showDesktopOnlySettings])
+  }, [
+    isSpeechSettingsActive,
+    refreshModelStates,
+    setVoiceModelStatesLoading,
+    showDesktopOnlySettings
+  ])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {

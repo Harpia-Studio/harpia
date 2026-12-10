@@ -127,7 +127,7 @@ export function AddBotToolDialog({
         }
       }}
     >
-      <DialogContent surface="security" scrollable className="sm:max-w-lg">
+      <DialogContent surface="security" scrollable className="sm:max-w-[680px]">
         <DialogHeader>
           <DialogTitle>
             {name

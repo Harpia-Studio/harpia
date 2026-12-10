@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -64,6 +64,11 @@ const ManagedSignInGate = lazy(() =>
     default: module.ManagedSignInGate
   }))
 )
+const TeamCollabBridge = lazy(() =>
+  import('./components/right-sidebar/team-collab/TeamCollabBridge').then((module) => ({
+    default: module.TeamCollabBridge
+  }))
+)
 const DeferredConfirmationDialogs = lazy(() =>
   import('./app-shell/DeferredAppDialogs').then((module) => ({
     default: module.DeferredConfirmationDialogs
@@ -95,10 +100,21 @@ const showsDockBadge = isMac && !isWebClientLocation()
 
 function App(): React.JSX.Element {
   const layout = useAppChromeLayout()
+  const persistedUIReady = useAppStore((s) => s.persistedUIReady)
+  const [backgroundSurfacesReady, setBackgroundSurfacesReady] = useState(false)
+  useEffect(() => {
+    if (!persistedUIReady || backgroundSurfacesReady) {
+      return
+    }
+    // Stagger background dialog/observer chunks past initial repo/session hydration so they don't stall startup RPCs.
+    const timer = window.setTimeout(() => {
+      setBackgroundSurfacesReady(true)
+    }, 1000)
+    return () => window.clearTimeout(timer)
+  }, [backgroundSurfacesReady, persistedUIReady])
   const tilingWindowMode = useAppStore(
     (s) => supportsLinuxTilingWindowMode && s.settings?.linuxTilingWindowMode === true
   )
-  const persistedUIReady = useAppStore((s) => s.persistedUIReady)
   const managedAuthBlocked = useAppStore(
     (s) =>
       isManagedAuthBlocked(s.orcaProfileAuthStatus) ||
@@ -109,10 +125,13 @@ function App(): React.JSX.Element {
   const windowControlsHeight = compactWorkspaceChrome
     ? 'var(--workspace-tab-row-height)'
     : WINDOW_CONTROLS_HEIGHT
-  const layoutStyle: React.CSSProperties & Record<`--${string}`, string> = {
-    '--collapsed-sidebar-header-width': `${layout.collapsedSidebarHeaderWidth}px`,
-    ...(compactWorkspaceChrome && { '--app-header-height': windowControlsHeight })
-  }
+  const layoutStyle = useMemo<React.CSSProperties & Record<`--${string}`, string>>(
+    () => ({
+      '--collapsed-sidebar-header-width': `${layout.collapsedSidebarHeaderWidth}px`,
+      ...(compactWorkspaceChrome && { '--app-header-height': windowControlsHeight })
+    }),
+    [compactWorkspaceChrome, layout.collapsedSidebarHeaderWidth, windowControlsHeight]
+  )
   const floatingWorkspace = useFloatingWorkspacePanel()
   const onboardingGate = useOnboardingAndFeatureTips()
 
@@ -194,14 +213,23 @@ function App(): React.JSX.Element {
                       floatingWorkspace={floatingWorkspace}
                       onboardingGate={onboardingGate}
                     />
+                  </Suspense>
+                ) : null}
+                {backgroundSurfacesReady ? (
+                  <Suspense fallback={null}>
                     <DeferredLinkRoutingDialogs />
                   </Suspense>
                 ) : null}
               </LinkRoutingPreferenceDialogProvider>
             </ConfirmationDialogProvider>
-            {persistedUIReady ? (
+            {backgroundSurfacesReady ? (
               <Suspense fallback={null}>
                 <DeferredPostConfirmationHosts />
+              </Suspense>
+            ) : null}
+            {persistedUIReady ? (
+              <Suspense fallback={null}>
+                <TeamCollabBridge />
               </Suspense>
             ) : null}
           </>
@@ -213,7 +241,7 @@ function App(): React.JSX.Element {
       </TooltipProvider>
       {!managedAuthBlocked && persistedUIReady && (
         <Suspense fallback={null}>
-          <DeferredGlobalDialogs />
+          {backgroundSurfacesReady ? <DeferredGlobalDialogs /> : null}
           {/* Mount last: key owners run in registration order, and the global handler must follow them. */}
           <AppGlobalKeybindings layout={layout} floatingWorkspace={floatingWorkspace} />
         </Suspense>

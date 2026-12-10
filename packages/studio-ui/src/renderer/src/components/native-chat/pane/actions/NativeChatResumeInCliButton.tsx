@@ -58,11 +58,19 @@ function createExecutionHostSelector(
 export function NativeChatResumeInCliButton({
   tabId,
   worktreeId,
-  nativeChat
+  nativeChat,
+  tooltipSide = 'bottom',
+  variant = 'pane-title',
+  buttonClassName,
+  iconClassName
 }: {
   tabId: string
   worktreeId: string
   nativeChat: NativeChatTabSession
+  tooltipSide?: 'top' | 'bottom'
+  variant?: 'pane-title' | 'ghost'
+  buttonClassName?: string
+  iconClassName?: string
 }): React.JSX.Element | null {
   const t = useTranslate()
   const tab = { id: tabId, worktreeId }
@@ -88,8 +96,9 @@ export function NativeChatResumeInCliButton({
       <TooltipTrigger asChild>
         <Button
           type="button"
-          variant="pane-title"
+          variant={variant}
           size="icon-xs"
+          className={buttonClassName}
           aria-label={label}
           disabled={pending}
           aria-busy={pending || undefined}
@@ -104,10 +113,10 @@ export function NativeChatResumeInCliButton({
             }
           }}
         >
-          <SquareTerminal className="size-3" />
+          <SquareTerminal className={iconClassName ?? 'size-3'} />
         </Button>
       </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={4}>
+      <TooltipContent side={tooltipSide} sideOffset={4}>
         {label}
       </TooltipContent>
     </Tooltip>

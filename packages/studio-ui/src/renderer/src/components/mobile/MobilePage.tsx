@@ -1,4 +1,4 @@
-import '../../assets/mobile-page.css'
+import '@/assets/mobile-page.css'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useMountedRef } from '@/hooks/useMountedRef'

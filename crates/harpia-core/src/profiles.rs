@@ -287,8 +287,11 @@ impl ProfileRegistry {
 
     /// Resumes any interrupted `moveIntent` files left behind by a prior crash.
     pub fn recover_pending_move_intents(&self) -> Result<usize, ProfileError> {
-        let _lock = FileLockGuard::acquire(&self.lock_path())?;
         let dir = self.intents_dir();
+        if !dir.exists() {
+            return Ok(0);
+        }
+        let _lock = FileLockGuard::acquire(&self.lock_path())?;
         if !dir.exists() {
             return Ok(0);
         }

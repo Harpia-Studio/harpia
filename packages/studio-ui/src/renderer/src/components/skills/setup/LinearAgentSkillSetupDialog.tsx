@@ -51,7 +51,7 @@ export function LinearAgentSkillSetupDialog({
   const t = useTranslate()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-[640px]">
+      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-[780px]">
         {showSuccess ? (
           <>
             <div className="px-6 pt-6 pr-14">

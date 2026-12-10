@@ -420,5 +420,21 @@ function RightSidebarInner(): React.JSX.Element {
   )
 }
 
-const RightSidebar = React.memo(RightSidebarInner)
+const RightSidebarMemo = React.memo(RightSidebarInner)
+
+function RightSidebar(): React.JSX.Element | null {
+  const rightSidebarOpen = useAppStore((s) => s.rightSidebarOpen)
+  const capturing = usePluginViewCaptureStore((s) => s.capturing)
+  const [hasMounted, setHasMounted] = useState(() => rightSidebarOpen || capturing)
+
+  if ((rightSidebarOpen || capturing) && !hasMounted) {
+    setHasMounted(true)
+  }
+
+  if (!hasMounted) {
+    return null
+  }
+  return <RightSidebarMemo />
+}
+
 export default RightSidebar

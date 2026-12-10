@@ -58,7 +58,7 @@ export default function AiVaultSessionHistoryDialog(): React.JSX.Element | null 
         showCloseButton={false}
         aria-describedby={undefined}
         surface="panel"
-        className="flex h-[min(640px,calc(100vh-4rem))] flex-col overflow-hidden sm:max-w-[560px]"
+        className="flex h-[min(760px,calc(100dvh-4rem))] flex-col overflow-hidden sm:max-w-[min(860px,calc(100vw-3rem))]"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           panelRef.current?.focusSearch()

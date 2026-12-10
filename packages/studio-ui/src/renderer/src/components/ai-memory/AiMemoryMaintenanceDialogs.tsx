@@ -32,7 +32,7 @@ export function AiMemoryMaintenanceDialogs({
   return (
     <>
       <Dialog open={compactConfirmOpen} onOpenChange={onCompactConfirmOpenChange}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-[560px]">
           <DialogHeader>
             <DialogTitle>
               {t('aiMemory.maintenance.compactConfirmTitle', 'Compact AI Memory database?')}
@@ -69,7 +69,7 @@ export function AiMemoryMaintenanceDialogs({
           }
         }}
       >
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent className="sm:max-w-[min(860px,calc(100vw-3rem))]">
           <DialogHeader>
             <DialogTitle>{reportTitle}</DialogTitle>
           </DialogHeader>

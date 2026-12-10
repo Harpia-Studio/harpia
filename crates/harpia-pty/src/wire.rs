@@ -165,13 +165,13 @@ impl BridgeFrame {
     }
 }
 
-/// Constant-time byte comparison for bearer token verification.
+/// Constant-time byte comparison for bearer token verification without length early-return.
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
+    let max_len = a.len().max(b.len());
+    let mut diff = if a.len() == b.len() { 0u8 } else { 1u8 };
+    for i in 0..max_len {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
         diff |= x ^ y;
     }
     diff == 0

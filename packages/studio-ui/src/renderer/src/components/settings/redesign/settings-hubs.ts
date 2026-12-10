@@ -2,12 +2,20 @@ import type { ComponentType } from 'react'
 import type { LucideProps } from 'lucide-react'
 import {
   Bot,
+  Brain,
   Cable,
   Cpu,
   FlaskConical,
+  KeyRound,
+  Keyboard,
+  Monitor,
   Palette,
+  Plug,
+  Radio,
   Rocket,
+  ScrollText,
   Shield,
+  Terminal,
   TerminalSquare,
   Workflow
 } from 'lucide-react'
@@ -15,13 +23,24 @@ import type { SettingsNavSection } from '../navigation/settings-navigation-types
 
 export type SettingsHubId =
   | 'quick-setup'
+  | 'harpia-hub'
+  | 'design-studio'
+  | 'harpia-cli'
+  | 'mcp-plugins'
+  | 'secrets-vault'
+  | 'ai-memory'
+  | 'global-rules'
+  | 'orchestration'
+  | 'agent-tools'
   | 'ai-agents'
   | 'workspace-dev'
-  | 'security-privacy'
   | 'interface-chat'
+  | 'shortcuts'
   | 'automation-sharing'
+  | 'security-privacy'
   | 'remote-mobile'
   | 'system-labs'
+  | 'logs-metrics'
 
 export type SettingsHubDefinition = {
   id: SettingsHubId
@@ -35,12 +54,98 @@ export type SettingsHubDefinition = {
   defaultDetailSectionId?: string
 }
 
+/** Exclusive Harpia platform features shown in their own top section above Configuration. */
+export const HARPIA_FEATURE_HUBS: readonly SettingsHubDefinition[] = [
+  {
+    id: 'secrets-vault',
+    title: 'Secrets & Vault',
+    shortTitle: 'Secrets & Vault',
+    description: 'Zero-plaintext CLI Vault, scoped secrets, API keys, and OS Secret Shield.',
+    icon: KeyRound,
+    sectionIds: ['api-keys'],
+    defaultDetailSectionId: 'api-keys'
+  },
+  {
+    id: 'ai-memory',
+    title: 'AI Memory',
+    shortTitle: 'AI Memory',
+    description: 'Persistent cross-session project wiki, decisions, and session handoffs.',
+    icon: Brain,
+    sectionIds: ['ai-memory'],
+    defaultDetailSectionId: 'ai-memory'
+  },
+  {
+    id: 'global-rules',
+    title: 'Global Rules',
+    shortTitle: 'Global Rules',
+    description: 'One shared rules file synced to every installed coding agent.',
+    icon: ScrollText,
+    sectionIds: ['global-rules'],
+    defaultDetailSectionId: 'global-rules'
+  },
+  {
+    id: 'orchestration',
+    title: 'Orchestration',
+    shortTitle: 'Orchestration',
+    description: 'Coordinate multiple coding agents across handoffs, phases, and parallel worktrees.',
+    icon: Workflow,
+    sectionIds: ['orchestration'],
+    defaultDetailSectionId: 'orchestration'
+  },
+  {
+    id: 'mcp-plugins',
+    title: 'MCP & Plugins',
+    shortTitle: 'MCP & Plugins',
+    description: 'Plugins, skill repositories, and external MCP servers across all agents.',
+    icon: Plug,
+    sectionIds: []
+  },
+  {
+    id: 'agent-tools',
+    title: 'Agent Tools',
+    shortTitle: 'Agent Tools',
+    description: 'Embedded browser over CDP, background Computer Use, and mobile emulators.',
+    icon: Monitor,
+    sectionIds: ['browser', 'computer-use', 'mobile-emulator'],
+    defaultDetailSectionId: 'browser'
+  },
+  {
+    id: 'harpia-hub',
+    title: 'Harpia Hub',
+    shortTitle: 'Harpia Hub',
+    description:
+      'Harpia Hub Collab, Post-Quantum Harpia Hub Server hosting, team invites, and standalone server downloads.',
+    icon: Radio,
+    sectionIds: ['harpia-hub'],
+    defaultDetailSectionId: 'harpia-hub'
+  },
+  {
+    id: 'design-studio',
+    title: 'Design & DB Studio',
+    shortTitle: 'Design & DB',
+    description:
+      'Native UI Studio (Show, Explore, Design, Motion, Review, QA) and Database Diagrams with Before/After schema diffing.',
+    icon: Palette,
+    sectionIds: ['design-studio'],
+    defaultDetailSectionId: 'design-studio'
+  },
+  {
+    id: 'harpia-cli',
+    title: 'Harpia CLI',
+    shortTitle: 'Harpia CLI',
+    description: 'Control Harpia headless from your terminal or AI agents via CLI and native MCP.',
+    icon: Terminal,
+    sectionIds: []
+  }
+]
+
+/** Standard application configuration hubs (zero overlap with Harpia Features). */
 export const SETTINGS_HUB_DEFINITIONS: readonly SettingsHubDefinition[] = [
   {
     id: 'quick-setup',
     title: 'Quick Setup',
     shortTitle: 'Quick Setup',
-    description: 'Configure your default AI agent, workspace, git workflow, and privacy in one place.',
+    description: 'Configure your default AI agent, workspace, and git workflow in one place.',
     icon: Rocket,
     sectionIds: ['setup-guide'],
     defaultDetailSectionId: 'setup-guide'
@@ -49,25 +154,16 @@ export const SETTINGS_HUB_DEFINITIONS: readonly SettingsHubDefinition[] = [
     id: 'ai-agents',
     title: 'AI & Agents',
     shortTitle: 'AI & Agents',
-    description: 'Default coding agents, provider accounts, global rules, MCP servers, memory, and voice.',
+    description: 'Default coding agents, provider accounts, and voice input.',
     icon: Bot,
-    sectionIds: [
-      'agents',
-      'accounts',
-      'global-rules',
-      'mcp-servers',
-      'ai-memory',
-      'orchestration',
-      'computer-use',
-      'voice'
-    ],
+    sectionIds: ['agents', 'accounts', 'voice'],
     defaultDetailSectionId: 'agents'
   },
   {
     id: 'workspace-dev',
     title: 'Workspace & Dev',
     shortTitle: 'Workspace',
-    description: 'General defaults, terminal, quick commands, Git & source control, browser, and cleanup.',
+    description: 'General defaults, terminal, quick commands, Git, cleanup, and floating windows.',
     icon: TerminalSquare,
     sectionIds: [
       'general',
@@ -75,35 +171,33 @@ export const SETTINGS_HUB_DEFINITIONS: readonly SettingsHubDefinition[] = [
       'quick-commands',
       'git',
       'workspace-cleanup',
-      'browser',
-      'mobile-emulator',
       'floating-workspace'
     ],
     defaultDetailSectionId: 'general'
   },
   {
-    id: 'security-privacy',
-    title: 'Security & Privacy',
-    shortTitle: 'Security',
-    description: 'Secrets & Vault, CLI credentials, API keys, OS sandbox, permissions, and telemetry.',
-    icon: Shield,
-    sectionIds: ['api-keys', 'privacy', 'developer-permissions'],
-    defaultDetailSectionId: 'api-keys'
-  },
-  {
     id: 'interface-chat',
     title: 'Interface & Chat',
     shortTitle: 'Interface',
-    description: 'Theme, appearance, chat UI behavior, input, notifications, shortcuts, and usage stats.',
+    description: 'Theme, scale, chat behavior, input, notifications, and usage stats.',
     icon: Palette,
-    sectionIds: ['appearance', 'chat', 'input', 'notifications', 'shortcuts', 'stats'],
+    sectionIds: ['appearance', 'chat', 'input', 'notifications', 'stats'],
     defaultDetailSectionId: 'appearance'
+  },
+  {
+    id: 'shortcuts',
+    title: 'Keyboard Shortcuts',
+    shortTitle: 'Shortcuts',
+    description: 'Search, inspect, and customize global, workspace, terminal, and editor hotkeys.',
+    icon: Keyboard,
+    sectionIds: ['shortcuts'],
+    defaultDetailSectionId: 'shortcuts'
   },
   {
     id: 'automation-sharing',
     title: 'Automation & Sharing',
     shortTitle: 'Automation',
-    description: 'Scheduled automations, integrations, task sources, artifacts, skills, and session search.',
+    description: 'Scheduled automations, integrations, task sources, Linear, artifacts, and history.',
     icon: Workflow,
     sectionIds: [
       'automations',
@@ -119,6 +213,15 @@ export const SETTINGS_HUB_DEFINITIONS: readonly SettingsHubDefinition[] = [
     defaultDetailSectionId: 'automations'
   },
   {
+    id: 'security-privacy',
+    title: 'Security & Privacy',
+    shortTitle: 'Security',
+    description: 'Privacy controls, telemetry, and developer permissions.',
+    icon: Shield,
+    sectionIds: ['privacy', 'developer-permissions'],
+    defaultDetailSectionId: 'privacy'
+  },
+  {
     id: 'remote-mobile',
     title: 'Remote & Mobile',
     shortTitle: 'Remote',
@@ -131,15 +234,20 @@ export const SETTINGS_HUB_DEFINITIONS: readonly SettingsHubDefinition[] = [
     id: 'system-labs',
     title: 'System & Labs',
     shortTitle: 'System',
-    description: 'Advanced compatibility options, plugins, experimental flags, and developer tools.',
+    description: 'Advanced compatibility options, experimental flags, and developer tools.',
     icon: FlaskConical,
-    sectionIds: ['advanced', 'plugins', 'experimental', 'dev'],
+    sectionIds: ['advanced', 'experimental', 'dev'],
     defaultDetailSectionId: 'advanced'
   }
 ]
 
+const ALL_HUB_DEFINITIONS: readonly SettingsHubDefinition[] = [
+  ...SETTINGS_HUB_DEFINITIONS,
+  ...HARPIA_FEATURE_HUBS
+]
+
 const SECTION_TO_HUB_MAP = new Map<string, SettingsHubId>()
-for (const hub of SETTINGS_HUB_DEFINITIONS) {
+for (const hub of ALL_HUB_DEFINITIONS) {
   for (const sectionId of hub.sectionIds) {
     SECTION_TO_HUB_MAP.set(sectionId, hub.id)
   }
@@ -148,6 +256,18 @@ for (const hub of SETTINGS_HUB_DEFINITIONS) {
 export function resolveHubIdForSection(sectionId: string): SettingsHubId | null {
   if (sectionId === 'quick-setup') {
     return 'quick-setup'
+  }
+  if (sectionId === 'harpia-cli' || sectionId === 'cli') {
+    return 'harpia-cli'
+  }
+  if (sectionId === 'mcp-servers' || sectionId === 'plugins' || sectionId === 'mcp-plugins') {
+    return 'mcp-plugins'
+  }
+  if (sectionId === 'secrets') {
+    return 'secrets-vault'
+  }
+  if (sectionId === 'shortcuts' || sectionId === 'keybindings') {
+    return 'shortcuts'
   }
   return SECTION_TO_HUB_MAP.get(sectionId) ?? null
 }
@@ -162,7 +282,7 @@ export function isProjectOrBotSection(sectionId: string): boolean {
 }
 
 export function getHubById(hubId: SettingsHubId): SettingsHubDefinition {
-  return SETTINGS_HUB_DEFINITIONS.find((h) => h.id === hubId) ?? SETTINGS_HUB_DEFINITIONS[0]
+  return ALL_HUB_DEFINITIONS.find((h) => h.id === hubId) ?? SETTINGS_HUB_DEFINITIONS[0]
 }
 
 export function getAvailableSectionsForHub(

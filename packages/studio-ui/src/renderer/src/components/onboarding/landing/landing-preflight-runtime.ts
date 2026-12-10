@@ -12,6 +12,7 @@ import {
 
 export function useLandingPreflightRuntime(): { preflightIssues: PreflightIssue[] } {
   const repos = useAppStore((s) => s.repos)
+  const persistedUIReady = useAppStore((s) => s.persistedUIReady)
   const preflightStatus = useAppStore((s) => s.preflightStatus)
   const refreshPreflightStatus = useAppStore((s) => s.refreshPreflightStatus)
   const invalidatePreflightStatus = useAppStore((s) => s.invalidatePreflightStatus)
@@ -42,6 +43,9 @@ export function useLandingPreflightRuntime(): { preflightIssues: PreflightIssue[
   )
 
   useEffect(() => {
+    if (!persistedUIReady) {
+      return
+    }
     if (activeRuntimeState !== 'local' && !activeRuntimeState.endsWith(':reachable')) {
       invalidatePreflightStatus()
       return
@@ -67,7 +71,7 @@ export function useLandingPreflightRuntime(): { preflightIssues: PreflightIssue[
       document.removeEventListener('visibilitychange', handleWindowActive)
       window.removeEventListener('focus', handleWindowActive)
     }
-  }, [activeRuntimeState, invalidatePreflightStatus, refreshPreflightStatus])
+  }, [activeRuntimeState, invalidatePreflightStatus, persistedUIReady, refreshPreflightStatus])
 
   useEffect(() => {
     if (preflightIssues.length === 0) {

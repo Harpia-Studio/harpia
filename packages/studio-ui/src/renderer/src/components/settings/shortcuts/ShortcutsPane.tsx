@@ -1,7 +1,10 @@
 import { shallow } from 'zustand/shallow'
 import { useAppStoreWithHostStatuses } from '@/store/slices/runtime-status/views/use-runtime-status-view'
 import React, { useMemo, useRef, useState } from 'react'
+import { Command } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useOptionalShortcutLabel } from '@/lib/keyboard/useShortcutLabel'
+import { openCommandPalette } from '@/lib/app-commands/global-shortcut-actions'
 import { useAppStore } from '../../../store/index'
 import { KeybindingsFileActions } from './KeybindingsFileActions'
 import { SettingsSubsectionHeader } from '../form-controls/SettingsFormControls'
@@ -158,9 +161,40 @@ export function ShortcutsPane(): React.JSX.Element {
   }
 
   const showPolicy = matchesSettingsSearch(searchQuery, getTerminalShortcutPolicySearchEntry())
+  const commandPaletteShortcut = useOptionalShortcutLabel('app.commandPalette')
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-6 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-harpia-rust-ring/40 bg-harpia-rust-soft/30 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-harpia-rust-ring/50 bg-background/80 text-harpia-rust-ink">
+            <Command aria-hidden="true" className="size-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] font-semibold text-foreground">Command Palette</span>
+              {commandPaletteShortcut ? (
+                <kbd className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10.5px] text-foreground">
+                  {commandPaletteShortcut}
+                </kbd>
+              ) : null}
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Run any command from anywhere — restart interface, switch theme, jump to workspaces,
+              or open any settings pane.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={openCommandPalette}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-harpia-rust-ring/60 bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-harpia-rust"
+        >
+          <Command aria-hidden="true" className="size-3.5 text-harpia-rust-ink" />
+          <span>Open Palette</span>
+        </button>
+      </div>
+
       <section className="flex min-h-0 flex-1 flex-col space-y-3">
         {showPolicy ? (
           <SettingsGroup>
@@ -184,7 +218,7 @@ export function ShortcutsPane(): React.JSX.Element {
                 {keybindingSnapshot?.path ??
                   t(
                     'auto.components.settings.ShortcutsPane.d8c988dab4',
-                    '~/.orca/keybindings.json'
+                    '~/.harpia/keybindings.json'
                   )}
               </span>{' '}
               {t('auto.components.settings.ShortcutsPane.4b7ae34062', 'directly.')}

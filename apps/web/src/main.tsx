@@ -2,6 +2,13 @@ import { createRoot } from "react-dom/client";
 import { WebSocketTransport } from "@harpia/protocol";
 import { StudioAppRoot } from "@harpia/studio-ui";
 
+interface HarpiaBootBridge {
+  setStage?: (step: number, label: string, progress: number) => void;
+  finish?: (label?: string) => void;
+}
+
+const bootBridge = (window as unknown as { __HARPIA_BOOT__?: HarpiaBootBridge }).__HARPIA_BOOT__;
+
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
 function resolveSafeWsUrl(candidate: string | undefined): string | undefined {
@@ -22,6 +29,8 @@ function resolveSafeWsUrl(candidate: string | undefined): string | undefined {
   }
 }
 
+bootBridge?.setStage?.(2, "Connecting core", 0.52);
+
 const queryWs = resolveSafeWsUrl(
   new URLSearchParams(window.location.search).get("ws")?.trim()
 );
@@ -31,4 +40,7 @@ const transport = new WebSocketTransport(queryWs ?? envWs);
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(<StudioAppRoot transport={transport} />);
+  window.setTimeout(() => {
+    bootBridge?.finish?.("Ready");
+  }, 2400);
 }

@@ -8,20 +8,22 @@
     "devUrl": "http://127.0.0.1:1420"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "splash",
         "url": "splash.html",
         "title": "Harpia",
-        "width": 440,
-        "height": 300,
+        "width": 1200,
+        "height": 800,
         "center": true,
         "resizable": false,
         "decorations": false,
+        "transparent": true,
+        "shadow": true,
         "skipTaskbar": true,
         "alwaysOnTop": true,
-        "visible": true,
-        "backgroundColor": "#0F1115"
+        "visible": true
       },
       {
         "label": "main",
@@ -29,16 +31,18 @@
         "title": "Harpia",
         "width": 1200,
         "height": 800,
+        "center": true,
         "minWidth": 820,
         "minHeight": 560,
         "resizable": true,
         "decorations": false,
         "visible": false,
-        "backgroundColor": "#0F1115"
+        "transparent": true,
+        "shadow": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' asset: https://asset.localhost data: blob:; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:* http://127.0.0.1:*",
+      "csp": "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' asset: https://asset.localhost https: http: data: blob:; media-src 'self' https: http: data: blob:; frame-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost https: http: wss: ws:",
       "devCsp": null
     }
   },

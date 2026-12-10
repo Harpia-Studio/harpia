@@ -13,7 +13,7 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 use crate::sealing::{
-    HostSecretStore, SealingError, check_regular_file_present, write_atomic_owner_only,
+    HostSecretStore, SealingError, VaultDomain, check_regular_file_present, write_atomic_owner_only,
 };
 
 pub type ResolvedSecretValues = (BTreeMap<String, Zeroizing<String>>, Vec<String>);
@@ -228,9 +228,12 @@ impl ScopedSecretStore {
 
         let aad = format!("scoped-secret:{id}:{name}");
         let sealed_value = match (binding, params.value.as_deref()) {
-            (SecretBindingKind::HostVault, Some(val)) => {
-                Some(self.sealer.seal(val.as_bytes(), &aad)?)
-            }
+            (SecretBindingKind::HostVault, Some(val)) => Some(self.sealer.seal_in_domain(
+                val.as_bytes(),
+                &aad,
+                VaultDomain::Secrets,
+                self.sealer.default_cipher(),
+            )?),
             (SecretBindingKind::HostVault, None) => Some(
                 existing_idx
                     .and_then(|i| file.entries[i].sealed_value.clone())
@@ -252,7 +255,7 @@ impl ScopedSecretStore {
             stage,
             exposure,
             binding,
-            external_ref: params.external_ref,
+            external_ref: params.external_ref.clone(),
             updated_at_ms: now,
         };
 
@@ -394,7 +397,10 @@ impl ScopedSecretStore {
                 && let Some(ref sealed_b64) = entry.sealed_value
             {
                 let aad = format!("scoped-secret:{}:{}", entry.meta.id, entry.meta.name);
-                let pt = self.sealer.unseal(sealed_b64, &aad)?;
+                let pt = self
+                    .sealer
+                    .unseal_in_domain(sealed_b64, &aad, VaultDomain::Secrets)
+                    .or_else(|_| self.sealer.unseal(sealed_b64, &aad))?;
                 let utf8 = std::str::from_utf8(&pt).map_err(|_| {
                     SecretStoreError::InvalidArg(format!(
                         "sealed secret '{name}' is not valid UTF-8"

@@ -298,7 +298,7 @@ export function CliVaultPane({
       ) : null}
 
       <Dialog open={auditEntry !== null} onOpenChange={(open) => !open && setAuditEntry(null)}>
-        <DialogContent surface="security" className="sm:max-w-lg">
+        <DialogContent surface="security" className="sm:max-w-[680px]">
           <DialogHeader>
             <DialogTitle>
               {auditEntry

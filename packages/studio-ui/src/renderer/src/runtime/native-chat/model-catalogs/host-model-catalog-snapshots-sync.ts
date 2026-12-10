@@ -124,9 +124,29 @@ function accountSettingsChanged(state: AppState, previous: AppState): boolean {
 
 /** Preload host-saved lists before chat pickers render, without starting CLIs: local after runtime/agent discovery, paired at connect/reconnect. Older hosts permit only saved-pick local agents or previously answered paired agents. Account/launch-setting changes invalidate and reload local lists. Returns unsubscribe. */
 export function installHostModelCatalogSnapshotsSync(): () => void {
-  void preloadLocal(false)
-  const stopLocal = subscribeLocalRuntimeCapabilitiesKnown(() => void preloadLocal(false))
-  const stopAgents = subscribeHostStructuredAgents(preloadHostsWithNewAgents)
+  // Defer initial saved-only model catalog preloading so startup hydration does not fire 5 RPCs immediately.
+  let initialPreloadCancelled = false
+  let initialPreloadFired = false
+  const initialPreloadTimer =
+    typeof window !== 'undefined'
+      ? window.setTimeout(() => {
+          if (!initialPreloadCancelled) {
+            initialPreloadFired = true
+            void preloadLocal(false)
+            preloadHostsWithNewAgents()
+          }
+        }, 1800)
+      : null
+  const stopLocal = subscribeLocalRuntimeCapabilitiesKnown(() => {
+    if (!initialPreloadCancelled && initialPreloadFired) {
+      void preloadLocal(false)
+    }
+  })
+  const stopAgents = subscribeHostStructuredAgents(() => {
+    if (!initialPreloadCancelled && initialPreloadFired) {
+      preloadHostsWithNewAgents()
+    }
+  })
   const contactStops = new Map<string, () => void>()
   const watchHosts = (
     state: AppState,
@@ -173,6 +193,10 @@ export function installHostModelCatalogSnapshotsSync(): () => void {
     }
   })
   return () => {
+    initialPreloadCancelled = true
+    if (initialPreloadTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(initialPreloadTimer)
+    }
     stopLocal()
     stopAgents()
     stopStatuses()
