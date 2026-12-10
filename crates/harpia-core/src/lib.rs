@@ -5793,7 +5793,7 @@ impl HarpiaRuntime {
                 .enumerate()
                 .map(|(idx, v)| harpia_protocol::CollabDecisionOptionInput {
                     id: None,
-                    label: format!("{}. {}", idx + 1, v.name),
+                    label: v.name.clone(),
                     description: v.description.clone(),
                     variant_index: Some(u32::try_from(idx + 1).unwrap_or(1)),
                 })

@@ -297,9 +297,9 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
         </div>
 
         {syncResult ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
-            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
-            <span>
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+            <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
+            <span className="min-w-0 break-all">
               Synced <strong>{syncResult.syncedSkills.join(', ')}</strong> to{' '}
               {syncResult.agentTargets.join(' & ')}
             </span>
