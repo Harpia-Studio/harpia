@@ -434,7 +434,9 @@ export const createLazyRateLimitSlice = createLazyZustandSlice<RateLimitSlice>({
     'fetchInactiveCodexAccountUsage'
   ],
   syncOverrides: (set) => ({
-    setRateLimitsFromPush: (rateLimits) => set({ rateLimits })
+    setRateLimitsFromPush: (rateLimits) => {
+      if (rateLimits) set({ rateLimits })
+    }
   })
 })
 

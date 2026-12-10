@@ -11,6 +11,7 @@ export function registerRateLimitIpcBridge(unsubs: (() => void)[]): void {
   const startupUpdates = new Map<string, AccountUsageUpdate>()
   unsubs.push(
     window.api.rateLimits.onUpdate((state) => {
+      if (!state) return
       if (initialSnapshotPending) {
         receivedPushBeforeInitialSnapshot = true
         startupUpdates.clear()
@@ -37,7 +38,7 @@ export function registerRateLimitIpcBridge(unsubs: (() => void)[]): void {
   void window.api.rateLimits.get().then(
     (state) => {
       initialSnapshotPending = false
-      if (active && !receivedPushBeforeInitialSnapshot) {
+      if (active && state && !receivedPushBeforeInitialSnapshot) {
         useAppStore
           .getState()
           .setRateLimitsFromPush(applyAccountUsageUpdates(state, [...startupUpdates.values()]))

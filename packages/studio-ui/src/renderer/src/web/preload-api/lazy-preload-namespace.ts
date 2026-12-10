@@ -1,3 +1,5 @@
+import { getFallbackResult } from './web-fallback-api'
+
 type AnyFn = (...args: unknown[]) => unknown
 
 /**
@@ -28,6 +30,15 @@ export function createLazyPreloadNamespace<T extends Record<string, unknown>>(
   }
 
   return new Proxy({} as T, {
+    has(_target, prop) {
+      if (typeof prop === 'symbol' || prop === 'then') {
+        return false
+      }
+      if (resolved) {
+        return prop in resolved
+      }
+      return true
+    },
     get(_target, prop) {
       if (typeof prop === 'symbol' || prop === 'then') {
         return undefined
@@ -67,6 +78,9 @@ export function createLazyPreloadNamespace<T extends Record<string, unknown>>(
           const fn = ns[prop as keyof T]
           if (typeof fn === 'function') {
             return (fn as AnyFn).apply(ns, args)
+          }
+          if (!(prop in ns)) {
+            return getFallbackResult([prop], args)
           }
           return fn
         })
