@@ -64,6 +64,11 @@ const AgentSecretApprovalDialog = lazy(() =>
     default: m.AgentSecretApprovalDialog
   }))
 )
+const ManagedSudoApprovalDialog = lazy(() =>
+  import('./components/settings/secrets-vault/ManagedSudoApprovalDialog').then((m) => ({
+    default: m.ManagedSudoApprovalDialog
+  }))
+)
 const SkillFreshnessNudge = lazy(() =>
   import('./components/skills/freshness/SkillFreshnessNudge').then((m) => ({
     default: m.SkillFreshnessNudge
@@ -206,6 +211,7 @@ function App(): React.JSX.Element {
                 {backgroundSurfacesReady ? (
                   <Suspense fallback={null}>
                     <AgentSecretApprovalDialog />
+                    <ManagedSudoApprovalDialog />
                   </Suspense>
                 ) : null}
               </LinkRoutingPreferenceDialogProvider>

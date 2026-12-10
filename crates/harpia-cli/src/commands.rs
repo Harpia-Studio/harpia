@@ -438,6 +438,42 @@ pub enum ArtifactsAction {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum SudoAction {
+    /// Show Managed Sudo session status, rule count, and OS sudo cache warning
+    Status,
+    /// List pre-authorized Managed Sudo rules (read-only; add/delete in Harpia UI)
+    Rules,
+    /// Classify a sudo command against Harpia policy without executing it
+    Classify {
+        /// Executable name or trusted absolute path
+        executable: String,
+        /// Command arguments (pass after `--`)
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+    /// Lock and immediately zeroize the encrypted RAM sudo session
+    Lock,
+    /// Run a command through Harpia Managed Sudo (auto-runs pre-authorized or prompts Harpia modal)
+    Run {
+        /// Optional working directory
+        #[arg(long)]
+        cwd: Option<String>,
+        /// Optional requester label (e.g. agent name)
+        #[arg(long)]
+        requester: Option<String>,
+        /// Optional workspace ID
+        #[arg(long)]
+        workspace_id: Option<String>,
+        /// Output full structured JSON instead of raw stdout/stderr
+        #[arg(long)]
+        json: bool,
+        /// Executable and arguments (pass after `--`, e.g. `harpia sudo run -- systemctl status nginx`)
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum CliVaultAction {
     /// List sealed CLI profiles
     List,
@@ -1734,6 +1770,115 @@ pub async fn handle_artifacts(
                 false,
             )
             .await
+        }
+    }
+}
+
+pub async fn handle_sudo(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: SudoAction,
+) -> ExitCode {
+    match action {
+        SudoAction::Status => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "vault.sudo.status",
+                serde_json::json!({}),
+                false,
+            )
+            .await
+        }
+        SudoAction::Rules => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "vault.sudo.rules.list",
+                serde_json::json!({}),
+                false,
+            )
+            .await
+        }
+        SudoAction::Classify { executable, args } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "vault.sudo.classify",
+                serde_json::json!({
+                    "executable": executable,
+                    "args": args
+                }),
+                false,
+            )
+            .await
+        }
+        SudoAction::Lock => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "vault.sudo.lock",
+                serde_json::json!({}),
+                false,
+            )
+            .await
+        }
+        SudoAction::Run {
+            cwd,
+            requester,
+            workspace_id,
+            json,
+            command,
+        } => {
+            let Some((executable, args)) = command.split_first() else {
+                eprintln!("error: missing executable after `--`");
+                return ExitCode::FAILURE;
+            };
+            match call_rpc_raw_with_timeout(
+                runtime,
+                url,
+                "vault.sudo.run",
+                serde_json::json!({
+                    "executable": executable,
+                    "args": args,
+                    "cwd": cwd,
+                    "requester": requester,
+                    "workspaceId": workspace_id
+                }),
+                false,
+                Duration::from_secs(330),
+            )
+            .await
+            {
+                Ok(val) => {
+                    if json {
+                        if print_json(&val) != ExitCode::SUCCESS {
+                            return ExitCode::FAILURE;
+                        }
+                    } else {
+                        if let Some(stdout) = val.get("stdout").and_then(|v| v.as_str())
+                            && !stdout.is_empty()
+                        {
+                            print!("{stdout}");
+                        }
+                        if let Some(stderr) = val.get("stderr").and_then(|v| v.as_str())
+                            && !stderr.is_empty()
+                        {
+                            eprint!("{stderr}");
+                        }
+                    }
+                    let code = val.get("exitCode").and_then(|v| v.as_i64()).unwrap_or(-1);
+                    if code == 0 {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::from(u8::try_from(code).unwrap_or(1))
+                    }
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    ExitCode::FAILURE
+                }
+            }
         }
     }
 }

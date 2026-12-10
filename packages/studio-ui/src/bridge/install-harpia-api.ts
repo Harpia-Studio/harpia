@@ -382,6 +382,30 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
         return { ok: true, value: entries }
       }
     }),
+    managedSudo: {
+      status: () => transport.call('vault.sudo.status', {}),
+      setEnabled: (enabled: boolean) => transport.call('vault.sudo.set_enabled', { enabled }),
+      unlock: (params: Record<string, unknown>) => transport.call('vault.sudo.unlock', params),
+      lock: () => transport.call('vault.sudo.lock', {}),
+      listRules: () => transport.call('vault.sudo.rules.list', {}),
+      addRule: (params: Record<string, unknown>) => transport.call('vault.sudo.rules.add', params),
+      deleteRule: (id: string) => transport.call('vault.sudo.rules.delete', { id }),
+      toggleRule: (id: string, enabled: boolean) =>
+        transport.call('vault.sudo.rules.toggle', { id, enabled }),
+      classify: (params: Record<string, unknown>) => transport.call('vault.sudo.classify', params),
+      listPendingApprovals: () => transport.call('vault.sudo.pending.list', {}),
+      respondApproval: (params: Record<string, unknown>) =>
+        transport.call('vault.sudo.pending.respond', params),
+      onApprovalRequested: (listener: (request: unknown) => void) =>
+        transport.subscribe?.('vault.sudo.approval_requested', (evt) => listener(evt.payload)) ??
+        (() => {}),
+      onApprovalResolved: (listener: (payload: unknown) => void) =>
+        transport.subscribe?.('vault.sudo.approval_resolved', (evt) => listener(evt.payload)) ??
+        (() => {}),
+      onSessionChanged: (listener: (payload: unknown) => void) =>
+        transport.subscribe?.('vault.sudo.session_changed', (evt) => listener(evt.payload)) ??
+        (() => {})
+    },
     linear: patchNs('linear', {
       onLinkedIssueUpdated: () => () => {}
     }),

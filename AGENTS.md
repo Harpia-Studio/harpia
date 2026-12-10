@@ -19,6 +19,15 @@ See [`docs/architecture.md`](./docs/architecture.md) for the canonical monorepo 
 - Generate TypeScript protocol types from `crates/harpia-protocol` rather than duplicating schemas by hand.
 - Keep changes minimal, typed, and well-tested (`cargo fmt`, `cargo clippy`, `cargo test`, TypeScript strict mode).
 
+## Privacy, Cryptography & Protection
+
+Always prioritize user privacy, cryptography, and defense-in-depth protection wherever it is useful, necessary, and delivers real security value without degrading performance:
+
+- **Seal sensitive data at rest and in memory:** Encrypt secrets, credentials, tokens, policy stores, and sensitive session state with authenticated encryption (`AES-256-GCM` with per-purpose HKDF keys and bound AAD via `harpia-vault::sealing::HostSecretStore`), and wrap sensitive material in `Zeroizing` so plaintext is wiped immediately after use.
+- **Post-quantum readiness:** Prefer 256-bit symmetric cryptography (`AES-256-GCM`, `SHA-256`, `HKDF-SHA256`, `HMAC-SHA256`) and Harpia's hybrid post-quantum key exchange/transport primitives wherever key exchange or remote channels are involved.
+- **Least privilege & fail-closed boundaries:** Never expose raw credentials, unrestricted elevation (`sudo`), or unvalidated shell interpolation (`sh -c`) to autonomous agents. Enforce structured `argv[]` allowlists, hard denylists, single-use payload-bound approval grants, atomic `0o600` files, and tamper-evident audit logging.
+- **Pragmatic performance:** Apply cryptography at security boundaries (vault storage, session credentials, policy integrity, remote transport, audit chains); never add redundant crypto overhead on hot non-sensitive UI or rendering paths.
+
 ## Post-Quantum Security Standard
 
 See [`docs/post-quantum-security.md`](./docs/post-quantum-security.md) for the full threat model, approved primitives, protocol specification, and phased rollout. Design every security, auth, transport, vault, sync, update, and collaboration feature to survive **Harvest Now, Decrypt Later (HNDL)** and future **Cryptographically Relevant Quantum Computers (CRQC)** from day one:
