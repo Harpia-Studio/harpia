@@ -1544,6 +1544,11 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "list native Harpia UI Studio and Database Diagram playbooks",
     ),
     (
+        "studio.preview.stage",
+        AgentPolicyTier::AutoAllow,
+        "stage an isolated sandboxed HTML artifact preview on local loopback",
+    ),
+    (
         "studio.playbook.get",
         AgentPolicyTier::AutoAllow,
         "read native Harpia UI Studio or Database Diagram workflow playbook",

@@ -118,9 +118,25 @@ export function generateBridgeToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+export function getDistinctVariantOptions<T extends { variantIndex?: number | null }>(
+  options?: T[] | null
+): T[] {
+  if (!options || options.length === 0) return []
+  const byIdx = new Map<number, T>()
+  for (const opt of options) {
+    if (typeof opt.variantIndex === 'number' && Number.isInteger(opt.variantIndex)) {
+      if (!byIdx.has(opt.variantIndex)) {
+        byIdx.set(opt.variantIndex, opt)
+      }
+    }
+  }
+  return byIdx.size >= 2 ? Array.from(byIdx.values()) : []
+}
+
 /**
  * Appends a lightweight, token-authenticated postMessage bridge inside sandboxed HTML
  * preview srcdoc:
+ * - Exposes `window.__HARPIA_BRIDGE_TOKEN__` and captures uncaught runtime errors
  * - Syncs `/ui-explore` variants bidirectionally (`1-N` buttons & keyboard shortcuts)
  * - Supports `harpia:inspect-rect` so dragging a selection box or dropping a pin captures
  *   the underlying DOM element tag, compact selector, and text snippet for AI consumption.
@@ -136,14 +152,30 @@ export function withInteractiveVariantBridge(
       : 0
   const safeToken = (bridgeToken ?? '').replace(/[^a-fA-F0-9_-]/g, '').slice(0, 64)
 
-  const bridge = `<script>(function(){var TOKEN=${JSON.stringify(safeToken)};var currentVariant=${safeInit};function buildSelector(el){if(!el||!el.tagName)return null;var colRow=el.closest?el.closest('[data-column]'):null;if(colRow){var dt=colRow.getAttribute('data-table');var dc=colRow.getAttribute('data-column');if(dt&&dc)return 'table:'+dt+'.'+dc;}var tbl=el.closest?el.closest('[data-table]'):null;if(tbl){var tn=tbl.getAttribute('data-table');if(tn)return 'table:'+tn;}var parts=[];var node=el;for(var d=0;d<4&&node&&node.nodeType===1;d++){var tag=node.tagName.toLowerCase();if(tag==='html'||tag==='body')break;var seg=tag;if(node.id&&/^[a-zA-Z0-9_-]{1,40}$/.test(node.id)){seg+='#'+node.id;parts.unshift(seg);break;}if(node.className&&typeof node.className==='string'){var cls=node.className.trim().split(/\\s+/).filter(function(c){return /^[a-zA-Z0-9_-]{1,32}$/.test(c);}).slice(0,2);if(cls.length)seg+='.'+cls.join('.');}parts.unshift(seg);node=node.parentElement;}return parts.join(' > ').slice(0,180)||null;}function extractText(el){if(!el)return null;var colRow=el.closest?el.closest('[data-column]'):null;var target=colRow||el;var txt=(target.innerText||target.getAttribute&&target.getAttribute('aria-label')||target.getAttribute&&target.getAttribute('placeholder')||'').replace(/\\s+/g,' ').trim();return txt?txt.slice(0,180):null;}function selectVariant(n){if(!n)return;currentVariant=n;var target=document.querySelector('[data-variant="'+n+'"],[data-v="'+n+'"],button[data-index="'+(n-1)+'"]');if(target&&typeof target.click==='function'){target.click();return;}window.dispatchEvent(new KeyboardEvent('keydown',{key:String(n),code:'Digit'+n,bubbles:true}));}window.addEventListener('message',function(e){if(!e||!e.data||typeof e.data!=='object')return;if(e.data.type==='harpia:select-variant'){selectVariant(Number(e.data.variant));return;}if(e.data.type==='harpia:inspect-rect'){var cx=Math.max(0,Math.min(window.innerWidth-1,(Number(e.data.xRatio)||0)*window.innerWidth));var cy=Math.max(0,Math.min(window.innerHeight-1,(Number(e.data.yRatio)||0)*window.innerHeight));var el=document.elementFromPoint(cx,cy);window.parent.postMessage({type:'harpia:inspect-result',bridgeToken:TOKEN,reqId:e.data.reqId,domSelector:buildSelector(el),elementTag:el&&el.tagName?el.tagName.toLowerCase():null,elementText:extractText(el),detectedVariant:currentVariant||null},'*');}});document.addEventListener('click',function(e){var btn=e.target&&e.target.closest?e.target.closest('[data-variant],[data-v]'):null;if(btn){var raw=btn.getAttribute('data-variant')||btn.getAttribute('data-v');var n=Number.parseInt(raw||'',10);if(Number.isFinite(n)&&n>=1&&n<=9){currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}}},true);window.addEventListener('keydown',function(e){if(e.key>='1'&&e.key<='9'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){var tag=e.target&&e.target.tagName?e.target.tagName.toLowerCase():'';if(tag==='input'||tag==='textarea')return;var n=Number.parseInt(e.key,10);currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}});if(${safeInit}>0){window.addEventListener('load',function(){setTimeout(function(){selectVariant(${safeInit});},60);});}})();</script>`
+  const earlyHeadScript = `<script>(function(){var TOKEN=${JSON.stringify(safeToken)};window.__HARPIA_BRIDGE_TOKEN__=TOKEN;window.addEventListener('error',function(e){try{window.parent.postMessage({type:'harpia:artifact-error',bridgeToken:TOKEN,message:String(e&&e.message||'Script error'),line:Number(e&&e.lineno||0)},'*');}catch(_){}});window.addEventListener('unhandledrejection',function(e){try{var r=e&&e.reason;window.parent.postMessage({type:'harpia:artifact-error',bridgeToken:TOKEN,message:String(r&&r.message?r.message:r||'Unhandled promise rejection'),line:0},'*');}catch(_){}});})();</script>`
 
-  const lower = html.toLowerCase()
+  const bridge = `<script>(function(){var TOKEN=${JSON.stringify(safeToken)};var currentVariant=${safeInit};function buildSelector(el){if(!el||!el.tagName)return null;var colRow=el.closest?el.closest('[data-column]'):null;if(colRow){var dt=colRow.getAttribute('data-table');var dc=colRow.getAttribute('data-column');if(dt&&dc)return 'table:'+dt+'.'+dc;}var tbl=el.closest?el.closest('[data-table]'):null;if(tbl){var tn=tbl.getAttribute('data-table');if(tn)return 'table:'+tn;}var parts=[];var node=el;for(var d=0;d<4&&node&&node.nodeType===1;d++){var tag=node.tagName.toLowerCase();if(tag==='html'||tag==='body')break;var seg=tag;if(node.id&&/^[a-zA-Z0-9_-]{1,40}$/.test(node.id)){seg+='#'+node.id;parts.unshift(seg);break;}if(node.className&&typeof node.className==='string'){var cls=node.className.trim().split(/\\s+/).filter(function(c){return /^[a-zA-Z0-9_-]{1,32}$/.test(c);}).slice(0,2);if(cls.length)seg+='.'+cls.join('.');}parts.unshift(seg);node=node.parentElement;}return parts.join(' > ').slice(0,180)||null;}function extractText(el){if(!el)return null;var colRow=el.closest?el.closest('[data-column]'):null;var target=colRow||el;var txt=(target.innerText||target.getAttribute&&target.getAttribute('aria-label')||target.getAttribute&&target.getAttribute('placeholder')||'').replace(/\\s+/g,' ').trim();return txt?txt.slice(0,180):null;}function selectVariant(n){if(!n)return;currentVariant=n;var target=document.querySelector('[data-variant="'+n+'"],[data-v="'+n+'"],button[data-index="'+(n-1)+'"]');if(target&&typeof target.click==='function'){target.click();return;}window.dispatchEvent(new KeyboardEvent('keydown',{key:String(n),code:'Digit'+n,bubbles:true}));}window.addEventListener('message',function(e){if(!e||!e.data||typeof e.data!=='object')return;if(e.data.type==='harpia:select-variant'){selectVariant(Number(e.data.variant));return;}if(e.data.type==='harpia:inspect-rect'){if(document.documentElement&&document.documentElement.getAttribute('data-harpia-artifact')==='ui-explore')return;var cx=Math.max(0,Math.min(window.innerWidth-1,(Number(e.data.xRatio)||0)*window.innerWidth));var cy=Math.max(0,Math.min(window.innerHeight-1,(Number(e.data.yRatio)||0)*window.innerHeight));var el=document.elementFromPoint(cx,cy);window.parent.postMessage({type:'harpia:inspect-result',bridgeToken:TOKEN,reqId:e.data.reqId,domSelector:buildSelector(el),elementTag:el&&el.tagName?el.tagName.toLowerCase():null,elementText:extractText(el),detectedVariant:currentVariant||null},'*');}});document.addEventListener('click',function(e){var btn=e.target&&e.target.closest?e.target.closest('[data-variant],[data-v]'):null;if(btn){var raw=btn.getAttribute('data-variant')||btn.getAttribute('data-v');var n=Number.parseInt(raw||'',10);if(Number.isFinite(n)&&n>=1&&n<=9){currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}}},true);window.addEventListener('keydown',function(e){if(e.key>='1'&&e.key<='9'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){var tag=e.target&&e.target.tagName?e.target.tagName.toLowerCase():'';if(tag==='input'||tag==='textarea'||tag==='select')return;var n=Number.parseInt(e.key,10);currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}});if(${safeInit}>0){window.addEventListener('load',function(){setTimeout(function(){selectVariant(${safeInit});},60);});}})();</script>`
+
+  let out = html
+  const lowerHead = out.toLowerCase()
+  const openHead = lowerHead.indexOf('<head')
+  if (openHead !== -1) {
+    const headCloseBracket = out.indexOf('>', openHead)
+    if (headCloseBracket !== -1) {
+      out = `${out.slice(0, headCloseBracket + 1)}${earlyHeadScript}${out.slice(headCloseBracket + 1)}`
+    } else {
+      out = `${earlyHeadScript}${out}`
+    }
+  } else {
+    out = `${earlyHeadScript}${out}`
+  }
+
+  const lower = out.toLowerCase()
   const closeBody = lower.lastIndexOf('</body>')
   if (closeBody !== -1) {
-    return `${html.slice(0, closeBody)}${bridge}${html.slice(closeBody)}`
+    return `${out.slice(0, closeBody)}${bridge}${out.slice(closeBody)}`
   }
-  return `${html}${bridge}`
+  return `${out}${bridge}`
 }
 
 export function formatAnnotationSummaryLine(ann: CollabAnnotationRecord): string {

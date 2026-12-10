@@ -2268,15 +2268,17 @@ pub fn render_db_diagram(
   window.addEventListener('message', (ev) => {{
     const data = ev && ev.data;
     if (!data || typeof data !== 'object') return;
-    if (data.type === 'harpia:set-variant' && typeof data.variant === 'number') {{
+    if ((data.type === 'harpia:set-variant' || data.type === 'harpia:select-variant') && typeof data.variant === 'number') {{
       setView(data.variant, false);
     }}
     if (data.type === 'harpia:inspect-rect') {{
       let selector = 'db-canvas';
       let text = PAYLOAD.title;
       try {{
-        const px = Math.round((data.x || 0) * window.innerWidth);
-        const py = Math.round((data.y || 0) * window.innerHeight);
+        const rx = typeof data.xRatio === 'number' ? data.xRatio : (typeof data.x === 'number' ? data.x : 0);
+        const ry = typeof data.yRatio === 'number' ? data.yRatio : (typeof data.y === 'number' ? data.y : 0);
+        const px = Math.round(rx * window.innerWidth);
+        const py = Math.round(ry * window.innerHeight);
         const el = document.elementFromPoint(px, py);
         const colRow = el && el.closest ? el.closest('[data-column]') : null;
         const tableEl = el && el.closest ? el.closest('[data-table]') : null;
@@ -2292,12 +2294,18 @@ pub fn render_db_diagram(
         }}
       }} catch (_) {{}}
       try {{
+        const reqId = data.reqId || data.requestId || '';
         window.parent.postMessage({{
           type: 'harpia:inspect-result',
-          requestId: data.requestId,
+          bridgeToken: window.__HARPIA_BRIDGE_TOKEN__ || data.token || '',
+          reqId: reqId,
+          requestId: reqId,
           token: data.token,
+          domSelector: selector,
           selector: selector,
+          elementText: text,
           text: text,
+          detectedVariant: activeView,
           variant: activeView
         }}, '*');
       }} catch (_) {{}}

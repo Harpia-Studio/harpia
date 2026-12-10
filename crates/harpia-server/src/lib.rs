@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use axum::body::Bytes;
 use axum::extract::ws::close_code;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -283,26 +283,38 @@ async fn host_guard_middleware(req: Request, next: Next) -> Response {
     if let Err(forbidden) = check_host_header(req.headers()) {
         return forbidden;
     }
-    let is_api = req.uri().path().starts_with("/api/");
+    let path = req.uri().path().to_owned();
+    let is_api = path.starts_with("/api/");
+    let is_studio_preview = path.starts_with("/studio/preview/");
     let mut resp = next.run(req).await;
     let headers = resp.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:* ws://localhost:* ws://[::1]:* wss://127.0.0.1:* wss://localhost:* wss://[::1]:*",
-        ),
-    );
-    if is_api {
+    if is_studio_preview {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob: https: http:; font-src data:; media-src data: blob: https: http:; connect-src 'none'; form-action 'none'; frame-src blob: data:; frame-ancestors 'self' tauri://localhost https://tauri.localhost http://tauri.localhost http://127.0.0.1:* http://localhost:*",
+            ),
+        );
+    } else {
+        headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; frame-src 'self' data: blob: http://127.0.0.1:* http://localhost:*; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; connect-src 'self' https: http: wss: ws:",
+            ),
+        );
+        if is_api {
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
     }
     resp
 }
@@ -414,6 +426,7 @@ fn build_router_inner(
             post(rpc_handler).layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES)),
         )
         .route("/ws", get(ws_handler))
+        .route("/studio/preview/{token}", get(studio_preview_handler))
         .route(
             "/collab/review/{token}",
             get(collab_review::review_page_handler),
@@ -492,6 +505,7 @@ where
             source,
         })?;
     let local_addr = listener.local_addr().map_err(ServerError::LocalAddr)?;
+    runtime.set_preview_server_base_url(format!("http://{local_addr}"));
     let router = build_router_with_security(runtime, web_dir, security);
 
     let handle = tokio::spawn(async move {
@@ -515,6 +529,7 @@ pub async fn start_agent_control_server(
             source,
         })?;
     let local_addr = listener.local_addr().map_err(ServerError::LocalAddr)?;
+    runtime.set_preview_server_base_url(format!("http://{local_addr}"));
     let router = build_router_with_auth(runtime, None, ServerAuthMode::AgentControlToken(token));
     let handle = tokio::spawn(async move { axum::serve(listener, router).await });
     Ok((local_addr, handle))
@@ -556,6 +571,21 @@ async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
         channel: state.runtime.channel().as_str(),
         protocol_version: PROTOCOL_VERSION,
     })
+}
+
+async fn studio_preview_handler(
+    AxumPath(token): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Response {
+    let Some(html) = state.runtime.get_staged_preview_html(&token) else {
+        return (StatusCode::NOT_FOUND, "preview expired or not found").into_response();
+    };
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        html,
+    )
+        .into_response()
 }
 
 fn parse_rpc_payload(bytes: &[u8]) -> Result<RpcRequest, RpcResponse> {
@@ -984,5 +1014,59 @@ mod tests {
                 Some(RpcErrorCode::InvalidParams)
             );
         }
+    }
+
+    #[tokio::test]
+    async fn studio_preview_route_serves_isolated_csp_and_fails_closed_on_unknown_tokens() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let tok = generate_bearer_token();
+        assert!(tok.is_ok());
+        let dir = std::env::temp_dir().join(format!("harpia-srv-preview-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let rt = Arc::new(HarpiaRuntime::new(
+            harpia_protocol::AppChannel::Dev,
+            dir.clone(),
+        ));
+        let started = start_agent_control_server(Arc::clone(&rt), "test-tok".to_owned()).await;
+        assert!(started.is_ok());
+        if let Ok((addr, handle)) = started {
+            let (preview_tok, url) = rt.stage_preview_html(
+                "<!DOCTYPE html><html><body>PREVIEW_OK</body></html>".to_owned(),
+            );
+            assert_eq!(
+                url.as_deref(),
+                Some(format!("http://{addr}/studio/preview/{preview_tok}").as_str())
+            );
+
+            // 1. Valid staged token serves 200 OK with isolated preview CSP and no X-Frame-Options: DENY.
+            if let Ok(mut stream) = tokio::net::TcpStream::connect(addr).await {
+                let req = format!(
+                    "GET /studio/preview/{preview_tok} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(req.as_bytes()).await;
+                let mut raw = String::new();
+                let _ = stream.read_to_string(&mut raw).await;
+                assert!(raw.starts_with("HTTP/1.1 200 OK"), "got: {raw}");
+                assert!(raw.contains("PREVIEW_OK"));
+                assert!(raw.contains("connect-src 'none'"));
+                assert!(raw.contains("script-src 'unsafe-inline' blob:"));
+                assert!(!raw.to_ascii_lowercase().contains("x-frame-options: deny"));
+            }
+
+            // 2. Unknown / malformed token fails closed with 404.
+            if let Ok(mut stream) = tokio::net::TcpStream::connect(addr).await {
+                let req = format!(
+                    "GET /studio/preview/not-a-valid-token HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(req.as_bytes()).await;
+                let mut raw = String::new();
+                let _ = stream.read_to_string(&mut raw).await;
+                assert!(raw.starts_with("HTTP/1.1 404"), "expected 404, got: {raw}");
+            }
+
+            handle.abort();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

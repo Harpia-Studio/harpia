@@ -218,6 +218,8 @@ pub struct HarpiaRuntime {
     hub_host: Arc<HubHostManager>,
     hub_pq: Arc<Mutex<Option<Arc<HubPqClient>>>>,
     agent_control: Arc<crate::agent_control::AgentControlEngine>,
+    preview_server_base_url: Arc<RwLock<Option<String>>>,
+    staged_previews: Arc<Mutex<std::collections::VecDeque<(String, String)>>>,
     event_tx: tokio::sync::broadcast::Sender<PushEvent>,
     event_seq: Arc<AtomicU64>,
 }
@@ -273,9 +275,51 @@ impl HarpiaRuntime {
             hub_host: Arc::new(HubHostManager::new()),
             hub_pq: Arc::new(Mutex::new(None)),
             agent_control: Arc::new(crate::agent_control::AgentControlEngine::new()),
+            preview_server_base_url: Arc::new(RwLock::new(None)),
+            staged_previews: Arc::new(Mutex::new(std::collections::VecDeque::new())),
             event_tx,
             event_seq: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub fn set_preview_server_base_url(&self, base_url: String) {
+        if let Ok(mut guard) = self.preview_server_base_url.write() {
+            *guard = Some(base_url.trim_end_matches('/').to_owned());
+        }
+    }
+
+    pub fn stage_preview_html(&self, html: String) -> (String, Option<String>) {
+        // 256-bit unguessable token (two UUID v4s = 64 hex chars).
+        let token = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        if let Ok(mut guard) = self.staged_previews.lock() {
+            guard.push_back((token.clone(), html));
+            while guard.len() > 24 {
+                guard.pop_front();
+            }
+        }
+        let url = self
+            .preview_server_base_url
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+            .map(|base| format!("{base}/studio/preview/{token}"));
+        (token, url)
+    }
+
+    pub fn get_staged_preview_html(&self, token: &str) -> Option<String> {
+        if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let guard = self.staged_previews.lock().ok()?;
+        guard
+            .iter()
+            .rev()
+            .find(|(k, _)| crate::agent_control::constant_time_eq(k.as_bytes(), token.as_bytes()))
+            .map(|(_, html)| html.clone())
     }
 
     pub fn emit_event(&self, topic: impl Into<String>, payload: serde_json::Value) {
@@ -1522,6 +1566,7 @@ impl HarpiaRuntime {
             "studio.db.introspect" => self.handle_studio_db_introspect(req),
             "studio.db.diff" => self.handle_studio_db_diff(req),
             "studio.db.renderDiagram" => self.handle_studio_db_render_diagram(req),
+            "studio.preview.stage" => self.handle_studio_preview_stage(req),
             "vault.status" => match self.vault() {
                 Ok(v) => serialize_ok(req.id, &v.status()),
                 Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
@@ -5561,7 +5606,16 @@ impl HarpiaRuntime {
         }
     }
 
-    fn handle_studio_ui_build_show(&self, req: RpcRequest) -> RpcResponse {
+    fn handle_studio_ui_build_show(&self, mut req: RpcRequest) -> RpcResponse {
+        // Accept `dataJson` passed either as a JSON string OR directly as a JSON object/array.
+        if let Some(obj) = req.params.as_object_mut()
+            && let Some(dj) = obj.get("dataJson")
+            && !dj.is_string()
+            && !dj.is_null()
+            && let Ok(serialized) = serde_json::to_string(dj)
+        {
+            obj.insert("dataJson".to_owned(), serde_json::Value::String(serialized));
+        }
         let params: harpia_protocol::UiShowBuildParams = match serde_json::from_value(req.params) {
             Ok(p) => p,
             Err(err) => {
@@ -5582,13 +5636,13 @@ impl HarpiaRuntime {
                     id: None,
                     label: "Looks great (Approve)".to_owned(),
                     description: Some("Approve this UI direction as shown".to_owned()),
-                    variant_index: Some(1),
+                    variant_index: None,
                 },
                 harpia_protocol::CollabDecisionOptionInput {
                     id: None,
                     label: "Needs changes (see area notes)".to_owned(),
                     description: Some("Request revisions using spatial area notes".to_owned()),
-                    variant_index: Some(1),
+                    variant_index: None,
                 },
             ];
             match self.share_studio_artifact_to_collab(
@@ -5708,13 +5762,13 @@ impl HarpiaRuntime {
                         id: None,
                         label: "Approve schema changes & generate migration".to_owned(),
                         description: Some("Sign off on the Before -> After DB diff".to_owned()),
-                        variant_index: Some(1),
+                        variant_index: None,
                     },
                     harpia_protocol::CollabDecisionOptionInput {
                         id: None,
                         label: "Revise schema (see table/column area notes)".to_owned(),
                         description: Some("Iterate on schema diagram before migration".to_owned()),
-                        variant_index: Some(1),
+                        variant_index: None,
                     },
                 ]
             } else {
@@ -5723,13 +5777,13 @@ impl HarpiaRuntime {
                         id: None,
                         label: "Approve new database schema".to_owned(),
                         description: Some("Proceed to create entities & migrations".to_owned()),
-                        variant_index: Some(1),
+                        variant_index: None,
                     },
                     harpia_protocol::CollabDecisionOptionInput {
                         id: None,
                         label: "Revise tables/relations (see notes)".to_owned(),
                         description: Some("Update ERD before coding".to_owned()),
-                        variant_index: Some(1),
+                        variant_index: None,
                     },
                 ]
             };
@@ -5755,6 +5809,30 @@ impl HarpiaRuntime {
             }
         }
         serialize_ok(req.id, &rendered)
+    }
+
+    fn handle_studio_preview_stage(&self, req: RpcRequest) -> RpcResponse {
+        let html = req
+            .params
+            .get("html")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if html.is_empty() {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                "html cannot be empty".to_owned(),
+            );
+        }
+        if html.len() > 8 * 1024 * 1024 {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                "html preview exceeds 8 MiB limit".to_owned(),
+            );
+        }
+        let (token, url) = self.stage_preview_html(html.to_owned());
+        serialize_ok(req.id, &serde_json::json!({ "token": token, "url": url }))
     }
 
     fn handle_hub_host_start(&self, req: RpcRequest) -> RpcResponse {
