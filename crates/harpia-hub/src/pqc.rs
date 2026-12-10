@@ -14,15 +14,14 @@ use ed25519_dalek::{
 };
 use hkdf::Hkdf;
 use ml_dsa::{
-    KeyExport as MlDsaKeyExport, KeyInit as MlDsaKeyInit, Keypair as MlDsaKeypair, MlDsa87,
-    Signature as MlDsaSignature, SignatureEncoding as MlDsaSignatureEncoding,
-    SigningKey as MlDsaSigningKey, VerifyingKey as MlDsaVerifyingKey,
+    KeyExport as MlDsaKeyExport, Keypair as MlDsaKeypair, MlDsa87, Signature as MlDsaSignature,
+    SignatureEncoding as MlDsaSignatureEncoding, SigningKey as MlDsaSigningKey,
+    VerifyingKey as MlDsaVerifyingKey,
 };
 use ml_kem::{
     Ciphertext as MlKemCiphertext, Decapsulate, DecapsulationKey, Encapsulate, EncapsulationKey,
     Kem, MlKem1024,
 };
-use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha384};
 use subtle::ConstantTimeEq;
@@ -99,7 +98,13 @@ pub fn sha384_hex(data: &[u8]) -> String {
 }
 
 fn fill_random_bytes(dest: &mut [u8]) {
-    rand::thread_rng().fill_bytes(dest);
+    if getrandom::fill(dest).is_err() {
+        // Fallback entropy mix from UUIDv4 OS RNG if getrandom ever fails transiently
+        for chunk in dest.chunks_mut(16) {
+            let u = uuid::Uuid::new_v4();
+            chunk.copy_from_slice(&u.as_bytes()[..chunk.len()]);
+        }
+    }
 }
 
 fn decode_b64(input: &str, field: &str) -> Result<Vec<u8>, PqcError> {
@@ -911,12 +916,12 @@ impl PqChannel {
         let cipher =
             Aes256Gcm::new_from_slice(&*self.send_key).map_err(|_| PqcError::EncryptFailed)?;
         let nonce_bytes = Self::compute_nonce(&self.send_iv, next_seq);
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce = Nonce::from(nonce_bytes);
         let aad = self.compute_aad(self.send_direction(), next_seq);
 
         let ciphertext = cipher
             .encrypt(
-                nonce,
+                &nonce,
                 Payload {
                     msg: plaintext,
                     aad: &aad,
@@ -951,12 +956,12 @@ impl PqChannel {
         let cipher =
             Aes256Gcm::new_from_slice(&*self.recv_key).map_err(|_| PqcError::DecryptFailed)?;
         let nonce_bytes = Self::compute_nonce(&self.recv_iv, envelope.seq);
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce = Nonce::from(nonce_bytes);
         let aad = self.compute_aad(self.recv_direction(), envelope.seq);
 
         let plaintext = cipher
             .decrypt(
-                nonce,
+                &nonce,
                 Payload {
                     msg: &ciphertext,
                     aad: &aad,

@@ -809,6 +809,21 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "read vault posture metadata",
     ),
     (
+        "vault.pqc.status",
+        AgentPolicyTier::AutoAllow,
+        "read post-quantum cryptography posture metadata",
+    ),
+    (
+        "vault.pqc.identity",
+        AgentPolicyTier::AutoAllow,
+        "read host public post-quantum identity bundle",
+    ),
+    (
+        "vault.audit.verify",
+        AgentPolicyTier::AutoAllow,
+        "verify tamper-evident audit log chain and PQC anchor",
+    ),
+    (
         "vault.secret.list",
         AgentPolicyTier::AutoAllow,
         "list secret metadata only (no values)",

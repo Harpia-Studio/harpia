@@ -356,6 +356,16 @@ impl AgentProcessSupervisor {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Strip ambient cloud/AI/loader secrets from inherited host env before injecting
+        // only explicitly scoped agent variables.
+        for (k, _) in std::env::vars() {
+            if harpia_protocol::should_strip_env_key(
+                &k,
+                harpia_protocol::EnvSanitizationTier::AgentAndVault,
+            ) {
+                cmd.env_remove(&k);
+            }
+        }
         for (k, v) in req.env_vars {
             cmd.env(k, v);
         }

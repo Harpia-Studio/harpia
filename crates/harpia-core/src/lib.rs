@@ -392,11 +392,15 @@ impl HarpiaRuntime {
             return Ok(cached_dir.clone());
         }
         let mtime_before = self.profiles_index_mtime();
+        let _ = std::fs::create_dir_all(&self.instance_dir);
+        let _ = harpia_vault::sealing::set_dir_mode_0700(&self.instance_dir);
         let registry = ProfileRegistry::new(self.instance_dir.clone());
         let index = registry.load_index().map_err(|err| err.to_string())?;
         let active_dir = registry
             .profile_data_dir(&index.active_profile_id)
             .map_err(|err| err.to_string())?;
+        let _ = std::fs::create_dir_all(&active_dir);
+        let _ = harpia_vault::sealing::set_dir_mode_0700(&active_dir);
         let mtime_after = self.profiles_index_mtime();
         // Only cache if profiles.json did not change mid-read (avoids pinning old dir to new mtime).
         if mtime_after.is_some()
@@ -1522,8 +1526,28 @@ impl HarpiaRuntime {
                 Ok(v) => serialize_ok(req.id, &v.status()),
                 Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
             },
+            "vault.pqc.status" => match self.vault() {
+                Ok(v) => serialize_ok(req.id, &v.pqc_status()),
+                Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            },
+            "vault.pqc.identity" => match self.vault() {
+                Ok(v) => serialize_ok(req.id, &v.pqc_identity.public_meta()),
+                Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            },
+            "vault.audit.verify" => match self.vault() {
+                Ok(v) => match v.audit.verify_integrity() {
+                    Ok(report) => serialize_ok(req.id, &report),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InternalError, err.to_string())
+                    }
+                },
+                Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            },
             "vault.secret.set" => self.handle_vault_rpc::<SetScopedSecretParams, _>(req, |v, p| {
-                v.secrets.set_secret(p).map_err(|e| e.to_string())
+                let name = p.name.clone();
+                let res = v.secrets.set_secret(p).map_err(|e| e.to_string())?;
+                let _ = v.audit.record_event("secret", &name, "set", "succeeded", None);
+                Ok(res)
             }),
             "vault.secret.list" => {
                 self.handle_vault_rpc::<ListScopedSecretsParams, _>(req, |v, p| {
@@ -1534,7 +1558,10 @@ impl HarpiaRuntime {
             }
             "vault.secret.delete" => self
                 .handle_vault_rpc::<DeleteScopedSecretParams, _>(req, |v, p| {
-                    v.secrets.delete_secret(&p.id).map_err(|e| e.to_string())
+                    let id = p.id.clone();
+                    let res = v.secrets.delete_secret(&id).map_err(|e| e.to_string())?;
+                    let _ = v.audit.record_event("secret", &id, "delete", "succeeded", None);
+                    Ok(res)
                 }),
             "vault.secret.resolve" => self
                 .handle_vault_rpc::<ResolveScopedSecretsParams, _>(req, |v, p| {
@@ -1590,10 +1617,16 @@ impl HarpiaRuntime {
                 Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
             },
             "vault.apikey.add" => self.handle_vault_rpc::<AddApiKeyParams, _>(req, |v, p| {
-                v.api_keys.add_key(p).map_err(|e| e.to_string())
+                let name = p.name.clone();
+                let res = v.api_keys.add_key(p).map_err(|e| e.to_string())?;
+                let _ = v.audit.record_event("api-key", &name, "add", "succeeded", None);
+                Ok(res)
             }),
             "vault.apikey.delete" => self.handle_vault_rpc::<DeleteApiKeyParams, _>(req, |v, p| {
-                v.api_keys.delete_key(&p.id).map_err(|e| e.to_string())
+                let id = p.id.clone();
+                let res = v.api_keys.delete_key(&id).map_err(|e| e.to_string())?;
+                let _ = v.audit.record_event("api-key", &id, "delete", "succeeded", None);
+                Ok(res)
             }),
             "vault.sandbox.status" => {
                 let backend = if cfg!(target_os = "macos") {
@@ -2131,6 +2164,11 @@ impl HarpiaRuntime {
             // Milestone 9: Remote Execution, SSH, Paired Servers, WSL & Ephemeral VMs
             "remote.ssh.add" => self
                 .handle_m7_rpc::<harpia_protocol::AddSshHostParams, _>(req, |rt, p| {
+                    let loaded = crate::policy::LoadedPolicy::load_default()
+                        .map_err(|e| e.to_string())?;
+                    if !loaded.policy.allow_remote_hosts {
+                        return Err("remote hosts are disabled by managed policy".to_owned());
+                    }
                     rt.remote()?.add_ssh_host(p).map_err(|e| e.to_string())
                 }),
             "remote.ssh.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
@@ -2177,6 +2215,11 @@ impl HarpiaRuntime {
             }),
             "remote.pair.createInvite" => {
                 self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let loaded = crate::policy::LoadedPolicy::load_default()
+                        .map_err(|e| e.to_string())?;
+                    if !loaded.policy.allow_remote_hosts {
+                        return Err("remote pairing is disabled by managed policy".to_owned());
+                    }
                     let role: harpia_protocol::PairedServerRole = p
                         .get("role")
                         .ok_or_else(|| "missing role".to_owned())
@@ -4113,7 +4156,11 @@ impl HarpiaRuntime {
             rows: params.rows,
             inject_shell_integration: Some(false),
         };
-        match self.pty.spawn_with_env(term_params, &spec.env) {
+        match self.pty.spawn_with_env_and_tier(
+            term_params,
+            &spec.env,
+            harpia_protocol::EnvSanitizationTier::AgentAndVault,
+        ) {
             Ok(session) => {
                 if let Some(stdin_prompt) = spec.stdin_prompt {
                     let mut bytes = stdin_prompt.into_bytes();

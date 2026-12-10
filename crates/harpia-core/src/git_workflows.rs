@@ -44,6 +44,7 @@ pub fn validate_branch_name(name: &str) -> Result<String, GitWorkflowError> {
     if trimmed.is_empty()
         || trimmed.len() > 200
         || trimmed.starts_with('-')
+        || trimmed.starts_with('+')
         || trimmed.starts_with('/')
         || trimmed.ends_with('/')
         || trimmed.ends_with('.')
@@ -79,7 +80,27 @@ fn run_git_c(repo_path: &Path, args: &[&str]) -> Result<Output, GitWorkflowError
     let result = Command::new("git")
         .arg("-C")
         .arg(repo_path)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.ext.allow=never",
+            "-c",
+            "core.pager=cat",
+            "-c",
+            "core.editor=false",
+        ])
         .args(args)
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_EXEC_PATH")
+        .env_remove("GIT_TEMPLATE_DIR")
+        .env_remove("GIT_SSH_COMMAND")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
         .output();
@@ -391,9 +412,30 @@ fn run_git(worktree_path: &Path, args: &[&str]) -> Result<String, GitWorkflowErr
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| worktree_path.to_string_lossy().into_owned());
     let output = Command::new("git")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.ext.allow=never",
+            "-c",
+            "core.pager=cat",
+            "-c",
+            "core.editor=false",
+        ])
         .args(args)
         .current_dir(worktree_path)
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_EXEC_PATH")
+        .env_remove("GIT_TEMPLATE_DIR")
+        .env_remove("GIT_SSH_COMMAND")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
         .output()
         .map_err(|e| {
             let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
@@ -448,6 +490,8 @@ fn validate_remote_or_ref(name: &str) -> Result<&str, GitWorkflowError> {
     let trimmed = name.trim();
     if trimmed.is_empty()
         || trimmed.starts_with('-')
+        || trimmed.starts_with('+')
+        || trimmed.contains(':')
         || trimmed.contains("..")
         || trimmed.chars().any(char::is_whitespace)
     {
@@ -486,15 +530,22 @@ pub fn git_push(
         args.push(validate_remote_or_ref(r)?);
     }
     if let Some(b) = branch {
-        validate_branch_name(b)?;
-        args.push(b);
+        let valid_branch = validate_branch_name(b)?;
+        args.push(valid_branch.as_str());
+        return run_git(worktree_path, &args);
     }
     run_git(worktree_path, &args)
 }
 
 pub fn git_discard_path(worktree_path: &Path, rel_path: &str) -> Result<(), GitWorkflowError> {
     let trimmed = rel_path.trim();
-    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains("..") {
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.starts_with('/')
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || std::path::Path::new(trimmed).is_absolute()
+    {
         return Err(GitWorkflowError::InvalidPath(rel_path.to_owned()));
     }
     let _ = run_git(worktree_path, &["checkout", "--", trimmed])?;

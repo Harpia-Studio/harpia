@@ -1752,6 +1752,7 @@ pub(crate) async fn send_http_rpc_with_auth(
 ) -> Result<RpcResponse, String> {
     let client = reqwest::Client::builder()
         .timeout(timeout)
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
@@ -1761,6 +1762,11 @@ pub(crate) async fn send_http_rpc_with_auth(
     }
     if let Some(tok) = bearer_token {
         builder = builder.bearer_auth(tok);
+    } else if let Ok(tok) = std::env::var("HARPIA_AUTH_TOKEN") {
+        let trimmed = tok.trim();
+        if !trimmed.is_empty() {
+            builder = builder.bearer_auth(trimmed);
+        }
     }
     if let Some(name) = agent_name {
         builder = builder.header("X-Harpia-Agent", name);

@@ -1,48 +1,33 @@
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
 
 use crate::orchestration::OrchestrationStore;
 use harpia_protocol::RunPhase;
 
-/// Constant-time byte comparison to prevent timing side-channels on HMAC signatures.
+type HmacSha256 = Hmac<Sha256>;
+
+/// Constant-time byte comparison to prevent timing side-channels on HMAC signatures
+/// without short-circuiting on length mismatches.
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
+    let max_len = a.len().max(b.len());
+    let mut diff = if a.len() == b.len() { 0u8 } else { 1u8 };
+    for i in 0..max_len {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
         diff |= x ^ y;
     }
-    diff == 0
+    diff == 0 && bool::from(a.ct_eq(b))
 }
 
-/// Computes HMAC-SHA256 using RFC 2104 (zero extra crate dependencies).
+/// Computes HMAC-SHA256 using the audited RustCrypto `hmac` crate (with zeroized key state).
 pub fn compute_hmac_sha256_hex(secret: &[u8], payload: &[u8]) -> String {
-    const BLOCK_SIZE: usize = 64;
-    let mut key_block = [0u8; BLOCK_SIZE];
-    if secret.len() > BLOCK_SIZE {
-        let hashed = Sha256::digest(secret);
-        key_block[..hashed.len()].copy_from_slice(&hashed);
-    } else {
-        key_block[..secret.len()].copy_from_slice(secret);
-    }
-
-    let mut ipad = [0x36u8; BLOCK_SIZE];
-    let mut opad = [0x5cu8; BLOCK_SIZE];
-    for i in 0..BLOCK_SIZE {
-        ipad[i] ^= key_block[i];
-        opad[i] ^= key_block[i];
-    }
-
-    let mut inner = Sha256::new();
-    inner.update(ipad);
-    inner.update(payload);
-    let inner_digest = inner.finalize();
-
-    let mut outer = Sha256::new();
-    outer.update(opad);
-    outer.update(inner_digest);
-    let digest = outer.finalize();
+    let Ok(mut mac) = HmacSha256::new_from_slice(secret) else {
+        return String::new();
+    };
+    mac.update(payload);
+    let digest = mac.finalize().into_bytes();
 
     let mut hex = String::with_capacity(64);
     for byte in digest {
@@ -115,6 +100,7 @@ pub fn evaluate_orchestration_coordinator_step(
 }
 
 /// Generates surgical MCP client config fragments for real agent config files (JSON / TOML).
+/// Rejects control characters and TOML/section injection in `server_name`, `command`, and `args`.
 pub fn build_mcp_agent_config_fragment(
     agent_id: &str,
     server_name: &str,
@@ -122,24 +108,59 @@ pub fn build_mcp_agent_config_fragment(
     args: &[String],
 ) -> Result<serde_json::Value, String> {
     let norm = agent_id.trim().to_ascii_lowercase();
-    if server_name.trim().is_empty() || command.trim().is_empty() {
+    if server_name.chars().any(char::is_control)
+        || command.chars().any(char::is_control)
+        || args.iter().any(|a| a.chars().any(char::is_control))
+    {
+        return Err(
+            "server name, command, and args must not contain control characters".to_owned(),
+        );
+    }
+    let clean_name = server_name.trim();
+    let clean_cmd = command.trim();
+    if clean_name.is_empty() || clean_cmd.is_empty() {
         return Err("server name and command are required".to_owned());
     }
+    if !clean_name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err(
+            "server name may only contain ASCII alphanumeric characters, '-' and '_'".to_owned(),
+        );
+    }
+    let toml_escape = |s: &str| -> String {
+        let mut out = String::with_capacity(s.len() + 2);
+        out.push('"');
+        for ch in s.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '"' => out.push_str("\\\""),
+                other => out.push(other),
+            }
+        }
+        out.push('"');
+        out
+    };
     let (target_path, format, snippet) = match norm.as_str() {
-        "codex" => (
-            "~/.codex/config.toml",
-            "toml",
-            format!(
-                "[mcp_servers.{server_name}]\ncommand = \"{command}\"\nargs = {:?}\n",
-                args
-            ),
-        ),
+        "codex" => {
+            let escaped_args: Vec<String> = args.iter().map(|a| toml_escape(a)).collect();
+            (
+                "~/.codex/config.toml",
+                "toml",
+                format!(
+                    "[mcp_servers.{clean_name}]\ncommand = {}\nargs = [{}]\n",
+                    toml_escape(clean_cmd),
+                    escaped_args.join(", ")
+                ),
+            )
+        }
         "claude" => (
             "~/.claude.json",
             "json",
             serde_json::json!({
                 "mcpServers": {
-                    server_name: { "command": command, "args": args }
+                    clean_name: { "command": clean_cmd, "args": args }
                 }
             })
             .to_string(),

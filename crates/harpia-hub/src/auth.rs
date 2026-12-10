@@ -11,8 +11,7 @@ use harpia_protocol::{
     HubCreateUserParams, HubInviteRecord, HubLoginParams, HubServerInfo, HubUpdateUserParams,
     HubUserRecord, HubUserRole, PROTOCOL_VERSION,
 };
-use hmac::{Hmac, Mac};
-use rand::RngCore;
+use hmac::{Hmac, KeyInit, Mac};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -94,7 +93,12 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 fn random_token(prefix: &str) -> String {
     let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    if getrandom::fill(&mut bytes).is_err() {
+        for chunk in bytes.chunks_mut(16) {
+            let u = uuid::Uuid::new_v4();
+            chunk.copy_from_slice(&u.as_bytes()[..chunk.len()]);
+        }
+    }
     format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes))
 }
 

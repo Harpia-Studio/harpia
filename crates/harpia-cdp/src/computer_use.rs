@@ -52,9 +52,34 @@ fn strip_invisible_and_combining(raw: &str) -> String {
         .collect()
 }
 
+fn fold_confusable_char(c: char) -> char {
+    match c {
+        '\u{FF10}'..='\u{FF19}' => char::from_u32((c as u32) - 0xFF10 + ('0' as u32)).unwrap_or(c),
+        '\u{FF21}'..='\u{FF3A}' => char::from_u32((c as u32) - 0xFF21 + ('A' as u32)).unwrap_or(c),
+        '\u{FF41}'..='\u{FF5A}' => char::from_u32((c as u32) - 0xFF41 + ('a' as u32)).unwrap_or(c),
+        '\u{0410}' | '\u{0430}' | '\u{0391}' | '\u{03B1}' => 'a',
+        '\u{0412}' | '\u{0392}' => 'b',
+        '\u{0421}' | '\u{0441}' | '\u{03F2}' => 'c',
+        '\u{0415}' | '\u{0435}' | '\u{0395}' | '\u{03B5}' => 'e',
+        '\u{041D}' | '\u{0397}' => 'h',
+        '\u{0406}' | '\u{0456}' | '\u{0399}' | '\u{03B9}' => 'i',
+        '\u{0408}' | '\u{0458}' => 'j',
+        '\u{041A}' | '\u{043A}' | '\u{039A}' | '\u{03BA}' => 'k',
+        '\u{041C}' | '\u{039C}' => 'm',
+        '\u{041E}' | '\u{043E}' | '\u{039F}' | '\u{03BF}' => 'o',
+        '\u{0420}' | '\u{0440}' | '\u{03A1}' | '\u{03C1}' => 'p',
+        '\u{0405}' | '\u{0455}' => 's',
+        '\u{0422}' | '\u{03A4}' => 't',
+        '\u{0425}' | '\u{0445}' | '\u{03A7}' | '\u{03C7}' => 'x',
+        '\u{0423}' | '\u{0443}' | '\u{03A5}' | '\u{03C5}' => 'y',
+        other => other,
+    }
+}
+
 fn collapse_alnum_lower(raw: &str) -> String {
     strip_invisible_and_combining(raw)
         .chars()
+        .map(fold_confusable_char)
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_lowercase())
         .collect()

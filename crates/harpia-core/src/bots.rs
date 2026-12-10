@@ -14,7 +14,6 @@ use harpia_protocol::{
     UpdateBotItemParams,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 pub const BOTS_SCHEMA_VERSION: u32 = 1;
@@ -108,9 +107,7 @@ fn ensure_contained_dir(root: &Path, candidate: &Path) -> Result<PathBuf, BotErr
 }
 
 fn line_anchor(line_no: u32, text: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(text.as_bytes());
-    let hex = format!("{:x}", h.finalize());
+    let hex = crate::policy::hex_sha256(text.as_bytes());
     format!("L{line_no}#{}", &hex[..4])
 }
 
