@@ -31,6 +31,7 @@ import {
   Network,
   Plug,
   Shield,
+  ShieldAlert,
   SlidersHorizontal,
   Smartphone,
   UserCog
@@ -153,6 +154,28 @@ export function buildCapabilitySettingsSections(
       ),
       icon: Shield,
       searchEntries: [...getCliVaultPaneSearchEntries(t), ...getApiKeysPaneSearchEntries(t)],
+      group: 'security'
+    },
+    {
+      id: 'managed-sudo',
+      title: t('settings.managedSudo.title', 'Managed Sudo'),
+      description: t(
+        'settings.managedSudo.description',
+        'Pre-authorized elevated commands, encrypted RAM sudo session, and interactive approval modal for agents.'
+      ),
+      icon: ShieldAlert,
+      searchEntries: [
+        {
+          id: 'managed-sudo-toggle',
+          title: t('settings.managedSudo.enableTitle', 'Enable Managed Sudo'),
+          keywords: ['sudo', 'root', 'elevation', 'allowlist', 'approval', 'modal', 'password']
+        },
+        {
+          id: 'managed-sudo-rules',
+          title: t('settings.managedSudo.rulesTitle', 'Pre-authorized sudo rules'),
+          keywords: ['sudo', 'rules', 'allowlist', 'pre-authorized', 'systemctl', 'apt']
+        }
+      ],
       group: 'security'
     },
     ...(showDesktopOnlySettings

@@ -898,6 +898,153 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         AgentPolicyTier::AutoAllow,
         "read sealed audit log entries",
     ),
+    // --- Agent Policy Gate (Trust Pyramid) ---
+    (
+        "policy.global.get",
+        AgentPolicyTier::AutoAllow,
+        "read global agent policy configuration",
+    ),
+    (
+        "policy.global.set",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may modify global agent policy",
+    ),
+    (
+        "policy.project.get",
+        AgentPolicyTier::AutoAllow,
+        "read project agent policy configuration",
+    ),
+    (
+        "policy.project.set",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may modify project agent policy",
+    ),
+    (
+        "policy.evaluate",
+        AgentPolicyTier::AutoAllow,
+        "evaluate action against agent policy gate",
+    ),
+    (
+        "policy.request",
+        AgentPolicyTier::AutoAllow,
+        "request human approval modal for gated action",
+    ),
+    (
+        "policy.approval.list",
+        AgentPolicyTier::AutoAllow,
+        "list pending agent policy approvals",
+    ),
+    (
+        "policy.approval.resolve",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may resolve agent policy approvals",
+    ),
+    (
+        "policy.grant.list",
+        AgentPolicyTier::AutoAllow,
+        "list active agent policy grants",
+    ),
+    (
+        "policy.grant.revoke",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may revoke agent policy grants",
+    ),
+    (
+        "policy.audit.list",
+        AgentPolicyTier::AutoAllow,
+        "list agent policy gate audit entries",
+    ),
+    (
+        "policy.repo.inspect",
+        AgentPolicyTier::AutoAllow,
+        "inspect repository Trust Pyramid posture",
+    ),
+    (
+        "policy.repo.import",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may trust and import repo policy",
+    ),
+    (
+        "policy.broker.info",
+        AgentPolicyTier::AutoAllow,
+        "read local policy broker status",
+    ),
+    (
+        "policy.hook.snippet",
+        AgentPolicyTier::AutoAllow,
+        "read agent policy hook snippet",
+    ),
+    (
+        "policy.hook.install",
+        AgentPolicyTier::RequireHumanApproval,
+        "install policy hook into agent CLI config",
+    ),
+    (
+        "policy.workspace.scan",
+        AgentPolicyTier::AutoAllow,
+        "scan workspace for unhooked policy violations",
+    ),
+    // --- Managed Sudo (Human-only configuration and approval; governed execution) ---
+    (
+        "vault.sudo.status",
+        AgentPolicyTier::AutoAllow,
+        "read managed sudo posture metadata",
+    ),
+    (
+        "vault.sudo.set_enabled",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may toggle managed sudo",
+    ),
+    (
+        "vault.sudo.unlock",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may unlock managed sudo",
+    ),
+    (
+        "vault.sudo.lock",
+        AgentPolicyTier::AutoAllow,
+        "lock managed sudo session",
+    ),
+    (
+        "vault.sudo.rules.list",
+        AgentPolicyTier::AutoAllow,
+        "list managed sudo rules",
+    ),
+    (
+        "vault.sudo.rules.add",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may add managed sudo rules",
+    ),
+    (
+        "vault.sudo.rules.delete",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may delete managed sudo rules",
+    ),
+    (
+        "vault.sudo.rules.toggle",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may toggle managed sudo rules",
+    ),
+    (
+        "vault.sudo.classify",
+        AgentPolicyTier::AutoAllow,
+        "classify managed sudo command safety",
+    ),
+    (
+        "vault.sudo.pending.list",
+        AgentPolicyTier::AutoAllow,
+        "list pending managed sudo approvals",
+    ),
+    (
+        "vault.sudo.pending.respond",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may resolve managed sudo approvals",
+    ),
+    (
+        "vault.sudo.run",
+        AgentPolicyTier::WorkspaceScoped,
+        "run managed sudo command (enforces its own allowlist and approval gate)",
+    ),
     (
         "vault.keychain.status",
         AgentPolicyTier::AutoAllow,
@@ -1542,6 +1689,11 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "studio.playbook.list",
         AgentPolicyTier::AutoAllow,
         "list native Harpia UI Studio and Database Diagram playbooks",
+    ),
+    (
+        "studio.preview.stage",
+        AgentPolicyTier::AutoAllow,
+        "stage an isolated sandboxed HTML artifact preview on local loopback",
     ),
     (
         "studio.playbook.get",

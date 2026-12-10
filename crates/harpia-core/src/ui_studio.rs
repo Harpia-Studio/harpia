@@ -1031,6 +1031,9 @@ pub fn build_explore_artifact(
 
     let variants_json = json_for_inline_script(&params.variants)?;
     let title_esc = escape_html(&params.title);
+    let variant_inspector_js_lit = json_for_inline_script(
+        &r##"(function(){function buildSel(el){if(!el||!el.tagName)return null;var parts=[],n=el;for(var d=0;d<4&&n&&n.nodeType===1;d++){var t=n.tagName.toLowerCase();if(t==="html"||t==="body")break;var s=t;if(n.id&&/^[a-zA-Z0-9_-]{1,40}$/.test(n.id)){s+="#"+n.id;parts.unshift(s);break;}if(typeof n.className==="string"){var cs=n.className.trim().split(/\s+/).filter(function(c){return /^[a-zA-Z0-9_-]{1,32}$/.test(c);}).slice(0,2);if(cs.length)s+="."+cs.join(".");}parts.unshift(s);n=n.parentElement;}return parts.join(" > ").slice(0,180)||null;}window.addEventListener("message",function(ev){var d=ev&&ev.data;if(!d||d.type!=="harpia:inner-inspect")return;var cx=Math.max(0,Math.min(window.innerWidth-1,(Number(d.xRatio)||0)*window.innerWidth));var cy=Math.max(0,Math.min(window.innerHeight-1,(Number(d.yRatio)||0)*window.innerHeight));var el=document.elementFromPoint(cx,cy);var txt=el?(el.innerText||el.getAttribute&&el.getAttribute("aria-label")||"").replace(/\s+/g," ").trim().slice(0,140):null;window.parent.postMessage({type:"harpia:inner-inspect-result",reqId:d.reqId,domSelector:buildSel(el),elementTag:el&&el.tagName?el.tagName.toLowerCase():null,elementText:txt},"*");});})();"##,
+    )?;
 
     let html = format!(
         r##"<!DOCTYPE html>
@@ -1075,7 +1078,21 @@ pub fn build_explore_artifact(
   const stage = document.getElementById('stage');
   const picker = document.getElementById('picker');
   const frames = [];
+  const pendingInspect = new Map();
   let active = {default_idx};
+
+  const VARIANT_INSPECTOR_JS = {variant_inspector_js_lit};
+
+  function prepareVariantDoc(rawHtml) {{
+    const doc = String(rawHtml || '');
+    const inspTag = '<script>' + VARIANT_INSPECTOR_JS + '<' + '/script>';
+    const lower = doc.toLowerCase();
+    const closeBody = lower.lastIndexOf('</body>');
+    if (closeBody !== -1) {{
+      return doc.slice(0, closeBody) + inspTag + doc.slice(closeBody);
+    }}
+    return doc + inspTag;
+  }}
 
   try {{
     const urlV = parseInt(new URLSearchParams(window.location.search).get('v') || '', 10);
@@ -1086,10 +1103,10 @@ pub fn build_explore_artifact(
     const num = idx + 1;
     const frame = document.createElement('iframe');
     frame.className = 'variant-frame';
-    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms');
     frame.setAttribute('title', variant.name);
     frame.dataset.variant = String(num);
-    frame.srcdoc = variant.html;
+    frame.srcdoc = prepareVariantDoc(variant.html);
     stage.appendChild(frame);
     frames.push(frame);
 
@@ -1130,7 +1147,7 @@ pub fn build_explore_artifact(
   function replayActive() {{
     const f = frames[active - 1];
     if (!f) return;
-    f.srcdoc = VARIANTS[active - 1].html;
+    f.srcdoc = prepareVariantDoc(VARIANTS[active - 1].html);
   }}
 
   window.addEventListener('keydown', (e) => {{
@@ -1150,40 +1167,64 @@ pub fn build_explore_artifact(
   window.addEventListener('message', (ev) => {{
     const data = ev && ev.data;
     if (!data || typeof data !== 'object') return;
-    if (data.type === 'harpia:set-variant' && typeof data.variant === 'number') {{
+    if ((data.type === 'harpia:set-variant' || data.type === 'harpia:select-variant') && typeof data.variant === 'number') {{
       selectVariant(data.variant, false);
+      return;
     }}
-    if (data.type === 'harpia:inspect-rect') {{
-      const f = frames[active - 1];
-      let selector = 'variant-' + active;
-      let text = VARIANTS[active - 1] ? VARIANTS[active - 1].name : '';
-      try {{
-        const doc = f && f.contentDocument;
-        if (doc && typeof data.x === 'number' && typeof data.y === 'number') {{
-          const px = Math.round(data.x * doc.documentElement.clientWidth);
-          const py = Math.round(data.y * doc.documentElement.clientHeight);
-          const el = doc.elementFromPoint(px, py);
-          if (el) {{
-            const tag = (el.tagName || '').toLowerCase();
-            const id = el.id ? '#' + el.id : '';
-            const cls = typeof el.className === 'string'
-              ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).map(c => '.' + c).join('')
-              : '';
-            selector = (tag + id + cls) || selector;
-            text = (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 120);
-          }}
-        }}
-      }} catch (_) {{}}
+    if (data.type === 'harpia:inner-inspect-result' && data.reqId && pendingInspect.has(data.reqId)) {{
+      const req = pendingInspect.get(data.reqId);
+      pendingInspect.delete(data.reqId);
+      clearTimeout(req.timer);
+      const fallbackText = VARIANTS[active - 1] ? VARIANTS[active - 1].name : '';
       try {{
         window.parent.postMessage({{
           type: 'harpia:inspect-result',
-          requestId: data.requestId,
-          token: data.token,
-          selector: selector,
-          text: text,
+          bridgeToken: window.__HARPIA_BRIDGE_TOKEN__ || req.token || '',
+          reqId: data.reqId,
+          requestId: data.reqId,
+          token: req.token,
+          domSelector: data.domSelector || ('variant-' + active),
+          selector: data.domSelector || ('variant-' + active),
+          elementTag: data.elementTag || null,
+          elementText: data.elementText || fallbackText,
+          text: data.elementText || fallbackText,
+          detectedVariant: active,
           variant: active
         }}, '*');
       }} catch (_) {{}}
+      return;
+    }}
+    if (data.type === 'harpia:inspect-rect') {{
+      const f = frames[active - 1];
+      const reqId = data.reqId || data.requestId || ('exp-' + Date.now());
+      const xRatio = typeof data.xRatio === 'number' ? data.xRatio : (typeof data.x === 'number' ? data.x : 0.5);
+      const yRatio = typeof data.yRatio === 'number' ? data.yRatio : (typeof data.y === 'number' ? data.y : 0.5);
+      if (f && f.contentWindow) {{
+        const timer = setTimeout(() => {{
+          if (!pendingInspect.has(reqId)) return;
+          pendingInspect.delete(reqId);
+          const fallbackText = VARIANTS[active - 1] ? VARIANTS[active - 1].name : '';
+          try {{
+            window.parent.postMessage({{
+              type: 'harpia:inspect-result',
+              bridgeToken: window.__HARPIA_BRIDGE_TOKEN__ || data.token || '',
+              reqId: reqId,
+              requestId: reqId,
+              token: data.token,
+              domSelector: 'variant-' + active,
+              selector: 'variant-' + active,
+              elementText: fallbackText,
+              text: fallbackText,
+              detectedVariant: active,
+              variant: active
+            }}, '*');
+          }} catch (_) {{}}
+        }}, 220);
+        pendingInspect.set(reqId, {{ token: data.token, timer }});
+        try {{
+          f.contentWindow.postMessage({{ type: 'harpia:inner-inspect', reqId: reqId, xRatio: xRatio, yRatio: yRatio }}, '*');
+        }} catch (_) {{}}
+      }}
     }}
   }});
 
@@ -1220,7 +1261,8 @@ pub fn build_explore_artifact(
 
 /// Built-in crisp 24x24 vector SVG paths so `ui-show` previews work 100% offline with zero Unicode placeholders.
 fn builtin_svg_icon_path(name: &str) -> &'static str {
-    match name {
+    let key = name.trim().to_ascii_lowercase();
+    match key.as_str() {
         "home" | "home-outline" => {
             "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z"
         }
@@ -1233,25 +1275,82 @@ fn builtin_svg_icon_path(name: &str) -> &'static str {
         "bell" | "notifications" | "notifications-outline" => {
             "M12 3a6 6 0 0 0-6 6v4l-2 2v1h16v-1l-2-2V9a6 6 0 0 0-6-6zm-2 15a2 2 0 1 0 4 0h-4z"
         }
-        "user" | "person" | "person-outline" => {
+        "user" | "person" | "person-outline" | "people" => {
             "M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5z"
         }
-        "check" | "checkmark" | "checkmark-circle" => {
-            "M9.5 16.2L5.3 12l-1.4 1.4 5.6 5.6L20.1 8.4 18.7 7l-9.2 9.2z"
+        "check" | "checkmark" => "M9.5 16.2L5.3 12l-1.4 1.4 5.6 5.6L20.1 8.4 18.7 7l-9.2 9.2z",
+        "check-circle" | "checkmark-circle" | "checkmark-circle-outline" => {
+            "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1.2 14.2L6.6 12l1.4-1.4 2.8 2.8 5.4-5.4 1.4 1.4-6.8 6.8z"
         }
         "plus" | "add" | "add-outline" => "M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7V4z",
-        "close" | "x" => {
+        "close" | "x" | "close-outline" => {
             "M18.3 5.7L12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7 4.3 4.3l6.3 6.3 6.3-6.3 1.4 1.4z"
         }
         "chevron-right" | "arrow-forward" => {
             "M9.3 6.3L15 12l-5.7 5.7-1.4-1.4L12.2 12 7.9 7.7l1.4-1.4z"
         }
         "chevron-left" | "arrow-back" => "M14.7 6.3L9 12l5.7 5.7 1.4-1.4L11.8 12l4.3-4.3-1.4-1.4z",
+        "chevron-down" => "M6.3 9.3L12 15l5.7-5.7-1.4-1.4L12 12.2 7.7 7.9 6.3 9.3z",
+        "chevron-up" => "M6.3 14.7L12 9l5.7 5.7-1.4 1.4L12 11.8l-4.3 4.3-1.4-1.4z",
         "calendar" | "calendar-outline" => "M7 2h2v2h6V2h2v2h3v17H4V4h3V2zm11 7H6v10h12V9z",
         "mail" | "mail-outline" => "M4 5h16v14H4V5zm8 7l8-5H4l8 5zm0 2l-8-5v8h16V9l-8 5z",
         "shield" | "shield-checkmark" => "M12 2l8 3v6c0 5.2-3.4 9.9-8 11-4.6-1.1-8-5.8-8-11V5l8-3z",
         "database" | "server" => {
             "M12 3C7.6 3 4 4.6 4 6.5v11C4 19.4 7.6 21 12 21s8-1.6 8-3.5v-11C20 4.6 16.4 3 12 3zm0 2c3.5 0 6 1 6 1.5S15.5 8 12 8 6 7 6 6.5 8.5 5 12 5zm0 14c-3.5 0-6-1-6-1.5v-2.6c1.5.7 3.7 1.1 6 1.1s4.5-.4 6-1.1v2.6c0 .5-2.5 1.5-6 1.5z"
+        }
+        "camera" | "camera-outline" => {
+            "M9 4l-1.5 2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.5L15 4H9zm3 5a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"
+        }
+        "images" | "image" | "images-outline" | "image-outline" => {
+            "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm1 12l4-5 3 3.5L15 12l4 5H5zm3.5-8a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"
+        }
+        "cube" | "cube-outline" | "package" | "box" => {
+            "M12 2L3 7v10l9 5 9-5V7l-9-5zm0 2.3L18.4 8 12 11.7 5.6 8 12 4.3zM5 9.8l6 3.4v6.5l-6-3.3V9.8zm8 9.9v-6.5l6-3.4v6.6l-6 3.3z"
+        }
+        "alert" | "alert-circle" | "warning" | "info" => {
+            "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"
+        }
+        "cloud-off" | "cloud-offline" | "cloud-offline-outline" => {
+            "M6.5 19H18a4 4 0 0 0 .9-7.9A6 6 0 0 0 7.4 8.3l1.5 1.5A4 4 0 0 1 17 12h1a2 2 0 0 1 0 4H9.2l-2.7 3zM3.3 4.7L19.3 20.7l1.4-1.4L4.7 3.3 3.3 4.7z"
+        }
+        "sync" | "refresh" | "refresh-outline" => {
+            "M17.6 6.4A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4l-2.4 2.4z"
+        }
+        "create" | "edit" | "pencil" => {
+            "M3 17.2V21h3.8L17.8 9.9l-3.8-3.8L3 17.2zm17.7-10.2a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8 1.7-1.9z"
+        }
+        "time" | "time-outline" | "clock" => {
+            "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 11h-5v-2h3V6h2v7z"
+        }
+        "chat" | "chatbubble" | "chatbubbles" | "message" => {
+            "M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2z"
+        }
+        "grid" | "grid-outline" => "M3 3h8v8H3V3zm10 0h8v8h-8V3zM3 13h8v8H3v-8zm10 0h8v8h-8v-8z",
+        "checklist" | "list" | "list-outline" => {
+            "M4 6h2v2H4V6zm4 0h12v2H8V6zM4 11h2v2H4v-2zm4 0h12v2H8v-2zm-4 5h2v2H4v-2zm4 0h12v2H8v-2z"
+        }
+        "signal" | "wifi" => {
+            "M12 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-4.2-2.8l1.4 1.4a4 4 0 0 1 5.6 0l1.4-1.4a6 6 0 0 0-8.4 0zm-2.9-2.9l1.4 1.4a8 8 0 0 1 11.4 0l1.4-1.4a10 10 0 0 0-14.2 0z"
+        }
+        "trash" | "trash-outline" | "delete" => "M6 7h12l-1 14H7L6 7zm3-4h6l1 2H8l1-2z",
+        "filter" | "funnel" => "M3 5h18l-7 8v6l-4-2v-4L3 5z",
+        "lock" | "lock-closed" => {
+            "M6 10V8a6 6 0 1 1 12 0v2h1a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1h1zm2 0h8V8a4 4 0 0 0-8 0v2z"
+        }
+        "eye" | "eye-outline" => {
+            "M12 5C6.5 5 2.2 8.4 1 12c1.2 3.6 5.5 7 11 7s9.8-3.4 11-7c-1.2-3.6-5.5-7-11-7zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"
+        }
+        "copy" => "M8 4h11v13h-2V6H8V4zM5 8h10v13H5V8z",
+        "download" => {
+            "M11 3h2v10l3.5-3.5 1.4 1.4L12 16.8 6.1 10.9l1.4-1.4L11 13V3zM4 19h16v2H4v-2z"
+        }
+        "upload" => "M11 16V6l-3.5 3.5-1.4-1.4L12 2.2l5.9 5.9-1.4 1.4L13 6v10h-2zM4 19h16v2H4v-2z",
+        "share" | "send" => "M2 21l21-9L2 3v7l15 2-15 2v7z",
+        "star" | "star-outline" => {
+            "M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1L12 2z"
+        }
+        "phone" | "call" => {
+            "M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.2c1.1.4 2.3.6 3.6.6a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.6 21 3 13.4 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.3.2 2.5.6 3.6a1 1 0 0 1-.2 1l-2.3 2.2z"
         }
         _ => "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 3a5 5 0 1 1 0 10 5 5 0 0 1 0-10z",
     }
@@ -1259,17 +1358,22 @@ fn builtin_svg_icon_path(name: &str) -> &'static str {
 
 fn discover_icon_names(template_html: &str, data_json: Option<&str>) -> Vec<String> {
     let mut names: BTreeSet<String> = BTreeSet::new();
-    for needle in ["ic('", "ic(\""] {
+    for needle in ["ic('", "ic(\"", "#ic-"] {
         let mut rest = template_html;
         while let Some(pos) = rest.find(needle) {
             let after = &rest[pos + needle.len()..];
-            let end_quote = if needle.ends_with('\'') { '\'' } else { '"' };
-            if let Some(end) = after.find(end_quote) {
-                let candidate = after[..end].trim();
+            let end = if needle == "#ic-" {
+                after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            } else {
+                let end_quote = if needle.ends_with('\'') { '\'' } else { '"' };
+                after.find(end_quote)
+            };
+            if let Some(end_idx) = end {
+                let candidate = after[..end_idx].trim();
                 if !candidate.is_empty() && candidate.len() <= 48 {
                     names.insert(candidate.to_owned());
                 }
-                rest = &after[end + 1..];
+                rest = &after[end_idx + 1..];
             } else {
                 break;
             }
@@ -1308,14 +1412,22 @@ fn collect_icon_keys_from_json(val: &serde_json::Value, out: &mut BTreeSet<Strin
     }
 }
 
-fn build_svg_sprite(icons: &[String]) -> String {
-    if icons.is_empty() {
+fn build_svg_sprite(icons: &[String], template_html: &str) -> String {
+    let missing: Vec<&String> = icons
+        .iter()
+        .filter(|icon| {
+            let dq = format!("id=\"ic-{icon}\"");
+            let sq = format!("id='ic-{icon}'");
+            !template_html.contains(&dq) && !template_html.contains(&sq)
+        })
+        .collect();
+    if missing.is_empty() {
         return String::new();
     }
     let mut sprite = String::from(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" style=\"display:none\" aria-hidden=\"true\">",
     );
-    for icon in icons {
+    for icon in missing {
         let id = escape_html(icon);
         let path = builtin_svg_icon_path(icon);
         sprite.push_str(&format!(
@@ -1326,22 +1438,126 @@ fn build_svg_sprite(icons: &[String]) -> String {
     sprite
 }
 
+/// Replace `<!--__UI_SHOW_ICONS__-->` (with optional internal whitespace) with the SVG sprite.
+fn replace_ui_show_icons_marker(html: &str, sprite: &str) -> String {
+    let mut out = String::with_capacity(html.len() + sprite.len());
+    let mut rest = html;
+    while let Some(start) = rest.find("<!--") {
+        let after_open = &rest[start + 4..];
+        let Some(end_rel) = after_open.find("-->") else {
+            break;
+        };
+        let inner = after_open[..end_rel].trim();
+        if inner == "__UI_SHOW_ICONS__" {
+            out.push_str(&rest[..start]);
+            out.push_str(sprite);
+            rest = &after_open[end_rel + 3..];
+        } else {
+            let advance = start + 4 + end_rel + 3;
+            out.push_str(&rest[..advance]);
+            rest = &rest[advance..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Skip an optional JS fallback literal immediately following `/*__UI_SHOW_DATA__*/`
+/// (e.g. `{}`, `[]`, `null`, `undefined`) so `const DATA = /*__UI_SHOW_DATA__*/ {};`
+/// compiles cleanly to `const DATA = {...};` instead of `const DATA = {...} {};`.
+fn consume_trailing_js_fallback(s: &str) -> usize {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i >= bytes.len() {
+        return 0;
+    }
+    if bytes[i] == b'{' || bytes[i] == b'[' {
+        let close = if bytes[i] == b'{' { b'}' } else { b']' };
+        let mut j = i + 1;
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if j < bytes.len() && bytes[j] == close {
+            return j + 1;
+        }
+        return 0;
+    }
+    for kw in ["null", "undefined"] {
+        if s[i..].starts_with(kw) {
+            let end = i + kw.len();
+            let next_is_ident = s[end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+            if !next_is_ident {
+                return end;
+            }
+        }
+    }
+    0
+}
+
+/// Replace `/*__UI_SHOW_DATA__*/` (with optional internal whitespace AND optional trailing
+/// JS fallback like `{}` / `[]` / `null` / `undefined`) or quoted `"__UI_SHOW_DATA__"`.
+fn replace_ui_show_data_marker(html: &str, replacement: Option<&str>) -> String {
+    let mut out = String::with_capacity(html.len() + replacement.map_or(0, str::len));
+    let mut rest = html;
+    while let Some(start) = rest.find("/*") {
+        let after_open = &rest[start + 2..];
+        let Some(end_rel) = after_open.find("*/") else {
+            break;
+        };
+        let inner = after_open[..end_rel].trim();
+        if inner == "__UI_SHOW_DATA__" {
+            let after_comment = &after_open[end_rel + 2..];
+            let fallback_len = consume_trailing_js_fallback(after_comment);
+            out.push_str(&rest[..start]);
+            if let Some(json_str) = replacement {
+                out.push_str(json_str);
+                rest = &after_comment[fallback_len..];
+            } else if fallback_len > 0 {
+                // Keep existing fallback literal so JS stays syntactically valid.
+                rest = after_comment;
+            } else {
+                // Avoid `const DATA = ;` syntax error when dataJson is omitted.
+                out.push_str("{}");
+                rest = after_comment;
+            }
+        } else {
+            let advance = start + 2 + end_rel + 2;
+            out.push_str(&rest[..advance]);
+            rest = &rest[advance..];
+        }
+    }
+    out.push_str(rest);
+
+    if let Some(json_str) = replacement {
+        out = out
+            .replace("\"__UI_SHOW_DATA__\"", json_str)
+            .replace("'__UI_SHOW_DATA__'", json_str);
+    }
+    out
+}
+
 pub fn build_show_artifact(params: &UiShowBuildParams) -> Result<StudioArtifactResult, String> {
     if params.template_html.trim().is_empty() {
         return Err("templateHtml cannot be empty".to_owned());
     }
     let icons = discover_icon_names(&params.template_html, params.data_json.as_deref());
-    let sprite = build_svg_sprite(&icons);
-    let mut html = params
-        .template_html
-        .replace("<!--__UI_SHOW_ICONS__-->", &sprite);
+    let sprite = build_svg_sprite(&icons, &params.template_html);
+    let mut html = replace_ui_show_icons_marker(&params.template_html, &sprite);
 
-    if let Some(raw_data) = params.data_json.as_deref() {
+    let safe_json = if let Some(raw_data) = params.data_json.as_deref() {
         let parsed: serde_json::Value =
             serde_json::from_str(raw_data).map_err(|e| format!("invalid dataJson payload: {e}"))?;
-        let safe_json = json_for_inline_script(&parsed)?;
-        html = html.replace("/*__UI_SHOW_DATA__*/", &safe_json);
-    }
+        Some(json_for_inline_script(&parsed)?)
+    } else {
+        None
+    };
+    html = replace_ui_show_data_marker(&html, safe_json.as_deref());
 
     if !html.contains("data-harpia-artifact=") {
         if html.contains("<html") {
@@ -1560,7 +1776,7 @@ export function GoodCard({ onSave }: { onSave: () => void }) {
 
         let show = build_show_artifact(&UiShowBuildParams {
             title: "Current Billing".to_owned(),
-            template_html: "<html><body><!--__UI_SHOW_ICONS__--><script>const D = /*__UI_SHOW_DATA__*/; ic('shield');</script></body></html>".to_owned(),
+            template_html: "<html><body><!--__UI_SHOW_ICONS__--><script>const D = /*__UI_SHOW_DATA__*/ {}; ic('shield');</script></body></html>".to_owned(),
             data_json: Some("{\"tab\":{\"icon\":\"home\"}}".to_owned()),
             repo_path: None,
             out_path: None,
@@ -1574,6 +1790,48 @@ export function GoodCard({ onSave }: { onSave: () => void }) {
             assert!(show.extracted_icons.contains(&"shield".to_owned()));
             assert!(show.html.contains("id=\"ic-shield\""));
             assert!(show.html.contains("data-harpia-artifact=\"ui-show\""));
+            // Regression test: trailing `{}` fallback MUST be consumed so JS does not SyntaxError.
+            assert!(
+                show.html
+                    .contains("const D = {\"tab\":{\"icon\":\"home\"}};")
+            );
+            assert!(!show.html.contains("} {};"));
+        }
+
+        // Test spaced comment, array fallback, null fallback, omitted dataJson, and existing inline symbol dedup.
+        let show_variants = build_show_artifact(&UiShowBuildParams {
+            title: "Edge Cases".to_owned(),
+            template_html: "<html><body><svg><symbol id=\"ic-home\"></symbol></svg><!-- __UI_SHOW_ICONS__ --><script>const A = /* __UI_SHOW_DATA__ */ []; const B = /*__UI_SHOW_DATA__*/ null; ic('home'); ic('camera');</script></body></html>".to_owned(),
+            data_json: Some("{\"ok\":true}".to_owned()),
+            repo_path: None,
+            out_path: None,
+            share_topic_id: None,
+            ask_decision: false,
+            decision_question: None,
+        });
+        assert!(show_variants.is_ok());
+        if let Ok(sv) = show_variants {
+            assert!(sv.html.contains("const A = {\"ok\":true};"));
+            assert!(sv.html.contains("const B = {\"ok\":true};"));
+            assert_eq!(sv.html.matches("id=\"ic-home\"").count(), 1);
+            assert_eq!(sv.html.matches("id=\"ic-camera\"").count(), 1);
+        }
+
+        let show_no_data = build_show_artifact(&UiShowBuildParams {
+            title: "No Data".to_owned(),
+            template_html:
+                "<html><body><script>const D = /*__UI_SHOW_DATA__*/;</script></body></html>"
+                    .to_owned(),
+            data_json: None,
+            repo_path: None,
+            out_path: None,
+            share_topic_id: None,
+            ask_decision: false,
+            decision_question: None,
+        });
+        assert!(show_no_data.is_ok());
+        if let Ok(snd) = show_no_data {
+            assert!(snd.html.contains("const D = {};"));
         }
     }
 }

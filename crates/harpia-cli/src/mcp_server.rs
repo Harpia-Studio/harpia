@@ -707,7 +707,8 @@ pub fn mcp_tool_definitions() -> Value {
                 "properties": {
                     "title": { "type": "string" },
                     "templateHtml": { "type": "string" },
-                    "dataJson": { "type": "string" },
+                    "dataJson": { "description": "JSON string or JSON object containing fixture data for /*__UI_SHOW_DATA__*/" },
+                    "repoPath": { "type": "string" },
                     "outPath": { "type": "string" },
                     "shareTopicId": { "type": "string" },
                     "askDecision": { "type": "boolean", "default": false },

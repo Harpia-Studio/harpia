@@ -29,9 +29,11 @@ import {
   formatDesignFeedbackPrompt,
   detectStudioArtifactKind,
   generateBridgeToken,
+  getDistinctVariantOptions,
   withInteractiveVariantBridge
 } from '@/store/collab/ui-explore-parser'
 import { getActiveHarpiaRuntimeClient } from '../../../../../bridge/install-harpia-api'
+import { useHarpiaTransport } from '../../../../../bridge/transport-context'
 import { TeamDecisionCard } from './TeamDecisionCard'
 
 type InteractionMode = 'interact' | 'annotate'
@@ -55,6 +57,7 @@ function clamp01(val: number): number {
 }
 
 export function TeamArtifactDecisionModal(): React.JSX.Element | null {
+  const transport = useHarpiaTransport()
   const viewerState = useTeamCollabStore((s) => s.viewerState)
   const topics = useTeamCollabStore((s) => s.topics)
   const members = useTeamCollabStore((s) => s.members)
@@ -100,6 +103,7 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
   const [excludedNoteIds, setExcludedNoteIds] = useState<Record<string, boolean>>({})
   const [extraAiDirection, setExtraAiDirection] = useState('')
   const [sendingToAi, setSendingToAi] = useState<'revise' | 'implement' | null>(null)
+  const [artifactScriptError, setArtifactScriptError] = useState<string | null>(null)
 
   const attachment = useMemo(() => {
     if (!viewerState) return null
@@ -189,6 +193,7 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
     setDraftComment('')
     setSelectedAnnotationId(null)
     setExcludedNoteIds({})
+    setArtifactScriptError(null)
     if (viewerState) {
       void loadAnnotations(viewerState.topicId, viewerState.message.id)
     }
@@ -203,6 +208,12 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
       if (!data || typeof data !== 'object') return
       if (data.bridgeToken !== bridgeToken) return
 
+      if (data.type === 'harpia:artifact-error') {
+        const msg = typeof data.message === 'string' ? data.message : 'Preview script error'
+        const line = typeof data.line === 'number' && data.line > 0 ? ` (line ${data.line})` : ''
+        setArtifactScriptError(`${msg}${line}`)
+        return
+      }
       if (data.type === 'harpia:variant-changed') {
         const v = Number(data.variant)
         if (Number.isInteger(v) && v >= 1 && v <= 9) {
@@ -268,14 +279,63 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [viewerState, draftSelection, closeArtifactViewer])
 
-  const srcDoc = useMemo(() => {
-    if (!attachment || attachment.kind !== 'html-artifact' || !attachment.content) return ''
-    return withInteractiveVariantBridge(
-      attachment.content,
-      viewerState?.initialVariant,
-      bridgeToken
-    )
-  }, [attachment, viewerState?.initialVariant, bridgeToken])
+  const distinctVariantOptions = useMemo(
+    () => getDistinctVariantOptions(viewerState?.message.decision?.options),
+    [viewerState?.message.decision?.options]
+  )
+
+  const bridgedHtml = useMemo(() => {
+    if (!attachment || attachment.kind !== 'html-artifact' || !attachment.content) {
+      return ''
+    }
+    const kind = detectStudioArtifactKind(attachment.content)
+    const effectiveInit =
+      distinctVariantOptions.length >= 2 || kind === 'ui-explore'
+        ? viewerState?.initialVariant ?? 1
+        : null
+    return withInteractiveVariantBridge(attachment.content, effectiveInit, bridgeToken)
+  }, [attachment, distinctVariantOptions.length, viewerState?.initialVariant, bridgeToken])
+
+  const [stagedPreviewUrl, setStagedPreviewUrl] = useState<string | null>(null)
+  const [stagingPreview, setStagingPreview] = useState(false)
+
+  useEffect(() => {
+    if (!bridgedHtml) {
+      setStagedPreviewUrl(null)
+      setStagingPreview(false)
+      return
+    }
+    if (!transport) {
+      setStagedPreviewUrl(null)
+      setStagingPreview(false)
+      return
+    }
+    let cancelled = false
+    setStagingPreview(true)
+    setStagedPreviewUrl(null)
+    void transport
+      .call<{ token: string; url: string | null }>('studio.preview.stage', { html: bridgedHtml })
+      .then((res) => {
+        if (!cancelled) {
+          setStagedPreviewUrl(res.url ?? null)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStagedPreviewUrl(null)
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setStagingPreview(false)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [bridgedHtml, transport])
+
+  const srcDoc = bridgedHtml
 
   const selectVariant = useCallback((variantIndex: number): void => {
     setActiveVariant(variantIndex)
@@ -314,7 +374,7 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
   if (!viewerState || !attachment) return null
 
   const decision = viewerState.message.decision
-  const variantOptions = decision?.options.filter((o) => typeof o.variantIndex === 'number') ?? []
+  const variantOptions = distinctVariantOptions
   const activeVariantLabel =
     variantOptions.find((o) => o.variantIndex === activeVariant)?.label ?? null
 
@@ -757,7 +817,7 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
             <span className="flex items-center gap-1.5">
               <MessageSquarePlus className="size-3.5 shrink-0" />
               <span>
-                <strong>Select Area mode:</strong> Drag a box over any UI element (or click to drop a pin) to attach feedback for João &amp; AI.
+                <strong>Select Area mode:</strong> Drag a box over any UI element (or click to drop a pin) to attach feedback for the team &amp; AI.
               </span>
             </span>
             <button
@@ -778,16 +838,52 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
               className={cn('relative overflow-hidden bg-[#0F1115]', viewportFrameClass)}
             >
               {attachment.kind === 'html-artifact' && srcDoc ? (
-                <iframe
-                  ref={iframeRef}
-                  sandbox="allow-scripts"
-                  srcDoc={srcDoc}
-                  title={attachment.title}
-                  className={cn(
-                    'h-full w-full border-0 bg-[#0F1115]',
-                    mode === 'annotate' && 'pointer-events-none select-none'
+                <>
+                  {artifactScriptError ? (
+                    <div
+                      role="alert"
+                      className="absolute left-3 right-3 top-3 z-30 flex items-center justify-between gap-2 rounded-lg border border-rose-500/60 bg-rose-950/95 px-3 py-2 text-xs text-rose-100 shadow-lg"
+                    >
+                      <span className="min-w-0 truncate font-mono">
+                        Preview script error: {artifactScriptError}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setArtifactScriptError(null)}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-800/60"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  ) : null}
+                  {stagingPreview ? (
+                    <div className="flex h-full w-full items-center justify-center bg-[#0F1115] text-xs text-muted-foreground">
+                      Preparing isolated preview...
+                    </div>
+                  ) : stagedPreviewUrl ? (
+                    <iframe
+                      ref={iframeRef}
+                      sandbox="allow-scripts allow-forms"
+                      src={stagedPreviewUrl}
+                      title={attachment.title}
+                      className={cn(
+                        'h-full w-full border-0 bg-[#0F1115]',
+                        mode === 'annotate' && 'pointer-events-none select-none'
+                      )}
+                    />
+                  ) : (
+                    <iframe
+                      ref={iframeRef}
+                      sandbox="allow-scripts allow-forms"
+                      srcDoc={srcDoc}
+                      title={attachment.title}
+                      className={cn(
+                        'h-full w-full border-0 bg-[#0F1115]',
+                        mode === 'annotate' && 'pointer-events-none select-none'
+                      )}
+                    />
                   )}
-                />
+                </>
               ) : attachment.kind === 'image' && (attachment.content || attachment.url) ? (
                 <img
                   src={attachment.content ?? attachment.url ?? ''}

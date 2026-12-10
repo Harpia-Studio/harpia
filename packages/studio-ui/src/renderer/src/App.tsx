@@ -79,6 +79,16 @@ const DeferredLinkRoutingDialogs = lazy(() =>
     default: module.DeferredLinkRoutingDialogs
   }))
 )
+const ManagedSudoApprovalDialog = lazy(() =>
+  import('./components/settings/secrets-vault/ManagedSudoApprovalDialog').then((m) => ({
+    default: m.ManagedSudoApprovalDialog
+  }))
+)
+const AgentPolicyApprovalDialog = lazy(() =>
+  import('./components/settings/agent-policy/AgentPolicyApprovalDialog').then((m) => ({
+    default: m.AgentPolicyApprovalDialog
+  }))
+)
 const DeferredPostConfirmationHosts = lazy(() =>
   import('./app-shell/DeferredAppDialogs').then((module) => ({
     default: module.DeferredPostConfirmationHosts
@@ -218,6 +228,8 @@ function App(): React.JSX.Element {
                 {backgroundSurfacesReady ? (
                   <Suspense fallback={null}>
                     <DeferredLinkRoutingDialogs />
+                    <ManagedSudoApprovalDialog />
+                    <AgentPolicyApprovalDialog />
                   </Suspense>
                 ) : null}
               </LinkRoutingPreferenceDialogProvider>

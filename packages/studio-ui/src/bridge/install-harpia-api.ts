@@ -382,9 +382,87 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
         return { ok: true, value: entries }
       }
     }),
+    managedSudo: {
+      status: () => transport.call('vault.sudo.status', {}),
+      setEnabled: (enabled: boolean) => transport.call('vault.sudo.set_enabled', { enabled }),
+      unlock: (params: Record<string, unknown>) => transport.call('vault.sudo.unlock', params),
+      lock: () => transport.call('vault.sudo.lock', {}),
+      listRules: () => transport.call('vault.sudo.rules.list', {}),
+      addRule: (params: Record<string, unknown>) => transport.call('vault.sudo.rules.add', params),
+      deleteRule: (id: string) => transport.call('vault.sudo.rules.delete', { id }),
+      toggleRule: (id: string, enabled: boolean) =>
+        transport.call('vault.sudo.rules.toggle', { id, enabled }),
+      classify: (params: Record<string, unknown>) => transport.call('vault.sudo.classify', params),
+      listPendingApprovals: () => transport.call('vault.sudo.pending.list', {}),
+      respondApproval: (params: Record<string, unknown>) =>
+        transport.call('vault.sudo.pending.respond', params),
+      onApprovalRequested: (listener: (request: unknown) => void) =>
+        transport.subscribe?.('vault.sudo.approval_requested', (evt) => listener(evt.payload)) ??
+        (() => {}),
+      onApprovalResolved: (listener: (payload: unknown) => void) =>
+        transport.subscribe?.('vault.sudo.approval_resolved', (evt) => listener(evt.payload)) ??
+        (() => {}),
+      onSessionChanged: (listener: (payload: unknown) => void) =>
+        transport.subscribe?.('vault.sudo.session_changed', (evt) => listener(evt.payload)) ??
+        (() => {})
+    },
     linear: patchNs('linear', {
       onLinkedIssueUpdated: () => () => {}
     }),
+    agentPolicy: {
+      getGlobal: () => transport.call('policy.global.get' as never, {} as never),
+      setGlobal: (policy: unknown) => transport.call('policy.global.set' as never, policy as never),
+      getProject: (projectId: string) =>
+        transport.call('policy.project.get' as never, { projectId } as never),
+      setProject: (policy: unknown) =>
+        transport.call('policy.project.set' as never, policy as never),
+      evaluate: (req: unknown) => transport.call('policy.evaluate' as never, req as never),
+      request: (req: unknown) => transport.call('policy.request' as never, req as never),
+      listPendingApprovals: () => transport.call('policy.approval.list' as never, {} as never),
+      resolveApproval: (params: unknown) =>
+        transport.call('policy.approval.resolve' as never, params as never),
+      listGrants: (sessionId?: string) =>
+        transport.call(
+          'policy.grant.list' as never,
+          (sessionId ? { sessionId } : {}) as never
+        ),
+      revokeGrant: (grantId: string) =>
+        transport.call('policy.grant.revoke' as never, { grantId } as never),
+      listAudit: (projectId?: string, limit = 100) =>
+        transport.call(
+          'policy.audit.list' as never,
+          { ...(projectId ? { projectId } : {}), limit } as never
+        ),
+      inspectRepoTrust: (projectId: string) =>
+        transport.call('policy.repo.inspect' as never, { projectId } as never),
+      importRepoPolicy: (projectId: string) =>
+        transport.call('policy.repo.import' as never, { projectId } as never),
+      getBrokerInfo: () => transport.call('policy.broker.info' as never, {} as never),
+      getHookSnippet: (agentId: string) =>
+        transport.call('policy.hook.snippet' as never, { agentId } as never),
+      installHook: (agentId: string) =>
+        transport.call('policy.hook.install' as never, { agentId } as never),
+      scanWorkspace: (workspaceId: string) =>
+        transport.call('policy.workspace.scan' as never, { workspaceId } as never),
+      onApprovalRequested: (cb: (req: unknown) => void) => {
+        if (!transport.subscribe) return () => {}
+        return transport.subscribe('policy.approval.requested', (evt) => {
+          if (evt?.payload) cb(evt.payload)
+        })
+      },
+      onApprovalResolved: (cb: (evt: unknown) => void) => {
+        if (!transport.subscribe) return () => {}
+        return transport.subscribe('policy.approval.resolved', (evt) => {
+          if (evt?.payload) cb(evt.payload)
+        })
+      },
+      onViolationDetected: (cb: (alert: unknown) => void) => {
+        if (!transport.subscribe) return () => {}
+        return transport.subscribe('policy.violation.detected', (evt) => {
+          if (evt?.payload) cb(evt.payload)
+        })
+      }
+    },
     runtimeEnvironments: patchNs('runtimeEnvironments', {
       wslHosts: undefined,
       portForwards: undefined

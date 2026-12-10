@@ -150,7 +150,14 @@ function MessageAttachmentView({
           </div>
           <button
             type="button"
-            onClick={() => openArtifactViewer(topicId, message, attachment.id, 1)}
+            onClick={() =>
+              openArtifactViewer(
+                topicId,
+                message,
+                attachment.id,
+                artKind === 'ui-explore' ? 1 : null
+              )
+            }
             className="shrink-0 rounded-md bg-[#D9531E] px-2 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-95"
           >
             {message.decision ? 'Inspect & Review' : 'Open & Annotate'}

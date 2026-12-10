@@ -155,7 +155,14 @@ function HubMessageAttachment({
           </div>
           <button
             type="button"
-            onClick={() => openArtifactViewer(topicId, message, attachment.id, 1)}
+            onClick={() =>
+              openArtifactViewer(
+                topicId,
+                message,
+                attachment.id,
+                artKind === 'ui-explore' ? 1 : null
+              )
+            }
             className="shrink-0 rounded-lg bg-[#D9531E] px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-95"
           >
             {message.decision ? 'Inspect & Review' : 'Open & Annotate'}
@@ -1185,9 +1192,11 @@ export function HarpiaHubPage(): React.JSX.Element {
 
                           {msg.decision ? (
                             <TeamDecisionCard
-                              topic={activeTopic}
-                              message={msg}
                               decision={msg.decision}
+                              members={members}
+                              topicTitle={activeTopic.title}
+                              hasHtmlArtifact={Boolean(htmlAttachment)}
+                              openAnnotationCount={msgOpenNotes.length}
                               onOpenArtifact={
                                 htmlAttachment
                                   ? (variant) =>
@@ -1195,7 +1204,7 @@ export function HarpiaHubPage(): React.JSX.Element {
                                         activeTopic.id,
                                         msg,
                                         htmlAttachment.id,
-                                        variant ?? 1
+                                        variant ?? null
                                       )
                                   : undefined
                               }
@@ -1212,7 +1221,7 @@ export function HarpiaHubPage(): React.JSX.Element {
               {/* Bottom Composer */}
               <div className="shrink-0 border-t border-border bg-card/30 px-5 py-2">
                 <div className="mx-auto max-w-3xl">
-                  <TeamTopicComposer topicId={activeTopic.id} />
+                  <TeamTopicComposer topic={activeTopic} members={members} />
                 </div>
               </div>
             </>

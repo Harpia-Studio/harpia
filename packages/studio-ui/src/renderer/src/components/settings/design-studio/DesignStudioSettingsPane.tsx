@@ -62,6 +62,31 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
   const [buildingDb, setBuildingDb] = useState(false)
   const [dbResult, setDbResult] = useState<DbDiagramResult | null>(null)
   const [dbError, setDbError] = useState<string | null>(null)
+  const [dbPreviewUrl, setDbPreviewUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!dbResult?.html || !transport) {
+      setDbPreviewUrl(null)
+      return
+    }
+    let cancelled = false
+    setDbPreviewUrl(null)
+    void transport
+      .call<{ token: string; url: string | null }>('studio.preview.stage', { html: dbResult.html })
+      .then((res) => {
+        if (!cancelled) {
+          setDbPreviewUrl(res.url ?? null)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDbPreviewUrl(null)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [dbResult?.html, transport])
 
   const loadPlaybooks = useCallback(async () => {
     if (!transport) {
@@ -205,13 +230,13 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
               id: 'db-approve',
               label: 'Approve schema changes & generate migration',
               description: 'Sign off on Before -> After diff',
-              variantIndex: 1
+              variantIndex: null
             },
             {
               id: 'db-revise',
               label: 'Revise schema (see table/column area notes)',
               description: 'Iterate before generating migrations',
-              variantIndex: 1
+              variantIndex: null
             }
           ]
         : [
@@ -219,13 +244,13 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
               id: 'db-approve',
               label: 'Approve new database schema',
               description: 'Proceed to create entities and migrations',
-              variantIndex: 1
+              variantIndex: null
             },
             {
               id: 'db-revise',
               label: 'Revise tables/relations (see notes)',
               description: 'Iterate on ERD before implementing',
-              variantIndex: 1
+              variantIndex: null
             }
           ]
     })
@@ -272,9 +297,9 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
         </div>
 
         {syncResult ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
-            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
-            <span>
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+            <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
+            <span className="min-w-0 break-all">
               Synced <strong>{syncResult.syncedSkills.join(', ')}</strong> to{' '}
               {syncResult.agentTargets.join(' & ')}
             </span>
@@ -659,12 +684,21 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
               </div>
 
               <div className="h-[480px] overflow-hidden rounded-xl border border-border bg-[#0F1115]">
-                <iframe
-                  title={dbResult.title}
-                  sandbox="allow-scripts allow-same-origin"
-                  srcDoc={dbResult.html}
-                  className="h-full w-full border-0"
-                />
+                {dbPreviewUrl ? (
+                  <iframe
+                    title={dbResult.title}
+                    sandbox="allow-scripts allow-forms"
+                    src={dbPreviewUrl}
+                    className="h-full w-full border-0"
+                  />
+                ) : (
+                  <iframe
+                    title={dbResult.title}
+                    sandbox="allow-scripts allow-forms"
+                    srcDoc={dbResult.html}
+                    className="h-full w-full border-0"
+                  />
+                )}
               </div>
             </div>
           ) : null}
