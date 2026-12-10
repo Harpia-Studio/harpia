@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -289,11 +289,31 @@ pub struct InvitePreview {
     pub server_fingerprint: String,
 }
 
+const TOKEN_CACHE_TTL_MS: u64 = 30_000;
+const TOKEN_CACHE_MAX_ENTRIES: usize = 512;
+
+#[derive(Clone)]
+struct CachedTokenEntry {
+    user: HubUserRecord,
+    expires_at_ms: u64,
+    cached_at_ms: u64,
+}
+
+#[derive(Clone)]
+struct CachedServerMeta {
+    hub_id: String,
+    name: String,
+    public_url: Option<String>,
+    needs_setup: bool,
+}
+
 /// Fail-closed SQLite WAL authentication, user management, and invite store for Harpia Hub Server.
 pub struct HubAuthStore {
     conn: Mutex<Connection>,
     login_failures: Mutex<HashMap<String, Vec<u64>>>,
-    server_fingerprint: Mutex<String>,
+    server_fingerprint: RwLock<String>,
+    token_cache: RwLock<HashMap<String, CachedTokenEntry>>,
+    meta_cache: RwLock<Option<CachedServerMeta>>,
 }
 
 impl HubAuthStore {
@@ -318,7 +338,11 @@ impl HubAuthStore {
         }
 
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "cache_size", -16_000)?;
+        conn.pragma_update(None, "mmap_size", 67_108_864_i64)?;
+        conn.pragma_update(None, "journal_size_limit", 67_108_864_i64)?;
 
         let validated_url = match initial_public_url.map(str::trim).filter(|s| !s.is_empty()) {
             Some(u) => Some(validate_public_url(u)?),
@@ -337,26 +361,77 @@ impl HubAuthStore {
         Ok(Self {
             conn: Mutex::new(conn),
             login_failures: Mutex::new(HashMap::new()),
-            server_fingerprint: Mutex::new(String::new()),
+            server_fingerprint: RwLock::new(String::new()),
+            token_cache: RwLock::new(HashMap::new()),
+            meta_cache: RwLock::new(None),
         })
     }
 
+    fn invalidate_meta_cache(&self) {
+        if let Ok(mut guard) = self.meta_cache.write() {
+            *guard = None;
+        }
+    }
+
+    fn invalidate_user_tokens(&self, user_id: &str) {
+        if let Ok(mut guard) = self.token_cache.write() {
+            guard.retain(|_, entry| entry.user.id != user_id);
+        }
+    }
+
+    fn invalidate_token_hash(&self, token_hash: &str) {
+        if let Ok(mut guard) = self.token_cache.write() {
+            guard.remove(token_hash);
+        }
+    }
+
     pub fn set_server_fingerprint(&self, fingerprint: impl Into<String>) {
-        if let Ok(mut guard) = self.server_fingerprint.lock() {
+        if let Ok(mut guard) = self.server_fingerprint.write() {
             *guard = fingerprint.into();
         }
     }
 
     pub fn server_fingerprint(&self) -> String {
         self.server_fingerprint
-            .lock()
+            .read()
             .map(|g| g.clone())
             .unwrap_or_default()
     }
 
     pub fn server_info(&self, online_count: u32) -> Result<HubServerInfo, HubAuthError> {
+        let fp = self.server_fingerprint();
+        if let Ok(guard) = self.meta_cache.read()
+            && let Some(ref meta) = *guard
+        {
+            return Ok(HubServerInfo {
+                hub_id: meta.hub_id.clone(),
+                name: meta.name.clone(),
+                version: env!("CARGO_PKG_VERSION").to_owned(),
+                protocol_version: PROTOCOL_VERSION,
+                public_url: meta.public_url.clone(),
+                needs_setup: meta.needs_setup,
+                capabilities: vec![
+                    "collab".to_owned(),
+                    "pq-hybrid-mlkem1024-mldsa87".to_owned(),
+                    "argon2id".to_owned(),
+                ],
+                online_count,
+                pq_suite: PQ_SUITE_ID.to_owned(),
+                server_fingerprint: fp,
+                pq_active_channels: 0,
+            });
+        }
         let conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
-        load_server_info_conn(&conn, online_count, &self.server_fingerprint())
+        let info = load_server_info_conn(&conn, online_count, &fp)?;
+        if let Ok(mut guard) = self.meta_cache.write() {
+            *guard = Some(CachedServerMeta {
+                hub_id: info.hub_id.clone(),
+                name: info.name.clone(),
+                public_url: info.public_url.clone(),
+                needs_setup: info.needs_setup,
+            });
+        }
+        Ok(info)
     }
 
     pub fn set_hub_name(&self, name: &str) -> Result<HubServerInfo, HubAuthError> {
@@ -371,6 +446,7 @@ impl HubAuthStore {
         tx.execute("UPDATE hub_meta SET name = ?1", params![trimmed])?;
         let info = load_server_info_conn(&tx, 0, &self.server_fingerprint())?;
         tx.commit()?;
+        self.invalidate_meta_cache();
         Ok(info)
     }
 
@@ -388,6 +464,7 @@ impl HubAuthStore {
         tx.execute("UPDATE hub_meta SET public_url = ?1", params![normalized])?;
         let info = load_server_info_conn(&tx, online_count, &self.server_fingerprint())?;
         tx.commit()?;
+        self.invalidate_meta_cache();
         Ok(info)
     }
 
@@ -417,6 +494,7 @@ impl HubAuthStore {
                 "user '{user_id}' not found"
             )));
         }
+        self.invalidate_user_tokens(user_id);
         Ok(public_key.fingerprint.clone())
     }
 
@@ -504,6 +582,7 @@ impl HubAuthStore {
         )?;
         let server = load_server_info_conn(&tx, 1, &self.server_fingerprint())?;
         tx.commit()?;
+        self.invalidate_meta_cache();
 
         Ok(HubAuthResult {
             token,
@@ -602,6 +681,7 @@ impl HubAuthStore {
             mint_session_tx(&tx, &user.id, "Harpia Desktop (Local Host)", now)?;
         let server = load_server_info_conn(&tx, 1, &self.server_fingerprint())?;
         tx.commit()?;
+        self.invalidate_meta_cache();
 
         Ok(HubAuthResult {
             token,
@@ -740,6 +820,17 @@ impl HubAuthStore {
         raw_token: &str,
         online_ids: &HashSet<String>,
     ) -> Result<HubUserRecord, HubAuthError> {
+        self.verify_token_fast(raw_token, |uid| online_ids.contains(uid))
+    }
+
+    pub fn verify_token_fast<F>(
+        &self,
+        raw_token: &str,
+        is_online: F,
+    ) -> Result<HubUserRecord, HubAuthError>
+    where
+        F: FnOnce(&str) -> bool,
+    {
         let trimmed = raw_token.trim();
         if trimmed.len() < 16 {
             return Err(HubAuthError::Unauthorized(
@@ -748,33 +839,43 @@ impl HubAuthStore {
         }
         let token_hash = sha256_hex(trimmed.as_bytes());
         let now = now_ms();
+
+        if let Ok(cache) = self.token_cache.read()
+            && let Some(entry) = cache.get(&token_hash)
+            && now.saturating_sub(entry.cached_at_ms) < TOKEN_CACHE_TTL_MS
+            && entry.expires_at_ms > now
+        {
+            let mut user = entry.user.clone();
+            user.online = is_online(&user.id);
+            return Ok(user);
+        }
+
         let conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
-        let found = conn
-            .query_row(
-                "SELECT u.id, u.name, u.handle, u.email, u.role, u.avatar_color, u.active,
-                        u.created_at_ms, u.updated_at_ms, u.last_seen_ms, s.expires_at_ms, s.revoked_at_ms, u.pq_identity_fingerprint
-                 FROM hub_sessions s
-                 INNER JOIN hub_users u ON u.id = s.user_id
-                 WHERE s.token_hash = ?1",
-                params![token_hash],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, Option<String>>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                        r.get::<_, i64>(6)? != 0,
-                        i64_to_u64(r.get::<_, i64>(7)?),
-                        i64_to_u64(r.get::<_, i64>(8)?),
-                        r.get::<_, Option<i64>>(9)?.map(i64_to_u64),
-                        i64_to_u64(r.get::<_, i64>(10)?),
-                        r.get::<_, Option<i64>>(11)?,
-                        r.get::<_, Option<String>>(12)?,
-                    ))
-                },
-            )
+        let mut stmt = conn.prepare_cached(
+            "SELECT u.id, u.name, u.handle, u.email, u.role, u.avatar_color, u.active,
+                    u.created_at_ms, u.updated_at_ms, u.last_seen_ms, s.expires_at_ms, s.revoked_at_ms, u.pq_identity_fingerprint
+             FROM hub_sessions s
+             INNER JOIN hub_users u ON u.id = s.user_id
+             WHERE s.token_hash = ?1",
+        )?;
+        let found = stmt
+            .query_row(params![token_hash], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, i64>(6)? != 0,
+                    i64_to_u64(r.get::<_, i64>(7)?),
+                    i64_to_u64(r.get::<_, i64>(8)?),
+                    r.get::<_, Option<i64>>(9)?.map(i64_to_u64),
+                    i64_to_u64(r.get::<_, i64>(10)?),
+                    r.get::<_, Option<i64>>(11)?,
+                    r.get::<_, Option<String>>(12)?,
+                ))
+            })
             .optional()?;
 
         let Some((
@@ -805,8 +906,8 @@ impl HubAuthStore {
         if !active {
             return Err(HubAuthError::Forbidden("account disabled".to_owned()));
         }
-        let online = online_ids.contains(&id);
-        Ok(HubUserRecord {
+        let online = is_online(&id);
+        let user = HubUserRecord {
             id,
             name,
             handle,
@@ -819,7 +920,21 @@ impl HubAuthStore {
             created_at_ms,
             updated_at_ms,
             last_seen_ms,
-        })
+        };
+        if let Ok(mut cache) = self.token_cache.write() {
+            if cache.len() >= TOKEN_CACHE_MAX_ENTRIES {
+                cache.retain(|_, e| now.saturating_sub(e.cached_at_ms) < TOKEN_CACHE_TTL_MS);
+            }
+            cache.insert(
+                token_hash,
+                CachedTokenEntry {
+                    user: user.clone(),
+                    expires_at_ms,
+                    cached_at_ms: now,
+                },
+            );
+        }
+        Ok(user)
     }
 
     pub fn logout(&self, raw_token: &str) -> Result<bool, HubAuthError> {
@@ -832,6 +947,7 @@ impl HubAuthStore {
             params![u64_to_i64(now), token_hash],
         )?;
         tx.commit()?;
+        self.invalidate_token_hash(&token_hash);
         Ok(changed > 0)
     }
 
@@ -907,6 +1023,7 @@ impl HubAuthStore {
             ],
         )?;
         tx.commit()?;
+        self.invalidate_meta_cache();
 
         Ok(HubUserRecord {
             id,
@@ -1017,6 +1134,7 @@ impl HubAuthStore {
             )?;
         }
         tx.commit()?;
+        self.invalidate_user_tokens(&user.id);
         Ok(user)
     }
 
@@ -1044,6 +1162,10 @@ impl HubAuthStore {
         }
         let changed = tx.execute("DELETE FROM hub_users WHERE id = ?1", params![user_id])?;
         tx.commit()?;
+        if changed > 0 {
+            self.invalidate_user_tokens(user_id);
+            self.invalidate_meta_cache();
+        }
         Ok(changed > 0)
     }
 
@@ -1316,6 +1438,7 @@ impl HubAuthStore {
         )?;
         let server = load_server_info_conn(&tx, online_count, &self.server_fingerprint())?;
         tx.commit()?;
+        self.invalidate_meta_cache();
 
         Ok(HubAuthResult {
             token: session_token,
@@ -1721,6 +1844,86 @@ mod tests {
                 assert!(store.verify_token(&auth.token, &HashSet::new()).is_ok());
             }
         }
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn token_cache_fails_closed_immediately_on_logout_and_disable() {
+        let dir = std::env::temp_dir().join(format!("harpia-hub-cache-test-{}", Uuid::new_v4()));
+        let Ok(store) = HubAuthStore::open(&dir, "Cache Hub", None) else {
+            unreachable!("auth store open failed");
+        };
+        let Ok(owner) = store.bootstrap_owner(HubBootstrapParams {
+            hub_name: Some("Cache Hub".to_owned()),
+            name: "Owner".to_owned(),
+            handle: "owner".to_owned(),
+            email: None,
+            password: "owner-password-123".to_owned(),
+            device_name: None,
+        }) else {
+            unreachable!("bootstrap failed");
+        };
+        let Ok(member) = store.create_user(HubCreateUserParams {
+            name: "Kermit".to_owned(),
+            handle: Some("kermit".to_owned()),
+            email: None,
+            role: Some(HubUserRole::Member),
+            password: "member-password-123".to_owned(),
+        }) else {
+            unreachable!("create user failed");
+        };
+        let Ok(login_a) = store.login(
+            HubLoginParams {
+                identifier: "kermit".to_owned(),
+                password: "member-password-123".to_owned(),
+                device_name: Some("Laptop A".to_owned()),
+            },
+            1,
+        ) else {
+            unreachable!("login_a failed");
+        };
+        let Ok(login_b) = store.login(
+            HubLoginParams {
+                identifier: "kermit".to_owned(),
+                password: "member-password-123".to_owned(),
+                device_name: Some("Laptop B".to_owned()),
+            },
+            1,
+        ) else {
+            unreachable!("login_b failed");
+        };
+
+        // Prime cache for both sessions.
+        assert!(store.verify_token_fast(&login_a.token, |_| true).is_ok());
+        assert!(store.verify_token_fast(&login_b.token, |_| true).is_ok());
+
+        // Logout A must evict A immediately while B remains valid.
+        assert_eq!(store.logout(&login_a.token).ok(), Some(true));
+        assert!(matches!(
+            store.verify_token_fast(&login_a.token, |_| true),
+            Err(HubAuthError::Unauthorized(_))
+        ));
+        assert!(store.verify_token_fast(&login_b.token, |_| true).is_ok());
+
+        // Disabling member must immediately evict B from cache (fail closed).
+        assert!(
+            store
+                .update_user(
+                    HubUpdateUserParams {
+                        id: member.id.clone(),
+                        name: None,
+                        email: None,
+                        role: None,
+                        active: Some(false),
+                        new_password: None,
+                    },
+                    &HashSet::new()
+                )
+                .is_ok()
+        );
+        assert!(store.verify_token_fast(&login_b.token, |_| true).is_err());
+        assert!(store.verify_token_fast(&owner.token, |_| true).is_ok());
 
         let _ = fs::remove_dir_all(dir);
     }

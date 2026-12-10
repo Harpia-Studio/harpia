@@ -497,17 +497,19 @@ fn lint_file_content(
         return;
     }
 
-    let lines: Vec<&str> = content.lines().collect();
     let has_reduced_motion_guard = content.contains("prefers-reduced-motion");
     let mut flagged_motion_guard = false;
+    let mut lower = String::with_capacity(256);
 
-    for (idx, raw_line) in lines.iter().enumerate() {
+    for (idx, raw_line) in content.lines().enumerate() {
         let line_no = u32::try_from(idx + 1).unwrap_or(u32::MAX);
         let trimmed = raw_line.trim();
         if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') {
             continue;
         }
-        let lower = raw_line.to_ascii_lowercase();
+        lower.clear();
+        lower.push_str(raw_line);
+        lower.make_ascii_lowercase();
 
         // --- ERRORS ---
         if raw_line.contains("href=\"#\"") || raw_line.contains("href='#'") {
@@ -815,19 +817,59 @@ pub fn lint_ui(root_dir: &Path, params: &UiLintParams) -> Result<UiLintReport, S
     let mut findings: Vec<UiLintFinding> = Vec::new();
     let mut files_scanned: u32 = 0;
 
-    for path in files {
-        let Ok(meta) = fs::metadata(&path) else {
-            continue;
-        };
-        if meta.len() > MAX_FILE_BYTES {
-            continue;
+    let worker_count = std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(1)
+        .min(8);
+
+    if files.len() >= 8 && worker_count > 1 {
+        let chunk_size = files.len().div_ceil(worker_count);
+        let base_ref = &base;
+        let radius_scale = &params.radius_scale;
+        let partial_results: Vec<(u32, Vec<UiLintFinding>)> = std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for chunk in files.chunks(chunk_size) {
+                handles.push(s.spawn(move || {
+                    let mut local_findings = Vec::new();
+                    let mut local_scanned: u32 = 0;
+                    for path in chunk {
+                        let Ok(meta) = fs::metadata(path) else {
+                            continue;
+                        };
+                        if meta.len() > MAX_FILE_BYTES {
+                            continue;
+                        }
+                        let Ok(content) = fs::read_to_string(path) else {
+                            continue;
+                        };
+                        local_scanned = local_scanned.saturating_add(1);
+                        let rel = relative_display(base_ref, path);
+                        lint_file_content(&rel, &content, radius_scale, &mut local_findings);
+                    }
+                    (local_scanned, local_findings)
+                }));
+            }
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        for (scanned, part) in partial_results {
+            files_scanned = files_scanned.saturating_add(scanned);
+            findings.extend(part);
         }
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        files_scanned = files_scanned.saturating_add(1);
-        let rel = relative_display(&base, &path);
-        lint_file_content(&rel, &content, &params.radius_scale, &mut findings);
+    } else {
+        for path in files {
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            if meta.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(&path) else {
+                continue;
+            };
+            files_scanned = files_scanned.saturating_add(1);
+            let rel = relative_display(&base, &path);
+            lint_file_content(&rel, &content, &params.radius_scale, &mut findings);
+        }
     }
 
     let mut error_count: u32 = 0;

@@ -22,14 +22,17 @@ import {
   X
 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { CollabAnnotationRecord } from '@harpia/protocol'
+import type { CollabAnnotationRecord, CollabMessageRecord } from '@harpia/protocol'
 import { cn } from '@/lib/class-names'
 import { useTeamCollabStore } from '@/store/collab/team-collab-store'
 import {
   formatDesignFeedbackPrompt,
   detectStudioArtifactKind,
-  generateBridgeToken,
+  getCachedStagedPreviewUrl,
   getDistinctVariantOptions,
+  getSessionBridgeToken,
+  prestageArtifactPreview,
+  stagePreviewHtmlCached,
   withInteractiveVariantBridge
 } from '@/store/collab/ui-explore-parser'
 import { getActiveHarpiaRuntimeClient } from '../../../../../bridge/install-harpia-api'
@@ -56,16 +59,24 @@ function clamp01(val: number): number {
   return Math.max(0, Math.min(1, val))
 }
 
+const EMPTY_MESSAGES: CollabMessageRecord[] = []
+const EMPTY_ANNOTATIONS: CollabAnnotationRecord[] = []
+
 export function TeamArtifactDecisionModal(): React.JSX.Element | null {
   const transport = useHarpiaTransport()
   const viewerState = useTeamCollabStore((s) => s.viewerState)
   const topics = useTeamCollabStore((s) => s.topics)
   const members = useTeamCollabStore((s) => s.members)
-  const messagesByTopic = useTeamCollabStore((s) => s.messagesByTopic)
-  const annotationsByMessage = useTeamCollabStore((s) => s.annotationsByMessage)
+  const activeTopicMessages = useTeamCollabStore((s) =>
+    s.viewerState ? (s.messagesByTopic[s.viewerState.topicId] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES
+  )
+  const activeMessageAnnotations = useTeamCollabStore((s) =>
+    s.viewerState
+      ? (s.annotationsByMessage[s.viewerState.message.id] ?? EMPTY_ANNOTATIONS)
+      : EMPTY_ANNOTATIONS
+  )
   const openArtifactViewer = useTeamCollabStore((s) => s.openArtifactViewer)
   const closeArtifactViewer = useTeamCollabStore((s) => s.closeArtifactViewer)
-  const loadAnnotations = useTeamCollabStore((s) => s.loadAnnotations)
   const createAnnotation = useTeamCollabStore((s) => s.createAnnotation)
   const updateAnnotation = useTeamCollabStore((s) => s.updateAnnotation)
   const deleteAnnotation = useTeamCollabStore((s) => s.deleteAnnotation)
@@ -73,10 +84,12 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const stageSurfaceRef = useRef<HTMLDivElement | null>(null)
+  const dragBoxRef = useRef<HTMLDivElement | null>(null)
+  const dragRafRef = useRef<number | null>(null)
   const dragOriginRef = useRef<{ x: number; y: number } | null>(null)
   const pendingInspectReqIdRef = useRef<string | null>(null)
 
-  const [bridgeToken] = useState<string>(() => generateBridgeToken())
+  const bridgeToken = getSessionBridgeToken()
   const [activeVariant, setActiveVariant] = useState<number | null>(
     viewerState?.initialVariant ?? null
   )
@@ -88,13 +101,7 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
   const [onlyActiveVariantNotes, setOnlyActiveVariantNotes] = useState(false)
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null)
 
-  // Drag / draft selection state
-  const [dragRect, setDragRect] = useState<{
-    x: number
-    y: number
-    width: number
-    height: number
-  } | null>(null)
+  // Draft selection state (active rubber-band box is driven via dragBoxRef for 120fps zero-rerender drag)
   const [draftSelection, setDraftSelection] = useState<DraftSelection | null>(null)
   const [draftComment, setDraftComment] = useState('')
   const [savingNote, setSavingNote] = useState(false)
@@ -123,33 +130,33 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
 
   const topicArtifactRounds = useMemo(() => {
     if (!viewerState) return []
-    const msgs = messagesByTopic[viewerState.topicId] ?? []
     const rounds: Array<{
       roundNumber: number
       message: typeof viewerState.message
       attachmentId: string
       title: string
+      htmlContent: string | null
     }> = []
-    for (const msg of msgs) {
+    for (const msg of activeTopicMessages) {
       for (const att of msg.attachments) {
         if (att.kind === 'html-artifact' || att.kind === 'image') {
           rounds.push({
             roundNumber: rounds.length + 1,
             message: msg,
             attachmentId: att.id,
-            title: att.title
+            title: att.title,
+            htmlContent: att.kind === 'html-artifact' ? (att.content ?? null) : null
           })
         }
       }
     }
     return rounds
-  }, [messagesByTopic, viewerState])
+  }, [activeTopicMessages, viewerState])
 
   const allMessageAnnotations = useMemo(() => {
-    if (!viewerState || !attachment) return []
-    const raw = annotationsByMessage[viewerState.message.id] ?? []
-    return raw.filter((a) => a.attachmentId === attachment.id)
-  }, [annotationsByMessage, viewerState, attachment])
+    if (!viewerState || !attachment) return EMPTY_ANNOTATIONS
+    return activeMessageAnnotations.filter((a) => a.attachmentId === attachment.id)
+  }, [activeMessageAnnotations, viewerState, attachment])
 
   const openAnnotations = useMemo(
     () => allMessageAnnotations.filter((a) => a.status === 'open'),
@@ -194,10 +201,7 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
     setSelectedAnnotationId(null)
     setExcludedNoteIds({})
     setArtifactScriptError(null)
-    if (viewerState) {
-      void loadAnnotations(viewerState.topicId, viewerState.message.id)
-    }
-  }, [viewerState?.message.id, viewerState?.attachmentId, viewerState?.initialVariant, loadAnnotations])
+  }, [viewerState?.message.id, viewerState?.attachmentId, viewerState?.initialVariant])
 
   // Listen for authenticated postMessage events from our sandboxed artifact bridge.
   useEffect(() => {
@@ -296,33 +300,30 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
     return withInteractiveVariantBridge(attachment.content, effectiveInit, bridgeToken)
   }, [attachment, distinctVariantOptions.length, viewerState?.initialVariant, bridgeToken])
 
-  const [stagedPreviewUrl, setStagedPreviewUrl] = useState<string | null>(null)
+  const [stagedPreviewUrl, setStagedPreviewUrl] = useState<string | null>(() =>
+    bridgedHtml ? getCachedStagedPreviewUrl(bridgedHtml) : null
+  )
   const [stagingPreview, setStagingPreview] = useState(false)
 
   useEffect(() => {
-    if (!bridgedHtml) {
+    if (!bridgedHtml || !transport) {
       setStagedPreviewUrl(null)
       setStagingPreview(false)
       return
     }
-    if (!transport) {
-      setStagedPreviewUrl(null)
+    const cached = getCachedStagedPreviewUrl(bridgedHtml)
+    if (cached) {
+      setStagedPreviewUrl(cached)
       setStagingPreview(false)
       return
     }
     let cancelled = false
     setStagingPreview(true)
     setStagedPreviewUrl(null)
-    void transport
-      .call<{ token: string; url: string | null }>('studio.preview.stage', { html: bridgedHtml })
-      .then((res) => {
+    void stagePreviewHtmlCached(transport, bridgedHtml)
+      .then((url) => {
         if (!cancelled) {
-          setStagedPreviewUrl(res.url ?? null)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setStagedPreviewUrl(null)
+          setStagedPreviewUrl(url)
         }
       })
       .finally(() => {
@@ -334,6 +335,15 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
       cancelled = true
     }
   }, [bridgedHtml, transport])
+
+  // Cleanup any pending rAF on unmount.
+  useEffect(() => {
+    return () => {
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current)
+      }
+    }
+  }, [])
 
   const srcDoc = bridgedHtml
 
@@ -389,6 +399,22 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
     }
   }
 
+  const updateDragBoxVisual = (
+    rect: { x: number; y: number; width: number; height: number } | null
+  ): void => {
+    const el = dragBoxRef.current
+    if (!el) return
+    if (!rect) {
+      el.style.display = 'none'
+      return
+    }
+    el.style.display = 'block'
+    el.style.left = `${rect.x * 100}%`
+    el.style.top = `${rect.y * 100}%`
+    el.style.width = `${rect.width * 100}%`
+    el.style.height = `${rect.height * 100}%`
+  }
+
   const handleOverlayPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (mode !== 'annotate' || e.button !== 0) return
     e.preventDefault()
@@ -398,25 +424,37 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
     dragOriginRef.current = pt
     setDraftSelection(null)
     setDraftComment('')
-    setDragRect({ x: pt.x, y: pt.y, width: 0, height: 0 })
+    updateDragBoxVisual({ x: pt.x, y: pt.y, width: 0, height: 0 })
   }
 
   const handleOverlayPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (!dragOriginRef.current) return
-    const pt = getRelativePoint(e.clientX, e.clientY)
-    if (!pt) return
-    const start = dragOriginRef.current
-    const x = Math.min(start.x, pt.x)
-    const y = Math.min(start.y, pt.y)
-    const width = Math.abs(pt.x - start.x)
-    const height = Math.abs(pt.y - start.y)
-    setDragRect({ x, y, width, height })
+    const clientX = e.clientX
+    const clientY = e.clientY
+    if (dragRafRef.current !== null) return
+    dragRafRef.current = requestAnimationFrame(() => {
+      dragRafRef.current = null
+      const start = dragOriginRef.current
+      if (!start) return
+      const pt = getRelativePoint(clientX, clientY)
+      if (!pt) return
+      updateDragBoxVisual({
+        x: Math.min(start.x, pt.x),
+        y: Math.min(start.y, pt.y),
+        width: Math.abs(pt.x - start.x),
+        height: Math.abs(pt.y - start.y)
+      })
+    })
   }
 
   const handleOverlayPointerUp = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (!dragOriginRef.current) return
     const start = dragOriginRef.current
     dragOriginRef.current = null
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current)
+      dragRafRef.current = null
+    }
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
@@ -425,7 +463,7 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
     const y = Math.min(start.y, pt.y)
     const width = Math.abs(pt.x - start.x)
     const height = Math.abs(pt.y - start.y)
-    setDragRect(null)
+    updateDragBoxVisual(null)
 
     const isRegion = width >= 0.015 || height >= 0.015
     const finalSelection: DraftSelection = {
@@ -643,6 +681,11 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
                         <button
                           key={`${r.message.id}-${r.attachmentId}`}
                           type="button"
+                          onMouseEnter={() => {
+                            if (r.htmlContent) {
+                              prestageArtifactPreview(transport, r.htmlContent, activeVariant)
+                            }
+                          }}
                           onClick={() =>
                             openArtifactViewer(
                               viewerState.topicId,
@@ -977,18 +1020,12 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
                   )
                 })}
 
-                {/* Active drag rubber-band */}
-                {dragRect ? (
-                  <div
-                    style={{
-                      left: `${dragRect.x * 100}%`,
-                      top: `${dragRect.y * 100}%`,
-                      width: `${dragRect.width * 100}%`,
-                      height: `${dragRect.height * 100}%`
-                    }}
-                    className="pointer-events-none absolute rounded-md border-2 border-dashed border-[#F97316] bg-[#D9531E]/20"
-                  />
-                ) : null}
+                {/* Active drag rubber-band (imperative DOM updates for 120fps zero-rerender drag) */}
+                <div
+                  ref={dragBoxRef}
+                  style={{ display: 'none' }}
+                  className="pointer-events-none absolute rounded-md border-2 border-dashed border-[#F97316] bg-[#D9531E]/20 will-change-[left,top,width,height]"
+                />
 
                 {/* Draft selection outline + floating comment popover */}
                 {draftSelection ? (

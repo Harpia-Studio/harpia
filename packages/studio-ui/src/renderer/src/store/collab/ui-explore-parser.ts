@@ -1,7 +1,8 @@
 import type {
   CollabAnnotationRecord,
   CollabDecisionOptionInput,
-  CollabDecisionRecord
+  CollabDecisionRecord,
+  HarpiaTransport
 } from '@harpia/protocol'
 
 const MAX_DETECTED_VARIANTS = 6
@@ -90,13 +91,15 @@ export type StudioArtifactKind = 'db-diff' | 'db-diagram' | 'ui-explore' | 'ui-s
 
 export function detectStudioArtifactKind(html?: string | null): StudioArtifactKind {
   if (!html) return 'generic'
-  if (html.includes('data-harpia-artifact="db-diagram"')) {
-    return html.includes('data-db-mode="diff"') ? 'db-diff' : 'db-diagram'
+  // Attribute always lives on the root <html> tag; inspect only the leading slice instead of 500KB+.
+  const head = html.length > 1024 ? html.slice(0, 1024) : html
+  if (head.includes('data-harpia-artifact="db-diagram"')) {
+    return head.includes('data-db-mode="diff"') ? 'db-diff' : 'db-diagram'
   }
-  if (html.includes('data-harpia-artifact="ui-explore"')) {
+  if (head.includes('data-harpia-artifact="ui-explore"')) {
     return 'ui-explore'
   }
-  if (html.includes('data-harpia-artifact="ui-show"')) {
+  if (head.includes('data-harpia-artifact="ui-show"')) {
     return 'ui-show'
   }
   return 'generic'
@@ -116,6 +119,102 @@ export function generateBridgeToken(): string {
     }
   }
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+let sessionBridgeToken: string | null = null
+
+export function getSessionBridgeToken(): string {
+  if (!sessionBridgeToken) {
+    sessionBridgeToken = generateBridgeToken()
+  }
+  return sessionBridgeToken
+}
+
+const PREVIEW_CACHE_MAX = 32
+const stagedPreviewCache = new Map<string, string>()
+const stagingPreviewInFlight = new Map<string, Promise<string | null>>()
+
+function computePreviewCacheKey(html: string): string {
+  // Fast FNV-1a 64-bit-ish dual-32 hash over length + sampled head/mid/tail + stride.
+  let h1 = 0x811c9dc5
+  let h2 = 0x9e3779b9
+  const len = html.length
+  const step = len > 8192 ? Math.max(1, Math.floor(len / 2048)) : 1
+  for (let i = 0; i < len; i += step) {
+    const c = html.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193)
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b)
+  }
+  // Also always fold the last 256 chars so tail differences (tokens/scripts) never collide.
+  const tailStart = Math.max(0, len - 256)
+  for (let i = tailStart; i < len; i += 1) {
+    const c = html.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193)
+    h2 = Math.imul(h2 ^ c, 0xc2b2ae35)
+  }
+  return `${len}:${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`
+}
+
+export function getCachedStagedPreviewUrl(html: string): string | null {
+  if (!html) return null
+  const key = computePreviewCacheKey(html)
+  const hit = stagedPreviewCache.get(key)
+  if (!hit) return null
+  // Promote to MRU.
+  stagedPreviewCache.delete(key)
+  stagedPreviewCache.set(key, hit)
+  return hit
+}
+
+export async function stagePreviewHtmlCached(
+  transport: HarpiaTransport | null,
+  html: string
+): Promise<string | null> {
+  if (!html || !transport) return null
+  const key = computePreviewCacheKey(html)
+  const cached = stagedPreviewCache.get(key)
+  if (cached) {
+    stagedPreviewCache.delete(key)
+    stagedPreviewCache.set(key, cached)
+    return cached
+  }
+  const existing = stagingPreviewInFlight.get(key)
+  if (existing) return existing
+
+  const promise = transport
+    .call<{ token: string; url: string | null }>('studio.preview.stage', { html })
+    .then((res) => {
+      const url = res?.url ?? null
+      if (url) {
+        stagedPreviewCache.set(key, url)
+        while (stagedPreviewCache.size > PREVIEW_CACHE_MAX) {
+          const oldest = stagedPreviewCache.keys().next().value
+          if (oldest === undefined) break
+          stagedPreviewCache.delete(oldest)
+        }
+      }
+      return url
+    })
+    .catch(() => null)
+    .finally(() => {
+      stagingPreviewInFlight.delete(key)
+    })
+
+  stagingPreviewInFlight.set(key, promise)
+  return promise
+}
+
+export function prestageArtifactPreview(
+  transport: HarpiaTransport | null,
+  rawHtml: string | null | undefined,
+  initialVariant?: number | null
+): void {
+  if (!transport || !rawHtml) return
+  const kind = detectStudioArtifactKind(rawHtml)
+  const effectiveInit = kind === 'ui-explore' ? (initialVariant ?? 1) : null
+  const bridged = withInteractiveVariantBridge(rawHtml, effectiveInit, getSessionBridgeToken())
+  if (getCachedStagedPreviewUrl(bridged)) return
+  void stagePreviewHtmlCached(transport, bridged)
 }
 
 export function getDistinctVariantOptions<T extends { variantIndex?: number | null }>(
@@ -157,8 +256,12 @@ export function withInteractiveVariantBridge(
   const bridge = `<script>(function(){var TOKEN=${JSON.stringify(safeToken)};var currentVariant=${safeInit};function buildSelector(el){if(!el||!el.tagName)return null;var colRow=el.closest?el.closest('[data-column]'):null;if(colRow){var dt=colRow.getAttribute('data-table');var dc=colRow.getAttribute('data-column');if(dt&&dc)return 'table:'+dt+'.'+dc;}var tbl=el.closest?el.closest('[data-table]'):null;if(tbl){var tn=tbl.getAttribute('data-table');if(tn)return 'table:'+tn;}var parts=[];var node=el;for(var d=0;d<4&&node&&node.nodeType===1;d++){var tag=node.tagName.toLowerCase();if(tag==='html'||tag==='body')break;var seg=tag;if(node.id&&/^[a-zA-Z0-9_-]{1,40}$/.test(node.id)){seg+='#'+node.id;parts.unshift(seg);break;}if(node.className&&typeof node.className==='string'){var cls=node.className.trim().split(/\\s+/).filter(function(c){return /^[a-zA-Z0-9_-]{1,32}$/.test(c);}).slice(0,2);if(cls.length)seg+='.'+cls.join('.');}parts.unshift(seg);node=node.parentElement;}return parts.join(' > ').slice(0,180)||null;}function extractText(el){if(!el)return null;var colRow=el.closest?el.closest('[data-column]'):null;var target=colRow||el;var txt=(target.innerText||target.getAttribute&&target.getAttribute('aria-label')||target.getAttribute&&target.getAttribute('placeholder')||'').replace(/\\s+/g,' ').trim();return txt?txt.slice(0,180):null;}function selectVariant(n){if(!n)return;currentVariant=n;var target=document.querySelector('[data-variant="'+n+'"],[data-v="'+n+'"],button[data-index="'+(n-1)+'"]');if(target&&typeof target.click==='function'){target.click();return;}window.dispatchEvent(new KeyboardEvent('keydown',{key:String(n),code:'Digit'+n,bubbles:true}));}window.addEventListener('message',function(e){if(!e||!e.data||typeof e.data!=='object')return;if(e.data.type==='harpia:select-variant'){selectVariant(Number(e.data.variant));return;}if(e.data.type==='harpia:inspect-rect'){if(document.documentElement&&document.documentElement.getAttribute('data-harpia-artifact')==='ui-explore')return;var cx=Math.max(0,Math.min(window.innerWidth-1,(Number(e.data.xRatio)||0)*window.innerWidth));var cy=Math.max(0,Math.min(window.innerHeight-1,(Number(e.data.yRatio)||0)*window.innerHeight));var el=document.elementFromPoint(cx,cy);window.parent.postMessage({type:'harpia:inspect-result',bridgeToken:TOKEN,reqId:e.data.reqId,domSelector:buildSelector(el),elementTag:el&&el.tagName?el.tagName.toLowerCase():null,elementText:extractText(el),detectedVariant:currentVariant||null},'*');}});document.addEventListener('click',function(e){var btn=e.target&&e.target.closest?e.target.closest('[data-variant],[data-v]'):null;if(btn){var raw=btn.getAttribute('data-variant')||btn.getAttribute('data-v');var n=Number.parseInt(raw||'',10);if(Number.isFinite(n)&&n>=1&&n<=9){currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}}},true);window.addEventListener('keydown',function(e){if(e.key>='1'&&e.key<='9'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){var tag=e.target&&e.target.tagName?e.target.tagName.toLowerCase():'';if(tag==='input'||tag==='textarea'||tag==='select')return;var n=Number.parseInt(e.key,10);currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}});if(${safeInit}>0){window.addEventListener('load',function(){setTimeout(function(){selectVariant(${safeInit});},60);});}})();</script>`
 
   let out = html
-  const lowerHead = out.toLowerCase()
-  const openHead = lowerHead.indexOf('<head')
+  // Scan only the leading 4KB for <head> instead of lowercasing the entire multi-hundred-KB document.
+  const headProbe = out.length > 4096 ? out.slice(0, 4096) : out
+  let openHead = headProbe.toLowerCase().indexOf('<head')
+  if (openHead === -1 && out.length > 4096) {
+    openHead = out.toLowerCase().indexOf('<head')
+  }
   if (openHead !== -1) {
     const headCloseBracket = out.indexOf('>', openHead)
     if (headCloseBracket !== -1) {
@@ -170,8 +273,16 @@ export function withInteractiveVariantBridge(
     out = `${earlyHeadScript}${out}`
   }
 
-  const lower = out.toLowerCase()
-  const closeBody = lower.lastIndexOf('</body>')
+  // Scan only the trailing 4KB for </body> instead of lowercasing the full HTML string again.
+  const tailOffset = Math.max(0, out.length - 4096)
+  const tailLower = out.slice(tailOffset).toLowerCase()
+  const relCloseBody = tailLower.lastIndexOf('</body>')
+  const closeBody =
+    relCloseBody !== -1
+      ? tailOffset + relCloseBody
+      : tailOffset > 0
+        ? out.toLowerCase().lastIndexOf('</body>')
+        : -1
   if (closeBody !== -1) {
     return `${out.slice(0, closeBody)}${bridge}${out.slice(closeBody)}`
   }

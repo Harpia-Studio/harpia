@@ -129,6 +129,23 @@ function upsertById<T extends { id: string }>(items: T[], item: T, prepend = fal
   return next
 }
 
+let inFlightHydrate: Promise<void> | null = null
+const inFlightMessages = new Map<string, Promise<CollabMessageRecord[]>>()
+const inFlightAnnotations = new Map<string, Promise<CollabAnnotationRecord[]>>()
+const messagesFetchedAt = new Map<string, number>()
+const annotationsFetchedAt = new Map<string, number>()
+const FRESH_WS_CACHE_TTL_MS = 15_000
+
+export function resetCollabFetchCaches(): void {
+  messagesFetchedAt.clear()
+  annotationsFetchedAt.clear()
+}
+
+function isHubRealtimeSynced(): boolean {
+  const hub = useHarpiaHubStore.getState()
+  return Boolean(hub.connection && hub.connectionState === 'connected')
+}
+
 export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
   members: [],
   topics: [],
@@ -145,27 +162,36 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
     const hubConn = useHarpiaHubStore.getState().connection
     const transport = resolveCollabTransport()
     if (!hubConn && !transport) return
-    set({ loading: true, error: null })
-    try {
-      const [members, topics] = await Promise.all([
-        callCollabRpc<TeamMemberRecord[]>('collab.member.list', {}),
-        callCollabRpc<CollabTopicRecord[]>('collab.topic.list', {
-          workspaceId: hubConn ? null : (workspaceId ?? null),
-          includeArchived: false
-        })
-      ])
-      set({
-        members: Array.isArray(members) ? members : [],
-        topics: Array.isArray(topics) ? topics : [],
-        loading: false,
-        hydrated: true
-      })
-    } catch (err) {
-      set({
-        loading: false,
-        error: err instanceof Error ? err.message : String(err)
-      })
+    if (inFlightHydrate) {
+      return inFlightHydrate
     }
+    set({ loading: true, error: null })
+    const run = (async () => {
+      try {
+        const [members, topics] = await Promise.all([
+          callCollabRpc<TeamMemberRecord[]>('collab.member.list', {}),
+          callCollabRpc<CollabTopicRecord[]>('collab.topic.list', {
+            workspaceId: hubConn ? null : (workspaceId ?? null),
+            includeArchived: false
+          })
+        ])
+        set({
+          members: Array.isArray(members) ? members : [],
+          topics: Array.isArray(topics) ? topics : [],
+          loading: false,
+          hydrated: true
+        })
+      } catch (err) {
+        set({
+          loading: false,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      } finally {
+        inFlightHydrate = null
+      }
+    })()
+    inFlightHydrate = run
+    return run
   },
 
   upsertMember: async (params) => {
@@ -221,42 +247,100 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
   selectTopic: async (id) => {
     set({ activeTopicId: id })
     if (!id) return
-    await get().loadMessages(id)
-    void get().loadAnnotations(id)
+
     const topic = get().topics.find((t) => t.id === id)
+    const now = Date.now()
+    const hasCachedMsgs = Object.prototype.hasOwnProperty.call(get().messagesByTopic, id)
+    const msgAge = now - (messagesFetchedAt.get(id) ?? 0)
+    const annAge = now - (annotationsFetchedAt.get(id) ?? 0)
+    const wsLive = isHubRealtimeSynced()
+
+    // Optimistically clear unread badge in UI immediately while syncing in parallel.
+    const tasks: Array<Promise<unknown>> = []
+    if (!hasCachedMsgs || !wsLive || msgAge > FRESH_WS_CACHE_TTL_MS) {
+      tasks.push(get().loadMessages(id))
+    }
+    if (!wsLive || annAge > FRESH_WS_CACHE_TTL_MS || !annotationsFetchedAt.has(id)) {
+      tasks.push(get().loadAnnotations(id))
+    }
     if (topic && topic.unreadCount > 0) {
-      try {
-        const updated = await callCollabRpc<CollabTopicRecord>('collab.topic.markRead', { id })
-        if (updated) {
-          set((s) => ({ topics: upsertById(s.topics, updated) }))
-        }
-      } catch {
-        // Non-fatal
+      set((s) => ({
+        topics: upsertById(s.topics, { ...topic, unreadCount: 0 })
+      }))
+      tasks.push(
+        callCollabRpc<CollabTopicRecord>('collab.topic.markRead', { id })
+          .then((updated) => {
+            if (updated) {
+              set((s) => ({ topics: upsertById(s.topics, updated) }))
+            }
+          })
+          .catch(() => {
+            // Non-fatal
+          })
+      )
+    }
+
+    if (tasks.length > 0) {
+      // If we already have cached messages, return immediately so UI switches in 0ms
+      // while background revalidation completes.
+      if (hasCachedMsgs) {
+        void Promise.all(tasks)
+      } else {
+        await Promise.all(tasks)
       }
     }
   },
 
   loadMessages: async (topicId) => {
-    const messages = await callCollabRpc<CollabMessageRecord[]>('collab.message.list', {
-      topicId,
-      limit: 200
-    })
-    const safeList = Array.isArray(messages) ? messages : []
-    set((s) => ({
-      messagesByTopic: {
-        ...s.messagesByTopic,
-        [topicId]: safeList
+    const existing = inFlightMessages.get(topicId)
+    if (existing) return existing
+
+    const run = (async () => {
+      try {
+        const messages = await callCollabRpc<CollabMessageRecord[]>('collab.message.list', {
+          topicId,
+          limit: 200
+        })
+        const safeList = Array.isArray(messages) ? messages : []
+        messagesFetchedAt.set(topicId, Date.now())
+        set((s) => ({
+          messagesByTopic: {
+            ...s.messagesByTopic,
+            [topicId]: safeList
+          }
+        }))
+        return safeList
+      } finally {
+        inFlightMessages.delete(topicId)
       }
-    }))
-    return safeList
+    })()
+    inFlightMessages.set(topicId, run)
+    return run
   },
 
   sendMessage: async (params) => {
     const message = await callCollabRpc<CollabMessageRecord>('collab.message.send', params)
     if (!message) return null
     get().applyMessageEvent(message)
-    // Refresh topic metadata for updated preview / pending counts.
-    await get().hydrate()
+    // Update topic metadata in-place immediately instead of triggering a redundant full hydrate().
+    set((s) => {
+      const topic = s.topics.find((t) => t.id === message.topicId)
+      if (!topic) return s
+      const preview =
+        message.body.trim().slice(0, 120) ||
+        (message.decision ? `Decision: ${message.decision.question.slice(0, 100)}` : null) ||
+        (message.attachments[0] ? `Shared ${message.attachments[0].title.slice(0, 100)}` : topic.lastMessagePreview)
+      const updatedTopic: CollabTopicRecord = {
+        ...topic,
+        status: message.decision ? 'waiting-decision' : topic.status === 'resolved' ? 'open' : topic.status,
+        pendingDecisionCount: topic.pendingDecisionCount + (message.decision ? 1 : 0),
+        lastMessagePreview: preview,
+        updatedAtMs: message.createdAtMs
+      }
+      return {
+        topics: upsertById(s.topics, updatedTopic).sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+      }
+    })
     return message
   },
 
@@ -273,17 +357,45 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
     const payload = topicIdHint ? { ...params, topicId: topicIdHint } : params
     const decision = await callCollabRpc<CollabDecisionRecord>('collab.decision.answer', payload)
     if (!decision) return null
-    await get().loadMessages(decision.topicId)
-    await get().hydrate()
-    // Keep open artifact modal in sync with the resolved decision.
-    const viewer = get().viewerState
-    if (viewer && viewer.topicId === decision.topicId) {
-      const latestMsg = get().messagesByTopic[decision.topicId]?.find(
-        (m) => m.id === viewer.message.id
+    // Patch the resolved decision in-place immediately (0 extra round-trips; WS also delivers reply + topic update).
+    set((s) => {
+      const list = s.messagesByTopic[decision.topicId] ?? []
+      const updatedMsgs = list.map((msg) =>
+        msg.decision?.id === decision.id ? { ...msg, decision } : msg
       )
-      if (latestMsg) {
-        set({ viewerState: { ...viewer, message: latestMsg } })
+      const viewer =
+        s.viewerState && s.viewerState.topicId === decision.topicId
+          ? {
+              ...s.viewerState,
+              message:
+                updatedMsgs.find((m) => m.id === s.viewerState?.message.id) ?? s.viewerState.message
+            }
+          : s.viewerState
+      const existingTopic = s.topics.find((t) => t.id === decision.topicId)
+      const nextTopics = existingTopic
+        ? upsertById(s.topics, {
+            ...existingTopic,
+            pendingDecisionCount: Math.max(0, existingTopic.pendingDecisionCount - 1),
+            status:
+              Math.max(0, existingTopic.pendingDecisionCount - 1) > 0
+                ? 'waiting-decision'
+                : decision.verdict === 'revise'
+                  ? 'open'
+                  : 'resolved',
+            updatedAtMs: decision.updatedAtMs
+          }).sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+        : s.topics
+      return {
+        messagesByTopic: {
+          ...s.messagesByTopic,
+          [decision.topicId]: updatedMsgs
+        },
+        topics: nextTopics,
+        viewerState: viewer
       }
+    })
+    if (!isHubRealtimeSynced()) {
+      void get().loadMessages(decision.topicId)
     }
     return decision
   },
@@ -293,8 +405,25 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
       decisionId
     })
     if (!decision) return null
-    await get().loadMessages(decision.topicId)
-    await get().hydrate()
+    set((s) => {
+      const list = s.messagesByTopic[decision.topicId] ?? []
+      const updatedMsgs = list.map((msg) =>
+        msg.decision?.id === decision.id ? { ...msg, decision } : msg
+      )
+      const existingTopic = s.topics.find((t) => t.id === decision.topicId)
+      const nextTopics = existingTopic
+        ? upsertById(s.topics, {
+            ...existingTopic,
+            pendingDecisionCount: Math.max(0, existingTopic.pendingDecisionCount - 1),
+            status: Math.max(0, existingTopic.pendingDecisionCount - 1) > 0 ? 'waiting-decision' : 'open',
+            updatedAtMs: decision.updatedAtMs
+          })
+        : s.topics
+      return {
+        messagesByTopic: { ...s.messagesByTopic, [decision.topicId]: updatedMsgs },
+        topics: nextTopics
+      }
+    })
     return decision
   },
 
@@ -303,37 +432,70 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
       decisionId
     })
     if (!decision) return null
-    await get().loadMessages(decision.topicId)
+    set((s) => {
+      const list = s.messagesByTopic[decision.topicId] ?? []
+      const updatedMsgs = list.map((msg) =>
+        msg.decision?.id === decision.id ? { ...msg, decision } : msg
+      )
+      const viewer =
+        s.viewerState && s.viewerState.topicId === decision.topicId
+          ? {
+              ...s.viewerState,
+              message:
+                updatedMsgs.find((m) => m.id === s.viewerState?.message.id) ?? s.viewerState.message
+            }
+          : s.viewerState
+      return {
+        messagesByTopic: { ...s.messagesByTopic, [decision.topicId]: updatedMsgs },
+        viewerState: viewer
+      }
+    })
     return decision
   },
 
   loadAnnotations: async (topicId, messageId = null) => {
-    const list = await callCollabRpc<CollabAnnotationRecord[]>('collab.annotation.list', {
-      topicId,
-      messageId,
-      attachmentId: null
-    })
-    const safeList = Array.isArray(list) ? list : []
-    set((s) => {
-      const next = { ...s.annotationsByMessage }
-      if (messageId) {
-        next[messageId] = safeList
-      } else {
-        const grouped: Record<string, CollabAnnotationRecord[]> = {}
-        for (const msg of s.messagesByTopic[topicId] ?? []) {
-          grouped[msg.id] = []
-        }
-        for (const ann of safeList) {
-          if (!grouped[ann.messageId]) grouped[ann.messageId] = []
-          grouped[ann.messageId].push(ann)
-        }
-        for (const [mid, anns] of Object.entries(grouped)) {
-          next[mid] = anns
-        }
+    const cacheKey = messageId ? `${topicId}:${messageId}` : topicId
+    const existing = inFlightAnnotations.get(cacheKey)
+    if (existing) return existing
+
+    const run = (async () => {
+      try {
+        const list = await callCollabRpc<CollabAnnotationRecord[]>('collab.annotation.list', {
+          topicId,
+          messageId,
+          attachmentId: null
+        })
+        const safeList = Array.isArray(list) ? list : []
+        const now = Date.now()
+        annotationsFetchedAt.set(cacheKey, now)
+        set((s) => {
+          const next = { ...s.annotationsByMessage }
+          if (messageId) {
+            next[messageId] = safeList
+          } else {
+            const grouped: Record<string, CollabAnnotationRecord[]> = {}
+            for (const msg of s.messagesByTopic[topicId] ?? []) {
+              grouped[msg.id] = []
+              annotationsFetchedAt.set(`${topicId}:${msg.id}`, now)
+            }
+            for (const ann of safeList) {
+              if (!grouped[ann.messageId]) grouped[ann.messageId] = []
+              grouped[ann.messageId].push(ann)
+              annotationsFetchedAt.set(`${topicId}:${ann.messageId}`, now)
+            }
+            for (const [mid, anns] of Object.entries(grouped)) {
+              next[mid] = anns
+            }
+          }
+          return { annotationsByMessage: next }
+        })
+        return safeList
+      } finally {
+        inFlightAnnotations.delete(cacheKey)
       }
-      return { annotationsByMessage: next }
-    })
-    return safeList
+    })()
+    inFlightAnnotations.set(cacheKey, run)
+    return run
   },
 
   createAnnotation: async (params) => {
@@ -371,7 +533,12 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
 
   openArtifactViewer: (topicId, message, attachmentId, initialVariant = null) => {
     set({ viewerState: { topicId, message, attachmentId, initialVariant } })
-    void get().loadAnnotations(topicId, message.id)
+    const cacheKey = `${topicId}:${message.id}`
+    const age = Date.now() - (annotationsFetchedAt.get(cacheKey) ?? 0)
+    const hasCached = Object.prototype.hasOwnProperty.call(get().annotationsByMessage, message.id)
+    if (!hasCached || !isHubRealtimeSynced() || age > FRESH_WS_CACHE_TTL_MS) {
+      void get().loadAnnotations(topicId, message.id)
+    }
   },
   closeArtifactViewer: () => set({ viewerState: null }),
 

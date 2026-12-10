@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { HarpiaTransport } from '@harpia/protocol'
 import {
   detectStudioArtifactKind,
   extractUiExploreVariants,
   formatDesignFeedbackPrompt,
+  getCachedStagedPreviewUrl,
+  stagePreviewHtmlCached,
   withInteractiveVariantBridge
 } from './ui-explore-parser'
 
@@ -78,5 +81,31 @@ describe('studio artifact parser and feedback prompts', () => {
     const implPrompt = formatDesignFeedbackPrompt({ ...baseArgs, mode: 'implement' })
     expect(implPrompt).toContain('approved database schema changes')
     expect(implPrompt).toContain('safe database migrations')
+  })
+
+  it('deduplicates and caches staged preview URLs and bridges large HTML without full-doc lowercasing', async () => {
+    const padding = '<div>package-row</div>'.repeat(12_000)
+    const bigHtml = `<!DOCTYPE html><html data-harpia-artifact="ui-show"><head><title>Big</title></head><body>${padding}</body></html>`
+    expect(detectStudioArtifactKind(bigHtml)).toBe('ui-show')
+
+    const bridged = withInteractiveVariantBridge(bigHtml, null, 'tok12345')
+    expect(bridged.indexOf('window.__HARPIA_BRIDGE_TOKEN__')).toBeGreaterThan(0)
+    expect(bridged.indexOf('window.__HARPIA_BRIDGE_TOKEN__')).toBeLessThan(200)
+    expect(bridged.lastIndexOf('harpia:inspect-rect')).toBeGreaterThan(bigHtml.length)
+
+    const callMock = vi.fn().mockResolvedValue({
+      token: 'abc',
+      url: 'http://127.0.0.1:4201/studio/preview/abc'
+    })
+    const transport = { call: callMock } as unknown as HarpiaTransport
+
+    const [url1, url2] = await Promise.all([
+      stagePreviewHtmlCached(transport, bridged),
+      stagePreviewHtmlCached(transport, bridged)
+    ])
+    expect(url1).toBe('http://127.0.0.1:4201/studio/preview/abc')
+    expect(url2).toBe(url1)
+    expect(callMock).toHaveBeenCalledTimes(1)
+    expect(getCachedStagedPreviewUrl(bridged)).toBe(url1)
   })
 })

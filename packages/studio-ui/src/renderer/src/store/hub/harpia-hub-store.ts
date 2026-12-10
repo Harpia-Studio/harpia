@@ -226,31 +226,41 @@ export const useHarpiaHubStore = create<HarpiaHubStoreState>((set, get) => {
         pqSuite: pqRes.pqSuite ?? nextProfile.pqSuite,
         pqProtected: pqRes.pqChannelActive
       }
-      try {
-        const saved = await transport.call<HubConnectionProfile>('hub.connection.save', nextProfile)
-        if (saved) {
-          nextProfile = saved
-        }
-      } catch {
-        // Non-fatal in web/test environments
-      }
     }
+    const savePromise = transport
+      ? transport
+          .call<HubConnectionProfile>('hub.connection.save', nextProfile)
+          .then((saved) => {
+            if (saved) {
+              nextProfile = saved
+              set({ connection: saved })
+            }
+          })
+          .catch(() => {
+            // Non-fatal in web/test environments
+          })
+      : Promise.resolve()
+
     set({
       connection: nextProfile,
       connectionState: 'connecting',
       connectionError: null
     })
     attachSocket(nextProfile)
-    try {
-      const me = await hubFetchMe(nextProfile.serverUrl, nextProfile.token)
-      set({
-        serverInfo: me.server,
-        onlineUserIds: me.onlineUserIds
-      })
-    } catch {
-      // Socket handles retries
-    }
-    void get().refreshTeamAdmin()
+    await Promise.all([
+      savePromise,
+      hubFetchMe(nextProfile.serverUrl, nextProfile.token)
+        .then((me) => {
+          set({
+            serverInfo: me.server,
+            onlineUserIds: me.onlineUserIds
+          })
+        })
+        .catch(() => {
+          // Socket handles retries
+        }),
+      get().refreshTeamAdmin()
+    ])
     return nextProfile
   }
 
@@ -328,15 +338,19 @@ export const useHarpiaHubStore = create<HarpiaHubStoreState>((set, get) => {
             })
           }
           attachSocket(saved)
-          try {
-            const me = await hubFetchMe(saved.serverUrl, saved.token)
-            set({ serverInfo: me.server, onlineUserIds: me.onlineUserIds })
-            void get().refreshTeamAdmin()
-          } catch (err) {
-            set({
-              connectionError: err instanceof Error ? err.message : 'Could not reach Harpia Hub Server'
-            })
-          }
+          await Promise.all([
+            hubFetchMe(saved.serverUrl, saved.token)
+              .then((me) => {
+                set({ serverInfo: me.server, onlineUserIds: me.onlineUserIds })
+              })
+              .catch((err) => {
+                set({
+                  connectionError:
+                    err instanceof Error ? err.message : 'Could not reach Harpia Hub Server'
+                })
+              }),
+            get().refreshTeamAdmin()
+          ])
         }
       } catch {
         // Stay in local-only mode gracefully
@@ -508,11 +522,15 @@ export const useHarpiaHubStore = create<HarpiaHubStoreState>((set, get) => {
       const conn = get().connection
       if (!conn) return
       try {
-        const users = await hubListUsers(conn.serverUrl, conn.token)
-        set({ users })
-        if (conn.userRole === 'owner' || conn.userRole === 'admin') {
-          const invites = await hubListInvites(conn.serverUrl, conn.token)
-          set({ invites })
+        const isAdmin = conn.userRole === 'owner' || conn.userRole === 'admin'
+        const [users, invites] = await Promise.all([
+          hubListUsers(conn.serverUrl, conn.token),
+          isAdmin ? hubListInvites(conn.serverUrl, conn.token) : Promise.resolve(null)
+        ])
+        if (invites !== null) {
+          set({ users, invites })
+        } else {
+          set({ users })
         }
       } catch {
         // Non-fatal

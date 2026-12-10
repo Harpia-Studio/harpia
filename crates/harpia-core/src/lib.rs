@@ -232,6 +232,8 @@ impl SafetyHoldProvider for LazyOrchestrationHold {
     }
 }
 
+type StagedPreviewEntry = (String, [u8; 32], Arc<str>);
+
 #[derive(Clone)]
 pub struct HarpiaRuntime {
     channel: AppChannel,
@@ -266,7 +268,7 @@ pub struct HarpiaRuntime {
     hub_pq: Arc<Mutex<Option<Arc<HubPqClient>>>>,
     agent_control: Arc<crate::agent_control::AgentControlEngine>,
     preview_server_base_url: Arc<RwLock<Option<String>>>,
-    staged_previews: Arc<Mutex<std::collections::VecDeque<(String, String)>>>,
+    staged_previews: Arc<Mutex<std::collections::VecDeque<StagedPreviewEntry>>>,
     event_tx: tokio::sync::broadcast::Sender<PushEvent>,
     event_seq: Arc<AtomicU64>,
 }
@@ -345,18 +347,48 @@ impl HarpiaRuntime {
     }
 
     pub fn stage_preview_html(&self, html: String) -> (String, Option<String>) {
-        // 256-bit unguessable token (two UUID v4s = 64 hex chars).
-        let token = format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
-        if let Ok(mut guard) = self.staged_previews.lock() {
-            guard.push_back((token.clone(), html));
-            while guard.len() > 24 {
-                guard.pop_front();
+        use sha2::{Digest, Sha256};
+
+        let mut hasher = Sha256::new();
+        hasher.update(html.as_bytes());
+        let digest_bytes = hasher.finalize();
+        let mut content_hash = [0u8; 32];
+        content_hash.copy_from_slice(&digest_bytes);
+
+        let token = if let Ok(mut guard) = self.staged_previews.lock() {
+            if let Some(pos) = guard.iter().position(|(_, h, _)| *h == content_hash) {
+                if let Some(entry) = guard.remove(pos) {
+                    let existing_token = entry.0.clone();
+                    guard.push_back(entry);
+                    existing_token
+                } else {
+                    format!(
+                        "{}{}",
+                        uuid::Uuid::new_v4().simple(),
+                        uuid::Uuid::new_v4().simple()
+                    )
+                }
+            } else {
+                // 256-bit unguessable token (two UUID v4s = 64 hex chars).
+                let tok = format!(
+                    "{}{}",
+                    uuid::Uuid::new_v4().simple(),
+                    uuid::Uuid::new_v4().simple()
+                );
+                let arc_html: Arc<str> = Arc::from(html);
+                guard.push_back((tok.clone(), content_hash, arc_html));
+                while guard.len() > 32 {
+                    guard.pop_front();
+                }
+                tok
             }
-        }
+        } else {
+            format!(
+                "{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            )
+        };
         let url = self
             .preview_server_base_url
             .read()
@@ -366,7 +398,7 @@ impl HarpiaRuntime {
         (token, url)
     }
 
-    pub fn get_staged_preview_html(&self, token: &str) -> Option<String> {
+    pub fn get_staged_preview_html(&self, token: &str) -> Option<Arc<str>> {
         if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
@@ -374,8 +406,10 @@ impl HarpiaRuntime {
         guard
             .iter()
             .rev()
-            .find(|(k, _)| crate::agent_control::constant_time_eq(k.as_bytes(), token.as_bytes()))
-            .map(|(_, html)| html.clone())
+            .find(|(k, _, _)| {
+                crate::agent_control::constant_time_eq(k.as_bytes(), token.as_bytes())
+            })
+            .map(|(_, _, html)| Arc::clone(html))
     }
 
     pub fn emit_event(&self, topic: impl Into<String>, payload: serde_json::Value) {
@@ -1227,6 +1261,12 @@ impl HarpiaRuntime {
                 | "control.audit.list"
                 | "control.approval.list"
                 | "agent.acp.dialects"
+                | "studio.preview.stage"
+                | "studio.playbook.list"
+                | "studio.playbook.get"
+                | "studio.ui.breakFixtures"
+                | "hub.host.status"
+                | "hub.pq.status"
         )
     }
 

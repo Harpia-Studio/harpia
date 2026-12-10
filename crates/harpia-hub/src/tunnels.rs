@@ -8,9 +8,21 @@ use harpia_protocol::{HubTunnelCandidate, HubTunnelDetectionResult};
 /// Detects Tailscale and ngrok installations / active tunnels on the local machine
 /// so users hosting Harpia Hub Server locally can expose it cleanly in one click.
 pub fn detect_tunnels(port: u16) -> HubTunnelDetectionResult {
-    let mut candidates = Vec::new();
-    let tailscale_installed = detect_tailscale(port, &mut candidates);
-    let ngrok_installed = detect_ngrok(port, &mut candidates);
+    let ((tailscale_installed, ts_candidates), (ngrok_installed, ng_candidates)) =
+        std::thread::scope(|s| {
+            let ts_handle = s.spawn(|| {
+                let mut list = Vec::new();
+                let installed = detect_tailscale(port, &mut list);
+                (installed, list)
+            });
+            let mut ng_list = Vec::new();
+            let ng_installed = detect_ngrok(port, &mut ng_list);
+            let ts_res = ts_handle.join().unwrap_or((false, Vec::new()));
+            (ts_res, (ng_installed, ng_list))
+        });
+
+    let mut candidates = ts_candidates;
+    candidates.extend(ng_candidates);
 
     HubTunnelDetectionResult {
         tailscale_installed,
@@ -81,9 +93,9 @@ fn detect_tailscale(port: u16, candidates: &mut Vec<HubTunnelCandidate>) -> bool
 fn detect_ngrok(port: u16, candidates: &mut Vec<HubTunnelCandidate>) -> bool {
     let installed = command_exists("ngrok");
     let addr: SocketAddr = ([127, 0, 0, 1], 4040).into();
-    if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) {
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(350)));
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+    if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(60)) {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(120)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(80)));
         let req = "GET /api/tunnels HTTP/1.1\r\nHost: 127.0.0.1:4040\r\nConnection: close\r\n\r\n";
         if stream.write_all(req.as_bytes()).is_ok() {
             let mut raw = Vec::new();

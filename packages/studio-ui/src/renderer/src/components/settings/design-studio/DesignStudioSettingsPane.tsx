@@ -30,6 +30,10 @@ import type {
 import { cn } from '@/lib/class-names'
 import { useAppStore } from '@/store/index'
 import { useTeamCollabStore } from '@/store/collab/team-collab-store'
+import {
+  getCachedStagedPreviewUrl,
+  stagePreviewHtmlCached
+} from '@/store/collab/ui-explore-parser'
 import { useHarpiaTransport } from '../../../../../bridge/transport-context'
 
 type StudioTab = 'engines' | 'ui-lint' | 'db-diagrams'
@@ -69,20 +73,18 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
       setDbPreviewUrl(null)
       return
     }
+    const cached = getCachedStagedPreviewUrl(dbResult.html)
+    if (cached) {
+      setDbPreviewUrl(cached)
+      return
+    }
     let cancelled = false
     setDbPreviewUrl(null)
-    void transport
-      .call<{ token: string; url: string | null }>('studio.preview.stage', { html: dbResult.html })
-      .then((res) => {
-        if (!cancelled) {
-          setDbPreviewUrl(res.url ?? null)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setDbPreviewUrl(null)
-        }
-      })
+    void stagePreviewHtmlCached(transport, dbResult.html).then((url) => {
+      if (!cancelled) {
+        setDbPreviewUrl(url)
+      }
+    })
     return () => {
       cancelled = true
     }

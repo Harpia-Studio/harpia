@@ -669,7 +669,7 @@ async fn studio_preview_handler(
     (
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        html,
+        html.as_bytes().to_vec(),
     )
         .into_response()
 }

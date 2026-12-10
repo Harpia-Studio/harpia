@@ -50,7 +50,6 @@ export function TeamDecisionCard({
   const answerDecision = useTeamCollabStore((s) => s.answerDecision)
   const cancelDecision = useTeamCollabStore((s) => s.cancelDecision)
   const markDecisionResumed = useTeamCollabStore((s) => s.markDecisionResumed)
-  const annotationsByMessage = useTeamCollabStore((s) => s.annotationsByMessage)
   const hubConnection = useHarpiaHubStore((s) => s.connection)
   const hubServerInfo = useHarpiaHubStore((s) => s.serverInfo)
 
@@ -161,9 +160,9 @@ export function TeamDecisionCard({
       toast.error('Open an AI chat session first to deliver this decision')
       return
     }
-    const openAnns = (annotationsByMessage[decision.messageId] ?? []).filter(
-      (a) => a.status === 'open'
-    )
+    const openAnns = (
+      useTeamCollabStore.getState().annotationsByMessage[decision.messageId] ?? []
+    ).filter((a) => a.status === 'open')
     const prompt = formatDesignFeedbackPrompt({
       topicTitle,
       decision,

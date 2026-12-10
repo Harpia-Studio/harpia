@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bot,
   CheckCircle2,
@@ -40,7 +40,10 @@ import type {
 import { cn } from '@/lib/class-names'
 import { useAppStore } from '@/store/index'
 import { useTeamCollabStore } from '@/store/collab/team-collab-store'
-import { detectStudioArtifactKind } from '@/store/collab/ui-explore-parser'
+import {
+  detectStudioArtifactKind,
+  prestageArtifactPreview
+} from '@/store/collab/ui-explore-parser'
 import { useHarpiaHubStore } from '@/store/hub/harpia-hub-store'
 import { getActiveHarpiaRuntimeClient } from '../../../../bridge/install-harpia-api'
 import { useHarpiaTransport } from '../../../../bridge/transport-context'
@@ -70,7 +73,9 @@ function formatShortTime(tsMs: number): string {
   }
 }
 
-function MemberAvatar({
+const EMPTY_HUB_MESSAGES: CollabMessageRecord[] = []
+
+const MemberAvatar = memo(function MemberAvatar({
   member,
   size = 'sm',
   online
@@ -100,9 +105,9 @@ function MemberAvatar({
       ) : null}
     </span>
   )
-}
+})
 
-function HubMessageAttachment({
+const HubMessageAttachment = memo(function HubMessageAttachment({
   topicId,
   message,
   attachment,
@@ -113,6 +118,7 @@ function HubMessageAttachment({
   attachment: CollabAttachment
   openNoteCount?: number
 }): React.JSX.Element {
+  const transport = useHarpiaTransport()
   const openArtifactViewer = useTeamCollabStore((s) => s.openArtifactViewer)
 
   if (attachment.kind === 'html-artifact') {
@@ -128,6 +134,7 @@ function HubMessageAttachment({
             : artKind === 'ui-show'
               ? 'Current UI Preview'
               : 'Interactive HTML Preview'
+    const initVariant = artKind === 'ui-explore' ? 1 : null
     return (
       <div className="mt-2 rounded-xl border border-border/80 bg-[#14171F] p-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -155,14 +162,11 @@ function HubMessageAttachment({
           </div>
           <button
             type="button"
-            onClick={() =>
-              openArtifactViewer(
-                topicId,
-                message,
-                attachment.id,
-                artKind === 'ui-explore' ? 1 : null
-              )
+            onMouseEnter={() =>
+              prestageArtifactPreview(transport, attachment.content, initVariant)
             }
+            onFocus={() => prestageArtifactPreview(transport, attachment.content, initVariant)}
+            onClick={() => openArtifactViewer(topicId, message, attachment.id, initVariant)}
             className="shrink-0 rounded-lg bg-[#D9531E] px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-95"
           >
             {message.decision ? 'Inspect & Review' : 'Open & Annotate'}
@@ -233,7 +237,7 @@ function HubMessageAttachment({
       <span className="truncate">{attachment.title}</span>
     </div>
   )
-}
+})
 
 export function HarpiaHubPage(): React.JSX.Element {
   const transport = useHarpiaTransport()
@@ -248,7 +252,9 @@ export function HarpiaHubPage(): React.JSX.Element {
   const members = useTeamCollabStore((s) => s.members)
   const topics = useTeamCollabStore((s) => s.topics)
   const activeTopicId = useTeamCollabStore((s) => s.activeTopicId)
-  const messagesByTopic = useTeamCollabStore((s) => s.messagesByTopic)
+  const activeMessages = useTeamCollabStore((s) =>
+    s.activeTopicId ? (s.messagesByTopic[s.activeTopicId] ?? EMPTY_HUB_MESSAGES) : EMPTY_HUB_MESSAGES
+  )
   const annotationsByMessage = useTeamCollabStore((s) => s.annotationsByMessage)
   const hydrated = useTeamCollabStore((s) => s.hydrated)
   const loading = useTeamCollabStore((s) => s.loading)
@@ -297,10 +303,12 @@ export function HarpiaHubPage(): React.JSX.Element {
     [topics, activeTopicId]
   )
 
-  const activeMessages = useMemo(
-    () => (activeTopicId ? messagesByTopic[activeTopicId] ?? [] : []),
-    [messagesByTopic, activeTopicId]
+  const membersById = useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members]
   )
+
+  const onlineUserSet = useMemo(() => new Set(hubOnlineUserIds), [hubOnlineUserIds])
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
@@ -589,12 +597,12 @@ export function HarpiaHubPage(): React.JSX.Element {
             <div className="hidden items-center gap-1.5 rounded-lg border border-border/70 bg-background/60 px-2.5 py-1 md:flex">
               <div className="flex -space-x-1.5">
                 {members.slice(0, 6).map((m) => (
-                  <MemberAvatar
-                    key={m.id}
-                    member={m}
-                    size="sm"
-                    online={hubOnlineUserIds.includes(m.id)}
-                  />
+                    <MemberAvatar
+                      key={m.id}
+                      member={m}
+                      size="sm"
+                      online={onlineUserSet.has(m.id)}
+                    />
                 ))}
               </div>
               <span className="text-[11px] text-muted-foreground">
@@ -1134,7 +1142,7 @@ export function HarpiaHubPage(): React.JSX.Element {
                   ) : (
                     activeMessages.map((msg) => {
                       const member = msg.senderMemberId
-                        ? members.find((m) => m.id === msg.senderMemberId)
+                        ? (membersById.get(msg.senderMemberId) ?? null)
                         : null
                       const htmlAttachment = msg.attachments.find((a) => a.kind === 'html-artifact')
                       const msgOpenNotes = (annotationsByMessage[msg.id] ?? []).filter(
@@ -1151,7 +1159,7 @@ export function HarpiaHubPage(): React.JSX.Element {
                                 <MemberAvatar
                                   member={member}
                                   size="sm"
-                                  online={hubOnlineUserIds.includes(member.id)}
+                                  online={onlineUserSet.has(member.id)}
                                 />
                               ) : (
                                 <span className="inline-flex size-5 items-center justify-center rounded-full bg-[#D9531E]/20 text-[10px] font-bold text-[#FDBA74]">

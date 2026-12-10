@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 dirs.workspace = true
+flate2.workspace = true
 grep-regex.workspace = true
 grep-searcher.workspace = true
 harpia-cdp.workspace = true

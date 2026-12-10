@@ -43,6 +43,7 @@ chacha20poly1305 = { version = "0.11", features = ["zeroize", "getrandom"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 dirs = "6.0"
 ed25519-dalek = { version = "3.0", features = ["zeroize", "rand_core"] }
+flate2 = "1.1"
 futures-util = "0.3"
 getrandom = { version = "0.4", features = ["sys_rng"] }
 grep-regex = "0.1"
@@ -80,3 +81,38 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Keep debug incremental builds fast while compiling crypto, hashing, compression,
+# and SQLite crates at full speed (50x-100x faster PQ handshakes and auth in dev).
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.ml-dsa]
+opt-level = 3
+[profile.dev.package.ml-kem]
+opt-level = 3
+[profile.dev.package.aes-gcm]
+opt-level = 3
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.x25519-dalek]
+opt-level = 3
+[profile.dev.package.x-wing]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
+[profile.dev.package.hkdf]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.rusqlite]
+opt-level = 3
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3

@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,6 +13,8 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use futures_util::{SinkExt, StreamExt};
 use harpia_protocol::{
     AnswerCollabDecisionParams, CancelCollabDecisionParams, CollabAttachmentKind,
@@ -109,6 +112,13 @@ impl PresenceTracker {
             Ok(g) => g.keys().cloned().collect(),
             Err(_) => HashSet::new(),
         }
+    }
+
+    pub fn is_online(&self, user_id: &str) -> bool {
+        self.counts
+            .lock()
+            .map(|g| g.contains_key(user_id))
+            .unwrap_or(false)
     }
 
     pub fn online_count(&self) -> u32 {
@@ -356,11 +366,64 @@ fn require_user(headers: &HeaderMap, state: &HubState) -> Result<HubUserRecord, 
         )
             .into_response());
     };
-    let online = state.presence.online_set();
     state
         .auth
-        .verify_token(&token, &online)
+        .verify_token_fast(&token, |uid| state.presence.is_online(uid))
         .map_err(auth_err_response)
+}
+
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|enc| {
+            enc.split(',').any(|part| {
+                part.trim()
+                    .split(';')
+                    .next()
+                    .is_some_and(|t| t.eq_ignore_ascii_case("gzip"))
+            })
+        })
+}
+
+fn json_maybe_gzip_response<T: serde::Serialize>(headers: &HeaderMap, value: &T) -> Response {
+    let Ok(raw) = serde_json::to_vec(value) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": "failed to serialize response" })),
+        )
+            .into_response();
+    };
+    if raw.len() >= 1024 && accepts_gzip(headers) {
+        let mut encoder = GzEncoder::new(Vec::with_capacity(raw.len() / 3), Compression::fast());
+        if encoder.write_all(&raw).is_ok()
+            && let Ok(compressed) = encoder.finish()
+            && compressed.len() < raw.len()
+        {
+            return (
+                StatusCode::OK,
+                [
+                    (
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("application/json"),
+                    ),
+                    (header::CONTENT_ENCODING, HeaderValue::from_static("gzip")),
+                    (header::VARY, HeaderValue::from_static("Accept-Encoding")),
+                ],
+                compressed,
+            )
+                .into_response();
+        }
+    }
+    (
+        StatusCode::OK,
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )],
+        raw,
+    )
+        .into_response()
 }
 
 fn require_admin(headers: &HeaderMap, state: &HubState) -> Result<HubUserRecord, Response> {
@@ -799,7 +862,7 @@ async fn collab_rpc_handler(
     let res =
         tokio::task::spawn_blocking(move || dispatch_hub_collab_rpc(&state, &user, req)).await;
     match res {
-        Ok(rpc_resp) => Json(rpc_resp).into_response(),
+        Ok(rpc_resp) => json_maybe_gzip_response(&headers, &rpc_resp),
         Err(err) => Json(RpcResponse::failure(
             req_id,
             RpcErrorCode::InternalError,
@@ -836,6 +899,11 @@ async fn collab_pq_rpc_handler(
             .into_response();
     };
 
+    let client_accepts_pq_gzip = headers
+        .get("x-harpia-pq-encoding")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("gzip"));
+
     let res = tokio::task::spawn_blocking(move || -> Result<PqEnvelope, String> {
         let plaintext = {
             let mut ch = channel
@@ -848,15 +916,35 @@ async fn collab_pq_rpc_handler(
         let rpc_resp = dispatch_hub_collab_rpc(&state, &user, req);
         let resp_bytes =
             serde_json::to_vec(&rpc_resp).map_err(|e| format!("serialize RPC response: {e}"))?;
+        // Compress large collab RPC payloads (HTML artifacts, topics, messages) before AES-256-GCM
+        // when the client advertises support via `x-harpia-pq-encoding: gzip`.
+        // Safe: collab RPC responses carry zero auth tokens or passwords, and gzip magic (0x1f 0x8b)
+        // is unambiguous against JSON ('{').
+        let payload_to_seal = if client_accepts_pq_gzip && resp_bytes.len() >= 1024 {
+            let mut encoder = GzEncoder::new(
+                Vec::with_capacity(resp_bytes.len() / 4),
+                Compression::fast(),
+            );
+            if encoder.write_all(&resp_bytes).is_ok()
+                && let Ok(compressed) = encoder.finish()
+                && compressed.len() < resp_bytes.len()
+            {
+                compressed
+            } else {
+                resp_bytes
+            }
+        } else {
+            resp_bytes
+        };
         let mut ch = channel
             .lock()
             .map_err(|_| "pq channel lock poisoned".to_owned())?;
-        ch.seal(&resp_bytes).map_err(|e| e.to_string())
+        ch.seal(&payload_to_seal).map_err(|e| e.to_string())
     })
     .await;
 
     match res {
-        Ok(Ok(sealed_resp)) => Json(sealed_resp).into_response(),
+        Ok(Ok(sealed_resp)) => json_maybe_gzip_response(&headers, &sealed_resp),
         Ok(Err(msg)) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": msg })),

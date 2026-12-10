@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Bot,
@@ -39,7 +39,10 @@ import type {
 import { cn } from '@/lib/class-names'
 import { useAppStore } from '@/store/index'
 import { useTeamCollabStore } from '@/store/collab/team-collab-store'
-import { detectStudioArtifactKind } from '@/store/collab/ui-explore-parser'
+import {
+  detectStudioArtifactKind,
+  prestageArtifactPreview
+} from '@/store/collab/ui-explore-parser'
 import { useHarpiaHubStore } from '@/store/hub/harpia-hub-store'
 import { getActiveHarpiaRuntimeClient } from '../../../../../bridge/install-harpia-api'
 import { useHarpiaTransport } from '../../../../../bridge/transport-context'
@@ -69,7 +72,9 @@ function formatShortTime(tsMs: number): string {
   }
 }
 
-function MemberAvatar({
+const EMPTY_PANEL_MESSAGES: CollabMessageRecord[] = []
+
+const MemberAvatar = memo(function MemberAvatar({
   member,
   size = 'sm',
   online
@@ -95,9 +100,9 @@ function MemberAvatar({
       ) : null}
     </span>
   )
-}
+})
 
-function MessageAttachmentView({
+const MessageAttachmentView = memo(function MessageAttachmentView({
   topicId,
   message,
   attachment,
@@ -108,6 +113,7 @@ function MessageAttachmentView({
   attachment: CollabAttachment
   openNoteCount?: number
 }): React.JSX.Element {
+  const transport = useHarpiaTransport()
   const openArtifactViewer = useTeamCollabStore((s) => s.openArtifactViewer)
 
   if (attachment.kind === 'html-artifact') {
@@ -123,6 +129,7 @@ function MessageAttachmentView({
             : artKind === 'ui-show'
               ? 'Current UI Preview'
               : 'Interactive HTML Preview'
+    const initVariant = artKind === 'ui-explore' ? 1 : null
     return (
       <div className="mt-1.5 rounded-lg border border-border/80 bg-[#14171F] p-2.5">
         <div className="flex items-start justify-between gap-2">
@@ -150,14 +157,11 @@ function MessageAttachmentView({
           </div>
           <button
             type="button"
-            onClick={() =>
-              openArtifactViewer(
-                topicId,
-                message,
-                attachment.id,
-                artKind === 'ui-explore' ? 1 : null
-              )
+            onMouseEnter={() =>
+              prestageArtifactPreview(transport, attachment.content, initVariant)
             }
+            onFocus={() => prestageArtifactPreview(transport, attachment.content, initVariant)}
+            onClick={() => openArtifactViewer(topicId, message, attachment.id, initVariant)}
             className="shrink-0 rounded-md bg-[#D9531E] px-2 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-95"
           >
             {message.decision ? 'Inspect & Review' : 'Open & Annotate'}
@@ -230,13 +234,17 @@ function MessageAttachmentView({
       <span className="min-w-0 flex-1 truncate font-medium text-foreground">{attachment.title}</span>
     </div>
   )
-}
+})
 
 export default function TeamCollabPanel(): React.JSX.Element {
   const members = useTeamCollabStore((s) => s.members)
   const topics = useTeamCollabStore((s) => s.topics)
   const activeTopicId = useTeamCollabStore((s) => s.activeTopicId)
-  const messagesByTopic = useTeamCollabStore((s) => s.messagesByTopic)
+  const activeMessages = useTeamCollabStore((s) =>
+    s.activeTopicId
+      ? (s.messagesByTopic[s.activeTopicId] ?? EMPTY_PANEL_MESSAGES)
+      : EMPTY_PANEL_MESSAGES
+  )
   const annotationsByMessage = useTeamCollabStore((s) => s.annotationsByMessage)
   const hydrated = useTeamCollabStore((s) => s.hydrated)
   const hydrate = useTeamCollabStore((s) => s.hydrate)
@@ -289,9 +297,9 @@ export default function TeamCollabPanel(): React.JSX.Element {
     () => topics.find((t) => t.id === activeTopicId) ?? null,
     [topics, activeTopicId]
   )
-  const activeMessages = useMemo(
-    () => (activeTopicId ? (messagesByTopic[activeTopicId] ?? []) : []),
-    [activeTopicId, messagesByTopic]
+  const membersById = useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members]
   )
 
   useEffect(() => {
@@ -782,7 +790,7 @@ export default function TeamCollabPanel(): React.JSX.Element {
           ) : (
             activeMessages.map((msg) => {
               const member = msg.senderMemberId
-                ? members.find((m) => m.id === msg.senderMemberId)
+                ? (membersById.get(msg.senderMemberId) ?? null)
                 : null
               const htmlAttachment = msg.attachments.find((a) => a.kind === 'html-artifact')
               const msgOpenNotes = (annotationsByMessage[msg.id] ?? []).filter(

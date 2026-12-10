@@ -9,6 +9,7 @@ import type {
 } from '@harpia/protocol'
 import { useAppStore } from '@/store/index'
 import {
+  resetCollabFetchCaches,
   resolveCollabTransport,
   useTeamCollabStore
 } from '@/store/collab/team-collab-store'
@@ -31,28 +32,31 @@ import { TeamArtifactDecisionModal } from './TeamArtifactDecisionModal'
  */
 export function TeamCollabBridge(): React.JSX.Element {
   const resumedDecisionIdsRef = useRef<Set<string>>(new Set())
+  const lastHubContextKeyRef = useRef<string | null>(null)
   const hubConnection = useHarpiaHubStore((s) => s.connection)
+  const hubInitialized = useHarpiaHubStore((s) => s.initialized)
   const pqChannelActive = useHarpiaHubStore((s) => s.pqStatus?.pqChannelActive ?? false)
 
   useEffect(() => {
-    void useHarpiaHubStore
-      .getState()
-      .initialize()
-      .then(() => useTeamCollabStore.getState().hydrate())
+    void useHarpiaHubStore.getState().initialize()
   }, [])
 
-  // Whenever the active Hub connection changes (local <-> remote Hub), re-hydrate topics & members.
+  // Single deduplicated hydration effect whenever Hub initialization completes,
+  // connection target changes (local <-> remote Hub), or the PQ channel activates.
   useEffect(() => {
-    useTeamCollabStore.setState({ activeTopicId: null, messagesByTopic: {} })
-    void useTeamCollabStore.getState().hydrate()
-  }, [hubConnection?.hubId, hubConnection?.serverUrl, hubConnection?.userId])
+    if (!hubInitialized) return
+    const nextKey = `${hubConnection?.hubId ?? 'local'}|${hubConnection?.serverUrl ?? ''}|${hubConnection?.userId ?? ''}|${pqChannelActive ? 'pq' : 'std'}`
+    if (lastHubContextKeyRef.current === nextKey) return
+    const prevBase = lastHubContextKeyRef.current?.split('|').slice(0, 3).join('|') ?? null
+    const nextBase = nextKey.split('|').slice(0, 3).join('|')
+    lastHubContextKeyRef.current = nextKey
 
-  // Re-hydrate topics & roster as soon as the Post-Quantum channel finishes establishing.
-  useEffect(() => {
-    if (pqChannelActive) {
-      void useTeamCollabStore.getState().hydrate()
+    if (prevBase !== null && prevBase !== nextBase) {
+      resetCollabFetchCaches()
+      useTeamCollabStore.setState({ activeTopicId: null, messagesByTopic: {} })
     }
-  }, [pqChannelActive])
+    void useTeamCollabStore.getState().hydrate()
+  }, [hubInitialized, hubConnection?.hubId, hubConnection?.serverUrl, hubConnection?.userId, pqChannelActive])
 
   useEffect(() => {
     const handleCollabEvent = (ev: PushEvent): void => {

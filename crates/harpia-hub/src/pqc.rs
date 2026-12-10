@@ -749,16 +749,14 @@ impl ClientPendingChannel {
             return Err(PqcError::ConfirmMismatch);
         }
 
-        Ok(PqChannel {
-            channel_id: complete.channel_id.clone(),
-            role: PqChannelRole::Client,
-            send_key: self.derived.c2s_key,
-            recv_key: self.derived.s2c_key,
-            send_iv: self.derived.c2s_iv,
-            recv_iv: self.derived.s2c_iv,
-            send_seq: 0,
-            last_recv_seq: 0,
-        })
+        PqChannel::new(
+            complete.channel_id.clone(),
+            PqChannelRole::Client,
+            self.derived.c2s_key,
+            self.derived.s2c_key,
+            self.derived.c2s_iv,
+            self.derived.s2c_iv,
+        )
     }
 }
 
@@ -825,16 +823,14 @@ pub fn server_complete_handshake(
         server_confirm_b64: URL_SAFE_NO_PAD.encode(derived.server_confirm.as_slice()),
     };
 
-    let channel = PqChannel {
+    let channel = PqChannel::new(
         channel_id,
-        role: PqChannelRole::Server,
-        send_key: derived.s2c_key,
-        recv_key: derived.c2s_key,
-        send_iv: derived.s2c_iv,
-        recv_iv: derived.c2s_iv,
-        send_seq: 0,
-        last_recv_seq: 0,
-    };
+        PqChannelRole::Server,
+        derived.s2c_key,
+        derived.c2s_key,
+        derived.s2c_iv,
+        derived.c2s_iv,
+    )?;
 
     Ok((complete, channel))
 }
@@ -855,35 +851,73 @@ pub struct PqEnvelope {
     pub ciphertext_b64: String,
 }
 
+const REPLAY_WINDOW_BITS: u64 = 64;
+
 /// Bidirectional stateful AES-256-GCM channel derived from `X25519 + ML-KEM-1024 + HKDF-SHA-384`.
+/// Caches expanded AES-256 key schedules and static AAD prefixes, and enforces a 64-bit
+/// sliding replay window (RFC 6479) so concurrent RPCs succeed without false replay errors.
 pub struct PqChannel {
     channel_id: String,
-    role: PqChannelRole,
-    send_key: Zeroizing<[u8; 32]>,
-    recv_key: Zeroizing<[u8; 32]>,
+    send_cipher: Aes256Gcm,
+    recv_cipher: Aes256Gcm,
     send_iv: Zeroizing<[u8; 12]>,
     recv_iv: Zeroizing<[u8; 12]>,
+    send_aad_prefix: Vec<u8>,
+    recv_aad_prefix: Vec<u8>,
     send_seq: u64,
-    last_recv_seq: u64,
+    highest_recv_seq: u64,
+    recv_window: u64,
 }
 
 impl PqChannel {
+    fn new(
+        channel_id: String,
+        role: PqChannelRole,
+        send_key: Zeroizing<[u8; 32]>,
+        recv_key: Zeroizing<[u8; 32]>,
+        send_iv: Zeroizing<[u8; 12]>,
+        recv_iv: Zeroizing<[u8; 12]>,
+    ) -> Result<Self, PqcError> {
+        let send_cipher =
+            Aes256Gcm::new_from_slice(&*send_key).map_err(|_| PqcError::EncryptFailed)?;
+        let recv_cipher =
+            Aes256Gcm::new_from_slice(&*recv_key).map_err(|_| PqcError::DecryptFailed)?;
+        let (send_dir, recv_dir) = match role {
+            PqChannelRole::Client => ("c2s", "s2c"),
+            PqChannelRole::Server => ("s2c", "c2s"),
+        };
+        let send_aad_prefix = Self::build_aad_prefix(&channel_id, send_dir);
+        let recv_aad_prefix = Self::build_aad_prefix(&channel_id, recv_dir);
+        Ok(Self {
+            channel_id,
+            send_cipher,
+            recv_cipher,
+            send_iv,
+            recv_iv,
+            send_aad_prefix,
+            recv_aad_prefix,
+            send_seq: 0,
+            highest_recv_seq: 0,
+            recv_window: 0,
+        })
+    }
+
     pub fn channel_id(&self) -> &str {
         &self.channel_id
     }
 
-    fn send_direction(&self) -> &'static str {
-        match self.role {
-            PqChannelRole::Client => "c2s",
-            PqChannelRole::Server => "s2c",
-        }
-    }
-
-    fn recv_direction(&self) -> &'static str {
-        match self.role {
-            PqChannelRole::Client => "s2c",
-            PqChannelRole::Server => "c2s",
-        }
+    fn build_aad_prefix(channel_id: &str, direction: &str) -> Vec<u8> {
+        let mut aad = Vec::with_capacity(
+            FRAME_AAD_DOMAIN.len() + PQ_SUITE_ID.len() + channel_id.len() + direction.len() + 3,
+        );
+        aad.extend_from_slice(FRAME_AAD_DOMAIN);
+        aad.extend_from_slice(PQ_SUITE_ID.as_bytes());
+        aad.push(0);
+        aad.extend_from_slice(channel_id.as_bytes());
+        aad.push(0);
+        aad.extend_from_slice(direction.as_bytes());
+        aad.push(0);
+        aad
     }
 
     fn compute_nonce(iv_salt: &[u8; 12], seq: u64) -> [u8; 12] {
@@ -895,17 +929,48 @@ impl PqChannel {
         nonce
     }
 
-    fn compute_aad(&self, direction: &str, seq: u64) -> Vec<u8> {
-        let mut aad = Vec::with_capacity(128);
-        aad.extend_from_slice(FRAME_AAD_DOMAIN);
-        aad.extend_from_slice(PQ_SUITE_ID.as_bytes());
-        aad.push(0);
-        aad.extend_from_slice(self.channel_id.as_bytes());
-        aad.push(0);
-        aad.extend_from_slice(direction.as_bytes());
-        aad.push(0);
+    fn compute_aad(prefix: &[u8], seq: u64) -> Vec<u8> {
+        let mut aad = Vec::with_capacity(prefix.len() + 8);
+        aad.extend_from_slice(prefix);
         aad.extend_from_slice(&seq.to_be_bytes());
         aad
+    }
+
+    fn check_replay_window(&self, seq: u64) -> Result<(), PqcError> {
+        if seq == 0 {
+            return Err(PqcError::ReplayDetected {
+                got: seq,
+                last: self.highest_recv_seq,
+            });
+        }
+        if seq > self.highest_recv_seq {
+            return Ok(());
+        }
+        let diff = self.highest_recv_seq - seq;
+        if diff >= REPLAY_WINDOW_BITS || (self.recv_window & (1u64 << diff)) != 0 {
+            return Err(PqcError::ReplayDetected {
+                got: seq,
+                last: self.highest_recv_seq,
+            });
+        }
+        Ok(())
+    }
+
+    fn record_replay_seq(&mut self, seq: u64) {
+        if seq > self.highest_recv_seq {
+            let shift = seq - self.highest_recv_seq;
+            if shift >= REPLAY_WINDOW_BITS {
+                self.recv_window = 1;
+            } else {
+                self.recv_window = (self.recv_window << shift) | 1;
+            }
+            self.highest_recv_seq = seq;
+        } else {
+            let diff = self.highest_recv_seq - seq;
+            if diff < REPLAY_WINDOW_BITS {
+                self.recv_window |= 1u64 << diff;
+            }
+        }
     }
 
     pub fn seal(&mut self, plaintext: &[u8]) -> Result<PqEnvelope, PqcError> {
@@ -913,13 +978,12 @@ impl PqChannel {
             .send_seq
             .checked_add(1)
             .ok_or(PqcError::SequenceExhausted)?;
-        let cipher =
-            Aes256Gcm::new_from_slice(&*self.send_key).map_err(|_| PqcError::EncryptFailed)?;
         let nonce_bytes = Self::compute_nonce(&self.send_iv, next_seq);
         let nonce = Nonce::from(nonce_bytes);
-        let aad = self.compute_aad(self.send_direction(), next_seq);
+        let aad = Self::compute_aad(&self.send_aad_prefix, next_seq);
 
-        let ciphertext = cipher
+        let ciphertext = self
+            .send_cipher
             .encrypt(
                 &nonce,
                 Payload {
@@ -945,21 +1009,15 @@ impl PqChannel {
         if envelope.channel_id != self.channel_id {
             return Err(PqcError::DecryptFailed);
         }
-        if envelope.seq == 0 || envelope.seq <= self.last_recv_seq {
-            return Err(PqcError::ReplayDetected {
-                got: envelope.seq,
-                last: self.last_recv_seq,
-            });
-        }
+        self.check_replay_window(envelope.seq)?;
 
         let ciphertext = decode_b64(&envelope.ciphertext_b64, "ciphertext")?;
-        let cipher =
-            Aes256Gcm::new_from_slice(&*self.recv_key).map_err(|_| PqcError::DecryptFailed)?;
         let nonce_bytes = Self::compute_nonce(&self.recv_iv, envelope.seq);
         let nonce = Nonce::from(nonce_bytes);
-        let aad = self.compute_aad(self.recv_direction(), envelope.seq);
+        let aad = Self::compute_aad(&self.recv_aad_prefix, envelope.seq);
 
-        let plaintext = cipher
+        let plaintext = self
+            .recv_cipher
             .decrypt(
                 &nonce,
                 Payload {
@@ -969,7 +1027,7 @@ impl PqChannel {
             )
             .map_err(|_| PqcError::DecryptFailed)?;
 
-        self.last_recv_seq = envelope.seq;
+        self.record_replay_seq(envelope.seq);
         Ok(plaintext)
     }
 }
@@ -1162,6 +1220,45 @@ mod tests {
             }
         };
         assert_eq!(pt2, b"decision verified by ml-dsa-87");
+        // Out-of-order concurrent delivery within the 64-bit sliding window succeeds,
+        // while exact replays and forged frames remain strictly rejected.
+        let env_a = match client_ch.seal(b"concurrent-req-a") {
+            Ok(env) => env,
+            Err(e) => {
+                assert!(e.to_string().is_empty(), "seal a failed: {e}");
+                return;
+            }
+        };
+        let env_b = match client_ch.seal(b"concurrent-req-b") {
+            Ok(env) => env,
+            Err(e) => {
+                assert!(e.to_string().is_empty(), "seal b failed: {e}");
+                return;
+            }
+        };
+        // Forged higher-seq frame MUST fail and MUST NOT advance/poison the replay window.
+        let mut forged = env_b.clone();
+        forged.seq = 99;
+        assert!(server_ch.open(&forged).is_err());
+
+        // B arrives before A (concurrent HTTP requests).
+        assert_eq!(
+            server_ch.open(&env_b).ok().as_deref(),
+            Some(b"concurrent-req-b".as_slice())
+        );
+        assert_eq!(
+            server_ch.open(&env_a).ok().as_deref(),
+            Some(b"concurrent-req-a".as_slice())
+        );
+        // Replaying A or B after acceptance MUST fail closed.
+        assert!(matches!(
+            server_ch.open(&env_a),
+            Err(PqcError::ReplayDetected { .. })
+        ));
+        assert!(matches!(
+            server_ch.open(&env_b),
+            Err(PqcError::ReplayDetected { .. })
+        ));
     }
 
     #[test]

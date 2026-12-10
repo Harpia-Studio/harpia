@@ -1,7 +1,11 @@
 use std::fs;
+use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use flate2::read::GzDecoder;
 
 use harpia_hub::collab_store::decision_verdict_to_str;
 use harpia_hub::pqc::{
@@ -434,8 +438,14 @@ pub struct HubPqClient {
 
 impl HubPqClient {
     pub fn new(device_identity: HybridIdentityKeypair) -> Self {
+        let http = reqwest::Client::builder()
+            .tcp_nodelay(true)
+            .pool_max_idle_per_host(16)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            http: reqwest::Client::new(),
+            http,
             device_identity: Arc::new(device_identity),
             session: Mutex::new(None),
             last_error: Mutex::new(None),
@@ -506,22 +516,41 @@ impl HubPqClient {
         let http = self.http.clone();
         let device_pk = self.device_identity.public_key().clone();
         let result = runner.run_async(async move {
-            // 1. Fetch ephemeral X25519 + ML-KEM-1024 offer signed with server Ed25519 + ML-DSA-87.
-            let offer_resp = http
-                .post(format!("{base_url}/api/hub/v1/pq/offer"))
-                .send()
-                .await
-                .map_err(|e| format!("PQ handshake offer request failed: {e}"))?;
+            // 1. Fetch PQ offer AND register device PQ identity in parallel (cuts handshake RTTs from 3 -> 2).
+            let offer_fut = http.post(format!("{base_url}/api/hub/v1/pq/offer")).send();
+            let reg_fut = http
+                .post(format!("{base_url}/api/hub/v1/pq/identity"))
+                .bearer_auth(&token)
+                .json(&device_pk)
+                .send();
+            let (offer_res, reg_res) = tokio::join!(offer_fut, reg_fut);
+
+            let offer_resp =
+                offer_res.map_err(|e| format!("PQ handshake offer request failed: {e}"))?;
             if !offer_resp.status().is_success() {
                 return Err(format!(
                     "Hub Server rejected PQ handshake offer (HTTP {})",
                     offer_resp.status()
                 ));
             }
-            let offer: PqHandshakeOffer = offer_resp
-                .json()
-                .await
-                .map_err(|e| format!("invalid PQ handshake offer JSON: {e}"))?;
+            let reg_resp = reg_res.map_err(|e| format!("PQ identity registration failed: {e}"))?;
+            if !reg_resp.status().is_success() {
+                return Err(format!(
+                    "Hub Server rejected PQ identity registration (HTTP {})",
+                    reg_resp.status()
+                ));
+            }
+            let (offer_json, reg_json) = tokio::join!(
+                offer_resp.json::<PqHandshakeOffer>(),
+                reg_resp.json::<serde_json::Value>()
+            );
+            let offer = offer_json.map_err(|e| format!("invalid PQ handshake offer JSON: {e}"))?;
+            let reg_val = reg_json.map_err(|e| format!("invalid PQ identity response: {e}"))?;
+            let user_id = reg_val
+                .get("userId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
 
             // 2. Verify server hybrid signature + pinned SHA-384 fingerprint + encapsulate ML-KEM-1024.
             let hub_id = offer.hub_id.clone();
@@ -549,30 +578,6 @@ impl HubPqClient {
             let channel = pending_cli
                 .finalize(&complete)
                 .map_err(|e| format!("PQ channel finalize failed: {e}"))?;
-
-            // 3. Register device's hybrid Ed25519 + ML-DSA-87 public identity key with Hub.
-            let reg_resp = http
-                .post(format!("{base_url}/api/hub/v1/pq/identity"))
-                .bearer_auth(&token)
-                .json(&device_pk)
-                .send()
-                .await
-                .map_err(|e| format!("PQ identity registration failed: {e}"))?;
-            if !reg_resp.status().is_success() {
-                return Err(format!(
-                    "Hub Server rejected PQ identity registration (HTTP {})",
-                    reg_resp.status()
-                ));
-            }
-            let reg_val: serde_json::Value = reg_resp
-                .json()
-                .await
-                .map_err(|e| format!("invalid PQ identity response: {e}"))?;
-            let user_id = reg_val
-                .get("userId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_owned();
 
             Ok::<_, String>(ActivePqSession {
                 server_url: base_url,
@@ -684,6 +689,8 @@ impl HubPqClient {
                 let resp = http
                     .post(format!("{url}/api/hub/v1/collab/pq-rpc"))
                     .bearer_auth(&tok)
+                    .header(reqwest::header::ACCEPT_ENCODING, "gzip")
+                    .header("x-harpia-pq-encoding", "gzip")
                     .json(&envelope)
                     .send()
                     .await
@@ -693,9 +700,26 @@ impl HubPqClient {
                     let body = resp.text().await.unwrap_or_default();
                     return Err((status.as_u16(), body));
                 }
-                let env: PqEnvelope = resp
-                    .json()
+                let is_gzip = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_ENCODING)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|enc| enc.eq_ignore_ascii_case("gzip"));
+                let raw_bytes = resp
+                    .bytes()
                     .await
+                    .map_err(|e| (500u16, format!("failed to read PQ RPC body: {e}")))?;
+                let decoded_bytes = if is_gzip {
+                    let mut decoder = GzDecoder::new(&raw_bytes[..]);
+                    let mut out = Vec::with_capacity(raw_bytes.len().saturating_mul(3));
+                    decoder
+                        .read_to_end(&mut out)
+                        .map_err(|e| (500u16, format!("failed to decompress PQ RPC gzip: {e}")))?;
+                    out
+                } else {
+                    raw_bytes.to_vec()
+                };
+                let env: PqEnvelope = serde_json::from_slice(&decoded_bytes)
                     .map_err(|e| (500u16, format!("invalid PQ RPC response envelope: {e}")))?;
                 Ok(env)
             })
@@ -753,7 +777,18 @@ impl HubPqClient {
                 .map_err(|e| format!("PQ RPC response authentication failed: {e}"))?
         };
 
-        let rpc_resp: RpcResponse = serde_json::from_slice(&plain_resp)
+        let decoded_resp = if plain_resp.starts_with(&[0x1f, 0x8b]) {
+            let mut decoder = GzDecoder::new(&plain_resp[..]);
+            let mut out = Vec::with_capacity(plain_resp.len().saturating_mul(4));
+            decoder
+                .read_to_end(&mut out)
+                .map_err(|e| format!("failed to decompress PQ RPC payload: {e}"))?;
+            out
+        } else {
+            plain_resp
+        };
+
+        let rpc_resp: RpcResponse = serde_json::from_slice(&decoded_resp)
             .map_err(|e| format!("invalid decrypted RPC: {e}"))?;
         if !rpc_resp.ok {
             let msg = rpc_resp

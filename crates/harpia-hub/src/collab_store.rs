@@ -659,7 +659,11 @@ impl CollabStore {
         }
 
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "cache_size", -16_000)?;
+        conn.pragma_update(None, "mmap_size", 67_108_864_i64)?;
+        conn.pragma_update(None, "journal_size_limit", 67_108_864_i64)?;
 
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         init_schema(&tx)?;
@@ -938,7 +942,42 @@ impl CollabStore {
             .lock()
             .map_err(|_| CollabStoreError::LockPoisoned)?;
         let include_archived = params.include_archived.unwrap_or(false);
-        let mut stmt = conn.prepare(
+
+        // Batch-load topic memberships and pending decision counts in 2 flat queries
+        // instead of 2N per-topic queries.
+        let mut members_by_topic: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        {
+            let mut m_stmt = conn.prepare_cached(
+                "SELECT topic_id, member_id FROM collab_topic_members ORDER BY added_at_ms ASC",
+            )?;
+            let m_rows =
+                m_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            for row in m_rows {
+                let (tid, mid) = row?;
+                members_by_topic.entry(tid).or_default().push(mid);
+            }
+        }
+
+        let mut pending_by_topic: std::collections::HashMap<String, u32> =
+            std::collections::HashMap::new();
+        {
+            let mut p_stmt = conn.prepare_cached(
+                "SELECT topic_id, COUNT(*) FROM collab_decisions WHERE status = 'pending' GROUP BY topic_id",
+            )?;
+            let p_rows = p_stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    u32::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                ))
+            })?;
+            for row in p_rows {
+                let (tid, cnt) = row?;
+                pending_by_topic.insert(tid, cnt);
+            }
+        }
+
+        let mut stmt = conn.prepare_cached(
             "SELECT id, workspace_id, title, description, status, linked_session_id,
                     auto_resume_agent, unread_count, last_message_preview, created_at_ms, updated_at_ms
              FROM collab_topics
@@ -979,8 +1018,8 @@ impl CollabStore {
                 created_at_ms,
                 updated_at_ms,
             ) = row?;
-            let member_ids = load_topic_member_ids(&conn, &id)?;
-            let pending_decision_count = count_pending_decisions(&conn, &id)?;
+            let member_ids = members_by_topic.remove(&id).unwrap_or_default();
+            let pending_decision_count = pending_by_topic.get(&id).copied().unwrap_or(0);
             out.push(CollabTopicRecord {
                 id,
                 workspace_id,
@@ -1242,15 +1281,59 @@ impl CollabStore {
             .lock()
             .map_err(|_| CollabStoreError::LockPoisoned)?;
         let limit = i64::from(params.limit.unwrap_or(200).clamp(1, 500));
-        let mut stmt = conn.prepare(
-            "SELECT id, topic_id, sender_kind, sender_member_id, sender_name,
-                    source_session_id, body, attachments_json, created_at_ms
-             FROM collab_messages
-             WHERE topic_id = ?1
-             ORDER BY created_at_ms ASC, rowid ASC
+        // Single LEFT JOIN query loads messages + attached decisions in O(1) round-trip
+        // instead of N+1 per-message queries.
+        let mut stmt = conn.prepare_cached(
+            "SELECT m.id, m.topic_id, m.sender_kind, m.sender_member_id, m.sender_name,
+                    m.source_session_id, m.body, m.attachments_json, m.created_at_ms,
+                    d.id, d.topic_id, d.message_id, d.question, d.options_json, d.allow_custom_answer,
+                    d.assigned_member_ids_json, d.linked_session_id, d.auto_resume_agent, d.status,
+                    d.selected_option_id, d.selected_option_label, d.custom_answer, d.comment,
+                    d.answered_by_member_id, d.answered_by_name, d.answered_at_ms,
+                    d.agent_resumed, d.agent_resumed_at_ms, d.share_token, d.created_at_ms, d.updated_at_ms,
+                    d.pq_signature_verified, d.pq_signer_fingerprint, d.pq_signature_json, d.pq_signer_public_key_json,
+                    d.verdict
+             FROM collab_messages m
+             LEFT JOIN collab_decisions d ON d.message_id = m.id
+             WHERE m.topic_id = ?1
+             ORDER BY m.created_at_ms ASC, m.rowid ASC
              LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![params.topic_id, limit], |r| {
+            let dec_id: Option<String> = r.get(9)?;
+            let raw_dec = if let Some(id) = dec_id {
+                Some(RawDecisionRow {
+                    id,
+                    topic_id: r.get(10)?,
+                    message_id: r.get(11)?,
+                    question: r.get(12)?,
+                    options_json: r.get(13)?,
+                    allow_custom_answer: r.get::<_, i64>(14)? != 0,
+                    assigned_member_ids_json: r.get(15)?,
+                    linked_session_id: r.get(16)?,
+                    auto_resume_agent: r.get::<_, i64>(17)? != 0,
+                    status: r.get(18)?,
+                    selected_option_id: r.get(19)?,
+                    selected_option_label: r.get(20)?,
+                    custom_answer: r.get(21)?,
+                    comment: r.get(22)?,
+                    answered_by_member_id: r.get(23)?,
+                    answered_by_name: r.get(24)?,
+                    answered_at_ms: r.get::<_, Option<i64>>(25)?.map(i64_to_u64),
+                    agent_resumed: r.get::<_, i64>(26)? != 0,
+                    agent_resumed_at_ms: r.get::<_, Option<i64>>(27)?.map(i64_to_u64),
+                    share_token: r.get(28)?,
+                    created_at_ms: i64_to_u64(r.get(29)?),
+                    updated_at_ms: i64_to_u64(r.get(30)?),
+                    pq_signature_verified: r.get::<_, i64>(31)? != 0,
+                    pq_signer_fingerprint: r.get(32)?,
+                    pq_signature_json: r.get(33)?,
+                    pq_signer_public_key_json: r.get(34)?,
+                    verdict: r.get(35)?,
+                })
+            } else {
+                None
+            };
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -1261,6 +1344,7 @@ impl CollabStore {
                 r.get::<_, String>(6)?,
                 r.get::<_, String>(7)?,
                 i64_to_u64(r.get::<_, i64>(8)?),
+                raw_dec,
             ))
         })?;
         let mut out = Vec::new();
@@ -1275,9 +1359,13 @@ impl CollabStore {
                 body,
                 attachments_json,
                 created_at_ms,
+                raw_dec,
             ) = row?;
             let attachments: Vec<CollabAttachment> = serde_json::from_str(&attachments_json)?;
-            let decision = load_decision_by_message(&conn, &id)?;
+            let decision = match raw_dec {
+                Some(raw) => Some(hydrate_decision(raw)?),
+                None => None,
+            };
             out.push(CollabMessageRecord {
                 id,
                 topic_id,
@@ -2422,7 +2510,7 @@ fn seed_default_self_member(tx: &Transaction<'_>) -> Result<(), CollabStoreError
 }
 
 fn list_members_conn(conn: &Connection) -> Result<Vec<TeamMemberRecord>, CollabStoreError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT id, name, handle, role, email, avatar_color, is_self, created_at_ms, updated_at_ms
          FROM team_members
          ORDER BY is_self DESC, name COLLATE NOCASE ASC",
@@ -2451,7 +2539,7 @@ fn load_topic_member_ids(
     conn: &Connection,
     topic_id: &str,
 ) -> Result<Vec<String>, CollabStoreError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT member_id FROM collab_topic_members WHERE topic_id = ?1 ORDER BY added_at_ms ASC",
     )?;
     let rows = stmt.query_map(params![topic_id], |r| r.get::<_, String>(0))?;
@@ -2682,7 +2770,7 @@ fn list_annotations_conn(
     message_id: Option<&str>,
     attachment_id: Option<&str>,
 ) -> Result<Vec<CollabAnnotationRecord>, CollabStoreError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT id, topic_id, message_id, attachment_id, number, kind,
                 x, y, width, height, variant_index, variant_label, viewport_preset,
                 dom_selector, element_text, comment, author_member_id, author_name,
