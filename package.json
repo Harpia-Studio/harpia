@@ -2,6 +2,7 @@
   "name": "harpia-monorepo",
   "private": true,
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "packageManager": "pnpm@12.26.0",
   "scripts": {
     "dev": "node scripts/harpia-dev.mjs",
@@ -21,7 +22,9 @@
     "test:ts": "pnpm -r --if-present test",
     "test:rust": "cargo test --workspace",
     "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
-    "verify": "pnpm lint:rust && pnpm test:rust && pnpm typecheck && pnpm test:ts && pnpm build:web && pnpm build:desktop:frontend"
+    "license:check": "node scripts/check-licenses.mjs",
+    "license:self-test": "node scripts/check-licenses.mjs --self-test",
+    "verify": "pnpm lint:rust && pnpm test:rust && pnpm typecheck && pnpm test:ts && pnpm build:web && pnpm build:desktop:frontend && pnpm license:check"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.0",

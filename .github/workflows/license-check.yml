@@ -1,0 +1,32 @@
+name: License Compliance
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  license-check:
+    name: Validate Dependency & Repo Licenses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install pnpm dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run license checker negative-control self-test
+        run: pnpm license:self-test
+      - name: Run full Rust & Node license compliance audit
+        run: pnpm license:check

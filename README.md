@@ -12,7 +12,7 @@
 
   <br />
 
-  [![License: MIT](https://img.shields.io/badge/License-MIT-D9531E?style=flat-square&labelColor=0F1115)](./LICENSE)
+  [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-D9531E?style=flat-square&labelColor=0F1115)](./LICENSE)
   [![Rust + Tauri v2](https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%20v2-D9531E?style=flat-square&labelColor=0F1115)](https://tauri.app)
   [![React 19 + TypeScript](https://img.shields.io/badge/Frontend-React%2019%20%2B%20TS-38BDF8?style=flat-square&labelColor=0F1115)](https://react.dev)
   [![Tailwind CSS v4](https://img.shields.io/badge/Style-Tailwind%20v4-38BDF8?style=flat-square&labelColor=0F1115)](https://tailwindcss.com)
@@ -103,6 +103,6 @@ Contributions are welcome! Please read our [Contributing Guide](./CONTRIBUTING.m
 
 ## License
 
-Licensed under the [MIT License](./LICENSE). See [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md) for open-source attributions.
+Licensed under the [Apache License 2.0](./LICENSE). See [NOTICE](./NOTICE) and [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md) for attributions.
 
 <sub>Harpia Studio is a product of Joao Pster (JOAO PEDRO VIANA FREITAS LTDA).</sub>

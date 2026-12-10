@@ -4,6 +4,27 @@ Harpia Studio incorporates or draws upon the following open-source software and 
 
 ---
 
+## option-ext
+
+**Copyright (c) 2016 Simon Ochsenreither and contributors**
+License: MPL-2.0
+Source: https://crates.io/crates/option-ext (https://github.com/soc/option-ext)
+
+```text
+This software includes the unmodified Rust crate `option-ext`, which is licensed
+under the Mozilla Public License, v. 2.0 (MPL-2.0).
+
+You may obtain a copy of the Mozilla Public License, v. 2.0 at:
+https://mozilla.org/MPL/2.0/
+
+Under the terms of MPL-2.0 Section 3.2, the corresponding unmodified Source Code
+Form for `option-ext` is publicly available at:
+https://crates.io/crates/option-ext
+https://github.com/soc/option-ext
+```
+
+---
+
 ## Orca
 
 **Copyright (c) 2026 Lovecast Inc.**

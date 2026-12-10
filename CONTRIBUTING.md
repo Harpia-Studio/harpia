@@ -65,4 +65,4 @@ Before requesting a review, verify that:
 
 ## License
 
-By contributing to Harpia Studio, you agree that your contributions will be licensed under the **MIT License**.
+By contributing to Harpia Studio, you agree that your contributions will be licensed under the **Apache License 2.0**.
