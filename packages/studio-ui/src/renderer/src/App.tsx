@@ -7,6 +7,7 @@ import { ConfirmationDialogProvider } from './components/dismiss/confirmation/co
 import { BrowserWebAuthnAccountDialog } from './components/browser-pane/page-prompts/browser-webauthn-account-dialog'
 import { BrowserExtensionInstallDialog } from './components/browser-pane/page-prompts/browser-extension-install-dialog'
 import { AgentSecretApprovalDialog } from './components/settings/secrets-vault/AgentSecretApprovalDialog'
+import { AgentPolicyApprovalDialog } from './components/settings/agent-policy/AgentPolicyApprovalDialog'
 import { BrowserPagePrompts } from './components/browser-pane/page-prompts/browser-page-prompts'
 import { LinkRoutingPreferenceDialogProvider } from './components/link-actions/link-routing-preference-dialog'
 import { SkillFreshnessNudge } from './components/skills/freshness/SkillFreshnessNudge'
@@ -154,6 +155,7 @@ function App(): React.JSX.Element {
                 <BrowserWebAuthnAccountDialog />
                 <BrowserExtensionInstallDialog />
                 <AgentSecretApprovalDialog />
+                <AgentPolicyApprovalDialog />
               </LinkRoutingPreferenceDialogProvider>
             </ConfirmationDialogProvider>
             <PlainSshTerminalPanels />

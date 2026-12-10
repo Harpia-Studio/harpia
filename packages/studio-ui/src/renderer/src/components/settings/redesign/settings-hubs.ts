@@ -85,10 +85,10 @@ export const SETTINGS_HUB_DEFINITIONS: readonly SettingsHubDefinition[] = [
     id: 'security-privacy',
     title: 'Security & Privacy',
     shortTitle: 'Security',
-    description: 'Secrets & Vault, CLI credentials, API keys, OS sandbox, permissions, and telemetry.',
+    description: 'Agent Policy Gate, Secrets & Vault, CLI credentials, API keys, OS sandbox, and telemetry.',
     icon: Shield,
-    sectionIds: ['api-keys', 'privacy', 'developer-permissions'],
-    defaultDetailSectionId: 'api-keys'
+    sectionIds: ['agent-policy', 'api-keys', 'privacy', 'developer-permissions'],
+    defaultDetailSectionId: 'agent-policy'
   },
   {
     id: 'interface-chat',

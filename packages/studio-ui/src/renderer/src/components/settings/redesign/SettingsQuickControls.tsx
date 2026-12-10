@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowUpRight,
   Check,
@@ -10,7 +10,9 @@ import {
   ShieldCheck,
   Sun
 } from 'lucide-react'
+import type { GlobalAgentPolicy } from '@harpia/protocol'
 import { cn } from '@/lib/class-names'
+import { getAgentPolicyApi } from '../agent-policy/agent-policy-api'
 import type { GlobalSettings } from '../../../../../shared/settings/global-settings-types'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
 import type { SettingsNavSection } from '../navigation/settings-navigation-types'
@@ -160,6 +162,34 @@ export function SettingsQuickSetupPanel({
   const settings = model.settings
   const update = (patch: Partial<GlobalSettings>): void => {
     void model.updateSettings(patch)
+  }
+
+  const [agentPolicy, setAgentPolicy] = useState<GlobalAgentPolicy | null>(null)
+  useEffect(() => {
+    if (hubId !== 'security-privacy') return
+    const api = getAgentPolicyApi()
+    if (!api) return
+    let active = true
+    void api
+      .getGlobal()
+      .then((pol) => {
+        if (active) setAgentPolicy(pol)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [hubId])
+
+  const toggleAgentPolicy = (enabled: boolean): void => {
+    const api = getAgentPolicyApi()
+    if (!api || !agentPolicy) return
+    const next = { ...agentPolicy, enabled }
+    setAgentPolicy(next)
+    void api
+      .setGlobal(next)
+      .then(setAgentPolicy)
+      .catch(() => setAgentPolicy(agentPolicy))
   }
 
   const readinessItems = useMemo(() => {
@@ -460,6 +490,42 @@ export function SettingsQuickSetupPanel({
           </div>
 
           <div className="mt-1 divide-y divide-border/50">
+            <div className="flex items-center justify-between gap-3 py-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ShieldCheck className="size-4 shrink-0 text-[#D9531E]" />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">Agent Policy Gate</p>
+                  <p className="text-xs text-muted-foreground">
+                    Gate unsolicited Markdown writes, git push, hook bypasses, and protected paths.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenHubDetail('security-privacy', 'agent-policy')}
+                className="shrink-0 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+              >
+                Configure
+              </button>
+            </div>
+            <div className="flex items-center justify-between gap-3 py-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Lock className="size-4 shrink-0 text-[#D9531E]" />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">Sealed CLI Vault & API Keys</p>
+                  <p className="text-xs text-muted-foreground">
+                    Manage aws, gh, gcloud, sentry profiles and sealed project secrets.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenHubDetail('security-privacy', 'api-keys')}
+                className="shrink-0 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+              >
+                Manage
+              </button>
+            </div>
             <QuickToggleRow
               id="qs-telemetry"
               label="Anonymous usage telemetry"
@@ -475,24 +541,6 @@ export function SettingsQuickSetupPanel({
               }
               compact
             />
-            <div className="flex items-center justify-between gap-3 py-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <ShieldCheck className="size-4 shrink-0 text-[#D9531E]" />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground">Sealed CLI Vault & API Keys</p>
-                  <p className="text-xs text-muted-foreground">
-                    Manage aws, gh, gcloud, sentry profiles and OS sandbox rules.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onOpenHubDetail('security-privacy', 'api-keys')}
-                className="shrink-0 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#D9531E]"
-              >
-                Configure
-              </button>
-            </div>
           </div>
         </section>
       </div>
@@ -521,6 +569,34 @@ export function SettingsHubQuickPanel({
   const settings = model.settings
   const update = (patch: Partial<GlobalSettings>): void => {
     void model.updateSettings(patch)
+  }
+
+  const [agentPolicy, setAgentPolicy] = useState<GlobalAgentPolicy | null>(null)
+  useEffect(() => {
+    if (hubId !== 'security-privacy') return
+    const api = getAgentPolicyApi()
+    if (!api) return
+    let active = true
+    void api
+      .getGlobal()
+      .then((pol) => {
+        if (active) setAgentPolicy(pol)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [hubId])
+
+  const toggleAgentPolicy = (enabled: boolean): void => {
+    const api = getAgentPolicyApi()
+    if (!api || !agentPolicy) return
+    const next = { ...agentPolicy, enabled }
+    setAgentPolicy(next)
+    void api
+      .setGlobal(next)
+      .then(setAgentPolicy)
+      .catch(() => setAgentPolicy(agentPolicy))
   }
 
   const renderControls = (): React.ReactNode => {
@@ -615,9 +691,96 @@ export function SettingsHubQuickPanel({
           </>
         )
 
-      case 'security-privacy':
+      case 'security-privacy': {
+        const activeRulesCount = agentPolicy
+          ? [...agentPolicy.builtinRules, ...agentPolicy.customRules].filter(
+              (r) => r.enabled && r.action !== 'allow'
+            ).length
+          : null
         return (
           <>
+            <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[#D9531E]/35 bg-[#D9531E]/10 text-[#D9531E]">
+                  <ShieldCheck className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-medium text-foreground">Agent Policy Gate</p>
+                    {agentPolicy ? (
+                      <span
+                        className={cn(
+                          'inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium leading-none',
+                          agentPolicy.enabled
+                            ? 'border-status-success/30 bg-status-success/10 text-status-success'
+                            : 'border-border bg-muted/50 text-muted-foreground'
+                        )}
+                      >
+                        {agentPolicy.enabled
+                          ? `Active · ${activeRulesCount ?? 0} rules`
+                          : 'Paused'}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Trust Pyramid guardrails, allowed Markdown & temp paths, live approval modals, and agent hooks.
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2.5">
+                {agentPolicy ? (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label="Enable Agent Policy Gate"
+                    aria-checked={agentPolicy.enabled}
+                    onClick={() => toggleAgentPolicy(!agentPolicy.enabled)}
+                    className={cn(
+                      'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[#D9531E] focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none',
+                      agentPolicy.enabled
+                        ? 'border-[#D9531E] bg-[#D9531E]'
+                        : 'border-border bg-muted'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'pointer-events-none block size-3.5 rounded-full bg-white shadow-sm transition-transform duration-150 motion-reduce:transition-none',
+                        agentPolicy.enabled ? 'translate-x-[18px]' : 'translate-x-[2px]'
+                      )}
+                    />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => onOpenDetailSection('agent-policy')}
+                  className="shrink-0 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+                >
+                  Configure
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-3 py-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40 text-muted-foreground">
+                  <Lock className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">
+                    Secrets, CLI Vault & API Keys
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Sealed CLI credentials, environment secrets, and API key gateway.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenDetailSection('api-keys')}
+                className="shrink-0 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+              >
+                Manage Vault
+              </button>
+            </div>
             <QuickToggleRow
               id="q-sec-telemetry"
               label="Anonymous telemetry"
@@ -651,28 +814,9 @@ export function SettingsHubQuickPanel({
               }
               compact={compact}
             />
-            <div className="flex items-center justify-between gap-3 py-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Lock className="size-4 shrink-0 text-[#D9531E]" />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground">
-                    Secrets, CLI Vault & OS Sandbox
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    All credential vaults, sealed env secrets, and API keys live together in Detail.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onOpenDetailSection('api-keys')}
-                className="shrink-0 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#D9531E]"
-              >
-                Manage Vault
-              </button>
-            </div>
           </>
         )
+      }
 
       case 'interface-chat':
         return (

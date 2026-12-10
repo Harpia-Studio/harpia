@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import {
   FolderGit2,
   GitBranch,
@@ -9,6 +10,8 @@ import {
   ShieldCheck,
   Terminal
 } from 'lucide-react'
+import type { ProjectAgentPolicy } from '@harpia/protocol'
+import { getAgentPolicyApi } from '../../agent-policy/agent-policy-api'
 import type { Project } from '../../../../../../shared/project/project-types'
 import type { Repo } from '../../../../../../shared/repository/repo-types'
 import type { OrcaHooks } from '../../../../../../shared/workspace-setup/orca-yaml-hook-types'
@@ -20,6 +23,7 @@ import { SettingsNavigationRow } from '../../form-controls/SettingsNavigationRow
 export type ProjectSettingsSubpage =
   | 'general'
   | 'members'
+  | 'policy'
   | 'secrets'
   | 'hooks'
   | 'worktrees'
@@ -36,6 +40,9 @@ export function resolveProjectSubPage(
   }
   if (sectionId === 'project-secrets') {
     return 'secrets'
+  }
+  if (sectionId.includes('policy') || sectionId.includes('trust-pyramid')) {
+    return 'policy'
   }
   if (sectionId.endsWith('-local-commands') || sectionId.includes('hook')) {
     return 'hooks'
@@ -58,6 +65,8 @@ export function getProjectSubPageTitle(subpage: ProjectSettingsSubpage, t: Trans
       return t('settings.project.hub.general', 'General')
     case 'members':
       return t('settings.project.hub.members', 'Repositories & folders')
+    case 'policy':
+      return t('settings.project.hub.policy', 'Agent Policy & Trust Pyramid')
     case 'secrets':
       return t('settings.project.hub.secrets', 'Secrets & environment')
     case 'hooks':
@@ -96,6 +105,39 @@ export function ProjectSettingsHub({
 }: ProjectSettingsHubProps): React.JSX.Element {
   const t = useTranslate()
   const isFolder = isFolderRepo(repo)
+  const targetPolicyProjectId = project?.id ?? repo.id
+  const [policySummary, setPolicySummary] = useState<ProjectAgentPolicy | null>(null)
+
+  useEffect(() => {
+    const api = getAgentPolicyApi()
+    if (!api) return
+    let active = true
+    void api
+      .getProject(targetPolicyProjectId)
+      .then((pol) => {
+        if (active) setPolicySummary(pol)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [targetPolicyProjectId])
+
+  const policyValue = policySummary
+    ? !policySummary.enabled
+      ? t('settings.project.hub.policyPaused', 'Paused')
+      : (() => {
+          const customCount =
+            policySummary.allowedMarkdownPaths.length +
+            policySummary.protectedPaths.length +
+            policySummary.customRules.length
+          return customCount > 0
+            ? t('settings.project.hub.policyActiveCount', 'Active · {{count}} rules', {
+                count: customCount
+              })
+            : t('settings.project.hub.policyActive', 'Active')
+        })()
+    : undefined
   const memberCount = project?.members && project.members.length > 0 ? project.members.length : 1
   const envCount = Object.keys(project?.config?.envVars ?? {}).length
   const secretCount = new Set([
@@ -170,6 +212,16 @@ export function ProjectSettingsHub({
               onClick={() => onOpenSubpage('secrets')}
             />
           ) : null}
+          <SettingsNavigationRow
+            icon={<ShieldCheck className="size-4 text-[#D9531E]" />}
+            title={t('settings.project.hub.policy', 'Agent Policy & Trust Pyramid')}
+            description={t(
+              'settings.project.hub.policyDesc',
+              'Allowed Markdown docs, protected paths, command wrappers, and repo trust-kit status'
+            )}
+            value={policyValue}
+            onClick={() => onOpenSubpage('policy')}
+          />
           <SettingsNavigationRow
             icon={<Plug className="size-4" />}
             title={t('settings.project.hub.mcp', 'MCP servers')}

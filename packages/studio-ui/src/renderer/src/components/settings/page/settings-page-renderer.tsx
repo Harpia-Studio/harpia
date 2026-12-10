@@ -57,6 +57,7 @@ import {
   renderStatsSettingsSection
 } from './settings-interface-secondary-section-renderers'
 import {
+  renderAgentPolicySettingsSection,
   renderDeveloperPermissionsSettingsSection,
   renderPrivacySettingsSection,
   renderServersSettingsSection,
@@ -266,6 +267,7 @@ export function renderLegacySettingsPage(
                     {renderStatsSettingsSection(context, t)}
                     {renderServersSettingsSection(context, t)}
                     {renderSshSettingsSection(context, t)}
+                    {renderAgentPolicySettingsSection(context, t)}
                     {renderDeveloperPermissionsSettingsSection(context, t)}
                     {renderPrivacySettingsSection(context, t)}
                     {renderAdvancedSettingsSection(context, t)}

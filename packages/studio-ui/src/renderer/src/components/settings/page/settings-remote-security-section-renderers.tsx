@@ -1,4 +1,5 @@
 import { DeveloperPermissionsPane } from '../developer-permissions/DeveloperPermissionsPane'
+import { GlobalAgentPolicyPane } from '../agent-policy/GlobalAgentPolicyPane'
 import { PrivacyPane } from '../privacy/PrivacyPane'
 import { RuntimeEnvironmentsPane } from '../runtime-environments/catalog/RuntimeEnvironmentsPane'
 import { RuntimeServersPageProvider } from '../runtime-environments/runtime-servers-page-context'
@@ -67,6 +68,26 @@ export function renderSshSettingsSection(
       </SettingsSection>
     </SshHostsHeaderSlotProvider>
   ) : null
+}
+
+export function renderAgentPolicySettingsSection(
+  context: SettingsRenderContext,
+  t: Translate = translate
+): React.JSX.Element {
+  const { navigation, view } = context
+  return (
+    <SettingsSection
+      id="agent-policy"
+      title={t('settings.agentPolicy.title', 'Agent Policy Gate')}
+      description={t(
+        'settings.agentPolicy.desc',
+        'Enforce global Trust Pyramid rules across all AI agents with interactive approval modals.'
+      )}
+      searchEntries={navigation.getSectionSearchEntries('agent-policy')}
+    >
+      {view.isSectionMounted('agent-policy') ? <GlobalAgentPolicyPane /> : null}
+    </SettingsSection>
+  )
 }
 
 export function renderDeveloperPermissionsSettingsSection(
