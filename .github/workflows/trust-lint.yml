@@ -30,9 +30,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # the guard needs history to find the base commit
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: pnpm
       # The job sets up node only. A gate that runs an external tool (ruff, golangci-lint, ...) needs a step here
       # that installs it (setup-python, setup-go, pip install ruff, ...), or `ratchet --mode=check` exits 2.
       # The job sets up node only. A gate that runs an external tool (ruff, golangci-lint, ...) needs a step here
