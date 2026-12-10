@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -134,7 +134,7 @@ pub fn set_dir_mode_0700(_path: &Path) -> std::io::Result<()> {
 
 #[cfg(unix)]
 pub fn sync_dir(dir: &Path) -> std::io::Result<()> {
-    if let Ok(d) = File::open(dir) {
+    if let Ok(d) = std::fs::File::open(dir) {
         let _ = d.sync_all();
     }
     Ok(())

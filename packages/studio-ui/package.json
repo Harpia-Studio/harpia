@@ -7,8 +7,14 @@
     "test": "vitest run"
   },
   "exports": {
-    ".": "./src/bridge/index.ts",
-    "./renderer-root": "./src/bridge/StudioAppRoot.tsx",
+    ".": {
+      "types": "./src/bridge/public.d.ts",
+      "default": "./src/bridge/index.ts"
+    },
+    "./renderer-root": {
+      "types": "./src/bridge/public.d.ts",
+      "default": "./src/bridge/StudioAppRoot.tsx"
+    },
     "./styles.css": "./src/renderer/src/assets/main.css"
   },
   "dependencies": {

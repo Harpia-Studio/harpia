@@ -12,7 +12,8 @@ const TOP_LEVEL_VIEW_LOOKUP: Record<TopLevelView, true> = {
   'ai-memory': true,
   plugins: true,
   artifacts: true,
-  mobile: true
+  mobile: true,
+  'harpia-hub': true
 }
 
 export function isTopLevelView(value: unknown): value is TopLevelView {

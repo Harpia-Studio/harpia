@@ -128,6 +128,7 @@ impl EphemeralRamBundle {
             std::env::temp_dir()
         };
         let dir = base.join(format!("harpia-ram-bundle-{}", Uuid::new_v4()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
