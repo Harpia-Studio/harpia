@@ -72,16 +72,13 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
       const startupStartedAt = performance.now()
       logRendererStartupDiagnostic('startup-chain-start')
       try {
-        // Profiles need no synchronous read here; overlap their IPC with settings.
+        // Launch all independent startup IPC reads in parallel at t=0 to eliminate serial roundtrips.
         void actions.fetchOrcaProfiles()
-        // Publish local settings first; a remote owner’s defaults can wait a full connect timeout.
-        await timeRendererStartupStep('fetch-settings', () =>
+        const settingsPromise = timeRendererStartupStep('fetch-settings', () =>
           actions.fetchSettings({ deferOwnerWorktreeVisibilityDefaults: true })
         )
-        // Publish composed terminal appearance before panes mount so hidden startup PTYs can answer queries.
-        const settings = useAppStore.getState().settings
-        publishTerminalViewAttributesAtAppStart(settings, getSystemPrefersDark())
-        // Overlap keybindings/onboarding with scans; mark rejections handled until their later awaits. Delay browser profiles until runtime connection, since failed reads clear them.
+        const uiGetPromise = timeRendererStartupStep('ui-get', () => window.api.ui.get())
+        uiGetPromise.catch(() => {})
         const keybindingsPromise = timeRendererStartupStep('fetch-keybindings', () =>
           actions.fetchKeybindings()
         )
@@ -90,27 +87,32 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           window.api.onboarding.get()
         )
         onboardingPromise.catch(() => {})
-        // Hydrate saved view settings before catalog/session work so first paint reflects them.
-        const persistedUI = await timeRendererStartupStep('ui-get', () => window.api.ui.get())
-        uiHydrated = timeRendererStartupSyncStep('hydrate-persisted-ui', () =>
-          hydratePersistedUIAfterStartupRead({
-            persistedUI,
-            cancelled,
-            hydratePersistedUI: actions.hydratePersistedUI
-          })
-        )
-        // Runtime session hosts need no repo state; overlap their IPC and handle rejection until the later await.
         const runtimeHostsPromise = timeRendererStartupStep(
           'list-runtime-session-hosts',
           listRuntimeSessionHostsForStartup
         )
         runtimeHostsPromise.catch(() => {})
         // Before the session read: a moved project's local rows must leave before the host's merge in.
-        // Started before the repo list too; this startup load does not prune, so it need not wait.
         const wslMovedProjectsPromise = useAppStore.getState().fetchWslMovedProjects()
+        wslMovedProjectsPromise.catch(() => {})
         // Desktop-only read; must land before the first live host catalog so that answer can drop deleted projects.
         const hostCatalogSeedPromise = timeRendererStartupStep('seed-host-repo-catalogs', () =>
           useAppStore.getState().seedReposFromHostCatalogSnapshots()
+        )
+        hostCatalogSeedPromise.catch(() => {})
+
+        await settingsPromise
+        // Publish composed terminal appearance before panes mount so hidden startup PTYs can answer queries.
+        const settings = useAppStore.getState().settings
+        publishTerminalViewAttributesAtAppStart(settings, getSystemPrefersDark())
+        // Hydrate saved view settings before catalog/session work so first paint reflects them.
+        const persistedUI = await uiGetPromise
+        uiHydrated = timeRendererStartupSyncStep('hydrate-persisted-ui', () =>
+          hydratePersistedUIAfterStartupRead({
+            persistedUI,
+            cancelled,
+            hydratePersistedUI: actions.hydratePersistedUI
+          })
         )
         // Skip remote catalogs for first paint; saved runtimes may wait a full connect timeout.
         await timeRendererStartupStep('fetch-repos-local', () =>
@@ -282,12 +284,24 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           if (cancelled) {
             return
           }
-          // After reconnect publishes PTY IDs, re-offer stale Codex accounts even for tabs that never mount.
-          sweepRestoredCodexPanesForStaleAccounts(useAppStore.getState())
           syncZoomCSSVar()
           // Unlock writes only after all hydration/dependent steps succeed; never save partially restored state (#1158).
           actions.setHydrationSucceeded(true)
           actions.setTerminalStartupRestorationReady(true)
+          // Phase 2 post-paint background work: run on idle so newly revealed UI stays 60/120fps.
+          const scheduleIdle = (work: () => void): void => {
+            if (typeof window.requestIdleCallback === 'function') {
+              window.requestIdleCallback(() => {
+                if (!cancelled) work()
+              }, { timeout: 1_500 })
+            } else {
+              window.setTimeout(() => {
+                if (!cancelled) work()
+              }, 120)
+            }
+          }
+          // After reconnect publishes PTY IDs, re-offer stale Codex accounts even for tabs that never mount.
+          scheduleIdle(() => sweepRestoredCodexPanesForStaleAccounts(useAppStore.getState()))
           void startupWorktreeRefresh.then((results) => {
             if (!cancelled) {
               finishStartupWorktreeHydration(results)
@@ -317,7 +331,17 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           abortSignal: abortController.signal
         })
       }
-      void actions.initGitHubCache()
+      if (!cancelled) {
+        if (typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(() => {
+            if (!cancelled) void actions.initGitHubCache()
+          }, { timeout: 2_000 })
+        } else {
+          window.setTimeout(() => {
+            if (!cancelled) void actions.initGitHubCache()
+          }, 200)
+        }
+      }
     })()
 
     return () => {

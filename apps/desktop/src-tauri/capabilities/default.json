@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for Harpia Studio main desktop window",
-  "windows": ["main"],
+  "windows": ["main", "splash"],
   "permissions": ["core:default"]
 }

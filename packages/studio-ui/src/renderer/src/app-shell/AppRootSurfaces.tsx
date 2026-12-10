@@ -7,7 +7,6 @@ import { createPortal } from 'react-dom'
 import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
 import { useTranslate } from '@/i18n/use-translate'
 import { RecoverableRenderErrorBoundary } from '../components/error-boundaries/RecoverableRenderErrorBoundary'
-import NewWorkspaceComposerModal from '../components/new-workspace/composer/NewWorkspaceComposerModal'
 import { CrashReportDialog } from '../components/crash-report/CrashReportDialog'
 import { MarkdownTemplatePicker } from '../components/editor/markdown/documents/MarkdownTemplatePicker'
 import RecentTabSwitcher from '../components/tab-bar/recent-switcher/RecentTabSwitcher'
@@ -43,6 +42,9 @@ import {
 import type { FloatingWorkspacePanelState } from '../components/floating-terminal/workspace/use-floating-workspace-panel'
 import type { OnboardingGate } from './startup/use-onboarding-and-feature-tips'
 
+const NewWorkspaceComposerModal = lazy(
+  () => import('../components/new-workspace/composer/NewWorkspaceComposerModal')
+)
 const QuickOpen = lazy(() => import('../components/file-actions/quick-open/QuickOpen'))
 const WorkspaceCleanupDialog = lazy(
   () => import('../components/workspace-cleanup/WorkspaceCleanupDialog')
@@ -175,11 +177,12 @@ export const AppRootSurfaces = memo(function AppRootSurfaces(props: {
           </OverlayBoundary>
         </Suspense>
       ) : null}
-      {/* Keep Create in the entry bundle so a stale lazy chunk cannot strand users. */}
       {activeModal === 'new-workspace-composer' ? (
-        <ModalBoundary boundaryId="modal.new-workspace-composer" resetKey>
-          <NewWorkspaceComposerModal />
-        </ModalBoundary>
+        <Suspense fallback={null}>
+          <ModalBoundary boundaryId="modal.new-workspace-composer" resetKey>
+            <NewWorkspaceComposerModal />
+          </ModalBoundary>
+        </Suspense>
       ) : null}
       <Suspense fallback={null}>
         {shouldMountAddRepoDialog ? (

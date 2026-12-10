@@ -1,7 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { WebSocketTransport } from "@harpia/protocol";
 import { StudioAppRoot } from "@harpia/studio-ui";
-import thirdPartyLicenses from "../../../THIRD_PARTY_LICENSES.md?raw";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
@@ -31,7 +30,5 @@ const transport = new WebSocketTransport(queryWs ?? envWs);
 
 const rootEl = document.getElementById("root");
 if (rootEl) {
-  createRoot(rootEl).render(
-    <StudioAppRoot transport={transport} thirdPartyLicensesText={thirdPartyLicenses} />
-  );
+  createRoot(rootEl).render(<StudioAppRoot transport={transport} />);
 }

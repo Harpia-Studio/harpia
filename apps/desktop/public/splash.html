@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Harpia</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0f1115;
+        color: #ffffff;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      .stage {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: #0f1115;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        will-change: transform, opacity;
+        transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1),
+          transform 140ms cubic-bezier(0.4, 0, 1, 1);
+      }
+
+      .stage.exiting {
+        opacity: 0;
+        transform: scale(0.975) translate3d(0, 0, 0);
+      }
+
+      /* Static pre-baked radial halo; only opacity + scale animate on the GPU compositor. */
+      .ambient-glow {
+        position: absolute;
+        width: 340px;
+        height: 340px;
+        border-radius: 50%;
+        background: radial-gradient(
+          circle,
+          rgba(217, 83, 30, 0.16) 0%,
+          rgba(217, 83, 30, 0.05) 38%,
+          rgba(15, 17, 21, 0) 70%
+        );
+        pointer-events: none;
+        will-change: transform, opacity;
+        animation: glow-enter 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards,
+          glow-breathe 2600ms ease-in-out 720ms infinite;
+      }
+
+      .emblem-wrap {
+        position: relative;
+        width: 112px;
+        height: 112px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        will-change: transform, opacity;
+        opacity: 0;
+        transform: translate3d(0, 12px, 0) scale(0.9);
+        animation: emblem-enter 540ms cubic-bezier(0.16, 1, 0.3, 1) 40ms forwards;
+      }
+
+      .emblem-svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      .emblem-accents {
+        will-change: opacity;
+        opacity: 0;
+        animation: accent-ignite 420ms cubic-bezier(0.16, 1, 0.3, 1) 200ms forwards;
+      }
+
+      .brand-lockup {
+        position: relative;
+        margin-top: 18px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        will-change: transform, opacity;
+        opacity: 0;
+        transform: translate3d(0, 8px, 0);
+        animation: lockup-enter 480ms cubic-bezier(0.16, 1, 0.3, 1) 150ms forwards;
+      }
+
+      .wordmark {
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: 0.34em;
+        text-indent: 0.34em;
+        color: #ffffff;
+        line-height: 1;
+      }
+
+      .subtitle {
+        font-size: 10px;
+        font-weight: 500;
+        letter-spacing: 0.22em;
+        text-indent: 0.22em;
+        color: #a2aab6;
+        text-transform: uppercase;
+        line-height: 1;
+      }
+
+      .progress-track {
+        position: relative;
+        margin-top: 26px;
+        width: 148px;
+        height: 2px;
+        border-radius: 999px;
+        background: rgba(162, 170, 182, 0.14);
+        overflow: hidden;
+        will-change: opacity;
+        opacity: 0;
+        animation: track-enter 320ms ease-out 260ms forwards;
+      }
+
+      .progress-sheen {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(
+          90deg,
+          rgba(217, 83, 30, 0) 0%,
+          rgba(217, 83, 30, 0.92) 48%,
+          rgba(255, 255, 255, 0.85) 56%,
+          rgba(217, 83, 30, 0) 100%
+        );
+        transform-origin: left center;
+        will-change: transform;
+        animation: progress-slide 1250ms cubic-bezier(0.45, 0.05, 0.55, 0.95) 260ms infinite;
+      }
+
+      @keyframes glow-enter {
+        from {
+          opacity: 0;
+          transform: scale(0.78) translate3d(0, 0, 0);
+        }
+        to {
+          opacity: 1;
+          transform: scale(1) translate3d(0, 0, 0);
+        }
+      }
+
+      @keyframes glow-breathe {
+        0%,
+        100% {
+          opacity: 1;
+          transform: scale(1) translate3d(0, 0, 0);
+        }
+        50% {
+          opacity: 0.68;
+          transform: scale(1.06) translate3d(0, 0, 0);
+        }
+      }
+
+      @keyframes emblem-enter {
+        from {
+          opacity: 0;
+          transform: translate3d(0, 12px, 0) scale(0.9);
+        }
+        to {
+          opacity: 1;
+          transform: translate3d(0, 0, 0) scale(1);
+        }
+      }
+
+      @keyframes accent-ignite {
+        from {
+          opacity: 0;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+
+      @keyframes lockup-enter {
+        from {
+          opacity: 0;
+          transform: translate3d(0, 8px, 0);
+        }
+        to {
+          opacity: 1;
+          transform: translate3d(0, 0, 0);
+        }
+      }
+
+      @keyframes track-enter {
+        from {
+          opacity: 0;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+
+      @keyframes progress-slide {
+        0% {
+          transform: translate3d(-100%, 0, 0) scaleX(0.55);
+        }
+        50% {
+          transform: translate3d(10%, 0, 0) scaleX(0.8);
+        }
+        100% {
+          transform: translate3d(115%, 0, 0) scaleX(0.55);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .ambient-glow,
+        .emblem-wrap,
+        .emblem-accents,
+        .brand-lockup,
+        .progress-track {
+          animation: none !important;
+          opacity: 1 !important;
+          transform: none !important;
+        }
+
+        .progress-sheen {
+          animation: none !important;
+          transform: translate3d(0, 0, 0) scaleX(1) !important;
+          background: #d9531e;
+          opacity: 0.7;
+        }
+
+        .stage {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="stage" id="splash-stage" aria-label="Loading Harpia Studio">
+      <div class="ambient-glow" aria-hidden="true"></div>
+      <div class="emblem-wrap">
+        <svg class="emblem-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="rim" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#768094" />
+              <stop offset="25%" stop-color="#3E4452" />
+              <stop offset="70%" stop-color="#191C22" />
+              <stop offset="100%" stop-color="#050608" />
+            </linearGradient>
+            <linearGradient id="plate" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#383F4C" />
+              <stop offset="35%" stop-color="#1B1F27" />
+              <stop offset="75%" stop-color="#0E1015" />
+              <stop offset="100%" stop-color="#050608" />
+            </linearGradient>
+            <radialGradient id="sheen" cx="50%" cy="18%" r="60%">
+              <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16" />
+              <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.02" />
+              <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          <rect x="36" y="36" width="928" height="928" rx="210" fill="url(#rim)" />
+          <rect x="47" y="47" width="906" height="906" rx="201" fill="url(#plate)" />
+          <rect x="47" y="47" width="906" height="906" rx="201" fill="url(#sheen)" />
+          <g transform="translate(110, 106) scale(0.78)">
+            <polygon points="304,474 347,485 367,535 394,549 429,542 440,567 378,579 397,563 354,543 336,504 302,480" fill="#A2AAB6" />
+            <polygon points="698,480 664,504 646,543 603,563 622,579 560,567 571,542 606,549 633,535 653,485 696,474" fill="#A2AAB6" />
+            <polygon points="367,588 392,614 424,629 347,658 325,670 351,609 312,614 302,601" fill="#A2AAB6" />
+            <polygon points="698,601 688,614 649,609 675,670 653,658 576,629 608,614 633,588" fill="#A2AAB6" />
+            <polygon points="500,768 418,679 422,650 360,670 408,814 414,711 500,814 586,711 592,814 640,670 578,650 582,679" fill="#A2AAB6" />
+            <polygon points="343,133 435,363 421,356 346,255 335,240 324,195" fill="#FFFFFF" />
+            <polygon points="676,195 665,240 654,255 579,356 565,363 657,133" fill="#FFFFFF" />
+            <polygon points="234,104 388,355 372,370 259,261 224,196" fill="#FFFFFF" />
+            <polygon points="776,196 741,261 628,370 612,355 766,104" fill="#FFFFFF" />
+            <polygon points="175,202 360,381 344,396 306,377 242,336 191,284" fill="#FFFFFF" />
+            <polygon points="809,284 758,336 694,377 656,396 640,381 825,202" fill="#FFFFFF" />
+            <polygon points="162,303 300,391 308,410 246,397 236,395 194,368" fill="#FFFFFF" />
+            <polygon points="806,368 764,395 754,397 692,410 700,391 838,303" fill="#FFFFFF" />
+            <polygon points="191,394 321,446 266,448 223,438" fill="#FFFFFF" />
+            <polygon points="777,438 734,448 679,446 809,394" fill="#FFFFFF" />
+            <polygon points="393,595 442,609 469,644 434,623 400,603" fill="#FFFFFF" />
+            <polygon points="600,603 566,623 531,644 558,609 607,595" fill="#FFFFFF" />
+            <polygon points="269,468 287,473 262,528 278,555 218,582" fill="#FFFFFF" />
+            <polygon points="782,582 722,555 738,528 713,473 731,468" fill="#FFFFFF" />
+            <polygon points="302,480 336,504 354,543 397,563 367,588 302,601 312,576 282,528" fill="#FFFFFF" />
+            <polygon points="718,528 688,576 698,601 633,588 603,563 646,543 664,504 698,480" fill="#FFFFFF" />
+            <polygon points="286,566 294,579 276,618 312,614 307,708 325,670 347,658 314,790 271,703 289,648 232,695 252,588" fill="#FFFFFF" />
+            <polygon points="748,588 768,695 711,648 729,703 686,790 653,658 675,670 693,708 688,614 724,618 706,579 714,566" fill="#FFFFFF" />
+            <polygon points="360,670 408,814 406,837 341,753" fill="#FFFFFF" />
+            <polygon points="659,753 594,837 592,814 640,670" fill="#FFFFFF" />
+            <polygon points="500,306 435,319 460,396 404,368 352,418 324,403 346,449 454,513 500,482 546,513 654,449 676,403 648,418 596,368 540,396 565,319" fill="#FFFFFF" />
+            <path d="M 375.72,486.43 A 30.5,30.5 0 1 0 427.95,517.77 L 416.78,511.07 A 17.5,17.5 0 1 1 386.9,493.14 Z" fill="#FFFFFF" />
+            <path d="M 624.28,486.43 A 30.5,30.5 0 1 1 572.05,517.77 L 583.22,511.07 A 17.5,17.5 0 1 0 613.1,493.14 Z" fill="#FFFFFF" />
+            <path d="M 500,501 L 463,526 L 448,576 L 395,587 L 447,601 L 476,632 L 500,704 L 524,632 L 553,601 L 605,587 L 552,576 L 537,526 Z M 473,543 C 466,544 462,554 460,570 L 477,558 C 478,548 477,543 473,543 Z M 527,543 C 534,544 538,554 540,570 L 523,558 C 522,548 523,543 527,543 Z" fill="#FFFFFF" fill-rule="evenodd" />
+            <polygon points="500,814 414,711 412,750 427,803 500,886 573,803 588,750 586,711" fill="#FFFFFF" />
+            <g class="emblem-accents">
+              <polygon points="346,255 421,356 400,348" fill="#D9531E" />
+              <polygon points="600,348 579,356 654,255" fill="#D9531E" />
+              <polygon points="246,397 308,410 314,427" fill="#D9531E" />
+              <polygon points="686,427 692,410 754,397" fill="#D9531E" />
+              <polygon points="266,448 321,446 327,464" fill="#D9531E" />
+              <polygon points="673,464 679,446 734,448" fill="#D9531E" />
+              <polygon points="351,609 325,670 307,708 312,614" fill="#D9531E" />
+              <polygon points="688,614 693,708 675,670 649,609" fill="#D9531E" />
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="brand-lockup">
+        <span class="wordmark">HARPIA</span>
+        <span class="subtitle">STUDIO</span>
+      </div>
+      <div class="progress-track" aria-hidden="true">
+        <div class="progress-sheen"></div>
+      </div>
+    </main>
+  </body>
+</html>

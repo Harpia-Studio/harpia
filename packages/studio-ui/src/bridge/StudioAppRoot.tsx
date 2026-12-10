@@ -1,6 +1,5 @@
 import '../renderer/src/assets/main.css'
 
-import { useEffect, useState } from 'react'
 import type { HarpiaTransport } from '@harpia/protocol'
 import { I18nProvider } from '../renderer/src/i18n/I18nProvider'
 import { RecoverableRenderErrorBoundary } from '../renderer/src/components/error-boundaries/RecoverableRenderErrorBoundary'
@@ -9,6 +8,7 @@ import { installOsFileDropCancellationGuard } from '../renderer/src/lib/files/dr
 import { installBodyOverlayAttributes } from '../renderer/src/lib/overlay-interaction/body-overlay-attributes'
 import { applyDocumentTheme } from '../renderer/src/app-shell/appearance/document-theme'
 import App from '../renderer/src/App'
+import { DesktopSplashReadySignal } from './desktop-splash-handoff'
 import { installHarpiaStudioApi } from './install-harpia-api'
 
 let globalsInstalled = false
@@ -62,22 +62,13 @@ export interface StudioAppRootProps {
 }
 
 export function StudioAppRoot({ transport }: StudioAppRootProps): React.JSX.Element {
-  const [ready, setReady] = useState(false)
-
-  // Install window.api synchronously before App renders.
+  // Install window.api synchronously before App renders so startup hydration fires on frame 0.
   installHarpiaStudioApi(transport)
   ensureRendererGlobals()
 
-  useEffect(() => {
-    setReady(true)
-  }, [])
-
-  if (!ready) {
-    return <div className="min-h-dvh bg-background" />
-  }
-
   return (
     <I18nProvider>
+      <DesktopSplashReadySignal />
       <RecoverableRenderErrorBoundary
         boundaryId="harpia.root"
         surface="app-root"

@@ -1,3 +1,4 @@
+import 'katex/dist/katex.min.css'
 import { createMarkdownTokenizerStart } from '../../markdown/source-scanning/markdown-tokenizer-start'
 import {
   getRenderedAttributes,

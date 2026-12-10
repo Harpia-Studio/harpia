@@ -1,5 +1,6 @@
-import { memo, Suspense, useCallback, useRef } from 'react'
+import { memo, Suspense, useCallback, useEffect, useRef } from 'react'
 import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
+import { notifyWorkspaceShellMounted } from '../../../bridge/desktop-splash-handoff'
 import { useTranslate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store/index'
 import { usePluginViewCaptureStore } from '@/store/plugins/capture/plugin-view-capture'
@@ -9,12 +10,9 @@ import {
   selectPendingCreationKind,
   selectPendingCreationOpensNativeChat
 } from '@/lib/workspace/creation/pending-creation-view'
-import { SlackSetupMount } from '@/components/bots/slack/SlackSetupMount'
 import { showsFloatingRightSidebarToggle } from '@/components/right-sidebar/visibility/right-sidebar-visibility'
 import Sidebar from '../components/sidebar/index'
 import { AppRail } from '../components/app-rail/AppRail'
-import RightSidebar from '../components/right-sidebar/RightSidebar'
-import { SharedBotPendingPage } from '../components/bots/SharedBotPendingPage'
 import { RecoverableRenderErrorBoundary } from '../components/error-boundaries/RecoverableRenderErrorBoundary'
 import { FloatingTerminalToggleButton } from '../components/floating-terminal/trigger/FloatingTerminalToggleButton'
 import { TerminalWorkbenchContainer } from '../components/terminal/workbench/TerminalWorkbenchContainer'
@@ -65,6 +63,17 @@ const BotShareReceiveFlow = lazy(() =>
 const GitHubInstallMount = lazy(() =>
   import('../components/bots/github/GitHubInstallMount').then((module) => ({
     default: module.GitHubInstallMount
+  }))
+)
+const RightSidebar = lazy(() => import('../components/right-sidebar/RightSidebar'))
+const SharedBotPendingPage = lazy(() =>
+  import('../components/bots/SharedBotPendingPage').then((module) => ({
+    default: module.SharedBotPendingPage
+  }))
+)
+const SlackSetupMount = lazy(() =>
+  import('@/components/bots/slack/SlackSetupMount').then((module) => ({
+    default: module.SlackSetupMount
   }))
 )
 const Terminal = lazy(() => import('../components/terminal/workbench/Terminal'))
@@ -165,8 +174,8 @@ function ActivePage({ layout }: { layout: AppChromeLayout }): React.JSX.Element 
       <BotShareReceiveMount />
       <BotTemplatesMount />
       <HandToBotMount />
-      <SlackSetupMount />
       <Suspense fallback={null}>
+        <SlackSetupMount />
         <GitHubInstallMount />
       </Suspense>
       {activeView === 'terminal' && creationLayoutActive && activePendingCreationId ? (
@@ -188,6 +197,9 @@ export function AppWorkspaceShell(props: {
 }): React.JSX.Element {
   const t = useTranslate()
   const { layout, floatingWorkspace } = props
+  useEffect(() => {
+    notifyWorkspaceShellMounted()
+  }, [])
   const titlebarLeftControls = <TitlebarLeftControls layout={layout} />
   const pageColumnRef = useRef<HTMLDivElement | null>(null)
   useRailPageFocusRecovery(pageColumnRef)
@@ -330,7 +342,9 @@ export function AppWorkspaceShell(props: {
                       <ActivePage layout={layout} />
                     </RecoverableRenderErrorBoundary>
                   </Suspense>
-                  <SharedBotPendingPage />
+                  <Suspense fallback={null}>
+                    <SharedBotPendingPage />
+                  </Suspense>
                 </div>
               </div>
             </div>
@@ -352,7 +366,9 @@ export function AppWorkspaceShell(props: {
               'Retry the sidebar or switch tabs to reload this surface.'
             )}
           >
-            <RightSidebar />
+            <Suspense fallback={null}>
+              <RightSidebar />
+            </Suspense>
           </RecoverableRenderErrorBoundary>
         ) : null}
         {/* Why: outside the content column, whose `isolation` would scope its z-index under the right sidebar. */}
