@@ -88,9 +88,16 @@ jobs:
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
-      - name: Bundle THIRD_PARTY_LICENSES.txt
+      - name: Run license compliance check
         shell: bash
-        run: cp THIRD_PARTY_LICENSES.md apps/desktop/src-tauri/THIRD_PARTY_LICENSES.txt
+        run: pnpm license:check
+
+      - name: Bundle LICENSE, NOTICE, and THIRD_PARTY_LICENSES.txt
+        shell: bash
+        run: |
+          cp LICENSE apps/desktop/src-tauri/LICENSE.txt
+          cp NOTICE apps/desktop/src-tauri/NOTICE.txt
+          cp THIRD_PARTY_LICENSES.md apps/desktop/src-tauri/THIRD_PARTY_LICENSES.txt
 
       - name: Build Tauri v2 signed installer (${{ matrix.target }})
         uses: tauri-apps/tauri-action@v0

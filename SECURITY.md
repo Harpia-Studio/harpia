@@ -22,7 +22,8 @@ Instead, report vulnerabilities privately through GitHub's Private Vulnerability
 We especially welcome reports affecting:
 
 - **Vault & Secrets (`crates/harpia-vault`):** secret sealing, CLI Vault policy/exfiltration guards, API Key loopback gateway, file protection (`PreToolUse` / OS Secret Shield), and audit log integrity.
-- **Core & Filesystem (`crates/harpia-core`):** path containment, symlink traversal, MDM managed policy enforcement, and Git subprocess isolation.
+- **Core, Policy Gate & Filesystem (`crates/harpia-core`):** path containment, symlink traversal, MDM managed policy enforcement, agent policy gates, managed sudo approvals, and Git subprocess isolation.
+- **Post-Quantum Collaboration Hub (`crates/harpia-hub`):** hybrid post-quantum key exchange (`X25519 + ML-KEM-1024`), hybrid signatures (`Ed25519 + ML-DSA`), E2EE collaboration topics, and session/invite token verification.
 - **PTY & Server (`crates/harpia-pty`, `crates/harpia-server`):** daemon authentication, socket permissions, remote WebSocket/SSH transport, and pairing/E2EE.
 - **Desktop IPC (`apps/desktop/src-tauri`):** Tauri capability boundaries and command authorization.
 

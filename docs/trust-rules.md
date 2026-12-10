@@ -10,13 +10,13 @@ Kit version: 0.2.0
 
 | Adapter | Config | Baseline | Rules | Frozen |
 |---|---|---|---|---|
-| pattern | `trust-kit.pattern.config.json` | `trust-baseline.pattern.json` | 2 | 67 |
+| pattern | `trust-kit.pattern.config.json` | `trust-baseline.pattern.json` | 2 | 66 |
 
 ## trust-kit.pattern.config.json (pattern)
 
-Baseline: `trust-baseline.pattern.json`. 2 rules, 67 frozen violations.
+Baseline: `trust-baseline.pattern.json`. 2 rules, 66 frozen violations.
 
 | Rule | What it flags | Why | Ticket | Level | Frozen |
 |---|---|---|---|---|---|
-| `text/no-em-dash` | An em dash character in prose, code comments or strings. | The house style is a comma, colon, parentheses or a new sentence; the em dash is a tell of machine-written text. |  | L2 | 67 |
+| `text/no-em-dash` | An em dash character in prose, code comments or strings. | The house style is a comma, colon, parentheses or a new sentence; the em dash is a tell of machine-written text. |  | L2 | 66 |
 | `text/no-literal-account-id` | A 12-digit literal that looks like a cloud account id in infrastructure files. | An account id written into a file ties the code to one account; read it from a variable or a data source instead. |  | L2 | 0 |
