@@ -1,4 +1,5 @@
 mod commands;
+mod mcp_server;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -13,14 +14,17 @@ use harpia_protocol::{AppChannel, RpcRequest, RpcResponse, SystemInfo};
 use crate::commands::{
     AccountAction, AgentAction, ArtifactsAction, AuditAction, AutomationAction, BotAction,
     BrowserAction, ChatAction, CliVaultAction, CollabAction, ComputerAction, ConnectorAction,
-    EmulatorAction, FileAction, GitAction, HostAction, KeysAction, McpAction, MemoryAction,
-    OrchestrationAction, PairAction, PluginAction, RulesAction, SecretsAction, ShieldAction,
-    SkillsAction, VmAction, call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc,
+    ControlAction, DiagnosticsAction, EmulatorAction, FileAction, GitAction, HostAction,
+    KeysAction, McpAction, MemoryAction, OrchestrationAction, PairAction, PluginAction,
+    RulesAction, SecretsAction, SettingsAction, ShieldAction, SkillsAction, TelemetryAction,
+    UiAction, VmAction, call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc,
     dispatch_rpc_with_timeout, handle_account, handle_agent, handle_artifacts, handle_audit,
     handle_automation, handle_bot, handle_browser, handle_chat, handle_cli_vault, handle_collab,
-    handle_computer, handle_connector, handle_emulator, handle_file, handle_git, handle_host,
-    handle_keys, handle_mcp, handle_memory, handle_orchestration, handle_pair, handle_plugin,
-    handle_rules, handle_secrets, handle_shield, handle_skills, handle_vm,
+    handle_computer, handle_connector, handle_control, handle_diagnostics, handle_emulator,
+    handle_file, handle_git, handle_host, handle_keys, handle_mcp, handle_memory,
+    handle_orchestration, handle_pair, handle_plugin, handle_rules, handle_secrets,
+    handle_settings, handle_shield, handle_skills, handle_telemetry, handle_ui, handle_vm,
+    set_global_cli_options,
 };
 
 #[derive(Debug, Parser)]
@@ -33,6 +37,12 @@ struct Cli {
     /// Optional base URL of a running `harpia serve` instance (e.g. http://127.0.0.1:4173)
     #[arg(long, global = true, env = "HARPIA_SERVER_URL")]
     url: Option<String>,
+    /// Optional single-use approval grant ID minted by the Harpia Approval Modal
+    #[arg(long, global = true, env = "HARPIA_APPROVAL_GRANT")]
+    grant: Option<String>,
+    /// Optional caller agent identifier shown in approval modals and activity logs
+    #[arg(long, global = true, env = "HARPIA_AGENT_NAME")]
+    agent_name: Option<String>,
     #[command(subcommand)]
     command: Commands,
 }
@@ -250,6 +260,41 @@ enum Commands {
         #[command(subcommand)]
         action: HubCliAction,
     },
+    /// Inspect and control the live Harpia UI (tabs, workspaces, settings, layout, notifications)
+    Ui {
+        #[command(subcommand)]
+        action: UiAction,
+    },
+    /// Read and update Harpia settings (sensitive keys require 2FA modal approval)
+    Settings {
+        #[command(subcommand)]
+        action: SettingsAction,
+    },
+    /// Agent Control Plane: policy tiers, 2FA approvals, human-filled secrets, and governed RPC calls
+    Control {
+        #[command(subcommand)]
+        action: ControlAction,
+    },
+    /// Query, snapshot, export, or clear local telemetry logs and metrics
+    Telemetry {
+        #[command(subcommand)]
+        action: TelemetryAction,
+    },
+    /// Environment doctor, trace spans, OS bridges, memory footprint, and updater readiness
+    Diagnostics {
+        #[command(subcommand)]
+        action: DiagnosticsAction,
+    },
+    /// Invoke any governed Harpia RPC method directly (shorthand for `harpia control call`)
+    Rpc {
+        method: String,
+        #[arg(long, default_value = "{}")]
+        params: String,
+        #[arg(long)]
+        wait: bool,
+        #[arg(long, default_value_t = 60_000)]
+        timeout_ms: u64,
+    },
     /// Show cumulative Harpia Studio usage and workspace statistics
     Stats,
     /// Show provider token and cost usage summary
@@ -349,6 +394,14 @@ enum TerminalAction {
     },
     /// Stop/kill a terminal session
     Stop { id: String },
+    /// Resize an active PTY terminal
+    Resize {
+        id: String,
+        #[arg(long)]
+        cols: u16,
+        #[arg(long)]
+        rows: u16,
+    },
     /// Discover listening TCP ports attributed to active terminals
     Ports,
     /// Import a Ghostty, Kitty, or Warp terminal theme/config file
@@ -357,6 +410,29 @@ enum TerminalAction {
         source: String,
         /// Path to config/theme file
         path: String,
+    },
+    /// Discover installed local terminal emulator configs
+    DiscoverConfigs,
+    /// List registered worktree label proxies
+    ProxyList,
+    /// Register a worktree label proxy route
+    ProxyRegister {
+        label: String,
+        #[arg(long)]
+        workspace_id: String,
+        #[arg(long)]
+        target_port: u16,
+    },
+    /// Unregister a worktree label proxy route
+    ProxyUnregister {
+        label: String,
+        #[arg(long)]
+        workspace_id: String,
+    },
+    /// Start the loopback worktree label proxy listener
+    ProxyStart {
+        #[arg(long, default_value_t = 0)]
+        port: u16,
     },
 }
 
@@ -388,6 +464,23 @@ enum ProjectAction {
         /// Optional project group name
         #[arg(long)]
         group: Option<String>,
+    },
+    /// Update project display metadata (name, visibility, icon, group)
+    Update {
+        id: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        hidden: Option<bool>,
+        #[arg(long)]
+        icon: Option<String>,
+        #[arg(long)]
+        group: Option<String>,
+    },
+    /// Upgrade a plain folder project to a Git repository project
+    UpgradeToGit {
+        /// Project ID
+        id: String,
     },
     /// Unregister a project by ID
     Rm {
@@ -472,6 +565,48 @@ enum WorktreeAction {
         #[arg(long)]
         symlinks: bool,
     },
+    /// Update workspace metadata (display name, emoji, pin, sort order)
+    Update {
+        /// Workspace ID
+        id: String,
+        #[arg(long)]
+        display_name: Option<String>,
+        #[arg(long)]
+        display_name_pinned: Option<bool>,
+        #[arg(long)]
+        emoji: Option<String>,
+        #[arg(long)]
+        pinned: Option<bool>,
+        #[arg(long)]
+        sort_order: Option<i64>,
+    },
+    /// List member repositories attached to a multi-repo workspace
+    Members {
+        /// Workspace ID
+        id: String,
+    },
+    /// Attach a member repository to a multi-repo workspace
+    AttachMember {
+        /// Workspace ID
+        workspace_id: String,
+        /// Path to member Git repository
+        repo_path: String,
+        #[arg(long)]
+        branch: Option<String>,
+        #[arg(long)]
+        symlink: bool,
+    },
+    /// Detach a member repository from a multi-repo workspace
+    DetachMember {
+        /// Workspace ID
+        workspace_id: String,
+        /// Member ID
+        member_id: String,
+        #[arg(long)]
+        force: bool,
+    },
+    /// Analyze disk usage across all workspaces
+    SpaceAnalysis,
     /// Run automated cleanup on archived workspaces
     Cleanup {
         /// Report what would be removed without deleting
@@ -507,6 +642,7 @@ async fn main() -> ExitCode {
         .init();
 
     let cli = Cli::parse();
+    set_global_cli_options(cli.grant.clone(), cli.agent_name.clone());
     let global_url = cli
         .url
         .clone()
@@ -562,6 +698,7 @@ async fn main() -> ExitCode {
                 method: "system.ping".to_owned(),
                 params: serde_json::json!({ "message": message }),
                 target: None,
+                approval_grant_id: None,
             };
             let resp = if let Some(ref base_url) = global_url {
                 let endpoint = match validate_rpc_endpoint(base_url) {
@@ -687,6 +824,38 @@ async fn main() -> ExitCode {
                         "icon": null,
                         "groupName": group
                     }),
+                    false,
+                )
+                .await
+            }
+            ProjectAction::Update {
+                id,
+                name,
+                hidden,
+                icon,
+                group,
+            } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "project.update",
+                    serde_json::json!({
+                        "id": id,
+                        "name": name,
+                        "hidden": hidden,
+                        "icon": icon,
+                        "groupName": group
+                    }),
+                    false,
+                )
+                .await
+            }
+            ProjectAction::UpgradeToGit { id } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "project.upgradeToGit",
+                    serde_json::json!({ "id": id, "force": null }),
                     false,
                 )
                 .await
@@ -843,6 +1012,89 @@ async fn main() -> ExitCode {
                     }
                 }
             }
+            WorktreeAction::Update {
+                id,
+                display_name,
+                display_name_pinned,
+                emoji,
+                pinned,
+                sort_order,
+            } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.update",
+                    serde_json::json!({
+                        "id": id,
+                        "displayName": display_name,
+                        "displayNamePinned": display_name_pinned,
+                        "emoji": emoji,
+                        "isPinned": pinned,
+                        "sortOrder": sort_order,
+                        "expectedUpdatedAtMs": null
+                    }),
+                    false,
+                )
+                .await
+            }
+            WorktreeAction::Members { id } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.members",
+                    serde_json::json!({ "id": id, "force": null }),
+                    false,
+                )
+                .await
+            }
+            WorktreeAction::AttachMember {
+                workspace_id,
+                repo_path,
+                branch,
+                symlink,
+            } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.attachMember",
+                    serde_json::json!({
+                        "workspaceId": workspace_id,
+                        "repoPath": repo_path,
+                        "branch": branch,
+                        "useSymlink": symlink
+                    }),
+                    false,
+                )
+                .await
+            }
+            WorktreeAction::DetachMember {
+                workspace_id,
+                member_id,
+                force,
+            } => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.detachMember",
+                    serde_json::json!({
+                        "workspaceId": workspace_id,
+                        "memberId": member_id,
+                        "force": force
+                    }),
+                    false,
+                )
+                .await
+            }
+            WorktreeAction::SpaceAnalysis => {
+                dispatch_rpc(
+                    &runtime,
+                    global_url.as_deref(),
+                    "workspace.spaceAnalysis",
+                    serde_json::Value::Null,
+                    false,
+                )
+                .await
+            }
             WorktreeAction::Cleanup {
                 dry_run,
                 max_age_days,
@@ -921,7 +1173,12 @@ async fn main() -> ExitCode {
             let url = global_url.clone();
             let requires_server = !matches!(
                 action,
-                TerminalAction::Ports | TerminalAction::ImportTheme { .. }
+                TerminalAction::Ports
+                    | TerminalAction::ImportTheme { .. }
+                    | TerminalAction::DiscoverConfigs
+                    | TerminalAction::ProxyList
+                    | TerminalAction::ProxyRegister { .. }
+                    | TerminalAction::ProxyUnregister { .. }
             );
             let http_timeout_secs = match &action {
                 TerminalAction::Wait { timeout_ms, .. } => {
@@ -984,11 +1241,44 @@ async fn main() -> ExitCode {
                     }),
                 ),
                 TerminalAction::Stop { id } => ("terminal.kill", serde_json::json!({ "id": id })),
+                TerminalAction::Resize { id, cols, rows } => (
+                    "terminal.resize",
+                    serde_json::json!({ "id": id, "cols": cols, "rows": rows }),
+                ),
                 TerminalAction::Ports => ("terminal.ports", serde_json::Value::Null),
                 TerminalAction::ImportTheme { source, path } => (
                     "terminal.importTheme",
                     serde_json::json!({ "source": source, "path": path }),
                 ),
+                TerminalAction::DiscoverConfigs => {
+                    ("terminal.discoverConfigs", serde_json::Value::Null)
+                }
+                TerminalAction::ProxyList => ("terminal.proxy.list", serde_json::Value::Null),
+                TerminalAction::ProxyRegister {
+                    label,
+                    workspace_id,
+                    target_port,
+                } => (
+                    "terminal.proxy.register",
+                    serde_json::json!({
+                        "label": label,
+                        "workspaceId": workspace_id,
+                        "targetPort": target_port
+                    }),
+                ),
+                TerminalAction::ProxyUnregister {
+                    label,
+                    workspace_id,
+                } => (
+                    "terminal.proxy.unregister",
+                    serde_json::json!({
+                        "label": label,
+                        "workspaceId": workspace_id
+                    }),
+                ),
+                TerminalAction::ProxyStart { port } => {
+                    ("terminal.proxy.start", serde_json::json!({ "port": port }))
+                }
             };
 
             dispatch_rpc_with_timeout(
@@ -1218,6 +1508,38 @@ async fn main() -> ExitCode {
                 print_json(&detected)
             }
         },
+        Commands::Ui { action } => handle_ui(&runtime, global_url.as_deref(), action).await,
+        Commands::Settings { action } => {
+            handle_settings(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Control { action } => {
+            handle_control(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Telemetry { action } => {
+            handle_telemetry(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Diagnostics { action } => {
+            handle_diagnostics(&runtime, global_url.as_deref(), action).await
+        }
+        Commands::Rpc {
+            method,
+            params,
+            wait,
+            timeout_ms,
+        } => {
+            handle_control(
+                &runtime,
+                global_url.as_deref(),
+                ControlAction::Call {
+                    method,
+                    params,
+                    grant: cli.grant,
+                    wait,
+                    timeout_ms,
+                },
+            )
+            .await
+        }
         Commands::Doctor { bundle } => {
             let method = if bundle {
                 "diagnostics.bundle.export"
@@ -1410,17 +1732,34 @@ pub(crate) async fn send_http_rpc_with_timeout(
     req: &RpcRequest,
     timeout: Duration,
 ) -> Result<RpcResponse, String> {
+    let env_caller = std::env::var("HARPIA_CALLER").ok();
+    send_http_rpc_with_auth(endpoint, req, timeout, None, env_caller.as_deref(), None).await
+}
+
+pub(crate) async fn send_http_rpc_with_auth(
+    endpoint: &str,
+    req: &RpcRequest,
+    timeout: Duration,
+    bearer_token: Option<&str>,
+    caller_tag: Option<&str>,
+    agent_name: Option<&str>,
+) -> Result<RpcResponse, String> {
     let client = reqwest::Client::builder()
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
-    let res = client
-        .post(endpoint)
-        .json(req)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut builder = client.post(endpoint).json(req);
+    if let Some(tag) = caller_tag {
+        builder = builder.header("X-Harpia-Caller", tag);
+    }
+    if let Some(tok) = bearer_token {
+        builder = builder.bearer_auth(tok);
+    }
+    if let Some(name) = agent_name {
+        builder = builder.header("X-Harpia-Agent", name);
+    }
+    let res = builder.send().await.map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         let status = res.status();
         let bytes = read_bounded_body(res, MAX_CLI_HTTP_ERROR_SNIPPET_BYTES, true)
@@ -1514,5 +1853,110 @@ mod tests {
             "--secret-value-stdin",
         ]);
         assert!(key_conflict.is_err());
+    }
+
+    #[test]
+    fn cli_parser_covers_all_expanded_domain_subcommands_and_global_flags() {
+        let valid_cases: &[&[&str]] = &[
+            &[
+                "harpia",
+                "--grant",
+                "grt-1",
+                "--agent-name",
+                "codex",
+                "project",
+                "update",
+                "p-1",
+                "--name",
+                "Core",
+            ],
+            &["harpia", "project", "upgrade-to-git", "p-1"],
+            &[
+                "harpia", "worktree", "update", "ws-1", "--emoji", "rocket", "--pinned", "true",
+            ],
+            &["harpia", "worktree", "members", "ws-1"],
+            &["harpia", "worktree", "space-analysis"],
+            &[
+                "harpia", "terminal", "resize", "t-1", "--cols", "120", "--rows", "40",
+            ],
+            &["harpia", "terminal", "discover-configs"],
+            &["harpia", "terminal", "proxy-list"],
+            &["harpia", "file", "stat", "ws-1", "Cargo.toml"],
+            &["harpia", "file", "mkdir", "ws-1", "src/new"],
+            &["harpia", "file", "rename", "ws-1", "a.txt", "b.txt"],
+            &["harpia", "file", "copy", "ws-1", "a.txt", "c.txt"],
+            &["harpia", "file", "delete", "ws-1", "c.txt"],
+            &["harpia", "git", "branches", "ws-1"],
+            &[
+                "harpia",
+                "git",
+                "branch-create",
+                "ws-1",
+                "feat/cli",
+                "--checkout",
+            ],
+            &["harpia", "git", "checkout", "ws-1", "main"],
+            &["harpia", "git", "push", "ws-1", "--set-upstream"],
+            &["harpia", "git", "upstream-status", "ws-1"],
+            &["harpia", "git", "commit-diff", "ws-1", "HEAD"],
+            &["harpia", "agent", "acp-dialects"],
+            &["harpia", "chat", "active-runs"],
+            &["harpia", "chat", "queue-list", "sess-1"],
+            &[
+                "harpia",
+                "secrets",
+                "request",
+                "STRIPE_KEY",
+                "--reason",
+                "Local webhook",
+            ],
+            &["harpia", "shield", "keychain-status"],
+            &["harpia", "orchestration", "coordinator-step"],
+            &[
+                "harpia",
+                "bot",
+                "group-create",
+                "reviewers",
+                "--member",
+                "b-1",
+            ],
+            &[
+                "harpia",
+                "automations",
+                "trigger-event",
+                "pr_opened",
+                "--text",
+                "PR #1",
+            ],
+            &["harpia", "connectors", "issue-list", "cfg-1"],
+            &["harpia", "mcp", "bridge-spec", "claude-code"],
+            &["harpia", "host", "parse-config"],
+            &[
+                "harpia",
+                "pair",
+                "check-allowlist",
+                "mobile-companion",
+                "workspace.list",
+            ],
+            &[
+                "harpia",
+                "ui",
+                "app-rail",
+                "--visible",
+                "true",
+                "--wait-ack",
+            ],
+            &["harpia", "ui", "palette", "--mode", "commands"],
+            &["harpia", "ui", "persisted-get", "layout"],
+            &["harpia", "telemetry", "query", "--limit", "25"],
+            &["harpia", "telemetry", "snapshot"],
+            &["harpia", "diagnostics", "bridges"],
+            &["harpia", "diagnostics", "footprint"],
+            &["harpia", "rpc", "system.info", "--params", "{}"],
+        ];
+        for argv in valid_cases {
+            let res = Cli::try_parse_from(*argv);
+            assert!(res.is_ok(), "failed to parse {:?}: {:?}", argv, res.err());
+        }
     }
 }

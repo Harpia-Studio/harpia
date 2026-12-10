@@ -672,6 +672,7 @@ impl HubPqClient {
             method: method.to_owned(),
             params: params.clone(),
             target: None,
+            approval_grant_id: None,
         };
         let req_bytes = serde_json::to_vec(&rpc_req).map_err(|e| e.to_string())?;
 

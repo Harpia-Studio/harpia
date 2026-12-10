@@ -5,16 +5,22 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
-    AddMcpServerParams, GlobalRulesAgentTarget, GlobalRulesSyncResult, InstallPluginParams,
-    InstallSkillParams, McpAgentTarget, McpServerRecord, McpSyncReport, McpTransportKind,
-    MemoryLintReport, MemoryPageRecord, MemorySearchHit, PluginAuditEvent, PluginCapability,
-    PluginConsentParams, PluginContributionKind, PluginRecord, PluginSourceKind,
-    RulesConflictPolicy, RulesSyncTargetStatus, SearchMemoryParams, SkillManifest, SkillRootKind,
-    SyncGlobalRulesParams, WriteMemoryPageParams,
+    AddMcpServerParams, AddPluginSourceParams, DiscoveredPluginInfo, DiscoveredSkillInfo,
+    GlobalDiscoveredMcpServer, GlobalDiscoveredSkill, GlobalDiscoveredSource,
+    GlobalDiscoverySnapshot, GlobalRulesAgentTarget, GlobalRulesSyncResult,
+    InstallPluginFromSourceParams, InstallPluginParams, InstallSkillParams, McpAgentTarget,
+    McpServerRecord, McpSyncReport, McpTransportKind, MemoryLintReport, MemoryPageRecord,
+    MemorySearchHit, PluginAuditEvent, PluginCapability, PluginConsentParams,
+    PluginContributionKind, PluginRecord, PluginSourceKind, PluginSourceRecord,
+    RemoveMcpServerParams, RemovePluginSourceParams, RulesConflictPolicy, RulesSyncTargetStatus,
+    SearchMemoryParams, SkillManifest, SkillRootKind, SyncGlobalRulesParams,
+    SyncPluginSourceParams, ToggleMcpServerParams, TogglePluginParams, UninstallPluginParams,
+    WriteMemoryPageParams,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -370,6 +376,7 @@ fn transport_from_str(s: &str) -> McpTransportKind {
 fn plugin_source_to_str(s: PluginSourceKind) -> &'static str {
     match s {
         PluginSourceKind::Local => "local",
+        PluginSourceKind::Git => "git",
         PluginSourceKind::Dev => "dev",
         PluginSourceKind::Community => "community",
         PluginSourceKind::PrivateGit => "private-git",
@@ -378,6 +385,7 @@ fn plugin_source_to_str(s: PluginSourceKind) -> &'static str {
 
 fn plugin_source_from_str(s: &str) -> PluginSourceKind {
     match s {
+        "git" => PluginSourceKind::Git,
         "dev" => PluginSourceKind::Dev,
         "community" => PluginSourceKind::Community,
         "private-git" => PluginSourceKind::PrivateGit,
@@ -395,9 +403,12 @@ impl Drop for StagingCleanupGuard {
     }
 }
 
+type CachedSkillsList = Option<(Option<std::time::SystemTime>, Vec<SkillManifest>)>;
+
 pub struct ExtensionsStore {
     root_dir: PathBuf,
     conn: Mutex<Connection>,
+    skills_cache: Mutex<CachedSkillsList>,
 }
 
 impl ExtensionsStore {
@@ -406,25 +417,30 @@ impl ExtensionsStore {
         ensure_not_symlink(&root_dir)?;
         fs::create_dir_all(&root_dir)?;
         let db_path = root_dir.join("extensions.db");
-        if db_path.exists() {
+        let existed_before_open = db_path.exists();
+        if existed_before_open {
             let ro = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let _ = ro.busy_timeout(Duration::from_secs(5));
             let uv: u32 = ro.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
             if uv > EXTENSIONS_SCHEMA_VERSION {
                 return Err(ExtensionError::FutureSchemaVersion(uv));
             }
-            let check: String = ro.query_row("PRAGMA quick_check;", [], |r| r.get(0))?;
+            let check: String = ro.query_row("PRAGMA quick_check(1);", [], |r| r.get(0))?;
             if check != "ok" {
                 return Err(ExtensionError::CorruptDb(check));
             }
         }
         let conn = Connection::open(&db_path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
+        let uv: u32 = conn.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
+        if uv > EXTENSIONS_SCHEMA_VERSION {
+            return Err(ExtensionError::FutureSchemaVersion(uv));
+        }
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.execute_batch(
-            "
+        if uv < EXTENSIONS_SCHEMA_VERSION {
+            conn.execute_batch(
+                "
             CREATE TABLE IF NOT EXISTS rules_managed_hashes (
                 target_key TEXT PRIMARY KEY,
                 sha256 TEXT NOT NULL,
@@ -475,18 +491,75 @@ impl ExtensionsStore {
                 detail TEXT NOT NULL,
                 timestamp_ms INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS plugin_sources (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                location TEXT NOT NULL UNIQUE,
+                local_path TEXT NOT NULL,
+                description TEXT,
+                commit_sha TEXT,
+                last_synced_ms INTEGER NOT NULL
+            );
             ",
-        )?;
-        conn.pragma_update(None, "user_version", EXTENSIONS_SCHEMA_VERSION)?;
+            )?;
+            conn.pragma_update(None, "user_version", EXTENSIONS_SCHEMA_VERSION)?;
+        }
         Ok(Self {
             root_dir,
             conn: Mutex::new(conn),
+            skills_cache: Mutex::new(None),
         })
     }
 
     // -----------------------------------------------------------------------
     // Phase 8.1: Global Agent Rules Sync (10 targets + SHA-256 conflict modes)
     // -----------------------------------------------------------------------
+
+    pub fn read_global_rules(&self) -> Result<serde_json::Value, ExtensionError> {
+        let rules_root = self.root_dir.join("rules");
+        let canonical_path = rules_root.join("AGENTS.md");
+        ensure_contained_no_symlinks(&self.root_dir, &rules_root)?;
+        ensure_contained_no_symlinks(&self.root_dir, &canonical_path)?;
+        if canonical_path.exists() {
+            let content = fs::read_to_string(&canonical_path)?;
+            if !content.trim().is_empty() {
+                return Ok(serde_json::json!({
+                    "canonicalPath": canonical_path.to_string_lossy().to_string(),
+                    "exists": true,
+                    "content": content,
+                    "source": "harpia",
+                }));
+            }
+        }
+        // Fallback: read existing global agent rules from the user's home directory so
+        // fresh profiles (including Harpia Dev) reflect real machine configuration.
+        if let Some(home) = user_home_dir() {
+            for (rel, label) in [
+                (".agents/AGENTS.md", "~/.agents/AGENTS.md"),
+                (".claude/CLAUDE.md", "~/.claude/CLAUDE.md"),
+                (".codex/AGENTS.md", "~/.codex/AGENTS.md"),
+            ] {
+                let candidate = home.join(rel);
+                if let Ok(text) = fs::read_to_string(&candidate)
+                    && !text.trim().is_empty()
+                {
+                    return Ok(serde_json::json!({
+                        "canonicalPath": candidate.to_string_lossy().to_string(),
+                        "exists": true,
+                        "content": text,
+                        "source": label,
+                    }));
+                }
+            }
+        }
+        Ok(serde_json::json!({
+            "canonicalPath": canonical_path.to_string_lossy().to_string(),
+            "exists": false,
+            "content": "",
+            "source": "harpia",
+        }))
+    }
 
     pub fn sync_global_rules(
         &self,
@@ -870,6 +943,9 @@ impl ExtensionsStore {
         if had_existing {
             let _ = fs::remove_dir_all(&backup);
         }
+        if let Ok(mut cache) = self.skills_cache.lock() {
+            *cache = None;
+        }
 
         let desc = normalized
             .get("SKILL.md")
@@ -888,10 +964,24 @@ impl ExtensionsStore {
     }
 
     pub fn list_skills(&self) -> Result<Vec<SkillManifest>, ExtensionError> {
-        let _lock = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+        // Serialize with skill/plugin mutations so an in-flight staging rename cannot race and poison skills_cache.
+        let _conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
         let skills_root = self.root_dir.join("skills");
         if !skills_root.exists() {
+            if let Ok(mut cache) = self.skills_cache.lock() {
+                *cache = None;
+            }
             return Ok(Vec::new());
+        }
+        let dir_mtime = fs::metadata(&skills_root)
+            .ok()
+            .and_then(|meta| meta.modified().ok());
+        if dir_mtime.is_some()
+            && let Ok(cache) = self.skills_cache.lock()
+            && let Some((cached_mtime, cached_list)) = cache.as_ref()
+            && *cached_mtime == dir_mtime
+        {
+            return Ok(cached_list.clone());
         }
         ensure_contained_no_symlinks(&self.root_dir, &skills_root)?;
         let mut out = Vec::new();
@@ -930,6 +1020,9 @@ impl ExtensionsStore {
             });
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
+        if let Ok(mut cache) = self.skills_cache.lock() {
+            *cache = Some((dir_mtime, out.clone()));
+        }
         Ok(out)
     }
 
@@ -1007,6 +1100,50 @@ impl ExtensionsStore {
     pub fn list_mcp_servers(&self) -> Result<Vec<McpServerRecord>, ExtensionError> {
         let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
         list_mcp_servers_unlocked(&conn)
+    }
+
+    pub fn toggle_mcp_server(
+        &self,
+        params: ToggleMcpServerParams,
+    ) -> Result<McpServerRecord, ExtensionError> {
+        let id = params.id.trim();
+        if id.is_empty() {
+            return Err(ExtensionError::InvalidArg(
+                "MCP server id cannot be empty".to_owned(),
+            ));
+        }
+        let now = now_ms();
+        let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+        let updated = conn.execute(
+            "UPDATE mcp_servers SET enabled = ?1, updated_at_ms = ?2 WHERE id = ?3",
+            params![
+                i64::from(params.enabled),
+                i64::try_from(now).unwrap_or(0),
+                id,
+            ],
+        )?;
+        if updated == 0 {
+            return Err(ExtensionError::NotFound(format!("MCP server '{id}'")));
+        }
+        let rec = conn.query_row(
+            "SELECT id, name, transport, url, command, args_json, env_secret_refs_json, enabled, updated_at_ms
+             FROM mcp_servers WHERE id = ?1",
+            params![id],
+            map_mcp_row,
+        )?;
+        Ok(rec)
+    }
+
+    pub fn remove_mcp_server(&self, params: RemoveMcpServerParams) -> Result<bool, ExtensionError> {
+        let id = params.id.trim();
+        if id.is_empty() {
+            return Err(ExtensionError::InvalidArg(
+                "MCP server id cannot be empty".to_owned(),
+            ));
+        }
+        let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+        let deleted = conn.execute("DELETE FROM mcp_servers WHERE id = ?1", params![id])?;
+        Ok(deleted > 0)
     }
 
     pub fn sync_mcp_configs(
@@ -1325,6 +1462,605 @@ impl ExtensionsStore {
         }
         Ok(out)
     }
+
+    // -----------------------------------------------------------------------
+    // External Plugin Repositories / Marketplaces & Managed Install Lifecycle
+    // -----------------------------------------------------------------------
+
+    pub fn add_plugin_source(
+        &self,
+        params: AddPluginSourceParams,
+    ) -> Result<PluginSourceRecord, ExtensionError> {
+        let raw_location = params.location.trim();
+        if raw_location.is_empty() {
+            return Err(ExtensionError::InvalidArg(
+                "plugin source location cannot be empty".to_owned(),
+            ));
+        }
+
+        let maybe_git_url = parse_git_source_url(raw_location)?;
+        let (kind, location_key, local_dir, created_git_dir) = if let Some(git_url) = maybe_git_url
+        {
+            // Check duplicate location before cloning so we do not leave orphan clones.
+            {
+                let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+                let exists: Option<String> = conn
+                    .query_row(
+                        "SELECT id FROM plugin_sources WHERE location = ?1",
+                        params![git_url],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if exists.is_some() {
+                    return Err(ExtensionError::Conflict(format!(
+                        "plugin source '{git_url}' is already registered"
+                    )));
+                }
+            }
+            let id = format!("src-{}", uuid::Uuid::new_v4().simple());
+            let sources_root = self.root_dir.join("sources");
+            ensure_contained_no_symlinks(&self.root_dir, &sources_root)?;
+            fs::create_dir_all(&sources_root)?;
+            let dest = sources_root.join(&id);
+            ensure_contained_no_symlinks(&self.root_dir, &dest)?;
+            let output = Command::new("git")
+                .args([
+                    "clone",
+                    "--depth",
+                    "1",
+                    "--",
+                    &git_url,
+                    &dest.to_string_lossy(),
+                ])
+                .output()
+                .map_err(|e| {
+                    ExtensionError::InvalidArg(format!("failed to invoke git clone: {e}"))
+                })?;
+            if !output.status.success() {
+                let _ = fs::remove_dir_all(&dest);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(ExtensionError::InvalidArg(format!(
+                    "git clone failed for '{git_url}': {}",
+                    stderr.trim()
+                )));
+            }
+            (PluginSourceKind::Git, git_url, dest, Some(id))
+        } else {
+            let expanded = expand_local_path(raw_location)?;
+            if !expanded.exists() || !expanded.is_dir() {
+                return Err(ExtensionError::NotFound(format!(
+                    "local plugin source directory '{}' does not exist",
+                    expanded.display()
+                )));
+            }
+            let canon = fs::canonicalize(&expanded)?;
+            let loc = canon.to_string_lossy().to_string();
+            (PluginSourceKind::Local, loc, canon, None)
+        };
+
+        let id = created_git_dir
+            .clone()
+            .unwrap_or_else(|| format!("src-{}", uuid::Uuid::new_v4().simple()));
+
+        let scanned_meta = read_source_metadata(&local_dir);
+        let fallback_name = local_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or("plugin-source")
+            .to_owned();
+        let source_name = params
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .or(scanned_meta.name)
+            .unwrap_or(fallback_name);
+        let description = scanned_meta.description;
+        let commit_sha = read_git_short_sha(&local_dir);
+        let now = i64::try_from(now_ms()).unwrap_or(0);
+        let local_path_str = local_dir.to_string_lossy().to_string();
+
+        let installed_map = {
+            let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            let existing: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM plugin_sources WHERE location = ?1",
+                    params![location_key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if existing.is_some() {
+                if created_git_dir.is_some() {
+                    let _ = fs::remove_dir_all(&local_dir);
+                }
+                return Err(ExtensionError::Conflict(format!(
+                    "plugin source '{location_key}' is already registered"
+                )));
+            }
+            conn.execute(
+                "INSERT INTO plugin_sources (id, name, kind, location, local_path, description, commit_sha, last_synced_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    id,
+                    source_name,
+                    plugin_source_to_str(kind),
+                    location_key,
+                    local_path_str,
+                    description,
+                    commit_sha,
+                    now,
+                ],
+            )?;
+            load_installed_plugin_states(&conn)?
+        };
+
+        let plugins = scan_source_plugins(&local_dir, &id, &source_name, &installed_map)?;
+        Ok(PluginSourceRecord {
+            id,
+            name: source_name,
+            kind,
+            location: location_key,
+            local_path: local_path_str,
+            description,
+            commit_sha,
+            plugins,
+            last_synced_ms: now,
+        })
+    }
+
+    pub fn list_plugin_sources(&self) -> Result<Vec<PluginSourceRecord>, ExtensionError> {
+        let (rows, installed_map) = {
+            let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            let mut stmt = conn.prepare(
+                "SELECT id, name, kind, location, local_path, description, commit_sha, last_synced_ms
+                 FROM plugin_sources ORDER BY name ASC, id ASC",
+            )?;
+            let mapped = stmt.query_map([], map_plugin_source_row)?;
+            let mut rows = Vec::new();
+            for row in mapped {
+                rows.push(row?);
+            }
+            let installed_map = load_installed_plugin_states(&conn)?;
+            (rows, installed_map)
+        };
+
+        let global_skills = collect_globally_active_skill_names();
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let local_dir = PathBuf::from(&row.local_path);
+            let mut plugins = if local_dir.is_dir() {
+                scan_source_plugins(&local_dir, &row.id, &row.name, &installed_map)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            // Preserve real installed state for plugins already linked in ~/.agents/skills
+            // or ~/.claude/skills (unless explicitly tracked/toggled in Harpia's DB).
+            for plugin in &mut plugins {
+                if !installed_map.contains_key(&plugin.id)
+                    && !plugin.installed
+                    && plugin
+                        .skills
+                        .iter()
+                        .any(|s| global_skills.contains(&s.name))
+                {
+                    plugin.installed = true;
+                    plugin.enabled = true;
+                }
+            }
+            out.push(PluginSourceRecord {
+                id: row.id,
+                name: row.name,
+                kind: row.kind,
+                location: row.location,
+                local_path: row.local_path,
+                description: row.description,
+                commit_sha: row.commit_sha,
+                plugins,
+                last_synced_ms: row.last_synced_ms,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn sync_plugin_source(
+        &self,
+        params: SyncPluginSourceParams,
+    ) -> Result<PluginSourceRecord, ExtensionError> {
+        let source_id = params.source_id.trim();
+        let row = {
+            let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            load_plugin_source_row(&conn, source_id)?
+        };
+
+        let local_dir = PathBuf::from(&row.local_path);
+        if !local_dir.is_dir() {
+            return Err(ExtensionError::NotFound(format!(
+                "plugin source directory '{}' is missing on disk",
+                local_dir.display()
+            )));
+        }
+
+        if row.kind == PluginSourceKind::Git {
+            let output = Command::new("git")
+                .args(["-C", &row.local_path, "pull", "--ff-only"])
+                .output()
+                .map_err(|e| {
+                    ExtensionError::InvalidArg(format!("failed to invoke git pull: {e}"))
+                })?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(ExtensionError::InvalidArg(format!(
+                    "git pull --ff-only failed for '{}': {}",
+                    row.name,
+                    stderr.trim()
+                )));
+            }
+        }
+
+        let commit_sha = read_git_short_sha(&local_dir);
+        let scanned_meta = read_source_metadata(&local_dir);
+        let description = scanned_meta.description.or(row.description);
+        let now = i64::try_from(now_ms()).unwrap_or(0);
+
+        let installed_map = {
+            let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            conn.execute(
+                "UPDATE plugin_sources SET commit_sha = ?1, description = ?2, last_synced_ms = ?3 WHERE id = ?4",
+                params![commit_sha, description, now, row.id],
+            )?;
+            load_installed_plugin_states(&conn)?
+        };
+
+        let plugins = scan_source_plugins(&local_dir, &row.id, &row.name, &installed_map)?;
+        Ok(PluginSourceRecord {
+            id: row.id,
+            name: row.name,
+            kind: row.kind,
+            location: row.location,
+            local_path: row.local_path,
+            description,
+            commit_sha,
+            plugins,
+            last_synced_ms: now,
+        })
+    }
+
+    pub fn remove_plugin_source(
+        &self,
+        params: RemovePluginSourceParams,
+    ) -> Result<bool, ExtensionError> {
+        let source_id = params.source_id.trim();
+        let row_opt = {
+            let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            let row = conn
+                .query_row(
+                    "SELECT id, name, kind, location, local_path, description, commit_sha, last_synced_ms
+                     FROM plugin_sources WHERE id = ?1",
+                    params![source_id],
+                    map_plugin_source_row,
+                )
+                .optional()?;
+            if row.is_some() {
+                conn.execute(
+                    "DELETE FROM plugin_sources WHERE id = ?1",
+                    params![source_id],
+                )?;
+            }
+            row
+        };
+
+        let Some(row) = row_opt else {
+            return Ok(false);
+        };
+
+        // Only delete cloned repositories under `<profile_dir>/extensions/sources/`.
+        // NEVER delete a user's local directory.
+        if row.kind == PluginSourceKind::Git {
+            let sources_root = self.root_dir.join("sources");
+            let local_dir = PathBuf::from(&row.local_path);
+            if sources_root.is_dir()
+                && local_dir.exists()
+                && ensure_contained_no_symlinks(&sources_root, &local_dir).is_ok()
+            {
+                let _ = fs::remove_dir_all(&local_dir);
+            }
+        }
+        Ok(true)
+    }
+
+    pub fn install_plugin_from_source(
+        &self,
+        params: InstallPluginFromSourceParams,
+    ) -> Result<PluginRecord, ExtensionError> {
+        let source_id = params.source_id.trim();
+        let wanted_plugin = params.plugin_name.trim();
+        if wanted_plugin.is_empty() {
+            return Err(ExtensionError::InvalidArg(
+                "plugin_name cannot be empty".to_owned(),
+            ));
+        }
+
+        let (row, installed_map) = {
+            let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            let row = load_plugin_source_row(&conn, source_id)?;
+            let installed_map = load_installed_plugin_states(&conn)?;
+            (row, installed_map)
+        };
+
+        let source_dir = PathBuf::from(&row.local_path);
+        if !source_dir.is_dir() {
+            return Err(ExtensionError::NotFound(format!(
+                "plugin source directory '{}' is missing on disk",
+                source_dir.display()
+            )));
+        }
+
+        let discovered = scan_source_plugins(&source_dir, &row.id, &row.name, &installed_map)?;
+        let target = discovered
+            .into_iter()
+            .find(|p| p.name == wanted_plugin || p.id == wanted_plugin)
+            .ok_or_else(|| {
+                ExtensionError::NotFound(format!(
+                    "plugin '{wanted_plugin}' not found in source '{}'",
+                    row.name
+                ))
+            })?;
+
+        let plugin_id = target.id.clone();
+        let (plugin_dir, _) = resolve_safe_subdir(&source_dir, &target.relative_path)?;
+
+        // Check kill-list before touching disk.
+        {
+            let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            let kill_reason: Option<String> = conn
+                .query_row(
+                    "SELECT reason FROM plugin_kill_list WHERE plugin_id = ?1",
+                    params![plugin_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(reason) = kill_reason {
+                return Err(ExtensionError::PolicyDenied(format!(
+                    "plugin '{plugin_id}' is on the kill-list and cannot be installed: {reason}"
+                )));
+            }
+        }
+
+        let skills_root = self.root_dir.join("skills");
+        ensure_contained_no_symlinks(&self.root_dir, &skills_root)?;
+        fs::create_dir_all(&skills_root)?;
+
+        let sync_to_agents = params.sync_to_agents.unwrap_or(true);
+        let mut installed_skill_names: Vec<String> = Vec::new();
+        let mut hasher = Sha256::new();
+        hasher.update(plugin_id.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(target.version.as_bytes());
+
+        let plugin_skills_dir = plugin_dir.join("skills");
+        if plugin_skills_dir.is_dir() {
+            let mut skill_dirs: Vec<(String, PathBuf)> = Vec::new();
+            for entry in fs::read_dir(&plugin_skills_dir)? {
+                let entry = entry?;
+                let path = entry.path();
+                if entry.file_type()?.is_symlink() || !path.is_dir() {
+                    continue;
+                }
+                let Some(folder_name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if folder_name.starts_with('.') || !path.join("SKILL.md").is_file() {
+                    continue;
+                }
+                let clean_name = validate_safe_slug(folder_name)?;
+                if clean_name.contains('/') {
+                    continue;
+                }
+                skill_dirs.push((clean_name, path));
+            }
+            skill_dirs.sort_by(|a, b| a.0.cmp(&b.0));
+
+            for (skill_name, src_skill_dir) in skill_dirs {
+                let mut files = BTreeMap::new();
+                collect_skill_bytes(&src_skill_dir, &src_skill_dir, &mut files)?;
+
+                let dest_dir = skills_root.join(&skill_name);
+                ensure_contained_no_symlinks(&self.root_dir, &dest_dir)?;
+
+                let staging = skills_root.join(format!(
+                    ".{skill_name}.{}.staging",
+                    uuid::Uuid::new_v4().simple()
+                ));
+                fs::create_dir_all(&staging)?;
+                let mut guard = StagingCleanupGuard(Some(staging.clone()));
+
+                for (rel, bytes) in &files {
+                    let clean_rel = validate_safe_rel_path(rel)?;
+                    hasher.update(skill_name.as_bytes());
+                    hasher.update(b"/");
+                    hasher.update(clean_rel.as_bytes());
+                    hasher.update(b"\0");
+                    hasher.update(bytes);
+                    atomic_write_contained(&self.root_dir, &staging.join(&clean_rel), bytes)?;
+                }
+
+                let backup = skills_root.join(format!(
+                    ".{skill_name}.{}.backup",
+                    uuid::Uuid::new_v4().simple()
+                ));
+                let had_existing = dest_dir.exists();
+                if had_existing {
+                    fs::rename(&dest_dir, &backup)?;
+                }
+                if let Err(err) = fs::rename(&staging, &dest_dir) {
+                    if had_existing {
+                        let _ = fs::rename(&backup, &dest_dir);
+                    }
+                    return Err(ExtensionError::Io(err));
+                }
+                guard.0 = None;
+                if had_existing {
+                    let _ = fs::remove_dir_all(&backup);
+                }
+
+                if sync_to_agents {
+                    best_effort_link_agent_skill(&skill_name, &dest_dir);
+                }
+                installed_skill_names.push(skill_name);
+            }
+        }
+        if !installed_skill_names.is_empty()
+            && let Ok(mut cache) = self.skills_cache.lock()
+        {
+            *cache = None;
+        }
+
+        let content_sha = format!("{:x}", hasher.finalize());
+        let now = now_ms();
+        let contrib_json = serde_json::to_string(&installed_skill_names)?;
+        let display_name = target
+            .display_name
+            .clone()
+            .unwrap_or_else(|| target.name.clone());
+
+        let mut conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO plugins (id, name, version, source, content_sha256, requested_caps_json, granted_caps_json, contributions_json, enabled, revoked, installed_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, '[]', '[]', ?6, 1, 0, ?7)
+             ON CONFLICT(id) DO UPDATE SET
+                 name = excluded.name,
+                 version = excluded.version,
+                 source = excluded.source,
+                 content_sha256 = excluded.content_sha256,
+                 contributions_json = excluded.contributions_json,
+                 enabled = 1,
+                 installed_at_ms = excluded.installed_at_ms",
+            params![
+                plugin_id,
+                display_name,
+                target.version,
+                plugin_source_to_str(row.kind),
+                content_sha,
+                contrib_json,
+                i64::try_from(now).unwrap_or(0),
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO plugin_audit (id, plugin_id, action, detail, timestamp_ms)
+             VALUES (?1, ?2, 'installed', ?3, ?4)",
+            params![
+                format!("paud-{}", uuid::Uuid::new_v4().simple()),
+                plugin_id,
+                format!(
+                    "source={} version={} skills={}",
+                    row.id,
+                    target.version,
+                    installed_skill_names.len()
+                ),
+                i64::try_from(now).unwrap_or(0),
+            ],
+        )?;
+        let stored = load_plugin_unlocked(&tx, &plugin_id)?;
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    pub fn toggle_plugin(
+        &self,
+        params: TogglePluginParams,
+    ) -> Result<PluginRecord, ExtensionError> {
+        let plugin_id = params.plugin_id.trim();
+        let now = now_ms();
+        let mut conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rec = load_plugin_unlocked(&tx, plugin_id)?;
+        if rec.revoked && params.enabled {
+            return Err(ExtensionError::PolicyDenied(format!(
+                "plugin '{plugin_id}' is revoked and cannot be enabled"
+            )));
+        }
+        tx.execute(
+            "UPDATE plugins SET enabled = ?1 WHERE id = ?2",
+            params![i64::from(params.enabled), rec.id],
+        )?;
+        tx.execute(
+            "INSERT INTO plugin_audit (id, plugin_id, action, detail, timestamp_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                format!("paud-{}", uuid::Uuid::new_v4().simple()),
+                rec.id,
+                if params.enabled {
+                    "enabled"
+                } else {
+                    "disabled"
+                },
+                format!("enabled={}", params.enabled),
+                i64::try_from(now).unwrap_or(0),
+            ],
+        )?;
+        let updated = load_plugin_unlocked(&tx, &rec.id)?;
+        tx.commit()?;
+        Ok(updated)
+    }
+
+    pub fn uninstall_plugin(&self, params: UninstallPluginParams) -> Result<bool, ExtensionError> {
+        let plugin_id = params.plugin_id.trim();
+        let now = now_ms();
+        let contrib_raw: Option<String> = {
+            let mut conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let existing: Option<String> = tx
+                .query_row(
+                    "SELECT contributions_json FROM plugins WHERE id = ?1",
+                    params![plugin_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if existing.is_none() {
+                return Ok(false);
+            }
+            tx.execute("DELETE FROM plugins WHERE id = ?1", params![plugin_id])?;
+            tx.execute(
+                "INSERT INTO plugin_audit (id, plugin_id, action, detail, timestamp_ms)
+                 VALUES (?1, ?2, 'uninstalled', ?3, ?4)",
+                params![
+                    format!("paud-{}", uuid::Uuid::new_v4().simple()),
+                    plugin_id,
+                    "uninstalled by user",
+                    i64::try_from(now).unwrap_or(0),
+                ],
+            )?;
+            tx.commit()?;
+            existing
+        };
+
+        if let Some(raw) = contrib_raw
+            && let Ok(skill_names) = serde_json::from_str::<Vec<String>>(&raw)
+        {
+            let skills_root = self.root_dir.join("skills");
+            for skill_name in skill_names {
+                if let Ok(clean) = validate_safe_slug(&skill_name)
+                    && !clean.contains('/')
+                {
+                    let managed_dir = skills_root.join(&clean);
+                    best_effort_unlink_agent_skill(&clean, &managed_dir);
+                    if managed_dir.is_dir()
+                        && ensure_contained_no_symlinks(&self.root_dir, &managed_dir).is_ok()
+                    {
+                        let _ = fs::remove_dir_all(&managed_dir);
+                    }
+                }
+            }
+            if let Ok(mut cache) = self.skills_cache.lock() {
+                *cache = None;
+            }
+        }
+        Ok(true)
+    }
 }
 
 fn list_mcp_servers_unlocked(conn: &Connection) -> Result<Vec<McpServerRecord>, ExtensionError> {
@@ -1418,6 +2154,1190 @@ fn collect_skill_files(
         }
     }
     Ok(())
+}
+
+fn collect_skill_bytes(
+    root: &Path,
+    dir: &Path,
+    out: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), ExtensionError> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let p = entry.path();
+        if entry.file_type()?.is_symlink() {
+            return Err(ExtensionError::PolicyDenied(format!(
+                "symlink rejected inside skill directory '{}'",
+                p.display()
+            )));
+        }
+        if p.is_dir() {
+            collect_skill_bytes(root, &p, out)?;
+        } else if p.is_file() {
+            let rel = p
+                .strip_prefix(root)
+                .map_err(|e| ExtensionError::InvalidArg(e.to_string()))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.insert(rel, fs::read(&p)?);
+        }
+    }
+    Ok(())
+}
+
+struct PluginSourceRow {
+    id: String,
+    name: String,
+    kind: PluginSourceKind,
+    location: String,
+    local_path: String,
+    description: Option<String>,
+    commit_sha: Option<String>,
+    last_synced_ms: i64,
+}
+
+fn map_plugin_source_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PluginSourceRow> {
+    Ok(PluginSourceRow {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        kind: plugin_source_from_str(&r.get::<_, String>(2)?),
+        location: r.get(3)?,
+        local_path: r.get(4)?,
+        description: r.get(5)?,
+        commit_sha: r.get(6)?,
+        last_synced_ms: r.get(7)?,
+    })
+}
+
+fn load_plugin_source_row(
+    conn: &Connection,
+    source_id: &str,
+) -> Result<PluginSourceRow, ExtensionError> {
+    conn.query_row(
+        "SELECT id, name, kind, location, local_path, description, commit_sha, last_synced_ms
+         FROM plugin_sources WHERE id = ?1",
+        params![source_id],
+        map_plugin_source_row,
+    )
+    .optional()?
+    .ok_or_else(|| ExtensionError::NotFound(format!("plugin source '{source_id}'")))
+}
+
+fn load_installed_plugin_states(
+    conn: &Connection,
+) -> Result<HashMap<String, bool>, ExtensionError> {
+    let mut stmt = conn.prepare("SELECT id, enabled, revoked FROM plugins")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)? != 0,
+            r.get::<_, i64>(2)? != 0,
+        ))
+    })?;
+    let mut map = HashMap::new();
+    for row in rows {
+        let (id, enabled, revoked) = row?;
+        map.insert(id, enabled && !revoked);
+    }
+    Ok(map)
+}
+
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+fn validate_git_clone_url(url: &str) -> Result<(), ExtensionError> {
+    if url.is_empty()
+        || url.starts_with('-')
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(ExtensionError::InvalidArg(format!(
+            "invalid git source URL '{url}'"
+        )));
+    }
+    Ok(())
+}
+
+fn parse_git_source_url(raw: &str) -> Result<Option<String>, ExtensionError> {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("github:") {
+        let repo = rest.trim().trim_start_matches('/').trim_end_matches('/');
+        let parts: Vec<&str> = repo.split('/').collect();
+        if parts.len() != 2 || parts.iter().any(|p| p.is_empty() || p.contains("..")) {
+            return Err(ExtensionError::InvalidArg(format!(
+                "invalid github: shorthand '{raw}', expected github:owner/repo"
+            )));
+        }
+        let suffix = if repo.ends_with(".git") { "" } else { ".git" };
+        let url = format!("https://github.com/{repo}{suffix}");
+        validate_git_clone_url(&url)?;
+        return Ok(Some(url));
+    }
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("git@")
+        || trimmed.starts_with("ssh://")
+    {
+        validate_git_clone_url(trimmed)?;
+        return Ok(Some(trimmed.to_owned()));
+    }
+    Ok(None)
+}
+
+fn expand_local_path(raw: &str) -> Result<PathBuf, ExtensionError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(ExtensionError::InvalidArg(
+            "plugin source path cannot be empty".to_owned(),
+        ));
+    }
+    if trimmed == "~" {
+        let home = user_home_dir().ok_or_else(|| {
+            ExtensionError::InvalidArg("cannot expand '~': HOME not set".to_owned())
+        })?;
+        return Ok(home);
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        let home = user_home_dir().ok_or_else(|| {
+            ExtensionError::InvalidArg("cannot expand '~/': HOME not set".to_owned())
+        })?;
+        return Ok(home.join(rest));
+    }
+    Ok(PathBuf::from(trimmed))
+}
+
+fn read_git_short_sha(dir: &Path) -> Option<String> {
+    let output = Command::new("git")
+        .args(["-C", &dir.to_string_lossy(), "rev-parse", "--short", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if sha.is_empty() { None } else { Some(sha) }
+}
+
+struct SourceMeta {
+    name: Option<String>,
+    description: Option<String>,
+}
+
+fn read_source_metadata(source_dir: &Path) -> SourceMeta {
+    let mp_path = source_dir.join(".claude-plugin").join("marketplace.json");
+    if let Ok(raw) = fs::read_to_string(&mp_path)
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+    {
+        let name = val
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let description = val
+            .get("description")
+            .and_then(|v| v.as_str())
+            .or_else(|| {
+                val.get("metadata")
+                    .and_then(|m| m.get("description"))
+                    .and_then(|v| v.as_str())
+            })
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        return SourceMeta { name, description };
+    }
+    let plugin_path = source_dir.join(".claude-plugin").join("plugin.json");
+    if let Ok(raw) = fs::read_to_string(&plugin_path)
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+    {
+        let name = val
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let description = val
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        return SourceMeta { name, description };
+    }
+    SourceMeta {
+        name: None,
+        description: None,
+    }
+}
+
+fn resolve_safe_subdir(
+    source_root: &Path,
+    raw_rel: &str,
+) -> Result<(PathBuf, String), ExtensionError> {
+    let trimmed = raw_rel.trim().replace('\\', "/");
+    let stripped = trimmed
+        .strip_prefix("./")
+        .unwrap_or(&trimmed)
+        .trim_end_matches('/');
+    if stripped.is_empty() || stripped == "." {
+        let canon_root = fs::canonicalize(source_root)?;
+        return Ok((canon_root, ".".to_owned()));
+    }
+    let clean = validate_safe_rel_path(stripped)?;
+    let candidate = source_root.join(&clean);
+    let canon_root = fs::canonicalize(source_root)?;
+    let canon_cand = fs::canonicalize(&candidate)?;
+    if !canon_cand.starts_with(&canon_root) {
+        return Err(ExtensionError::PolicyDenied(format!(
+            "plugin path '{raw_rel}' escapes source root"
+        )));
+    }
+    if !canon_cand.is_dir() {
+        return Err(ExtensionError::NotFound(format!(
+            "plugin directory '{clean}' does not exist"
+        )));
+    }
+    Ok((canon_cand, clean))
+}
+
+#[derive(Default)]
+struct MarketplaceHint {
+    name: Option<String>,
+    display_name: Option<String>,
+    version: Option<String>,
+    description: Option<String>,
+    category: Option<String>,
+}
+
+fn scan_source_plugins(
+    source_dir: &Path,
+    source_id: &str,
+    source_name: &str,
+    installed_map: &HashMap<String, bool>,
+) -> Result<Vec<DiscoveredPluginInfo>, ExtensionError> {
+    let mut plugins = Vec::new();
+    let mp_path = source_dir.join(".claude-plugin").join("marketplace.json");
+    if mp_path.is_file() {
+        let raw = fs::read_to_string(&mp_path)?;
+        let val: serde_json::Value = serde_json::from_str(&raw)?;
+        if let Some(entries) = val.get("plugins").and_then(|v| v.as_array()) {
+            for entry in entries {
+                let Some(rel_source) = entry.get("source").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let Ok((plugin_dir, clean_rel)) = resolve_safe_subdir(source_dir, rel_source)
+                else {
+                    continue;
+                };
+                let hint = MarketplaceHint {
+                    name: entry
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    display_name: entry
+                        .get("displayName")
+                        .or_else(|| entry.get("display_name"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    version: entry
+                        .get("version")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    description: entry
+                        .get("description")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    category: entry
+                        .get("category")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                };
+                plugins.push(scan_single_plugin_dir(
+                    &plugin_dir,
+                    &clean_rel,
+                    source_id,
+                    source_name,
+                    hint,
+                    installed_map,
+                ));
+            }
+        }
+        plugins.sort_by(|a, b| a.name.cmp(&b.name));
+        return Ok(plugins);
+    }
+
+    let root_plugin_json = source_dir.join(".claude-plugin").join("plugin.json");
+    if root_plugin_json.is_file() {
+        plugins.push(scan_single_plugin_dir(
+            source_dir,
+            ".",
+            source_id,
+            source_name,
+            MarketplaceHint::default(),
+            installed_map,
+        ));
+        return Ok(plugins);
+    }
+
+    // Fallback 1: plugins/*
+    let plugins_subdir = source_dir.join("plugins");
+    if plugins_subdir.is_dir() {
+        for entry in fs::read_dir(&plugins_subdir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_symlink() || !path.is_dir() {
+                continue;
+            }
+            let Some(dir_name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if dir_name.starts_with('.') {
+                continue;
+            }
+            let has_manifest = path.join(".claude-plugin").join("plugin.json").is_file();
+            let has_skills = path.join("skills").is_dir();
+            let has_hooks = path.join("hooks").join("hooks.json").is_file();
+            if !has_manifest && !has_skills && !has_hooks {
+                continue;
+            }
+            let rel = format!("plugins/{dir_name}");
+            plugins.push(scan_single_plugin_dir(
+                &path,
+                &rel,
+                source_id,
+                source_name,
+                MarketplaceHint::default(),
+                installed_map,
+            ));
+        }
+        if !plugins.is_empty() {
+            plugins.sort_by(|a, b| a.name.cmp(&b.name));
+            return Ok(plugins);
+        }
+    }
+
+    // Fallback 2: skills/*/SKILL.md at root
+    let root_skills = scan_plugin_skills(source_dir);
+    if !root_skills.is_empty() {
+        plugins.push(scan_single_plugin_dir(
+            source_dir,
+            ".",
+            source_id,
+            source_name,
+            MarketplaceHint::default(),
+            installed_map,
+        ));
+    }
+
+    Ok(plugins)
+}
+
+fn scan_single_plugin_dir(
+    plugin_dir: &Path,
+    relative_path: &str,
+    source_id: &str,
+    source_name: &str,
+    hint: MarketplaceHint,
+    installed_map: &HashMap<String, bool>,
+) -> DiscoveredPluginInfo {
+    let manifest_val = fs::read_to_string(plugin_dir.join(".claude-plugin").join("plugin.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+
+    let mf_str = |key: &str| -> Option<String> {
+        manifest_val
+            .as_ref()
+            .and_then(|v| v.get(key))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+
+    let dir_fallback = plugin_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("plugin")
+        .to_owned();
+
+    let name = mf_str("name").or(hint.name).unwrap_or(dir_fallback);
+    let display_name = mf_str("displayName")
+        .or_else(|| mf_str("display_name"))
+        .or(hint.display_name);
+    let version = mf_str("version")
+        .or(hint.version)
+        .unwrap_or_else(|| "0.0.0".to_owned());
+    let description = mf_str("description").or(hint.description);
+    let category = hint.category.or_else(|| mf_str("category"));
+
+    let skills = scan_plugin_skills(plugin_dir);
+    let hooks_count = count_plugin_hooks(plugin_dir);
+    let id = format!("{source_name}/{name}");
+    let (installed, enabled) = match installed_map.get(&id) {
+        Some(&is_enabled) => (true, is_enabled),
+        None => (false, false),
+    };
+
+    DiscoveredPluginInfo {
+        id,
+        name,
+        display_name,
+        version,
+        description,
+        category,
+        source_id: source_id.to_owned(),
+        source_name: source_name.to_owned(),
+        relative_path: relative_path.to_owned(),
+        skills,
+        hooks_count,
+        installed,
+        enabled,
+    }
+}
+
+fn scan_plugin_skills(plugin_dir: &Path) -> Vec<DiscoveredSkillInfo> {
+    let skills_dir = plugin_dir.join("skills");
+    let Ok(entries) = fs::read_dir(&skills_dir) else {
+        return Vec::new();
+    };
+    let mut skills = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() || !path.is_dir() {
+            continue;
+        }
+        let Some(folder) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if folder.starts_with('.') {
+            continue;
+        }
+        let skill_md = path.join("SKILL.md");
+        if !skill_md.is_file() {
+            continue;
+        }
+        let content = fs::read_to_string(&skill_md).unwrap_or_default();
+        let (fm_name, fm_desc) = parse_skill_frontmatter(&content);
+        skills.push(DiscoveredSkillInfo {
+            name: fm_name.unwrap_or_else(|| folder.to_owned()),
+            description: fm_desc,
+            relative_path: format!("skills/{folder}/SKILL.md"),
+        });
+    }
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    skills
+}
+
+fn parse_skill_frontmatter(content: &str) -> (Option<String>, Option<String>) {
+    let mut lines = content.lines();
+    let Some(first) = lines.next() else {
+        return (None, None);
+    };
+    if first.trim() != "---" {
+        return (None, None);
+    }
+    let mut name: Option<String> = None;
+    let mut description: Option<String> = None;
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed == "---" {
+            break;
+        }
+        if line.starts_with(' ') || line.starts_with('\t') {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            let key = k.trim();
+            let val = strip_yaml_quotes(v.trim());
+            if val.is_empty() {
+                continue;
+            }
+            if key == "name" {
+                name = Some(val);
+            } else if key == "description" {
+                description = Some(val);
+            }
+        }
+    }
+    (name, description)
+}
+
+fn strip_yaml_quotes(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        return trimmed[1..trimmed.len() - 1].to_owned();
+    }
+    trimmed.to_owned()
+}
+
+fn count_plugin_hooks(plugin_dir: &Path) -> usize {
+    let hooks_path = plugin_dir.join("hooks").join("hooks.json");
+    let Ok(raw) = fs::read_to_string(&hooks_path) else {
+        return 0;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return 0;
+    };
+    if let Some(hooks_val) = val.get("hooks") {
+        if let Some(map) = hooks_val.as_object() {
+            let mut total = 0usize;
+            for event_val in map.values() {
+                if let Some(entries) = event_val.as_array() {
+                    for entry in entries {
+                        if let Some(inner) = entry.get("hooks").and_then(|v| v.as_array()) {
+                            total = total.saturating_add(inner.len());
+                        } else {
+                            total = total.saturating_add(1);
+                        }
+                    }
+                }
+            }
+            return total;
+        }
+        if let Some(arr) = hooks_val.as_array() {
+            return arr.len();
+        }
+    }
+    if let Some(arr) = val.as_array() {
+        return arr.len();
+    }
+    0
+}
+
+#[cfg(unix)]
+fn best_effort_link_agent_skill(skill_name: &str, target_dir: &Path) {
+    let Some(home) = user_home_dir() else {
+        return;
+    };
+    let agents_skills = home.join(".agents").join("skills");
+    if fs::create_dir_all(&agents_skills).is_err() {
+        return;
+    }
+    let link_path = agents_skills.join(skill_name);
+    match fs::symlink_metadata(&link_path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            let _ = fs::remove_file(&link_path);
+            let _ = std::os::unix::fs::symlink(target_dir, &link_path);
+        }
+        Ok(_) => {
+            // Non-symlink exists: never clobber user files.
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let _ = std::os::unix::fs::symlink(target_dir, &link_path);
+        }
+        Err(_) => {}
+    }
+}
+
+#[cfg(not(unix))]
+fn best_effort_link_agent_skill(_skill_name: &str, _target_dir: &Path) {}
+
+#[cfg(unix)]
+fn best_effort_unlink_agent_skill(skill_name: &str, target_dir: &Path) {
+    let Some(home) = user_home_dir() else {
+        return;
+    };
+    let link_path = home.join(".agents").join("skills").join(skill_name);
+    if let Ok(meta) = fs::symlink_metadata(&link_path)
+        && meta.file_type().is_symlink()
+        && fs::read_link(&link_path).ok().as_deref() == Some(target_dir)
+    {
+        let _ = fs::remove_file(&link_path);
+    }
+}
+
+#[cfg(not(unix))]
+fn best_effort_unlink_agent_skill(_skill_name: &str, _target_dir: &Path) {}
+
+// ---------------------------------------------------------------------------
+// Global Machine Auto-Discovery (read-only, zero plaintext secrets)
+// ---------------------------------------------------------------------------
+
+impl ExtensionsStore {
+    /// Discover plugin repositories, globally installed skills, and external agent MCP
+    /// servers already present in the user's home directory.
+    ///
+    /// Never reads or returns plaintext secret values from MCP `env` blocks (key names only).
+    pub fn discover_global(&self) -> Result<GlobalDiscoverySnapshot, ExtensionError> {
+        let Some(home) = user_home_dir() else {
+            return Ok(GlobalDiscoverySnapshot {
+                sources: Vec::new(),
+                standalone_skills: Vec::new(),
+                mcp_servers: Vec::new(),
+            });
+        };
+        self.discover_global_in_home(&home)
+    }
+
+    pub fn discover_global_in_home(
+        &self,
+        home_dir: &Path,
+    ) -> Result<GlobalDiscoverySnapshot, ExtensionError> {
+        // 1. Snapshot Harpia-managed state so we can flag `managed_by_harpia`.
+        let managed_sources = self.list_plugin_sources().unwrap_or_default();
+        let managed_source_paths: HashSet<PathBuf> = managed_sources
+            .iter()
+            .filter_map(|s| fs::canonicalize(&s.local_path).ok())
+            .collect();
+        let managed_plugins: HashMap<String, bool> = self
+            .list_plugins()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| (p.id, p.enabled))
+            .collect();
+        let managed_mcp_names: HashSet<String> = self
+            .list_mcp_servers()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| m.name.to_lowercase())
+            .collect();
+
+        // 2. Scan global skill roots (~/.agents/skills and ~/.claude/skills).
+        let mut discovered_source_dirs: BTreeMap<PathBuf, String> = BTreeMap::new();
+        let mut globally_active_skills: HashSet<String> = HashSet::new();
+        let mut standalone_map: BTreeMap<String, GlobalDiscoveredSkill> = BTreeMap::new();
+
+        for (rel_root, root_label) in [
+            (".agents/skills", "~/.agents/skills"),
+            (".claude/skills", "~/.claude/skills"),
+        ] {
+            let root_path = home_dir.join(rel_root);
+            let Ok(entries) = fs::read_dir(&root_path) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                let is_symlink = meta.file_type().is_symlink();
+                let resolved = if is_symlink {
+                    match fs::canonicalize(&path) {
+                        Ok(p) if p.is_dir() => p,
+                        _ => continue,
+                    }
+                } else if meta.is_dir() {
+                    path.clone()
+                } else {
+                    continue;
+                };
+
+                let skill_md = resolved.join("SKILL.md");
+                if !skill_md.is_file() {
+                    continue;
+                }
+                let dir_name = entry.file_name().to_string_lossy().to_string();
+                let (fm_name, fm_desc) = fs::read_to_string(&skill_md)
+                    .map(|c| parse_skill_frontmatter(&c))
+                    .unwrap_or((None, None));
+                let skill_name = fm_name.unwrap_or(dir_name);
+                globally_active_skills.insert(skill_name.clone());
+
+                if let Some(repo_root) = find_plugin_or_marketplace_root(&resolved) {
+                    let canon_root = fs::canonicalize(&repo_root).unwrap_or(repo_root);
+                    discovered_source_dirs
+                        .entry(canon_root)
+                        .or_insert_with(|| root_label.to_owned());
+                } else {
+                    standalone_map
+                        .entry(skill_name.clone())
+                        .or_insert(GlobalDiscoveredSkill {
+                            name: skill_name,
+                            description: fm_desc,
+                            path: resolved.to_string_lossy().to_string(),
+                            root_label: root_label.to_owned(),
+                        });
+                }
+            }
+        }
+
+        // 3. Scan Claude Code plugin registries (~/.claude/plugins/*.json).
+        let mut claude_installed_plugins: HashSet<String> = HashSet::new();
+        let claude_plugins_dir = home_dir.join(".claude").join("plugins");
+        if let Ok(raw) = fs::read_to_string(claude_plugins_dir.join("known_marketplaces.json"))
+            && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+            && let Some(obj) = val.as_object()
+        {
+            for entry in obj.values() {
+                let loc = entry
+                    .get("installLocation")
+                    .or_else(|| entry.get("path"))
+                    .and_then(|v| v.as_str());
+                if let Some(loc_str) = loc {
+                    let p = PathBuf::from(loc_str);
+                    if p.is_dir() {
+                        let canon = fs::canonicalize(&p).unwrap_or(p);
+                        discovered_source_dirs
+                            .entry(canon)
+                            .or_insert_with(|| "Claude Code".to_owned());
+                    }
+                }
+            }
+        }
+        if let Ok(raw) = fs::read_to_string(claude_plugins_dir.join("installed_plugins.json"))
+            && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        {
+            let plugins_obj = val
+                .get("plugins")
+                .and_then(|v| v.as_object())
+                .or_else(|| val.as_object());
+            if let Some(map) = plugins_obj {
+                for key in map.keys() {
+                    let short = key.split('@').next().unwrap_or(key).trim();
+                    if !short.is_empty() {
+                        claude_installed_plugins.insert(short.to_owned());
+                    }
+                }
+            }
+        }
+
+        // 4. Deduplicate nested sources (e.g. a plugin subdir that also has its own
+        // `.claude-plugin/marketplace.json` inside a parent marketplace repo).
+        let all_source_paths: Vec<PathBuf> = discovered_source_dirs.keys().cloned().collect();
+        discovered_source_dirs.retain(|dir, _| {
+            !all_source_paths
+                .iter()
+                .any(|parent| parent != dir && dir.starts_with(parent))
+        });
+
+        // 5. Build discovered sources with plugin catalogs.
+        let mut sources = Vec::new();
+        for (source_dir, detected_via) in discovered_source_dirs {
+            let source_name = source_dir
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "plugin-repo".to_owned());
+            let source_id = format!("detected:{source_name}");
+            let Ok(mut plugins) =
+                scan_source_plugins(&source_dir, &source_id, &source_name, &managed_plugins)
+            else {
+                continue;
+            };
+            if plugins.is_empty() {
+                continue;
+            }
+            for plugin in &mut plugins {
+                if !plugin.installed {
+                    let skill_active = plugin
+                        .skills
+                        .iter()
+                        .any(|s| globally_active_skills.contains(&s.name));
+                    let claude_active = claude_installed_plugins.contains(&plugin.name);
+                    if skill_active || claude_active {
+                        plugin.installed = true;
+                        plugin.enabled = true;
+                    }
+                }
+            }
+            let managed = managed_source_paths.contains(&source_dir);
+            sources.push(GlobalDiscoveredSource {
+                name: source_name,
+                local_path: source_dir.to_string_lossy().to_string(),
+                detected_via,
+                managed_by_harpia: managed,
+                plugins,
+            });
+        }
+
+        // 5. Scan global MCP servers across external agent configs (key names only, NEVER values).
+        let mut mcp_map: BTreeMap<String, GlobalDiscoveredMcpServer> = BTreeMap::new();
+        scan_json_mcp_servers(
+            &home_dir.join(".claude.json"),
+            "Claude Code",
+            &["mcpServers"],
+            &managed_mcp_names,
+            &mut mcp_map,
+        );
+        scan_json_mcp_servers(
+            &home_dir.join(".claude").join("settings.json"),
+            "Claude Code",
+            &["mcpServers"],
+            &managed_mcp_names,
+            &mut mcp_map,
+        );
+        scan_json_mcp_servers(
+            &home_dir.join(".gemini").join("settings.json"),
+            "Gemini CLI",
+            &["mcpServers"],
+            &managed_mcp_names,
+            &mut mcp_map,
+        );
+        scan_json_mcp_servers(
+            &home_dir
+                .join(".config")
+                .join("opencode")
+                .join("opencode.json"),
+            "OpenCode",
+            &["mcp", "mcpServers"],
+            &managed_mcp_names,
+            &mut mcp_map,
+        );
+        scan_codex_toml_mcp_servers(
+            &home_dir.join(".codex").join("config.toml"),
+            &managed_mcp_names,
+            &mut mcp_map,
+        );
+
+        Ok(GlobalDiscoverySnapshot {
+            sources,
+            standalone_skills: standalone_map.into_values().collect(),
+            mcp_servers: mcp_map.into_values().collect(),
+        })
+    }
+}
+
+fn collect_globally_active_skill_names() -> HashSet<String> {
+    let mut active = HashSet::new();
+    let Some(home) = user_home_dir() else {
+        return active;
+    };
+    for rel_root in [".agents/skills", ".claude/skills"] {
+        let Ok(entries) = fs::read_dir(home.join(rel_root)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let resolved = match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.file_type().is_symlink() => match fs::canonicalize(&path) {
+                    Ok(p) if p.is_dir() => p,
+                    _ => continue,
+                },
+                Ok(meta) if meta.is_dir() => path,
+                _ => continue,
+            };
+            let skill_md = resolved.join("SKILL.md");
+            if !skill_md.is_file() {
+                continue;
+            }
+            let dir_name = entry.file_name().to_string_lossy().to_string();
+            let (fm_name, _) = fs::read_to_string(&skill_md)
+                .map(|c| parse_skill_frontmatter(&c))
+                .unwrap_or((None, None));
+            active.insert(fm_name.unwrap_or(dir_name));
+        }
+    }
+    active
+}
+
+fn find_plugin_or_marketplace_root(skill_dir: &Path) -> Option<PathBuf> {
+    let mut cur = skill_dir.parent();
+    let mut outermost_marketplace: Option<PathBuf> = None;
+    let mut best_plugin_root: Option<PathBuf> = None;
+    for _ in 0..5 {
+        let Some(dir) = cur else {
+            break;
+        };
+        let dot_claude = dir.join(".claude-plugin");
+        if dot_claude.join("marketplace.json").is_file() {
+            outermost_marketplace = Some(dir.to_path_buf());
+        } else if best_plugin_root.is_none() && dot_claude.join("plugin.json").is_file() {
+            best_plugin_root = Some(dir.to_path_buf());
+        }
+        cur = dir.parent();
+    }
+    outermost_marketplace.or(best_plugin_root)
+}
+
+fn merge_discovered_mcp(
+    map: &mut BTreeMap<String, GlobalDiscoveredMcpServer>,
+    agent_label: &str,
+    managed_names: &HashSet<String>,
+    candidate: GlobalDiscoveredMcpServer,
+) {
+    let key = candidate.name.to_lowercase();
+    if let Some(existing) = map.get_mut(&key) {
+        if !existing.detected_in.iter().any(|a| a == agent_label) {
+            existing.detected_in.push(agent_label.to_owned());
+        }
+        for k in candidate.env_keys {
+            if !existing.env_keys.iter().any(|ek| ek == &k) {
+                existing.env_keys.push(k);
+            }
+        }
+        return;
+    }
+    let mut item = candidate;
+    item.managed_by_harpia = managed_names.contains(&key);
+    item.detected_in = vec![agent_label.to_owned()];
+    map.insert(key, item);
+}
+
+fn scan_json_mcp_servers(
+    path: &Path,
+    agent_label: &str,
+    root_keys: &[&str],
+    managed_names: &HashSet<String>,
+    out: &mut BTreeMap<String, GlobalDiscoveredMcpServer>,
+) {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    for root_key in root_keys {
+        let Some(servers) = val.get(*root_key).and_then(|v| v.as_object()) else {
+            continue;
+        };
+        for (name, cfg) in servers {
+            let Some(obj) = cfg.as_object() else {
+                continue;
+            };
+            let url = obj
+                .get("url")
+                .or_else(|| obj.get("serverUrl"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let command = obj
+                .get("command")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let args: Vec<String> = obj
+                .get("args")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            // SECURITY: collect environment variable KEY NAMES ONLY — never values.
+            let env_keys: Vec<String> = obj
+                .get("env")
+                .and_then(|v| v.as_object())
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default();
+            let transport = if url.is_some() && command.is_none() {
+                McpTransportKind::Http
+            } else {
+                McpTransportKind::Stdio
+            };
+            let enabled = !obj
+                .get("disabled")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+                && obj
+                    .get("enabled")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(true);
+            merge_discovered_mcp(
+                out,
+                agent_label,
+                managed_names,
+                GlobalDiscoveredMcpServer {
+                    name: name.clone(),
+                    transport,
+                    command,
+                    args,
+                    url,
+                    env_keys,
+                    detected_in: Vec::new(),
+                    managed_by_harpia: false,
+                    enabled,
+                },
+            );
+        }
+    }
+}
+
+fn scan_codex_toml_mcp_servers(
+    path: &Path,
+    managed_names: &HashSet<String>,
+    out: &mut BTreeMap<String, GlobalDiscoveredMcpServer>,
+) {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return;
+    };
+    let mut current_name: Option<String> = None;
+    let mut in_env_subtable = false;
+    let mut command: Option<String> = None;
+    let mut args: Vec<String> = Vec::new();
+    let mut url: Option<String> = None;
+    let mut env_keys: Vec<String> = Vec::new();
+    let mut enabled = true;
+
+    let flush = |out: &mut BTreeMap<String, GlobalDiscoveredMcpServer>,
+                 name: &mut Option<String>,
+                 command: &mut Option<String>,
+                 args: &mut Vec<String>,
+                 url: &mut Option<String>,
+                 env_keys: &mut Vec<String>,
+                 enabled: &mut bool| {
+        if let Some(n) = name.take() {
+            let transport = if url.is_some() && command.is_none() {
+                McpTransportKind::Http
+            } else {
+                McpTransportKind::Stdio
+            };
+            merge_discovered_mcp(
+                out,
+                "Codex",
+                managed_names,
+                GlobalDiscoveredMcpServer {
+                    name: n,
+                    transport,
+                    command: command.take(),
+                    args: std::mem::take(args),
+                    url: url.take(),
+                    env_keys: std::mem::take(env_keys),
+                    detected_in: Vec::new(),
+                    managed_by_harpia: false,
+                    enabled: *enabled,
+                },
+            );
+            *enabled = true;
+        }
+    };
+
+    for raw_line in raw.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let header = line[1..line.len() - 1].trim();
+            if let Some(rest) = header.strip_prefix("mcp_servers.") {
+                if let Some(srv_name) = rest.strip_suffix(".env") {
+                    let clean = srv_name.trim_matches('"').trim_matches('\'');
+                    if current_name.as_deref() == Some(clean) {
+                        in_env_subtable = true;
+                    }
+                    continue;
+                }
+                flush(
+                    out,
+                    &mut current_name,
+                    &mut command,
+                    &mut args,
+                    &mut url,
+                    &mut env_keys,
+                    &mut enabled,
+                );
+                in_env_subtable = false;
+                let clean = rest.trim_matches('"').trim_matches('\'');
+                if !clean.is_empty() && !clean.contains('.') {
+                    current_name = Some(clean.to_owned());
+                }
+            } else {
+                flush(
+                    out,
+                    &mut current_name,
+                    &mut command,
+                    &mut args,
+                    &mut url,
+                    &mut env_keys,
+                    &mut enabled,
+                );
+                in_env_subtable = false;
+            }
+            continue;
+        }
+
+        if current_name.is_none() {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim().trim_matches('"').trim_matches('\'');
+        let val = v.trim();
+        if in_env_subtable {
+            // SECURITY: record env key name ONLY, discard value.
+            if !key.is_empty() && !env_keys.iter().any(|ek| ek == key) {
+                env_keys.push(key.to_owned());
+            }
+            continue;
+        }
+        match key {
+            "command" => {
+                command = parse_toml_string(val);
+            }
+            "url" => {
+                url = parse_toml_string(val);
+            }
+            "args" => {
+                args = parse_toml_string_array(val);
+            }
+            "enabled" => {
+                if val.starts_with("false") {
+                    enabled = false;
+                }
+            }
+            "env" => {
+                // Inline table: env = { FOO = "secret", BAR = "secret" } — keys ONLY!
+                if let Some(inner) = val.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                    for pair in inner.split(',') {
+                        if let Some((ek, _)) = pair.split_once('=') {
+                            let clean_k = ek.trim().trim_matches('"').trim_matches('\'');
+                            if !clean_k.is_empty() && !env_keys.iter().any(|x| x == clean_k) {
+                                env_keys.push(clean_k.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    flush(
+        out,
+        &mut current_name,
+        &mut command,
+        &mut args,
+        &mut url,
+        &mut env_keys,
+        &mut enabled,
+    );
+}
+
+fn parse_toml_string(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    for quote in ['"', '\''] {
+        if let Some(rest) = trimmed.strip_prefix(quote)
+            && let Some(end) = rest.find(quote)
+        {
+            return Some(rest[..end].to_owned());
+        }
+    }
+    None
+}
+
+fn parse_toml_string_array(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+        return Vec::new();
+    };
+    inner
+        .split(',')
+        .filter_map(|item| parse_toml_string(item.trim()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -1614,5 +3534,332 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plugin_marketplace_source_install_toggle_uninstall_and_mcp_crud() {
+        let profile_dir =
+            std::env::temp_dir().join(format!("harpia-ext-mp-{}", uuid::Uuid::new_v4()));
+        let repo_dir =
+            std::env::temp_dir().join(format!("harpia-ext-repo-{}", uuid::Uuid::new_v4()));
+        let _ = fs::create_dir_all(repo_dir.join(".claude-plugin"));
+        let _ = fs::create_dir_all(repo_dir.join("plugins/demo/.claude-plugin"));
+        let _ = fs::create_dir_all(repo_dir.join("plugins/demo/skills/demo-skill"));
+        let _ = fs::create_dir_all(repo_dir.join("plugins/demo/hooks"));
+
+        let marketplace_json = r#"{
+  "name": "demo-marketplace",
+  "metadata": { "description": "Demo plugin marketplace" },
+  "plugins": [
+    {
+      "name": "demo",
+      "source": "./plugins/demo",
+      "description": "Fallback description",
+      "category": "productivity"
+    },
+    {
+      "name": "escape-attempt",
+      "source": "../../etc",
+      "description": "Should be safely rejected"
+    }
+  ]
+}"#;
+        let plugin_json = r#"{
+  "name": "demo",
+  "displayName": "Demo Plugin",
+  "version": "1.2.3",
+  "description": "A demo plugin with skills and hooks."
+}"#;
+        let skill_md = r#"---
+name: demo-skill
+description: "Runs the demo workflow cleanly."
+---
+
+# Demo Skill
+Body text here.
+"#;
+        let hooks_json = r#"{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          { "type": "command", "command": "echo", "args": ["ok"] },
+          { "type": "command", "command": "echo", "args": ["two"] }
+        ]
+      }
+    ]
+  }
+}"#;
+        assert!(
+            fs::write(
+                repo_dir.join(".claude-plugin/marketplace.json"),
+                marketplace_json
+            )
+            .is_ok()
+        );
+        assert!(
+            fs::write(
+                repo_dir.join("plugins/demo/.claude-plugin/plugin.json"),
+                plugin_json
+            )
+            .is_ok()
+        );
+        assert!(
+            fs::write(
+                repo_dir.join("plugins/demo/skills/demo-skill/SKILL.md"),
+                skill_md
+            )
+            .is_ok()
+        );
+        assert!(fs::write(repo_dir.join("plugins/demo/hooks/hooks.json"), hooks_json).is_ok());
+
+        let store = ExtensionsStore::open(&profile_dir);
+        assert!(store.is_ok());
+        let Ok(store) = store else { return };
+
+        // 1. Add local marketplace source & verify discovery (and traversal rejection).
+        let added = store.add_plugin_source(AddPluginSourceParams {
+            location: repo_dir.to_string_lossy().to_string(),
+            name: None,
+        });
+        assert!(added.is_ok());
+        let Ok(source) = added else { return };
+        assert_eq!(source.name, "demo-marketplace");
+        assert_eq!(source.kind, PluginSourceKind::Local);
+        assert_eq!(
+            source.description.as_deref(),
+            Some("Demo plugin marketplace")
+        );
+        assert_eq!(source.plugins.len(), 1);
+        let p = &source.plugins[0];
+        assert_eq!(p.id, "demo-marketplace/demo");
+        assert_eq!(p.display_name.as_deref(), Some("Demo Plugin"));
+        assert_eq!(p.version, "1.2.3");
+        assert_eq!(p.category.as_deref(), Some("productivity"));
+        assert_eq!(p.hooks_count, 2);
+        assert!(!p.installed);
+        assert!(!p.enabled);
+        assert_eq!(p.skills.len(), 1);
+        assert_eq!(p.skills[0].name, "demo-skill");
+        assert_eq!(
+            p.skills[0].description.as_deref(),
+            Some("Runs the demo workflow cleanly.")
+        );
+
+        // 2. Install plugin from source (sync_to_agents = false so test does not touch real HOME).
+        let installed = store.install_plugin_from_source(InstallPluginFromSourceParams {
+            source_id: source.id.clone(),
+            plugin_name: "demo".to_owned(),
+            sync_to_agents: Some(false),
+        });
+        assert!(installed.is_ok());
+        let Ok(installed) = installed else { return };
+        assert_eq!(installed.id, "demo-marketplace/demo");
+        assert!(installed.enabled);
+        assert!(
+            profile_dir
+                .join("extensions/skills/demo-skill/SKILL.md")
+                .is_file()
+        );
+
+        // Listing sources now reflects installed & enabled state.
+        let listed = store.list_plugin_sources();
+        assert!(listed.is_ok_and(|s| s.len() == 1
+            && s[0].plugins.len() == 1
+            && s[0].plugins[0].installed
+            && s[0].plugins[0].enabled));
+
+        // 3. Toggle plugin disabled, then re-enabled.
+        let toggled_off = store.toggle_plugin(TogglePluginParams {
+            plugin_id: installed.id.clone(),
+            enabled: false,
+        });
+        assert!(toggled_off.is_ok_and(|r| !r.enabled));
+        let listed_off = store.list_plugin_sources();
+        assert!(listed_off.is_ok_and(|s| s[0].plugins[0].installed && !s[0].plugins[0].enabled));
+
+        let toggled_on = store.toggle_plugin(TogglePluginParams {
+            plugin_id: installed.id.clone(),
+            enabled: true,
+        });
+        assert!(toggled_on.is_ok_and(|r| r.enabled));
+
+        // 4. Uninstall plugin and verify managed skill directory is removed.
+        let uninstalled = store.uninstall_plugin(UninstallPluginParams {
+            plugin_id: installed.id.clone(),
+        });
+        assert!(uninstalled.is_ok_and(|ok| ok));
+        assert!(!profile_dir.join("extensions/skills/demo-skill").exists());
+        let listed_after = store.list_plugin_sources();
+        assert!(listed_after.is_ok_and(|s| !s[0].plugins[0].installed));
+
+        // 5. Sync and remove local source: NEVER deletes user's local repo!
+        let synced = store.sync_plugin_source(SyncPluginSourceParams {
+            source_id: source.id.clone(),
+        });
+        assert!(synced.is_ok());
+        let removed = store.remove_plugin_source(RemovePluginSourceParams {
+            source_id: source.id.clone(),
+        });
+        assert!(removed.is_ok_and(|ok| ok));
+        assert!(repo_dir.join(".claude-plugin/marketplace.json").is_file());
+
+        // 6. MCP Server toggle & remove.
+        let mcp = store.add_mcp_server(AddMcpServerParams {
+            name: "local-mcp".to_owned(),
+            transport: McpTransportKind::Stdio,
+            url: None,
+            command: Some("npx".to_owned()),
+            args: Some(vec![
+                "-y".to_owned(),
+                "@modelcontextprotocol/server-memory".to_owned(),
+            ]),
+            env_secret_refs: None,
+        });
+        assert!(mcp.is_ok());
+        let Ok(mcp) = mcp else { return };
+        assert!(mcp.enabled);
+
+        let mcp_off = store.toggle_mcp_server(ToggleMcpServerParams {
+            id: mcp.id.clone(),
+            enabled: false,
+        });
+        assert!(mcp_off.is_ok_and(|m| !m.enabled));
+        let sync_disabled = store.sync_mcp_configs(None);
+        assert!(sync_disabled.is_ok_and(|r| r.server_count == 0));
+
+        let mcp_removed = store.remove_mcp_server(RemoveMcpServerParams { id: mcp.id.clone() });
+        assert!(mcp_removed.is_ok_and(|ok| ok));
+        assert!(store.list_mcp_servers().is_ok_and(|list| list.is_empty()));
+
+        let _ = fs::remove_dir_all(&profile_dir);
+        let _ = fs::remove_dir_all(&repo_dir);
+    }
+
+    #[test]
+    fn global_auto_discovery_finds_symlinked_repos_standalone_skills_and_redacts_mcp_env_values() {
+        let base =
+            std::env::temp_dir().join(format!("harpia-ext-discover-{}", uuid::Uuid::new_v4()));
+        let profile_dir = base.join("profile");
+        let fake_home = base.join("home");
+        let repo_dir = base.join("my-plugins-repo");
+        assert!(fs::create_dir_all(&profile_dir).is_ok());
+        assert!(fs::create_dir_all(&fake_home).is_ok());
+
+        // 1. Create a fake plugin marketplace repo with one plugin and one skill.
+        assert!(fs::create_dir_all(repo_dir.join(".claude-plugin")).is_ok());
+        assert!(
+            fs::write(
+                repo_dir.join(".claude-plugin/marketplace.json"),
+                r#"{"name":"my-plugins-repo","plugins":[{"name":"alpha","source":"./plugins/alpha"}]}"#,
+            )
+            .is_ok()
+        );
+        let alpha_skill = repo_dir.join("plugins/alpha/skills/alpha-skill");
+        assert!(fs::create_dir_all(repo_dir.join("plugins/alpha/.claude-plugin")).is_ok());
+        assert!(fs::create_dir_all(&alpha_skill).is_ok());
+        assert!(
+            fs::write(
+                repo_dir.join("plugins/alpha/.claude-plugin/plugin.json"),
+                r#"{"name":"alpha","version":"1.2.0","description":"Alpha plugin"}"#,
+            )
+            .is_ok()
+        );
+        // Nested marketplace.json inside a plugin subdir must NOT cause a duplicate source.
+        assert!(
+            fs::write(
+                repo_dir.join("plugins/alpha/.claude-plugin/marketplace.json"),
+                r#"{"name":"alpha","plugins":[{"name":"alpha","source":"."}]}"#,
+            )
+            .is_ok()
+        );
+        assert!(
+            fs::write(
+                alpha_skill.join("SKILL.md"),
+                "---\nname: alpha-skill\ndescription: Alpha skill desc\n---\n# Alpha\n",
+            )
+            .is_ok()
+        );
+
+        // 2. Link alpha-skill into ~/.agents/skills AND create a standalone skill.
+        let agents_skills = fake_home.join(".agents/skills");
+        assert!(fs::create_dir_all(&agents_skills).is_ok());
+        #[cfg(unix)]
+        assert!(
+            std::os::unix::fs::symlink(&alpha_skill, agents_skills.join("alpha-skill")).is_ok()
+        );
+        let standalone = agents_skills.join("my-standalone");
+        assert!(fs::create_dir_all(&standalone).is_ok());
+        assert!(
+            fs::write(
+                standalone.join("SKILL.md"),
+                "---\nname: my-standalone\ndescription: Standalone helper\n---\n# Body\n",
+            )
+            .is_ok()
+        );
+
+        // 3. Create ~/.claude.json and ~/.codex/config.toml with MCP servers containing secret env values.
+        let claude_secret = "SUPER_SECRET_CLAUDE_TOKEN_99999";
+        let codex_secret = "SUPER_SECRET_CODEX_KEY_88888";
+        assert!(
+            fs::write(
+                fake_home.join(".claude.json"),
+                format!(
+                    r#"{{"mcpServers":{{"ai-memory":{{"command":"ai-memory-mcp","args":["--stdio"],"env":{{"API_TOKEN":"{claude_secret}"}}}}}}}}"#
+                ),
+            )
+            .is_ok()
+        );
+        assert!(fs::create_dir_all(fake_home.join(".codex")).is_ok());
+        assert!(
+            fs::write(
+                fake_home.join(".codex/config.toml"),
+                format!(
+                    "[mcp_servers.ai-memory]\ncommand = \"ai-memory-mcp\"\nargs = [\"--stdio\"]\n\n[mcp_servers.ai-memory.env]\nCODEX_TOKEN = \"{codex_secret}\"\n"
+                ),
+            )
+            .is_ok()
+        );
+
+        let store_res = ExtensionsStore::open(&profile_dir);
+        assert!(store_res.is_ok());
+        let Ok(store) = store_res else { return };
+        let snapshot_res = store.discover_global_in_home(&fake_home);
+        assert!(snapshot_res.is_ok());
+        let Ok(snapshot) = snapshot_res else { return };
+
+        // Verify standalone skill detected.
+        assert_eq!(snapshot.standalone_skills.len(), 1);
+        assert_eq!(snapshot.standalone_skills[0].name, "my-standalone");
+
+        // Verify symlinked plugin marketplace repo auto-detected on Unix.
+        #[cfg(unix)]
+        {
+            assert_eq!(snapshot.sources.len(), 1);
+            assert_eq!(snapshot.sources[0].name, "my-plugins-repo");
+            assert_eq!(snapshot.sources[0].plugins.len(), 1);
+            assert!(snapshot.sources[0].plugins[0].installed);
+        }
+
+        // Verify MCP server merged across Claude Code & Codex with env key names ONLY.
+        assert_eq!(snapshot.mcp_servers.len(), 1);
+        let srv = &snapshot.mcp_servers[0];
+        assert_eq!(srv.name, "ai-memory");
+        assert!(srv.detected_in.contains(&"Claude Code".to_owned()));
+        assert!(srv.detected_in.contains(&"Codex".to_owned()));
+        assert!(srv.env_keys.contains(&"API_TOKEN".to_owned()));
+        assert!(srv.env_keys.contains(&"CODEX_TOKEN".to_owned()));
+
+        // Negative control: secret values MUST NEVER appear anywhere in serialized snapshot.
+        let serialized_res = serde_json::to_string(&snapshot);
+        assert!(serialized_res.is_ok());
+        let Ok(serialized) = serialized_res else {
+            return;
+        };
+        assert!(!serialized.contains(claude_secret));
+        assert!(!serialized.contains(codex_secret));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -309,7 +309,7 @@ export function SkillFreshnessUpdateDialog(): React.JSX.Element {
       <DialogContent
         aria-describedby={undefined}
         closeButtonVariant="minimize"
-        className="scrollbar-sleek max-h-[85vh] overflow-y-auto sm:max-w-xl"
+        className="scrollbar-sleek max-h-[88vh] overflow-y-auto sm:max-w-[min(780px,calc(100vw-3rem))]"
       >
         <DialogHeader>
           <DialogTitle>

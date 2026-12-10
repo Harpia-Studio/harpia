@@ -1,3 +1,4 @@
+import '@/assets/rich-markdown-editor.css'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useEditor, type Editor } from '@tiptap/react'
 

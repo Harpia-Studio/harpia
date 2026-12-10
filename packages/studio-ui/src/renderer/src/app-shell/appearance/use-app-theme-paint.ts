@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { GlobalSettings } from '../../../../shared/settings/global-settings-types'
 import { MATCH_TERMINAL_APP_THEME } from '../../../../shared/plugins/appearance/plugin-theme-settings'
@@ -15,6 +15,13 @@ import {
   resolveDocumentTheme
 } from './document-theme'
 import { browserColorProbe } from './plugin-theme-tokens'
+import {
+  applyHarpiaPresetToDocument,
+  clearHarpiaPresetFromDocument,
+  readHarpiaThemePreferences,
+  resolveActiveHarpiaPreset,
+  subscribeHarpiaThemePreferences
+} from './harpia-theme-presets'
 import {
   resolvePaintedTheme,
   synthesizeTerminalAppTheme,
@@ -83,21 +90,45 @@ export function useAppThemePaint(): AppThemePaintState {
   const pluginThemesLoaded = usePluginThemeStore((s) => s.loaded)
   const ready = matchTerminal || pluginThemesLoaded
   const appPainted = useRef<Readonly<Record<string, string>>>({})
+  const [harpiaThemePrefs, setHarpiaThemePrefs] = useState(readHarpiaThemePreferences)
+
+  useEffect(() => {
+    return subscribeHarpiaThemePreferences(() => {
+      setHarpiaThemePrefs(readHarpiaThemePreferences())
+    })
+  }, [])
 
   useEffect(() => {
     if (theme) {
-      // Why the painted mode: Match Terminal may show a terminal theme of the other mode.
-      applyDocumentTheme(dark ? 'dark' : 'light')
+      // Why the painted mode: Custom theme pins its own base mode; otherwise Match Terminal or OS dark/light applies.
+      const effectiveMode = harpiaThemePrefs.customModeActive
+        ? harpiaThemePrefs.customDraft.mode
+        : dark
+          ? 'dark'
+          : 'light'
+      applyDocumentTheme(effectiveMode)
     }
-  }, [theme, dark])
+  }, [theme, dark, harpiaThemePrefs.customModeActive, harpiaThemePrefs.customDraft.mode])
 
   useEffect(() => {
     // Why wait for the list: until it loads, the startup cache is still the right paint.
     // Why theme too: contrast is checked against the built-ins of the current mode.
     if (ready && theme) {
-      appPainted.current = applyPluginAppTheme(appTheme)
+      if (appTheme) {
+        clearHarpiaPresetFromDocument()
+        appPainted.current = applyPluginAppTheme(appTheme)
+      } else {
+        appPainted.current = applyPluginAppTheme(null)
+        const effectiveMode = harpiaThemePrefs.customModeActive
+          ? harpiaThemePrefs.customDraft.mode
+          : dark
+            ? 'dark'
+            : 'light'
+        const preset = resolveActiveHarpiaPreset(harpiaThemePrefs, effectiveMode)
+        applyHarpiaPresetToDocument(preset, { syncDocumentMode: false })
+      }
     }
-  }, [appTheme, ready, theme, dark])
+  }, [appTheme, ready, theme, dark, harpiaThemePrefs])
 
   return {
     theme,
@@ -116,8 +147,11 @@ export function useAppThemePaint(): AppThemePaintState {
  *  The cache lives in the window's own in-memory partition, so a first open shows built-ins until
  *  the theme list loads. */
 export function applyStartupAppTheme(settings: GlobalSettings | null): void {
-  const painted = resolvePaintedTheme(settings)
+  const prefs = readHarpiaThemePreferences()
+  const painted = prefs.customModeActive ? prefs.customDraft.mode : resolvePaintedTheme(settings)
   applyDocumentTheme(painted, { disableTransitions: false })
+  const preset = resolveActiveHarpiaPreset(prefs, painted)
+  applyHarpiaPresetToDocument(preset, { syncDocumentMode: false })
   const cached = readCachedPluginAppTheme()
   const requestedDark = resolveDocumentTheme(settings?.theme ?? 'system')
   const selected = requestedDark ? settings?.pluginAppThemeDark : settings?.pluginAppThemeLight

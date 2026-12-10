@@ -15,7 +15,26 @@ import { showTerminalShortcutCaptureNotification } from '@/lib/notifications/ter
 import { selectedExplorerFolderIncludeGlob } from '../../components/right-sidebar/file-explorer/content-search/file-search-include-pattern'
 import { useRunnablePluginCommands } from '@/lib/plugins/commands/plugin-command-board-alias'
 import { useAppStore } from '../../store/index'
-import { keybindingMatchesAction } from '../../../../shared/keybindings/matching'
+import { keybindingMatchesAction, matchKeybindingDigitIndex } from '../../../../shared/keybindings/matching'
+import {
+  createNewWorkspaceFromCommand,
+  jumpToWorktreeByIndex,
+  navigateWorktreeRelative,
+  openKeyboardShortcutsSettings,
+  openQuickOpenForActiveWorktree,
+  restartInterfaceFromCommand,
+  stepUiZoom,
+  toggleAgentDashboardFromCommand,
+  toggleAppTheme,
+  toggleCommandPalette,
+  toggleFloatingTerminalFromCommand,
+  toggleQuickCommandsMenuFromCommand,
+  toggleSettingsView,
+  toggleStatusBarVisibility,
+  toggleWorktreeJumpPalette
+} from '@/lib/app-commands/global-shortcut-actions'
+import { activateTabNumberShortcut } from '@/lib/keyboard/tab-number-shortcuts'
+import { emitCmdJRowIndexJump } from '@/lib/workspace/search/palette/cmd-j-row-index-jump'
 import type {
   KeybindingActionId,
   PhysicalModifierToken
@@ -203,6 +222,149 @@ export function useGlobalKeybindings(args: {
         )
       const matchAppShortcut = (actionId: KeybindingActionId): boolean =>
         matchShortcut(actionId) && !targetYields(actionId)
+
+      // Command Palette always wins (including inside terminals and chat prompts) unless recording a shortcut.
+      if (matchShortcut('app.commandPalette')) {
+        input.preventDefault()
+        notifyTerminalCapture('app.commandPalette')
+        toggleCommandPalette()
+        return
+      }
+
+      if (matchAppShortcut('app.shortcuts')) {
+        input.preventDefault()
+        notifyTerminalCapture('app.shortcuts')
+        openKeyboardShortcutsSettings()
+        return
+      }
+      if (matchAppShortcut('app.settings')) {
+        input.preventDefault()
+        notifyTerminalCapture('app.settings')
+        toggleSettingsView()
+        return
+      }
+      if (matchAppShortcut('app.restartInterface') || matchAppShortcut('app.forceReload')) {
+        input.preventDefault()
+        restartInterfaceFromCommand()
+        return
+      }
+      if (matchAppShortcut('app.toggleTheme')) {
+        input.preventDefault()
+        notifyTerminalCapture('app.toggleTheme')
+        toggleAppTheme()
+        return
+      }
+      if (matchAppShortcut('app.statusBar.toggle')) {
+        input.preventDefault()
+        notifyTerminalCapture('app.statusBar.toggle')
+        toggleStatusBarVisibility()
+        return
+      }
+      if (matchAppShortcut('worktree.palette')) {
+        input.preventDefault()
+        notifyTerminalCapture('worktree.palette')
+        toggleWorktreeJumpPalette()
+        return
+      }
+      if (matchAppShortcut('worktree.quickOpen')) {
+        if (openQuickOpenForActiveWorktree()) {
+          input.preventDefault()
+          notifyTerminalCapture('worktree.quickOpen')
+          return
+        }
+      }
+      if (matchAppShortcut('workspace.create')) {
+        input.preventDefault()
+        notifyTerminalCapture('workspace.create')
+        createNewWorkspaceFromCommand()
+        return
+      }
+      if (matchAppShortcut('worktree.navigateUp')) {
+        if (navigateWorktreeRelative('up')) {
+          input.preventDefault()
+          notifyTerminalCapture('worktree.navigateUp')
+          return
+        }
+      }
+      if (matchAppShortcut('worktree.navigateDown')) {
+        if (navigateWorktreeRelative('down')) {
+          input.preventDefault()
+          notifyTerminalCapture('worktree.navigateDown')
+          return
+        }
+      }
+      if (matchAppShortcut('zoom.in')) {
+        input.preventDefault()
+        stepUiZoom('in')
+        return
+      }
+      if (matchAppShortcut('zoom.out')) {
+        input.preventDefault()
+        stepUiZoom('out')
+        return
+      }
+      if (matchAppShortcut('zoom.reset')) {
+        input.preventDefault()
+        stepUiZoom('reset')
+        return
+      }
+      if (matchAppShortcut('floatingTerminal.toggle')) {
+        input.preventDefault()
+        notifyTerminalCapture('floatingTerminal.toggle')
+        toggleFloatingTerminalFromCommand()
+        return
+      }
+      if (matchAppShortcut('dashboard.toggle')) {
+        input.preventDefault()
+        notifyTerminalCapture('dashboard.toggle')
+        toggleAgentDashboardFromCommand()
+        return
+      }
+      if (matchAppShortcut('tab.openQuickCommandsMenu')) {
+        input.preventDefault()
+        notifyTerminalCapture('tab.openQuickCommandsMenu')
+        toggleQuickCommandsMenuFromCommand()
+        return
+      }
+
+      if (!targetYields('workspace.selectByIndex')) {
+        const wsIndex = matchKeybindingDigitIndex(
+          'workspace.selectByIndex',
+          input,
+          shortcutPlatform,
+          keybindings,
+          matchOptions
+        )
+        if (wsIndex !== null) {
+          const currentModal = useAppStore.getState().activeModal
+          if (currentModal === 'worktree-palette') {
+            input.preventDefault()
+            emitCmdJRowIndexJump(wsIndex)
+            return
+          }
+          if (jumpToWorktreeByIndex(wsIndex)) {
+            input.preventDefault()
+            notifyTerminalCapture('workspace.selectByIndex')
+            return
+          }
+        }
+      }
+
+      if (!targetYields('tab.selectByIndex')) {
+        const tabIndex = matchKeybindingDigitIndex(
+          'tab.selectByIndex',
+          input,
+          shortcutPlatform,
+          keybindings,
+          matchOptions
+        )
+        if (tabIndex !== null && useAppStore.getState().activeModal !== 'worktree-palette') {
+          input.preventDefault()
+          notifyTerminalCapture('tab.selectByIndex')
+          activateTabNumberShortcut(tabIndex)
+          return
+        }
+      }
 
       // Reviewed plugin chords beat built-in defaults; in a terminal they follow the terminal shortcut policy like built-ins.
       if (!targetYields()) {

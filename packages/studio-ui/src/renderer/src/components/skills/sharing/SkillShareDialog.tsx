@@ -268,7 +268,7 @@ export function SkillShareDialog({
     <Dialog open={open} onOpenChange={(next) => !next && !publishing && void close()}>
       {/* Scroll review independently so progress, errors and publishing controls stay visible in short windows. */}
       <DialogContent
-        className="grid max-h-[calc(100vh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-xl [&>*]:min-w-0"
+        className="grid max-h-[calc(100vh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-[min(760px,calc(100vw-3rem))] [&>*]:min-w-0"
         {...(skillShareDialogHasDescription(Boolean(shareUrl), publishingNewVersion)
           ? {}
           : { 'aria-describedby': undefined })}

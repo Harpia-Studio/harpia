@@ -10,6 +10,7 @@ import { getRuntimeTargetHostId } from '@/runtime/rpc/targets/runtime-client-tar
 import type { GlobalRulesTargetState } from '../../../../../shared/global-rules/global-rules-types'
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
+import { SettingsPaneSkeleton } from '../redesign/SettingsSkeletons'
 import { GlobalRulesConflictDialog } from './GlobalRulesConflictDialog'
 import { GlobalRulesReloadDialog } from './GlobalRulesReloadDialog'
 import { GlobalRulesTargetRow } from './GlobalRulesTargetRow'
@@ -78,10 +79,11 @@ export function GlobalRulesPane({
 
   if (loading && !state) {
     return (
-      <div className="flex items-center gap-2 px-1 text-sm text-muted-foreground" role="status">
-        <Loader2 className="size-4 animate-spin" />
-        <span>{t('settings.globalRules.loading', 'Reading global rules…')}</span>
-      </div>
+      <SettingsPaneSkeleton
+        variant="editor"
+        compact
+        label={t('settings.globalRules.loading', 'Reading global rules…')}
+      />
     )
   }
 
@@ -179,7 +181,7 @@ export function GlobalRulesPane({
               onClick={() => void handleSave()}
             >
               {saving ? (
-                <Loader2 className="size-3.5 animate-spin" />
+                <Loader2 className="size-3.5 motion-safe:animate-spin motion-reduce:animate-none" />
               ) : (
                 <Save className="size-3.5" />
               )}
@@ -255,7 +257,9 @@ export function GlobalRulesPane({
               disabled={isMutating}
               onClick={() => void handleLinkAllDetected()}
             >
-              {busyTargetId === 'all' ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {busyTargetId === 'all' ? (
+                <Loader2 className="size-3.5 motion-safe:animate-spin motion-reduce:animate-none" />
+              ) : null}
               {t('settings.globalRules.syncAllDetected', 'Sync all detected')}
             </Button>
           ) : null

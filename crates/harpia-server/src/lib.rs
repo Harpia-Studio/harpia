@@ -16,8 +16,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use harpia_core::HarpiaRuntime;
+use harpia_core::agent_control::constant_time_eq;
 use harpia_protocol::{
-    BinaryFrame, BinaryOpcode, PROTOCOL_VERSION, RpcErrorCode, RpcRequest, RpcResponse,
+    BinaryFrame, BinaryOpcode, CallerContext, CallerKind, ControlEndpointFile, PROTOCOL_VERSION,
+    RpcErrorCode, RpcRequest, RpcResponse,
 };
 use harpia_pty::{FIRST_PTY_CHANNEL_ID, PtyStreamEvent};
 use serde::Serialize;
@@ -54,9 +56,24 @@ struct HealthResponse {
     protocol_version: u32,
 }
 
+/// Authentication & caller-identity mode for the HTTP/WS RPC server.
+#[derive(Clone, Debug, Default)]
+pub enum ServerAuthMode {
+    /// Standard loopback mode for `harpia serve` (web SPA + local CLI).
+    /// Explicit `X-Harpia-Caller: agent-cli|agent-mcp` headers downgrade the
+    /// caller to an AI agent governed by the Agent Control Policy Engine.
+    #[default]
+    OpenLoopback,
+    /// Dedicated Desktop Agent Control endpoint: requires `Authorization: Bearer <token>`
+    /// (constant-time compared) and ALWAYS classifies callers as non-human agents
+    /// (`AgentCli` or `AgentMcp`, never `HumanUi`).
+    AgentControlToken(String),
+}
+
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) runtime: Arc<HarpiaRuntime>,
+    auth_mode: ServerAuthMode,
 }
 
 fn is_valid_numeric_port(port: &str) -> bool {
@@ -155,8 +172,79 @@ async fn host_guard_middleware(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
+fn check_bearer_and_resolve_caller(
+    headers: &HeaderMap,
+    auth_mode: &ServerAuthMode,
+) -> Result<CallerContext, Response> {
+    let client_header = headers
+        .get("x-harpia-caller")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("");
+    let agent_name = headers
+        .get("x-harpia-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let session_id = headers
+        .get("x-harpia-session")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
+    match auth_mode {
+        ServerAuthMode::AgentControlToken(expected) => {
+            let auth = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            let Some(provided) = auth.strip_prefix("Bearer ") else {
+                return Err((StatusCode::UNAUTHORIZED, "missing Bearer token").into_response());
+            };
+            if !constant_time_eq(expected.as_bytes(), provided.trim().as_bytes()) {
+                return Err((StatusCode::UNAUTHORIZED, "invalid Bearer token").into_response());
+            }
+            // Control socket NEVER grants HumanUi identity.
+            let kind = if client_header.eq_ignore_ascii_case("agent-mcp")
+                || client_header.eq_ignore_ascii_case("mcp")
+            {
+                CallerKind::AgentMcp
+            } else {
+                CallerKind::AgentCli
+            };
+            Ok(CallerContext {
+                kind,
+                session_id,
+                agent_name,
+                approval_grant_id: None,
+            })
+        }
+        ServerAuthMode::OpenLoopback => {
+            if client_header.eq_ignore_ascii_case("agent-mcp")
+                || client_header.eq_ignore_ascii_case("mcp")
+            {
+                Ok(CallerContext::agent_mcp(agent_name, session_id))
+            } else if client_header.eq_ignore_ascii_case("agent-cli")
+                || client_header.eq_ignore_ascii_case("cli")
+            {
+                Ok(CallerContext::agent_cli(agent_name, session_id))
+            } else {
+                Ok(CallerContext::human_ui())
+            }
+        }
+    }
+}
+
 pub fn build_router(runtime: Arc<HarpiaRuntime>, web_dir: Option<PathBuf>) -> Router {
-    let state = AppState { runtime };
+    build_router_with_auth(runtime, web_dir, ServerAuthMode::OpenLoopback)
+}
+
+pub fn build_router_with_auth(
+    runtime: Arc<HarpiaRuntime>,
+    web_dir: Option<PathBuf>,
+    auth_mode: ServerAuthMode,
+) -> Router {
+    let state = AppState { runtime, auth_mode };
 
     let mut router = Router::new()
         .route("/health", get(health_handler))
@@ -234,6 +322,53 @@ where
     Ok((local_addr, handle))
 }
 
+pub async fn start_agent_control_server(
+    runtime: Arc<HarpiaRuntime>,
+    token: String,
+) -> Result<(SocketAddr, JoinHandle<Result<(), std::io::Error>>), ServerError> {
+    let bind_addr: SocketAddr = ([127, 0, 0, 1], 0).into();
+    let listener = TcpListener::bind(bind_addr)
+        .await
+        .map_err(|source| ServerError::Bind {
+            addr: bind_addr,
+            source,
+        })?;
+    let local_addr = listener.local_addr().map_err(ServerError::LocalAddr)?;
+    let router = build_router_with_auth(runtime, None, ServerAuthMode::AgentControlToken(token));
+    let handle = tokio::spawn(async move { axum::serve(listener, router).await });
+    Ok((local_addr, handle))
+}
+
+/// Persist the Desktop Agent Control discovery file (`0o600` on Unix) inside `instance_dir`.
+pub fn write_control_endpoint_file(
+    instance_dir: &std::path::Path,
+    info: &ControlEndpointFile,
+) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(instance_dir)?;
+    let path = instance_dir.join("control.json");
+    let body = serde_json::to_vec_pretty(info)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let tmp = instance_dir.join(format!("control.json.tmp.{}", std::process::id()));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(&body)?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&path, &body)?;
+    }
+    Ok(path)
+}
+
 async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
     Json(HealthResponse {
         ok: true,
@@ -271,17 +406,29 @@ async fn rpc_handler(headers: HeaderMap, State(state): State<AppState>, body: By
     if let Err(forbidden) = check_origin_header(&headers) {
         return forbidden;
     }
+    let caller = match check_bearer_and_resolve_caller(&headers, &state.auth_mode) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
     let resp = match parse_rpc_payload(&body) {
         Ok(req) => {
-            let runtime = Arc::clone(&state.runtime);
-            let req_id = req.id.clone();
-            match tokio::task::spawn_blocking(move || runtime.handle_rpc(req)).await {
-                Ok(r) => r,
-                Err(err) => RpcResponse::failure(
-                    req_id,
-                    RpcErrorCode::InternalError,
-                    format!("rpc worker failed: {err}"),
-                ),
+            if HarpiaRuntime::is_fast_inline_rpc(&req.method) {
+                state.runtime.handle_rpc_with_caller(req, caller)
+            } else {
+                let runtime = Arc::clone(&state.runtime);
+                let req_id = req.id.clone();
+                match tokio::task::spawn_blocking(move || {
+                    runtime.handle_rpc_with_caller(req, caller)
+                })
+                .await
+                {
+                    Ok(r) => r,
+                    Err(err) => RpcResponse::failure(
+                        req_id,
+                        RpcErrorCode::InternalError,
+                        format!("rpc worker failed: {err}"),
+                    ),
+                }
             }
         }
         Err(err_resp) => err_resp,
@@ -297,12 +444,20 @@ async fn ws_handler(
     if let Err(forbidden) = check_origin_header(&headers) {
         return forbidden;
     }
+    let caller = match check_bearer_and_resolve_caller(&headers, &state.auth_mode) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
-        .on_upgrade(move |socket| handle_ws_connection(socket, state.runtime))
+        .on_upgrade(move |socket| handle_ws_connection(socket, state.runtime, caller))
 }
 
-async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
+async fn handle_ws_connection(
+    socket: WebSocket,
+    runtime: Arc<HarpiaRuntime>,
+    caller: CallerContext,
+) {
     let (mut sender, mut receiver) = socket.split();
     // Separate control lane (RPC replies, Pong, diagnostic echo) from PTY broadcast lane
     // so noisy PTY output can never stall Pong or `terminal.kill`.
@@ -327,10 +482,17 @@ async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
     // Dedicated push event pump on the control lane so UI receives real-time notifications.
     let mut event_rx = runtime.subscribe_events();
     let event_tx_pump = ctrl_tx.clone();
+    let is_human_ws = caller.is_human();
     let event_task = tokio::spawn(async move {
         loop {
             match event_rx.recv().await {
-                Ok(evt) => {
+                Ok(mut evt) => {
+                    if !is_human_ws
+                        && evt.topic == "approval.requested"
+                        && let Some(obj) = evt.payload.as_object_mut()
+                    {
+                        obj.remove("challengeCode");
+                    }
                     if let Ok(serialized) =
                         serde_json::to_string(&serde_json::json!({ "event": evt }))
                         && event_tx_pump
@@ -386,11 +548,16 @@ async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
             Message::Text(text) => {
                 let rt = Arc::clone(&runtime);
                 let tx = ctrl_tx.clone();
+                let ws_caller = caller.clone();
                 tokio::spawn(async move {
                     let response = match parse_rpc_payload(text.as_bytes()) {
                         Ok(req) => {
                             let req_id = req.id.clone();
-                            match tokio::task::spawn_blocking(move || rt.handle_rpc(req)).await {
+                            match tokio::task::spawn_blocking(move || {
+                                rt.handle_rpc_with_caller(req, ws_caller)
+                            })
+                            .await
+                            {
                                 Ok(r) => r,
                                 Err(err) => RpcResponse::failure(
                                     req_id,

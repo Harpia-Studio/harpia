@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
+import { SettingsPaneSkeleton } from '../redesign/SettingsSkeletons'
 import {
   AiMemoryConnectionResult,
   type AiMemoryConnectionTestResult
@@ -200,10 +201,11 @@ export function AiMemorySettingsPane({
 
   if (loading) {
     return (
-      <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" />
-        {t('settings.aiMemory.loading', 'Loading AI Memory configuration...')}
-      </div>
+      <SettingsPaneSkeleton
+        variant="ai-memory"
+        compact
+        label={t('settings.aiMemory.loading', 'Loading AI Memory configuration...')}
+      />
     )
   }
 
@@ -295,7 +297,7 @@ export function AiMemorySettingsPane({
               onClick={() => void handleTestConnection()}
             >
               {testing ? (
-                <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                <Loader2 className="mr-1.5 size-3.5 motion-safe:animate-spin motion-reduce:animate-none" />
               ) : (
                 <RefreshCw className="mr-1.5 size-3.5" />
               )}
@@ -388,7 +390,9 @@ export function AiMemorySettingsPane({
 
           <div className="flex justify-end">
             <Button type="button" size="sm" disabled={saving} onClick={() => void handleSave()}>
-              {saving ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null}
+              {saving ? (
+                <Loader2 className="mr-1.5 size-3.5 motion-safe:animate-spin motion-reduce:animate-none" />
+              ) : null}
               {t('settings.aiMemory.save', 'Save configuration')}
             </Button>
           </div>

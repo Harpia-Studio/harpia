@@ -78,6 +78,7 @@ export function createWebWorkspaceSessionApi(): Partial<PreloadApi> {
             ...patch
           })
         )
+        return { status: 'ok' as const }
       },
       // Why a no-op: web closes reach the host through its session-tab and terminal close RPCs.
       closeTerminalSurface: async () => {},

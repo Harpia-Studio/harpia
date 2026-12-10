@@ -89,7 +89,7 @@ export function renderInputSettingsSection(
   context: SettingsRenderContext,
   t: Translate = translate
 ): React.JSX.Element {
-  const { model, navigation } = context
+  const { model, navigation, view } = context
   return (
     <SettingsSection
       id="input"
@@ -100,7 +100,9 @@ export function renderInputSettingsSection(
       )}
       searchEntries={navigation.getSectionSearchEntries('input')}
     >
-      <InputPane settings={model.settings} updateSettings={model.updateSettings} />
+      {view.isSectionMounted('input') ? (
+        <InputPane settings={model.settings} updateSettings={model.updateSettings} />
+      ) : null}
     </SettingsSection>
   )
 }

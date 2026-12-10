@@ -71,7 +71,7 @@ export function GitLabItemDialogView({
       <SheetContent
         side="right"
         showCloseButton={false}
-        className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl"
+        className="flex w-full flex-col gap-0 p-0 sm:max-w-[min(960px,calc(100vw-3rem))]"
       >
         <VisuallyHidden.Root>
           <SheetTitle>

@@ -67,20 +67,58 @@ function syncPairedHosts(statuses: RuntimeStatuses): void {
 export function installHostStructuredAgentsSync(): () => void {
   const initial = useAppStore.getState()
   const hostStatuses = runtimeStatusSubscriptionsFor(useAppStore)
-  void syncLocalHost(initial.settings)
-  if (launchesMayOpenChats(initial)) {
-    syncPairedHosts(hostStatuses.readStatuses())
+  let initialSynced = false
+  let scheduled = false
+  let cancelled = false
+  let idleHandle: number | null = null
+  let timerHandle: number | null = null
+
+  const runInitialSync = (): void => {
+    if (cancelled || initialSynced) return
+    initialSynced = true
+    const current = useAppStore.getState()
+    void syncLocalHost(current.settings)
+    if (launchesMayOpenChats(current)) {
+      syncPairedHosts(hostStatuses.readStatuses())
+    }
+  }
+
+  const scheduleInitialSync = (): void => {
+    if (scheduled || initialSynced || cancelled) return
+    scheduled = true
+    // Stagger past the initial persistedUIReady repo.list & layout burst so agentSession.agents doesn't collide with startup hydration.
+    if (typeof window === 'undefined') {
+      runInitialSync()
+      return
+    }
+    const win = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    if (typeof win.requestIdleCallback === 'function') {
+      idleHandle = win.requestIdleCallback(runInitialSync, { timeout: 600 })
+    } else {
+      timerHandle = window.setTimeout(runInitialSync, 300)
+    }
+  }
+
+  if (initial.persistedUIReady) {
+    scheduleInitialSync()
   }
   const stopLocal = subscribeLocalRuntimeCapabilitiesKnown(() => {
-    if (!readHostStructuredAgentsForRuntime(LOCAL_EXECUTION_HOST_ID, null)) {
+    if (initialSynced && !readHostStructuredAgentsForRuntime(LOCAL_EXECUTION_HOST_ID, null)) {
       void syncLocalHost(useAppStore.getState().settings)
     }
   })
   const stopStore = subscribeStoreWithStatuses(useAppStore, (state, previousState, statuses) => {
+    if (!initialSynced && state.persistedUIReady) {
+      scheduleInitialSync()
+      return
+    }
     if (state.settings === previousState.settings) {
       return
     }
-    if (launchesMayOpenChats(state) && !launchesMayOpenChats(previousState)) {
+    if (initialSynced && launchesMayOpenChats(state) && !launchesMayOpenChats(previousState)) {
       void syncLocalHost(state.settings)
       syncPairedHosts(statuses)
     }
@@ -91,7 +129,7 @@ export function installHostStructuredAgentsSync(): () => void {
       forgetHostStructuredAgents([...change.deleted].map(toRuntimeExecutionHostId))
     }
     const state = useAppStore.getState()
-    if (!launchesMayOpenChats(state)) {
+    if (!initialSynced || !launchesMayOpenChats(state)) {
       return
     }
     // Deleted ids have no status left, so loading them is a no-op.
@@ -100,6 +138,15 @@ export function installHostStructuredAgentsSync(): () => void {
     }
   })
   return () => {
+    cancelled = true
+    if (idleHandle !== null && typeof window !== 'undefined') {
+      ;(window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(
+        idleHandle
+      )
+    }
+    if (timerHandle !== null && typeof window !== 'undefined') {
+      window.clearTimeout(timerHandle)
+    }
     stopLocal()
     stopStatuses()
     stopStore()

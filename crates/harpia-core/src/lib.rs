@@ -1,3 +1,4 @@
+pub mod agent_control;
 pub mod agent_runner;
 pub mod agent_runtime;
 pub mod agents_catalog;
@@ -26,22 +27,25 @@ pub mod search;
 pub mod ssh_wsl;
 pub mod stats;
 pub mod storage;
+pub mod telemetry;
 pub mod updater;
 pub mod watcher;
 pub mod workspaces;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_cdp::AutomationUiManager;
 use harpia_protocol::{
     AccountSwitchParams, AddAccountParams, AddApiKeyParams, AddCliProfileParams, AddProjectParams,
-    AnswerCollabDecisionParams, AppChannel, ArtifactIdParams, BinaryError, BinaryFrame,
-    CancelCollabDecisionParams, ChatSearchParams, ChatSessionIdParams, CleanupRunParams,
-    CliClassifyParams, CliRunParams, CollabDecisionAnsweredEvent, CollabTopicIdParams,
-    CreateArtifactParams, CreateChatSessionParams, CreateCheckpointParams, CreateCollabTopicParams,
+    AgentPolicyTier, AnswerCollabDecisionParams, AppChannel, ApprovalListParams,
+    ApprovalResolveParams, ApprovalWaitParams, ApprovalWaitResult, ArtifactIdParams, BinaryError,
+    BinaryFrame, CallerContext, CancelCollabDecisionParams, ChatSearchParams, ChatSessionIdParams,
+    CleanupRunParams, CliClassifyParams, CliRunParams, CollabDecisionAnsweredEvent,
+    CollabTopicIdParams, ControlAuditListParams, ControlAuditOutcome, CreateArtifactParams,
+    CreateChatSessionParams, CreateCheckpointParams, CreateCollabTopicParams,
     CreateMultiWorkspaceParams, CreateTerminalParams, CreateWorkspaceParams, DeleteApiKeyParams,
     DeleteScopedSecretParams, DeleteTeamMemberParams, DetachMemberParams, EditorDirtyStateParams,
     EnqueueChatMessageParams, FileGuardCheckParams, ForkChatParams, GitBlameParams,
@@ -52,14 +56,16 @@ use harpia_protocol::{
     ListCollabMessagesParams, ListCollabTopicsParams, ListDirParams, ListScopedSecretsParams,
     MarkDecisionResumedParams, PROTOCOL_VERSION, PauseAccountParams, PingParams, PingResult,
     PushEvent, ReadTerminalParams, ReadWorkspaceFileParams, ReorderAccountsParams,
-    ResizeTerminalParams, ResolveScopedSecretsParams, RestoreCheckpointParams, RpcErrorCode,
-    RpcRequest, RpcResponse, SearchParams, SendChatMessageParams, SendCollabMessageParams,
-    SetChatStatusParams, SetScopedSecretParams, SettingsGetParams, SettingsMapResult,
-    SettingsSetParams, SettingsSetResult, SubsystemStatus, SystemInfo, TerminalIdParams,
-    UiStateGetParams, UiStateGetResult, UiStateSaveParams, UiStateSaveResult, UpdateArtifactParams,
-    UpdateCollabTopicParams, UpdateProjectParams, UpdateWorkspaceParams, UpsertTeamMemberParams,
-    WaitTerminalParams, WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams,
-    WriteTerminalParams, WriteWorkspaceFileParams,
+    RequestSecretFromUserParams, RequestSecretFromUserResult, ResizeTerminalParams,
+    ResolveScopedSecretsParams, RestoreCheckpointParams, RpcErrorCode, RpcRequest, RpcResponse,
+    SearchParams, SecretBindingKind, SecretExposure, SecretFillSpec, SecretScopeKind, SecretStage,
+    SendChatMessageParams, SendCollabMessageParams, SetChatStatusParams, SetScopedSecretParams,
+    SettingsGetParams, SettingsMapResult, SettingsSetParams, SettingsSetResult, SubsystemStatus,
+    SystemInfo, TerminalIdParams, UiCommandAckParams, UiCommandEvent, UiDispatchParams,
+    UiDispatchResult, UiSnapshot, UiStateGetParams, UiStateGetResult, UiStateSaveParams,
+    UiStateSaveResult, UpdateArtifactParams, UpdateCollabTopicParams, UpdateProjectParams,
+    UpdateWorkspaceParams, UpsertTeamMemberParams, WaitTerminalParams, WorkspaceIdParams,
+    WorkspaceMemberParams, WorkspaceSleepParams, WriteTerminalParams, WriteWorkspaceFileParams,
 };
 use harpia_pty::{LocalhostWorktreeLabelProxy, PtyError, PtyManager, import_terminal_theme};
 use harpia_vault::VaultManager;
@@ -67,7 +73,7 @@ use harpia_vault::cli_vault::classify_cli_command;
 use harpia_vault::shield::evaluate_file_guard;
 
 use crate::agents_catalog::{
-    build_launch_spec, builtin_agent_catalog, detect_installed_agents, find_agent_definition,
+    build_launch_spec, builtin_agent_catalog_ref, detect_installed_agents, find_agent_definition,
 };
 use crate::agents_store::{AgentJournalStore, AgentStoreError};
 use crate::automations::AutomationStore;
@@ -94,6 +100,7 @@ use crate::remote::{
 use crate::storage::ProfileStorage;
 use crate::workspaces::{SafetyHoldProvider, WorkspaceManager};
 
+type CachedActiveProfileDir = Option<(Option<SystemTime>, PathBuf)>;
 type CachedWorkspaceManager = Option<(PathBuf, Arc<WorkspaceManager>)>;
 type CachedAgentJournal = Option<(PathBuf, Arc<AgentJournalStore>)>;
 type CachedVaultManager = Option<(PathBuf, Arc<VaultManager>)>;
@@ -123,10 +130,68 @@ impl SafetyHoldProvider for TerminalSafetyHold {
     }
 }
 
+struct LazyAgentJournalHold {
+    cache: Arc<Mutex<CachedAgentJournal>>,
+    dir: PathBuf,
+}
+
+impl SafetyHoldProvider for LazyAgentJournalHold {
+    fn hold_reason(&self, workspace_id: &str) -> Result<Option<String>, String> {
+        let store = {
+            let mut guard = self
+                .cache
+                .lock()
+                .map_err(|_| "agent journal lock poisoned".to_owned())?;
+            if let Some((cached_dir, existing)) = guard.as_ref()
+                && *cached_dir == self.dir
+            {
+                Arc::clone(existing)
+            } else {
+                let opened =
+                    Arc::new(AgentJournalStore::open(&self.dir).map_err(|e| e.to_string())?);
+                *guard = Some((self.dir.clone(), Arc::clone(&opened)));
+                opened
+            }
+        };
+        store.hold_reason(workspace_id)
+    }
+}
+
+struct LazyOrchestrationHold {
+    cache: Arc<Mutex<CachedOrchestrationStore>>,
+    dir: PathBuf,
+}
+
+impl SafetyHoldProvider for LazyOrchestrationHold {
+    fn hold_reason(&self, workspace_id: &str) -> Result<Option<String>, String> {
+        let store = {
+            let mut guard = self
+                .cache
+                .lock()
+                .map_err(|_| "orchestration store lock poisoned".to_owned())?;
+            if let Some((cached_dir, existing)) = guard.as_ref()
+                && *cached_dir == self.dir
+            {
+                Arc::clone(existing)
+            } else {
+                let opened = Arc::new(
+                    OrchestrationStore::open(self.dir.join("orchestration.db"))
+                        .map_err(|e| e.to_string())?,
+                );
+                *guard = Some((self.dir.clone(), Arc::clone(&opened)));
+                opened
+            }
+        };
+        ActiveOrchestrationHoldProvider::new(store).hold_reason(workspace_id)
+    }
+}
+
 #[derive(Clone)]
 pub struct HarpiaRuntime {
     channel: AppChannel,
     instance_dir: PathBuf,
+    cached_active_profile_dir: Arc<RwLock<CachedActiveProfileDir>>,
+    move_intents_recovered: Arc<AtomicBool>,
     workspaces: Arc<Mutex<CachedWorkspaceManager>>,
     agent_journal: Arc<Mutex<CachedAgentJournal>>,
     vault: Arc<Mutex<CachedVaultManager>>,
@@ -139,6 +204,7 @@ pub struct HarpiaRuntime {
     collab: Arc<Mutex<CachedCollabStore>>,
     automation_ui: Arc<AutomationUiManager>,
     diagnostics: Arc<DiagnosticsEngine>,
+    telemetry: Arc<crate::telemetry::TelemetryEngine>,
     pty: Arc<PtyManager>,
     label_proxy: Arc<LocalhostWorktreeLabelProxy>,
     gateway_leases: Arc<harpia_vault::advanced::ApiKeyGatewayLeaseManager>,
@@ -147,6 +213,7 @@ pub struct HarpiaRuntime {
     agent_supervisor: Arc<crate::agent_runner::AgentProcessSupervisor>,
     hub_host: Arc<HubHostManager>,
     hub_pq: Arc<Mutex<Option<Arc<HubPqClient>>>>,
+    agent_control: Arc<crate::agent_control::AgentControlEngine>,
     event_tx: tokio::sync::broadcast::Sender<PushEvent>,
     event_seq: Arc<AtomicU64>,
 }
@@ -170,10 +237,16 @@ impl HarpiaRuntime {
     pub fn new(channel: AppChannel, instance_dir: PathBuf) -> Self {
         let pty = Arc::new(PtyManager::new(instance_dir.clone()));
         let stats = Arc::new(crate::stats::StatsCollector::open(&instance_dir));
+        let telemetry = Arc::new(crate::telemetry::TelemetryEngine::new(
+            instance_dir.join("telemetry"),
+        ));
+        crate::telemetry::register_global_telemetry(&telemetry);
         let (event_tx, _) = tokio::sync::broadcast::channel(512);
         Self {
             channel,
             instance_dir,
+            cached_active_profile_dir: Arc::new(RwLock::new(None)),
+            move_intents_recovered: Arc::new(AtomicBool::new(false)),
             workspaces: Arc::new(Mutex::new(None)),
             agent_journal: Arc::new(Mutex::new(None)),
             vault: Arc::new(Mutex::new(None)),
@@ -186,6 +259,7 @@ impl HarpiaRuntime {
             collab: Arc::new(Mutex::new(None)),
             automation_ui: Arc::new(AutomationUiManager::new()),
             diagnostics: Arc::new(DiagnosticsEngine::new()),
+            telemetry,
             pty,
             label_proxy: Arc::new(LocalhostWorktreeLabelProxy::new()),
             gateway_leases: Arc::new(harpia_vault::advanced::ApiKeyGatewayLeaseManager::new()),
@@ -194,6 +268,7 @@ impl HarpiaRuntime {
             agent_supervisor: Arc::new(crate::agent_runner::AgentProcessSupervisor::new()),
             hub_host: Arc::new(HubHostManager::new()),
             hub_pq: Arc::new(Mutex::new(None)),
+            agent_control: Arc::new(crate::agent_control::AgentControlEngine::new()),
             event_tx,
             event_seq: Arc::new(AtomicU64::new(0)),
         }
@@ -218,6 +293,10 @@ impl HarpiaRuntime {
         &self.pty
     }
 
+    pub fn telemetry(&self) -> Arc<crate::telemetry::TelemetryEngine> {
+        Arc::clone(&self.telemetry)
+    }
+
     pub fn channel(&self) -> AppChannel {
         self.channel
     }
@@ -240,14 +319,18 @@ impl HarpiaRuntime {
     }
 
     pub fn workspaces(&self) -> Result<Arc<WorkspaceManager>, String> {
-        let registry = ProfileRegistry::new(self.instance_dir.clone());
-        registry
-            .recover_pending_move_intents()
-            .map_err(|err| err.to_string())?;
-        let index = registry.load_index().map_err(|err| err.to_string())?;
-        let active_dir = registry
-            .profile_data_dir(&index.active_profile_id)
-            .map_err(|err| err.to_string())?;
+        if self
+            .move_intents_recovered
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let registry = ProfileRegistry::new(self.instance_dir.clone());
+            if let Err(err) = registry.recover_pending_move_intents() {
+                self.move_intents_recovered.store(false, Ordering::Release);
+                return Err(err.to_string());
+            }
+        }
+        let active_dir = self.active_profile_dir()?;
 
         let mut guard = self
             .workspaces
@@ -271,22 +354,54 @@ impl HarpiaRuntime {
         wm.register_safety_hold_provider(
             Arc::clone(&self.unsaved_editors) as Arc<dyn SafetyHoldProvider>
         );
-        let journal = self.agent_journal_for_dir(&active_dir)?;
-        wm.register_safety_hold_provider(journal as Arc<dyn SafetyHoldProvider>);
-        let orch = self.orchestration_for_dir(&active_dir)?;
-        wm.register_safety_hold_provider(
-            Arc::new(ActiveOrchestrationHoldProvider::new(orch)) as Arc<dyn SafetyHoldProvider>
-        );
+        wm.register_safety_hold_provider(Arc::new(LazyAgentJournalHold {
+            cache: Arc::clone(&self.agent_journal),
+            dir: active_dir.clone(),
+        }) as Arc<dyn SafetyHoldProvider>);
+        wm.register_safety_hold_provider(Arc::new(LazyOrchestrationHold {
+            cache: Arc::clone(&self.orchestration),
+            dir: active_dir.clone(),
+        }) as Arc<dyn SafetyHoldProvider>);
         *guard = Some((active_dir, Arc::clone(&wm)));
         Ok(wm)
     }
 
+    fn profiles_index_mtime(&self) -> Option<SystemTime> {
+        std::fs::metadata(self.instance_dir.join("profiles.json"))
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+    }
+
+    fn invalidate_active_profile_cache(&self) {
+        if let Ok(mut guard) = self.cached_active_profile_dir.write() {
+            *guard = None;
+        }
+    }
+
     fn active_profile_dir(&self) -> Result<PathBuf, String> {
+        let current_mtime = self.profiles_index_mtime();
+        if current_mtime.is_some()
+            && let Ok(guard) = self.cached_active_profile_dir.read()
+            && let Some((cached_mtime, cached_dir)) = guard.as_ref()
+            && *cached_mtime == current_mtime
+        {
+            return Ok(cached_dir.clone());
+        }
+        let mtime_before = self.profiles_index_mtime();
         let registry = ProfileRegistry::new(self.instance_dir.clone());
         let index = registry.load_index().map_err(|err| err.to_string())?;
-        registry
+        let active_dir = registry
             .profile_data_dir(&index.active_profile_id)
-            .map_err(|err| err.to_string())
+            .map_err(|err| err.to_string())?;
+        let mtime_after = self.profiles_index_mtime();
+        // Only cache if profiles.json did not change mid-read (avoids pinning old dir to new mtime).
+        if mtime_after.is_some()
+            && mtime_after == mtime_before
+            && let Ok(mut guard) = self.cached_active_profile_dir.write()
+        {
+            *guard = Some((mtime_after, active_dir.clone()));
+        }
+        Ok(active_dir)
     }
 
     fn orchestration_for_dir(
@@ -472,20 +587,12 @@ impl HarpiaRuntime {
     }
 
     pub fn agent_journal(&self) -> Result<Arc<AgentJournalStore>, String> {
-        let registry = ProfileRegistry::new(self.instance_dir.clone());
-        let index = registry.load_index().map_err(|err| err.to_string())?;
-        let active_dir = registry
-            .profile_data_dir(&index.active_profile_id)
-            .map_err(|err| err.to_string())?;
+        let active_dir = self.active_profile_dir()?;
         self.agent_journal_for_dir(&active_dir)
     }
 
     pub fn vault(&self) -> Result<Arc<VaultManager>, String> {
-        let registry = ProfileRegistry::new(self.instance_dir.clone());
-        let index = registry.load_index().map_err(|err| err.to_string())?;
-        let active_dir = registry
-            .profile_data_dir(&index.active_profile_id)
-            .map_err(|err| err.to_string())?;
+        let active_dir = self.active_profile_dir()?;
         let mut guard = self
             .vault
             .lock()
@@ -501,6 +608,8 @@ impl HarpiaRuntime {
     }
 
     pub fn reload_workspaces(&self) {
+        self.invalidate_active_profile_cache();
+        self.move_intents_recovered.store(false, Ordering::Release);
         if let Ok(mut guard) = self.workspaces.lock() {
             *guard = None;
         }
@@ -511,6 +620,24 @@ impl HarpiaRuntime {
             *guard = None;
         }
         if let Ok(mut guard) = self.collab.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.orchestration.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.bots.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.automations.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.connectors.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.extensions.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.remote.lock() {
             *guard = None;
         }
     }
@@ -542,8 +669,117 @@ impl HarpiaRuntime {
         }
     }
 
+    /// Pure O(1) in-memory RPCs that never touch disk, SQLite, or subprocesses and can run inline
+    /// on the Tokio worker without `spawn_blocking` thread-pool scheduling overhead.
+    pub fn is_fast_inline_rpc(method: &str) -> bool {
+        matches!(
+            method,
+            "system.ping"
+                | "system.info"
+                | "agent.catalog"
+                | "control.policy.list"
+                | "control.audit.list"
+                | "control.approval.list"
+                | "agent.acp.dialects"
+        )
+    }
+
     pub fn handle_rpc(&self, req: RpcRequest) -> RpcResponse {
+        self.handle_rpc_with_caller(req, CallerContext::human_ui())
+    }
+
+    pub fn agent_control(&self) -> &Arc<crate::agent_control::AgentControlEngine> {
+        &self.agent_control
+    }
+
+    pub fn handle_rpc_with_caller(&self, req: RpcRequest, caller: CallerContext) -> RpcResponse {
+        let method = req.method.clone();
+        let track_telemetry =
+            !method.starts_with("telemetry.") && !method.starts_with("diagnostics.");
+        let started_at = std::time::Instant::now();
+        let resp = self.handle_rpc_with_caller_inner(req, caller);
+
+        if track_telemetry {
+            let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+            let ok = resp.error.is_none();
+            let message = match &resp.error {
+                Some(err) => format!("RPC {method} failed: {}", err.message),
+                None => format!("RPC {method} completed in {duration_ms:.2}ms"),
+            };
+            let attrs = match &resp.error {
+                Some(err) => serde_json::json!({
+                    "method": method,
+                    "errorCode": err.code,
+                }),
+                None => serde_json::json!({
+                    "method": method,
+                }),
+            };
+            let _ = self.telemetry.record_duration(
+                harpia_protocol::TelemetrySource::Backend,
+                harpia_protocol::TelemetryDomain::Rpc,
+                method,
+                duration_ms,
+                ok,
+                message,
+                attrs,
+            );
+        }
+
+        resp
+    }
+
+    fn handle_rpc_with_caller_inner(&self, req: RpcRequest, caller: CallerContext) -> RpcResponse {
+        let needs_audit = !caller.is_human() || req.method == "vault.secret.requestFromUser";
+        let started = needs_audit.then(std::time::Instant::now);
+        let method_name = if needs_audit {
+            req.method.clone()
+        } else {
+            String::new()
+        };
+        let decision = if needs_audit {
+            Some(crate::agent_control::classify_rpc_policy(
+                &req.method,
+                &req.params,
+            ))
+        } else {
+            None
+        };
+        let supplied_grant = if !caller.is_human() {
+            req.approval_grant_id
+                .clone()
+                .or_else(|| caller.approval_grant_id.clone())
+        } else {
+            None
+        };
+        let summary_text = if needs_audit {
+            crate::agent_control::summarize_rpc_request(&req.method, &req.params)
+        } else {
+            String::new()
+        };
+
+        let record_and_emit = |outcome: ControlAuditOutcome, grant: Option<String>| {
+            if needs_audit && let Some(ref dec) = decision {
+                let dur = started
+                    .map(|s| u64::try_from(s.elapsed().as_millis()).unwrap_or(u64::MAX))
+                    .unwrap_or(0);
+                let entry = self.agent_control.record_audit_entry(
+                    &caller,
+                    &method_name,
+                    dec.tier,
+                    outcome,
+                    dur,
+                    summary_text.clone(),
+                    grant,
+                );
+                self.emit_event(
+                    "control.audit.entry",
+                    serde_json::to_value(&entry).unwrap_or_default(),
+                );
+            }
+        };
         if let Some(HostTarget::Remote { id }) = &req.target {
+            record_and_emit(ControlAuditOutcome::Error, None);
             return RpcResponse::failure(
                 req.id,
                 RpcErrorCode::HostUnavailable,
@@ -551,6 +787,80 @@ impl HarpiaRuntime {
             );
         }
 
+        // Enforce central fail-closed Agent Control Policy for all non-human callers.
+        let mut used_approval_grant: Option<String> = None;
+        if !caller.is_human()
+            && let Some(ref decision) = decision
+        {
+            match decision.tier {
+                AgentPolicyTier::AutoAllow | AgentPolicyTier::WorkspaceScoped => {}
+                AgentPolicyTier::HardDeny => {
+                    record_and_emit(ControlAuditOutcome::PolicyDenied, None);
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::PolicyDenied,
+                        format!("policy denied for '{}': {}", req.method, decision.reason),
+                    );
+                }
+                AgentPolicyTier::RequireHumanApproval | AgentPolicyTier::RequireStrong2Fa => {
+                    let payload_sha256 =
+                        crate::agent_control::compute_payload_sha256(&req.method, &req.params);
+                    if let Some(ref grant_id) = supplied_grant {
+                        if let Err(err) = self.agent_control.consume_approval_grant(
+                            grant_id,
+                            &req.method,
+                            &payload_sha256,
+                        ) {
+                            record_and_emit(
+                                ControlAuditOutcome::PolicyDenied,
+                                Some(grant_id.clone()),
+                            );
+                            return RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::PolicyDenied,
+                                format!("invalid approval grant: {err}"),
+                            );
+                        }
+                        used_approval_grant = Some(grant_id.clone());
+                    } else {
+                        let (full_rec, redacted_rec) = self.agent_control.create_approval_request(
+                            &req.method,
+                            decision.tier,
+                            &caller,
+                            summary_text.clone(),
+                            payload_sha256,
+                            None,
+                        );
+                        self.emit_event(
+                            "approval.requested",
+                            serde_json::to_value(&full_rec).unwrap_or_default(),
+                        );
+                        record_and_emit(ControlAuditOutcome::ApprovalRequired, None);
+                        let detail = serde_json::to_string(&redacted_rec)
+                            .unwrap_or_else(|_| "human approval required".to_owned());
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::ApprovalRequired,
+                            detail,
+                        );
+                    }
+                }
+            }
+        }
+
+        let response = self.dispatch_rpc_inner(req, &caller);
+        let outcome = if !response.ok {
+            ControlAuditOutcome::Error
+        } else if used_approval_grant.is_some() {
+            ControlAuditOutcome::ApprovedAndExecuted
+        } else {
+            ControlAuditOutcome::Allowed
+        };
+        record_and_emit(outcome, used_approval_grant);
+        response
+    }
+
+    fn dispatch_rpc_inner(&self, req: RpcRequest, caller: &CallerContext) -> RpcResponse {
         match req.method.as_str() {
             "system.ping" => self.handle_ping(req),
             "system.info" => serialize_ok(req.id, &self.system_info()),
@@ -678,7 +988,10 @@ impl HarpiaRuntime {
                     Ok(p) => {
                         let reg = ProfileRegistry::new(self.instance_dir.clone());
                         match reg.switch_profile(&p.id) {
-                            Ok(idx) => serialize_ok(req.id, &idx),
+                            Ok(idx) => {
+                                self.invalidate_active_profile_cache();
+                                serialize_ok(req.id, &idx)
+                            }
                             Err(err) => RpcResponse::failure(
                                 req.id,
                                 RpcErrorCode::InvalidParams,
@@ -873,6 +1186,73 @@ impl HarpiaRuntime {
                     }
                 }
             }
+            "file.browseHostDir" => {
+                let raw_path = req
+                    .params
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let home_dir = std::env::var("HOME")
+                    .or_else(|_| std::env::var("USERPROFILE"))
+                    .unwrap_or_else(|_| "/".to_owned());
+                let expanded = if raw_path.is_empty() || raw_path == "~" {
+                    std::path::PathBuf::from(&home_dir)
+                } else if let Some(rest) = raw_path.strip_prefix("~/") {
+                    std::path::PathBuf::from(&home_dir).join(rest)
+                } else {
+                    std::path::PathBuf::from(raw_path)
+                };
+                let target = std::fs::canonicalize(&expanded).unwrap_or(expanded);
+                match std::fs::read_dir(&target) {
+                    Ok(read_dir) => {
+                        let mut entries = Vec::new();
+                        for entry in read_dir.flatten() {
+                            let name = entry.file_name().to_string_lossy().to_string();
+                            let sym_meta = std::fs::symlink_metadata(entry.path()).ok();
+                            let is_symlink = sym_meta
+                                .as_ref()
+                                .map(|m| m.file_type().is_symlink())
+                                .unwrap_or(false);
+                            let is_directory = if is_symlink {
+                                std::fs::metadata(entry.path())
+                                    .map(|m| m.is_dir())
+                                    .unwrap_or(false)
+                            } else {
+                                sym_meta.map(|m| m.is_dir()).unwrap_or(false)
+                            };
+                            entries.push(serde_json::json!({
+                                "name": name,
+                                "isDirectory": is_directory,
+                                "isSymlink": is_symlink,
+                            }));
+                        }
+                        entries.sort_by(|a, b| {
+                            let ad = a["isDirectory"].as_bool().unwrap_or(false);
+                            let bd = b["isDirectory"].as_bool().unwrap_or(false);
+                            bd.cmp(&ad).then_with(|| {
+                                let an = a["name"].as_str().unwrap_or("").to_lowercase();
+                                let bn = b["name"].as_str().unwrap_or("").to_lowercase();
+                                an.cmp(&bn)
+                            })
+                        });
+                        let path_flavor = if cfg!(windows) { "win32" } else { "posix" };
+                        RpcResponse::success(
+                            req.id,
+                            serde_json::json!({
+                                "resolvedPath": target.to_string_lossy().to_string(),
+                                "entries": entries,
+                                "pathFlavor": path_flavor,
+                            }),
+                        )
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InternalError,
+                        format!("Failed to browse {}: {err}", target.display()),
+                    ),
+                }
+            }
             "file.listDir" => self.with_wm_params::<ListDirParams, _>(req, |wm, p| {
                 let ws = wm
                     .storage()
@@ -1020,7 +1400,7 @@ impl HarpiaRuntime {
                     branch.as_deref(),
                 ))
             }),
-            "agent.catalog" => serialize_ok(req.id, &builtin_agent_catalog()),
+            "agent.catalog" => serialize_ok(req.id, builtin_agent_catalog_ref()),
             "agent.installed" => serialize_ok(req.id, &detect_installed_agents()),
             "agent.launch" => self.handle_agent_launch(req),
             "account.list" => {
@@ -1173,6 +1553,24 @@ impl HarpiaRuntime {
             "vault.apikey.delete" => self.handle_vault_rpc::<DeleteApiKeyParams, _>(req, |v, p| {
                 v.api_keys.delete_key(&p.id).map_err(|e| e.to_string())
             }),
+            "vault.sandbox.status" => {
+                let backend = if cfg!(target_os = "macos") {
+                    "seatbelt"
+                } else if cfg!(target_os = "linux") {
+                    "bubblewrap"
+                } else {
+                    "appcontainer"
+                };
+                RpcResponse::success(
+                    req.id,
+                    serde_json::json!({
+                        "enabled": true,
+                        "available": true,
+                        "platform": std::env::consts::OS,
+                        "backend": backend,
+                    }),
+                )
+            }
             "vault.shield.check" => {
                 match serde_json::from_value::<FileGuardCheckParams>(req.params) {
                     Ok(p) => serialize_ok(req.id, &evaluate_file_guard(&p)),
@@ -1498,6 +1896,16 @@ impl HarpiaRuntime {
                 })
             }
             // Milestone 8: Global Rules, AI Memory, Skills, MCP Servers & Plugins
+            "extensions.discoverGlobal" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?
+                    .discover_global()
+                    .map_err(|e| e.to_string())
+            }),
+            "rules.read" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?
+                    .read_global_rules()
+                    .map_err(|e| e.to_string())
+            }),
             "rules.sync" => {
                 self.handle_m7_rpc::<harpia_protocol::SyncGlobalRulesParams, _>(req, |rt, p| {
                     rt.extensions()?
@@ -1533,6 +1941,20 @@ impl HarpiaRuntime {
                     rt.extensions()?.install_skill(p).map_err(|e| e.to_string())
                 }),
             "skills.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                let active_dir = rt.active_profile_dir()?;
+                // Fast path: if extensions.db is not open yet and no skills/ directory exists,
+                // avoid opening/validating extensions.db just to return an empty list.
+                if !active_dir.join("skills").exists() {
+                    let has_cached_ext = rt
+                        .extensions
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|(d, _)| *d == active_dir))
+                        .unwrap_or(false);
+                    if !has_cached_ext {
+                        return Ok(Vec::new());
+                    }
+                }
                 rt.extensions()?.list_skills().map_err(|e| e.to_string())
             }),
             "mcp.server.add" => {
@@ -1547,6 +1969,20 @@ impl HarpiaRuntime {
                     .list_mcp_servers()
                     .map_err(|e| e.to_string())
             }),
+            "mcp.server.toggle" => {
+                self.handle_m7_rpc::<harpia_protocol::ToggleMcpServerParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .toggle_mcp_server(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "mcp.server.remove" => {
+                self.handle_m7_rpc::<harpia_protocol::RemoveMcpServerParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .remove_mcp_server(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
             "mcp.sync" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
                 let targets: Option<Vec<harpia_protocol::McpAgentTarget>> = match p.get("targets") {
                     None | Some(serde_json::Value::Null) => None,
@@ -1600,6 +2036,56 @@ impl HarpiaRuntime {
                     .list_plugin_audit(limit)
                     .map_err(|e| e.to_string())
             }),
+            "plugin.source.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?
+                    .list_plugin_sources()
+                    .map_err(|e| e.to_string())
+            }),
+            "plugin.source.add" => {
+                self.handle_m7_rpc::<harpia_protocol::AddPluginSourceParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .add_plugin_source(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "plugin.source.sync" => {
+                self.handle_m7_rpc::<harpia_protocol::SyncPluginSourceParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .sync_plugin_source(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "plugin.source.remove" => {
+                self.handle_m7_rpc::<harpia_protocol::RemovePluginSourceParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .remove_plugin_source(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "plugin.installFromSource" => {
+                self.handle_m7_rpc::<harpia_protocol::InstallPluginFromSourceParams, _>(
+                    req,
+                    |rt, p| {
+                        rt.extensions()?
+                            .install_plugin_from_source(p)
+                            .map_err(|e| e.to_string())
+                    },
+                )
+            }
+            "plugin.toggle" => {
+                self.handle_m7_rpc::<harpia_protocol::TogglePluginParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .toggle_plugin(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "plugin.uninstall" => {
+                self.handle_m7_rpc::<harpia_protocol::UninstallPluginParams, _>(req, |rt, p| {
+                    rt.extensions()?
+                        .uninstall_plugin(p)
+                        .map_err(|e| e.to_string())
+                })
+            }
             // Milestone 9: Remote Execution, SSH, Paired Servers, WSL & Ephemeral VMs
             "remote.ssh.add" => self
                 .handle_m7_rpc::<harpia_protocol::AddSshHostParams, _>(req, |rt, p| {
@@ -1857,8 +2343,20 @@ impl HarpiaRuntime {
                 &harpia_cdp::computer_use::detect_computer_use_capabilities(),
             ),
             "computer.guard.check" => self
-                .handle_m7_rpc::<harpia_protocol::ComputerActionCheckParams, _>(req, |_, p| {
-                    Ok(harpia_cdp::computer_use::evaluate_computer_action_guard(&p))
+                .handle_m7_rpc::<harpia_protocol::ComputerActionCheckParams, _>(req, |rt, p| {
+                    let mut result = harpia_cdp::computer_use::evaluate_computer_action_guard(&p);
+                    if result.allowed && rt.agent_control.has_pending_approvals() {
+                        let target_lower = p
+                            .target_app
+                            .as_deref()
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        if target_lower.contains("harpia") {
+                            result.allowed = false;
+                            result.reason = "Harpia approval modal is pending — synthetic input on Harpia is blocked".to_owned();
+                        }
+                    }
+                    Ok(result)
                 }),
             // Milestone 11: Diagnostics, Environment Doctor & OTel-style Spans
             "diagnostics.doctor" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
@@ -1888,6 +2386,44 @@ impl HarpiaRuntime {
                     )
                 })
             }
+            "telemetry.ingest" => {
+                #[derive(serde::Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct TelemetryIngestParams {
+                    items: Vec<harpia_protocol::TelemetryIngestItem>,
+                }
+                self.handle_m7_rpc::<TelemetryIngestParams, _>(req, |rt, p| {
+                    let accepted = rt.telemetry.ingest_batch(p.items);
+                    Ok(serde_json::json!({ "accepted": accepted }))
+                })
+            }
+            "telemetry.query" => self.handle_m7_rpc::<Option<harpia_protocol::TelemetryQueryParams>, _>(
+                req,
+                |rt, p| Ok(rt.telemetry.query(p.unwrap_or_default())),
+            ),
+            "telemetry.snapshot" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                    let active_pty = rt.pty.list().map(|v| v.len()).unwrap_or(0);
+                    let active_ws = rt
+                        .workspaces
+                        .lock()
+                        .ok()
+                        .and_then(|guard| {
+                            guard
+                                .as_ref()
+                                .and_then(|(_, wm)| wm.list_workspaces(false).ok().map(|v| v.len()))
+                        })
+                        .unwrap_or(0);
+                    Ok(rt.telemetry.snapshot(active_pty, active_ws))
+                })
+            }
+            "telemetry.clear" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.telemetry.clear();
+                Ok(serde_json::json!({ "cleared": true }))
+            }),
+            "telemetry.export" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.telemetry.export_jsonl()
+            }),
             "terminal.proxy.register" => {
                 self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
                     let label = p
@@ -2625,7 +3161,7 @@ impl HarpiaRuntime {
                 if cancelled {
                     rt.emit_event(
                         "chat.status",
-                        serde_json::json!({ "sessionId": session_id, "status": "idle" }),
+                        serde_json::json!({ "sessionId": session_id, "status": "cancelled" }),
                     );
                 }
                 Ok(serde_json::json!({ "cancelled": cancelled }))
@@ -2663,9 +3199,38 @@ impl HarpiaRuntime {
                     prompt.clone()
                 };
                 let def = find_agent_definition(&agent_id).map_err(|e| e.to_string())?;
+                let canonical_agent_id = def.id.clone();
                 let mut spec = build_launch_spec(&def, Some(&safe_prompt), None)
                     .map_err(|e| e.to_string())?;
-                if agent_id == "claude" {
+                let is_safe_conv_id = |s: &str| -> bool {
+                    !s.is_empty()
+                        && s.len() <= 256
+                        && !s.starts_with('-')
+                        && !s.contains("..")
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+                };
+                let is_safe_model = |s: &str| -> bool {
+                    !s.is_empty()
+                        && s.len() <= 128
+                        && !s.starts_with('-')
+                        && s.bytes().all(|b| {
+                            b.is_ascii_alphanumeric()
+                                || matches!(b, b'.' | b'_' | b':' | b'/' | b'(' | b')' | b' ' | b'-')
+                        })
+                };
+                let valid_conv_id = p
+                    .get("conversationId")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| is_safe_conv_id(s));
+                let valid_model = p
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| is_safe_model(s));
+
+                if canonical_agent_id == "claude" {
                     let mut claude_args = vec![
                         "-p".to_owned(),
                         safe_prompt.clone(),
@@ -2673,25 +3238,74 @@ impl HarpiaRuntime {
                         "stream-json".to_owned(),
                         "--verbose".to_owned(),
                     ];
-                    if let Some(model) = p.get("model").and_then(|v| v.as_str())
-                        && !model.trim().is_empty()
-                        && !model.trim().starts_with('-')
-                    {
+                    if let Some(m) = valid_model {
                         claude_args.push("--model".to_owned());
-                        claude_args.push(model.trim().to_owned());
+                        claude_args.push(m.to_owned());
+                    }
+                    if let Some(c) = valid_conv_id {
+                        claude_args.push("--resume".to_owned());
+                        claude_args.push(c.to_owned());
                     }
                     spec.args = claude_args;
-                } else if agent_id == "codex" {
-                    spec.args = vec![
-                        "exec".to_owned(),
-                        "--json".to_owned(),
-                        "--".to_owned(),
-                        safe_prompt.clone(),
-                    ];
-                } else if agent_id == "copilot" {
+                } else if canonical_agent_id == "codex" {
+                    let mut codex_args = vec!["exec".to_owned()];
+                    if let Some(c) = valid_conv_id {
+                        codex_args.push("resume".to_owned());
+                        codex_args.push(c.to_owned());
+                    }
+                    codex_args.push("--json".to_owned());
+                    if let Some(m) = valid_model
+                        && !m.starts_with("claude-")
+                        && !m.starts_with("gemini-")
+                    {
+                        codex_args.push("--model".to_owned());
+                        codex_args.push(m.to_owned());
+                    }
+                    codex_args.push("--".to_owned());
+                    codex_args.push(prompt.clone());
+                    spec.args = codex_args;
+                } else if canonical_agent_id == "copilot" {
                     spec.args = vec!["-p".to_owned(), safe_prompt.clone(), "-s".to_owned()];
-                } else if agent_id == "antigravity" || agent_id == "gemini" {
-                    spec.args = vec!["-p".to_owned(), safe_prompt.clone()];
+                } else if canonical_agent_id == "antigravity" {
+                    let mut agy_args = vec![
+                        "-p".to_owned(),
+                        safe_prompt.clone(),
+                        "--output-format".to_owned(),
+                        "stream-json".to_owned(),
+                        "--dangerously-skip-permissions".to_owned(),
+                    ];
+                    if let Some(m) = valid_model
+                        && !m.starts_with("claude-sonnet-4-5")
+                        && !m.starts_with("gemini-3-")
+                    {
+                        agy_args.push("--model".to_owned());
+                        agy_args.push(m.to_owned());
+                    }
+                    if let Some(c) = valid_conv_id {
+                        agy_args.push("--conversation".to_owned());
+                        agy_args.push(c.to_owned());
+                    }
+                    spec.args = agy_args;
+                } else if canonical_agent_id == "gemini" {
+                    let mut gemini_args = vec![
+                        "-p".to_owned(),
+                        safe_prompt.clone(),
+                        "--output-format".to_owned(),
+                        "stream-json".to_owned(),
+                        "--yolo".to_owned(),
+                    ];
+                    if let Some(m) = valid_model
+                        && !m.starts_with("claude-")
+                        && !m.starts_with("gpt-")
+                    {
+                        gemini_args.push("--model".to_owned());
+                        gemini_args.push(m.to_owned());
+                    }
+                    if let Some(c) = valid_conv_id {
+                        gemini_args.push("--resume".to_owned());
+                        gemini_args.push(c.to_owned());
+                    }
+                    spec.args = gemini_args;
                 }
                 let env_vec: Vec<(String, String)> = spec.env.into_iter().collect();
                 let rt_clone = rt.clone();
@@ -2699,7 +3313,7 @@ impl HarpiaRuntime {
                 let info = rt.agent_supervisor.spawn_structured_turn(
                     crate::agent_runner::StructuredTurnRequest {
                         session_id: &session_id,
-                        agent_id: &agent_id,
+                        agent_id: &canonical_agent_id,
                         program: &spec.program,
                         args: &spec.args,
                         cwd: std::path::Path::new(&ws.path),
@@ -2893,6 +3507,305 @@ impl HarpiaRuntime {
                     "launchd": crate::ssh_wsl::render_launchd_plist(&bin, bind),
                 }))
             }),
+            // Agent Control Plane, Human-in-the-Loop 2FA Approvals & Live UI Bridge
+            "control.policy.list" => serialize_ok(req.id, &crate::agent_control::all_policy_rules()),
+            "control.audit.list" => {
+                let params = if req.params.is_null() {
+                    ControlAuditListParams::default()
+                } else {
+                    match serde_json::from_value::<ControlAuditListParams>(req.params) {
+                        Ok(p) => p,
+                        Err(err) => {
+                            return RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                format!("invalid params: {err}"),
+                            );
+                        }
+                    }
+                };
+                serialize_ok(req.id, &self.agent_control.list_audit_entries(&params))
+            }
+            "control.approval.list" => {
+                let params = if req.params.is_null() {
+                    ApprovalListParams::default()
+                } else {
+                    match serde_json::from_value::<ApprovalListParams>(req.params) {
+                        Ok(p) => p,
+                        Err(err) => {
+                            return RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                format!("invalid params: {err}"),
+                            );
+                        }
+                    }
+                };
+                let items = self
+                    .agent_control
+                    .list_approvals(caller, params.pending_only);
+                serialize_ok(req.id, &items)
+            }
+            "control.approval.wait" => {
+                match serde_json::from_value::<ApprovalWaitParams>(req.params) {
+                    Ok(p) => {
+                        let timeout_ms = p.timeout_ms.unwrap_or(60_000);
+                        match self.agent_control.wait_for_approval(&p.request_id, timeout_ms) {
+                            Ok((status, grant_id, timed_out)) => serialize_ok(
+                                req.id,
+                                &ApprovalWaitResult {
+                                    request_id: p.request_id,
+                                    status,
+                                    grant_id,
+                                    timed_out,
+                                },
+                            ),
+                            Err(err) => RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                err,
+                            ),
+                        }
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params: {err}"),
+                    ),
+                }
+            }
+            "control.approval.resolve" => {
+                if !caller.is_human() {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::PolicyDenied,
+                        "only HumanUi may resolve approval requests".to_owned(),
+                    );
+                }
+                match serde_json::from_value::<ApprovalResolveParams>(req.params) {
+                    Ok(p) => {
+                        match self.agent_control.resolve_approval(caller, &p) {
+                            Ok((mut res, redacted, secret_fill)) => {
+                                if let Some(spec) = secret_fill
+                                    && p.approve
+                                    && let Some(raw_value) = p.secret_value.as_deref()
+                                {
+                                    let scope = match spec.scope.to_ascii_lowercase().as_str() {
+                                        "project" => SecretScopeKind::Project,
+                                        "folder" => SecretScopeKind::Folder,
+                                        _ => SecretScopeKind::Global,
+                                    };
+                                    let stage = match spec
+                                        .stage
+                                        .as_deref()
+                                        .unwrap_or("both")
+                                        .to_ascii_lowercase()
+                                        .as_str()
+                                    {
+                                        "build" => Some(SecretStage::Build),
+                                        "runtime" => Some(SecretStage::Runtime),
+                                        _ => Some(SecretStage::Both),
+                                    };
+                                    let vault = match self.vault() {
+                                        Ok(v) => v,
+                                        Err(err) => {
+                                            return RpcResponse::failure(
+                                                req.id,
+                                                RpcErrorCode::InternalError,
+                                                err,
+                                            );
+                                        }
+                                    };
+                                    if let Err(err) = vault.secrets.set_secret(SetScopedSecretParams {
+                                        name: spec.name,
+                                        value: Some(raw_value.to_owned()),
+                                        scope,
+                                        project_id: spec.project_id,
+                                        folder_scope: spec.folder_path,
+                                        stage,
+                                        exposure: Some(SecretExposure::Sealed),
+                                        binding: Some(SecretBindingKind::HostVault),
+                                        external_ref: None,
+                                    }) {
+                                        return RpcResponse::failure(
+                                            req.id,
+                                            RpcErrorCode::InternalError,
+                                            format!("failed to store human-filled secret: {err}"),
+                                        );
+                                    }
+                                    res.secret_stored = true;
+                                }
+                                self.emit_event(
+                                    "approval.resolved",
+                                    serde_json::to_value(&redacted).unwrap_or_default(),
+                                );
+                                serialize_ok(req.id, &res)
+                            }
+                            Err(err) => RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                err,
+                            ),
+                        }
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params: {err}"),
+                    ),
+                }
+            }
+            "vault.secret.requestFromUser" => {
+                match serde_json::from_value::<RequestSecretFromUserParams>(req.params) {
+                    Ok(p) => {
+                        let name = p.name.trim().to_owned();
+                        if name.is_empty() {
+                            return RpcResponse::failure(
+                                req.id,
+                                RpcErrorCode::InvalidParams,
+                                "secret name must not be empty".to_owned(),
+                            );
+                        }
+                        let spec = SecretFillSpec {
+                            name: name.clone(),
+                            scope: p.scope.clone(),
+                            project_id: p.project_id.clone(),
+                            folder_path: p.folder_path.clone(),
+                            stage: p.stage.clone(),
+                            reason: p.reason.clone(),
+                        };
+                        let payload_sha256 = crate::agent_control::compute_payload_sha256(
+                            "vault.secret.requestFromUser",
+                            &serde_json::to_value(&spec).unwrap_or_default(),
+                        );
+                        let summary = format!(
+                            "Enter secret '{}' ({} scope): {}",
+                            name, p.scope, p.reason
+                        );
+                        let (full_rec, _) = self.agent_control.create_approval_request(
+                            "vault.secret.requestFromUser",
+                            AgentPolicyTier::RequireStrong2Fa,
+                            caller,
+                            summary,
+                            payload_sha256,
+                            Some(spec),
+                        );
+                        self.emit_event(
+                            "approval.requested",
+                            serde_json::to_value(&full_rec).unwrap_or_default(),
+                        );
+                        serialize_ok(
+                            req.id,
+                            &RequestSecretFromUserResult {
+                                request_id: full_rec.id,
+                                status: full_rec.status,
+                                name,
+                                scope: p.scope,
+                                expires_at_ms: full_rec.expires_at_ms,
+                            },
+                        )
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params: {err}"),
+                    ),
+                }
+            }
+            "ui.state.get" => serialize_ok(req.id, &self.agent_control.get_ui_snapshot()),
+            "ui.state.report" => {
+                if !caller.is_human() {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::PolicyDenied,
+                        "only HumanUi may report live UI state".to_owned(),
+                    );
+                }
+                match serde_json::from_value::<UiSnapshot>(req.params) {
+                    Ok(snapshot) => {
+                        self.agent_control.set_ui_snapshot(snapshot);
+                        serialize_ok(req.id, &serde_json::json!({ "ok": true }))
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params: {err}"),
+                    ),
+                }
+            }
+            "ui.command.ack" => {
+                if !caller.is_human() {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::PolicyDenied,
+                        "only HumanUi may acknowledge UI commands".to_owned(),
+                    );
+                }
+                match serde_json::from_value::<UiCommandAckParams>(req.params) {
+                    Ok(ack) => {
+                        self.agent_control.record_ui_ack(ack);
+                        serialize_ok(req.id, &serde_json::json!({ "ok": true }))
+                    }
+                    Err(err) => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params: {err}"),
+                    ),
+                }
+            }
+            "ui.dispatch" => match serde_json::from_value::<UiDispatchParams>(req.params) {
+                Ok(p) => {
+                    let command_id = format!("uicmd-{}", uuid::Uuid::new_v4().simple());
+                    let event = UiCommandEvent {
+                        command_id: command_id.clone(),
+                        action: p.action,
+                        caller_kind: caller.kind,
+                        caller_agent: caller.agent_name.clone(),
+                    };
+                    self.emit_event(
+                        "ui.command",
+                        serde_json::to_value(&event).unwrap_or_default(),
+                    );
+                    if p.wait_for_ack {
+                        let timeout_ms = p.timeout_ms.unwrap_or(5_000);
+                        match self.agent_control.wait_for_ui_ack(&command_id, timeout_ms) {
+                            Some(ack) => serialize_ok(
+                                req.id,
+                                &UiDispatchResult {
+                                    command_id,
+                                    dispatched: true,
+                                    acknowledged: ack.ok,
+                                    error: ack.error,
+                                },
+                            ),
+                            None => serialize_ok(
+                                req.id,
+                                &UiDispatchResult {
+                                    command_id,
+                                    dispatched: true,
+                                    acknowledged: false,
+                                    error: Some("UI did not acknowledge command before timeout".to_owned()),
+                                },
+                            ),
+                        }
+                    } else {
+                        serialize_ok(
+                            req.id,
+                            &UiDispatchResult {
+                                command_id,
+                                dispatched: true,
+                                acknowledged: false,
+                                error: None,
+                            },
+                        )
+                    }
+                }
+                Err(err) => RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params: {err}"),
+                ),
+            },
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,
@@ -4615,7 +5528,7 @@ fn pty_err_response(id: String, err: PtyError) -> RpcResponse {
     RpcResponse::failure(id, code, err.to_string())
 }
 
-fn serialize_ok<T: serde::Serialize>(id: String, value: &T) -> RpcResponse {
+fn serialize_ok<T: serde::Serialize + ?Sized>(id: String, value: &T) -> RpcResponse {
     match serde_json::to_value(value) {
         Ok(val) => RpcResponse::success(id, val),
         Err(err) => RpcResponse::failure(
@@ -4663,6 +5576,7 @@ mod tests {
             method: "system.ping".to_owned(),
             params: serde_json::json!({ "message": "hello" }),
             target: None,
+            approval_grant_id: None,
         });
         assert!(ping.ok);
         assert_eq!(ping.protocol_version, PROTOCOL_VERSION);
@@ -4681,6 +5595,7 @@ mod tests {
             method: "system.ping".to_owned(),
             params: serde_json::Value::Null,
             target: None,
+            approval_grant_id: None,
         });
         assert!(default_ping.ok);
         let default_echo = default_ping
@@ -4694,6 +5609,7 @@ mod tests {
             method: "system.ping".to_owned(),
             params: serde_json::json!({ "message": 12345 }),
             target: None,
+            approval_grant_id: None,
         });
         assert!(!bad_ping.ok);
         assert_eq!(
@@ -4706,6 +5622,7 @@ mod tests {
             method: "system.info".to_owned(),
             params: serde_json::Value::Null,
             target: Some(HostTarget::Local),
+            approval_grant_id: None,
         });
         assert!(info.ok);
         let info_parsed = info
@@ -4724,6 +5641,7 @@ mod tests {
             method: "does.not.exist".to_owned(),
             params: serde_json::Value::Null,
             target: None,
+            approval_grant_id: None,
         });
         assert!(!unknown.ok);
         assert_eq!(
@@ -4738,6 +5656,7 @@ mod tests {
             target: Some(HostTarget::Remote {
                 id: "box-1".to_owned(),
             }),
+            approval_grant_id: None,
         });
         assert!(!remote.ok);
         assert_eq!(
@@ -4788,6 +5707,7 @@ mod tests {
                 method: method.to_owned(),
                 params,
                 target: None,
+                approval_grant_id: None,
             })
         };
 
@@ -4920,6 +5840,7 @@ mod tests {
                 method: method.to_owned(),
                 params,
                 target: None,
+                approval_grant_id: None,
             })
         };
 
@@ -5046,6 +5967,7 @@ mod tests {
                 method: method.to_owned(),
                 params,
                 target: None,
+                approval_grant_id: None,
             })
         };
 
@@ -5214,6 +6136,16 @@ mod tests {
                 }),
             )
             .ok
+        );
+        let read_rules_resp = call("rules.read", serde_json::json!({}));
+        assert!(read_rules_resp.ok);
+        assert_eq!(
+            read_rules_resp
+                .result
+                .as_ref()
+                .and_then(|v| v.get("exists"))
+                .and_then(|v| v.as_bool()),
+            Some(true)
         );
         assert!(
             call(

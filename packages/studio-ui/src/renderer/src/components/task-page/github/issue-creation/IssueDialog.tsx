@@ -77,7 +77,7 @@ export function TaskPageGitHubIssueDialog({
       }}
     >
       <DialogContent
-        className="sm:max-w-2xl"
+        className="sm:max-w-[min(840px,calc(100vw-3rem))]"
         onKeyDown={(event) => {
           if (isScreenSubmitShortcut(event)) {
             event.preventDefault()

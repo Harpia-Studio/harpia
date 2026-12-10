@@ -42,6 +42,7 @@ async fn multi_user_hub_invite_ws_presence_and_collab_decision_sync() {
             method: "collab.topic.list".to_owned(),
             params: serde_json::json!({}),
             target: None,
+            approval_grant_id: None,
         })
         .send()
         .await;
@@ -184,6 +185,7 @@ async fn multi_user_hub_invite_ws_presence_and_collab_decision_sync() {
                 "autoResumeAgent": true
             }),
             target: None,
+            approval_grant_id: None,
         })
         .send()
         .await
@@ -230,6 +232,7 @@ async fn multi_user_hub_invite_ws_presence_and_collab_decision_sync() {
                 }
             }),
             target: None,
+            approval_grant_id: None,
         })
         .send()
         .await
@@ -263,6 +266,7 @@ async fn multi_user_hub_invite_ws_presence_and_collab_decision_sync() {
                 "comment": "Direction 2 is clean and fast!"
             }),
             target: None,
+            approval_grant_id: None,
         })
         .send()
         .await
@@ -495,6 +499,7 @@ async fn pq_hybrid_channel_signed_decision_and_forgery_rejection_e2e() {
             "autoResumeAgent": true
         }),
         target: None,
+        approval_grant_id: None,
     };
     let Ok(create_env) = joao_rpc_ch.seal(&serde_json::to_vec(&create_req).unwrap_or_default())
     else {
@@ -545,6 +550,7 @@ async fn pq_hybrid_channel_signed_decision_and_forgery_rejection_e2e() {
             }
         }),
         target: None,
+        approval_grant_id: None,
     };
     let Ok(send_env) = joao_rpc_ch.seal(&serde_json::to_vec(&send_req).unwrap_or_default()) else {
         unreachable!("seal send_req failed");
@@ -600,6 +606,7 @@ async fn pq_hybrid_channel_signed_decision_and_forgery_rejection_e2e() {
             "pqSignerPublicKeyJson": serde_json::to_string(kermit_kp.public_key()).unwrap_or_default()
         }),
         target: None,
+        approval_grant_id: None,
     };
     let Ok(forged_env) = kermit_rpc_ch.seal(&serde_json::to_vec(&forged_req).unwrap_or_default())
     else {
@@ -651,6 +658,7 @@ async fn pq_hybrid_channel_signed_decision_and_forgery_rejection_e2e() {
             "pqSignerPublicKeyJson": serde_json::to_string(kermit_kp.public_key()).unwrap_or_default()
         }),
         target: None,
+        approval_grant_id: None,
     };
     let Ok(ans_env) = kermit_rpc_ch.seal(&serde_json::to_vec(&answer_req).unwrap_or_default())
     else {

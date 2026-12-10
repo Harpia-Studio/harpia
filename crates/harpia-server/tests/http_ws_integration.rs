@@ -108,6 +108,7 @@ async fn live_server_enforces_guards_serves_http_ws_binary_and_spa() {
         method: "system.ping".to_owned(),
         params: serde_json::json!({ "message": "integration" }),
         target: None,
+        approval_grant_id: None,
     };
     let ping_res = client
         .post(format!("{base}/api/rpc"))
@@ -175,6 +176,7 @@ async fn live_server_enforces_guards_serves_http_ws_binary_and_spa() {
             method: "system.ping".to_owned(),
             params: serde_json::json!({ "message": "ws-hello" }),
             target: None,
+            approval_grant_id: None,
         });
         assert!(ws_ping.is_ok());
         if let Ok(text) = ws_ping {
@@ -262,6 +264,7 @@ async fn live_collab_review_page_answer_and_ws_push_event() {
             method: "collab.member.upsert".to_owned(),
             params: serde_json::json!({ "name": "Kermit", "role": "Co-founder" }),
             target: None,
+            approval_grant_id: None,
         })
         .send()
         .await
@@ -295,6 +298,7 @@ async fn live_collab_review_page_answer_and_ws_push_event() {
                 "autoResumeAgent": true
             }),
             target: None,
+            approval_grant_id: None,
         })
         .send()
         .await
@@ -341,6 +345,7 @@ async fn live_collab_review_page_answer_and_ws_push_event() {
                 }
             }),
             target: None,
+            approval_grant_id: None,
         })
         .send()
         .await
@@ -454,4 +459,80 @@ async fn live_collab_review_page_answer_and_ws_push_event() {
     let _ = tx.send(());
     let _ = handle.await;
     let _ = std::fs::remove_dir_all(&instance_dir);
+}
+
+#[tokio::test]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+async fn agent_control_server_requires_bearer_token_and_never_grants_human_ui() {
+    let dir = std::env::temp_dir().join(format!("harpia-ctrl-srv-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let runtime = Arc::new(HarpiaRuntime::new(AppChannel::Dev, dir.clone()));
+    let token = "secret-control-token-256bit".to_owned();
+
+    let (addr, handle) = harpia_server::start_agent_control_server(runtime, token.clone())
+        .await
+        .expect("start control server");
+    let client = reqwest::Client::new();
+    let rpc_url = format!("http://{addr}/api/rpc");
+
+    let ping_req = RpcRequest {
+        id: "ctrl-1".to_owned(),
+        method: "system.ping".to_owned(),
+        params: serde_json::json!({ "message": "hi" }),
+        target: None,
+        approval_grant_id: None,
+    };
+
+    // 1. Missing bearer token -> 401
+    let no_auth = client.post(&rpc_url).json(&ping_req).send().await.unwrap();
+    assert_eq!(no_auth.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    // 2. Wrong bearer token -> 401
+    let bad_auth = client
+        .post(&rpc_url)
+        .bearer_auth("wrong-token")
+        .json(&ping_req)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_auth.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    // 3. Valid token allows Tier 0 RPC
+    let ok_auth = client
+        .post(&rpc_url)
+        .bearer_auth(&token)
+        .header("X-Harpia-Caller", "agent-mcp")
+        .json(&ping_req)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_auth.status(), reqwest::StatusCode::OK);
+    let ok_body: RpcResponse = ok_auth.json().await.unwrap();
+    assert!(ok_body.ok);
+
+    // 4. Even with valid token, caller NEVER gets HumanUi -> cannot resolve approvals
+    let resolve_req = RpcRequest {
+        id: "ctrl-2".to_owned(),
+        method: "control.approval.resolve".to_owned(),
+        params: serde_json::json!({ "requestId": "apr-1", "approve": true }),
+        target: None,
+        approval_grant_id: None,
+    };
+    let denied = client
+        .post(&rpc_url)
+        .bearer_auth(&token)
+        .header("X-Harpia-Caller", "human-ui")
+        .json(&resolve_req)
+        .send()
+        .await
+        .unwrap();
+    let denied_body: RpcResponse = denied.json().await.unwrap();
+    assert!(!denied_body.ok);
+    assert_eq!(
+        denied_body.error.as_ref().map(|e| e.code.clone()),
+        Some(harpia_protocol::RpcErrorCode::PolicyDenied)
+    );
+
+    handle.abort();
+    let _ = std::fs::remove_dir_all(&dir);
 }

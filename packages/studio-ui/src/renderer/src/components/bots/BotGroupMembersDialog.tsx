@@ -202,8 +202,8 @@ export function BotGroupMembersDialog({
         density={group ? 'default' : 'compact'}
         className={
           group
-            ? 'sm:max-w-md'
-            : 'w-[calc(100%-2rem)] max-w-md grid-rows-[auto_auto_auto_minmax(3.5rem,1fr)] sm:max-w-md'
+            ? 'sm:max-w-[580px]'
+            : 'w-[calc(100%-2rem)] max-w-[580px] grid-rows-[auto_auto_auto_minmax(3.5rem,1fr)] sm:max-w-[580px]'
         }
         {...(!group && { 'aria-describedby': undefined })}
       >

@@ -4,6 +4,26 @@ import { platformBindings } from './definitions-support'
 
 export const KEYBINDING_DEFINITION_CORE_1: readonly KeybindingDefinition[] = [
   {
+    id: 'app.commandPalette',
+    title: 'Open Command Palette',
+    group: 'Global',
+    scope: 'global',
+    searchKeywords: [
+      'shortcut',
+      'global',
+      'command',
+      'palette',
+      'actions',
+      'search',
+      'run',
+      'restart',
+      'reload'
+    ],
+    defaultBindings: platformBindings(['Mod+Shift+R', 'Mod+Shift+P']),
+    allowInTerminal: true,
+    runsInChatPrompt: true
+  },
+  {
     id: 'worktree.quickOpen',
     title: 'Go to File',
     group: 'Global',
@@ -17,11 +37,42 @@ export const KEYBINDING_DEFINITION_CORE_1: readonly KeybindingDefinition[] = [
     group: 'Global',
     scope: 'global',
     searchKeywords: ['shortcut', 'settings', 'preferences'],
-    // macOS convention: ⌘, opens Settings; keep Ctrl+, on Windows/Linux for terminal apps such as Codex.
-    defaultBindings: { darwin: ['Mod+Comma'], linux: [], win32: [] },
-    // Why: ⌘, was unbound from #23136 until now, so a user may have assigned it to another action.
+    defaultBindings: platformBindings(['Mod+Comma']),
     implicitDefaultYields: true,
     conflictGroup: 'menu'
+  },
+  {
+    id: 'app.shortcuts',
+    title: 'Open Keyboard Shortcuts',
+    group: 'Global',
+    scope: 'global',
+    searchKeywords: ['shortcut', 'shortcuts', 'keybindings', 'hotkeys', 'settings', 'keyboard'],
+    defaultBindings: platformBindings(['Mod+Slash'])
+  },
+  {
+    id: 'app.restartInterface',
+    title: 'Restart Interface',
+    group: 'Global',
+    scope: 'global',
+    searchKeywords: ['shortcut', 'restart', 'reload', 'interface', 'refresh', 'ui', 'splash'],
+    defaultBindings: platformBindings([]),
+    conflictGroup: 'menu'
+  },
+  {
+    id: 'app.toggleTheme',
+    title: 'Toggle Dark / Light Theme',
+    group: 'Global',
+    scope: 'global',
+    searchKeywords: ['shortcut', 'theme', 'dark', 'light', 'appearance', 'mode'],
+    defaultBindings: platformBindings(['Mod+Shift+L'])
+  },
+  {
+    id: 'app.statusBar.toggle',
+    title: 'Toggle Status Bar',
+    group: 'Global',
+    scope: 'global',
+    searchKeywords: ['shortcut', 'status bar', 'footer', 'bottom', 'toggle'],
+    defaultBindings: platformBindings([])
   },
   {
     id: 'app.forceReload',
@@ -29,7 +80,7 @@ export const KEYBINDING_DEFINITION_CORE_1: readonly KeybindingDefinition[] = [
     group: 'Global',
     scope: 'global',
     searchKeywords: ['shortcut', 'reload', 'refresh', 'force'],
-    defaultBindings: platformBindings(['Mod+Shift+R']),
+    defaultBindings: platformBindings([]),
     conflictGroup: 'menu'
   },
   {

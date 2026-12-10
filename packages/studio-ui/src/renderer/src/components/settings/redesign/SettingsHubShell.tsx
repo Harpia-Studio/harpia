@@ -1,24 +1,102 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, FolderGit2, Search, SlidersHorizontal, X } from 'lucide-react'
+import { Suspense, lazy, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Activity,
+  ArrowLeft,
+  ChevronRight,
+  Command,
+  FolderGit2,
+  Plug,
+  Search,
+  SlidersHorizontal,
+  X
+} from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { useAppStore } from '@/store/index'
+import { useOptionalShortcutLabel } from '@/lib/keyboard/useShortcutLabel'
+import { openCommandPalette } from '@/lib/app-commands/global-shortcut-actions'
 import type { SettingsRenderContext } from '../page/settings-render-context'
 import {
   rankSettingsSearchResults,
   SETTINGS_SEARCH_RESULT_LIMIT,
   type SettingsSearchResult
 } from '../navigation/settings-search-results'
-import { SettingsDetailSections } from './SettingsDetailSections'
-import { HarpiaHubSettingsPane } from '../harpia-hub/HarpiaHubSettingsPane'
-import { SettingsHubQuickPanel, SettingsQuickSetupPanel } from './SettingsQuickControls'
 import {
   getAvailableSectionsForHub,
   getHubById,
+  HARPIA_FEATURE_HUBS,
   isProjectOrBotSection,
   resolveHubIdForSection,
   SETTINGS_HUB_DEFINITIONS,
   type SettingsHubId
 } from './settings-hubs'
+import {
+  DelayedSettingsPaneSkeleton,
+  resolveSettingsSkeletonVariant
+} from './SettingsSkeletons'
+
+const loadQuickSetupPanel = () =>
+  import('./SettingsQuickControls').then((m) => ({ default: m.SettingsQuickSetupPanel }))
+const loadHarpiaCliPage = () =>
+  import('../cli/HarpiaCliSettingsPage').then((m) => ({ default: m.HarpiaCliSettingsPage }))
+const loadHarpiaHubPage = () =>
+  import('../harpia-hub/HarpiaHubSettingsPane').then((m) => ({
+    default: m.HarpiaHubSettingsPane
+  }))
+const loadMcpPluginsPage = () =>
+  import('../plugins/McpPluginsHubPage').then((m) => ({ default: m.McpPluginsHubPage }))
+const loadSettingsDetailSections = () =>
+  import('./SettingsDetailSections').then((m) => ({ default: m.SettingsDetailSections }))
+const loadLogsMetricsPane = () => import('./LogsMetricsPane')
+
+declare const __HARPIA_CHANNEL__: string | undefined
+const HARPIA_CHANNEL = typeof __HARPIA_CHANNEL__ === 'string' ? __HARPIA_CHANNEL__ : 'prod'
+const SHOW_LOGS_METRICS =
+  import.meta.env.DEV || HARPIA_CHANNEL === 'dev' || HARPIA_CHANNEL === 'preview'
+
+const LazyQuickSetupPanel = lazy(loadQuickSetupPanel)
+const LazyHarpiaCliSettingsPage = lazy(loadHarpiaCliPage)
+const LazyHarpiaHubSettingsPane = lazy(loadHarpiaHubPage)
+const LazyMcpPluginsHubPage = lazy(loadMcpPluginsPage)
+const LazySettingsDetailSections = lazy(loadSettingsDetailSections)
+const LazyLogsMetricsPane = SHOW_LOGS_METRICS ? lazy(loadLogsMetricsPane) : null
+
+function prefetchHubChunk(hubId: SettingsHubId, firstSectionId?: string): void {
+  if (hubId === 'quick-setup') {
+    void loadQuickSetupPanel().catch(() => {})
+    return
+  }
+  if (hubId === 'harpia-hub') {
+    void loadHarpiaHubPage().catch(() => {})
+    return
+  }
+  if (hubId === 'harpia-cli') {
+    void loadHarpiaCliPage().catch(() => {})
+    return
+  }
+  if (hubId === 'mcp-plugins') {
+    void loadMcpPluginsPage().catch(() => {})
+    return
+  }
+  if (hubId === 'logs-metrics' && SHOW_LOGS_METRICS) {
+    void loadLogsMetricsPane().catch(() => {})
+    return
+  }
+  void import('./SettingsDetailSections')
+    .then((m) => {
+      if (firstSectionId) {
+        m.prefetchSettingsSectionGroup(firstSectionId)
+      }
+    })
+    .catch(() => {})
+}
+
+function prefetchDetailSection(sectionId: string): void {
+  void import('./SettingsDetailSections')
+    .then((m) => {
+      m.prefetchSettingsSectionGroup(sectionId)
+    })
+    .catch(() => {})
+}
 
 type SettingsHubShellProps = {
   context: SettingsRenderContext
@@ -29,52 +107,104 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
   const searchQuery = useAppStore((state) => state.settingsSearchInputQuery)
   const setSearchQuery = useAppStore((state) => state.setSettingsSearchQuery)
   const deferredQuery = useDeferredValue(searchQuery)
+  const shortcutsHubShortcut = useOptionalShortcutLabel('app.shortcuts')
+  const commandPaletteShortcut = useOptionalShortcutLabel('app.commandPalette')
 
+  const initialTargetSection =
+    model.settingsNavigationTarget?.pane ?? model.activeSectionId
   const initialHub: SettingsHubId =
     model.settingsNavigationTarget != null
-      ? (resolveHubIdForSection(model.activeSectionId) ?? 'quick-setup')
+      ? (resolveHubIdForSection(initialTargetSection) ?? 'quick-setup')
       : 'quick-setup'
 
   const [activeHubId, setActiveHubId] = useState<SettingsHubId>(initialHub)
-  const [detailMode, setDetailMode] = useState<'quick' | 'detail'>(
-    model.settingsNavigationTarget != null ? 'detail' : 'quick'
+  const [openHubId, setOpenHubId] = useState<SettingsHubId | null>(
+    initialHub !== 'quick-setup' &&
+      initialHub !== 'logs-metrics' &&
+      initialHub !== 'harpia-hub' &&
+      initialHub !== 'harpia-cli' &&
+      initialHub !== 'secrets-vault' &&
+      initialHub !== 'ai-memory' &&
+      initialHub !== 'global-rules' &&
+      initialHub !== 'orchestration' &&
+      initialHub !== 'shortcuts'
+      ? initialHub
+      : null
+  )
+  const [projectsOpen, setProjectsOpen] = useState<boolean>(
+    isProjectOrBotSection(initialTargetSection)
   )
   const [activeDetailSectionId, setActiveDetailSectionId] = useState<string>(
-    model.activeSectionId || 'agents'
+    initialTargetSection || 'agents'
   )
   const [isProjectMode, setIsProjectMode] = useState<boolean>(
-    isProjectOrBotSection(model.activeSectionId)
+    isProjectOrBotSection(initialTargetSection)
   )
+  const [mcpPluginsView, setMcpPluginsView] = useState<'plugins' | 'mcp'>(
+    initialTargetSection === 'mcp-servers' ? 'mcp' : 'plugins'
+  )
+  // Keep sidebar active highlight & accordion state urgent while deferring heavy right-pane switches.
+  const paneTarget = useMemo(
+    () => ({
+      activeHubId,
+      activeDetailSectionId,
+      isProjectMode,
+      mcpPluginsView
+    }),
+    [activeDetailSectionId, activeHubId, isProjectMode, mcpPluginsView]
+  )
+  const deferredPane = useDeferredValue(paneTarget)
+  const lastConsumedNavTickRef = useRef<number>(model.pendingNavRequestTick)
+  const lastConsumedTargetRef = useRef(model.settingsNavigationTarget)
 
   useEffect(() => {
     if (!model.activeSectionId) {
       return
     }
+    const tickAdvanced = model.pendingNavRequestTick > lastConsumedNavTickRef.current
+    const targetChanged =
+      model.settingsNavigationTarget != null &&
+      model.settingsNavigationTarget !== lastConsumedTargetRef.current
+    if (!tickAdvanced && !targetChanged) {
+      return
+    }
+    lastConsumedNavTickRef.current = model.pendingNavRequestTick
+    lastConsumedTargetRef.current = model.settingsNavigationTarget
+
     if (isProjectOrBotSection(model.activeSectionId)) {
       setIsProjectMode(true)
+      setProjectsOpen(true)
       setActiveDetailSectionId(model.activeSectionId)
       return
     }
-    if (model.pendingNavRequestTick > 0 || model.settingsNavigationTarget != null) {
-      const mappedHub = resolveHubIdForSection(model.activeSectionId)
-      if (mappedHub) {
-        setIsProjectMode(false)
-        setActiveHubId(mappedHub)
-        setActiveDetailSectionId(model.activeSectionId)
-        setDetailMode(mappedHub === 'quick-setup' ? 'quick' : 'detail')
+    const mappedHub = resolveHubIdForSection(model.activeSectionId)
+    if (mappedHub) {
+      setIsProjectMode(false)
+      setActiveHubId(mappedHub)
+      setActiveDetailSectionId(model.activeSectionId)
+      if (mappedHub === 'mcp-plugins') {
+        setMcpPluginsView(model.activeSectionId === 'mcp-servers' ? 'mcp' : 'plugins')
+      }
+      if (
+        mappedHub !== 'quick-setup' &&
+        mappedHub !== 'logs-metrics' &&
+        mappedHub !== 'harpia-hub' &&
+        mappedHub !== 'harpia-cli' &&
+        mappedHub !== 'secrets-vault' &&
+        mappedHub !== 'ai-memory' &&
+        mappedHub !== 'global-rules' &&
+        mappedHub !== 'orchestration' &&
+        mappedHub !== 'shortcuts'
+      ) {
+        setOpenHubId(mappedHub)
       }
     }
   }, [model.activeSectionId, model.pendingNavRequestTick, model.settingsNavigationTarget])
 
-  const hubSections = useMemo(
-    () => getAvailableSectionsForHub(activeHubId, navigation.navSections),
-    [activeHubId, navigation.navSections]
-  )
-
-  const availableCountByHub = useMemo(() => {
-    const map = new Map<SettingsHubId, number>()
-    for (const hub of SETTINGS_HUB_DEFINITIONS) {
-      map.set(hub.id, getAvailableSectionsForHub(hub.id, navigation.navSections).length)
+  const sectionsByHub = useMemo(() => {
+    const map = new Map<SettingsHubId, ReturnType<typeof getAvailableSectionsForHub>>()
+    for (const hub of [...SETTINGS_HUB_DEFINITIONS, ...HARPIA_FEATURE_HUBS]) {
+      map.set(hub.id, getAvailableSectionsForHub(hub.id, navigation.navSections))
     }
     return map
   }, [navigation.navSections])
@@ -88,35 +218,128 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
     [deferredQuery, navigation.searchCandidates]
   )
 
-  const handleSelectHub = useCallback(
+  const handleSelectQuickSetup = useCallback(() => {
+    setIsProjectMode(false)
+    setActiveHubId('quick-setup')
+    setOpenHubId(null)
+  }, [])
+
+  const handleSelectHarpiaHub = useCallback(() => {
+    setIsProjectMode(false)
+    setActiveHubId('harpia-hub')
+    setOpenHubId(null)
+  }, [])
+
+  const handleSelectHarpiaCli = useCallback(() => {
+    setIsProjectMode(false)
+    setActiveHubId('harpia-cli')
+    setOpenHubId(null)
+  }, [])
+
+  const handleOpenHub = useCallback(
     (hubId: SettingsHubId) => {
       setIsProjectMode(false)
       setActiveHubId(hubId)
-      const sections = getAvailableSectionsForHub(hubId, navigation.navSections)
+      if (hubId === 'mcp-plugins') {
+        setOpenHubId('mcp-plugins')
+        return
+      }
+      const sections = sectionsByHub.get(hubId) ?? []
+      if (sections.length === 1) {
+        setOpenHubId(null)
+        setActiveDetailSectionId(sections[0].id)
+        startTransition(() => {
+          void actions.scrollToSection(sections[0].id)
+        })
+      } else if (sections.length > 1) {
+        setOpenHubId(hubId)
+        setActiveDetailSectionId(sections[0].id)
+        startTransition(() => {
+          void actions.scrollToSection(sections[0].id)
+        })
+      } else {
+        setOpenHubId(null)
+      }
+    },
+    [actions, sectionsByHub]
+  )
+
+  const handleToggleMcpPlugins = useCallback(() => {
+    if (openHubId === 'mcp-plugins') {
+      setOpenHubId(null)
+      return
+    }
+    setOpenHubId('mcp-plugins')
+    setProjectsOpen(false)
+    setIsProjectMode(false)
+    setActiveHubId('mcp-plugins')
+  }, [openHubId])
+
+  const handleSelectMcpPluginsView = useCallback((viewId: 'plugins' | 'mcp') => {
+    setIsProjectMode(false)
+    setActiveHubId('mcp-plugins')
+    setOpenHubId('mcp-plugins')
+    setMcpPluginsView(viewId)
+  }, [])
+
+  const handleSelectLogsMetrics = useCallback(() => {
+    setIsProjectMode(false)
+    setActiveHubId('logs-metrics')
+    setOpenHubId(null)
+  }, [])
+
+  const handleToggleHub = useCallback(
+    (hubId: SettingsHubId) => {
+      const sections = sectionsByHub.get(hubId) ?? []
       const hub = getHubById(hubId)
-      const nextDetail = sections[0]?.id ?? hub.defaultDetailSectionId ?? 'general'
-      setActiveDetailSectionId(nextDetail)
-      setDetailMode('quick')
-      void actions.scrollToSection(nextDetail)
+
+      // Single-section hub: navigate straight there without an accordion wrapper.
+      if (sections.length <= 1) {
+        const target = sections[0]?.id ?? hub.defaultDetailSectionId ?? 'general'
+        setIsProjectMode(false)
+        setActiveHubId(hubId)
+        setOpenHubId(null)
+        setActiveDetailSectionId(target)
+        startTransition(() => {
+          void actions.scrollToSection(target)
+        })
+        return
+      }
+
+      // Focused Accordion: clicking an open hub collapses it; clicking a closed hub opens only it and selects its first section.
+      if (openHubId === hubId) {
+        setOpenHubId(null)
+        return
+      }
+
+      setOpenHubId(hubId)
+      setProjectsOpen(false)
+      setIsProjectMode(false)
+      const keepCurrent =
+        !isProjectMode &&
+        activeHubId === hubId &&
+        sections.some((section) => section.id === activeDetailSectionId)
+      const nextSectionId = keepCurrent
+        ? activeDetailSectionId
+        : (sections[0]?.id ?? hub.defaultDetailSectionId ?? 'general')
+      setActiveHubId(hubId)
+      setActiveDetailSectionId(nextSectionId)
+      startTransition(() => {
+        void actions.scrollToSection(nextSectionId)
+      })
     },
-    [actions, navigation.navSections]
+    [actions, activeDetailSectionId, activeHubId, isProjectMode, openHubId, sectionsByHub]
   )
 
-  const handleSelectDetailSection = useCallback(
-    (sectionId: string) => {
-      setActiveDetailSectionId(sectionId)
-      void actions.scrollToSection(sectionId)
-    },
-    [actions]
-  )
-
-  const handleOpenHubDetail = useCallback(
+  const handleSelectChildSection = useCallback(
     (hubId: SettingsHubId, sectionId: string) => {
       setIsProjectMode(false)
       setActiveHubId(hubId)
+      setOpenHubId(hubId)
       setActiveDetailSectionId(sectionId)
-      setDetailMode('detail')
-      void actions.scrollToSection(sectionId)
+      startTransition(() => {
+        void actions.scrollToSection(sectionId)
+      })
     },
     [actions]
   )
@@ -124,9 +347,12 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
   const handleSelectProjectSection = useCallback(
     (sectionId: string) => {
       setIsProjectMode(true)
+      setProjectsOpen(true)
+      setOpenHubId(null)
       setActiveDetailSectionId(sectionId)
-      setDetailMode('detail')
-      void actions.scrollToSection(sectionId)
+      startTransition(() => {
+        void actions.scrollToSection(sectionId)
+      })
     },
     [actions]
   )
@@ -136,14 +362,18 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
       const targetSectionId = result.section.id
       if (isProjectOrBotSection(targetSectionId)) {
         setIsProjectMode(true)
+        setProjectsOpen(true)
+        setOpenHubId(null)
         setActiveDetailSectionId(targetSectionId)
-        setDetailMode('detail')
       } else {
         const mappedHub = resolveHubIdForSection(targetSectionId) ?? 'workspace-dev'
         setIsProjectMode(false)
         setActiveHubId(mappedHub)
+        if (mappedHub === 'mcp-plugins') {
+          setMcpPluginsView(targetSectionId === 'mcp-servers' ? 'mcp' : 'plugins')
+        }
+        setOpenHubId(mappedHub === 'quick-setup' ? null : mappedHub)
         setActiveDetailSectionId(targetSectionId)
-        setDetailMode('detail')
       }
       setSearchQuery('')
       void actions.openSettingsSearchResult(result)
@@ -152,6 +382,9 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
   )
 
   const activeHub = getHubById(activeHubId)
+  const activeHubSections = sectionsByHub.get(activeHubId) ?? []
+  const activeSectionMeta = activeHubSections.find((s) => s.id === activeDetailSectionId)
+  const activeProjectMeta = view.repoNavSections.find((r) => r.id === activeDetailSectionId)
   const isSearching = searchQuery.trim().length > 0
 
   return (
@@ -159,25 +392,32 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
       ref={interactions.setSettingsRootNode}
       className="settings-view-shell flex min-h-0 flex-1 overflow-hidden bg-background text-foreground"
     >
-      {/* Consolidated Hub Rail */}
+      {/* Left Sidebar — Focused Accordion */}
       <aside
-        aria-label="Settings hubs"
-        className="flex w-[252px] shrink-0 flex-col border-r border-border bg-card/40"
+        data-settings-sidebar=""
+        aria-label="Settings navigation"
+        className="flex w-[216px] shrink-0 flex-col border-r border-border bg-sidebar sm:w-[244px] lg:w-[276px] xl:w-[292px]"
       >
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-border/60 px-3">
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-3">
           <button
             type="button"
             onClick={interactions.closeSettingsPageWithPromptGuard}
-            className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted-foreground outline-none transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+            className="inline-flex min-h-8 items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted-foreground outline-none transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none"
           >
-            <ArrowLeft className="size-4 shrink-0" />
+            <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
             <span>Back to app</span>
           </button>
+          <kbd
+            aria-hidden="true"
+            className="rounded border border-border bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+          >
+            Esc
+          </kbd>
         </div>
 
         <div className="p-3 pb-2">
           <div className="relative flex items-center">
-            <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+            <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground" />
             <input
               ref={interactions.searchInputRef}
               type="text"
@@ -185,26 +425,29 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search settings..."
               aria-label="Search settings"
-              className="h-8 w-full rounded-lg border border-border bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+              className="h-9 w-full rounded-lg border border-input bg-background pl-8.5 pr-8 text-[13px] text-foreground placeholder:text-muted-foreground outline-none focus-visible:border-harpia-rust focus-visible:ring-2 focus-visible:ring-harpia-rust/40"
             />
             {isSearching ? (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute right-2 rounded p-0.5 text-muted-foreground hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+                className="absolute right-2 rounded-md p-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-harpia-rust"
               >
-                <X className="size-3.5" />
+                <X aria-hidden="true" className="size-3.5" />
               </button>
             ) : null}
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-6">
+        <nav
+          aria-label="Settings sections"
+          className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4 [scrollbar-gutter:stable]"
+        >
           {isSearching ? (
             <div className="space-y-1 pt-1">
               {searchResults.length === 0 ? (
-                <p className="px-2.5 py-4 text-xs text-muted-foreground">
+                <p className="px-2.5 py-4 text-[13px] text-muted-foreground">
                   No matching settings for &ldquo;{searchQuery.trim()}&rdquo;.
                 </p>
               ) : (
@@ -213,12 +456,12 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
                     key={res.key}
                     type="button"
                     onClick={() => handleSelectSearchResult(res)}
-                    className="flex w-full flex-col rounded-lg px-2.5 py-2 text-left outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-[#D9531E]"
+                    className="flex min-h-9 w-full flex-col rounded-lg px-2.5 py-2 text-left outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none"
                   >
-                    <span className="truncate text-xs font-medium text-foreground">
+                    <span className="truncate text-[13px] font-medium text-foreground">
                       {res.title}
                     </span>
-                    <span className="truncate text-[11px] text-muted-foreground">
+                    <span className="truncate text-xs text-muted-foreground">
                       {res.section.title}
                     </span>
                   </button>
@@ -226,8 +469,9 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
               )}
             </div>
           ) : (
-            <div className="space-y-4 pt-1">
-              <div>
+            <div className="space-y-3 pt-1">
+              {/* Pinned Quick Setup */}
+              <div className="space-y-1">
                 {SETTINGS_HUB_DEFINITIONS.slice(0, 1).map((hub) => {
                   const Icon = hub.icon
                   const isActive = !isProjectMode && activeHubId === hub.id
@@ -236,18 +480,21 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
                       key={hub.id}
                       type="button"
                       aria-current={isActive ? 'page' : undefined}
-                      onClick={() => handleSelectHub(hub.id)}
+                      onClick={handleSelectQuickSetup}
+                      onMouseEnter={() => prefetchHubChunk('quick-setup')}
+                      onFocus={() => prefetchHubChunk('quick-setup')}
                       className={cn(
-                        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#D9531E]',
+                        'flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
                         isActive
-                          ? 'bg-[#D9531E]/15 text-foreground ring-1 ring-[#D9531E]/40'
-                          : 'text-foreground/85 hover:bg-muted/70'
+                          ? 'bg-harpia-rust-soft text-foreground ring-1 ring-harpia-rust-ring'
+                          : 'text-foreground/90 hover:bg-muted'
                       )}
                     >
                       <Icon
+                        aria-hidden="true"
                         className={cn(
                           'size-4 shrink-0',
-                          isActive ? 'text-[#D9531E]' : 'text-muted-foreground'
+                          isActive ? 'text-harpia-rust-ink' : 'text-muted-foreground'
                         )}
                       />
                       <span className="truncate">{hub.title}</span>
@@ -256,199 +503,623 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
                 })}
               </div>
 
-              <div className="space-y-1">
-                <p className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+              {/* Exclusive Harpia Features */}
+              <div className="space-y-0.5 border-t border-border pt-2.5">
+                <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                  Harpia Features
+                </p>
+                {HARPIA_FEATURE_HUBS.map((hub) => {
+                  const Icon = hub.icon
+                  const isActiveHub = !isProjectMode && activeHubId === hub.id
+
+                  if (hub.id === 'harpia-hub') {
+                    return (
+                      <button
+                        key={hub.id}
+                        type="button"
+                        aria-current={isActiveHub ? 'page' : undefined}
+                        onClick={handleSelectHarpiaHub}
+                        onMouseEnter={() => prefetchHubChunk('harpia-hub')}
+                        onFocus={() => prefetchHubChunk('harpia-hub')}
+                        className={cn(
+                          'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
+                          isActiveHub
+                            ? 'bg-harpia-rust-soft font-medium text-foreground ring-1 ring-harpia-rust-ring'
+                            : 'font-medium text-foreground/85 hover:bg-muted hover:text-foreground'
+                        )}
+                      >
+                        <Icon
+                          aria-hidden="true"
+                          className={cn(
+                            'size-4 shrink-0',
+                            isActiveHub ? 'text-harpia-rust-ink' : 'text-muted-foreground'
+                          )}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{hub.title}</span>
+                      </button>
+                    )
+                  }
+
+                  if (hub.id === 'harpia-cli') {
+                    return (
+                      <button
+                        key={hub.id}
+                        type="button"
+                        aria-current={isActiveHub ? 'page' : undefined}
+                        onClick={handleSelectHarpiaCli}
+                        onMouseEnter={() => prefetchHubChunk('harpia-cli')}
+                        onFocus={() => prefetchHubChunk('harpia-cli')}
+                        className={cn(
+                          'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
+                          isActiveHub
+                            ? 'bg-harpia-rust-soft font-medium text-foreground ring-1 ring-harpia-rust-ring'
+                            : 'font-medium text-foreground/85 hover:bg-muted hover:text-foreground'
+                        )}
+                      >
+                        <Icon
+                          aria-hidden="true"
+                          className={cn(
+                            'size-4 shrink-0',
+                            isActiveHub ? 'text-harpia-rust-ink' : 'text-muted-foreground'
+                          )}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{hub.title}</span>
+                      </button>
+                    )
+                  }
+
+                  if (hub.id === 'mcp-plugins') {
+                    const isExpanded = openHubId === 'mcp-plugins'
+                    return (
+                      <div key={hub.id}>
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          aria-controls="settings-hub-panel-mcp-plugins"
+                          onClick={handleToggleMcpPlugins}
+                          onMouseEnter={() => prefetchHubChunk('mcp-plugins')}
+                          onFocus={() => prefetchHubChunk('mcp-plugins')}
+                          className={cn(
+                            'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
+                            isActiveHub
+                              ? 'font-semibold text-foreground hover:bg-muted'
+                              : 'font-medium text-foreground/85 hover:bg-muted hover:text-foreground'
+                          )}
+                        >
+                          <Plug
+                            aria-hidden="true"
+                            className={cn(
+                              'size-4 shrink-0',
+                              isActiveHub ? 'text-harpia-rust-ink' : 'text-muted-foreground'
+                            )}
+                          />
+                          <span className="min-w-0 flex-1 truncate">{hub.title}</span>
+                          <ChevronRight
+                            aria-hidden="true"
+                            className={cn(
+                              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+                              isExpanded && 'rotate-90 text-foreground'
+                            )}
+                          />
+                        </button>
+
+                        {isExpanded ? (
+                          <div
+                            id="settings-hub-panel-mcp-plugins"
+                            className="my-1 ml-[18px] space-y-0.5 border-l border-border pl-2.5"
+                          >
+                            {(
+                              [
+                                { id: 'plugins', label: 'Plugins' },
+                                { id: 'mcp', label: 'MCP Servers' }
+                              ] as const
+                            ).map((item) => {
+                              const isSelected = isActiveHub && mcpPluginsView === item.id
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  aria-current={isSelected ? 'page' : undefined}
+                                  onClick={() => handleSelectMcpPluginsView(item.id)}
+                                  className={cn(
+                                    'flex min-h-8 w-full items-center rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
+                                    isSelected
+                                      ? 'bg-harpia-rust-soft font-medium text-foreground ring-1 ring-harpia-rust-ring'
+                                      : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                                  )}
+                                >
+                                  <span className="truncate">{item.label}</span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    )
+                  }
+
+                  const sections = sectionsByHub.get(hub.id) ?? []
+                  if (sections.length === 0) {
+                    return null
+                  }
+                  const hasChildren = sections.length > 1
+                  const isExpanded = hasChildren && openHubId === hub.id
+                  const panelId = `settings-hub-panel-${hub.id}`
+
+                  return (
+                    <div key={hub.id}>
+                      <button
+                        type="button"
+                        aria-expanded={hasChildren ? isExpanded : undefined}
+                        aria-controls={hasChildren ? panelId : undefined}
+                        aria-current={!hasChildren && isActiveHub ? 'page' : undefined}
+                        onClick={() => handleToggleHub(hub.id)}
+                        onMouseEnter={() => prefetchHubChunk(hub.id, sections[0]?.id)}
+                        onFocus={() => prefetchHubChunk(hub.id, sections[0]?.id)}
+                        className={cn(
+                          'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
+                          !hasChildren && isActiveHub
+                            ? 'bg-harpia-rust-soft font-medium text-foreground ring-1 ring-harpia-rust-ring'
+                            : isActiveHub
+                              ? 'font-semibold text-foreground hover:bg-muted'
+                              : 'font-medium text-foreground/85 hover:bg-muted hover:text-foreground'
+                        )}
+                      >
+                        <Icon
+                          aria-hidden="true"
+                          className={cn(
+                            'size-4 shrink-0',
+                            isActiveHub ? 'text-harpia-rust-ink' : 'text-muted-foreground'
+                          )}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{hub.title}</span>
+                        {hub.id === 'shortcuts' && shortcutsHubShortcut ? (
+                          <kbd className="shrink-0 rounded border border-border bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            {shortcutsHubShortcut}
+                          </kbd>
+                        ) : null}
+                        {hasChildren ? (
+                          <ChevronRight
+                            aria-hidden="true"
+                            className={cn(
+                              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+                              isExpanded && 'rotate-90 text-foreground'
+                            )}
+                          />
+                        ) : null}
+                      </button>
+
+                      {isExpanded ? (
+                        <div
+                          id={panelId}
+                          className="my-1 ml-[18px] space-y-0.5 border-l border-border pl-2.5"
+                        >
+                          {sections.map((section) => {
+                            const isSelected = isActiveHub && activeDetailSectionId === section.id
+                            return (
+                              <button
+                                key={section.id}
+                                type="button"
+                                aria-current={isSelected ? 'page' : undefined}
+                                onClick={() => handleSelectChildSection(hub.id, section.id)}
+                                onMouseEnter={() => prefetchDetailSection(section.id)}
+                                onFocus={() => prefetchDetailSection(section.id)}
+                                className={cn(
+                                  'flex min-h-8 w-full items-center rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
+                                  isSelected
+                                    ? 'bg-harpia-rust-soft font-medium text-foreground ring-1 ring-harpia-rust-ring'
+                                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                                )}
+                              >
+                                <span className="truncate">{section.title}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Focused Accordion Configuration Hubs */}
+              <div className="space-y-0.5 border-t border-border pt-2.5">
+                <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
                   Configuration
                 </p>
                 {SETTINGS_HUB_DEFINITIONS.slice(1).map((hub) => {
                   const Icon = hub.icon
-                  const isActive = !isProjectMode && activeHubId === hub.id
-                  const moduleCount = availableCountByHub.get(hub.id) ?? 0
+                  const sections = sectionsByHub.get(hub.id) ?? []
+                  if (sections.length === 0) {
+                    return null
+                  }
+                  const hasChildren = sections.length > 1
+                  const isExpanded = hasChildren && openHubId === hub.id
+                  const isActiveHub = !isProjectMode && activeHubId === hub.id
+                  const panelId = `settings-hub-panel-${hub.id}`
+
                   return (
-                    <button
-                      key={hub.id}
-                      type="button"
-                      aria-current={isActive ? 'page' : undefined}
-                      onClick={() => handleSelectHub(hub.id)}
-                      className={cn(
-                        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#D9531E]',
-                        isActive
-                          ? 'bg-muted font-medium text-foreground'
-                          : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
-                      )}
-                    >
-                      <Icon
+                    <div key={hub.id}>
+                      <button
+                        type="button"
+                        aria-expanded={hasChildren ? isExpanded : undefined}
+                        aria-controls={hasChildren ? panelId : undefined}
+                        aria-current={!hasChildren && isActiveHub ? 'page' : undefined}
+                        onClick={() => handleToggleHub(hub.id)}
+                        onMouseEnter={() => prefetchHubChunk(hub.id, sections[0]?.id)}
+                        onFocus={() => prefetchHubChunk(hub.id, sections[0]?.id)}
                         className={cn(
-                          'size-4 shrink-0',
-                          isActive ? 'text-[#D9531E]' : 'text-muted-foreground'
+                          'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
+                          !hasChildren && isActiveHub
+                            ? 'bg-harpia-rust-soft font-medium text-foreground ring-1 ring-harpia-rust-ring'
+                            : isActiveHub
+                              ? 'font-semibold text-foreground hover:bg-muted'
+                              : 'font-medium text-foreground/80 hover:bg-muted hover:text-foreground'
                         )}
-                      />
-                      <span className="truncate">{hub.title}</span>
-                      {moduleCount > 0 ? (
-                        <span className="ml-auto font-mono text-[10px] text-muted-foreground/70">
-                          {moduleCount}
-                        </span>
+                      >
+                        <Icon
+                          aria-hidden="true"
+                          className={cn(
+                            'size-4 shrink-0',
+                            isActiveHub ? 'text-harpia-rust-ink' : 'text-muted-foreground'
+                          )}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{hub.title}</span>
+                        {hub.id === 'shortcuts' && shortcutsHubShortcut ? (
+                          <kbd className="shrink-0 rounded border border-border bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            {shortcutsHubShortcut}
+                          </kbd>
+                        ) : null}
+                        {hasChildren ? (
+                          <ChevronRight
+                            aria-hidden="true"
+                            className={cn(
+                              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+                              isExpanded && 'rotate-90 text-foreground'
+                            )}
+                          />
+                        ) : null}
+                      </button>
+
+                      {isExpanded ? (
+                        <div
+                          id={panelId}
+                          className="my-1 ml-[18px] space-y-0.5 border-l border-border pl-2.5"
+                        >
+                          {sections.map((section) => {
+                            const isSelected = isActiveHub && activeDetailSectionId === section.id
+                            return (
+                              <button
+                                key={section.id}
+                                type="button"
+                                aria-current={isSelected ? 'page' : undefined}
+                                onClick={() => handleSelectChildSection(hub.id, section.id)}
+                                onMouseEnter={() => prefetchDetailSection(section.id)}
+                                onFocus={() => prefetchDetailSection(section.id)}
+                                className={cn(
+                                  'flex min-h-8 w-full items-center rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
+                                  isSelected
+                                    ? 'bg-harpia-rust-soft font-medium text-foreground ring-1 ring-harpia-rust-ring'
+                                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                                )}
+                              >
+                                <span className="truncate">{section.title}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
                       ) : null}
-                    </button>
+                    </div>
                   )
                 })}
               </div>
 
-              <div className="space-y-1 border-t border-border/60 pt-1">
-                <p className="px-2.5 pb-1 pt-2 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-                  Projects
+              {/* Collapsible Projects Section */}
+              <div className="space-y-0.5 border-t border-border pt-2.5">
+                <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                  Workspace
                 </p>
-                {view.repoNavSections.length === 0 ? (
-                  <p className="px-2.5 py-1 text-xs text-muted-foreground">No projects linked.</p>
-                ) : (
-                  view.repoNavSections.map((repo) => {
-                    const isActive = isProjectMode && activeDetailSectionId === repo.id
-                    return (
-                      <button
-                        key={repo.id}
-                        type="button"
-                        onClick={() => handleSelectProjectSection(repo.id)}
-                        className={cn(
-                          'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#D9531E]',
-                          isActive
-                            ? 'bg-muted font-medium text-foreground'
-                            : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
-                        )}
-                      >
-                        <FolderGit2 className="size-3.5 shrink-0" />
-                        <span className="truncate">{repo.title}</span>
-                      </button>
-                    )
-                  })
-                )}
+                <button
+                  type="button"
+                  aria-expanded={projectsOpen}
+                  aria-controls="settings-projects-panel"
+                  onClick={() => {
+                    setProjectsOpen((prev) => {
+                      const next = !prev
+                      if (next) {
+                        setOpenHubId(null)
+                      }
+                      return next
+                    })
+                  }}
+                  className={cn(
+                    'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
+                    isProjectMode
+                      ? 'font-semibold text-foreground hover:bg-muted'
+                      : 'font-medium text-foreground/80 hover:bg-muted hover:text-foreground'
+                  )}
+                >
+                  <FolderGit2
+                    aria-hidden="true"
+                    className={cn(
+                      'size-4 shrink-0',
+                      isProjectMode ? 'text-harpia-rust-ink' : 'text-muted-foreground'
+                    )}
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    Projects{view.repoNavSections.length > 0 ? ` (${view.repoNavSections.length})` : ''}
+                  </span>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className={cn(
+                      'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+                      projectsOpen && 'rotate-90 text-foreground'
+                    )}
+                  />
+                </button>
+
+                {projectsOpen ? (
+                  <div
+                    id="settings-projects-panel"
+                    className="my-1 ml-[18px] space-y-0.5 border-l border-border pl-2.5"
+                  >
+                    {view.repoNavSections.length === 0 ? (
+                      <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
+                        No projects linked.
+                      </p>
+                    ) : (
+                      view.repoNavSections.map((repo) => {
+                        const isActive = isProjectMode && activeDetailSectionId === repo.id
+                        return (
+                          <button
+                            key={repo.id}
+                            type="button"
+                            aria-current={isActive ? 'page' : undefined}
+                            onClick={() => handleSelectProjectSection(repo.id)}
+                            onMouseEnter={() => prefetchDetailSection(repo.id)}
+                            onFocus={() => prefetchDetailSection(repo.id)}
+                            className={cn(
+                              'flex min-h-8 w-full items-center rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
+                              isActive
+                                ? 'bg-harpia-rust-soft font-medium text-foreground ring-1 ring-harpia-rust-ring'
+                                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                            )}
+                          >
+                            <span className="truncate">{repo.title}</span>
+                          </button>
+                        )
+                      })
+                    )}
+                  </div>
+                ) : null}
               </div>
             </div>
           )}
-        </div>
+        </nav>
+
+        {SHOW_LOGS_METRICS ? (
+          <div className="shrink-0 border-t border-border bg-sidebar p-2">
+            <button
+              type="button"
+              aria-current={!isProjectMode && activeHubId === 'logs-metrics' ? 'page' : undefined}
+              onClick={handleSelectLogsMetrics}
+              onMouseEnter={() => prefetchHubChunk('logs-metrics')}
+              onFocus={() => prefetchHubChunk('logs-metrics')}
+              className={cn(
+                'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none motion-safe:transition-colors motion-safe:duration-150 focus-visible:ring-2 focus-visible:ring-harpia-rust motion-reduce:transition-none',
+                !isProjectMode && activeHubId === 'logs-metrics'
+                  ? 'bg-harpia-rust-soft font-medium text-foreground ring-1 ring-harpia-rust-ring'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              )}
+            >
+              <Activity
+                aria-hidden="true"
+                className={cn(
+                  'size-4 shrink-0',
+                  !isProjectMode && activeHubId === 'logs-metrics'
+                    ? 'text-harpia-rust-ink'
+                    : 'text-muted-foreground'
+                )}
+              />
+              <span className="min-w-0 flex-1 truncate">Logs &amp; Metrics</span>
+              <span className="rounded-md border border-harpia-rust-ring bg-harpia-rust-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-harpia-rust-ink">
+                {HARPIA_CHANNEL === 'preview' ? 'PREVIEW' : 'DEV'}
+              </span>
+            </button>
+          </div>
+        ) : null}
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border/70 px-6">
-          <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-            <SlidersHorizontal className="size-3.5 shrink-0" />
+      <main
+        data-settings-card=""
+        className="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
+      >
+        <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border px-4 sm:px-6">
+          <nav
+            aria-label="Breadcrumb"
+            className="flex min-w-0 items-center gap-2 text-[13px] text-muted-foreground"
+          >
+            <SlidersHorizontal aria-hidden="true" className="size-3.5 shrink-0" />
             <span>Settings</span>
             <span aria-hidden="true">/</span>
-            <span className="truncate font-medium text-foreground">
-              {isProjectMode ? 'Project Settings' : activeHub.title}
-            </span>
-          </div>
-
-          {!isProjectMode && activeHubId !== 'quick-setup' && activeHubId !== 'harpia-hub' ? (
-            <div
-              role="tablist"
-              aria-label="Configuration depth"
-              className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={detailMode === 'quick'}
-                onClick={() => setDetailMode('quick')}
-                className={cn(
-                  'rounded-md px-3 py-1 text-xs font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#D9531E]',
-                  detailMode === 'quick'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                Quick
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={detailMode === 'detail'}
-                onClick={() => setDetailMode('detail')}
-                className={cn(
-                  'rounded-md px-3 py-1 text-xs font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#D9531E]',
-                  detailMode === 'detail'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                Detail ({hubSections.length})
-              </button>
-            </div>
-          ) : null}
+            {isProjectMode ? (
+              <>
+                <span>Projects</span>
+                {activeProjectMeta ? (
+                  <>
+                    <span aria-hidden="true">/</span>
+                    <span
+                      aria-current="page"
+                      className="truncate font-medium text-foreground"
+                    >
+                      {activeProjectMeta.title}
+                    </span>
+                  </>
+                ) : null}
+              </>
+            ) : activeHubId === 'mcp-plugins' ? (
+              <>
+                <span className="truncate">MCP &amp; Plugins</span>
+                <span aria-hidden="true">/</span>
+                <span aria-current="page" className="truncate font-medium text-foreground">
+                  {mcpPluginsView === 'plugins' ? 'Plugins' : 'MCP Servers'}
+                </span>
+              </>
+            ) : activeHubId === 'harpia-hub' ? (
+              <span aria-current="page" className="truncate font-medium text-foreground">
+                Harpia Hub
+              </span>
+            ) : activeHubId === 'harpia-cli' ? (
+              <span aria-current="page" className="truncate font-medium text-foreground">
+                Harpia CLI
+              </span>
+            ) : activeHubId === 'logs-metrics' ? (
+              <span aria-current="page" className="truncate font-medium text-foreground">
+                Logs &amp; Metrics
+              </span>
+            ) : activeHubId === 'quick-setup' || activeHubSections.length <= 1 ? (
+              <span aria-current="page" className="truncate font-medium text-foreground">
+                {activeHub.title}
+              </span>
+            ) : (
+              <>
+                <span className="truncate">{activeHub.title}</span>
+                {activeSectionMeta ? (
+                  <>
+                    <span aria-hidden="true">/</span>
+                    <span aria-current="page" className="truncate font-medium text-foreground">
+                      {activeSectionMeta.title}
+                    </span>
+                  </>
+                ) : null}
+              </>
+            )}
+          </nav>
+          <button
+            type="button"
+            onClick={openCommandPalette}
+            className="inline-flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-harpia-rust-ring/70 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-harpia-rust"
+            title="Open Command Palette"
+          >
+            <Command aria-hidden="true" className="size-3.5 text-harpia-rust-ink" />
+            <span className="hidden sm:inline">Command Palette</span>
+            {commandPaletteShortcut ? (
+              <kbd className="rounded border border-border bg-background/90 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                {commandPaletteShortcut}
+              </kbd>
+            ) : null}
+          </button>
         </header>
-
-        {!isProjectMode &&
-        activeHubId !== 'quick-setup' &&
-        activeHubId !== 'harpia-hub' &&
-        detailMode === 'detail' &&
-        hubSections.length > 1 ? (
-          <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border/50 bg-card/20 px-6 py-2">
-            {hubSections.map((section) => {
-              const Icon = section.icon
-              const isSelected = activeDetailSectionId === section.id
-              return (
-                <button
-                  key={section.id}
-                  type="button"
-                  onClick={() => handleSelectDetailSection(section.id)}
-                  className={cn(
-                    'inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#D9531E]',
-                    isSelected
-                      ? 'border-[#D9531E]/50 bg-[#D9531E]/12 text-foreground'
-                      : 'border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-                  )}
-                >
-                  <Icon className="size-3.5 shrink-0" />
-                  <span>{section.title}</span>
-                </button>
-              )
-            })}
-          </div>
-        ) : null}
 
         <div
           ref={interactions.setContentScrollNode}
-          className="min-h-0 flex-1 overflow-y-auto px-6 py-6 pb-16 [scrollbar-gutter:stable]"
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-5 pb-16 sm:px-6 sm:py-6 [scrollbar-gutter:stable]"
         >
-          <div className="mx-auto w-full max-w-[840px] space-y-6">
-            {isProjectMode ? (
-              <SettingsDetailSections context={context} sectionId={activeDetailSectionId} />
-            ) : activeHubId === 'harpia-hub' ? (
-              <HarpiaHubSettingsPane />
-            ) : activeHubId === 'quick-setup' ? (
+          <div
+            className={cn(
+              'mx-auto w-full space-y-6',
+              activeHubId === 'logs-metrics' || activeHubId === 'harpia-cli'
+                ? 'max-w-[1200px]'
+                : activeHubId === 'shortcuts' || activeHubId === 'harpia-hub'
+                  ? 'max-w-[1120px]'
+                  : 'max-w-[1060px]'
+            )}
+          >
+            {deferredPane.isProjectMode ? (
+              <Suspense
+                fallback={
+                  <DelayedSettingsPaneSkeleton variant="form" label="Loading project settings" />
+                }
+              >
+                <LazySettingsDetailSections
+                  context={context}
+                  sectionId={deferredPane.activeDetailSectionId}
+                />
+              </Suspense>
+            ) : deferredPane.activeHubId === 'harpia-hub' ? (
+              <Suspense
+                fallback={
+                  <DelayedSettingsPaneSkeleton variant="form" label="Loading Harpia Hub" />
+                }
+              >
+                <LazyHarpiaHubSettingsPane />
+              </Suspense>
+            ) : deferredPane.activeHubId === 'mcp-plugins' ? (
+              <Suspense
+                fallback={
+                  <DelayedSettingsPaneSkeleton
+                    variant={deferredPane.mcpPluginsView === 'mcp' ? 'mcp' : 'plugins'}
+                    label={
+                      deferredPane.mcpPluginsView === 'mcp'
+                        ? 'Loading MCP servers'
+                        : 'Loading plugins'
+                    }
+                  />
+                }
+              >
+                <LazyMcpPluginsHubPage activeView={deferredPane.mcpPluginsView} />
+              </Suspense>
+            ) : deferredPane.activeHubId === 'harpia-cli' ? (
+              <Suspense
+                fallback={
+                  <DelayedSettingsPaneSkeleton variant="cli" label="Loading Harpia CLI" />
+                }
+              >
+                <LazyHarpiaCliSettingsPage />
+              </Suspense>
+            ) : SHOW_LOGS_METRICS &&
+              deferredPane.activeHubId === 'logs-metrics' &&
+              LazyLogsMetricsPane ? (
+              <Suspense
+                fallback={
+                  <DelayedSettingsPaneSkeleton
+                    variant="metrics"
+                    label="Loading logs and metrics"
+                  />
+                }
+              >
+                <LazyLogsMetricsPane />
+              </Suspense>
+            ) : deferredPane.activeHubId === 'quick-setup' ? (
               <>
                 <div className="space-y-1">
                   <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                    {activeHub.title}
+                    {getHubById('quick-setup').title}
                   </h1>
-                  <p className="text-sm text-muted-foreground">{activeHub.description}</p>
+                  <p className="text-sm text-muted-foreground">
+                    Essentials first. Everything else lives in the sidebar.
+                  </p>
                 </div>
-                <SettingsQuickSetupPanel
-                  context={context}
-                  layout="cards"
-                  onOpenHubDetail={handleOpenHubDetail}
-                />
-              </>
-            ) : detailMode === 'quick' ? (
-              <>
-                <div className="space-y-1">
-                  <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                    {activeHub.title}
-                  </h1>
-                  <p className="text-sm text-muted-foreground">{activeHub.description}</p>
-                </div>
-                <SettingsHubQuickPanel
-                  hubId={activeHubId}
-                  context={context}
-                  sections={hubSections}
-                  onOpenDetailSection={(sectionId) => {
-                    handleSelectDetailSection(sectionId)
-                    setDetailMode('detail')
-                  }}
-                />
+                <Suspense
+                  fallback={
+                    <DelayedSettingsPaneSkeleton
+                      variant="quick-setup"
+                      label="Loading quick setup"
+                    />
+                  }
+                >
+                  <LazyQuickSetupPanel
+                    context={context}
+                    onOpenHub={handleOpenHub}
+                    onOpenHubDetail={handleSelectChildSection}
+                  />
+                </Suspense>
               </>
             ) : (
-              <SettingsDetailSections context={context} sectionId={activeDetailSectionId} />
+              <Suspense
+                fallback={
+                  <DelayedSettingsPaneSkeleton
+                    variant={resolveSettingsSkeletonVariant(deferredPane.activeDetailSectionId)}
+                    label="Loading settings section"
+                  />
+                }
+              >
+                <LazySettingsDetailSections
+                  context={context}
+                  sectionId={deferredPane.activeDetailSectionId}
+                />
+              </Suspense>
             )}
           </div>
         </div>

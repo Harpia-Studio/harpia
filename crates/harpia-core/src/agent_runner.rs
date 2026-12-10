@@ -8,7 +8,12 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent_runtime::{NormalizedAgentEvent, parse_structured_agent_line};
+use crate::agent_runtime::{
+    AntigravityWorkflowPhase, NormalizedAgentEvent, detect_workflow_log_terminal_state,
+    extract_declared_workflow_phases, parse_antigravity_workflow_log, parse_structured_agent_line,
+    resolve_antigravity_task_log_path, resolve_antigravity_task_log_path_with_base,
+    truncate_tool_output,
+};
 
 /// ACP JSON-RPC 2.0 request envelope for stdio/socket agent servers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -168,13 +173,76 @@ struct RunningChild {
     child: Arc<Mutex<Child>>,
 }
 
+/// Reads one line from `reader` into `out` capped at `max_bytes` (draining any excess bytes up to `\n`
+/// without buffering them) so a malformed or multi-hundred-MB single line can never exhaust memory.
+fn read_line_capped<R: BufRead>(
+    reader: &mut R,
+    out: &mut String,
+    max_bytes: usize,
+) -> std::io::Result<usize> {
+    out.clear();
+    let mut total_read = 0usize;
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            break;
+        }
+        if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
+            let take_len = nl_pos + 1;
+            if buf.len() < max_bytes {
+                let allow = (max_bytes - buf.len()).min(take_len);
+                buf.extend_from_slice(&available[..allow]);
+            }
+            reader.consume(take_len);
+            total_read += take_len;
+            break;
+        }
+        let avail_len = available.len();
+        if buf.len() < max_bytes {
+            let allow = (max_bytes - buf.len()).min(avail_len);
+            buf.extend_from_slice(&available[..allow]);
+        }
+        reader.consume(avail_len);
+        total_read += avail_len;
+    }
+    if total_read > 0 {
+        out.push_str(&String::from_utf8_lossy(&buf));
+        while out.ends_with('\n') || out.ends_with('\r') {
+            out.pop();
+        }
+    }
+    Ok(total_read)
+}
+
 /// Supervises live structured agent subprocesses, parses JSONL streams, and tracks usage/rate-limits.
 #[derive(Default)]
 pub struct AgentProcessSupervisor {
     next_run_id: AtomicU64,
     active: Mutex<HashMap<String, RunningChild>>,
+    workflow_watchers: Mutex<HashMap<String, HashMap<String, Arc<AtomicBool>>>>,
     usage: Mutex<HashMap<String, ProviderUsageBucket>>,
     rate_limits: Mutex<HashMap<String, RateLimitWindow>>,
+}
+
+impl Drop for AgentProcessSupervisor {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.workflow_watchers.lock() {
+            for (_, map) in guard.drain() {
+                for (_, flag) in map {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        if let Ok(mut guard) = self.active.lock() {
+            for (_, entry) in guard.drain() {
+                entry.cancelled.store(true, Ordering::SeqCst);
+                if let Ok(mut child) = entry.child.lock() {
+                    let _ = child.kill();
+                }
+            }
+        }
+    }
 }
 
 impl AgentProcessSupervisor {
@@ -189,14 +257,28 @@ impl AgentProcessSupervisor {
             .unwrap_or_default()
     }
 
+    fn stop_session_watchers(&self, session_id: &str) -> bool {
+        let mut stopped_any = false;
+        if let Ok(mut guard) = self.workflow_watchers.lock()
+            && let Some(map) = guard.remove(session_id)
+        {
+            for (_, flag) in map {
+                flag.store(true, Ordering::SeqCst);
+                stopped_any = true;
+            }
+        }
+        stopped_any
+    }
+
     pub fn cancel_session(&self, session_id: &str) -> Result<bool, String> {
+        let stopped_watchers = self.stop_session_watchers(session_id);
         let removed = self
             .active
             .lock()
             .map_err(|_| "agent supervisor lock poisoned".to_owned())?
             .remove(session_id);
         let Some(entry) = removed else {
-            return Ok(false);
+            return Ok(stopped_watchers);
         };
         entry.cancelled.store(true, Ordering::SeqCst);
         if let Ok(mut child) = entry.child.lock() {
@@ -259,14 +341,14 @@ impl AgentProcessSupervisor {
     }
 
     /// Spawns a structured CLI command in `cwd`, streams stdout lines through `parse_structured_agent_line`,
-    /// and invokes `on_event` for each parsed event until exit.
+    /// tails live Antigravity `run_workflow` task logs while active, and invokes `on_event` until exit.
     pub fn spawn_structured_turn<F>(
         self: &Arc<Self>,
         req: StructuredTurnRequest<'_>,
         on_event: F,
     ) -> Result<ActiveAgentRunInfo, String>
     where
-        F: Fn(NormalizedAgentEvent) + Send + 'static,
+        F: Fn(NormalizedAgentEvent) + Send + Sync + 'static,
     {
         let mut cmd = Command::new(req.program);
         cmd.args(req.args)
@@ -323,8 +405,12 @@ impl AgentProcessSupervisor {
         let stderr_handle = stderr.map(|err_pipe| {
             let tail_buf = Arc::clone(&stderr_tail);
             std::thread::spawn(move || {
-                let reader = BufReader::new(err_pipe);
-                for line in reader.lines().map_while(Result::ok) {
+                const MAX_STDERR_LINE_BYTES: usize = 64 * 1024;
+                let mut reader = BufReader::new(err_pipe);
+                let mut line = String::with_capacity(1024);
+                while read_line_capped(&mut reader, &mut line, MAX_STDERR_LINE_BYTES).unwrap_or(0)
+                    > 0
+                {
                     if let Ok(mut buf) = tail_buf.lock() {
                         if !buf.is_empty() {
                             buf.push('\n');
@@ -335,6 +421,9 @@ impl AgentProcessSupervisor {
                             let safe_start = buf.ceil_char_boundary(drain_to);
                             buf.drain(..safe_start);
                         }
+                    }
+                    if line.capacity() > 16 * 1024 {
+                        line = String::with_capacity(1024);
                     }
                 }
             })
@@ -351,14 +440,30 @@ impl AgentProcessSupervisor {
                     .and_then(|g| g.get(sid).map(|r| r.run_id == run_id))
                     .unwrap_or(false)
         };
+        let cwd_buf = req.cwd.to_path_buf();
+        let agy_data_dir_override: Option<std::path::PathBuf> = req
+            .env_vars
+            .iter()
+            .find(|(k, _)| k == "HARPIA_AGY_DATA_DIR")
+            .map(|(_, v)| v.trim())
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from);
+        let on_event: Arc<dyn Fn(NormalizedAgentEvent) + Send + Sync> = Arc::new(on_event);
         std::thread::spawn(move || {
+            const MAX_STDOUT_LINE_BYTES: usize = 2 * 1024 * 1024;
+            let mut workflow_watchers: HashMap<String, Arc<AtomicBool>> = HashMap::new();
+            let mut workflow_declared_phases: HashMap<String, Vec<String>> = HashMap::new();
+            let mut had_terminal_error = false;
             if let Some(out) = stdout {
-                let reader = BufReader::new(out);
-                for line in reader.lines().map_while(Result::ok) {
+                let mut reader = BufReader::with_capacity(64 * 1024, out);
+                let mut line = String::with_capacity(4096);
+                while read_line_capped(&mut reader, &mut line, MAX_STDOUT_LINE_BYTES).unwrap_or(0)
+                    > 0
+                {
                     if !is_current_run(&sup, &session_id) {
                         break;
                     }
-                    if let Some(evt) = parse_structured_agent_line(&agent_id, &line) {
+                    if let Some(mut evt) = parse_structured_agent_line(&agent_id, &line) {
                         if evt.input_tokens > 0 || evt.output_tokens > 0 || evt.cached_tokens > 0 {
                             sup.record_usage(
                                 &agent_id,
@@ -367,8 +472,326 @@ impl AgentProcessSupervisor {
                                 evt.cached_tokens,
                             );
                         }
+                        if evt.kind == "step_ignored" {
+                            line.clear();
+                            if line.capacity() > 64 * 1024 {
+                                line = String::with_capacity(4096);
+                            }
+                            continue;
+                        }
+                        if evt.kind == "turn_error" {
+                            had_terminal_error = true;
+                        }
+                        if evt.kind == "workflow_start"
+                            && let Some(data) = evt.data.as_mut()
+                        {
+                            let call_id = data
+                                .get("callId")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_owned();
+                            let conv_id = data
+                                .get("conversationId")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_owned();
+                            let step_index =
+                                data.get("stepIndex").and_then(|v| v.as_u64()).unwrap_or(0);
+                            let description = data
+                                .get("description")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Workflow")
+                                .to_owned();
+                            let mut declared_phases: Vec<String> = data
+                                .get("declaredPhases")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|x| x.as_str().map(ToOwned::to_owned))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            if declared_phases.is_empty()
+                                && let Some(script_path) =
+                                    data.get("scriptPath").and_then(|v| v.as_str())
+                            {
+                                let script_p = Path::new(script_path);
+                                let full_script_path = if script_p.is_absolute() {
+                                    script_p.to_path_buf()
+                                } else {
+                                    cwd_buf.join(script_p)
+                                };
+                                let allowed_script = std::fs::canonicalize(&full_script_path)
+                                    .ok()
+                                    .filter(|canon| {
+                                        let in_cwd = std::fs::canonicalize(&cwd_buf)
+                                            .ok()
+                                            .is_some_and(|base| canon.starts_with(&base));
+                                        let in_agy = agy_data_dir_override
+                                            .as_deref()
+                                            .and_then(|d| std::fs::canonicalize(d).ok())
+                                            .is_some_and(|base| canon.starts_with(&base));
+                                        (in_cwd || in_agy)
+                                            && std::fs::metadata(canon)
+                                                .map(|m| m.is_file())
+                                                .unwrap_or(false)
+                                    });
+                                if let Some(safe_path) = allowed_script
+                                    && let Ok(mut file) = std::fs::File::open(&safe_path)
+                                {
+                                    use std::io::Read as _;
+                                    let mut buf = String::new();
+                                    let _ = file.by_ref().take(65_536).read_to_string(&mut buf);
+                                    declared_phases = extract_declared_workflow_phases(&buf);
+                                    if !declared_phases.is_empty()
+                                        && let Some(obj) = data.as_object_mut()
+                                    {
+                                        let pending_phases: Vec<AntigravityWorkflowPhase> =
+                                            declared_phases
+                                                .iter()
+                                                .map(|name| AntigravityWorkflowPhase {
+                                                    name: name.clone(),
+                                                    status: "pending".to_owned(),
+                                                    logs: Vec::new(),
+                                                    agents: Vec::new(),
+                                                })
+                                                .collect();
+                                        obj.insert(
+                                            "declaredPhases".to_owned(),
+                                            serde_json::json!(declared_phases),
+                                        );
+                                        obj.insert(
+                                            "phases".to_owned(),
+                                            serde_json::json!(pending_phases),
+                                        );
+                                    }
+                                }
+                            }
+                            if !call_id.is_empty() && !workflow_watchers.contains_key(&call_id) {
+                                workflow_declared_phases
+                                    .insert(call_id.clone(), declared_phases.clone());
+                                let resolved_log_path = agy_data_dir_override
+                                    .as_deref()
+                                    .and_then(|base| {
+                                        resolve_antigravity_task_log_path_with_base(
+                                            base, &conv_id, step_index,
+                                        )
+                                    })
+                                    .or_else(|| {
+                                        resolve_antigravity_task_log_path(&conv_id, step_index)
+                                    });
+                                if let Some(log_path) = resolved_log_path {
+                                    let stop_flag = Arc::new(AtomicBool::new(false));
+                                    workflow_watchers
+                                        .insert(call_id.clone(), Arc::clone(&stop_flag));
+                                    if let Ok(mut guard) = sup.workflow_watchers.lock() {
+                                        let entry = guard.entry(session_id.clone()).or_default();
+                                        if let Some(prev) =
+                                            entry.insert(call_id.clone(), Arc::clone(&stop_flag))
+                                        {
+                                            prev.store(true, Ordering::SeqCst);
+                                        }
+                                    }
+                                    let emit_cb = Arc::clone(&on_event);
+                                    let watch_adapter = agent_id.clone();
+                                    let watch_call_id = call_id.clone();
+                                    let watch_conv_id = conv_id.clone();
+                                    let watch_desc = description.clone();
+                                    let watch_cancelled = Arc::clone(&cancelled);
+                                    let watch_sup = Arc::clone(&sup);
+                                    let watch_session_id = session_id.clone();
+                                    let log_path_str = log_path.to_string_lossy().into_owned();
+                                    std::thread::spawn(move || {
+                                        const MAX_WORKFLOW_LOG_BYTES: u64 = 512 * 1024;
+                                        let mut last_len: u64 = 0;
+                                        let mut last_mtime: Option<std::time::SystemTime> = None;
+                                        let mut idle_polls: u32 = 0;
+                                        let started = std::time::Instant::now();
+                                        let max_watch = Duration::from_secs(15 * 60);
+                                        while !stop_flag.load(Ordering::SeqCst)
+                                            && !watch_cancelled.load(Ordering::SeqCst)
+                                            && started.elapsed() < max_watch
+                                        {
+                                            let mut changed = false;
+                                            if let Ok(meta) = std::fs::metadata(&log_path) {
+                                                let len = meta.len();
+                                                let mtime = meta.modified().ok();
+                                                if len > 0
+                                                    && (len != last_len || mtime != last_mtime)
+                                                    && let Ok(mut f) =
+                                                        std::fs::File::open(&log_path)
+                                                {
+                                                    use std::io::{Read as _, Seek as _, SeekFrom};
+                                                    let mut buf = Vec::with_capacity(
+                                                        len.min(MAX_WORKFLOW_LOG_BYTES) as usize,
+                                                    );
+                                                    if len > MAX_WORKFLOW_LOG_BYTES {
+                                                        let _ = f.seek(SeekFrom::Start(
+                                                            len - MAX_WORKFLOW_LOG_BYTES,
+                                                        ));
+                                                    }
+                                                    if f.take(MAX_WORKFLOW_LOG_BYTES)
+                                                        .read_to_end(&mut buf)
+                                                        .is_ok()
+                                                    {
+                                                        last_len = len;
+                                                        last_mtime = mtime;
+                                                        let content = String::from_utf8_lossy(&buf);
+                                                        if !content.is_empty()
+                                                            && !stop_flag.load(Ordering::SeqCst)
+                                                            && !watch_cancelled
+                                                                .load(Ordering::SeqCst)
+                                                        {
+                                                            changed = true;
+                                                            let (is_completed, is_failed) =
+                                                                detect_workflow_log_terminal_state(
+                                                                    &content,
+                                                                );
+                                                            let parsed =
+                                                                parse_antigravity_workflow_log(
+                                                                    &content,
+                                                                    &declared_phases,
+                                                                    is_completed,
+                                                                    is_failed,
+                                                                );
+                                                            let (evt_kind, state_str) = if is_failed
+                                                            {
+                                                                ("workflow_error", "failed")
+                                                            } else if is_completed {
+                                                                ("workflow_done", "completed")
+                                                            } else {
+                                                                ("workflow_update", "running")
+                                                            };
+                                                            let mut payload = serde_json::json!({
+                                                                "callId": watch_call_id,
+                                                                "conversationId": watch_conv_id,
+                                                                "stepIndex": step_index,
+                                                                "description": watch_desc,
+                                                                "state": state_str,
+                                                                "currentPhase": parsed.current_phase,
+                                                                "phases": parsed.phases,
+                                                                "agents": parsed.agents,
+                                                                "logs": parsed.logs,
+                                                                "output": parsed.output,
+                                                                "logPath": log_path_str,
+                                                            });
+                                                            if (is_completed || is_failed)
+                                                                && let Some(obj) =
+                                                                    payload.as_object_mut()
+                                                            {
+                                                                obj.insert(
+                                                                    "rawOutput".to_owned(),
+                                                                    serde_json::json!(
+                                                                        truncate_tool_output(
+                                                                            content.as_ref()
+                                                                        )
+                                                                    ),
+                                                                );
+                                                            }
+                                                            emit_cb(NormalizedAgentEvent {
+                                                                adapter: watch_adapter.clone(),
+                                                                kind: evt_kind.to_owned(),
+                                                                text: None,
+                                                                input_tokens: 0,
+                                                                output_tokens: 0,
+                                                                cached_tokens: 0,
+                                                                data: Some(payload),
+                                                            });
+                                                            if is_completed || is_failed {
+                                                                break;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if changed {
+                                                idle_polls = 0;
+                                            } else {
+                                                idle_polls = idle_polls.saturating_add(1);
+                                            }
+                                            let sleep_ms = if idle_polls < 5 { 200 } else { 500 };
+                                            std::thread::sleep(Duration::from_millis(sleep_ms));
+                                        }
+                                        if let Ok(mut guard) = watch_sup.workflow_watchers.lock()
+                                            && let Some(map) = guard.get_mut(&watch_session_id)
+                                        {
+                                            if map
+                                                .get(&watch_call_id)
+                                                .is_some_and(|f| Arc::ptr_eq(f, &stop_flag))
+                                            {
+                                                map.remove(&watch_call_id);
+                                            }
+                                            if map.is_empty() {
+                                                guard.remove(&watch_session_id);
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                        } else if (evt.kind == "workflow_done" || evt.kind == "workflow_error")
+                            && let Some(data) = evt.data.as_mut()
+                        {
+                            let call_id = data
+                                .get("callId")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_owned();
+                            if let Some(stop_flag) = workflow_watchers.remove(&call_id) {
+                                stop_flag.store(true, Ordering::SeqCst);
+                            }
+                            if let Ok(mut guard) = sup.workflow_watchers.lock()
+                                && let Some(map) = guard.get_mut(&session_id)
+                            {
+                                if let Some(flag) = map.remove(&call_id) {
+                                    flag.store(true, Ordering::SeqCst);
+                                }
+                                if map.is_empty() {
+                                    guard.remove(&session_id);
+                                }
+                            }
+                            if let Some(declared) = workflow_declared_phases.remove(&call_id)
+                                && !declared.is_empty()
+                                && let Some(obj) = data.as_object_mut()
+                            {
+                                // Preserve the full untruncated parse from agent_runtime.rs; only append any
+                                // declared phases that were never reached so they still appear in the sidebar.
+                                let existing_phases = obj
+                                    .entry("phases".to_owned())
+                                    .or_insert_with(|| serde_json::json!([]));
+                                if let Some(arr) = existing_phases.as_array_mut() {
+                                    let seen: std::collections::HashSet<String> = arr
+                                        .iter()
+                                        .filter_map(|p| {
+                                            p.get("name")
+                                                .and_then(|v| v.as_str())
+                                                .map(ToOwned::to_owned)
+                                        })
+                                        .collect();
+                                    for name in declared {
+                                        if !seen.contains(&name) {
+                                            arr.push(serde_json::json!(AntigravityWorkflowPhase {
+                                                name,
+                                                status: "pending".to_owned(),
+                                                logs: Vec::new(),
+                                                agents: Vec::new(),
+                                            }));
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         on_event(evt);
                     } else if !line.trim().is_empty() {
+                        let trimmed = line.trim();
+                        if agent_id == "antigravity"
+                            && trimmed.starts_with("root agent idle; waiting for ")
+                        {
+                            line.clear();
+                            if line.capacity() > 64 * 1024 {
+                                line = String::with_capacity(4096);
+                            }
+                            continue;
+                        }
                         on_event(NormalizedAgentEvent {
                             adapter: agent_id.clone(),
                             kind: "text".to_owned(),
@@ -376,9 +799,23 @@ impl AgentProcessSupervisor {
                             input_tokens: 0,
                             output_tokens: 0,
                             cached_tokens: 0,
+                            data: None,
                         });
                     }
+                    line.clear();
+                    if line.capacity() > 64 * 1024 {
+                        line = String::with_capacity(4096);
+                    }
                 }
+            }
+            // Keep background workflow log watchers alive across turn completion so
+            // backgrounded workflows still transition to `workflow_done` when their log finishes.
+            // They self-terminate on terminal log line, session cancel, or 15m TTL.
+            if cancelled.load(Ordering::SeqCst) {
+                for (_, stop_flag) in workflow_watchers.drain() {
+                    stop_flag.store(true, Ordering::SeqCst);
+                }
+                sup.stop_session_watchers(&session_id);
             }
             // Poll try_wait under short lock acquisitions so cancel_session/supersede never deadlocks on Mutex<Child>.
             let exit_ok = loop {
@@ -395,8 +832,16 @@ impl AgentProcessSupervisor {
                 }
                 std::thread::sleep(Duration::from_millis(10));
             };
-            if let Some(handle) = stderr_handle {
+            if !cancelled.load(Ordering::SeqCst)
+                && let Some(handle) = stderr_handle
+            {
                 let _ = handle.join();
+            }
+            if !exit_ok {
+                for (_, stop_flag) in workflow_watchers.drain() {
+                    stop_flag.store(true, Ordering::SeqCst);
+                }
+                sup.stop_session_watchers(&session_id);
             }
             let removed_self = sup
                 .active
@@ -412,6 +857,9 @@ impl AgentProcessSupervisor {
                 .unwrap_or(false);
             let still_current = removed_self && !cancelled.load(Ordering::SeqCst);
             if !still_current {
+                return;
+            }
+            if !exit_ok && had_terminal_error {
                 return;
             }
             let err_text = if exit_ok {
@@ -434,6 +882,7 @@ impl AgentProcessSupervisor {
                 input_tokens: 0,
                 output_tokens: 0,
                 cached_tokens: 0,
+                data: None,
             });
         });
 
@@ -626,5 +1075,244 @@ mod tests {
         assert!(captured.iter().any(|e| e.kind == "turn_complete"));
         assert!(!captured.iter().any(|e| e.kind == "turn_error"));
         assert!(sup.list_active().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_structured_turn_tails_live_antigravity_workflow_log_and_suppresses_idle_noise() {
+        let tmp_base = std::env::temp_dir().join(format!("harpia-agy-wf-{}", uuid::Uuid::new_v4()));
+        let conv_id = "conv-live-wf";
+        let tasks_dir = tmp_base
+            .join("brain")
+            .join(conv_id)
+            .join(".system_generated")
+            .join("tasks");
+        assert!(std::fs::create_dir_all(&tasks_dir).is_ok());
+        let log_file = tasks_dir.join("task-7.log");
+
+        let sup = Arc::new(AgentProcessSupervisor::new());
+        let events = Arc::new(Mutex::new(Vec::<NormalizedAgentEvent>::new()));
+        let ev_clone = Arc::clone(&events);
+
+        let init_json = serde_json::json!({
+            "event": "init",
+            "conversation_id": conv_id,
+            "init": { "model": "Gemini 4 Neon (Medium)" }
+        })
+        .to_string();
+        let active_json = serde_json::json!({
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": conv_id,
+                "step_index": 7,
+                "state": "ACTIVE",
+                "step_type": "tool",
+                "tool_name": "run_workflow",
+                "tool_info": {
+                    "name": "run_workflow",
+                    "parameters": {
+                        "Description": "Live Plan",
+                        "Script": "phase(\"Investigate\")\nphase(\"Finalize\")"
+                    }
+                }
+            }
+        })
+        .to_string();
+        let done_json = serde_json::json!({
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": conv_id,
+                "step_index": 7,
+                "state": "DONE",
+                "step_type": "tool",
+                "tool_name": "run_workflow",
+                "duration_seconds": 1.1,
+                "tool_info": {
+                    "name": "run_workflow",
+                    "parameters": { "Description": "Live Plan" },
+                    "output": "Logs:\n- [phase] Investigate\n- [agent:self] Worker 1: done (w-1): \"ok\"\n- [phase] Finalize\n- done all\nOutput:\n[\"ok\"]"
+                }
+            }
+        })
+        .to_string();
+
+        let script = format!(
+            "printf '%s\\n' '{init_json}'\n\
+             printf '%s\\n' '{active_json}'\n\
+             printf -- '- [phase] Investigate\\n- [agent:self] Worker 1: done (w-1): \"ok\"\\n' > \"{log_path}\"\n\
+             printf 'root agent idle; waiting for 1 background task(s) to finish\\n'\n\
+             sleep 0.6\n\
+             printf -- '- [phase] Finalize\\n- done all\\nOutput:\\n[\"ok\"]\\n' >> \"{log_path}\"\n\
+             sleep 0.5\n\
+             printf '%s\\n' '{done_json}'\n",
+            log_path = log_file.display()
+        );
+        let args = vec!["-c".to_owned(), script];
+        let env_vars = vec![(
+            "HARPIA_AGY_DATA_DIR".to_owned(),
+            tmp_base.to_string_lossy().into_owned(),
+        )];
+        let spawned = sup.spawn_structured_turn(
+            StructuredTurnRequest {
+                session_id: "agy-live-1",
+                agent_id: "antigravity",
+                program: "sh",
+                args: &args,
+                cwd: Path::new("/tmp"),
+                env_vars: &env_vars,
+            },
+            move |e| {
+                if let Ok(mut g) = ev_clone.lock() {
+                    g.push(e);
+                }
+            },
+        );
+        assert!(spawned.is_ok());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        while std::time::Instant::now() < deadline {
+            if events
+                .lock()
+                .map(|g| g.iter().any(|e| e.kind == "turn_complete"))
+                .unwrap_or(false)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+
+        let captured = events.lock().map(|g| g.clone()).unwrap_or_default();
+        assert!(captured.iter().any(|e| e.kind == "workflow_start"));
+        let live_updates: Vec<_> = captured
+            .iter()
+            .filter(|e| e.kind == "workflow_update")
+            .collect();
+        assert!(
+            !live_updates.is_empty(),
+            "expected at least one live workflow_update from task-7.log, got: {captured:?}"
+        );
+        assert!(captured.iter().any(|e| e.kind == "workflow_done"));
+        assert!(
+            !captured.iter().any(|e| {
+                e.kind == "text"
+                    && e.text
+                        .as_deref()
+                        .is_some_and(|t| t.contains("root agent idle"))
+            }),
+            "raw background idle line must not leak as assistant text"
+        );
+        let _ = std::fs::remove_dir_all(&tmp_base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "runs real agy CLI against live Antigravity backend"]
+    fn live_antigravity_workflow_e2e() {
+        let sup = Arc::new(AgentProcessSupervisor::new());
+        let events = Arc::new(Mutex::new(Vec::<NormalizedAgentEvent>::new()));
+        let ev_clone = Arc::clone(&events);
+
+        let prompt = r#"Call run_workflow with Description="Harpia Live E2E" and Script:
+```python
+phase("Investigate")
+log("checking workspace")
+res = await parallel(["Alpha", "Beta"], lambda x: agent(f"Reply with just {x}", schema={"type": "string"}, role=f"Investigator {x}", model="flash_lite"))
+phase("Finalize")
+log(f"done: {res}")
+print(res)
+```
+Then reply with just OK."#;
+        let args = vec![
+            "-p".to_owned(),
+            prompt.to_owned(),
+            "--output-format".to_owned(),
+            "stream-json".to_owned(),
+            "--dangerously-skip-permissions".to_owned(),
+            "--model".to_owned(),
+            "Gemini 4 Hydrogen (Low)".to_owned(),
+        ];
+        let spawned = sup.spawn_structured_turn(
+            StructuredTurnRequest {
+                session_id: "agy-real-e2e",
+                agent_id: "antigravity",
+                program: "agy",
+                args: &args,
+                cwd: Path::new("/tmp"),
+                env_vars: &[],
+            },
+            move |e| {
+                if let Ok(mut g) = ev_clone.lock() {
+                    g.push(e);
+                }
+            },
+        );
+        assert!(spawned.is_ok());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(45);
+        while std::time::Instant::now() < deadline {
+            if events
+                .lock()
+                .map(|g| {
+                    g.iter()
+                        .any(|e| e.kind == "turn_complete" || e.kind == "turn_error")
+                })
+                .unwrap_or(false)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+
+        let captured = events.lock().map(|g| g.clone()).unwrap_or_default();
+        for ev in &captured {
+            println!(
+                "[EVENT] kind={} text={:?} data={}",
+                ev.kind,
+                ev.text,
+                ev.data
+                    .as_ref()
+                    .map(|d| d.to_string())
+                    .unwrap_or_else(|| "null".to_owned())
+            );
+        }
+        assert!(captured.iter().any(|e| e.kind == "session_init"));
+        assert!(captured.iter().any(|e| e.kind == "workflow_start"));
+        assert!(captured.iter().any(|e| e.kind == "workflow_done"));
+        assert!(captured.iter().any(|e| e.kind == "turn_complete"));
+    }
+
+    #[test]
+    fn cancel_session_stops_registered_workflow_watchers() {
+        let sup = AgentProcessSupervisor::new();
+        let flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = sup.workflow_watchers.lock() {
+            guard
+                .entry("sess-watch".to_owned())
+                .or_default()
+                .insert("wf-1".to_owned(), Arc::clone(&flag));
+        }
+        let cancelled = sup.cancel_session("sess-watch");
+        assert!(cancelled.is_ok());
+        assert!(cancelled.unwrap_or(false));
+        assert!(flag.load(Ordering::SeqCst));
+        let remaining = sup
+            .workflow_watchers
+            .lock()
+            .map(|g| g.contains_key("sess-watch"))
+            .unwrap_or(true);
+        assert!(!remaining);
+    }
+
+    #[test]
+    fn read_line_capped_truncates_oversized_line_and_advances_to_next() {
+        let input = b"abcdefghij\nnext\n";
+        let mut reader = BufReader::new(&input[..]);
+        let mut out = String::new();
+        let n1 = read_line_capped(&mut reader, &mut out, 4).unwrap_or(0);
+        assert_eq!(n1, 11);
+        assert_eq!(out, "abcd");
+        let n2 = read_line_capped(&mut reader, &mut out, 16).unwrap_or(0);
+        assert_eq!(n2, 5);
+        assert_eq!(out, "next");
     }
 }

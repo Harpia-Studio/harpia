@@ -40,7 +40,7 @@ function UsageDialog({
         showCloseButton={false}
         aria-describedby={undefined}
         surface="panel"
-        className="top-[max(2rem,calc(50%-320px))] flex max-h-[min(640px,calc(100vh-4rem))] translate-y-0 flex-col overflow-hidden sm:max-w-[560px]"
+        className="top-[max(2rem,calc(50%-370px))] flex max-h-[min(740px,calc(100dvh-4rem))] translate-y-0 flex-col overflow-hidden sm:max-w-[min(740px,calc(100vw-3rem))]"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           if (returnFocusTo?.isConnected) {

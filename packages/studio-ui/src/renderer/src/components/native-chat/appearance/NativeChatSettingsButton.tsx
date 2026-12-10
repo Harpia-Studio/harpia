@@ -1,4 +1,4 @@
-import { Minus, Plus, RotateCcw, Settings } from 'lucide-react'
+import { ALargeSmall, Minus, Plus, RotateCcw } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useAppStore } from '../../../store/index'
 import { formatPrimaryShortcutLabel } from '@/lib/keyboard/useShortcutLabel'
@@ -61,7 +61,7 @@ function NativeChatSettingsMenuItems(): React.JSX.Element {
     <>
       <DropdownMenuLabel>
         <span className="flex items-center justify-between gap-4">
-          <span>{t('settings.appearance.chat.textSize', 'Text size')}</span>
+          <span>{t('settings.appearance.chat.fontSize', 'Font size')}</span>
           <span className="font-normal tabular-nums text-muted-foreground">
             {fontSize} {t('settings.appearance.chat.pixels', 'px')}
           </span>
@@ -113,31 +113,49 @@ function NativeChatSettingsMenuItems(): React.JSX.Element {
   )
 }
 
-export function NativeChatSettingsButton(): React.JSX.Element {
+export function NativeChatSettingsButton({
+  side = 'bottom',
+  onOpenChange,
+  variant = 'pane-title',
+  buttonClassName,
+  iconClassName
+}: {
+  side?: 'top' | 'bottom'
+  onOpenChange?: (open: boolean) => void
+  variant?: 'pane-title' | 'ghost'
+  buttonClassName?: string
+  iconClassName?: string
+} = {}): React.JSX.Element {
   const t = useTranslate()
-  const label = t('components.native-chat.settings', 'Chat settings')
+  const label = t('components.native-chat.fontAndSize', 'Font & size')
 
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={onOpenChange}>
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <Button
               type="button"
-              variant="pane-title"
+              variant={variant}
               size="icon-xs"
+              className={buttonClassName}
               aria-label={label}
               onClick={(event) => event.stopPropagation()}
             >
-              <Settings className="size-3" />
+              <ALargeSmall className={iconClassName ?? 'size-3.5'} />
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent side="bottom" sideOffset={4}>
+        <TooltipContent side={side} sideOffset={4}>
           {label}
         </TooltipContent>
       </Tooltip>
-      <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
+      <DropdownMenuContent
+        side={side}
+        sideOffset={6}
+        align="end"
+        onClick={(event) => event.stopPropagation()}
+      >
         <NativeChatSettingsMenuItems />
       </DropdownMenuContent>
     </DropdownMenu>

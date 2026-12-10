@@ -1,12 +1,11 @@
 import React, { useId, useMemo, useRef, useState } from 'react'
-import { Settings } from 'lucide-react'
+import { CircleUserRound } from 'lucide-react'
 import { useAppStore } from '@/store/index'
 import { cn } from '@/lib/class-names'
 import type { OrcaProfileCloudSummary } from '../../../../shared/orca-profiles/orca-profiles'
 import { useTranslate } from '@/i18n/use-translate'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { SettingsTooltipLabel } from '@/components/sidebar/chrome/SidebarSettingsHelpMenu'
 import type {
   HelpMenuController,
   SetupMilestones
@@ -90,7 +89,8 @@ export function AppRailAccountMenu({
   const [signingOut, setSigningOut] = useState(false)
 
   const settingsLabel = t('auto.components.sidebar.SidebarSettingsHelpMenu.a428c25998', 'Settings')
-  const label = account ? t('appRail.account', 'Account') : settingsLabel
+  const profileLabel = t('appRail.profile', 'Profile')
+  const label = account ? t('appRail.account', 'Account') : profileLabel
 
   const confirmSignOut = async (): Promise<void> => {
     if (signingOut) {
@@ -118,7 +118,11 @@ export function AppRailAccountMenu({
       {account.initial}
     </span>
   ) : (
-    <Settings size={APP_RAIL_ICON_SIZE} strokeWidth={APP_RAIL_ICON_STROKE_WIDTH} aria-hidden />
+    <CircleUserRound
+      size={APP_RAIL_ICON_SIZE}
+      strokeWidth={APP_RAIL_ICON_STROKE_WIDTH}
+      aria-hidden
+    />
   )
 
   return (
@@ -143,9 +147,12 @@ export function AppRailAccountMenu({
                 label={label}
                 // Setup progress shows as the menu's Milestones row; screen readers also hear it on the button.
                 aria-describedby={milestones ? setupDescriptionId : undefined}
-                active={settingsActive}
+                active={false}
                 tile={!account}
-                className={account ? 'group' : undefined}
+                className={cn(
+                  'motion-safe:transition-[color,background-color,transform] motion-safe:duration-150 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] motion-safe:active:scale-[0.94] motion-safe:data-[state=open]:scale-[1.04]',
+                  account ? 'group' : undefined
+                )}
                 tabStop={tabStop}
                 icon={face}
               />
@@ -156,7 +163,7 @@ export function AppRailAccountMenu({
               {account ? (
                 <span className="truncate">{account.name}</span>
               ) : (
-                <SettingsTooltipLabel />
+                <span>{t('appRail.profileAndHelp', 'Profile & Help')}</span>
               )}
             </span>
           </TooltipContent>

@@ -267,7 +267,7 @@ export function AgentKanbanBoard({
         />
         <div className="scrollbar-sleek flex min-h-0 flex-1 overflow-x-auto p-3">
           {/* Auto margins center the capped board and collapse during horizontal overflow. */}
-          <div className="mx-auto flex w-full max-w-[1280px] gap-3">
+          <div className="mx-auto flex w-full max-w-[1640px] gap-3.5">
             {visibleBuckets.map((bucket) => (
               <KanbanColumn
                 key={bucket}

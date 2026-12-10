@@ -1,0 +1,2112 @@
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use harpia_protocol::{
+    AgentPolicyTier, ApprovalRequestRecord, ApprovalResolveParams, ApprovalResolveResult,
+    ApprovalStatus, CallerContext, CallerKind, ControlAuditEntry, ControlAuditListParams,
+    ControlAuditOutcome, PolicyRuleEntry, SecretFillSpec, UiCommandAckParams, UiSnapshot,
+};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::storage::now_ms;
+
+/// Default lifetime of a pending human approval request (90 seconds).
+pub const DEFAULT_APPROVAL_TTL_MS: u64 = 90_000;
+/// Lifetime of a minted single-use approval grant after human approval (60 seconds).
+pub const DEFAULT_GRANT_TTL_MS: u64 = 60_000;
+/// Maximum number of retained resolved approval records in memory.
+const MAX_RETAINED_APPROVALS: usize = 256;
+/// Maximum number of live CLI/MCP audit log entries retained in memory.
+const MAX_RETAINED_AUDIT_ENTRIES: usize = 500;
+/// Maximum wait timeout for blocking wait calls (120 seconds).
+pub const MAX_WAIT_TIMEOUT_MS: u64 = 120_000;
+
+/// Sensitive setting key prefixes that require Strong 2FA approval when modified by an agent.
+const STRONG_2FA_SETTING_PREFIXES: &[&str] = &[
+    "security.",
+    "vault.",
+    "policy.",
+    "shield.",
+    "sandbox.",
+    "approval.",
+    "remote.",
+    "auth.",
+    "2fa.",
+    "pairing.",
+];
+
+/// Setting keys that are structurally forbidden (`HardDeny`) for any AI agent,
+/// even if the user tries to approve — preventing agents from disabling security controls.
+const HARD_DENY_SETTING_KEYS: &[&str] = &[
+    "security.disable_scrubber",
+    "security.disable_shield",
+    "security.disable_file_guard",
+    "security.disable_approval_gate",
+    "security.disable_audit_log",
+    "security.allow_secret_plaintext_read",
+    "vault.allow_agent_plaintext",
+    "policy.bypass_agent_control",
+];
+
+/// Declarative classification result for an RPC call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyDecision {
+    pub tier: AgentPolicyTier,
+    pub reason: String,
+}
+
+impl PolicyDecision {
+    fn new(tier: AgentPolicyTier, reason: impl Into<String>) -> Self {
+        Self {
+            tier,
+            reason: reason.into(),
+        }
+    }
+}
+
+/// Canonicalize any JSON value by recursively sorting object keys so SHA-256
+/// digests are deterministic regardless of key insertion order.
+pub fn canonicalize_json(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut sorted = BTreeMap::new();
+            for (k, v) in map {
+                sorted.insert(k.clone(), canonicalize_json(v));
+            }
+            let mut out = serde_json::Map::new();
+            for (k, v) in sorted {
+                out.insert(k, v);
+            }
+            serde_json::Value::Object(out)
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(canonicalize_json).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// Compute a deterministic SHA-256 hex digest binding `(method, canonical_params)`.
+pub fn compute_payload_sha256(method: &str, params: &serde_json::Value) -> String {
+    let canonical = canonicalize_json(params);
+    let serialized = serde_json::to_string(&canonical).unwrap_or_else(|_| "null".to_owned());
+    let mut hasher = Sha256::new();
+    hasher.update(method.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(serialized.as_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
+
+/// Constant-time byte comparison to avoid timing side-channels on tokens/2FA codes.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Generate a cryptographically random 6-digit numeric 2FA challenge code
+/// using CSPRNG bytes from UUID v4 with rejection sampling (no modulo bias).
+fn generate_2fa_code() -> String {
+    const LIMIT: u32 = 4_294_000_000; // Largest multiple of 1_000_000 below u32::MAX
+    loop {
+        let bytes = *Uuid::new_v4().as_bytes();
+        let n = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        if n < LIMIT {
+            return format!("{:06}", n % 1_000_000);
+        }
+    }
+}
+
+/// Static base policy table covering every RPC method in `HarpiaRuntime`.
+///
+/// Any method NOT present in this table fails closed to `AgentPolicyTier::HardDeny`
+/// for non-human callers.
+pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
+    // --- System & Diagnostics (Tier 0) ---
+    ("system.ping", AgentPolicyTier::AutoAllow, "liveness ping"),
+    ("system.info", AgentPolicyTier::AutoAllow, "runtime info"),
+    (
+        "diagnostics.doctor",
+        AgentPolicyTier::AutoAllow,
+        "environment doctor",
+    ),
+    (
+        "diagnostics.spans.list",
+        AgentPolicyTier::AutoAllow,
+        "read trace spans",
+    ),
+    (
+        "diagnostics.spans.record",
+        AgentPolicyTier::WorkspaceScoped,
+        "record trace span",
+    ),
+    (
+        "diagnostics.bundle.export",
+        AgentPolicyTier::RequireHumanApproval,
+        "export diagnostic bundle",
+    ),
+    (
+        "telemetry.ingest",
+        AgentPolicyTier::WorkspaceScoped,
+        "ingest local telemetry items",
+    ),
+    (
+        "telemetry.query",
+        AgentPolicyTier::AutoAllow,
+        "query local telemetry logs",
+    ),
+    (
+        "telemetry.snapshot",
+        AgentPolicyTier::AutoAllow,
+        "read local telemetry snapshot",
+    ),
+    (
+        "telemetry.clear",
+        AgentPolicyTier::RequireHumanApproval,
+        "clear local telemetry buffer",
+    ),
+    (
+        "telemetry.export",
+        AgentPolicyTier::RequireHumanApproval,
+        "export local telemetry logs",
+    ),
+    (
+        "os.bridges.status",
+        AgentPolicyTier::AutoAllow,
+        "read OS bridge status",
+    ),
+    (
+        "os.footprint",
+        AgentPolicyTier::AutoAllow,
+        "read memory footprint",
+    ),
+    (
+        "os.windows.sddl",
+        AgentPolicyTier::AutoAllow,
+        "read SDDL descriptor",
+    ),
+    (
+        "updater.policy.evaluate",
+        AgentPolicyTier::AutoAllow,
+        "evaluate updater readiness",
+    ),
+    (
+        "stats.summary",
+        AgentPolicyTier::AutoAllow,
+        "read usage stats",
+    ),
+    (
+        "stats.record",
+        AgentPolicyTier::WorkspaceScoped,
+        "record usage stat",
+    ),
+    (
+        "usage.summary",
+        AgentPolicyTier::AutoAllow,
+        "read token usage summary",
+    ),
+    (
+        "ratelimit.status",
+        AgentPolicyTier::AutoAllow,
+        "read rate limit status",
+    ),
+    (
+        "ratelimit.record",
+        AgentPolicyTier::WorkspaceScoped,
+        "record rate limit event",
+    ),
+    // --- Agent Control Plane, UI Bridge & Approvals ---
+    (
+        "control.policy.list",
+        AgentPolicyTier::AutoAllow,
+        "inspect agent control policy",
+    ),
+    (
+        "control.audit.list",
+        AgentPolicyTier::AutoAllow,
+        "list live CLI & MCP usage audit logs",
+    ),
+    (
+        "control.approval.list",
+        AgentPolicyTier::AutoAllow,
+        "list approval requests (redacted)",
+    ),
+    (
+        "control.approval.wait",
+        AgentPolicyTier::AutoAllow,
+        "wait for human approval decision",
+    ),
+    (
+        "control.approval.resolve",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may resolve approvals",
+    ),
+    (
+        "ui.state.get",
+        AgentPolicyTier::AutoAllow,
+        "read live UI snapshot",
+    ),
+    (
+        "ui.state.report",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may report live UI state",
+    ),
+    (
+        "ui.command.ack",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may acknowledge UI commands",
+    ),
+    (
+        "ui.dispatch",
+        AgentPolicyTier::WorkspaceScoped,
+        "dispatch typed UI command",
+    ),
+    (
+        "uiState.get",
+        AgentPolicyTier::AutoAllow,
+        "read persisted UI state",
+    ),
+    (
+        "uiState.save",
+        AgentPolicyTier::WorkspaceScoped,
+        "save persisted UI state",
+    ),
+    (
+        "settings.get",
+        AgentPolicyTier::AutoAllow,
+        "read non-secret settings",
+    ),
+    (
+        "settings.set",
+        AgentPolicyTier::WorkspaceScoped,
+        "update setting (key-sensitive override)",
+    ),
+    // --- Projects, Workspaces & Profiles ---
+    ("project.list", AgentPolicyTier::AutoAllow, "list projects"),
+    (
+        "project.add",
+        AgentPolicyTier::WorkspaceScoped,
+        "register project",
+    ),
+    (
+        "project.update",
+        AgentPolicyTier::WorkspaceScoped,
+        "update project",
+    ),
+    (
+        "project.upgradeToGit",
+        AgentPolicyTier::WorkspaceScoped,
+        "upgrade folder project to git",
+    ),
+    (
+        "project.remove",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove project registration",
+    ),
+    (
+        "workspace.list",
+        AgentPolicyTier::AutoAllow,
+        "list workspaces",
+    ),
+    (
+        "workspace.listDeleted",
+        AgentPolicyTier::AutoAllow,
+        "list soft-deleted workspaces",
+    ),
+    (
+        "workspace.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "create worktree workspace",
+    ),
+    (
+        "workspace.createMulti",
+        AgentPolicyTier::WorkspaceScoped,
+        "create multi-repo workspace",
+    ),
+    (
+        "workspace.members",
+        AgentPolicyTier::AutoAllow,
+        "list workspace members",
+    ),
+    (
+        "workspace.attachMember",
+        AgentPolicyTier::WorkspaceScoped,
+        "attach repo member",
+    ),
+    (
+        "workspace.detachMember",
+        AgentPolicyTier::WorkspaceScoped,
+        "detach repo member",
+    ),
+    (
+        "workspace.update",
+        AgentPolicyTier::WorkspaceScoped,
+        "update workspace metadata",
+    ),
+    (
+        "workspace.sleep",
+        AgentPolicyTier::WorkspaceScoped,
+        "sleep/wake workspace",
+    ),
+    (
+        "workspace.archive",
+        AgentPolicyTier::WorkspaceScoped,
+        "soft-delete workspace",
+    ),
+    (
+        "workspace.restore",
+        AgentPolicyTier::WorkspaceScoped,
+        "restore soft-deleted workspace",
+    ),
+    (
+        "workspace.deletePermanent",
+        AgentPolicyTier::RequireHumanApproval,
+        "permanently delete workspace",
+    ),
+    (
+        "workspace.gitStatus",
+        AgentPolicyTier::AutoAllow,
+        "read workspace git status",
+    ),
+    (
+        "workspace.spaceAnalysis",
+        AgentPolicyTier::AutoAllow,
+        "read workspace disk usage",
+    ),
+    (
+        "workspace.search",
+        AgentPolicyTier::AutoAllow,
+        "search files in workspace",
+    ),
+    (
+        "workspace.cleanup",
+        AgentPolicyTier::RequireHumanApproval,
+        "run workspace cleanup",
+    ),
+    ("profile.list", AgentPolicyTier::AutoAllow, "list profiles"),
+    (
+        "profile.create",
+        AgentPolicyTier::RequireHumanApproval,
+        "create isolated profile",
+    ),
+    (
+        "profile.switch",
+        AgentPolicyTier::RequireHumanApproval,
+        "switch active profile",
+    ),
+    // --- Terminals ---
+    (
+        "terminal.list",
+        AgentPolicyTier::AutoAllow,
+        "list terminals",
+    ),
+    (
+        "terminal.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "spawn PTY terminal",
+    ),
+    (
+        "terminal.write",
+        AgentPolicyTier::WorkspaceScoped,
+        "write to PTY terminal",
+    ),
+    (
+        "terminal.resize",
+        AgentPolicyTier::WorkspaceScoped,
+        "resize PTY terminal",
+    ),
+    (
+        "terminal.read",
+        AgentPolicyTier::AutoAllow,
+        "read terminal scrollback",
+    ),
+    (
+        "terminal.wait",
+        AgentPolicyTier::AutoAllow,
+        "wait for terminal prompt/pattern",
+    ),
+    (
+        "terminal.kill",
+        AgentPolicyTier::WorkspaceScoped,
+        "kill PTY terminal",
+    ),
+    (
+        "terminal.ports",
+        AgentPolicyTier::AutoAllow,
+        "list listening ports",
+    ),
+    (
+        "terminal.importTheme",
+        AgentPolicyTier::WorkspaceScoped,
+        "import terminal theme",
+    ),
+    (
+        "terminal.discoverConfigs",
+        AgentPolicyTier::AutoAllow,
+        "discover terminal configs",
+    ),
+    (
+        "terminal.proxy.register",
+        AgentPolicyTier::WorkspaceScoped,
+        "register worktree label proxy",
+    ),
+    (
+        "terminal.proxy.unregister",
+        AgentPolicyTier::WorkspaceScoped,
+        "unregister worktree label proxy",
+    ),
+    (
+        "terminal.proxy.list",
+        AgentPolicyTier::AutoAllow,
+        "list worktree label proxies",
+    ),
+    (
+        "terminal.proxy.start",
+        AgentPolicyTier::WorkspaceScoped,
+        "start worktree label proxy",
+    ),
+    // --- Files & Editor ---
+    (
+        "file.listDir",
+        AgentPolicyTier::AutoAllow,
+        "list workspace directory",
+    ),
+    (
+        "file.browseHostDir",
+        AgentPolicyTier::RequireHumanApproval,
+        "browse host filesystem directory outside workspace",
+    ),
+    (
+        "file.read",
+        AgentPolicyTier::AutoAllow,
+        "read workspace file",
+    ),
+    (
+        "file.write",
+        AgentPolicyTier::WorkspaceScoped,
+        "write workspace file",
+    ),
+    (
+        "file.stat",
+        AgentPolicyTier::AutoAllow,
+        "stat workspace file",
+    ),
+    (
+        "file.mkdir",
+        AgentPolicyTier::WorkspaceScoped,
+        "create directory",
+    ),
+    (
+        "file.rename",
+        AgentPolicyTier::WorkspaceScoped,
+        "rename workspace file",
+    ),
+    (
+        "file.copy",
+        AgentPolicyTier::WorkspaceScoped,
+        "copy workspace file",
+    ),
+    (
+        "file.delete",
+        AgentPolicyTier::WorkspaceScoped,
+        "delete workspace file",
+    ),
+    (
+        "editor.setDirty",
+        AgentPolicyTier::WorkspaceScoped,
+        "track dirty editor state",
+    ),
+    (
+        "editor.openExternal",
+        AgentPolicyTier::WorkspaceScoped,
+        "launch external editor",
+    ),
+    // --- Git ---
+    (
+        "git.changedFiles",
+        AgentPolicyTier::AutoAllow,
+        "list changed files",
+    ),
+    ("git.diff", AgentPolicyTier::AutoAllow, "read git diff"),
+    ("git.readBlob", AgentPolicyTier::AutoAllow, "read git blob"),
+    (
+        "git.stage",
+        AgentPolicyTier::WorkspaceScoped,
+        "stage/unstage paths",
+    ),
+    (
+        "git.commit",
+        AgentPolicyTier::WorkspaceScoped,
+        "commit staged changes",
+    ),
+    ("git.log", AgentPolicyTier::AutoAllow, "read git log"),
+    ("git.blame", AgentPolicyTier::AutoAllow, "read git blame"),
+    (
+        "git.hostedReview",
+        AgentPolicyTier::AutoAllow,
+        "detect hosted forge review info",
+    ),
+    (
+        "git.branch.list",
+        AgentPolicyTier::AutoAllow,
+        "list git branches",
+    ),
+    (
+        "git.branch.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "create git branch",
+    ),
+    (
+        "git.branch.checkout",
+        AgentPolicyTier::WorkspaceScoped,
+        "checkout git branch",
+    ),
+    (
+        "git.branch.delete",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete git branch",
+    ),
+    (
+        "git.pr.template",
+        AgentPolicyTier::AutoAllow,
+        "read PR template",
+    ),
+    (
+        "git.commit.recipe",
+        AgentPolicyTier::AutoAllow,
+        "render commit/PR recipe",
+    ),
+    ("git.fetch", AgentPolicyTier::WorkspaceScoped, "git fetch"),
+    ("git.pull", AgentPolicyTier::WorkspaceScoped, "git pull"),
+    (
+        "git.push",
+        AgentPolicyTier::RequireHumanApproval,
+        "git push to remote",
+    ),
+    (
+        "git.discard",
+        AgentPolicyTier::RequireHumanApproval,
+        "discard working tree changes",
+    ),
+    (
+        "git.rebase",
+        AgentPolicyTier::RequireHumanApproval,
+        "git rebase",
+    ),
+    (
+        "git.branchRename",
+        AgentPolicyTier::WorkspaceScoped,
+        "rename git branch",
+    ),
+    (
+        "git.upstreamStatus",
+        AgentPolicyTier::AutoAllow,
+        "read git upstream status",
+    ),
+    (
+        "git.submodules",
+        AgentPolicyTier::AutoAllow,
+        "list git submodules",
+    ),
+    (
+        "git.checkIgnored",
+        AgentPolicyTier::AutoAllow,
+        "check gitignore status",
+    ),
+    (
+        "git.commitDiff",
+        AgentPolicyTier::AutoAllow,
+        "read commit diff",
+    ),
+    (
+        "git.discoverRepos",
+        AgentPolicyTier::AutoAllow,
+        "discover git repositories",
+    ),
+    // --- Agents, Accounts, Chat & Artifacts ---
+    (
+        "agent.catalog",
+        AgentPolicyTier::AutoAllow,
+        "list agent catalog",
+    ),
+    (
+        "agent.installed",
+        AgentPolicyTier::AutoAllow,
+        "detect installed agents",
+    ),
+    (
+        "agent.launch",
+        AgentPolicyTier::WorkspaceScoped,
+        "launch agent in workspace PTY",
+    ),
+    (
+        "agent.acp.dialects",
+        AgentPolicyTier::AutoAllow,
+        "list ACP dialects",
+    ),
+    (
+        "agent.compact.evaluate",
+        AgentPolicyTier::AutoAllow,
+        "evaluate compaction threshold",
+    ),
+    (
+        "agent.hooks.plan",
+        AgentPolicyTier::AutoAllow,
+        "plan agent hooks",
+    ),
+    (
+        "acp.frame.build",
+        AgentPolicyTier::AutoAllow,
+        "build ACP frame",
+    ),
+    (
+        "voice.cleanup",
+        AgentPolicyTier::AutoAllow,
+        "clean up voice transcript",
+    ),
+    (
+        "account.list",
+        AgentPolicyTier::AutoAllow,
+        "list provider accounts (metadata)",
+    ),
+    (
+        "account.add",
+        AgentPolicyTier::RequireHumanApproval,
+        "add provider account home",
+    ),
+    (
+        "account.pause",
+        AgentPolicyTier::WorkspaceScoped,
+        "pause/resume provider account",
+    ),
+    (
+        "account.reorder",
+        AgentPolicyTier::WorkspaceScoped,
+        "reorder provider account priority",
+    ),
+    (
+        "account.remove",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove provider account",
+    ),
+    (
+        "account.switchAfterLimit",
+        AgentPolicyTier::WorkspaceScoped,
+        "switch account after rate limit",
+    ),
+    (
+        "chat.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "create chat session",
+    ),
+    (
+        "chat.list",
+        AgentPolicyTier::AutoAllow,
+        "list chat sessions",
+    ),
+    (
+        "chat.messages",
+        AgentPolicyTier::AutoAllow,
+        "read chat messages",
+    ),
+    (
+        "chat.send",
+        AgentPolicyTier::WorkspaceScoped,
+        "send chat message",
+    ),
+    (
+        "chat.setStatus",
+        AgentPolicyTier::WorkspaceScoped,
+        "set chat session status",
+    ),
+    (
+        "chat.enqueue",
+        AgentPolicyTier::WorkspaceScoped,
+        "enqueue follow-up message",
+    ),
+    (
+        "chat.queueList",
+        AgentPolicyTier::AutoAllow,
+        "list queued messages",
+    ),
+    (
+        "chat.fork",
+        AgentPolicyTier::WorkspaceScoped,
+        "fork chat session",
+    ),
+    (
+        "chat.search",
+        AgentPolicyTier::AutoAllow,
+        "search chat sessions",
+    ),
+    (
+        "chat.checkpointCreate",
+        AgentPolicyTier::WorkspaceScoped,
+        "create git rewind checkpoint",
+    ),
+    (
+        "chat.checkpointList",
+        AgentPolicyTier::AutoAllow,
+        "list rewind checkpoints",
+    ),
+    (
+        "chat.checkpointRestore",
+        AgentPolicyTier::RequireHumanApproval,
+        "restore git rewind checkpoint",
+    ),
+    (
+        "chat.activeRuns",
+        AgentPolicyTier::AutoAllow,
+        "list active chat runs",
+    ),
+    (
+        "chat.cancelTurn",
+        AgentPolicyTier::WorkspaceScoped,
+        "cancel active chat turn",
+    ),
+    (
+        "chat.runTurn",
+        AgentPolicyTier::WorkspaceScoped,
+        "run agent chat turn",
+    ),
+    (
+        "artifact.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "create artifact",
+    ),
+    (
+        "artifact.update",
+        AgentPolicyTier::WorkspaceScoped,
+        "update artifact",
+    ),
+    (
+        "artifact.list",
+        AgentPolicyTier::AutoAllow,
+        "list artifacts",
+    ),
+    (
+        "artifact.delete",
+        AgentPolicyTier::WorkspaceScoped,
+        "delete artifact",
+    ),
+    // --- Security Suite & Vault (Metadata-only reads; Strong 2FA for mutations; NEVER plaintext reads) ---
+    (
+        "vault.status",
+        AgentPolicyTier::AutoAllow,
+        "read vault posture metadata",
+    ),
+    (
+        "vault.secret.list",
+        AgentPolicyTier::AutoAllow,
+        "list secret metadata only (no values)",
+    ),
+    (
+        "vault.secret.resolve",
+        AgentPolicyTier::AutoAllow,
+        "resolve secret metadata summary only (no values)",
+    ),
+    (
+        "vault.secret.requestFromUser",
+        AgentPolicyTier::AutoAllow,
+        "request human to fill secret in protected modal",
+    ),
+    (
+        "vault.secret.set",
+        AgentPolicyTier::RequireStrong2Fa,
+        "write secret via vault (Strong 2FA required)",
+    ),
+    (
+        "vault.secret.delete",
+        AgentPolicyTier::RequireStrong2Fa,
+        "delete secret from vault (Strong 2FA required)",
+    ),
+    (
+        "vault.cli.list",
+        AgentPolicyTier::AutoAllow,
+        "list CLI vault profiles (metadata)",
+    ),
+    (
+        "vault.sandbox.status",
+        AgentPolicyTier::AutoAllow,
+        "inspect OS secret shield sandbox availability",
+    ),
+    (
+        "vault.cli.classify",
+        AgentPolicyTier::AutoAllow,
+        "classify CLI command safety",
+    ),
+    (
+        "vault.cli.add",
+        AgentPolicyTier::RequireStrong2Fa,
+        "add CLI vault profile (Strong 2FA required)",
+    ),
+    (
+        "vault.cli.run",
+        AgentPolicyTier::WorkspaceScoped,
+        "run sealed CLI command (enforces its own vault policy)",
+    ),
+    (
+        "vault.apikey.list",
+        AgentPolicyTier::AutoAllow,
+        "list API key metadata (no values)",
+    ),
+    (
+        "vault.apikey.add",
+        AgentPolicyTier::RequireStrong2Fa,
+        "add API key to vault (Strong 2FA required)",
+    ),
+    (
+        "vault.apikey.delete",
+        AgentPolicyTier::RequireStrong2Fa,
+        "delete API key from vault (Strong 2FA required)",
+    ),
+    (
+        "vault.shield.check",
+        AgentPolicyTier::AutoAllow,
+        "check file guard / secret shield",
+    ),
+    (
+        "vault.audit.list",
+        AgentPolicyTier::AutoAllow,
+        "read sealed audit log entries",
+    ),
+    (
+        "vault.keychain.status",
+        AgentPolicyTier::AutoAllow,
+        "probe OS keychain status",
+    ),
+    (
+        "vault.seatbelt.profile",
+        AgentPolicyTier::AutoAllow,
+        "generate sandbox profile",
+    ),
+    (
+        "vault.gateway.lease",
+        AgentPolicyTier::RequireStrong2Fa,
+        "mint API key gateway lease (Strong 2FA required)",
+    ),
+    (
+        "vault.sessions.search",
+        AgentPolicyTier::AutoAllow,
+        "search session vault index",
+    ),
+    // --- Orchestration, Bots, Automations & Connectors ---
+    (
+        "orchestration.run.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "create orchestration run",
+    ),
+    (
+        "orchestration.run.list",
+        AgentPolicyTier::AutoAllow,
+        "list orchestration runs",
+    ),
+    (
+        "orchestration.task.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "create orchestration task",
+    ),
+    (
+        "orchestration.task.list",
+        AgentPolicyTier::AutoAllow,
+        "list orchestration tasks",
+    ),
+    (
+        "orchestration.task.dispatch",
+        AgentPolicyTier::WorkspaceScoped,
+        "dispatch orchestration task",
+    ),
+    (
+        "orchestration.worker.done",
+        AgentPolicyTier::WorkspaceScoped,
+        "settle worker task",
+    ),
+    (
+        "orchestration.mail.send",
+        AgentPolicyTier::WorkspaceScoped,
+        "send peer mail (peer-guarded)",
+    ),
+    (
+        "orchestration.mail.list",
+        AgentPolicyTier::AutoAllow,
+        "list peer mailbox",
+    ),
+    (
+        "orchestration.gate.list",
+        AgentPolicyTier::AutoAllow,
+        "list human decision gates",
+    ),
+    (
+        "orchestration.gate.resolve",
+        AgentPolicyTier::RequireHumanApproval,
+        "resolve human decision gate",
+    ),
+    (
+        "orchestration.coordinator.step",
+        AgentPolicyTier::WorkspaceScoped,
+        "advance coordinator step",
+    ),
+    ("bot.create", AgentPolicyTier::WorkspaceScoped, "create bot"),
+    ("bot.list", AgentPolicyTier::AutoAllow, "list bots"),
+    (
+        "bot.memory.snapshot",
+        AgentPolicyTier::AutoAllow,
+        "snapshot bot memory",
+    ),
+    (
+        "bot.memory.tidy",
+        AgentPolicyTier::WorkspaceScoped,
+        "tidy bot memory",
+    ),
+    (
+        "bot.memory.undo",
+        AgentPolicyTier::WorkspaceScoped,
+        "undo bot memory tidy",
+    ),
+    (
+        "bot.item.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "create bot item",
+    ),
+    (
+        "bot.item.update",
+        AgentPolicyTier::WorkspaceScoped,
+        "update bot item",
+    ),
+    (
+        "bot.item.list",
+        AgentPolicyTier::AutoAllow,
+        "list bot items",
+    ),
+    (
+        "bot.group.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "create bot group",
+    ),
+    (
+        "bot.group.halt",
+        AgentPolicyTier::WorkspaceScoped,
+        "halt bot group",
+    ),
+    (
+        "bot.group.post",
+        AgentPolicyTier::WorkspaceScoped,
+        "post to bot group",
+    ),
+    (
+        "automation.create",
+        AgentPolicyTier::RequireHumanApproval,
+        "create automation schedule/trigger",
+    ),
+    (
+        "automation.list",
+        AgentPolicyTier::AutoAllow,
+        "list automations",
+    ),
+    (
+        "automation.tick",
+        AgentPolicyTier::WorkspaceScoped,
+        "run scheduler tick",
+    ),
+    (
+        "automation.triggerEvent",
+        AgentPolicyTier::WorkspaceScoped,
+        "trigger automation event",
+    ),
+    (
+        "automation.runs",
+        AgentPolicyTier::AutoAllow,
+        "list automation runs",
+    ),
+    (
+        "automation.run.complete",
+        AgentPolicyTier::WorkspaceScoped,
+        "complete automation run",
+    ),
+    (
+        "webhook.verifyAndIngest",
+        AgentPolicyTier::WorkspaceScoped,
+        "ingest verified webhook",
+    ),
+    (
+        "connector.config.add",
+        AgentPolicyTier::RequireHumanApproval,
+        "add external connector config",
+    ),
+    (
+        "connector.config.list",
+        AgentPolicyTier::AutoAllow,
+        "list external connectors",
+    ),
+    (
+        "connector.issue.upsert",
+        AgentPolicyTier::WorkspaceScoped,
+        "upsert cached issue",
+    ),
+    (
+        "connector.issue.list",
+        AgentPolicyTier::AutoAllow,
+        "list cached issues",
+    ),
+    (
+        "connector.jira.mdToAdf",
+        AgentPolicyTier::AutoAllow,
+        "convert Markdown to Jira ADF",
+    ),
+    (
+        "connector.jira.adfToMd",
+        AgentPolicyTier::AutoAllow,
+        "convert Jira ADF to Markdown",
+    ),
+    (
+        "wakatime.heartbeat.record",
+        AgentPolicyTier::WorkspaceScoped,
+        "record WakaTime heartbeat",
+    ),
+    (
+        "wakatime.heartbeat.list",
+        AgentPolicyTier::AutoAllow,
+        "list WakaTime heartbeats",
+    ),
+    // --- Extensions, Rules, Memory, Skills, MCP & Plugins ---
+    (
+        "extensions.discoverGlobal",
+        AgentPolicyTier::AutoAllow,
+        "discover globally installed plugin repos, skills, and MCP servers",
+    ),
+    (
+        "rules.read",
+        AgentPolicyTier::AutoAllow,
+        "read global agent rules",
+    ),
+    (
+        "rules.sync",
+        AgentPolicyTier::RequireHumanApproval,
+        "sync global agent rules across targets",
+    ),
+    (
+        "memory.write",
+        AgentPolicyTier::WorkspaceScoped,
+        "write AI memory page",
+    ),
+    (
+        "memory.read",
+        AgentPolicyTier::AutoAllow,
+        "read AI memory page",
+    ),
+    (
+        "memory.search",
+        AgentPolicyTier::AutoAllow,
+        "search AI memory",
+    ),
+    ("memory.lint", AgentPolicyTier::AutoAllow, "lint AI memory"),
+    (
+        "skills.install",
+        AgentPolicyTier::RequireHumanApproval,
+        "install skill",
+    ),
+    ("skills.list", AgentPolicyTier::AutoAllow, "list skills"),
+    (
+        "mcp.server.add",
+        AgentPolicyTier::RequireHumanApproval,
+        "register MCP server",
+    ),
+    (
+        "mcp.server.list",
+        AgentPolicyTier::AutoAllow,
+        "list MCP servers",
+    ),
+    (
+        "mcp.server.toggle",
+        AgentPolicyTier::WorkspaceScoped,
+        "enable or disable MCP server",
+    ),
+    (
+        "mcp.server.remove",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove MCP server",
+    ),
+    (
+        "mcp.sync",
+        AgentPolicyTier::RequireHumanApproval,
+        "sync MCP config across agent targets",
+    ),
+    (
+        "mcp.bridge.spec",
+        AgentPolicyTier::AutoAllow,
+        "read MCP bridge spec",
+    ),
+    (
+        "plugin.install",
+        AgentPolicyTier::RequireStrong2Fa,
+        "install plugin (Strong 2FA required)",
+    ),
+    ("plugin.list", AgentPolicyTier::AutoAllow, "list plugins"),
+    (
+        "plugin.consent",
+        AgentPolicyTier::RequireStrong2Fa,
+        "grant plugin capability (Strong 2FA required)",
+    ),
+    (
+        "plugin.revoke",
+        AgentPolicyTier::RequireHumanApproval,
+        "revoke plugin",
+    ),
+    (
+        "plugin.audit",
+        AgentPolicyTier::AutoAllow,
+        "read plugin audit trail",
+    ),
+    (
+        "plugin.source.list",
+        AgentPolicyTier::AutoAllow,
+        "list external plugin sources",
+    ),
+    (
+        "plugin.source.add",
+        AgentPolicyTier::RequireHumanApproval,
+        "add external plugin source",
+    ),
+    (
+        "plugin.source.sync",
+        AgentPolicyTier::WorkspaceScoped,
+        "sync external plugin source",
+    ),
+    (
+        "plugin.source.remove",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove external plugin source",
+    ),
+    (
+        "plugin.installFromSource",
+        AgentPolicyTier::RequireHumanApproval,
+        "install plugin from external source",
+    ),
+    (
+        "plugin.toggle",
+        AgentPolicyTier::WorkspaceScoped,
+        "enable or disable installed plugin",
+    ),
+    (
+        "plugin.uninstall",
+        AgentPolicyTier::RequireHumanApproval,
+        "uninstall plugin",
+    ),
+    // --- Remote, SSH, Pairing, WSL, VMs ---
+    (
+        "remote.ssh.add",
+        AgentPolicyTier::RequireStrong2Fa,
+        "add SSH host (Strong 2FA required)",
+    ),
+    (
+        "remote.ssh.list",
+        AgentPolicyTier::AutoAllow,
+        "list SSH hosts",
+    ),
+    (
+        "remote.ssh.verifyHostKey",
+        AgentPolicyTier::RequireStrong2Fa,
+        "pin/verify SSH host key",
+    ),
+    (
+        "remote.ssh.forwardCreate",
+        AgentPolicyTier::RequireHumanApproval,
+        "create SSH port forward",
+    ),
+    (
+        "remote.ssh.parseConfig",
+        AgentPolicyTier::AutoAllow,
+        "parse SSH config",
+    ),
+    (
+        "remote.ssh.buildArgs",
+        AgentPolicyTier::AutoAllow,
+        "build SSH argv",
+    ),
+    (
+        "remote.network.check",
+        AgentPolicyTier::AutoAllow,
+        "evaluate network source policy",
+    ),
+    (
+        "remote.pair.createInvite",
+        AgentPolicyTier::RequireStrong2Fa,
+        "create machine pairing invite",
+    ),
+    (
+        "remote.pair.accept",
+        AgentPolicyTier::RequireStrong2Fa,
+        "accept machine pairing invite",
+    ),
+    (
+        "remote.pair.list",
+        AgentPolicyTier::AutoAllow,
+        "list paired servers",
+    ),
+    (
+        "remote.pair.revoke",
+        AgentPolicyTier::RequireStrong2Fa,
+        "revoke paired server",
+    ),
+    (
+        "remote.pair.checkAllowlist",
+        AgentPolicyTier::AutoAllow,
+        "check remote RPC allowlist",
+    ),
+    (
+        "remote.wsl.canBoot",
+        AgentPolicyTier::AutoAllow,
+        "check WSL no-boot policy",
+    ),
+    (
+        "remote.wsl.mapPath",
+        AgentPolicyTier::AutoAllow,
+        "map WSL/UNC path",
+    ),
+    (
+        "remote.vm.recipeCreate",
+        AgentPolicyTier::RequireHumanApproval,
+        "create VM recipe",
+    ),
+    (
+        "remote.vm.recipeList",
+        AgentPolicyTier::AutoAllow,
+        "list VM recipes",
+    ),
+    (
+        "remote.vm.provision",
+        AgentPolicyTier::RequireHumanApproval,
+        "provision ephemeral VM",
+    ),
+    (
+        "remote.vm.transition",
+        AgentPolicyTier::RequireHumanApproval,
+        "transition VM state",
+    ),
+    (
+        "serve.service.spec",
+        AgentPolicyTier::AutoAllow,
+        "read headless service spec",
+    ),
+    // --- Browser, Emulator & Computer Use ---
+    (
+        "browser.binaries",
+        AgentPolicyTier::AutoAllow,
+        "detect browser binaries",
+    ),
+    (
+        "browser.session.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "create browser session",
+    ),
+    (
+        "browser.session.list",
+        AgentPolicyTier::AutoAllow,
+        "list browser sessions",
+    ),
+    (
+        "browser.session.navigate",
+        AgentPolicyTier::WorkspaceScoped,
+        "navigate browser session",
+    ),
+    (
+        "browser.session.close",
+        AgentPolicyTier::WorkspaceScoped,
+        "close browser session",
+    ),
+    (
+        "browser.snapshot.mask",
+        AgentPolicyTier::AutoAllow,
+        "mask sensitive browser snapshot",
+    ),
+    (
+        "browser.proxy.check",
+        AgentPolicyTier::AutoAllow,
+        "check CDP proxy headers",
+    ),
+    (
+        "emulator.lease.acquire",
+        AgentPolicyTier::WorkspaceScoped,
+        "acquire emulator lease",
+    ),
+    (
+        "emulator.lease.release",
+        AgentPolicyTier::WorkspaceScoped,
+        "release emulator lease",
+    ),
+    (
+        "emulator.lease.list",
+        AgentPolicyTier::AutoAllow,
+        "list emulator leases",
+    ),
+    (
+        "computer.capabilities",
+        AgentPolicyTier::AutoAllow,
+        "probe computer-use capabilities",
+    ),
+    (
+        "computer.guard.check",
+        AgentPolicyTier::AutoAllow,
+        "check computer-use safety guard",
+    ),
+];
+
+/// Classify an RPC call for an AI / external caller.
+///
+/// Always fails closed: any unknown method returns `AgentPolicyTier::HardDeny`.
+pub fn classify_rpc_policy(method: &str, params: &serde_json::Value) -> PolicyDecision {
+    // Structural hard-deny for any hypothetical secret plaintext read attempt.
+    let lower = method.to_ascii_lowercase();
+    if lower.contains("getsecret")
+        || lower.contains("readsecret")
+        || lower.contains("getvalue")
+        || lower.contains("unseal")
+        || lower.contains("exportsecret")
+        || lower.contains("plaintext")
+    {
+        return PolicyDecision::new(
+            AgentPolicyTier::HardDeny,
+            "reading plaintext secret values is structurally forbidden for AI agents",
+        );
+    }
+
+    // Dynamic key-level enforcement for `settings.set`.
+    if method == "settings.set" {
+        let key = params
+            .get("key")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if key.is_empty() {
+            return PolicyDecision::new(
+                AgentPolicyTier::HardDeny,
+                "settings.set requires a non-empty setting key",
+            );
+        }
+        if HARD_DENY_SETTING_KEYS.iter().any(|&k| k == key) {
+            return PolicyDecision::new(
+                AgentPolicyTier::HardDeny,
+                format!("setting '{key}' cannot be modified by AI agents"),
+            );
+        }
+        if STRONG_2FA_SETTING_PREFIXES
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
+        {
+            return PolicyDecision::new(
+                AgentPolicyTier::RequireStrong2Fa,
+                format!("sensitive setting '{key}' requires explicit Strong 2FA approval"),
+            );
+        }
+        return PolicyDecision::new(
+            AgentPolicyTier::WorkspaceScoped,
+            format!("update non-sensitive setting '{key}'"),
+        );
+    }
+
+    for &(m, tier, reason) in STATIC_RPC_POLICY_TABLE {
+        if m == method {
+            return PolicyDecision::new(tier, reason);
+        }
+    }
+
+    PolicyDecision::new(
+        AgentPolicyTier::HardDeny,
+        format!("unclassified RPC method '{method}' is denied fail-closed for agents"),
+    )
+}
+
+/// Return all declarative policy rules for `control.policy.list`.
+pub fn all_policy_rules() -> Vec<PolicyRuleEntry> {
+    STATIC_RPC_POLICY_TABLE
+        .iter()
+        .map(|&(method, tier, reason)| PolicyRuleEntry {
+            method: method.to_owned(),
+            tier,
+            reason: reason.to_owned(),
+        })
+        .collect()
+}
+
+/// Build a concise human-readable summary of a sensitive RPC request for the Approval Modal.
+pub fn summarize_rpc_request(method: &str, params: &serde_json::Value) -> String {
+    match method {
+        "settings.set" => {
+            let key = params.get("key").and_then(|v| v.as_str()).unwrap_or("?");
+            format!("Change sensitive setting '{key}'")
+        }
+        "vault.secret.set" => {
+            let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("?");
+            format!("Write Vault secret '{name}'")
+        }
+        "vault.secret.delete" => {
+            let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("?");
+            format!("Delete Vault secret '{id}'")
+        }
+        "vault.cli.add" => {
+            let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("?");
+            format!("Add CLI Vault profile '{name}'")
+        }
+        "vault.apikey.add" => {
+            let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("?");
+            format!("Add API Key '{name}' to Vault")
+        }
+        "vault.apikey.delete" => {
+            let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("?");
+            format!("Delete API Key '{id}' from Vault")
+        }
+        "workspace.deletePermanent" => {
+            let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("?");
+            format!("Permanently delete workspace '{id}'")
+        }
+        "git.push" => {
+            let ws = params
+                .get("workspaceId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("?");
+            format!("Push Git commits from workspace '{ws}'")
+        }
+        _ => format!("Invoke sensitive RPC '{method}'"),
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ApprovalEntry {
+    record: ApprovalRequestRecord,
+    grant_id: Option<String>,
+    grant_expires_at_ms: Option<u64>,
+    grant_consumed: bool,
+}
+
+#[derive(Debug, Default)]
+struct ControlInner {
+    approvals: HashMap<String, ApprovalEntry>,
+    grants_to_request: HashMap<String, String>,
+    ui_snapshot: Option<UiSnapshot>,
+    ui_acks: HashMap<String, UiCommandAckParams>,
+    audit_log: VecDeque<ControlAuditEntry>,
+}
+
+/// Thread-safe Agent Control Engine managing approval modals, single-use
+/// payload-bound grants, live UI snapshots, and UI command acknowledgements.
+#[derive(Debug, Default)]
+pub struct AgentControlEngine {
+    inner: Mutex<ControlInner>,
+    approval_cv: Condvar,
+    ui_ack_cv: Condvar,
+}
+
+impl AgentControlEngine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create a new pending approval request bound to `(method, payload_sha256)`.
+    ///
+    /// Returns `(full_record_for_human_ui, redacted_record_for_agent)`.
+    pub fn create_approval_request(
+        &self,
+        method: &str,
+        tier: AgentPolicyTier,
+        caller: &CallerContext,
+        summary: String,
+        payload_sha256: String,
+        secret_fill_spec: Option<SecretFillSpec>,
+    ) -> (ApprovalRequestRecord, ApprovalRequestRecord) {
+        let now = now_ms();
+        let requires_strong_2fa = tier == AgentPolicyTier::RequireStrong2Fa;
+        let challenge_code = if requires_strong_2fa {
+            Some(generate_2fa_code())
+        } else {
+            None
+        };
+        let record = ApprovalRequestRecord {
+            id: format!("apr-{}", Uuid::new_v4().simple()),
+            method: method.to_owned(),
+            tier,
+            caller_kind: caller.kind,
+            caller_agent: caller.agent_name.clone(),
+            caller_session_id: caller.session_id.clone(),
+            summary,
+            payload_sha256,
+            requires_strong_2fa,
+            challenge_code,
+            created_at_ms: now,
+            expires_at_ms: now.saturating_add(DEFAULT_APPROVAL_TTL_MS),
+            status: ApprovalStatus::Pending,
+            resolution_reason: None,
+            secret_fill_spec,
+        };
+
+        let mut redacted = record.clone();
+        redacted.challenge_code = None;
+
+        if let Ok(mut guard) = self.inner.lock() {
+            Self::expire_stale_locked(&mut guard, now);
+            Self::prune_old_locked(&mut guard);
+            guard.approvals.insert(
+                record.id.clone(),
+                ApprovalEntry {
+                    record: record.clone(),
+                    grant_id: None,
+                    grant_expires_at_ms: None,
+                    grant_consumed: false,
+                },
+            );
+            self.approval_cv.notify_all();
+        }
+
+        (record, redacted)
+    }
+
+    /// Resolve a pending approval request. Caller MUST be `CallerKind::HumanUi`.
+    ///
+    /// Returns `(resolve_result, updated_redacted_record, optional_secret_fill_spec)`.
+    pub fn resolve_approval(
+        &self,
+        caller: &CallerContext,
+        params: &ApprovalResolveParams,
+    ) -> Result<
+        (
+            ApprovalResolveResult,
+            ApprovalRequestRecord,
+            Option<SecretFillSpec>,
+        ),
+        String,
+    > {
+        if caller.kind != CallerKind::HumanUi {
+            return Err("only HumanUi may resolve approval requests".to_owned());
+        }
+
+        let now = now_ms();
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| "agent control lock poisoned".to_owned())?;
+        Self::expire_stale_locked(&mut guard, now);
+
+        let entry = guard
+            .approvals
+            .get_mut(&params.request_id)
+            .ok_or_else(|| format!("approval request '{}' not found", params.request_id))?;
+
+        if entry.record.status != ApprovalStatus::Pending {
+            return Err(format!(
+                "approval request '{}' is already {:?}",
+                params.request_id, entry.record.status
+            ));
+        }
+
+        if params.approve {
+            if entry.record.requires_strong_2fa {
+                let expected = entry
+                    .record
+                    .challenge_code
+                    .as_deref()
+                    .ok_or_else(|| "missing 2FA challenge code".to_owned())?;
+                let provided = params
+                    .confirmation_code
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("");
+                if !constant_time_eq(expected.as_bytes(), provided.as_bytes()) {
+                    return Err("invalid 2FA confirmation code".to_owned());
+                }
+            }
+
+            let secret_fill = entry.record.secret_fill_spec.clone();
+            if secret_fill.is_some()
+                && params
+                    .secret_value
+                    .as_deref()
+                    .map(str::is_empty)
+                    .unwrap_or(true)
+            {
+                return Err("secret value is required to approve a secret-fill request".to_owned());
+            }
+
+            let grant_id = if secret_fill.is_none() {
+                Some(format!("grt-{}", Uuid::new_v4().simple()))
+            } else {
+                None
+            };
+
+            entry.record.status = ApprovalStatus::Approved;
+            entry.record.resolution_reason = params.reason.clone();
+            entry.grant_id = grant_id.clone();
+            entry.grant_expires_at_ms = Some(now.saturating_add(DEFAULT_GRANT_TTL_MS));
+            entry.grant_consumed = false;
+
+            let mut redacted = entry.record.clone();
+            redacted.challenge_code = None;
+            let request_id = entry.record.id.clone();
+
+            if let Some(ref gid) = grant_id {
+                guard
+                    .grants_to_request
+                    .insert(gid.clone(), request_id.clone());
+            }
+
+            self.approval_cv.notify_all();
+            Ok((
+                ApprovalResolveResult {
+                    request_id,
+                    status: ApprovalStatus::Approved,
+                    grant_id,
+                    secret_stored: false,
+                },
+                redacted,
+                secret_fill,
+            ))
+        } else {
+            entry.record.status = ApprovalStatus::Denied;
+            entry.record.resolution_reason = params
+                .reason
+                .clone()
+                .or_else(|| Some("denied by user".to_owned()));
+            let mut redacted = entry.record.clone();
+            redacted.challenge_code = None;
+            let request_id = entry.record.id.clone();
+            self.approval_cv.notify_all();
+            Ok((
+                ApprovalResolveResult {
+                    request_id,
+                    status: ApprovalStatus::Denied,
+                    grant_id: None,
+                    secret_stored: false,
+                },
+                redacted,
+                None,
+            ))
+        }
+    }
+
+    /// Atomically consume a single-use approval grant, verifying that it matches
+    /// the exact `(method, payload_sha256)` and has not expired or been reused.
+    pub fn consume_approval_grant(
+        &self,
+        grant_id: &str,
+        method: &str,
+        payload_sha256: &str,
+    ) -> Result<(), String> {
+        let now = now_ms();
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| "agent control lock poisoned".to_owned())?;
+        Self::expire_stale_locked(&mut guard, now);
+
+        let request_id = guard
+            .grants_to_request
+            .get(grant_id)
+            .cloned()
+            .ok_or_else(|| "unknown or invalid approval grant".to_owned())?;
+
+        let entry = guard
+            .approvals
+            .get_mut(&request_id)
+            .ok_or_else(|| "approval grant backing request missing".to_owned())?;
+
+        if entry.record.status != ApprovalStatus::Approved {
+            return Err("approval grant is not in approved state".to_owned());
+        }
+        if entry.grant_consumed {
+            return Err("approval grant has already been consumed".to_owned());
+        }
+        if entry.grant_expires_at_ms.is_some_and(|exp| now > exp) {
+            return Err("approval grant has expired".to_owned());
+        }
+        if entry.record.method != method {
+            return Err(format!(
+                "approval grant method mismatch (expected '{}', got '{}')",
+                entry.record.method, method
+            ));
+        }
+        if !constant_time_eq(
+            entry.record.payload_sha256.as_bytes(),
+            payload_sha256.as_bytes(),
+        ) {
+            return Err("approval grant payload SHA-256 mismatch".to_owned());
+        }
+
+        entry.grant_consumed = true;
+        guard.grants_to_request.remove(grant_id);
+        Ok(())
+    }
+
+    /// List approval requests, redacting `challenge_code` for any non-human caller.
+    pub fn list_approvals(
+        &self,
+        caller: &CallerContext,
+        pending_only: bool,
+    ) -> Vec<ApprovalRequestRecord> {
+        let now = now_ms();
+        let Ok(mut guard) = self.inner.lock() else {
+            return Vec::new();
+        };
+        Self::expire_stale_locked(&mut guard, now);
+        let mut items: Vec<ApprovalRequestRecord> = guard
+            .approvals
+            .values()
+            .filter(|e| !pending_only || e.record.status == ApprovalStatus::Pending)
+            .map(|e| {
+                let mut rec = e.record.clone();
+                if caller.kind != CallerKind::HumanUi {
+                    rec.challenge_code = None;
+                }
+                rec
+            })
+            .collect();
+        items.sort_by_key(|a| std::cmp::Reverse(a.created_at_ms));
+        items
+    }
+
+    /// Returns true if any approval request is currently pending human interaction.
+    /// Used by `computer.guard.check` to block synthetic OS input on Harpia windows.
+    pub fn has_pending_approvals(&self) -> bool {
+        let now = now_ms();
+        let Ok(mut guard) = self.inner.lock() else {
+            return true; // fail closed
+        };
+        Self::expire_stale_locked(&mut guard, now);
+        guard
+            .approvals
+            .values()
+            .any(|e| e.record.status == ApprovalStatus::Pending)
+    }
+
+    /// Block until an approval request is resolved or times out.
+    pub fn wait_for_approval(
+        &self,
+        request_id: &str,
+        timeout_ms: u64,
+    ) -> Result<(ApprovalStatus, Option<String>, bool), String> {
+        let clamped_ms = timeout_ms.clamp(100, MAX_WAIT_TIMEOUT_MS);
+        let deadline = Instant::now() + Duration::from_millis(clamped_ms);
+
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| "agent control lock poisoned".to_owned())?;
+
+        loop {
+            let now = now_ms();
+            Self::expire_stale_locked(&mut guard, now);
+
+            let entry = guard
+                .approvals
+                .get(request_id)
+                .ok_or_else(|| format!("approval request '{request_id}' not found"))?;
+
+            if entry.record.status != ApprovalStatus::Pending {
+                return Ok((entry.record.status, entry.grant_id.clone(), false));
+            }
+
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return Ok((ApprovalStatus::Pending, None, true));
+            };
+            let wait_slice = remaining.min(Duration::from_millis(500));
+            let (new_guard, _) = self
+                .approval_cv
+                .wait_timeout(guard, wait_slice)
+                .map_err(|_| "agent control condvar poisoned".to_owned())?;
+            guard = new_guard;
+        }
+    }
+
+    /// Update the live UI snapshot (HumanUi only).
+    pub fn set_ui_snapshot(&self, snapshot: UiSnapshot) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.ui_snapshot = Some(snapshot);
+        }
+    }
+
+    /// Read the latest live UI snapshot.
+    pub fn get_ui_snapshot(&self) -> Option<UiSnapshot> {
+        self.inner.lock().ok().and_then(|g| g.ui_snapshot.clone())
+    }
+
+    /// Record a UI command acknowledgement from `HumanUi`.
+    pub fn record_ui_ack(&self, ack: UiCommandAckParams) {
+        if let Ok(mut guard) = self.inner.lock() {
+            if guard.ui_acks.len() > 256 {
+                guard.ui_acks.clear();
+            }
+            guard.ui_acks.insert(ack.command_id.clone(), ack);
+            self.ui_ack_cv.notify_all();
+        }
+    }
+
+    /// Wait for the UI to acknowledge a dispatched `command_id`.
+    pub fn wait_for_ui_ack(&self, command_id: &str, timeout_ms: u64) -> Option<UiCommandAckParams> {
+        let clamped_ms = timeout_ms.clamp(50, 15_000);
+        let deadline = Instant::now() + Duration::from_millis(clamped_ms);
+        let Ok(mut guard) = self.inner.lock() else {
+            return None;
+        };
+
+        loop {
+            if let Some(ack) = guard.ui_acks.remove(command_id) {
+                return Some(ack);
+            }
+            let remaining = deadline.checked_duration_since(Instant::now())?;
+            let Ok((new_guard, _)) = self.ui_ack_cv.wait_timeout(guard, remaining) else {
+                return None;
+            };
+            guard = new_guard;
+        }
+    }
+
+    /// Record a live CLI/MCP usage audit entry (bounded ring buffer, never stores secret values).
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_audit_entry(
+        &self,
+        caller: &CallerContext,
+        method: &str,
+        tier: AgentPolicyTier,
+        outcome: ControlAuditOutcome,
+        duration_ms: u64,
+        summary: String,
+        approval_grant_id: Option<String>,
+    ) -> ControlAuditEntry {
+        let entry = ControlAuditEntry {
+            id: format!("aud-{}", Uuid::new_v4().simple()),
+            timestamp_ms: now_ms(),
+            caller_kind: caller.kind,
+            caller_agent: caller.agent_name.clone(),
+            caller_session_id: caller.session_id.clone(),
+            method: method.to_owned(),
+            tier,
+            outcome,
+            duration_ms,
+            summary,
+            approval_grant_id,
+        };
+        if let Ok(mut guard) = self.inner.lock() {
+            if guard.audit_log.len() >= MAX_RETAINED_AUDIT_ENTRIES {
+                guard.audit_log.pop_back();
+            }
+            guard.audit_log.push_front(entry.clone());
+        }
+        entry
+    }
+
+    /// List live CLI/MCP audit entries (newest first).
+    pub fn list_audit_entries(&self, params: &ControlAuditListParams) -> Vec<ControlAuditEntry> {
+        let limit = usize::try_from(params.limit.unwrap_or(100))
+            .unwrap_or(100)
+            .min(MAX_RETAINED_AUDIT_ENTRIES);
+        let Ok(guard) = self.inner.lock() else {
+            return Vec::new();
+        };
+        guard
+            .audit_log
+            .iter()
+            .filter(|e| params.caller_kind.is_none_or(|k| e.caller_kind == k))
+            .filter(|e| params.outcome.is_none_or(|o| e.outcome == o))
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
+    fn expire_stale_locked(inner: &mut ControlInner, now: u64) {
+        for entry in inner.approvals.values_mut() {
+            if entry.record.status == ApprovalStatus::Pending && now > entry.record.expires_at_ms {
+                entry.record.status = ApprovalStatus::Expired;
+                entry.record.resolution_reason = Some("approval request timed out".to_owned());
+            }
+        }
+    }
+
+    fn prune_old_locked(inner: &mut ControlInner) {
+        if inner.approvals.len() <= MAX_RETAINED_APPROVALS {
+            return;
+        }
+        let mut resolved: Vec<(String, u64)> = inner
+            .approvals
+            .iter()
+            .filter(|(_, e)| e.record.status != ApprovalStatus::Pending)
+            .map(|(k, e)| (k.clone(), e.record.created_at_ms))
+            .collect();
+        resolved.sort_by_key(|(_, ts)| *ts);
+        let to_remove = inner.approvals.len().saturating_sub(MAX_RETAINED_APPROVALS);
+        for (id, _) in resolved.into_iter().take(to_remove) {
+            if let Some(removed) = inner.approvals.remove(&id)
+                && let Some(gid) = removed.grant_id
+            {
+                inner.grants_to_request.remove(&gid);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn unknown_rpc_methods_fail_closed_to_hard_deny() {
+        let d = classify_rpc_policy("totally.unknown.method", &json!({}));
+        assert_eq!(d.tier, AgentPolicyTier::HardDeny);
+    }
+
+    #[test]
+    fn plaintext_secret_reads_are_structurally_hard_denied() {
+        for m in [
+            "vault.secret.getValue",
+            "vault.secret.readSecret",
+            "vault.unseal",
+            "vault.exportSecret",
+            "vault.secret.plaintext",
+        ] {
+            let d = classify_rpc_policy(m, &json!({}));
+            assert_eq!(
+                d.tier,
+                AgentPolicyTier::HardDeny,
+                "method {m} must be HardDeny"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_set_enforces_tier_by_key_sensitivity() {
+        assert_eq!(
+            classify_rpc_policy(
+                "settings.set",
+                &json!({ "key": "appearance.theme", "value": "dark" })
+            )
+            .tier,
+            AgentPolicyTier::WorkspaceScoped
+        );
+        assert_eq!(
+            classify_rpc_policy(
+                "settings.set",
+                &json!({ "key": "vault.autoLock", "value": true })
+            )
+            .tier,
+            AgentPolicyTier::RequireStrong2Fa
+        );
+        assert_eq!(
+            classify_rpc_policy(
+                "settings.set",
+                &json!({ "key": "security.disable_scrubber", "value": true })
+            )
+            .tier,
+            AgentPolicyTier::HardDeny
+        );
+    }
+
+    #[test]
+    fn canonical_payload_hash_is_key_order_independent() {
+        let a =
+            compute_payload_sha256("vault.cli.add", &json!({ "b": 2, "a": { "y": 1, "x": 0 } }));
+        let b =
+            compute_payload_sha256("vault.cli.add", &json!({ "a": { "x": 0, "y": 1 }, "b": 2 }));
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn strong_2fa_approval_blocks_agent_resolve_and_requires_exact_code_and_payload() {
+        let engine = AgentControlEngine::new();
+        let agent = CallerContext::agent_mcp(Some("claude".into()), Some("s1".into()));
+        let human = CallerContext::human_ui();
+        let hash = compute_payload_sha256("vault.cli.add", &json!({ "name": "prod-aws" }));
+
+        let (full, redacted) = engine.create_approval_request(
+            "vault.cli.add",
+            AgentPolicyTier::RequireStrong2Fa,
+            &agent,
+            "Add CLI profile".into(),
+            hash.clone(),
+            None,
+        );
+
+        // Agent never sees the 2FA challenge code.
+        assert!(full.challenge_code.is_some());
+        assert!(redacted.challenge_code.is_none());
+        let agent_list = engine.list_approvals(&agent, true);
+        assert_eq!(agent_list.len(), 1);
+        assert!(agent_list[0].challenge_code.is_none());
+
+        // Agent cannot self-approve even if it somehow guessed the code.
+        let err = engine
+            .resolve_approval(
+                &agent,
+                &ApprovalResolveParams {
+                    request_id: full.id.clone(),
+                    approve: true,
+                    confirmation_code: full.challenge_code.clone(),
+                    secret_value: None,
+                    reason: None,
+                },
+            )
+            .unwrap_err();
+        assert!(err.contains("only HumanUi"));
+
+        // Human with wrong 2FA code is rejected.
+        let err = engine
+            .resolve_approval(
+                &human,
+                &ApprovalResolveParams {
+                    request_id: full.id.clone(),
+                    approve: true,
+                    confirmation_code: Some("000000".into()),
+                    secret_value: None,
+                    reason: None,
+                },
+            )
+            .unwrap_err();
+        assert!(err.contains("2FA"));
+
+        // Human with exact 2FA code succeeds and mints single-use grant.
+        let (res, _, _) = engine
+            .resolve_approval(
+                &human,
+                &ApprovalResolveParams {
+                    request_id: full.id.clone(),
+                    approve: true,
+                    confirmation_code: full.challenge_code.clone(),
+                    secret_value: None,
+                    reason: None,
+                },
+            )
+            .expect("human approval should succeed");
+        let grant_id = res.grant_id.expect("grant id");
+
+        // Tampered payload hash is rejected.
+        let tampered = compute_payload_sha256("vault.cli.add", &json!({ "name": "evil-aws" }));
+        assert!(
+            engine
+                .consume_approval_grant(&grant_id, "vault.cli.add", &tampered)
+                .is_err()
+        );
+
+        // Exact payload succeeds once, then replay fails.
+        assert!(
+            engine
+                .consume_approval_grant(&grant_id, "vault.cli.add", &hash)
+                .is_ok()
+        );
+        assert!(
+            engine
+                .consume_approval_grant(&grant_id, "vault.cli.add", &hash)
+                .is_err()
+        );
+    }
+}

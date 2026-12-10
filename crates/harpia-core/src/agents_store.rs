@@ -138,28 +138,37 @@ impl AgentJournalStore {
     pub fn open(instance_dir: &Path) -> Result<Self, AgentStoreError> {
         fs::create_dir_all(instance_dir)?;
         let db_path = instance_dir.join("agents-journal.db");
+        let existed_before_open = db_path.exists();
+        if existed_before_open {
+            let ro =
+                Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let version: i32 = ro.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if version > AGENT_JOURNAL_SCHEMA_VERSION {
+                return Err(AgentStoreError::FutureSchemaVersion(version));
+            }
+            let check: String = ro.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+            if !check.eq_ignore_ascii_case("ok") {
+                return Err(AgentStoreError::CorruptDatabase(check));
+            }
+        }
         let mut conn = Connection::open(&db_path)?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
 
-        let check: String = conn.pragma_query_value(None, "quick_check", |r| r.get(0))?;
-        if !check.eq_ignore_ascii_case("ok") {
-            return Err(AgentStoreError::CorruptDatabase(check));
-        }
         let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version > AGENT_JOURNAL_SCHEMA_VERSION {
             return Err(AgentStoreError::FutureSchemaVersion(version));
         }
 
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
 
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        init_schema(&tx)?;
         if version < AGENT_JOURNAL_SCHEMA_VERSION {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            init_schema(&tx)?;
             tx.pragma_update(None, "user_version", AGENT_JOURNAL_SCHEMA_VERSION)?;
+            tx.commit()?;
         }
-        tx.commit()?;
 
         Ok(Self {
             instance_dir: instance_dir.to_path_buf(),
