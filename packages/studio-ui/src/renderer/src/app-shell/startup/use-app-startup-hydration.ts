@@ -5,27 +5,23 @@ interface HarpiaBootBridge {
   finish?: (label?: string) => void
 }
 
-function updateBootSplashStage(step: number, label: string, progress: number): void {
+function updateBootSplashStage(_step: number, _label: string, progress: number): void {
   if (typeof window === 'undefined') return
   const boot = (window as unknown as { __HARPIA_BOOT__?: HarpiaBootBridge }).__HARPIA_BOOT__
   if (boot?.setStage) {
-    boot.setStage(step, label, progress)
+    boot.setStage(1, 'Connecting core...', progress)
     return
   }
   const root = document.getElementById('harpia-boot-splash')
   if (!root) return
   const fill = root.querySelector<HTMLElement>('.hb-fill')
-  const stepEl = root.querySelector<HTMLElement>('.hb-step')
-  const statusEl = root.querySelector<HTMLElement>('.hb-status')
   if (fill) {
     fill.style.transition = 'transform 220ms cubic-bezier(0.23, 1, 0.32, 1)'
     fill.style.transform = `scaleX(${Math.max(0.06, Math.min(1, progress)).toFixed(4)})`
   }
-  if (stepEl) stepEl.textContent = `${Math.max(1, Math.min(4, Math.round(step)))}/4`
-  if (statusEl) statusEl.textContent = label
 }
 
-function finishBootSplash(label = 'Ready'): void {
+function finishBootSplash(label = 'Connecting core...'): void {
   if (typeof window === 'undefined') return
   const boot = (window as unknown as { __HARPIA_BOOT__?: HarpiaBootBridge }).__HARPIA_BOOT__
   if (boot?.finish) {
@@ -116,7 +112,7 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
       try {
         // Launch all independent startup IPC reads in parallel at t=0 to eliminate serial roundtrips.
         void actions.fetchOrcaProfiles()
-        updateBootSplashStage(3, 'Syncing workspace', 0.76)
+        updateBootSplashStage(1, 'Connecting core...', 0.76)
         const settingsPromise = timeRendererStartupStep('fetch-settings', () =>
           actions.fetchSettings({ deferOwnerWorktreeVisibilityDefaults: true })
         )
@@ -157,7 +153,7 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
             hydratePersistedUI: actions.hydratePersistedUI
           })
         )
-        finishBootSplash('Ready')
+        finishBootSplash('Connecting core...')
         // Skip remote catalogs for first paint; saved runtimes may wait a full connect timeout.
         await timeRendererStartupStep('fetch-repos-local', () =>
           actions.fetchReposForAllHosts({ remoteHosts: 'skip' })
@@ -365,7 +361,7 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           })
         }
       } catch (error) {
-        finishBootSplash('Ready')
+        finishBootSplash('Connecting core...')
         await recoverFromDegradedStartup({
           error,
           uiHydrated,

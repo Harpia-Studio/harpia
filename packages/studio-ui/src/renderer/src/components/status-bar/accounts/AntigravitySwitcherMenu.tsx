@@ -83,6 +83,7 @@ function antigravityDriftNotes(state: AntigravityAccountState | null): {
     moved &&
     state.restoresSelectionAtLaunch === true &&
     state.activeAccountId !== null &&
+    Array.isArray(state.accounts) &&
     state.accounts.some((account) => account.id === state.selectedAccountId)
       ? state.selectedAccountId
       : null
@@ -252,20 +253,21 @@ function AntigravitySwitcherForOwner({
       ? listedState.selectedAccountId
       : streamSelectedId
 
-  const sourceAccounts = listedState
-    ? listedState.accounts.map((account) => {
-        const cached = cachedById.get(account.id)
-        return {
-          id: account.id,
+  const sourceAccounts =
+    listedState && Array.isArray(listedState.accounts)
+      ? listedState.accounts.map((account) => {
+          const cached = cachedById.get(account.id)
+          return {
+            id: account.id,
+            email: account.email,
+            displayName: cached ? cached.displayName : account.displayName
+          }
+        })
+      : streamAccounts.map((account) => ({
+          id: account.accountId,
           email: account.email,
-          displayName: cached ? cached.displayName : account.displayName
-        }
-      })
-    : streamAccounts.map((account) => ({
-        id: account.accountId,
-        email: account.email,
-        displayName: account.displayName
-      }))
+          displayName: account.displayName
+        }))
 
   const savedLabel = t('accounts.antigravity.saved', 'Saved Google account')
   const rows: AntigravitySwitcherRow[] = sourceAccounts.map((account) => {

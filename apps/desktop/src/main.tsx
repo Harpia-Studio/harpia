@@ -29,16 +29,12 @@ function fallbackUpdateBoot(step: number, label: string, progress: number): void
   const root = document.getElementById("harpia-boot-splash");
   if (!root) return;
   const fill = root.querySelector<HTMLElement>(".hb-fill");
-  const stepEl = root.querySelector<HTMLElement>(".hb-step");
-  const statusEl = root.querySelector<HTMLElement>(".hb-status");
   if (fill) fill.style.transform = `scaleX(${progress.toFixed(3)})`;
-  if (stepEl) stepEl.textContent = `${step}/4`;
-  if (statusEl) statusEl.textContent = label;
 }
 
 function fallbackFinishBoot(): void {
   if (bootBridge?.finish) {
-    bootBridge.finish("Ready");
+    bootBridge.finish("Connecting core...");
     return;
   }
   const root = document.getElementById("harpia-boot-splash");
@@ -63,7 +59,7 @@ if (iconLink) {
   iconLink.href = faviconHref;
 }
 
-fallbackUpdateBoot(2, "Connecting core", 0.52);
+fallbackUpdateBoot(1, "Connecting core...", 0.52);
 
 const transport = new TauriTransport();
 const rootEl = document.getElementById("root");

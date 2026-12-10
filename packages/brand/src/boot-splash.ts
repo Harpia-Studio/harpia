@@ -14,7 +14,8 @@ export const BOOT_SPLASH_ELEMENT_ID = 'harpia-boot-splash'
 export const BOOT_SPLASH_STYLE_ID = 'harpia-boot-splash-style'
 export const BOOT_SPLASH_SCRIPT_ID = 'harpia-boot-splash-theme'
 export const BOOT_THEME_STORAGE_KEY = 'harpia.bootTheme.v1'
-export const BOOT_STAGE_TOTAL = 4
+export const BOOT_STAGE_TOTAL = 1
+export const BOOT_STATUS_LABEL = 'Connecting core...'
 
 export interface HarpiaBootController {
   setStage: (step: number, label: string, progress: number) => void
@@ -235,7 +236,7 @@ html, body {
 #${BOOT_SPLASH_ELEMENT_ID} .hb-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 12px;
   width: 196px;
   height: 16px;
@@ -432,35 +433,23 @@ export function renderBootSplashThemeScript(): string {
     rafId = requestAnimationFrame(tick);
   }
 
-  function setStage(step, label, progress) {
+  function setStage(_step, _label, progress) {
     if (dismissed) return;
-    var clampedStep = Math.max(1, Math.min(TOTAL, Math.round(step)));
     var p = Math.max(target, Math.min(0.96, progress));
     target = p;
     ceiling = Math.min(0.97, Math.max(ceiling, p + 0.18));
-    var els = getEls();
-    if (els) {
-      if (els.step) els.step.textContent = clampedStep + '/' + TOTAL;
-      if (els.status && els.status.textContent !== label) {
-        els.status.textContent = label;
-      }
-    }
     if (reduced) applyScale(target);
     else startLoop();
   }
 
-  function finish(label) {
+  function finish(_label) {
     if (dismissed || finishing) return;
     finishing = true;
     target = 1;
     ceiling = 1;
     var els = getEls();
-    if (els) {
-      if (els.step) els.step.textContent = TOTAL + '/' + TOTAL;
-      if (els.status) {
-        els.status.classList.remove('is-swapping');
-        els.status.textContent = label || 'Ready';
-      }
+    if (els && els.status) {
+      els.status.classList.remove('is-swapping');
     }
     if (reduced) {
       applyScale(1);
@@ -957,8 +946,7 @@ export function renderBootSplashMarkup(): string {
   <div class="hb-footer">
     <div class="hb-track" aria-hidden="true"><div class="hb-fill"><div class="hb-sheen"></div></div></div>
     <div class="hb-meta">
-      <p class="hb-status">Loading UI</p>
-      <span class="hb-step">1/${BOOT_STAGE_TOTAL}</span>
+      <p class="hb-status">${BOOT_STATUS_LABEL}</p>
     </div>
   </div>
 </div>`
@@ -1000,54 +988,46 @@ function invokeTauriSplashCommand(command: string, args: Record<string, unknown>
   }
 }
 
-export function updateBootSplashStage(step: number, label: string, progress: number): void {
+export function updateBootSplashStage(_step: number, _label: string, progress: number): void {
   if (typeof window === 'undefined') return
   invokeTauriSplashCommand('harpia_splash_stage', {
-    step: Math.max(1, Math.min(BOOT_STAGE_TOTAL, Math.round(step))),
-    label,
+    step: BOOT_STAGE_TOTAL,
+    label: BOOT_STATUS_LABEL,
     progress: Math.max(0.06, Math.min(1, progress))
   })
   if (window.__HARPIA_BOOT__) {
-    window.__HARPIA_BOOT__.setStage(step, label, progress)
+    window.__HARPIA_BOOT__.setStage(BOOT_STAGE_TOTAL, BOOT_STATUS_LABEL, progress)
     return
   }
   // Direct DOM fallback when inline script is blocked by strict CSP.
   const root = document.getElementById(BOOT_SPLASH_ELEMENT_ID)
   if (!root) return
   const fill = root.querySelector<HTMLElement>('.hb-fill')
-  const stepEl = root.querySelector<HTMLElement>('.hb-step')
-  const statusEl = root.querySelector<HTMLElement>('.hb-status')
   if (fill) {
     fill.style.transition = 'transform 220ms cubic-bezier(0.23, 1, 0.32, 1)'
     fill.style.transform = `scaleX(${Math.max(0.06, Math.min(1, progress)).toFixed(4)})`
   }
-  if (stepEl) stepEl.textContent = `${Math.max(1, Math.min(BOOT_STAGE_TOTAL, Math.round(step)))}/${BOOT_STAGE_TOTAL}`
-  if (statusEl) statusEl.textContent = label
 }
 
-export function finishBootSplash(label = 'Ready'): void {
+export function finishBootSplash(_label = BOOT_STATUS_LABEL): void {
   if (typeof window === 'undefined') return
   invokeTauriSplashCommand('harpia_splash_stage', {
     step: BOOT_STAGE_TOTAL,
-    label,
+    label: BOOT_STATUS_LABEL,
     progress: 1
   })
   if (window.__HARPIA_BOOT__) {
-    window.__HARPIA_BOOT__.finish(label)
+    window.__HARPIA_BOOT__.finish(BOOT_STATUS_LABEL)
     return
   }
   // Direct DOM fallback when inline script is blocked by strict CSP.
   const root = document.getElementById(BOOT_SPLASH_ELEMENT_ID)
   if (!root) return
   const fill = root.querySelector<HTMLElement>('.hb-fill')
-  const stepEl = root.querySelector<HTMLElement>('.hb-step')
-  const statusEl = root.querySelector<HTMLElement>('.hb-status')
   if (fill) {
     fill.style.transition = 'transform 180ms cubic-bezier(0.23, 1, 0.32, 1)'
     fill.style.transform = 'scaleX(1)'
   }
-  if (stepEl) stepEl.textContent = `${BOOT_STAGE_TOTAL}/${BOOT_STAGE_TOTAL}`
-  if (statusEl) statusEl.textContent = label
   window.setTimeout(() => {
     root.classList.add('is-leaving')
     window.setTimeout(() => {

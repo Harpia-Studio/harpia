@@ -556,21 +556,164 @@ export async function handleExtendedRuntimeRpc(
     return ok(res)
   }
 
-  // ── Accounts, Agent Sessions, Clipboard, Speech, WakaTime & Terminal ──────
+  if (method === 'usage.call') {
+    const innerMethod = String(p.method ?? '')
+    const action = innerMethod.includes(':')
+      ? innerMethod.slice(innerMethod.indexOf(':') + 1)
+      : innerMethod
+    const emptyScanState = {
+      enabled: false,
+      isScanning: false,
+      lastScanStartedAt: null,
+      lastScanCompletedAt: null,
+      lastScanError: null,
+      hasAnyClaudeData: false,
+      hasAnyCodexData: false,
+      hasAnyOpenCodeData: false,
+      hasAnyMuseData: false
+    }
+    const emptySummary = {
+      sessions: 0,
+      turns: 0,
+      events: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cachedInputTokens: 0,
+      reasoningOutputTokens: 0,
+      totalTokens: 0,
+      estimatedCostUsd: null,
+      hasUnpricedModels: false,
+      topModel: null,
+      topProject: null,
+      hasAnyClaudeData: false,
+      hasAnyCodexData: false,
+      hasAnyOpenCodeData: false,
+      hasAnyMuseData: false
+    }
+    if (action === 'getScanState' || action === 'setEnabled' || action === 'refresh') {
+      return ok(emptyScanState)
+    }
+    if (action === 'getSummary') {
+      return ok(emptySummary)
+    }
+    if (action === 'getDaily' || action === 'getBreakdown' || action === 'getRecentSessions') {
+      return ok([])
+    }
+    return ok({
+      scanState: emptyScanState,
+      summary: emptySummary,
+      daily: [],
+      modelBreakdown: [],
+      projectBreakdown: [],
+      recentSessions: []
+    })
+  }
+
   if (method.startsWith('accounts.')) {
-    if (method === 'accounts.removeClaude' || method === 'accounts.removeCodex') {
-      const res = await transport
-        .call('account.remove' as never, p as never)
-        .catch(() => ({ ok: true }))
-      return ok(res)
+    const emptyManagedState = {
+      accounts: [] as unknown[],
+      activeAccountId: null as string | null,
+      activeAccountIdsByRuntime: { host: null as string | null, wsl: {} as Record<string, string | null> }
+    }
+    const emptyAntigravityState = {
+      accounts: [] as unknown[],
+      activeAccountId: null as string | null,
+      currentAccount: null,
+      selectedAccountId: null as string | null
+    }
+    if (
+      method === 'accounts.antigravityList' ||
+      method === 'accounts.antigravityReadCurrent' ||
+      method === 'accounts.antigravityAddCurrent' ||
+      method === 'accounts.antigravitySelect' ||
+      method === 'accounts.antigravityRemove'
+    ) {
+      return ok(emptyAntigravityState)
     }
     if (method === 'accounts.antigravityReorder') {
-      const res = await transport
-        .call('account.reorder' as never, p as never)
-        .catch(() => ({ ok: true }))
-      return ok(res)
+      await transport.call('account.reorder' as never, p as never).catch(() => null)
+      return ok(emptyAntigravityState)
     }
-    return ok({ ok: true, authenticated: false })
+    if (method === 'accounts.antigravityRename') {
+      return ok({
+        accountId: String(p.accountId ?? ''),
+        displayName: typeof p.displayName === 'string' ? p.displayName : null
+      })
+    }
+    if (
+      method === 'accounts.antigravityChatAuthGet' ||
+      method === 'accounts.antigravityChatAuthApply' ||
+      method === 'accounts.antigravityChatAuthDetect'
+    ) {
+      return ok(null)
+    }
+    if (
+      method === 'accounts.antigravityChatApiKeyStatus' ||
+      method === 'accounts.antigravityChatApiKeySave' ||
+      method === 'accounts.antigravityChatApiKeyClear'
+    ) {
+      return ok({ saved: false, inEnvironment: false })
+    }
+    if (method === 'accounts.antigravityChatSignInStart') {
+      return ok({
+        flowId: 'local-unsupported',
+        status: { revision: 0, auth: 'unknown', flow: null }
+      })
+    }
+    if (
+      method === 'accounts.antigravityChatSignInCancel' ||
+      method === 'accounts.antigravityChatSignInComplete'
+    ) {
+      return ok({ revision: 0, auth: 'unknown', flow: null })
+    }
+    if (method === 'accounts.removeClaude' || method === 'accounts.removeCodex') {
+      await transport.call('account.remove' as never, p as never).catch(() => null)
+      return ok(emptyManagedState)
+    }
+    if (
+      method === 'accounts.renameClaude' ||
+      method === 'accounts.selectClaude' ||
+      method === 'accounts.renameCodex' ||
+      method === 'accounts.selectCodex' ||
+      method === 'accounts.selectCodexForTarget'
+    ) {
+      return ok(emptyManagedState)
+    }
+    if (method.startsWith('accounts.minimax')) {
+      return ok({
+        configured: false,
+        cookieConfigured: false,
+        apiKeyConfigured: false,
+        cookieProtection: null,
+        apiKeyProtection: null
+      })
+    }
+    if (method.startsWith('accounts.zcodePlan')) {
+      return ok({
+        detailsUnavailable: true,
+        apiKeyConfigured: false,
+        zcodeCliConfigured: false,
+        apiKeyProtection: null
+      })
+    }
+    if (method.startsWith('accounts.deepseek')) {
+      return ok({
+        detailsUnavailable: true,
+        apiKeyConfigured: false,
+        envKeyConfigured: false,
+        apiKeyProtection: null
+      })
+    }
+    return ok({
+      ok: true,
+      authenticated: false,
+      accounts: [] as unknown[],
+      activeAccountId: null,
+      selectedAccountId: null,
+      currentAccount: null
+    })
   }
 
   if (method.startsWith('agentSession.') || method.startsWith('agentSessionAttachment.')) {

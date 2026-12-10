@@ -102,10 +102,11 @@ function getClaudeStatusAccountsForTarget(
   state: ClaudeRateLimitAccountsState,
   target: CodexStatusRuntimeTarget
 ): ClaudeStatusAccount[] {
+  const accounts = Array.isArray(state?.accounts) ? state.accounts : []
   if (target.runtime === 'host') {
-    return state.accounts.filter((account) => account.managedAuthRuntime !== 'wsl')
+    return accounts.filter((account) => account.managedAuthRuntime !== 'wsl')
   }
-  return state.accounts.filter(
+  return accounts.filter(
     (account) =>
       account.managedAuthRuntime === 'wsl' &&
       claudeAccountDistroKey(account.wslDistro) === claudeAccountDistroKey(target.wslDistro)
@@ -180,7 +181,7 @@ export function buildClaudeStatusSwitchGroups(
   if (normalizedCurrentTarget.runtime === 'wsl') {
     wslKeys.add(claudeAccountDistroKey(normalizedCurrentTarget.wslDistro))
   }
-  for (const account of state.accounts) {
+  for (const account of Array.isArray(state?.accounts) ? state.accounts : []) {
     if (account.managedAuthRuntime === 'wsl') {
       wslKeys.add(claudeAccountDistroKey(account.wslDistro))
     }
@@ -209,7 +210,7 @@ export function buildClaudeStatusSwitchGroups(
         ? currentTarget.wslDistro
         : key === '__default__'
           ? null
-          : (state.accounts.find(
+          : ((Array.isArray(state?.accounts) ? state.accounts : []).find(
               (account) =>
                 account.managedAuthRuntime === 'wsl' &&
                 claudeAccountDistroKey(account.wslDistro) === key
@@ -235,11 +236,14 @@ function getClaudeStatusAccountsFromSettings(
   if (!settings) {
     return null
   }
-  // Why: settings carry the fresh selection; host rows own what only the host reads (login, cover).
-  const hostRows = new Map(runtimeState.accounts.map((account) => [account.id, account]))
+  const runtimeAccounts = Array.isArray(runtimeState?.accounts) ? runtimeState.accounts : []
+  const hostRows = new Map(runtimeAccounts.map((account) => [account.id, account]))
+  const managedAccounts = Array.isArray(settings.claudeManagedAccounts)
+    ? settings.claudeManagedAccounts
+    : []
   return {
     ...runtimeState,
-    accounts: settings.claudeManagedAccounts
+    accounts: managedAccounts
       .map((account): ClaudeStatusAccount => {
         // Settings carry the fresh name too; a retained host row may predate a rename.
         const displayName = getManagedAccountDisplayName(

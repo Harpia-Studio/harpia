@@ -159,8 +159,9 @@ describe('@harpia/brand geometric invariants', () => {
     ).length
 
     expect(markup).toContain(`id="${BOOT_SPLASH_ELEMENT_ID}"`)
-    expect(markup).toContain('1/4')
-    expect(markup).toContain('Loading UI')
+    expect(markup).not.toContain('1/4')
+    expect(markup).toContain('Connecting core...')
+    expect(markup).not.toContain('Loading UI')
     expect(markup).toContain('class="hb-fill"')
     expect(markup).not.toContain('HARPIA STUDIO')
     expect(markup).not.toContain('NaN')

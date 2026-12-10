@@ -235,20 +235,18 @@ fn harpia_window_set_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<(
 #[tauri::command]
 fn harpia_splash_stage(
     app: tauri::AppHandle,
-    step: u8,
-    label: String,
+    _step: u8,
+    _label: String,
     progress: f64,
 ) -> Result<(), String> {
     if let Some(splash) = app.get_webview_window("splash") {
-        let clamped_step = step.clamp(1, 4);
         let clamped_progress = if progress.is_finite() {
             progress.clamp(0.06, 1.0)
         } else {
             0.08
         };
-        let label_json = serde_json::to_string(&label).unwrap_or_else(|_| "\"\"".to_owned());
         let script = format!(
-            "(function(){{var r=document.getElementById('harpia-boot-splash');if(!r)return;var f=r.querySelector('.hb-fill');var st=r.querySelector('.hb-step');var lb=r.querySelector('.hb-status');if(f){{f.style.transition='transform 220ms cubic-bezier(0.23,1,0.32,1)';f.style.transform='scaleX({clamped_progress:.4})';}}if(st)st.textContent='{clamped_step}/4';if(lb)lb.textContent={label_json};}})();"
+            "(function(){{var r=document.getElementById('harpia-boot-splash');if(!r)return;var f=r.querySelector('.hb-fill');if(f){{f.style.transition='transform 220ms cubic-bezier(0.23,1,0.32,1)';f.style.transform='scaleX({clamped_progress:.4})';}}}})();"
         );
         let _ = splash.eval(&script);
     }

@@ -29,7 +29,7 @@ function getSingleConcreteCodexWslDistro(state: CodexRateLimitAccountsState): st
       keys.add(key)
     }
   }
-  for (const account of state.accounts) {
+  for (const account of Array.isArray(state?.accounts) ? state.accounts : []) {
     const key = getCodexStatusWslKey(account.wslDistro)
     if (account.managedHomeRuntime === 'wsl' && key !== '__default__') {
       keys.add(key)
@@ -93,10 +93,11 @@ function getCodexStatusAccountsForTarget(
   state: CodexRateLimitAccountsState,
   target: CodexStatusRuntimeTarget
 ): CodexStatusAccount[] {
+  const accounts = Array.isArray(state?.accounts) ? state.accounts : []
   if (target.runtime === 'host') {
-    return state.accounts.filter((account) => account.managedHomeRuntime !== 'wsl')
+    return accounts.filter((account) => account.managedHomeRuntime !== 'wsl')
   }
-  return state.accounts.filter(
+  return accounts.filter(
     (account) =>
       account.managedHomeRuntime === 'wsl' &&
       getCodexStatusWslKey(account.wslDistro) === getCodexStatusWslKey(target.wslDistro)
@@ -154,7 +155,7 @@ export function buildCodexStatusSwitchGroups(
   if (normalizedCurrentTarget.runtime === 'wsl') {
     wslKeys.add(getCodexStatusWslKey(normalizedCurrentTarget.wslDistro))
   }
-  for (const account of state.accounts) {
+  for (const account of Array.isArray(state?.accounts) ? state.accounts : []) {
     if (account.managedHomeRuntime === 'wsl') {
       wslKeys.add(getCodexStatusWslKey(account.wslDistro))
     }
@@ -202,8 +203,11 @@ function getCodexStatusAccountsFromSettings(
   if (!settings) {
     return null
   }
+  const managedAccounts = Array.isArray(settings.codexManagedAccounts)
+    ? settings.codexManagedAccounts
+    : []
   return {
-    accounts: settings.codexManagedAccounts
+    accounts: managedAccounts
       .map((account) => ({
         id: account.id,
         email: account.email,

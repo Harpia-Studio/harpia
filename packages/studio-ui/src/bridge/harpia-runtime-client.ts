@@ -11,7 +11,25 @@ import {
 import { HarpiaAgentSessionManager } from './harpia-agent-sessions'
 import { recordRpcCall } from './harpia-telemetry'
 import { GLOBAL_RULES_TARGETS } from '../shared/global-rules/global-rules-types'
+import { createEmptyRateLimitState } from '../shared/agent-usage/rate-limits/rate-limit-state-factory'
 import { handleExtendedRuntimeRpc } from './harpia-runtime-rpc-extended'
+
+function createEmptyManagedAccountsState() {
+  return {
+    accounts: [] as unknown[],
+    activeAccountId: null as string | null,
+    activeAccountIdsByRuntime: { host: null as string | null, wsl: {} as Record<string, string | null> }
+  }
+}
+
+function createProviderAccountsSnapshot(rawAccounts: unknown[]) {
+  return {
+    claude: createEmptyManagedAccountsState(),
+    codex: createEmptyManagedAccountsState(),
+    rateLimits: createEmptyRateLimitState(),
+    accounts: rawAccounts
+  }
+}
 
 export interface HarpiaRuntimeClientOptions {
   transport: HarpiaTransport
@@ -622,7 +640,7 @@ export class HarpiaRuntimeClient {
             },
             opts?.force === true
           )
-          return ok({ accounts })
+          return ok(createProviderAccountsSnapshot(accounts))
         }
 
         case 'ssh.listTargetSummaries':
@@ -1440,8 +1458,18 @@ export class HarpiaRuntimeClient {
         }
 
         case 'stats.summary': {
-          const res = await this.transport.call('stats.summary' as never, {} as never)
-          return ok(res)
+          const raw = (await this.transport
+            .call('stats.summary' as never, {} as never)
+            .catch(() => ({}))) as Record<string, unknown>
+          return ok({
+            totalAgentsSpawned: Number(raw?.totalAgentsSpawned ?? 0),
+            totalAgentTimeMs: Number(raw?.totalAgentTimeMs ?? 0),
+            totalPRsCreated: Number(raw?.totalPRsCreated ?? raw?.totalPrsCreated ?? 0),
+            firstEventAt:
+              typeof raw?.firstEventAt === 'number' && Number.isFinite(raw.firstEventAt)
+                ? raw.firstEventAt
+                : null
+          })
         }
 
         case 'nativeChat.readSession': {
@@ -2158,10 +2186,32 @@ export class HarpiaRuntimeClient {
       return { unsubscribe: () => {} }
     }
 
+    if (method === 'accounts.subscribe') {
+      const raw = await this.transport.call('account.list' as never, {} as never).catch(() => [])
+      const accounts = Array.isArray(raw) ? raw : []
+      callbacks.onResponse(
+        ok({
+          type: 'snapshot',
+          snapshot: createProviderAccountsSnapshot(accounts),
+          rosterRevision: 1
+        })
+      )
+      return { unsubscribe: () => {} }
+    }
+
+    if (method === 'accounts.antigravityLoginSubscribe') {
+      callbacks.onResponse(ok({ loginRevision: 0 }))
+      return { unsubscribe: () => {} }
+    }
+
+    if (method === 'accounts.antigravityChatSignInSubscribe') {
+      callbacks.onResponse(ok({ revision: 0, auth: 'unknown', flow: null }))
+      return { unsubscribe: () => {} }
+    }
+
     if (
       method === 'agentSession.subscribeTurnCompletions' ||
       method === 'runtime.clientEvents.subscribe' ||
-      method === 'accounts.subscribe' ||
       method === 'wakatime.subscribeStatus' ||
       method === 'agentCliUpdate.subscribe' ||
       method === 'files.watch' ||

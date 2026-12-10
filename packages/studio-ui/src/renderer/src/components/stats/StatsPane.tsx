@@ -181,17 +181,17 @@ function StatsPaneContent({
               <div className="grid grid-cols-3 gap-3">
                 <StatCard
                   label={t('auto.components.stats.StatsPane.9dbec9e675', 'Agents spawned')}
-                  value={summary.totalAgentsSpawned.toLocaleString(intlLocale)}
+                  value={(summary.totalAgentsSpawned ?? 0).toLocaleString(intlLocale)}
                   icon={<Bot className="size-4" />}
                 />
                 <StatCard
                   label={t('auto.components.stats.StatsPane.1c96f433e2', 'Time agents worked')}
-                  value={formatDuration(summary.totalAgentTimeMs)}
+                  value={formatDuration(summary.totalAgentTimeMs ?? 0)}
                   icon={<Clock className="size-4" />}
                 />
                 <StatCard
                   label={t('auto.components.stats.StatsPane.a58aba506f', 'PRs created')}
-                  value={summary.totalPRsCreated.toLocaleString(intlLocale)}
+                  value={(summary.totalPRsCreated ?? 0).toLocaleString(intlLocale)}
                   icon={<GitPullRequest className="size-4" />}
                 />
               </div>

@@ -23,7 +23,7 @@ function resolveSafeWsUrl(candidate: string | undefined): string | undefined {
   }
 }
 
-updateBootSplashStage(2, "Connecting core", 0.52);
+updateBootSplashStage(1, "Connecting core...", 0.52);
 
 const queryWs = resolveSafeWsUrl(
   new URLSearchParams(window.location.search).get("ws")?.trim()
@@ -35,6 +35,6 @@ const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(<StudioAppRoot transport={transport} />);
   window.setTimeout(() => {
-    finishBootSplash("Ready");
+    finishBootSplash("Connecting core...");
   }, 600);
 }

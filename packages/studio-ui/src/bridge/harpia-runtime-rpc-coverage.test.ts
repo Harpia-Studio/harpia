@@ -191,6 +191,60 @@ describe('HarpiaRuntimeClient full RPC coverage audit', () => {
     await client.call('skills.discover')
     expect(counts.get('skills.list')).toBe(2)
   })
+
+  it('returns typed accounts arrays for accounts.list, accounts.subscribe, and accounts.antigravity* RPCs', async () => {
+    const client = new HarpiaRuntimeClient({
+      transport: createStrictRustTransport(),
+      environmentId: 'harpia-local'
+    })
+
+    const listRes = await client.call('accounts.list', { refreshUsage: false })
+    expect(listRes.ok).toBe(true)
+    if (listRes.ok) {
+      const snap = listRes.result as {
+        claude: { accounts: unknown[] }
+        codex: { accounts: unknown[] }
+        rateLimits: { antigravity: unknown }
+      }
+      expect(Array.isArray(snap.claude.accounts)).toBe(true)
+      expect(Array.isArray(snap.codex.accounts)).toBe(true)
+      expect(snap.rateLimits).toBeDefined()
+      expect('antigravity' in snap.rateLimits).toBe(true)
+    }
+
+    for (const method of [
+      'accounts.antigravityList',
+      'accounts.antigravityReadCurrent',
+      'accounts.antigravitySelect',
+      'accounts.antigravityRemove',
+      'accounts.antigravityReorder',
+      'accounts.selectClaude',
+      'accounts.removeClaude',
+      'accounts.selectCodex',
+      'accounts.selectCodexForTarget',
+      'accounts.removeCodex'
+    ]) {
+      const res = await client.call(method, { target: { runtime: 'host' }, accountId: 'acc-1' })
+      expect(res.ok).toBe(true)
+      if (res.ok) {
+        const payload = res.result as { accounts?: unknown[] }
+        expect(Array.isArray(payload.accounts), `${method} must return accounts array`).toBe(true)
+      }
+    }
+
+    const snapshots: unknown[] = []
+    await client.subscribe('accounts.subscribe', null, {
+      onResponse: (resp) => snapshots.push(resp)
+    })
+    expect(snapshots.length).toBe(1)
+    const first = snapshots[0] as {
+      ok: boolean
+      result?: { type: string; snapshot?: { claude?: { accounts?: unknown[] } } }
+    }
+    expect(first.ok).toBe(true)
+    expect(first.result?.type).toBe('snapshot')
+    expect(Array.isArray(first.result?.snapshot?.claude?.accounts)).toBe(true)
+  })
 })
 
 describe('Settings hubs one-by-one integrity audit', () => {
