@@ -176,6 +176,19 @@ impl PtyManager {
         params: CreateTerminalParams,
         extra_env: &std::collections::BTreeMap<String, String>,
     ) -> Result<TerminalSessionInfo, PtyError> {
+        self.spawn_with_env_and_tier(
+            params,
+            extra_env,
+            harpia_protocol::EnvSanitizationTier::InteractivePty,
+        )
+    }
+
+    pub fn spawn_with_env_and_tier(
+        &self,
+        params: CreateTerminalParams,
+        extra_env: &std::collections::BTreeMap<String, String>,
+        sanitization_tier: harpia_protocol::EnvSanitizationTier,
+    ) -> Result<TerminalSessionInfo, PtyError> {
         let cols = params.cols.unwrap_or(100);
         let rows = params.rows.unwrap_or(30);
         if cols == 0 || rows == 0 || cols > 1000 || rows > 500 {
@@ -257,6 +270,13 @@ impl PtyManager {
             .unwrap_or_else(|| shell_basename(&shell));
 
         let mut cmd = CommandBuilder::new(&shell);
+        // Strip loader/shell-hijack and Harpia-internal secret env vars from inherited host env
+        // while keeping ergonomic developer shell variables (PATH, HOME, TERM, toolchains).
+        for (k, _) in std::env::vars() {
+            if harpia_protocol::should_strip_env_key(&k, sanitization_tier) {
+                cmd.env_remove(&k);
+            }
+        }
         if let Some(args) = &params.args {
             for a in args {
                 cmd.arg(a);

@@ -254,8 +254,16 @@ impl ScrollbackHistory {
         if let Some(ref p) = log_path {
             if let Some(parent) = p.parent() {
                 let _ = fs::create_dir_all(parent);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+                }
             }
-            if let Ok(existing) = fs::read(p) {
+            let is_safe_existing = fs::symlink_metadata(p)
+                .map(|m| !m.file_type().is_symlink() && m.file_type().is_file())
+                .unwrap_or(false);
+            if is_safe_existing && let Ok(existing) = fs::read(p) {
                 let len_u64 = u64::try_from(existing.len()).unwrap_or(u64::MAX);
                 total_bytes = len_u64;
                 disk_bytes_written = len_u64;
@@ -295,7 +303,19 @@ impl ScrollbackHistory {
             && self.disk_bytes_written < MAX_DISK_LOG_BYTES
         {
             if self.log_file.is_none() {
-                self.log_file = OpenOptions::new().create(true).append(true).open(p).ok();
+                let is_symlink = fs::symlink_metadata(p)
+                    .map(|m| m.file_type().is_symlink())
+                    .unwrap_or(false);
+                if !is_symlink {
+                    let mut opts = OpenOptions::new();
+                    opts.create(true).append(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        opts.mode(0o600);
+                    }
+                    self.log_file = opts.open(p).ok();
+                }
             }
             if let Some(ref mut f) = self.log_file {
                 if f.write_all(data).is_ok() {
@@ -312,7 +332,19 @@ impl ScrollbackHistory {
         self.disk_bytes_written = 0;
         self.log_file = None;
         if let Some(ref p) = self.log_path {
-            let _ = fs::write(p, b"");
+            let is_symlink = fs::symlink_metadata(p)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false);
+            if !is_symlink {
+                let mut opts = OpenOptions::new();
+                opts.write(true).truncate(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                let _ = opts.open(p);
+            }
         }
     }
 

@@ -661,11 +661,16 @@ fn is_sensitive_key_name(key: &str) -> bool {
         || cleaned.contains("secret")
         || cleaned.contains("password")
         || cleaned.contains("passwd")
+        || cleaned.contains("passphrase")
         || cleaned.contains("apikey")
         || cleaned.contains("api_key")
         || cleaned.contains("api-key")
+        || cleaned.contains("private_key")
+        || cleaned.contains("signing_key")
         || cleaned.contains("authorization")
         || cleaned.contains("x-api-key")
+        || cleaned.contains("cookie")
+        || cleaned.contains("credential")
 }
 
 fn redact_sensitive_kv(input: &str, redactions: &mut u64) -> String {
@@ -783,14 +788,24 @@ fn looks_like_secret_token(token: &str) -> bool {
     });
     let prefixes = [
         "sk-",
+        "sk-ant-",
+        "sk-proj-",
         "sk_live_",
         "sk_test_",
         "ghp_",
         "gho_",
         "github_pat_",
+        "glpat-",
         "xoxb-",
         "xoxp-",
         "AKIA",
+        "ASIA",
+        "AIza",
+        "npm_",
+        "hf_",
+        "whsec_",
+        "harpia_",
+        "hgl_",
         "eyJ",
     ];
     prefixes

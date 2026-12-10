@@ -2,6 +2,7 @@ pub mod advanced;
 pub mod api_keys;
 pub mod audit;
 pub mod cli_vault;
+pub mod pqc;
 pub mod sealing;
 pub mod secrets;
 pub mod shield;
@@ -9,11 +10,12 @@ pub mod shield;
 use std::path::Path;
 use std::sync::Arc;
 
-use harpia_protocol::{SubsystemStatus, VaultStatusInfo};
+use harpia_protocol::{PqcStatusInfo, PqcSuite, SubsystemStatus, VaultStatusInfo};
 
 use crate::api_keys::ApiKeyStore;
 use crate::audit::SealedAuditLog;
 use crate::cli_vault::CliVaultStore;
+use crate::pqc::HostPqcIdentity;
 use crate::sealing::{HostSecretStore, SealingError};
 use crate::secrets::ScopedSecretStore;
 use crate::shield::detect_sandbox_engine;
@@ -24,7 +26,7 @@ pub fn subsystem_status() -> SubsystemStatus {
         name: "harpia-vault".to_owned(),
         ready: true,
         detail: format!(
-            "AES-256-GCM Host Vault, Scoped Secrets, Sealed CLI Vault, API Keys & OS Shield ({engine}, available={sandbox_ok})"
+            "PQC Hybrid Vault (X-Wing X25519+ML-KEM-768, Ed25519+ML-DSA-65, XChaCha20-Poly1305/AES-256-GCM, HKDF-SHA384) & OS Shield ({engine}, available={sandbox_ok})"
         ),
     }
 }
@@ -32,6 +34,7 @@ pub fn subsystem_status() -> SubsystemStatus {
 /// Unified security vault facade for a Harpia profile directory.
 pub struct VaultManager {
     pub sealer: Arc<HostSecretStore>,
+    pub pqc_identity: Arc<HostPqcIdentity>,
     pub audit: Arc<SealedAuditLog>,
     pub secrets: ScopedSecretStore,
     pub cli_vault: CliVaultStore,
@@ -42,12 +45,22 @@ impl VaultManager {
     pub fn open(profile_dir: &Path) -> Result<Self, SealingError> {
         let vault_dir = profile_dir.join("vault");
         let sealer = Arc::new(HostSecretStore::open(&vault_dir)?);
-        let audit = Arc::new(SealedAuditLog::new(&vault_dir, Arc::clone(&sealer)));
+        let pqc_identity = Arc::new(
+            HostPqcIdentity::load_or_create(&vault_dir, &sealer).map_err(|e| {
+                SealingError::InsecureKeyFile(format!("failed to load PQC identity: {e}"))
+            })?,
+        );
+        let audit = Arc::new(SealedAuditLog::with_pqc_identity(
+            &vault_dir,
+            Arc::clone(&sealer),
+            Arc::clone(&pqc_identity),
+        ));
         let secrets = ScopedSecretStore::new(&vault_dir, Arc::clone(&sealer));
         let cli_vault = CliVaultStore::new(&vault_dir, Arc::clone(&sealer), Arc::clone(&audit));
         let api_keys = ApiKeyStore::new(&vault_dir, Arc::clone(&sealer));
         Ok(Self {
             sealer,
+            pqc_identity,
             audit,
             secrets,
             cli_vault,
@@ -66,6 +79,20 @@ impl VaultManager {
             api_key_count: self.api_keys.count(),
             sandbox_available,
             sandbox_engine,
+        }
+    }
+
+    pub fn pqc_status(&self) -> PqcStatusInfo {
+        PqcStatusInfo {
+            suite: PqcSuite::HybridXWingMlDsa65V3,
+            envelope_version: 2,
+            default_aead: self.sealer.default_cipher().name().to_owned(),
+            kdf: "HKDF-SHA384 (per-vault 256-bit salt, domain-separated)".to_owned(),
+            kem_algorithm: "X-Wing (X25519 + ML-KEM-768 / FIPS 203 + SHA3-256)".to_owned(),
+            signature_algorithm: "Hybrid Ed25519 (strict) + ML-DSA-65 (FIPS 204)".to_owned(),
+            audit_mac_algorithm: "HMAC-SHA384 + Ed25519/ML-DSA-65 signed anchor".to_owned(),
+            identity_fingerprint_hex: self.pqc_identity.fingerprint_hex(),
+            v1_compat_enabled: true,
         }
     }
 }

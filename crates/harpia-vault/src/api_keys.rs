@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::sealing::{
-    HostSecretStore, SealingError, check_regular_file_present, write_atomic_owner_only,
+    HostSecretStore, SealingError, VaultDomain, check_regular_file_present, write_atomic_owner_only,
 };
 
 #[derive(Debug, Error)]
@@ -274,6 +274,7 @@ impl ApiKeyStore {
         }
         let raw_methods = params
             .allowed_methods
+            .clone()
             .unwrap_or_else(|| vec!["GET".to_owned(), "POST".to_owned()]);
         let mut allowed_methods = Vec::with_capacity(raw_methods.len());
         for m in raw_methods {
@@ -296,14 +297,14 @@ impl ApiKeyStore {
             params.attach_name.as_deref().unwrap_or("Authorization"),
             "attach_name",
         )?;
-        let attach_prefix = match params.attach_prefix {
+        let attach_prefix = match params.attach_prefix.as_deref() {
             Some(p) => {
                 if p.chars().any(|c| c == '\r' || c == '\n' || c.is_control()) {
                     return Err(ApiKeyError::InvalidArg(
                         "attach_prefix cannot contain control/CRLF characters".to_owned(),
                     ));
                 }
-                Some(p)
+                Some(p.to_owned())
             }
             None if attach_mode == ApiKeyAttachMode::Header
                 && attach_name.eq_ignore_ascii_case("Authorization") =>
@@ -326,7 +327,12 @@ impl ApiKeyStore {
             .unwrap_or_else(|| format!("key-{}", uuid::Uuid::new_v4().simple()));
 
         let aad = format!("api-key:{id}:{env_var}");
-        let sealed_value = self.sealer.seal(params.secret_value.as_bytes(), &aad)?;
+        let sealed_value = self.sealer.seal_in_domain(
+            params.secret_value.as_bytes(),
+            &aad,
+            VaultDomain::ApiKeys,
+            self.sealer.default_cipher(),
+        )?;
 
         let meta = ApiKeyMeta {
             id,

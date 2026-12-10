@@ -5,6 +5,7 @@ pub mod channel;
 pub mod control;
 pub mod diagnostics;
 pub mod editor;
+pub mod env_sanitizer;
 pub mod extensions;
 pub mod orchestration;
 pub mod remote;
@@ -18,6 +19,9 @@ pub use agents::*;
 pub use automation_ui::*;
 pub use control::*;
 pub use diagnostics::*;
+pub use env_sanitizer::{
+    EnvSanitizationTier, SAFE_ALLOWLIST_ENV_KEYS, sanitize_env_pairs, should_strip_env_key,
+};
 pub use extensions::*;
 pub use orchestration::*;
 pub use remote::*;

@@ -73,7 +73,11 @@ pub fn verify_binary_sha256(path: &Path, expected_hex: &str) -> Result<bool, Str
         }
         hasher.update(&buf[..n]);
     }
-    let actual = format!("{:x}", hasher.finalize());
+    let digest = hasher.finalize();
+    let mut actual = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        actual.push_str(&format!("{b:02x}"));
+    }
     Ok(actual == norm)
 }
 

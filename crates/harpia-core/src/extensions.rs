@@ -87,9 +87,7 @@ fn now_ms() -> u64 {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    format!("{:x}", h.finalize())
+    crate::policy::hex_sha256(bytes)
 }
 
 fn ensure_not_symlink(path: &Path) -> Result<(), ExtensionError> {
@@ -354,7 +352,12 @@ pub fn compute_skill_tree_sha256(files: &BTreeMap<String, String>) -> String {
         h.update((body.len() as u64).to_be_bytes());
         h.update(body.as_bytes());
     }
-    format!("{:x}", h.finalize())
+    let digest = h.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
 }
 
 fn transport_to_str(t: McpTransportKind) -> &'static str {
@@ -1918,7 +1921,11 @@ impl ExtensionsStore {
             *cache = None;
         }
 
-        let content_sha = format!("{:x}", hasher.finalize());
+        let digest = hasher.finalize();
+        let mut content_sha = String::with_capacity(digest.len() * 2);
+        for b in digest {
+            content_sha.push_str(&format!("{b:02x}"));
+        }
         let now = now_ms();
         let contrib_json = serde_json::to_string(&installed_skill_names)?;
         let display_name = target

@@ -716,13 +716,26 @@ pub async fn dispatch_rpc_with_timeout(
     }
 }
 
+const MAX_STDIN_SECRET_BYTES: u64 = 64 * 1024;
+
 fn read_secret_from_stdin() -> Result<String, String> {
     use std::io::Read;
-    let mut buf = String::new();
+    let mut raw = zeroize::Zeroizing::new(Vec::new());
     std::io::stdin()
-        .read_to_string(&mut buf)
+        .take(MAX_STDIN_SECRET_BYTES + 1)
+        .read_to_end(&mut raw)
         .map_err(|e| format!("failed to read secret from stdin: {e}"))?;
-    Ok(buf.trim_end_matches(['\r', '\n']).to_owned())
+    if raw.len() as u64 > MAX_STDIN_SECRET_BYTES {
+        return Err(format!(
+            "secret read from stdin exceeds maximum allowed size ({MAX_STDIN_SECRET_BYTES} bytes)"
+        ));
+    }
+    let owned_raw = std::mem::take(&mut *raw);
+    let text = zeroize::Zeroizing::new(
+        String::from_utf8(owned_raw)
+            .map_err(|_| "secret read from stdin is not valid UTF-8".to_owned())?,
+    );
+    Ok(text.trim_end_matches(['\r', '\n']).to_owned())
 }
 
 pub async fn handle_file(

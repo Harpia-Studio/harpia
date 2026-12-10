@@ -418,7 +418,12 @@ fn compute_mail_grant_binding(params: &SendMailParams) -> String {
     ));
     feed(&params.subject);
     feed(&params.body);
-    format!("{:x}", h.finalize())
+    let digest = h.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
 }
 
 pub struct OrchestrationStore {
