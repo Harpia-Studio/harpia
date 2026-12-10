@@ -206,7 +206,12 @@ export function GlobalSecretsSection(): React.JSX.Element {
                 <SettingsBadge tone="muted">
                   {t('settings.cliVault.globalEnvBadge', 'env')}
                 </SettingsBadge>
-                <span className="truncate font-mono text-2xs text-muted-foreground">{value}</span>
+                <span
+                  className="truncate font-mono text-2xs text-muted-foreground"
+                  title={t('settings.cliVault.maskedValueHint', 'Value masked in UI')}
+                >
+                  {value ? '••••••••' : ''}
+                </span>
               </div>
               <Button
                 size="icon-xs"

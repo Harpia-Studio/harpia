@@ -378,7 +378,7 @@ export const VirtualizedWorktreeViewport = React.memo(function VirtualizedWorktr
     <div
       data-worktree-sidebar-container
       data-contextual-tour-target="workspace-list"
-      className="relative min-h-0 flex-1"
+      className="relative min-h-0 flex-1 [container-type:inline-size]"
     >
       <div
         ref={setScrollRootRef}
@@ -410,7 +410,7 @@ export const VirtualizedWorktreeViewport = React.memo(function VirtualizedWorktr
         <div
           role="presentation"
           data-worktree-sidebar-content
-          className="relative w-full"
+          className="worktree-sidebar-content relative"
           style={{ height: `${virtualization.virtualizer.getTotalSize()}px` }}
         >
           {renderWorktreeSidebarDropIndicators({

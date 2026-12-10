@@ -13,7 +13,9 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use thiserror::Error;
 use tokio::sync::broadcast;
 
-use crate::process_inspect::{descendant_pids, discover_listening_ports, inspect_process};
+use crate::process_inspect::{
+    descendant_pids, discover_listening_ports_with_priority, inspect_process,
+};
 use crate::shell::ensure_shell_integration_script;
 use crate::vt::{ScrollbackHistory, TerminalMetadataScanner};
 use crate::wire::{CONTROL_WRITE_HEADROOM_BYTES, CONTROL_WRITE_MAX_LEN, MAX_PENDING_WRITE_BYTES};
@@ -121,9 +123,12 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+const PORTS_CACHE_TTL: Duration = Duration::from_secs(2);
+
 pub struct PtyManager {
     sessions: Mutex<HashMap<String, Arc<PtySessionHandle>>>,
     pty_id_index: Mutex<HashMap<u32, String>>,
+    ports_cache: Mutex<Option<(Instant, Vec<ListeningPortInfo>)>>,
     reserved_spawns: Arc<AtomicU32>,
     next_pty_id: AtomicU32,
     max_terminals: usize,
@@ -144,6 +149,7 @@ impl PtyManager {
         Self {
             sessions: Mutex::new(HashMap::new()),
             pty_id_index: Mutex::new(HashMap::new()),
+            ports_cache: Mutex::new(None),
             reserved_spawns: Arc::new(AtomicU32::new(0)),
             next_pty_id: AtomicU32::new(FIRST_PTY_CHANNEL_ID),
             max_terminals: DEFAULT_MAX_TERMINALS,
@@ -169,6 +175,19 @@ impl PtyManager {
         &self,
         params: CreateTerminalParams,
         extra_env: &std::collections::BTreeMap<String, String>,
+    ) -> Result<TerminalSessionInfo, PtyError> {
+        self.spawn_with_env_and_tier(
+            params,
+            extra_env,
+            harpia_protocol::EnvSanitizationTier::InteractivePty,
+        )
+    }
+
+    pub fn spawn_with_env_and_tier(
+        &self,
+        params: CreateTerminalParams,
+        extra_env: &std::collections::BTreeMap<String, String>,
+        sanitization_tier: harpia_protocol::EnvSanitizationTier,
     ) -> Result<TerminalSessionInfo, PtyError> {
         let cols = params.cols.unwrap_or(100);
         let rows = params.rows.unwrap_or(30);
@@ -251,6 +270,13 @@ impl PtyManager {
             .unwrap_or_else(|| shell_basename(&shell));
 
         let mut cmd = CommandBuilder::new(&shell);
+        // Strip loader/shell-hijack and Harpia-internal secret env vars from inherited host env
+        // while keeping ergonomic developer shell variables (PATH, HOME, TERM, toolchains).
+        for (k, _) in std::env::vars() {
+            if harpia_protocol::should_strip_env_key(&k, sanitization_tier) {
+                cmd.env_remove(&k);
+            }
+        }
         if let Some(args) = &params.args {
             for a in args {
                 cmd.arg(a);
@@ -778,17 +804,27 @@ impl PtyManager {
     /// Discovers OS listening TCP ports and attributes them to active terminals & workspaces
     /// by matching listening PIDs against each terminal's shell PID and descendant process tree.
     pub fn discover_ports(&self) -> Result<Vec<ListeningPortInfo>, PtyError> {
-        let mut ports = discover_listening_ports();
+        if let Ok(guard) = self.ports_cache.lock()
+            && let Some((cached_at, cached_ports)) = guard.as_ref()
+            && cached_at.elapsed() < PORTS_CACHE_TTL
+        {
+            return Ok(cached_ports.clone());
+        }
+
         let sessions = self.list()?;
         let mut pid_owner: HashMap<u32, (String, Option<String>)> = HashMap::new();
+        let mut priority_pids: Vec<u32> = Vec::new();
         for sess in sessions.into_iter().filter(|s| s.alive) {
             if let Some(root_pid) = sess.pid {
+                priority_pids.push(root_pid);
                 pid_owner.insert(root_pid, (sess.id.clone(), sess.workspace_id.clone()));
                 for child in descendant_pids(root_pid) {
+                    priority_pids.push(child);
                     pid_owner.insert(child, (sess.id.clone(), sess.workspace_id.clone()));
                 }
             }
         }
+        let mut ports = discover_listening_ports_with_priority(&priority_pids);
         for port in &mut ports {
             if let Some(pid) = port.pid
                 && let Some((term_id, ws_id)) = pid_owner.get(&pid)
@@ -796,6 +832,9 @@ impl PtyManager {
                 port.terminal_id = Some(term_id.clone());
                 port.workspace_id = ws_id.clone();
             }
+        }
+        if let Ok(mut guard) = self.ports_cache.lock() {
+            *guard = Some((Instant::now(), ports.clone()));
         }
         Ok(ports)
     }

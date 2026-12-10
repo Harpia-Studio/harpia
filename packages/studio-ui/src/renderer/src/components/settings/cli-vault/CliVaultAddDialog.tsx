@@ -208,7 +208,7 @@ export function CliVaultAddDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busyMode && onOpenChange(next)}>
-      <DialogContent surface="security" className="sm:max-w-lg">
+      <DialogContent surface="security" className="sm:max-w-[680px]">
         <DialogHeader>
           <DialogTitle>{t('settings.cliVault.modalTitle', 'Add vaulted CLI profile')}</DialogTitle>
         </DialogHeader>

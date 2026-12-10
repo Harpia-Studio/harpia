@@ -28,6 +28,30 @@ function isEditableTarget(target: EventTarget): boolean {
   )
 }
 
+type CachedOverflowStyle = { overflowY: string; overscrollBehaviorY: string }
+let frameOverflowStyleCache = new WeakMap<Element, CachedOverflowStyle>()
+let overflowStyleCacheClearScheduled = false
+
+function getCachedOverflowStyle(element: Element): CachedOverflowStyle {
+  let cached = frameOverflowStyleCache.get(element)
+  if (!cached) {
+    const style = getComputedStyle(element)
+    cached = {
+      overflowY: style.overflowY,
+      overscrollBehaviorY: style.overscrollBehaviorY
+    }
+    frameOverflowStyleCache.set(element, cached)
+    if (!overflowStyleCacheClearScheduled && typeof requestAnimationFrame === 'function') {
+      overflowStyleCacheClearScheduled = true
+      requestAnimationFrame(() => {
+        frameOverflowStyleCache = new WeakMap()
+        overflowStyleCacheClearScheduled = false
+      })
+    }
+  }
+  return cached
+}
+
 /** Nested scroll areas own gestures until they can chain into the transcript. */
 function gestureReachesTranscript(
   target: EventTarget,
@@ -42,7 +66,10 @@ function gestureReachesTranscript(
     element && element !== transcript;
     element = element.parentElement
   ) {
-    const style = getComputedStyle(element)
+    if (!(element instanceof HTMLElement)) {
+      continue
+    }
+    const style = getCachedOverflowStyle(element)
     if (style.overflowY !== 'auto' && style.overflowY !== 'scroll') {
       continue
     }

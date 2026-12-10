@@ -201,7 +201,7 @@ export function SourceControlTextGenerationDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="min-w-0 overflow-x-hidden sm:max-w-2xl">
+      <DialogContent className="min-w-0 overflow-x-hidden sm:max-w-[min(840px,calc(100vw-3rem))]">
         <DialogHeader>
           <DialogTitle className="text-sm">{title}</DialogTitle>
           <DialogDescription className="text-xs">{description}</DialogDescription>

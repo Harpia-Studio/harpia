@@ -29,7 +29,7 @@ export function AddRepoStepIndicator({
   }
 
   return (
-    <div className="-mt-1 flex min-h-5 items-center">
+    <div data-slot="add-repo-step-indicator" className="-mt-1 flex min-h-5 items-center">
       <button
         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer disabled:cursor-default disabled:opacity-40"
         disabled={step === 'nested' && isAdding}

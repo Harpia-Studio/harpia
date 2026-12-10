@@ -86,7 +86,7 @@ export function PluginDevelopmentDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="sm:max-w-[min(780px,calc(100vw-3rem))]">
         <DialogHeader>
           <DialogTitle>
             {t(

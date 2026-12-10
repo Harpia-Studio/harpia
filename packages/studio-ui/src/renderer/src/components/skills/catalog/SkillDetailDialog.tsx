@@ -95,7 +95,7 @@ export function SkillDetailDialog({
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl gap-0 overflow-hidden p-0">
+      <DialogContent className="sm:max-w-[min(880px,calc(100vw-3rem))] gap-0 overflow-hidden p-0">
         {/* Why: pr-10 keeps the title clear of the dialog's own close button. */}
         <DialogHeader className="space-y-1 border-b border-border py-4 pr-10 pl-5">
           <div className="flex min-w-0 items-center gap-2">

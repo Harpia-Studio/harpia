@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import type { Repo } from '../../../../../shared/repository/repo-types'
 import {
   isWindowsTerminalCapabilityHost,
@@ -76,10 +76,17 @@ export function useSettingsTerminalModel(
   })
   const isWindowsTerminalHost = runtimeWslSupportedPlatform
 
-  if ([...navigation.neededSectionIds].some((id) => !model.mountedSectionIds.has(id))) {
-    // Record needed sections during render to avoid a blank pass before an effect.
-    model.setMountedSectionIds(navigation.neededSectionIds)
-  }
+  const { setMountedSectionIds } = model
+  useEffect(() => {
+    setMountedSectionIds((previous) => {
+      for (const id of navigation.neededSectionIds) {
+        if (!previous.has(id)) {
+          return new Set(navigation.neededSectionIds)
+        }
+      }
+      return previous
+    })
+  }, [navigation.neededSectionIds, setMountedSectionIds])
 
   // Load hooks from the selected host’s repo ID, which may differ from the representative.
   const neededRepos = useMemo(() => {

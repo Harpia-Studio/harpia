@@ -1,4 +1,4 @@
-import { memo, Suspense, useCallback, useRef } from 'react'
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
 import { useTranslate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store/index'
@@ -11,9 +11,9 @@ import {
 } from '@/lib/workspace/creation/pending-creation-view'
 import { SlackSetupMount } from '@/components/bots/slack/SlackSetupMount'
 import { showsFloatingRightSidebarToggle } from '@/components/right-sidebar/visibility/right-sidebar-visibility'
+import Landing from '../components/onboarding/landing/Landing'
 import Sidebar from '../components/sidebar/index'
 import { AppRail } from '../components/app-rail/AppRail'
-import RightSidebar from '../components/right-sidebar/RightSidebar'
 import { SharedBotPendingPage } from '../components/bots/SharedBotPendingPage'
 import { RecoverableRenderErrorBoundary } from '../components/error-boundaries/RecoverableRenderErrorBoundary'
 import { FloatingTerminalToggleButton } from '../components/floating-terminal/trigger/FloatingTerminalToggleButton'
@@ -30,44 +30,70 @@ import type { FloatingWorkspacePanelState } from '../components/floating-termina
 // Skips the shell render each workspace switch causes; its props only change on toggle.
 const MemoFloatingTerminalToggleButton = memo(FloatingTerminalToggleButton)
 
-const Landing = lazy(() => import('../components/onboarding/landing/Landing'))
-const WorktreeCreationPanel = lazy(
+import { recordLazyLoad } from '../../../bridge/harpia-telemetry'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function trackedLazy<T extends React.ComponentType<any>>(
+  chunkName: string,
+  loader: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    try {
+      const mod = await loader()
+      const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt
+      recordLazyLoad(chunkName, elapsedMs, true)
+      return mod
+    } catch (error) {
+      const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt
+      recordLazyLoad(chunkName, elapsedMs, false, error instanceof Error ? error.message : String(error))
+      throw error
+    }
+  })
+}
+
+const WorktreeCreationPanel = trackedLazy(
+  'WorktreeCreationPanel',
   () => import('../components/worktree-creation/WorktreeCreationPanel')
 )
-const PendingFolderPanel = lazy(() => import('../components/worktree-creation/PendingFolderPanel'))
-const PendingFolderNativeChat = lazy(
+const PendingFolderPanel = trackedLazy('PendingFolderPanel', () => import('../components/worktree-creation/PendingFolderPanel'))
+const PendingFolderNativeChat = trackedLazy(
+  'PendingFolderNativeChat',
   () => import('../components/worktree-creation/PendingFolderNativeChat')
 )
-const PendingNativeChatCreation = lazy(
+const PendingNativeChatCreation = trackedLazy(
+  'PendingNativeChatCreation',
   () => import('../components/worktree-creation/PendingNativeChatCreation')
 )
-const TaskPage = lazy(() => import('../components/task-page/TaskPage'))
-const AutomationsPage = lazy(() => import('../components/automations/AutomationsPage'))
-const ActivityPrototypePage = lazy(() => import('../components/activity/ActivityPrototypePage'))
-const Settings = lazy(() => import('../components/settings/Settings'))
-const SkillsPage = lazy(() => import('../components/skills/SkillsPage'))
-const AiMemoryPage = lazy(() => import('../components/ai-memory/AiMemoryPage'))
-const ArtifactsPage = lazy(() => import('../components/artifacts/ArtifactsPage'))
-const WorkspaceSpacePage = lazy(() => import('../components/workspace-space/WorkspaceSpacePage'))
-const MobilePage = lazy(() => import('../components/mobile/MobilePage'))
-const PluginsPage = lazy(() => import('../components/plugins/PluginsPage'))
-const HandToBotFlow = lazy(() =>
+const TaskPage = trackedLazy('TaskPage', () => import('../components/task-page/TaskPage'))
+const AutomationsPage = trackedLazy('AutomationsPage', () => import('../components/automations/AutomationsPage'))
+const ActivityPrototypePage = trackedLazy('ActivityPrototypePage', () => import('../components/activity/ActivityPrototypePage'))
+const Settings = trackedLazy('Settings', () => import('../components/settings/Settings'))
+const SkillsPage = trackedLazy('SkillsPage', () => import('../components/skills/SkillsPage'))
+const AiMemoryPage = trackedLazy('AiMemoryPage', () => import('../components/ai-memory/AiMemoryPage'))
+const HarpiaHubPage = trackedLazy('HarpiaHubPage', () => import('../components/harpia-hub/HarpiaHubPage'))
+const ArtifactsPage = trackedLazy('ArtifactsPage', () => import('../components/artifacts/ArtifactsPage'))
+const WorkspaceSpacePage = trackedLazy('WorkspaceSpacePage', () => import('../components/workspace-space/WorkspaceSpacePage'))
+const MobilePage = trackedLazy('MobilePage', () => import('../components/mobile/MobilePage'))
+const PluginsPage = trackedLazy('PluginsPage', () => import('../components/plugins/PluginsPage'))
+const HandToBotFlow = trackedLazy('HandToBotFlow', () =>
   import('../components/bots/hand-to-bot/HandToBotFlow').then((module) => ({
     default: module.HandToBotFlow
   }))
 )
-const BotTemplatesDialog = lazy(() => import('../components/bots/templates/BotTemplatesDialog'))
-const BotShareReceiveFlow = lazy(() =>
+const BotTemplatesDialog = trackedLazy('BotTemplatesDialog', () => import('../components/bots/templates/BotTemplatesDialog'))
+const BotShareReceiveFlow = trackedLazy('BotShareReceiveFlow', () =>
   import('../components/bots/sharing/BotShareReceiveFlow').then((module) => ({
     default: module.BotShareReceiveFlow
   }))
 )
-const GitHubInstallMount = lazy(() =>
+const GitHubInstallMount = trackedLazy('GitHubInstallMount', () =>
   import('../components/bots/github/GitHubInstallMount').then((module) => ({
     default: module.GitHubInstallMount
   }))
 )
-const Terminal = lazy(() => import('../components/terminal/workbench/Terminal'))
+const Terminal = trackedLazy('Terminal', () => import('../components/terminal/workbench/Terminal'))
+const RightSidebar = trackedLazy('RightSidebar', () => import('../components/right-sidebar/RightSidebar'))
 
 type WorktreeSidebarScrollRefs = {
   scrollOffsetRef: React.MutableRefObject<number>
@@ -148,6 +174,29 @@ function HandToBotMount(): React.JSX.Element | null {
   ) : null
 }
 
+function ConditionalGitHubInstallMount({ activeView }: { activeView: string }): React.JSX.Element | null {
+  const [shouldMount, setShouldMount] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem('orca.bots.githubInstall.v1'))
+    } catch {
+      return false
+    }
+  })
+
+  useEffect(() => {
+    if (!shouldMount && activeView === 'bots') {
+      setShouldMount(true)
+    }
+  }, [activeView, shouldMount])
+
+  if (!shouldMount) return null
+  return (
+    <Suspense fallback={null}>
+      <GitHubInstallMount />
+    </Suspense>
+  )
+}
+
 function ActivePage({ layout }: { layout: AppChromeLayout }): React.JSX.Element {
   const { activeView, hasActiveWorktree, activePendingCreationId, creationLayoutActive } = layout
   return (
@@ -155,6 +204,7 @@ function ActivePage({ layout }: { layout: AppChromeLayout }): React.JSX.Element 
       {activeView === 'settings' ? <Settings /> : null}
       {activeView === 'skills' ? <SkillsPage /> : null}
       {activeView === 'ai-memory' ? <AiMemoryPage /> : null}
+      {activeView === 'harpia-hub' ? <HarpiaHubPage /> : null}
       {activeView === 'artifacts' ? <ArtifactsPage /> : null}
       {activeView === 'tasks' ? <TaskPage /> : null}
       {activeView === 'automations' ? <AutomationsPage /> : null}
@@ -166,9 +216,7 @@ function ActivePage({ layout }: { layout: AppChromeLayout }): React.JSX.Element 
       <BotTemplatesMount />
       <HandToBotMount />
       <SlackSetupMount />
-      <Suspense fallback={null}>
-        <GitHubInstallMount />
-      </Suspense>
+      <ConditionalGitHubInstallMount activeView={activeView} />
       {activeView === 'terminal' && creationLayoutActive && activePendingCreationId ? (
         <PendingCreationSurface
           creationId={activePendingCreationId}
@@ -182,7 +230,7 @@ function ActivePage({ layout }: { layout: AppChromeLayout }): React.JSX.Element 
   )
 }
 
-export function AppWorkspaceShell(props: {
+export const AppWorkspaceShell = memo(function AppWorkspaceShell(props: {
   layout: AppChromeLayout
   floatingWorkspace: FloatingWorkspacePanelState
 }): React.JSX.Element {
@@ -195,10 +243,21 @@ export function AppWorkspaceShell(props: {
   // Keep scroll memory above sidebar view remounts to preserve list position.
   const scrollOffsetRef = useRef(0)
   const scrollAnchorRef = useRef<VirtualizedScrollAnchor>(null)
-  const sidebarScrollRefs = { scrollOffsetRef, scrollAnchorRef }
+  const sidebarScrollRefs = useMemo(
+    () => ({ scrollOffsetRef, scrollAnchorRef }),
+    []
+  )
   const { setOpenWithFocus } = floatingWorkspace
   // `orca plugin shot` captures the right sidebar, which the parked launcher floats over.
   const capturingPluginShot = usePluginViewCaptureStore((s) => s.capturing)
+  const shouldMountRightSidebarNow =
+    (layout.showRightSidebarControls && layout.rightSidebarOpen) || capturingPluginShot
+  const [hasMountedRightSidebar, setHasMountedRightSidebar] = useState(
+    () => shouldMountRightSidebarNow
+  )
+  if (shouldMountRightSidebarNow && !hasMountedRightSidebar) {
+    setHasMountedRightSidebar(true)
+  }
   const toggleFloatingWorkspace = useCallback(
     () => setOpenWithFocus((open) => !open),
     [setOpenWithFocus]
@@ -229,6 +288,7 @@ export function AppWorkspaceShell(props: {
       <div
         className="app-shell-frame flex flex-row flex-1 min-h-0 overflow-hidden"
         data-shell-card=""
+        data-status-bar-visible={layout.statusBarVisible ? '' : undefined}
       >
         {/* Keep the non-workspace titlebar from spanning the right sidebar. */}
         <div className="flex flex-col flex-1 min-w-0 min-h-0">
@@ -269,6 +329,7 @@ export function AppWorkspaceShell(props: {
             <div
               className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden"
               data-workspace-shell-content=""
+              data-settings-active={layout.activeView === 'settings' ? '' : undefined}
               data-shell-card-inset-left={insetCardLeft ? '' : undefined}
               data-shell-card-right-connected={connectedToRightSidebar ? '' : undefined}
             >
@@ -337,7 +398,7 @@ export function AppWorkspaceShell(props: {
           </div>
         </div>
         {/* Retain the shell for stable layout while heavy panels disconnect; tasks can unmount it. */}
-        {layout.showRightSidebarControls ? (
+        {layout.showRightSidebarControls && hasMountedRightSidebar ? (
           <RecoverableRenderErrorBoundary
             boundaryId="right-sidebar"
             surface="right-sidebar"
@@ -352,7 +413,9 @@ export function AppWorkspaceShell(props: {
               'Retry the sidebar or switch tabs to reload this surface.'
             )}
           >
-            <RightSidebar />
+            <Suspense fallback={null}>
+              <RightSidebar />
+            </Suspense>
           </RecoverableRenderErrorBoundary>
         ) : null}
         {/* Why: outside the content column, whose `isolation` would scope its z-index under the right sidebar. */}
@@ -365,4 +428,4 @@ export function AppWorkspaceShell(props: {
       </div>
     </RecoverableRenderErrorBoundary>
   )
-}
+})

@@ -290,3 +290,19 @@ Authoritative, milestone-and-phase backlog for building **Harpia Studio** from m
 - [x] Local OTel-style bounded span ring buffer (`diagnostics.spans.record`/`list`), read-only `environment-doctor` (`diagnostics.doctor` + `harpia doctor`), and idempotent secret-redacting diagnostic bundle export (`diagnostics.bundle.export` + `harpia doctor --bundle`).
 - [x] **Open Source Licenses screen** (`Settings -> Open Source Licenses` and App Rail button) displaying `THIRD_PARTY_LICENSES.md`, plus `THIRD_PARTY_LICENSES.txt` bundling in release workflow.
 - [x] Auto-updater policy engine (`crates/harpia-core/src/updater.rs`, `updater.policy.evaluate` with channel rollout delays, active terminal/orchestration install holds & remote server policy) and signed cross-platform Tauri v2 release CI workflow (`.github/workflows/release.yml` for macOS Apple Silicon & Intel `.dmg`, Windows `.msi`/`.exe`, Linux `.AppImage`/`.deb`).
+
+---
+
+## Milestone 12: Full Agent Control Plane (CLI + Native MCP + Live UI Bridge + 2FA Approval Modal)
+
+**Goal:** Allow autonomous AI agents to control the entire Harpia Studio ADE (live UI, settings, workspaces, terminals, orchestration) via both CLI and native MCP under a fail-closed Policy Engine, 2FA Human-in-the-Loop Approval Modal, and structural zero-plaintext secret guarantees.
+
+### Phase 12.1: Fail-Closed Policy Middleware & 2FA Approval Engine
+- [x] Typed Agent Control protocol (`crates/harpia-protocol/src/control.rs` + `ts-rs` bindings): `CallerContext`, `AgentPolicyTier` (`AutoAllow`, `WorkspaceScoped`, `RequireHumanApproval`, `RequireStrong2Fa`, `HardDeny`), `ApprovalRequestRecord`, `SecretFillSpec`, `UiSnapshot`, `UiCommandAction`, and `RpcErrorCode::{PolicyDenied, ApprovalRequired}`.
+- [x] Central fail-closed `AgentControlEngine` (`crates/harpia-core/src/agent_control.rs`) classifying 100% of `HarpiaRuntime` RPC methods (verified by CI inventory test `every_rpc_method_in_runtime_is_classified_in_policy_table`), key-level `settings.set` enforcement, canonical SHA-256 single-use `approval_grant_id`, CSPRNG 6-digit 2FA challenge codes (always redacted from agent callers & non-human WS events), and `computer.guard.check` blocking synthetic input on Harpia windows while any approval modal is pending.
+- [x] **Zero-Plaintext & Human-Filled Secret Flow:** structurally forbids plaintext secret reads for AI agents even with user approval; adds `vault.secret.requestFromUser` so agents can request secrets that the human types directly into the protected modal straight into `HostSecretStore`.
+
+### Phase 12.2: Authenticated Desktop Control Server, Live UI Bridge, CLI & Native MCP
+- [x] Authenticated loopback Desktop Agent Control Server (`harpia-server::start_agent_control_server` with constant-time 256-bit Bearer token + `0o600` `control.json` discovery file in `apps/desktop/src-tauri`) that never grants `HumanUi` identity to external callers.
+- [x] Live UI Command Bridge (`ui.state.get`/`ui.state.report`/`ui.dispatch`/`ui.command.ack`, `packages/ui/src/hooks/useAgentControlBridge.ts`) and 2FA `ApprovalModal` (`packages/ui/src/components/ApprovalModal.tsx`) supporting standard approval, 6-digit 2FA challenge verification, and Human-Only Secret Entry.
+- [x] Native stdio MCP server (`harpia mcp serve` in `crates/harpia-cli/src/mcp_server.rs`) exposing governed tools (`harpia_control_catalog`, `harpia_ui_state`, `harpia_ui_dispatch`, `harpia_settings_get`/`set`, `harpia_vault_status`, `harpia_vault_request_secret`, `harpia_approval_wait`, `harpia_rpc_call`) and resources (`harpia://ui/state`, `harpia://settings`, `harpia://policy/tiers`, `harpia://workspaces`), plus CLI domains `harpia ui`, `harpia settings`, and `harpia control`.

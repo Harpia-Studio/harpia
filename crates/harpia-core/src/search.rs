@@ -83,7 +83,12 @@ pub fn search_workspace(
     }
 
     let follow_links = !opts.extra_allowed_roots.is_empty();
-    let walker = WalkBuilder::new(root)
+    let walk_root: &Path = if !follow_links {
+        allowed_roots.first().map(PathBuf::as_path).unwrap_or(root)
+    } else {
+        root
+    };
+    let walker = WalkBuilder::new(walk_root)
         .hidden(false)
         .follow_links(follow_links)
         .git_ignore(true)
@@ -100,9 +105,11 @@ pub fn search_workspace(
     let mut matches = Vec::new();
     let mut truncated = false;
     let mut timed_out = false;
+    let mut entries_checked: usize = 0;
 
     for entry_res in walker {
-        if started.elapsed() >= opts.timeout {
+        entries_checked = entries_checked.wrapping_add(1);
+        if (entries_checked & 63) == 1 && started.elapsed() >= opts.timeout {
             timed_out = true;
             break;
         }
@@ -115,27 +122,34 @@ pub fn search_workspace(
 
         let path = entry.path();
         // Verify canonical path stays within authorized roots (prevents symlink escape).
-        let Ok(canon_file) = std::fs::canonicalize(path) else {
-            continue;
-        };
-        if !allowed_roots
-            .iter()
-            .any(|allowed| canon_file.starts_with(allowed))
-        {
-            continue;
+        // When follow_links is false and we walk from canon_root, non-symlink regular files
+        // cannot escape canon_root, saving ~99% of per-file canonicalize() syscalls.
+        if follow_links || entry.path_is_symlink() || allowed_roots.is_empty() {
+            let Ok(canon_file) = std::fs::canonicalize(path) else {
+                continue;
+            };
+            if !allowed_roots
+                .iter()
+                .any(|allowed| canon_file.starts_with(allowed))
+            {
+                continue;
+            }
         }
 
         let rel = path
-            .strip_prefix(root)
+            .strip_prefix(walk_root)
+            .or_else(|_| path.strip_prefix(root))
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
 
+        let mut lines_checked: usize = 0;
         let _ = searcher.search_path(
             &matcher,
             path,
             UTF8(|line_num, line| {
-                if started.elapsed() >= opts.timeout {
+                lines_checked = lines_checked.wrapping_add(1);
+                if (lines_checked & 63) == 1 && started.elapsed() >= opts.timeout {
                     timed_out = true;
                     return Ok(false);
                 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useAppStore } from '../../store/index'
 import { isWebClientLocation } from '../platform/web-client-location'
@@ -269,10 +269,21 @@ export function usePersistedUIWriter(): void {
   }, [controller, persistedUIReady, ui])
 
   // activeView uses a tiny profile preference rather than the multi-MB durable writer (#9002).
+  // Skip the initial hydrated value so startup does not fire a redundant ui.set write.
+  const lastPersistedActiveViewRef = useRef<typeof activeView | null>(null)
   useEffect(() => {
     if (!persistedUIReady) {
+      lastPersistedActiveViewRef.current = null
       return
     }
+    if (lastPersistedActiveViewRef.current === null) {
+      lastPersistedActiveViewRef.current = activeView
+      return
+    }
+    if (lastPersistedActiveViewRef.current === activeView) {
+      return
+    }
+    lastPersistedActiveViewRef.current = activeView
     void window.api.ui.set({ activeView })
   }, [activeView, persistedUIReady])
 }

@@ -88,7 +88,7 @@ export function TaskPageJiraIssueDialog({
       }}
     >
       <DialogContent
-        className="sm:max-w-lg"
+        className="sm:max-w-[min(780px,calc(100vw-3rem))]"
         onKeyDown={(event) => {
           if (isScreenSubmitShortcut(event)) {
             event.preventDefault()

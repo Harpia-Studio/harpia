@@ -227,6 +227,15 @@ export function useNativeChatTranscriptSlots({
   )
   const liveReasoningId = liveLine?.reasoning?.message.id ?? null
   const [leavingTurnKeys, setLeavingTurnKeys] = useState(NO_LEAVING_TURNS)
+  // When the live activity line is shown for a regular chat turn, it renders the elapsed clock inline
+  // so the transcript does not stack a separate "Working for Xs" row above "Waiting for ...".
+  const effectiveTurnStatuses = useMemo(
+    () =>
+      liveLine !== null && !botChat
+        ? { active: null, completedByTurn: turnStatuses.completedByTurn }
+        : turnStatuses,
+    [liveLine, botChat, turnStatuses]
+  )
   // Built from the saved rows, so a live window that only grows a reply rebuilds no structure.
   const saved = structureRows
   const buildInput = useMemo(
@@ -237,7 +246,7 @@ export function useNativeChatTranscriptSlots({
       turnKeys,
       liveTurnKey,
       receipts,
-      turnStatuses,
+      turnStatuses: effectiveTurnStatuses,
       turnDiffs,
       openedPullRequests,
       expandedTurnKeys,
@@ -278,7 +287,7 @@ export function useNativeChatTranscriptSlots({
       subagentHeads,
       turnDiffs,
       turnKeys,
-      turnStatuses,
+      effectiveTurnStatuses,
       typography,
       unresolvedRowIds
     ]

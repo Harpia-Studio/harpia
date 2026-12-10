@@ -16,7 +16,8 @@ import {
 } from '@/lib/skills/installation/agent-feature-skill-names'
 import {
   GLOBAL_AGENT_SKILL_SOURCE_KINDS,
-  useInstalledAgentSkill
+  hasInstalledAgentSkill,
+  useInstalledAgentSkillNames
 } from '@/hooks/skills/discovery/useInstalledAgentSkills'
 import { useOnboardingSkillRuntime } from '@/hooks/skills/runtime/use-onboarding-skill-runtime'
 import { getSetupGuideProgressSnapshot } from '../feature-wall/setup/feature-wall-setup-progress'
@@ -81,20 +82,40 @@ export function useSetupGuideProgress(
     agent: activeSkillRuntime.agent,
     sourceKinds: GLOBAL_AGENT_SKILL_SOURCE_KINDS
   }
-  const { installed: detectedBrowserUseSkillInstalled, loading: detectedBrowserUseSkillLoading } =
-    useInstalledAgentSkill(ORCA_CLI_SKILL_NAME, {
-      ...skillOptions,
-      enabled: skillOptions.enabled && !browserUseBlocked
-    })
-  const { installed: computerUseSkillInstalled, loading: computerUseSkillLoading } =
-    useInstalledAgentSkill(COMPUTER_USE_SKILL_NAME, {
-      ...skillOptions,
-      enabled: skillOptions.enabled && !computerUseBlocked
-    })
-  const {
-    installed: detectedOrchestrationSkillInstalled,
-    loading: detectedOrchestrationSkillLoading
-  } = useInstalledAgentSkill(ORCHESTRATION_SKILL_NAME, skillOptions)
+  // Single batched skill discovery RPC instead of 3 separate single-name scans at startup.
+  const requestedSkillNames = useMemo(() => {
+    const names: string[] = [ORCHESTRATION_SKILL_NAME]
+    if (!browserUseBlocked) {
+      names.push(ORCA_CLI_SKILL_NAME)
+    }
+    if (!computerUseBlocked) {
+      names.push(COMPUTER_USE_SKILL_NAME)
+    }
+    return names
+  }, [browserUseBlocked, computerUseBlocked])
+  const batchedSkillDiscovery = useInstalledAgentSkillNames(requestedSkillNames, skillOptions)
+  const skillMatchOptions = useMemo(
+    () => ({
+      sourceKinds: GLOBAL_AGENT_SKILL_SOURCE_KINDS,
+      agent: activeSkillRuntime.agent,
+      sources: batchedSkillDiscovery.sources
+    }),
+    [activeSkillRuntime.agent, batchedSkillDiscovery.sources]
+  )
+  const detectedBrowserUseSkillInstalled =
+    !browserUseBlocked &&
+    hasInstalledAgentSkill(batchedSkillDiscovery.skills, ORCA_CLI_SKILL_NAME, skillMatchOptions)
+  const detectedBrowserUseSkillLoading = !browserUseBlocked && batchedSkillDiscovery.loading
+  const computerUseSkillInstalled =
+    !computerUseBlocked &&
+    hasInstalledAgentSkill(batchedSkillDiscovery.skills, COMPUTER_USE_SKILL_NAME, skillMatchOptions)
+  const computerUseSkillLoading = !computerUseBlocked && batchedSkillDiscovery.loading
+  const detectedOrchestrationSkillInstalled = hasInstalledAgentSkill(
+    batchedSkillDiscovery.skills,
+    ORCHESTRATION_SKILL_NAME,
+    skillMatchOptions
+  )
+  const detectedOrchestrationSkillLoading = batchedSkillDiscovery.loading
   const providerRuntimeContextKey = getProviderRuntimeContextKey(settings)
   const linearRuntimeContextKey = getLinearRuntimeContextKey(settings)
   const linearStatusCurrent = linearStatusContextKey === linearRuntimeContextKey
@@ -105,14 +126,41 @@ export function useSetupGuideProgress(
     if (!shouldRefreshCoreState) {
       return
     }
-    if (!preflightStatusCurrent || !preflightStatusChecked) {
-      void refreshPreflightStatus()
+    const needsPreflight = !preflightStatusCurrent || !preflightStatusChecked
+    const needsLinear = !linearStatusCurrent || !linearStatusChecked
+    const needsJira = !jiraStatusCurrent || !jiraStatusChecked
+    if (!needsPreflight && !needsLinear && !needsJira) {
+      return
     }
-    if (!linearStatusCurrent || !linearStatusChecked) {
-      void checkLinearConnection()
+    let cancelled = false
+    const run = (): void => {
+      if (cancelled) return
+      if (needsPreflight) {
+        void refreshPreflightStatus()
+      }
+      if (needsLinear) {
+        void checkLinearConnection()
+      }
+      if (needsJira) {
+        void checkJiraConnection()
+      }
     }
-    if (!jiraStatusCurrent || !jiraStatusChecked) {
-      void checkJiraConnection()
+    // Defer background integration checks off the initial paint/hydration frame.
+    const win = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(run, { timeout: 600 })
+      return () => {
+        cancelled = true
+        win.cancelIdleCallback?.(idleId)
+      }
+    }
+    const timer = window.setTimeout(run, 350)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
     }
   }, [
     checkJiraConnection,

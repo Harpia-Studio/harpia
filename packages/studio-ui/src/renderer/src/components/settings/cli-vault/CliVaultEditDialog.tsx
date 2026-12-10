@@ -147,7 +147,7 @@ export function CliVaultEditDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent surface="security" className="sm:max-w-lg">
+      <DialogContent surface="security" className="sm:max-w-[680px]">
         <DialogHeader>
           <DialogTitle>
             <span className="inline-flex items-center gap-2">

@@ -23,6 +23,8 @@ pub enum RpcErrorCode {
     InvalidParams,
     HostUnavailable,
     InternalError,
+    PolicyDenied,
+    ApprovalRequired,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -42,6 +44,8 @@ pub struct RpcRequest {
     #[ts(type = "unknown")]
     pub params: serde_json::Value,
     pub target: Option<HostTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_grant_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

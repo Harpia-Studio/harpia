@@ -12,6 +12,7 @@ type PageCloseActions = Pick<
   | 'closeArtifactsPage'
   | 'closeSkillsPage'
   | 'closeAiMemoryPage'
+  | 'closeHarpiaHubPage'
   | 'closeSettingsPage'
   | 'closeActivityPage'
   | 'closeSpacePage'
@@ -31,6 +32,7 @@ const CLOSE_PAGE: Record<Exclude<UISlice['activeView'], 'terminal'>, keyof PageC
   artifacts: 'closeArtifactsPage',
   skills: 'closeSkillsPage',
   'ai-memory': 'closeAiMemoryPage',
+  'harpia-hub': 'closeHarpiaHubPage',
   settings: 'closeSettingsPage',
   activity: 'closeActivityPage',
   space: 'closeSpacePage',

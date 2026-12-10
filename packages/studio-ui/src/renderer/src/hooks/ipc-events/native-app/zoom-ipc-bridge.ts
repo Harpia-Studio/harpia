@@ -6,8 +6,9 @@ import {
 } from '../../../../../shared/editor/editor-font-zoom'
 import { resolveEditorBaseFontSize } from '../../../../../shared/editor/editor-typography'
 import {
-  zoomLevelToPercent,
-  stepUIZoomLevel
+  stepInterfaceScalePercent,
+  zoomLevelFromPercent,
+  zoomLevelToPercent
 } from '../../../../../shared/app-lifecycle/windows/ui-zoom-level'
 import { dispatchZoomLevelChanged } from '@/app-shell/chrome/zoom-events'
 
@@ -71,12 +72,13 @@ export function registerZoomIpcBridge(unsubs: (() => void)[]): void {
       }
 
       const current = window.api.ui.getZoomLevel()
-      const next = stepUIZoomLevel(current, direction)
+      const nextPercent = stepInterfaceScalePercent(zoomLevelToPercent(current), direction)
+      const next = zoomLevelFromPercent(nextPercent)
 
       applyUIZoom(next)
       void window.api.ui.set({ uiZoomLevel: next })
 
-      dispatchZoomLevelChanged('ui', zoomLevelToPercent(next))
+      dispatchZoomLevelChanged('ui', nextPercent)
     })
   )
 

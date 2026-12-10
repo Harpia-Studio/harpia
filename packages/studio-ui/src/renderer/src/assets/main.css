@@ -4,12 +4,6 @@
 @source not '../**/*.test.{ts,tsx}';
 @source not '../**/*.spec.{ts,tsx}';
 @import 'tw-animate-css';
-@import '@xterm/xterm/css/xterm.css';
-@import 'katex/dist/katex.min.css';
-@import './rich-markdown-editor.css';
-@import './markdown-preview.css';
-@import './terminal.css';
-@import './mobile-page.css';
 @import './text-shimmer.css';
 @import '../../../shared/styles/scrollbar-sleek.css';
 
@@ -119,6 +113,12 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-harpia-canvas: var(--harpia-canvas);
+  --color-harpia-rust: var(--harpia-rust);
+  --color-harpia-rust-fill: var(--harpia-rust-fill);
+  --color-harpia-rust-ink: var(--harpia-rust-ink);
+  --color-harpia-rust-soft: var(--harpia-rust-soft);
+  --color-harpia-rust-ring: var(--harpia-rust-ring);
   --color-editor-surface: var(--editor-surface);
   --color-floating-surface: var(--floating-surface);
   --color-dialog-surface: var(--dialog-surface);
@@ -331,9 +331,15 @@
   --orca-security-ring: #a1a1a1;
   --orca-security-floating-surface: rgba(255, 255, 255, 0.82);
   --orca-security-dialog-surface: rgba(255, 255, 255, 0.96);
-  --background: #fff;
+  --background: #f7f7f8;
   --editor-surface: #ffffff;
-  --foreground: #0a0a0a;
+  --foreground: #18181b;
+  --harpia-canvas: #e9e9ec;
+  --harpia-rust: #d9531e;
+  --harpia-rust-fill: #c24312;
+  --harpia-rust-ink: #c24312;
+  --harpia-rust-soft: rgb(217 83 30 / 0.1);
+  --harpia-rust-ring: rgb(217 83 30 / 0.35);
   --chat-canvas-mix: 0%;
   --chat-foreground-mix: 88%;
   --chat-strong-mix: 98%;
@@ -350,7 +356,7 @@
   --chat-composer-base: var(--chat-canvas);
   --chat-composer-border-mix: 11%;
   --chat-selection-mix: 30%;
-  --chat-content-max-width: 46rem;
+  --chat-content-max-width: 58rem;
   /* Why: unitless so each markdown surface multiplies it by its own font size; zoom keeps characters per line. */
   --markdown-reading-measure-em: 60;
   --card: #fff;
@@ -371,13 +377,13 @@
   --primary-foreground: #fafafa;
   --secondary: #f5f5f5;
   --secondary-foreground: #171717;
-  --muted: #f5f5f5;
-  --muted-foreground: #696969;
-  --accent: #f5f5f5;
-  --accent-foreground: #171717;
-  --border: #e5e5e5;
-  --input: #e5e5e5;
-  --ring: #a1a1a1;
+  --muted: #efeff1;
+  --muted-foreground: #5a5a63;
+  --accent: #e7e7eb;
+  --accent-foreground: #18181b;
+  --border: rgb(0 0 0 / 0.09);
+  --input: rgb(0 0 0 / 0.14);
+  --ring: #d9531e;
   --terminal-pane-locate: var(--color-blue-600);
   --ai-action-accent: var(--color-violet-500);
   /* Use one question hue across surfaces, distinct from working-yellow. */
@@ -504,28 +510,35 @@
 }
 
 .dark {
-  --orca-security-background: #0a0a0a;
-  --orca-security-foreground: #f0f0f0;
-  --orca-security-card: #171717;
-  --orca-security-card-foreground: #f0f0f0;
-  --orca-security-popover: #171717;
-  --orca-security-popover-foreground: #f0f0f0;
-  --orca-security-primary: #e5e5e5;
-  --orca-security-primary-foreground: #171717;
-  --orca-security-secondary: #262626;
-  --orca-security-secondary-foreground: #f0f0f0;
-  --orca-security-muted: #262626;
-  --orca-security-muted-foreground: #acacac;
-  --orca-security-accent: #404040;
-  --orca-security-accent-foreground: #f0f0f0;
-  --orca-security-border: rgb(255 255 255 / 0.07);
-  --orca-security-input: rgb(255 255 255 / 0.15);
-  --orca-security-ring: #737373;
-  --orca-security-floating-surface: rgba(0, 0, 0, 0.72);
-  --orca-security-dialog-surface: rgba(23, 23, 23, 0.96);
-  --background: #0a0a0a;
-  --editor-surface: #1e1e1e;
-  --foreground: #f0f0f0;
+  --orca-security-background: #1d1d20;
+  --orca-security-foreground: #f4f4f5;
+  --orca-security-card: #252529;
+  --orca-security-card-foreground: #f4f4f5;
+  --orca-security-popover: #252529;
+  --orca-security-popover-foreground: #f4f4f5;
+  --orca-security-primary: #f4f4f5;
+  --orca-security-primary-foreground: #1d1d20;
+  --orca-security-secondary: #2e2e34;
+  --orca-security-secondary-foreground: #f4f4f5;
+  --orca-security-muted: #2e2e34;
+  --orca-security-muted-foreground: #9a9aa3;
+  --orca-security-accent: #35353c;
+  --orca-security-accent-foreground: #f4f4f5;
+  --orca-security-border: rgb(255 255 255 / 0.08);
+  --orca-security-input: rgb(255 255 255 / 0.14);
+  --orca-security-ring: #d9531e;
+  --orca-security-floating-surface: rgba(24, 24, 26, 0.86);
+  --orca-security-dialog-surface: rgba(37, 37, 41, 0.98);
+  /* Harpia Studio official Graphite Dark palette (neutral graphite + white + silver + Rust #D9531E). */
+  --harpia-canvas: #18181a;
+  --harpia-rust: #d9531e;
+  --harpia-rust-fill: #c94917;
+  --harpia-rust-ink: #f38759;
+  --harpia-rust-soft: rgb(217 83 30 / 0.16);
+  --harpia-rust-ring: rgb(217 83 30 / 0.45);
+  --background: #22262b;
+  --editor-surface: #22262b;
+  --foreground: #eceff2;
   --chat-canvas-mix: 5%;
   --chat-foreground-mix: 88%;
   --chat-strong-mix: 98%;
@@ -542,29 +555,29 @@
   --chat-composer-base: transparent;
   --chat-composer-border-mix: 9%;
   --chat-selection-mix: 40%;
-  --chat-content-max-width: 46rem;
-  --card: #171717;
-  --card-foreground: #f0f0f0;
+  --chat-content-max-width: 58rem;
+  --card: #2c3138;
+  --card-foreground: #eceff2;
   --brand-mark: #fff;
-  --brand-mark-foreground: #0a0a0a;
-  --popover: #171717;
-  --popover-foreground: #f0f0f0;
-  --floating-surface: rgba(0, 0, 0, 0.72);
-  --dialog-surface: rgba(23, 23, 23, 0.96);
-  --floating-border-default: rgb(255 255 255 / 0.14);
-  --menu-border-default: rgb(255 255 255 / 0.09);
-  --menu-separator-default: rgb(255 255 255 / 0.1);
-  --primary: #e5e5e5;
-  --primary-foreground: #171717;
-  --secondary: #262626;
-  --secondary-foreground: #f0f0f0;
-  --muted: #262626;
-  --muted-foreground: #acacac;
-  --accent: #404040;
-  --accent-foreground: #f0f0f0;
-  --border: rgb(255 255 255 / 0.07);
-  --input: rgb(255 255 255 / 0.15);
-  --ring: #737373;
+  --brand-mark-foreground: #1d2024;
+  --popover: #2c3138;
+  --popover-foreground: #eceff2;
+  --floating-surface: rgba(34, 38, 43, 0.9);
+  --dialog-surface: rgba(44, 49, 56, 0.98);
+  --floating-border-default: rgb(255 255 255 / 0.16);
+  --menu-border-default: rgb(255 255 255 / 0.12);
+  --menu-separator-default: rgb(255 255 255 / 0.12);
+  --primary: #eceff2;
+  --primary-foreground: #1f2226;
+  --secondary: #353b43;
+  --secondary-foreground: #eceff2;
+  --muted: #353b43;
+  --muted-foreground: #b4bac2;
+  --accent: #3d444d;
+  --accent-foreground: #eceff2;
+  --border: #3e454e;
+  --input: #4a525b;
+  --ring: #d9531e;
   --terminal-pane-locate: var(--color-blue-400);
   --ai-action-accent: var(--color-violet-400);
   --agent-question: var(--color-orange-500);
@@ -583,24 +596,23 @@
   --chart-4: var(--color-blue-700);
   --chart-5: var(--color-blue-800);
   /* Mirror light mode’s lifted worktree sidebar above the dark canvas. */
-  --worktree-sidebar: #2a2a2a;
-  --worktree-sidebar-foreground: #f0f0f0;
-  --worktree-sidebar-accent: #353535;
-  --worktree-sidebar-accent-foreground: #f0f0f0;
-  /* Match --border / --sidebar-border (7%) so the left sidebar's divider lines
-     aren't brighter than the rest of the UI in dark mode (#5906). */
-  --worktree-sidebar-border: rgb(255 255 255 / 0.07);
-  --worktree-sidebar-section-divider: rgb(255 255 255 / 0.14);
-  --worktree-sidebar-ring: #737373;
+  --worktree-sidebar: #272c32;
+  --worktree-sidebar-foreground: #eceff2;
+  --worktree-sidebar-accent: #353b43;
+  --worktree-sidebar-accent-foreground: #eceff2;
+  /* Match --border / --sidebar-border so the left sidebar's divider lines stay balanced. */
+  --worktree-sidebar-border: #3e454e;
+  --worktree-sidebar-section-divider: #4a525b;
+  --worktree-sidebar-ring: #d9531e;
   --sidebar-seam-border: none;
-  --sidebar: #171717;
-  --sidebar-foreground: #f0f0f0;
-  --sidebar-primary: #1447e6;
-  --sidebar-primary-foreground: #f0f0f0;
-  --sidebar-accent: #262626;
-  --sidebar-accent-foreground: #f0f0f0;
-  --sidebar-border: rgb(255 255 255 / 0.07);
-  --sidebar-ring: #525252;
+  --sidebar: #272c32;
+  --sidebar-foreground: #eceff2;
+  --sidebar-primary: #d9531e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #353b43;
+  --sidebar-accent-foreground: #eceff2;
+  --sidebar-border: rgb(255 255 255 / 0.08);
+  --sidebar-ring: #d9531e;
   --terminal-pane-title-on-dark-fg: rgb(255 255 255 / 0.49);
   --terminal-pane-title-on-dark-active-fg: rgb(255 255 255 / 0.58);
   --terminal-pane-title-on-dark-input-fg: rgb(255 255 255 / 0.7);
@@ -1308,6 +1320,15 @@ body[data-modal-overlay-open]
   scrollbar-color: auto;
 }
 
+/* Why: WebKitGTK and overlay-scrollbar engines reserve 0px for `scrollbar-gutter: stable`, which
+   leaves sidebar cards flush against the right seam (left inset is pl-1 4px + card ml-1 4px = 8px).
+   Subtracting the scroll container's content-box (`100%`, already minus pl-1 and any classic
+   scrollbar lane) from its host's inline size (`100cqi`) supplies exactly the missing right inset:
+   0px extra on Chromium/WebView2 (where the 8px lane is reserved) and 8px on overlay engines. */
+.worktree-sidebar-content {
+  margin-inline-end: max(0px, calc(12px - 100cqi + 100%));
+}
+
 .worktree-sidebar-scrollbar::-webkit-scrollbar,
 .bot-sidebar-scrollbar::-webkit-scrollbar {
   width: 8px;
@@ -1749,6 +1770,26 @@ body[data-modal-overlay-open]
   border-left: var(--sidebar-seam-border, none);
 }
 
+/* Frameless Tauri desktop window: rounded outer corners when restored, flush when maximized. */
+:root[data-harpia-desktop-window],
+:root[data-harpia-desktop-window] body {
+  background-color: transparent !important;
+}
+
+:root[data-harpia-desktop-window] #root {
+  height: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background-color: var(--app-canvas);
+  box-sizing: border-box;
+}
+
+:root[data-harpia-desktop-window][data-harpia-window-maximized='true'] #root {
+  border-radius: 0;
+  border: none;
+}
+
 /* App-rail shell (AppWorkspaceShell [data-shell-card]): rail, header row, list, right sidebar and status bar share
    the frame color; the workspace content sits inside it as a rounded card flush at the top edge. */
 .app-shell-frame[data-shell-card] {
@@ -1759,9 +1800,14 @@ body[data-modal-overlay-open]
 [data-shell-card] [data-workspace-shell-content] {
   position: relative;
   isolation: isolate;
+  contain: layout style;
   border: 1px solid var(--sidebar-border);
   border-top: none;
   border-radius: var(--shell-card-radius);
+}
+
+[data-app-page-column] {
+  contain: layout style;
 }
 
 /* Non-workspace pages sit below a 36px .titlebar, so keep the top hairline visible there. */
@@ -1781,8 +1827,8 @@ body[data-modal-overlay-open]
 }
 
 /* Without the status bar below, keep a bottom frame band so the rounded bottom corners stay framed. */
-.app-shell-frame[data-shell-card]:not(:has(~ [data-orca-status-bar]))
-  :is([data-workspace-shell-content]:not(:has([data-settings-sidebar])), [data-settings-card]) {
+.app-shell-frame[data-shell-card]:not([data-status-bar-visible])
+  :is([data-workspace-shell-content]:not([data-settings-active]), [data-settings-card]) {
   margin-bottom: var(--shell-card-inset);
 }
 
@@ -1833,13 +1879,13 @@ body[data-modal-overlay-open]
 
 /* Settings: the nav sidebar sits on the frame and the page body is the floating rounded card, so unframe the
    outer wrapper around the sidebar and give [data-settings-card] the matching hairline border and radius. */
-[data-shell-card] [data-workspace-shell-content]:has([data-settings-sidebar]) {
+[data-shell-card] [data-workspace-shell-content][data-settings-active] {
   margin: 0;
   border: none;
   border-radius: 0;
 }
 
-[data-shell-card] [data-workspace-shell-content]:has([data-settings-sidebar])::before {
+[data-shell-card] [data-workspace-shell-content][data-settings-active]::before {
   background-color: transparent;
 }
 
@@ -1963,20 +2009,22 @@ body[data-modal-overlay-open]
   --tab-dock-fill: var(--tab-active-base);
 }
 
-/* Blur source regions independently so status-bar animation cannot re-filter the workspace. */
-:root:not([data-reduce-effects])
+/* Blur source regions independently so status-bar animation cannot re-filter the workspace.
+   Skip full-viewport CSS blur on desktop WebKitGTK windows where software compositing stalls modal open/close. */
+:root:not([data-reduce-effects]):not([data-harpia-desktop-window])
   body:is([data-modal-overlay-open], [data-onboarding-overlay-open])
   .app-layout {
   --app-layout-modal-blur: blur(2px);
 }
 
 /* Always applies, so it overrides any filter utility on a direct child of .app-layout. */
-.app-layout > :not(.window-controls) {
+:root:not([data-reduce-effects]):not([data-harpia-desktop-window])
+  .app-layout > :not(.window-controls) {
   --app-layout-modal-blur: inherit;
   filter: var(--app-layout-modal-blur);
 }
 
-:root:not([data-reduce-effects])
+:root:not([data-reduce-effects]):not([data-harpia-desktop-window])
   body
   > :is(
     [data-slot='dialog-content'],
@@ -2833,6 +2881,68 @@ html.native-shell .app-layout {
   .palette-skeleton-bar::after {
     animation: none;
     display: none;
+  }
+}
+
+/* Harpia Settings & Workspace Skeleton Loader — GPU-composited transform sweep. */
+.harpia-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+.harpia-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--foreground) 8%, transparent) 50%,
+    transparent 100%
+  );
+  animation: orca-palette-skeleton-shimmer 1.45s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+
+@keyframes harpia-top-loader-sweep {
+  0% {
+    transform: translateX(-100%) scaleX(0.35);
+  }
+  50% {
+    transform: translateX(35%) scaleX(0.55);
+  }
+  100% {
+    transform: translateX(135%) scaleX(0.35);
+  }
+}
+
+.harpia-top-loader-track {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--harpia-rust) 16%, transparent);
+}
+
+.harpia-top-loader-bar {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  transform-origin: left center;
+  background: var(--harpia-rust);
+  animation: harpia-top-loader-sweep 1.25s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .harpia-skeleton::after {
+    animation: none;
+    display: none;
+  }
+
+  .harpia-top-loader-bar {
+    animation: none;
+    transform: none;
+    opacity: 0.65;
   }
 }
 
@@ -5699,4 +5809,77 @@ body[data-tab-create-menu-open] [data-contextual-tour-overlay='workspace-agent-s
 /* Holding Alt fades the browser annotate palette so the page under it can be picked; its own tooltips go too. */
 :root[data-browser-annotate-see-through] [data-annotate-palette-tooltip] {
   display: none;
+}
+
+/* Lightweight compositor-only motion for the AppRail Profile submenu. */
+@keyframes harpia-profile-menu-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-6px, 4px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes harpia-profile-menu-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-4px, 2px, 0) scale(0.97);
+  }
+}
+
+.harpia-profile-menu-motion {
+  transform-origin: bottom left;
+}
+
+.harpia-profile-menu-motion[data-state='open'] {
+  animation: harpia-profile-menu-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.harpia-profile-menu-motion[data-state='closed'] {
+  animation: harpia-profile-menu-out 110ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .harpia-profile-menu-motion[data-state='open'],
+  .harpia-profile-menu-motion[data-state='closed'],
+  .harpia-approval-backdrop-motion,
+  .harpia-approval-dialog-motion {
+    animation: none;
+  }
+}
+
+/* Lightweight compositor-only motion for the Human Authorization modal. */
+@keyframes harpia-approval-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes harpia-approval-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.harpia-approval-backdrop-motion {
+  animation: harpia-approval-backdrop-in 120ms ease-out both;
+}
+
+.harpia-approval-dialog-motion {
+  animation: harpia-approval-dialog-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

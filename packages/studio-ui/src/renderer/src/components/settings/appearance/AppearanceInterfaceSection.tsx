@@ -26,10 +26,11 @@ import { useTranslate } from '@/i18n/use-translate'
 import { matchesSettingsSearch, normalizeSettingsSearchQuery } from '../search/settings-search'
 import { translateSearchKeyword } from '../search/settings-search-keywords'
 import {
-  AppearanceThemeControl,
   AppearanceThemeSlotSelect,
   CodeEditorThemeSelect
 } from './themes/AppearanceThemeControl'
+import { HarpiaThemeStudio } from './themes/HarpiaThemeStudio'
+import { usePluginThemes } from '@/store/plugins/appearance/plugin-themes'
 import { useIconThemePickerLabels } from './use-appearance-picker-labels'
 import { AppearanceLanguageSetting } from './AppearanceLanguageSetting'
 
@@ -58,6 +59,11 @@ export function AppearanceInterfaceSection({
   const searchQuery = useAppStore((state) => state.settingsSearchQuery)
   const iconThemes = useIconThemePickerLabels()
   const pluginIconThemes = iconThemes.themes
+  const pluginAppThemes = usePluginThemes()
+  const showLegacyPluginThemeSlots =
+    pluginAppThemes.length > 0 ||
+    Boolean(settings.pluginAppThemeLight) ||
+    Boolean(settings.pluginAppThemeDark)
   const themeSlots = [
     {
       base: 'light' as const,
@@ -115,57 +121,68 @@ export function AppearanceInterfaceSection({
       <SearchableSetting
         title={themeLabel}
         description={themeEntry?.description}
-        keywords={themeEntry?.keywords ?? ['dark', 'light', 'system']}
+        keywords={[
+          ...(themeEntry?.keywords ?? ['dark', 'light', 'system']),
+          'custom',
+          'hex',
+          'palette',
+          'share',
+          'import',
+          'graphite',
+          'obsidian',
+          'midnight',
+          'espresso',
+          'pine',
+          'daylight',
+          'paper',
+          'frost'
+        ]}
         forceVisible={forceVisiblePrimary}
       >
-        <SettingsRow
-          label={themeLabel}
-          control={
-            <AppearanceThemeControl
-              label={themeLabel}
-              settings={settings}
-              updateSettings={updateSettings}
-              applyTheme={applyTheme}
-            />
-          }
+        <HarpiaThemeStudio
+          settings={settings}
+          updateSettings={updateSettings}
+          applyTheme={applyTheme}
         />
       </SearchableSetting>
 
-      {themeSlots.map((slot) => (
-        <SearchableSetting
-          key={slot.base}
-          title={slot.title}
-          description={t(
-            'auto.components.settings.AppearanceInterfaceSection.themeSlot.description',
-            'App colors for this mode.'
-          )}
-          keywords={[
-            'plugin',
-            'theme',
-            'terminal',
-            slot.base,
-            ...translateSearchKeyword(
-              'auto.components.settings.appearance.search.matchTerminal',
-              'match terminal',
-              undefined,
-              t
-            )
-          ]}
-          forceVisible={forceVisiblePrimary}
-        >
-          <SettingsRow
-            label={slot.title}
-            control={
-              <AppearanceThemeSlotSelect
-                base={slot.base}
+      {showLegacyPluginThemeSlots
+        ? themeSlots.map((slot) => (
+            <SearchableSetting
+              key={slot.base}
+              title={slot.title}
+              description={t(
+                'auto.components.settings.AppearanceInterfaceSection.themeSlot.description',
+                'App colors for this mode.'
+              )}
+              keywords={[
+                'plugin',
+                'theme',
+                'terminal',
+                slot.base,
+                ...translateSearchKeyword(
+                  'auto.components.settings.appearance.search.matchTerminal',
+                  'match terminal',
+                  undefined,
+                  t
+                )
+              ]}
+              forceVisible={forceVisiblePrimary}
+            >
+              <SettingsRow
                 label={slot.title}
-                settings={settings}
-                updateSettings={updateSettings}
+                control={
+                  <AppearanceThemeSlotSelect
+                    base={slot.base}
+                    label={slot.title}
+                    settings={settings}
+                    updateSettings={updateSettings}
+                  />
+                }
               />
-            }
-          />
-        </SearchableSetting>
-      ))}
+            </SearchableSetting>
+          ))
+        : null}
 
       {editorThemeSlots.map((slot) => (
         <SearchableSetting
@@ -246,19 +263,21 @@ export function AppearanceInterfaceSection({
         />
       ) : null}
 
-      {/* getZoomEntries is empty in paired browsers, where UI zoom is desktop-only. */}
       {zoomEntry ? (
         <SearchableSetting
-          title={t('auto.components.settings.AppearancePane.173edfb768', 'UI zoom')}
+          title={t('auto.components.settings.AppearancePane.173edfb768', 'Interface scale')}
           description={zoomEntry.description}
           keywords={zoomEntry.keywords}
           forceVisible={forceVisiblePrimary}
         >
           <SettingsRow
-            label={t('auto.components.settings.AppearancePane.173edfb768', 'UI zoom')}
-            // Explain the shortcut and terminal exception; the zoom buttons already explain scaling.
+            label={t('auto.components.settings.AppearancePane.173edfb768', 'Interface scale')}
             description={
               <>
+                {t(
+                  'auto.components.settings.AppearancePane.scaleHint',
+                  'Pick a preset or use'
+                )}{' '}
                 <ShortcutHintList combos={zoomInKeyCombos} /> /{' '}
                 <ShortcutHintList combos={zoomOutKeyCombos} />{' '}
                 {t(

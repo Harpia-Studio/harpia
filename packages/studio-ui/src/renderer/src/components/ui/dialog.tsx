@@ -128,12 +128,12 @@ function DialogContentCloseButton({ variant }: { variant: 'close' | 'minimize' }
 }
 
 const unifiedDialogSizeClass: Record<UnifiedDialogSize, string> = {
-  confirm: 'sm:max-w-[420px]',
-  form: 'sm:max-w-[480px]',
-  list: 'sm:max-w-[520px]',
+  confirm: 'sm:max-w-[500px]',
+  form: 'sm:max-w-[620px]',
+  list: 'sm:max-w-[720px]',
   // The review keeps its final bounds while the panes fill and the dialog fades in.
   review:
-    'flex h-[min(28rem,calc(100dvh-3rem))] flex-col sm:max-w-[680px] data-[state=open]:[--tw-enter-scale:1]! data-[state=closed]:[--tw-exit-scale:1]!'
+    'flex h-[min(38rem,calc(100dvh-3rem))] flex-col sm:max-w-[min(920px,calc(100vw-3rem))] data-[state=open]:[--tw-enter-scale:1]! data-[state=closed]:[--tw-exit-scale:1]!'
 }
 
 function DialogContent({
@@ -193,7 +193,7 @@ function DialogContent({
         data-size={size}
         // Match dropdown surface/border/shadow tokens for dark-mode contrast; minmax(0,1fr) prevents long tokens from widening the grid and pushing footers outside.
         className={cn(
-          'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border border-floating-border bg-dialog-surface p-6 text-foreground shadow-[0_20px_60px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.08)] duration-200 outline-none dark:shadow-[0_24px_72px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.06)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg data-[size=compact]:sm:max-w-sm data-[size=flush]:gap-0 data-[size=flush]:p-0',
+          'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border border-floating-border bg-dialog-surface p-6 text-foreground shadow-[0_20px_60px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.08)] duration-200 outline-none dark:shadow-[0_24px_72px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.06)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-[min(640px,calc(100vw-2rem))] has-[[data-host-browser-split]]:sm:max-w-[min(1040px,calc(100vw-4rem))] has-[[data-host-browser-split]]:gap-0 has-[[data-host-browser-split]]:p-0 has-[[data-host-browser-split]]:overflow-hidden has-[[data-host-browser-split]]:[&_[data-slot=dialog-header]]:sr-only has-[[data-host-browser-split]]:[&_[data-slot=dialog-close]]:hidden data-[size=compact]:sm:max-w-[460px] data-[size=flush]:gap-0 data-[size=flush]:p-0',
           unified &&
             cn(
               'gap-3 rounded-[10px] p-5 [&_[data-slot=checkbox][data-state=unchecked]]:border-muted-foreground',

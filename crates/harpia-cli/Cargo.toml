@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 harpia-core.workspace = true
+harpia-hub.workspace = true
 harpia-protocol.workspace = true
 harpia-server.workspace = true
 reqwest.workspace = true
@@ -22,3 +23,4 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+zeroize.workspace = true

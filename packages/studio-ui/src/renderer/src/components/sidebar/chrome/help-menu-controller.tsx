@@ -4,14 +4,23 @@ import { lazyWithRetry } from '@/app-shell/startup/lazy-with-retry'
 import { useMountedRef } from '@/hooks/useMountedRef'
 import { useTranslate } from '@/i18n/use-translate'
 import type * as SidebarFeedbackDialogModule from '../sidebar-feedback/SidebarFeedbackDialog'
+import type * as HarpiaChangelogDialogModule from './HarpiaChangelogDialog'
 
-// Keep feedback off the boot graph; menu warming and selection share the same lazy module entry.
+// Keep feedback and changelog off the boot graph; menu warming and selection share the same lazy module entries.
 const loadSidebarFeedbackDialog = (): Promise<typeof SidebarFeedbackDialogModule> =>
   import('../sidebar-feedback/SidebarFeedbackDialog')
+
+const loadHarpiaChangelogDialog = (): Promise<typeof HarpiaChangelogDialogModule> =>
+  import('./HarpiaChangelogDialog')
 
 const SidebarFeedbackDialog = lazyWithRetry(
   () => loadSidebarFeedbackDialog().then((module) => ({ default: module.SidebarFeedbackDialog })),
   { reloadKey: 'sidebar-feedback-dialog' }
+)
+
+const HarpiaChangelogDialog = lazyWithRetry(
+  () => loadHarpiaChangelogDialog().then((module) => ({ default: module.HarpiaChangelogDialog })),
+  { reloadKey: 'harpia-changelog-dialog' }
 )
 
 const LazyHelpMenuItems = lazyWithRetry(
@@ -56,11 +65,12 @@ export function useHelpMenuController(
   dividers: HelpMenuDividers = 'default'
 ): HelpMenuController {
   const [feedbackOpen, setFeedbackOpen] = useState(false)
-  // Retain the mounted dialog through its closing animation.
+  // Retain the mounted dialogs through their closing animations.
   const [feedbackDialogMounted, setFeedbackDialogMounted] = useState(false)
+  const [changelogOpen, setChangelogOpen] = useState(false)
+  const [changelogDialogMounted, setChangelogDialogMounted] = useState(false)
   const t = useTranslate()
   const [isRestartingOrca, setIsRestartingOrca] = useState(false)
-  const lastShowOnboardingAtRef = React.useRef(0)
   const mountedRef = useMountedRef()
 
   // Owned here, not by the menu items: selecting Restart closes the menu and unmounts the items,
@@ -84,14 +94,20 @@ export function useHelpMenuController(
 
   const handleMenuOpenChange = (open: boolean): void => {
     if (open) {
-      // Warm while users read the menu so feedback is loaded before selection.
+      // Warm while users read the menu so dialogs are loaded before selection.
       void loadSidebarFeedbackDialog().catch(() => {})
+      void loadHarpiaChangelogDialog().catch(() => {})
     }
   }
 
   const handleOpenFeedback = (): void => {
     setFeedbackDialogMounted(true)
     setFeedbackOpen(true)
+  }
+
+  const handleOpenChangelog = (): void => {
+    setChangelogDialogMounted(true)
+    setChangelogOpen(true)
   }
 
   return {
@@ -103,7 +119,7 @@ export function useHelpMenuController(
           isRestartingOrca={isRestartingOrca}
           onRestartOrca={handleRestartOrca}
           onOpenFeedback={handleOpenFeedback}
-          lastShowOnboardingAtRef={lastShowOnboardingAtRef}
+          onOpenChangelog={handleOpenChangelog}
         />
       </React.Suspense>
     ),
@@ -112,6 +128,11 @@ export function useHelpMenuController(
         {feedbackDialogMounted ? (
           <React.Suspense fallback={null}>
             <SidebarFeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
+          </React.Suspense>
+        ) : null}
+        {changelogDialogMounted ? (
+          <React.Suspense fallback={null}>
+            <HarpiaChangelogDialog open={changelogOpen} onOpenChange={setChangelogOpen} />
           </React.Suspense>
         ) : null}
       </>

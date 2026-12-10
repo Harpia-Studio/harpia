@@ -1,33 +1,45 @@
+mod collab_review;
+
+use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::ws::close_code;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use harpia_core::HarpiaRuntime;
+use harpia_core::agent_control::constant_time_eq;
 use harpia_protocol::{
-    BinaryFrame, BinaryOpcode, PROTOCOL_VERSION, PolicyEvalRequest, RpcErrorCode, RpcRequest,
-    RpcResponse,
+    BinaryFrame, BinaryOpcode, CallerContext, CallerKind, ControlEndpointFile, PROTOCOL_VERSION,
+    PolicyEvalRequest, RpcErrorCode, RpcRequest, RpcResponse,
 };
 use harpia_pty::{FIRST_PTY_CHANNEL_ID, PtyStreamEvent};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tower_http::services::{ServeDir, ServeFile};
+use zeroize::Zeroizing;
 
 pub const MAX_RPC_BODY_BYTES: usize = 1024 * 1024; // 1 MiB
 pub const MAX_WS_MESSAGE_BYTES: usize = 4 * 1024 * 1024; // 4 MiB
 pub const MAX_WS_FRAME_BYTES: usize = 1024 * 1024; // 1 MiB
+pub const MAX_CONCURRENT_WS_CONNECTIONS: usize = 64;
+pub const MAX_INFLIGHT_RPCS_PER_WS: usize = 16;
+pub const WS_TICKET_TTL: Duration = Duration::from_secs(15);
+const MAX_ACTIVE_WS_TICKETS: usize = 256;
+const RATE_LIMIT_PER_SEC: u64 = 250;
 
 #[derive(Debug, Error)]
 pub enum ServerError {
@@ -53,13 +65,107 @@ struct HealthResponse {
     protocol_version: u32,
 }
 
+/// Authentication & caller-identity mode for the HTTP/WS RPC server.
+#[derive(Clone, Debug, Default)]
+pub enum ServerAuthMode {
+    /// Standard loopback mode for `harpia serve` (web SPA + local CLI).
+    /// Explicit `X-Harpia-Caller: agent-cli|agent-mcp` headers downgrade the
+    /// caller to an AI agent governed by the Agent Control Policy Engine.
+    #[default]
+    OpenLoopback,
+    /// Dedicated Desktop Agent Control endpoint: requires `Authorization: Bearer <token>`
+    /// (constant-time compared) and ALWAYS classifies callers as non-human agents
+    /// (`AgentCli` or `AgentMcp`, never `HumanUi`).
+    AgentControlToken(String),
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WsTicketResponse {
+    ticket: String,
+    expires_in_secs: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct WsQuery {
+    ticket: Option<String>,
+}
+
+/// Optional security configuration for `harpia-server`.
+#[derive(Clone, Default)]
+pub struct ServerSecurityConfig {
+    /// When `Some`, every `/api/rpc`, `/api/auth/ws-ticket`, and `/ws` request must authenticate
+    /// with this 256-bit bearer token (or a single-use WS ticket minted via `/api/auth/ws-ticket`).
+    pub bearer_token: Option<Arc<Zeroizing<String>>>,
+}
+
+impl ServerSecurityConfig {
+    pub fn with_bearer_token(token: String) -> Self {
+        Self {
+            bearer_token: Some(Arc::new(Zeroizing::new(token))),
+        }
+    }
+
+    pub fn from_env() -> Self {
+        match std::env::var("HARPIA_AUTH_TOKEN") {
+            Ok(tok) if !tok.trim().is_empty() => Self::with_bearer_token(tok.trim().to_owned()),
+            _ => Self::default(),
+        }
+    }
+}
+
+/// Generates a fresh 256-bit CSPRNG hex token suitable for `Authorization: Bearer <token>`.
+pub fn generate_bearer_token() -> Result<Zeroizing<String>, std::io::Error> {
+    let mut bytes = Zeroizing::new([0u8; 32]);
+    getrandom::fill(&mut *bytes).map_err(|_| std::io::Error::other("csprng failure"))?;
+    let mut out = String::with_capacity(64);
+    for b in bytes.iter() {
+        out.push_str(&format!("{b:02x}"));
+    }
+    Ok(Zeroizing::new(out))
+}
+
+struct SimpleRateLimiter {
+    state: Mutex<(Instant, u64)>,
+}
+
+impl SimpleRateLimiter {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new((Instant::now(), 0)),
+        }
+    }
+
+    fn allow(&self) -> bool {
+        let Ok(mut guard) = self.state.lock() else {
+            return false;
+        };
+        let now = Instant::now();
+        if now.duration_since(guard.0) >= Duration::from_secs(1) {
+            guard.0 = now;
+            guard.1 = 1;
+            return true;
+        }
+        guard.1 = guard.1.saturating_add(1);
+        guard.1 <= RATE_LIMIT_PER_SEC
+    }
+}
+
 #[derive(Clone)]
-struct AppState {
-    runtime: Arc<HarpiaRuntime>,
+pub(crate) struct AppState {
+    pub(crate) runtime: Arc<HarpiaRuntime>,
+    auth_mode: ServerAuthMode,
+    bearer_token: Option<Arc<Zeroizing<String>>>,
+    ws_tickets: Arc<Mutex<HashMap<String, Instant>>>,
+    ws_conn_limit: Arc<Semaphore>,
+    rpc_blocking_limit: Arc<Semaphore>,
+    rate_limiter: Arc<SimpleRateLimiter>,
 }
 
 fn is_valid_numeric_port(port: &str) -> bool {
-    !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+    !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|p| p > 0)
 }
 
 fn is_valid_loopback_authority(authority: &str) -> bool {
@@ -147,18 +253,174 @@ fn check_origin_header(headers: &HeaderMap) -> Result<(), Response> {
     }
 }
 
+fn check_bearer_auth(
+    headers: &HeaderMap,
+    expected: Option<&Arc<Zeroizing<String>>>,
+) -> Result<(), Response> {
+    let Some(expected_tok) = expected else {
+        return Ok(());
+    };
+    let Some(auth_val) = headers.get(header::AUTHORIZATION) else {
+        return Err((StatusCode::UNAUTHORIZED, "missing Authorization header").into_response());
+    };
+    let Ok(auth_str) = auth_val.to_str() else {
+        return Err((StatusCode::UNAUTHORIZED, "invalid Authorization header").into_response());
+    };
+    let Some(provided) = auth_str.strip_prefix("Bearer ") else {
+        return Err((StatusCode::UNAUTHORIZED, "expected Bearer token").into_response());
+    };
+    if harpia_core::runtime_loops::constant_time_eq(
+        provided.trim().as_bytes(),
+        expected_tok.as_bytes(),
+    ) {
+        Ok(())
+    } else {
+        Err((StatusCode::UNAUTHORIZED, "invalid bearer token").into_response())
+    }
+}
+
 async fn host_guard_middleware(req: Request, next: Next) -> Response {
     if let Err(forbidden) = check_host_header(req.headers()) {
         return forbidden;
     }
-    next.run(req).await
+    let path = req.uri().path().to_owned();
+    let is_api = path.starts_with("/api/");
+    let is_studio_preview = path.starts_with("/studio/preview/");
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    if is_studio_preview {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob: https: http:; font-src data:; media-src data: blob: https: http:; connect-src 'none'; form-action 'none'; frame-src blob: data:; frame-ancestors 'self' tauri://localhost https://tauri.localhost http://tauri.localhost http://127.0.0.1:* http://localhost:*",
+            ),
+        );
+    } else {
+        headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; frame-src 'self' data: blob: http://127.0.0.1:* http://localhost:*; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; connect-src 'self' https: http: wss: ws:",
+            ),
+        );
+        if is_api {
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
+    }
+    resp
+}
+
+fn check_bearer_and_resolve_caller(
+    headers: &HeaderMap,
+    auth_mode: &ServerAuthMode,
+) -> Result<CallerContext, Response> {
+    let client_header = headers
+        .get("x-harpia-caller")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("");
+    let agent_name = headers
+        .get("x-harpia-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let session_id = headers
+        .get("x-harpia-session")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
+    match auth_mode {
+        ServerAuthMode::AgentControlToken(expected) => {
+            let auth = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            let Some(provided) = auth.strip_prefix("Bearer ") else {
+                return Err((StatusCode::UNAUTHORIZED, "missing Bearer token").into_response());
+            };
+            if !constant_time_eq(expected.as_bytes(), provided.trim().as_bytes()) {
+                return Err((StatusCode::UNAUTHORIZED, "invalid Bearer token").into_response());
+            }
+            // Control socket NEVER grants HumanUi identity.
+            let kind = if client_header.eq_ignore_ascii_case("agent-mcp")
+                || client_header.eq_ignore_ascii_case("mcp")
+            {
+                CallerKind::AgentMcp
+            } else {
+                CallerKind::AgentCli
+            };
+            Ok(CallerContext {
+                kind,
+                session_id,
+                agent_name,
+                approval_grant_id: None,
+            })
+        }
+        ServerAuthMode::OpenLoopback => {
+            if client_header.eq_ignore_ascii_case("agent-mcp")
+                || client_header.eq_ignore_ascii_case("mcp")
+            {
+                Ok(CallerContext::agent_mcp(agent_name, session_id))
+            } else if client_header.eq_ignore_ascii_case("agent-cli")
+                || client_header.eq_ignore_ascii_case("cli")
+            {
+                Ok(CallerContext::agent_cli(agent_name, session_id))
+            } else {
+                Ok(CallerContext::human_ui())
+            }
+        }
+    }
 }
 
 pub fn build_router(runtime: Arc<HarpiaRuntime>, web_dir: Option<PathBuf>) -> Router {
-    let state = AppState { runtime };
+    build_router_with_security(runtime, web_dir, ServerSecurityConfig::from_env())
+}
+
+pub fn build_router_with_auth(
+    runtime: Arc<HarpiaRuntime>,
+    web_dir: Option<PathBuf>,
+    auth_mode: ServerAuthMode,
+) -> Router {
+    build_router_inner(runtime, web_dir, auth_mode, ServerSecurityConfig::default())
+}
+
+pub fn build_router_with_security(
+    runtime: Arc<HarpiaRuntime>,
+    web_dir: Option<PathBuf>,
+    security: ServerSecurityConfig,
+) -> Router {
+    build_router_inner(runtime, web_dir, ServerAuthMode::OpenLoopback, security)
+}
+
+fn build_router_inner(
+    runtime: Arc<HarpiaRuntime>,
+    web_dir: Option<PathBuf>,
+    auth_mode: ServerAuthMode,
+    security: ServerSecurityConfig,
+) -> Router {
+    let state = AppState {
+        runtime,
+        auth_mode,
+        bearer_token: security.bearer_token,
+        ws_tickets: Arc::new(Mutex::new(HashMap::new())),
+        ws_conn_limit: Arc::new(Semaphore::new(MAX_CONCURRENT_WS_CONNECTIONS)),
+        rpc_blocking_limit: Arc::new(Semaphore::new(64)),
+        rate_limiter: Arc::new(SimpleRateLimiter::new()),
+    };
 
     let mut router = Router::new()
         .route("/health", get(health_handler))
+        .route("/api/auth/ws-ticket", post(ws_ticket_handler))
         .route(
             "/api/rpc",
             post(rpc_handler).layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES)),
@@ -168,6 +430,20 @@ pub fn build_router(runtime: Arc<HarpiaRuntime>, web_dir: Option<PathBuf>) -> Ro
             post(policy_evaluate_handler).layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES)),
         )
         .route("/ws", get(ws_handler))
+        .route("/studio/preview/{token}", get(studio_preview_handler))
+        .route(
+            "/collab/review/{token}",
+            get(collab_review::review_page_handler),
+        )
+        .route(
+            "/api/collab/review/{token}",
+            get(collab_review::review_context_json_handler),
+        )
+        .route(
+            "/api/collab/review/{token}/answer",
+            post(collab_review::review_answer_handler)
+                .layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES)),
+        )
         .with_state(state);
 
     if let Some(dir) = web_dir {
@@ -196,6 +472,26 @@ pub async fn start_server_with_shutdown<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
+    start_server_with_security(
+        runtime,
+        bind_addr,
+        web_dir,
+        ServerSecurityConfig::from_env(),
+        shutdown,
+    )
+    .await
+}
+
+pub async fn start_server_with_security<F>(
+    runtime: Arc<HarpiaRuntime>,
+    bind_addr: SocketAddr,
+    web_dir: Option<PathBuf>,
+    security: ServerSecurityConfig,
+    shutdown: F,
+) -> Result<(SocketAddr, JoinHandle<Result<(), std::io::Error>>), ServerError>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
     if !bind_addr.ip().is_loopback() {
         return Err(ServerError::NonLoopbackBind(bind_addr));
     }
@@ -214,7 +510,8 @@ where
         })?;
     let local_addr = listener.local_addr().map_err(ServerError::LocalAddr)?;
     runtime.set_policy_broker_url(format!("http://{local_addr}/api/policy/evaluate"));
-    let router = build_router(runtime, web_dir);
+    runtime.set_preview_server_base_url(format!("http://{local_addr}"));
+    let router = build_router_with_security(runtime, web_dir, security);
 
     let handle = tokio::spawn(async move {
         axum::serve(listener, router)
@@ -239,7 +536,15 @@ pub async fn start_policy_broker(
         })?;
     let local_addr = listener.local_addr().map_err(ServerError::LocalAddr)?;
     runtime.set_policy_broker_url(format!("http://{local_addr}/api/policy/evaluate"));
-    let state = AppState { runtime };
+    let state = AppState {
+        runtime,
+        auth_mode: ServerAuthMode::OpenLoopback,
+        bearer_token: None,
+        ws_tickets: Arc::new(Mutex::new(HashMap::new())),
+        ws_conn_limit: Arc::new(Semaphore::new(MAX_CONCURRENT_WS_CONNECTIONS)),
+        rpc_blocking_limit: Arc::new(Semaphore::new(64)),
+        rate_limiter: Arc::new(SimpleRateLimiter::new()),
+    };
     let router = Router::new()
         .route("/health", get(health_handler))
         .route(
@@ -251,17 +556,6 @@ pub async fn start_policy_broker(
 
     let handle = tokio::spawn(async move { axum::serve(listener, router).await });
     Ok((local_addr, handle))
-}
-
-fn constant_time_eq_bytes(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }
 
 async fn policy_evaluate_handler(
@@ -278,7 +572,7 @@ async fn policy_evaluate_handler(
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.strip_prefix("Bearer "))
         .unwrap_or("");
-    if expected.is_empty() || !constant_time_eq_bytes(provided.as_bytes(), expected.as_bytes()) {
+    if expected.is_empty() || !constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
         return (
             StatusCode::UNAUTHORIZED,
             "invalid or missing policy broker token",
@@ -309,12 +603,75 @@ async fn policy_evaluate_handler(
     }
 }
 
+pub async fn start_agent_control_server(
+    runtime: Arc<HarpiaRuntime>,
+    token: String,
+) -> Result<(SocketAddr, JoinHandle<Result<(), std::io::Error>>), ServerError> {
+    let bind_addr: SocketAddr = ([127, 0, 0, 1], 0).into();
+    let listener = TcpListener::bind(bind_addr)
+        .await
+        .map_err(|source| ServerError::Bind {
+            addr: bind_addr,
+            source,
+        })?;
+    let local_addr = listener.local_addr().map_err(ServerError::LocalAddr)?;
+    runtime.set_preview_server_base_url(format!("http://{local_addr}"));
+    let router = build_router_with_auth(runtime, None, ServerAuthMode::AgentControlToken(token));
+    let handle = tokio::spawn(async move { axum::serve(listener, router).await });
+    Ok((local_addr, handle))
+}
+
+/// Persist the Desktop Agent Control discovery file (`0o600` on Unix) inside `instance_dir`.
+pub fn write_control_endpoint_file(
+    instance_dir: &std::path::Path,
+    info: &ControlEndpointFile,
+) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(instance_dir)?;
+    let path = instance_dir.join("control.json");
+    let body = serde_json::to_vec_pretty(info)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let tmp = instance_dir.join(format!("control.json.tmp.{}", std::process::id()));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(&body)?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&path, &body)?;
+    }
+    Ok(path)
+}
+
 async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
     Json(HealthResponse {
         ok: true,
         channel: state.runtime.channel().as_str(),
         protocol_version: PROTOCOL_VERSION,
     })
+}
+
+async fn studio_preview_handler(
+    AxumPath(token): AxumPath<String>,
+    State(state): State<AppState>,
+) -> Response {
+    let Some(html) = state.runtime.get_staged_preview_html(&token) else {
+        return (StatusCode::NOT_FOUND, "preview expired or not found").into_response();
+    };
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        html,
+    )
+        .into_response()
 }
 
 fn parse_rpc_payload(bytes: &[u8]) -> Result<RpcRequest, RpcResponse> {
@@ -342,21 +699,85 @@ fn parse_rpc_payload(bytes: &[u8]) -> Result<RpcRequest, RpcResponse> {
     })
 }
 
+async fn ws_ticket_handler(headers: HeaderMap, State(state): State<AppState>) -> Response {
+    if let Err(forbidden) = check_origin_header(&headers) {
+        return forbidden;
+    }
+    if let Err(unauth) = check_bearer_auth(&headers, state.bearer_token.as_ref()) {
+        return unauth;
+    }
+    if !state.rate_limiter.allow() {
+        return (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded").into_response();
+    }
+    let Ok(ticket) = generate_bearer_token() else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "ticket generation failed",
+        )
+            .into_response();
+    };
+    let ticket_str = ticket.to_string();
+    let now = Instant::now();
+    if let Ok(mut guard) = state.ws_tickets.lock() {
+        guard.retain(|_, exp| *exp > now);
+        if guard.len() >= MAX_ACTIVE_WS_TICKETS {
+            return (StatusCode::TOO_MANY_REQUESTS, "too many active ws tickets").into_response();
+        }
+        guard.insert(ticket_str.clone(), now + WS_TICKET_TTL);
+    } else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "ticket store unavailable",
+        )
+            .into_response();
+    }
+    Json(WsTicketResponse {
+        ticket: ticket_str,
+        expires_in_secs: WS_TICKET_TTL.as_secs(),
+    })
+    .into_response()
+}
+
 async fn rpc_handler(headers: HeaderMap, State(state): State<AppState>, body: Bytes) -> Response {
     if let Err(forbidden) = check_origin_header(&headers) {
         return forbidden;
     }
+    let caller = match check_bearer_and_resolve_caller(&headers, &state.auth_mode) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    if let Err(unauth) = check_bearer_auth(&headers, state.bearer_token.as_ref()) {
+        return unauth;
+    }
+    if !state.rate_limiter.allow() {
+        return (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded").into_response();
+    }
+    let Ok(_blocking_permit) = Arc::clone(&state.rpc_blocking_limit).try_acquire_owned() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "server RPC concurrency limit reached",
+        )
+            .into_response();
+    };
     let resp = match parse_rpc_payload(&body) {
         Ok(req) => {
-            let runtime = Arc::clone(&state.runtime);
-            let req_id = req.id.clone();
-            match tokio::task::spawn_blocking(move || runtime.handle_rpc(req)).await {
-                Ok(r) => r,
-                Err(err) => RpcResponse::failure(
-                    req_id,
-                    RpcErrorCode::InternalError,
-                    format!("rpc worker failed: {err}"),
-                ),
+            if HarpiaRuntime::is_fast_inline_rpc(&req.method) {
+                state.runtime.handle_rpc_with_caller(req, caller)
+            } else {
+                let runtime = Arc::clone(&state.runtime);
+                let req_id = req.id.clone();
+                match tokio::task::spawn_blocking(move || {
+                    runtime.handle_rpc_with_caller(req, caller)
+                })
+                .await
+                {
+                    Ok(r) => r,
+                    Err(err) => RpcResponse::failure(
+                        req_id,
+                        RpcErrorCode::InternalError,
+                        format!("rpc worker failed: {err}"),
+                    ),
+                }
             }
         }
         Err(err_resp) => err_resp,
@@ -366,18 +787,65 @@ async fn rpc_handler(headers: HeaderMap, State(state): State<AppState>, body: By
 
 async fn ws_handler(
     headers: HeaderMap,
+    Query(query): Query<WsQuery>,
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
 ) -> Response {
     if let Err(forbidden) = check_origin_header(&headers) {
         return forbidden;
     }
+    let caller = match check_bearer_and_resolve_caller(&headers, &state.auth_mode) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let Ok(permit) = Arc::clone(&state.ws_conn_limit).try_acquire_owned() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "too many concurrent websocket connections",
+        )
+            .into_response();
+    };
+    if state.bearer_token.is_some() {
+        let header_ok = check_bearer_auth(&headers, state.bearer_token.as_ref()).is_ok();
+        let ticket_ok = if header_ok {
+            true
+        } else if let Some(ref provided_ticket) = query.ticket
+            && provided_ticket.len() == 64
+            && provided_ticket.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            let now = Instant::now();
+            state
+                .ws_tickets
+                .lock()
+                .ok()
+                .and_then(|mut guard| {
+                    guard.retain(|_, exp| *exp > now);
+                    guard.remove(provided_ticket)
+                })
+                .is_some_and(|exp| exp > now)
+        } else {
+            false
+        };
+        if !ticket_ok {
+            return (StatusCode::UNAUTHORIZED, "unauthorized websocket upgrade").into_response();
+        }
+    }
+    if !state.rate_limiter.allow() {
+        return (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded").into_response();
+    }
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
-        .on_upgrade(move |socket| handle_ws_connection(socket, state.runtime))
+        .on_upgrade(move |socket| async move {
+            let _conn_permit = permit;
+            handle_ws_connection(socket, state.runtime, caller).await;
+        })
 }
 
-async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
+async fn handle_ws_connection(
+    socket: WebSocket,
+    runtime: Arc<HarpiaRuntime>,
+    caller: CallerContext,
+) {
     let (mut sender, mut receiver) = socket.split();
     // Separate control lane (RPC replies, Pong, diagnostic echo) from PTY broadcast lane
     // so noisy PTY output can never stall Pong or `terminal.kill`.
@@ -402,10 +870,17 @@ async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
     // Dedicated push event pump on the control lane so UI receives real-time notifications.
     let mut event_rx = runtime.subscribe_events();
     let event_tx_pump = ctrl_tx.clone();
+    let is_human_ws = caller.is_human();
     let event_task = tokio::spawn(async move {
         loop {
             match event_rx.recv().await {
-                Ok(evt) => {
+                Ok(mut evt) => {
+                    if !is_human_ws
+                        && evt.topic == "approval.requested"
+                        && let Some(obj) = evt.payload.as_object_mut()
+                    {
+                        obj.remove("challengeCode");
+                    }
                     if let Ok(serialized) =
                         serde_json::to_string(&serde_json::json!({ "event": evt }))
                         && event_tx_pump
@@ -448,6 +923,7 @@ async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
         }
     });
 
+    let rpc_concurrency = Arc::new(Semaphore::new(MAX_INFLIGHT_RPCS_PER_WS));
     while let Some(item) = receiver.next().await {
         let msg = match item {
             Ok(msg) => msg,
@@ -459,13 +935,30 @@ async fn handle_ws_connection(socket: WebSocket, runtime: Arc<HarpiaRuntime>) {
 
         match msg {
             Message::Text(text) => {
+                let Ok(rpc_permit) = Arc::clone(&rpc_concurrency).try_acquire_owned() else {
+                    let overloaded = RpcResponse::failure(
+                        "overloaded".to_owned(),
+                        RpcErrorCode::InternalError,
+                        "too many concurrent RPC requests on websocket".to_owned(),
+                    );
+                    if let Ok(serialized) = serde_json::to_string(&overloaded) {
+                        let _ = ctrl_tx.send(Message::Text(serialized.into())).await;
+                    }
+                    continue;
+                };
                 let rt = Arc::clone(&runtime);
                 let tx = ctrl_tx.clone();
+                let ws_caller = caller.clone();
                 tokio::spawn(async move {
+                    let _permit = rpc_permit;
                     let response = match parse_rpc_payload(text.as_bytes()) {
                         Ok(req) => {
                             let req_id = req.id.clone();
-                            match tokio::task::spawn_blocking(move || rt.handle_rpc(req)).await {
+                            match tokio::task::spawn_blocking(move || {
+                                rt.handle_rpc_with_caller(req, ws_caller)
+                            })
+                            .await
+                            {
                                 Ok(r) => r,
                                 Err(err) => RpcResponse::failure(
                                     req_id,
@@ -659,6 +1152,60 @@ mod tests {
         }
 
         handle.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn studio_preview_route_serves_isolated_csp_and_fails_closed_on_unknown_tokens() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let tok = generate_bearer_token();
+        assert!(tok.is_ok());
+        let dir = std::env::temp_dir().join(format!("harpia-srv-preview-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let rt = Arc::new(HarpiaRuntime::new(
+            harpia_protocol::AppChannel::Dev,
+            dir.clone(),
+        ));
+        let started = start_agent_control_server(Arc::clone(&rt), "test-tok".to_owned()).await;
+        assert!(started.is_ok());
+        if let Ok((addr, handle)) = started {
+            let (preview_tok, url) = rt.stage_preview_html(
+                "<!DOCTYPE html><html><body>PREVIEW_OK</body></html>".to_owned(),
+            );
+            assert_eq!(
+                url.as_deref(),
+                Some(format!("http://{addr}/studio/preview/{preview_tok}").as_str())
+            );
+
+            // 1. Valid staged token serves 200 OK with isolated preview CSP and no X-Frame-Options: DENY.
+            if let Ok(mut stream) = tokio::net::TcpStream::connect(addr).await {
+                let req = format!(
+                    "GET /studio/preview/{preview_tok} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(req.as_bytes()).await;
+                let mut raw = String::new();
+                let _ = stream.read_to_string(&mut raw).await;
+                assert!(raw.starts_with("HTTP/1.1 200 OK"), "got: {raw}");
+                assert!(raw.contains("PREVIEW_OK"));
+                assert!(raw.contains("connect-src 'none'"));
+                assert!(raw.contains("script-src 'unsafe-inline' blob:"));
+                assert!(!raw.to_ascii_lowercase().contains("x-frame-options: deny"));
+            }
+
+            // 2. Unknown / malformed token fails closed with 404.
+            if let Ok(mut stream) = tokio::net::TcpStream::connect(addr).await {
+                let req = format!(
+                    "GET /studio/preview/not-a-valid-token HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(req.as_bytes()).await;
+                let mut raw = String::new();
+                let _ = stream.read_to_string(&mut raw).await;
+                assert!(raw.starts_with("HTTP/1.1 404"), "expected 404, got: {raw}");
+            }
+
+            handle.abort();
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

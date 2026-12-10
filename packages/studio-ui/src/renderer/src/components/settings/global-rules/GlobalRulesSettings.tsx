@@ -1,9 +1,10 @@
 import React from 'react'
-import { Loader2, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useTranslate } from '@/i18n/use-translate'
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import { useSettingsHostLabel } from '../host-scope/use-host-setting'
+import { SettingsPaneSkeleton } from '../redesign/SettingsSkeletons'
 import { GlobalRulesPane } from './GlobalRulesPane'
 import { useGlobalRulesCapabilityStatus } from './use-global-rules-capability'
 
@@ -22,10 +23,11 @@ export function GlobalRulesSettings({
 
   if (support === 'checking') {
     return (
-      <div className="flex items-center gap-2 px-1 text-sm text-muted-foreground" role="status">
-        <Loader2 className="size-4 animate-spin" />
-        <span>{t('settings.globalRules.loading', 'Reading global rules…')}</span>
-      </div>
+      <SettingsPaneSkeleton
+        variant="editor"
+        compact
+        label={t('settings.globalRules.loading', 'Reading global rules…')}
+      />
     )
   }
 

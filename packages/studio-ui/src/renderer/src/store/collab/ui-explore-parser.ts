@@ -1,0 +1,301 @@
+import type {
+  CollabAnnotationRecord,
+  CollabDecisionOptionInput,
+  CollabDecisionRecord
+} from '@harpia/protocol'
+
+const MAX_DETECTED_VARIANTS = 6
+
+/**
+ * Extracts divergent design direction labels from a `/ui-explore` HTML prototype
+ * so sharing it to a Team Topic can pre-populate interactive decision options.
+ */
+export function extractUiExploreVariants(html: string): CollabDecisionOptionInput[] {
+  const found: CollabDecisionOptionInput[] = []
+  const seenLabels = new Set<string>()
+
+  const pushOption = (label: string, variantIndex: number, description?: string): void => {
+    const clean = label.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+    if (!clean || clean.length > 120) return
+    const key = clean.toLowerCase()
+    if (seenLabels.has(key)) return
+    seenLabels.add(key)
+    found.push({
+      id: `variant-${variantIndex}`,
+      label: clean,
+      description: description?.trim() || null,
+      variantIndex
+    })
+  }
+
+  // Pattern 1: data-variant-name / data-variant-label attributes
+  const dataLabelRegex = /data-variant(?:-(?:name|label|title))?=["']([^"']{2,100})["']/gi
+  let match: RegExpExecArray | null
+  let idx = 1
+  while ((match = dataLabelRegex.exec(html)) !== null && found.length < MAX_DETECTED_VARIANTS) {
+    const candidate = match[1].trim()
+    if (!/^\d+$/.test(candidate)) {
+      pushOption(candidate, idx)
+      idx += 1
+    }
+  }
+  if (found.length >= 2) {
+    return found
+  }
+
+  // Pattern 2: JS array objects like { id: 1, name: "Dense Command", desc: "..." }
+  found.length = 0
+  seenLabels.clear()
+  const jsObjRegex =
+    /\{\s*(?:[a-zA-Z_$][\w$]*\s*:\s*[^,}]+,\s*)*?(?:name|title|label)\s*:\s*['"]([^'"]{3,90})['"](?:\s*,\s*(?:desc|description|subtitle)\s*:\s*['"]([^'"]{3,160})['"])?/g
+  idx = 1
+  while ((match = jsObjRegex.exec(html)) !== null && found.length < MAX_DETECTED_VARIANTS) {
+    pushOption(match[1], idx, match[2])
+    idx += 1
+  }
+  if (found.length >= 2) {
+    return found
+  }
+
+  // Pattern 3: buttons with data-variant="1" or data-v="1"
+  found.length = 0
+  seenLabels.clear()
+  const btnRegex = /<button[^>]*data-(?:variant|v)=["'](\d+)["'][^>]*>([\s\S]*?)<\/button>/gi
+  while ((match = btnRegex.exec(html)) !== null && found.length < MAX_DETECTED_VARIANTS) {
+    const num = Number.parseInt(match[1], 10)
+    if (Number.isFinite(num) && num >= 1) {
+      pushOption(match[2], num)
+    }
+  }
+  if (found.length >= 2) {
+    return found
+  }
+
+  // Pattern 4: Detect generic /ui-explore switcher cues and offer 3 default directions
+  const looksLikeExplore =
+    /variant|direction|\?v=1|data-variant|switcher/i.test(html) ||
+    /addEventListener\(['"]keydown['"]/.test(html)
+  if (looksLikeExplore) {
+    return [
+      { id: 'variant-1', label: 'Direction 1', description: null, variantIndex: 1 },
+      { id: 'variant-2', label: 'Direction 2', description: null, variantIndex: 2 },
+      { id: 'variant-3', label: 'Direction 3', description: null, variantIndex: 3 }
+    ]
+  }
+
+  return []
+}
+
+export type StudioArtifactKind = 'db-diff' | 'db-diagram' | 'ui-explore' | 'ui-show' | 'generic'
+
+export function detectStudioArtifactKind(html?: string | null): StudioArtifactKind {
+  if (!html) return 'generic'
+  if (html.includes('data-harpia-artifact="db-diagram"')) {
+    return html.includes('data-db-mode="diff"') ? 'db-diff' : 'db-diagram'
+  }
+  if (html.includes('data-harpia-artifact="ui-explore"')) {
+    return 'ui-explore'
+  }
+  if (html.includes('data-harpia-artifact="ui-show"')) {
+    return 'ui-show'
+  }
+  return 'generic'
+}
+
+/**
+ * Generates a random per-mount token so postMessage events from the sandboxed
+ * artifact iframe can be authenticated before updating viewer state.
+ */
+export function generateBridgeToken(): string {
+  const bytes = new Uint8Array(16)
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256)
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export function getDistinctVariantOptions<T extends { variantIndex?: number | null }>(
+  options?: T[] | null
+): T[] {
+  if (!options || options.length === 0) return []
+  const byIdx = new Map<number, T>()
+  for (const opt of options) {
+    if (typeof opt.variantIndex === 'number' && Number.isInteger(opt.variantIndex)) {
+      if (!byIdx.has(opt.variantIndex)) {
+        byIdx.set(opt.variantIndex, opt)
+      }
+    }
+  }
+  return byIdx.size >= 2 ? Array.from(byIdx.values()) : []
+}
+
+/**
+ * Appends a lightweight, token-authenticated postMessage bridge inside sandboxed HTML
+ * preview srcdoc:
+ * - Exposes `window.__HARPIA_BRIDGE_TOKEN__` and captures uncaught runtime errors
+ * - Syncs `/ui-explore` variants bidirectionally (`1-N` buttons & keyboard shortcuts)
+ * - Supports `harpia:inspect-rect` so dragging a selection box or dropping a pin captures
+ *   the underlying DOM element tag, compact selector, and text snippet for AI consumption.
+ */
+export function withInteractiveVariantBridge(
+  html: string,
+  initialVariant?: number | null,
+  bridgeToken?: string | null
+): string {
+  const safeInit =
+    typeof initialVariant === 'number' && Number.isInteger(initialVariant) && initialVariant > 0
+      ? initialVariant
+      : 0
+  const safeToken = (bridgeToken ?? '').replace(/[^a-fA-F0-9_-]/g, '').slice(0, 64)
+
+  const earlyHeadScript = `<script>(function(){var TOKEN=${JSON.stringify(safeToken)};window.__HARPIA_BRIDGE_TOKEN__=TOKEN;window.addEventListener('error',function(e){try{window.parent.postMessage({type:'harpia:artifact-error',bridgeToken:TOKEN,message:String(e&&e.message||'Script error'),line:Number(e&&e.lineno||0)},'*');}catch(_){}});window.addEventListener('unhandledrejection',function(e){try{var r=e&&e.reason;window.parent.postMessage({type:'harpia:artifact-error',bridgeToken:TOKEN,message:String(r&&r.message?r.message:r||'Unhandled promise rejection'),line:0},'*');}catch(_){}});})();</script>`
+
+  const bridge = `<script>(function(){var TOKEN=${JSON.stringify(safeToken)};var currentVariant=${safeInit};function buildSelector(el){if(!el||!el.tagName)return null;var colRow=el.closest?el.closest('[data-column]'):null;if(colRow){var dt=colRow.getAttribute('data-table');var dc=colRow.getAttribute('data-column');if(dt&&dc)return 'table:'+dt+'.'+dc;}var tbl=el.closest?el.closest('[data-table]'):null;if(tbl){var tn=tbl.getAttribute('data-table');if(tn)return 'table:'+tn;}var parts=[];var node=el;for(var d=0;d<4&&node&&node.nodeType===1;d++){var tag=node.tagName.toLowerCase();if(tag==='html'||tag==='body')break;var seg=tag;if(node.id&&/^[a-zA-Z0-9_-]{1,40}$/.test(node.id)){seg+='#'+node.id;parts.unshift(seg);break;}if(node.className&&typeof node.className==='string'){var cls=node.className.trim().split(/\\s+/).filter(function(c){return /^[a-zA-Z0-9_-]{1,32}$/.test(c);}).slice(0,2);if(cls.length)seg+='.'+cls.join('.');}parts.unshift(seg);node=node.parentElement;}return parts.join(' > ').slice(0,180)||null;}function extractText(el){if(!el)return null;var colRow=el.closest?el.closest('[data-column]'):null;var target=colRow||el;var txt=(target.innerText||target.getAttribute&&target.getAttribute('aria-label')||target.getAttribute&&target.getAttribute('placeholder')||'').replace(/\\s+/g,' ').trim();return txt?txt.slice(0,180):null;}function selectVariant(n){if(!n)return;currentVariant=n;var target=document.querySelector('[data-variant="'+n+'"],[data-v="'+n+'"],button[data-index="'+(n-1)+'"]');if(target&&typeof target.click==='function'){target.click();return;}window.dispatchEvent(new KeyboardEvent('keydown',{key:String(n),code:'Digit'+n,bubbles:true}));}window.addEventListener('message',function(e){if(!e||!e.data||typeof e.data!=='object')return;if(e.data.type==='harpia:select-variant'){selectVariant(Number(e.data.variant));return;}if(e.data.type==='harpia:inspect-rect'){if(document.documentElement&&document.documentElement.getAttribute('data-harpia-artifact')==='ui-explore')return;var cx=Math.max(0,Math.min(window.innerWidth-1,(Number(e.data.xRatio)||0)*window.innerWidth));var cy=Math.max(0,Math.min(window.innerHeight-1,(Number(e.data.yRatio)||0)*window.innerHeight));var el=document.elementFromPoint(cx,cy);window.parent.postMessage({type:'harpia:inspect-result',bridgeToken:TOKEN,reqId:e.data.reqId,domSelector:buildSelector(el),elementTag:el&&el.tagName?el.tagName.toLowerCase():null,elementText:extractText(el),detectedVariant:currentVariant||null},'*');}});document.addEventListener('click',function(e){var btn=e.target&&e.target.closest?e.target.closest('[data-variant],[data-v]'):null;if(btn){var raw=btn.getAttribute('data-variant')||btn.getAttribute('data-v');var n=Number.parseInt(raw||'',10);if(Number.isFinite(n)&&n>=1&&n<=9){currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}}},true);window.addEventListener('keydown',function(e){if(e.key>='1'&&e.key<='9'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){var tag=e.target&&e.target.tagName?e.target.tagName.toLowerCase():'';if(tag==='input'||tag==='textarea'||tag==='select')return;var n=Number.parseInt(e.key,10);currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}});if(${safeInit}>0){window.addEventListener('load',function(){setTimeout(function(){selectVariant(${safeInit});},60);});}})();</script>`
+
+  let out = html
+  const lowerHead = out.toLowerCase()
+  const openHead = lowerHead.indexOf('<head')
+  if (openHead !== -1) {
+    const headCloseBracket = out.indexOf('>', openHead)
+    if (headCloseBracket !== -1) {
+      out = `${out.slice(0, headCloseBracket + 1)}${earlyHeadScript}${out.slice(headCloseBracket + 1)}`
+    } else {
+      out = `${earlyHeadScript}${out}`
+    }
+  } else {
+    out = `${earlyHeadScript}${out}`
+  }
+
+  const lower = out.toLowerCase()
+  const closeBody = lower.lastIndexOf('</body>')
+  if (closeBody !== -1) {
+    return `${out.slice(0, closeBody)}${bridge}${out.slice(closeBody)}`
+  }
+  return `${out}${bridge}`
+}
+
+export function formatAnnotationSummaryLine(ann: CollabAnnotationRecord): string {
+  const kind = ann.kind === 'region' ? 'Region' : 'Pin'
+  const tags: string[] = [`${kind} #${ann.number}`]
+  if (typeof ann.variantIndex === 'number') {
+    tags.push(
+      ann.variantLabel
+        ? `Variant ${ann.variantIndex} (${ann.variantLabel})`
+        : `Variant ${ann.variantIndex}`
+    )
+  }
+  if (ann.viewportPreset) {
+    tags.push(ann.viewportPreset)
+  }
+  const xp = Math.round(ann.x * 100)
+  const yp = Math.round(ann.y * 100)
+  if (ann.kind === 'region' && (ann.width > 0 || ann.height > 0)) {
+    const wp = Math.round(ann.width * 100)
+    const hp = Math.round(ann.height * 100)
+    tags.push(`box x=${xp}% y=${yp}% w=${wp}% h=${hp}%`)
+  } else {
+    tags.push(`point x=${xp}% y=${yp}%`)
+  }
+  if (ann.domSelector) {
+    tags.push(
+      ann.elementText
+        ? `element: ${ann.domSelector} "${ann.elementText}"`
+        : `element: ${ann.domSelector}`
+    )
+  } else if (ann.elementText) {
+    tags.push(`text: "${ann.elementText}"`)
+  }
+  if (ann.status === 'resolved') {
+    tags.push('RESOLVED')
+  }
+  return `${ann.number}. [${tags.join(' | ')}] (${ann.authorName}): "${ann.comment.trim()}"`
+}
+
+export function formatDesignFeedbackPrompt(args: {
+  topicTitle: string
+  artifactTitle?: string
+  artifactKind?: 'ui' | 'db'
+  decision?: CollabDecisionRecord | null
+  annotations: CollabAnnotationRecord[]
+  mode: 'revise' | 'implement'
+  extraDirection?: string
+}): string {
+  const {
+    topicTitle,
+    artifactTitle,
+    artifactKind = 'ui',
+    decision,
+    annotations,
+    mode,
+    extraDirection
+  } = args
+  const lines: string[] = [
+    artifactKind === 'db'
+      ? `[Harpia Collab Database Schema Feedback - Topic: "${topicTitle}"]`
+      : `[Harpia Collab Design Feedback - Topic: "${topicTitle}"]`
+  ]
+  if (artifactTitle) {
+    lines.push(`Artifact: ${artifactTitle}`)
+  }
+  if (decision) {
+    const choice = decision.selectedOptionLabel ?? decision.customAnswer ?? 'Pending'
+    const verdict =
+      decision.verdict === 'revise'
+        ? 'REVISION REQUESTED (Next Design Round)'
+        : decision.status === 'answered'
+          ? 'APPROVED'
+          : 'PENDING'
+    lines.push(`Decision: ${decision.question}`)
+    lines.push(`Status / Verdict: ${verdict}`)
+    lines.push(`Selected direction: ${choice}`)
+    if (decision.answeredByName) {
+      lines.push(
+        `Reviewer: ${decision.answeredByName}${decision.pqSignatureVerified ? ' (PQ Verified: Ed25519 + ML-DSA-87)' : ''}`
+      )
+    }
+    if (decision.comment) {
+      lines.push(`Reviewer summary: ${decision.comment}`)
+    }
+  }
+
+  if (annotations.length > 0) {
+    lines.push('')
+    lines.push(
+      `Spatial Area Feedback (${annotations.length} note${annotations.length === 1 ? '' : 's'}):`
+    )
+    for (const ann of annotations) {
+      lines.push(formatAnnotationSummaryLine(ann))
+    }
+  }
+
+  if (extraDirection && extraDirection.trim()) {
+    lines.push('')
+    lines.push(`Owner direction: ${extraDirection.trim()}`)
+  }
+
+  lines.push('')
+  if (artifactKind === 'db') {
+    if (mode === 'revise') {
+      lines.push(
+        'Action: Stay in schema design mode (Harpia native db-diagram). Update the schema spec addressing every table/column spatial note above, regenerate the interactive ERD or Before/After Diff via harpia_studio_db_diagram (do not write final DB migrations yet), and share it back to the Team topic for approval.'
+      )
+    } else {
+      lines.push(
+        'Action: Implement the approved database schema changes (entities/models and safe database migrations) addressing every table/column note and risk flag above.'
+      )
+    }
+  } else if (mode === 'revise') {
+    lines.push(
+      'Action: Stay in exploration mode (Harpia native ui-explore Round N+1). Generate an updated interactive HTML prototype via harpia_studio_ui_build_explore addressing every spatial area note above (do not modify production code yet), and share it back to the Team topic for final approval.'
+    )
+  } else {
+    lines.push(
+      'Action: Implement the approved direction in the real codebase, applying every spatial area note and direction above, then run harpia_studio_ui_lint to verify zero slop/craft errors.'
+    )
+  }
+  return lines.join('\n')
+}
