@@ -165,6 +165,16 @@ export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<U
       set((state) => ({
         activeView: state.previousViewBeforeAiMemory
       })),
+    openHarpiaHubPage: () =>
+      set((state) => ({
+        activeView: 'harpia-hub',
+        previousViewBeforeHarpiaHub:
+          state.activeView === 'harpia-hub' ? state.previousViewBeforeHarpiaHub : state.activeView
+      })),
+    closeHarpiaHubPage: () =>
+      set((state) => ({
+        activeView: state.previousViewBeforeHarpiaHub
+      })),
     setNewWorkspaceDraft: (draft) => set({ newWorkspaceDraft: draft }),
     clearNewWorkspaceDraft: () => set({ newWorkspaceDraft: null })
   }

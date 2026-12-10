@@ -38,7 +38,7 @@ export function applyDocumentTheme(prefs: AppearancePreferences): "dark" | "ligh
   root.setAttribute("data-sidebar-tint", prefs.sidebarTint ? "true" : "false");
   root.style.colorScheme = effective;
 
-  const clampedZoom = Math.max(75, Math.min(150, Math.round(prefs.zoomPercent)));
+  const clampedZoom = Math.max(75, Math.min(200, Math.round(prefs.zoomPercent)));
   root.style.setProperty("--harpia-zoom-scale", String(clampedZoom / 100));
   root.style.fontSize = `${Math.round(16 * (clampedZoom / 100) * prefs.uiFontScale)}px`;
   return effective;

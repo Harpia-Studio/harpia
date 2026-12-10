@@ -32,6 +32,7 @@ export const APP_RAIL_DESTINATION_IDS = [
   'artifacts',
   'skills',
   'ai-memory',
+  'harpia-hub',
   'plugins',
   'mobile'
 ] as const

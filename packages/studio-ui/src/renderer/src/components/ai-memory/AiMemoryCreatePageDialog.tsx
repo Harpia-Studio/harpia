@@ -111,7 +111,7 @@ export function AiMemoryCreatePageDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="sm:max-w-[min(820px,calc(100vw-3rem))]">
         <DialogHeader>
           <DialogTitle>
             <span className="inline-flex items-center gap-2">

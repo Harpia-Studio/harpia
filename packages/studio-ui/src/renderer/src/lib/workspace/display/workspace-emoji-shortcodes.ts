@@ -1,12 +1,29 @@
-import emojiShortcodes from 'emojibase-data/en/shortcodes/emojibase.json'
 import {
   getStandardEmojiShortcodeEntries,
   setEmojiShortcodeDatasetLoader,
+  type EmojiShortcodeDataset,
   type StandardEmojiShortcodeEntry
 } from '../../../../../shared/text/emoji-shortcode-catalog'
 
-// Keep transforms synchronous with eager catalog data; lazy loading once persisted literal :wink: during its unresolved window.
-setEmojiShortcodeDatasetLoader(() => emojiShortcodes)
+let loadedDataset: EmojiShortcodeDataset | null = null
+let datasetPromise: Promise<EmojiShortcodeDataset> | null = null
+const EMPTY_SHORTCODE_INDEX: ReadonlyMap<string, StandardEmojiShortcodeEntry> = new Map()
+
+/** Load the 167KB emojibase shortcode JSON lazily on first emoji interaction instead of at boot. */
+export function preloadWorkspaceEmojiShortcodes(): Promise<EmojiShortcodeDataset> {
+  if (loadedDataset) {
+    return Promise.resolve(loadedDataset)
+  }
+  if (!datasetPromise) {
+    datasetPromise = import('emojibase-data/en/shortcodes/emojibase.json').then((mod) => {
+      const data = (mod.default ?? mod) as EmojiShortcodeDataset
+      loadedDataset = data
+      setEmojiShortcodeDatasetLoader(() => data)
+      return data
+    })
+  }
+  return datasetPromise
+}
 
 export type ActiveWorkspaceEmojiShortcode = {
   end: number
@@ -23,6 +40,10 @@ export type WorkspaceEmojiReplacement = {
 let exactShortcode: ReadonlyMap<string, StandardEmojiShortcodeEntry> | null = null
 
 function exactShortcodeIndex(): ReadonlyMap<string, StandardEmojiShortcodeEntry> {
+  if (!loadedDataset) {
+    void preloadWorkspaceEmojiShortcodes()
+    return EMPTY_SHORTCODE_INDEX
+  }
   exactShortcode ??= new Map(
     getStandardEmojiShortcodeEntries().map(({ emoji, shortcode }) => [
       shortcode,
@@ -52,6 +73,10 @@ export function searchWorkspaceEmojiShortcodes(
 ): StandardEmojiShortcodeEntry[] {
   const normalizedQuery = query.trim().toLowerCase()
   if (!normalizedQuery || limit <= 0) {
+    return []
+  }
+  if (!loadedDataset) {
+    void preloadWorkspaceEmojiShortcodes()
     return []
   }
 
@@ -92,6 +117,7 @@ export function getActiveWorkspaceEmojiShortcode(
   if (!match) {
     return null
   }
+  void preloadWorkspaceEmojiShortcodes()
   return {
     start: cursor - match[2].length - 1,
     end: cursor,

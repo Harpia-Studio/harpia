@@ -234,7 +234,7 @@ export function ApiKeysPane({
       )}
       {!hideGlobalSecrets ? <GlobalSecretsSection /> : null}
       <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
-        <DialogContent surface="security" className="sm:max-w-lg">
+        <DialogContent surface="security" className="sm:max-w-[680px]">
           {editing !== null ? (
             <ApiKeyDialog
               key={editing.opening}

@@ -17,8 +17,10 @@ import { NativeChatCompactionRow } from '../notices/NativeChatCompactionRow'
 import { describeNativeChatRetryStatus } from '../../../../../../shared/native-chat/transcript/turns/native-chat-retry-status'
 import {
   describeNativeChatActiveTurnLabel,
+  formatNativeChatDuration,
   type NativeChatActiveTurnLabel
 } from '../../../../../../shared/native-chat/transcript/turns/native-chat-turn-status'
+import { useNativeChatElapsedSeconds } from '../../conversation/turns/use-native-chat-elapsed-seconds'
 import {
   NativeChatReasoningBody,
   NativeChatReasoningChevron
@@ -97,16 +99,24 @@ function retryStatusLabel(
   }
 }
 
-/** Keep the clock in the turn bar; this tail shows activity or discloses open reasoning. */
+/** Show live turn activity with its unified elapsed clock, or disclose open reasoning. */
 export function NativeChatTurnActivityLine({
   line,
+  startedAt,
+  showClock = false,
   context
 }: {
   line: NativeChatLiveLine
+  /** Start timestamp of the active turn for the inline elapsed clock. */
+  startedAt?: number | null
+  /** When true, displays the live turn elapsed clock inline so working and waiting share one line. */
+  showClock?: boolean
   /** The transcript's, so reasoning held while the window was hidden is drawn at once too. */
   context?: Pick<NativeChatTranscriptRowContext, 'heldTextSession' | 'savesAsRepliesGrow'>
 }): React.JSX.Element {
   const t = useTranslate()
+  const elapsedSeconds = useNativeChatElapsedSeconds(startedAt ?? null, showClock)
+  const elapsedLabel = showClock ? formatNativeChatDuration(elapsedSeconds) : null
   const resolved = describeNativeChatActiveTurnLabel(line)
   const retryAt = resolved.source === 'retry' ? resolved.retry.retryAt : undefined
   const remainingSeconds = useRetryCountdownSeconds(retryAt)
@@ -174,6 +184,11 @@ export function NativeChatTurnActivityLine({
                 <span id={labelId} className={labelClassName}>
                   {label}
                 </span>
+                {elapsedLabel ? (
+                  <span className="shrink-0 tabular-nums text-chat-foreground-faint">
+                    · {elapsedLabel}
+                  </span>
+                ) : null}
               </span>
             </TooltipTrigger>
             <TooltipContent side="right" sideOffset={8} className="max-w-sm break-words">
@@ -186,6 +201,11 @@ export function NativeChatTurnActivityLine({
             <span id={labelId} className={labelClassName}>
               {label}
             </span>
+            {elapsedLabel ? (
+              <span className="shrink-0 tabular-nums text-chat-foreground-faint">
+                · {elapsedLabel}
+              </span>
+            ) : null}
           </>
         )}
         {reasoning ? (

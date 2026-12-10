@@ -26,7 +26,7 @@ export default function ProjectItemSlugDialog({
       <SheetContent
         side="right"
         showCloseButton={false}
-        className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[720px] lg:max-w-[860px]"
+        className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(980px,calc(100vw-3rem))]"
         onOpenAutoFocus={(e) => e.preventDefault()}
         onEscapeKeyDown={(event) => {
           // Radix sees Escape before the title field, so leave it to cancel the edit.

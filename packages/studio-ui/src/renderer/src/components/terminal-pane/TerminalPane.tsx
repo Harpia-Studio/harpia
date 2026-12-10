@@ -1,3 +1,5 @@
+import '@xterm/xterm/css/xterm.css'
+import '@/assets/terminal.css'
 import { TerminalPaneSurface } from './controller/TerminalPaneSurface'
 import { useTerminalPaneController } from './controller/use-terminal-pane-controller'
 import type { TerminalPaneProps } from './controller/terminal-pane-types'

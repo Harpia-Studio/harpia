@@ -360,10 +360,10 @@ export function VaultQuickCreateForm({
         name: secretName.trim(),
         scope: "global",
         projectId: null,
-        folderPath: null,
+        folderScope: null,
         stage: "runtime",
         exposure: "sealed",
-        bindingKind: "inline",
+        binding: "host-vault",
         value: secretValue,
         externalRef: null,
       });
@@ -392,6 +392,8 @@ export function VaultQuickCreateForm({
       />
       <input
         type="password"
+        autoComplete="new-password"
+        spellCheck={false}
         value={secretValue}
         onChange={(e) => setSecretValue(e.target.value)}
         placeholder="Secret value (sealed in vault)"

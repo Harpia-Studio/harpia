@@ -187,9 +187,9 @@ function QuickOpenContent({ visible }: { visible: boolean }): React.JSX.Element 
           setSelectedPath('')
           setOpenError(null)
         }}
-        className="!h-9 !py-2"
+        className="!h-12 !py-3 !text-sm"
       />
-      <CommandList className="p-2">
+      <CommandList className="p-2.5">
         {recentError ? (
           <div role="status" className="px-3 py-2 text-xs text-muted-foreground">
             {recentError}
@@ -240,10 +240,10 @@ function QuickOpenContent({ visible }: { visible: boolean }): React.JSX.Element 
               >
                 {/* Use an inner tooltip trigger: cmdk overwrites CommandItem’s onPointerMove after spreading props. */}
                 <FilePathCursorTooltip path={item.path}>
-                  <div className="flex w-full min-w-0 items-center gap-2 px-3 py-1">
+                  <div className="flex w-full min-w-0 items-center gap-2.5 px-3.5 py-2 text-[13px]">
                     <FileTypeIcon
                       filePath={item.path}
-                      className="size-3.5 shrink-0 text-muted-foreground"
+                      className="size-4 shrink-0 text-muted-foreground"
                     />
                     {/* Let the directory shrink before the filename. */}
                     <span className="min-w-0 max-w-full shrink-0 truncate text-foreground">

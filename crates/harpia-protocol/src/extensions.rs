@@ -221,6 +221,7 @@ pub struct McpSyncReport {
 #[ts(export)]
 pub enum PluginSourceKind {
     Local,
+    Git,
     Dev,
     Community,
     PrivateGit,
@@ -308,4 +309,160 @@ pub struct PluginAuditEvent {
     pub detail: String,
     #[ts(type = "number")]
     pub timestamp_ms: u64,
+}
+
+// ---------------------------------------------------------------------------
+// Plugin Sources / Marketplaces & Complete MCP CRUD
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DiscoveredSkillInfo {
+    pub name: String,
+    pub description: Option<String>,
+    pub relative_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DiscoveredPluginInfo {
+    pub id: String,
+    pub name: String,
+    pub display_name: Option<String>,
+    pub version: String,
+    pub description: Option<String>,
+    pub category: Option<String>,
+    pub source_id: String,
+    pub source_name: String,
+    pub relative_path: String,
+    pub skills: Vec<DiscoveredSkillInfo>,
+    #[ts(type = "number")]
+    pub hooks_count: usize,
+    pub installed: bool,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PluginSourceRecord {
+    pub id: String,
+    pub name: String,
+    pub kind: PluginSourceKind,
+    pub location: String,
+    pub local_path: String,
+    pub description: Option<String>,
+    pub commit_sha: Option<String>,
+    pub plugins: Vec<DiscoveredPluginInfo>,
+    #[ts(type = "number")]
+    pub last_synced_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AddPluginSourceParams {
+    pub location: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SyncPluginSourceParams {
+    pub source_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RemovePluginSourceParams {
+    pub source_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InstallPluginFromSourceParams {
+    pub source_id: String,
+    pub plugin_name: String,
+    pub sync_to_agents: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TogglePluginParams {
+    pub plugin_id: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UninstallPluginParams {
+    pub plugin_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ToggleMcpServerParams {
+    pub id: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RemoveMcpServerParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GlobalDiscoveredMcpServer {
+    pub name: String,
+    pub transport: McpTransportKind,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub url: Option<String>,
+    /// Environment variable names only; secret values are never read or returned.
+    pub env_keys: Vec<String>,
+    pub detected_in: Vec<String>,
+    pub managed_by_harpia: bool,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GlobalDiscoveredSource {
+    pub name: String,
+    pub local_path: String,
+    pub detected_via: String,
+    pub managed_by_harpia: bool,
+    pub plugins: Vec<DiscoveredPluginInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GlobalDiscoveredSkill {
+    pub name: String,
+    pub description: Option<String>,
+    pub path: String,
+    pub root_label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GlobalDiscoverySnapshot {
+    pub sources: Vec<GlobalDiscoveredSource>,
+    pub standalone_skills: Vec<GlobalDiscoveredSkill>,
+    pub mcp_servers: Vec<GlobalDiscoveredMcpServer>,
 }

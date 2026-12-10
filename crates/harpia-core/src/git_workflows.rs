@@ -1,6 +1,8 @@
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
+use std::time::Instant;
 
+use harpia_protocol::{TelemetryDomain, TelemetrySource};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -42,6 +44,7 @@ pub fn validate_branch_name(name: &str) -> Result<String, GitWorkflowError> {
     if trimmed.is_empty()
         || trimmed.len() > 200
         || trimmed.starts_with('-')
+        || trimmed.starts_with('+')
         || trimmed.starts_with('/')
         || trimmed.ends_with('/')
         || trimmed.ends_with('.')
@@ -60,23 +63,103 @@ pub fn validate_branch_name(name: &str) -> Result<String, GitWorkflowError> {
     Ok(trimmed.to_owned())
 }
 
-fn git_cmd(repo_path: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
+fn git_subcommand<'a>(args: &[&'a str]) -> &'a str {
+    args.iter()
+        .copied()
+        .find(|arg| !arg.starts_with('-'))
+        .unwrap_or("unknown")
+}
+
+fn run_git_c(repo_path: &Path, args: &[&str]) -> Result<Output, GitWorkflowError> {
+    let started_at = Instant::now();
+    let subcommand = git_subcommand(args);
+    let repo_label = repo_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| repo_path.to_string_lossy().into_owned());
+    let result = Command::new("git")
+        .arg("-C")
         .arg(repo_path)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.ext.allow=never",
+            "-c",
+            "core.pager=cat",
+            "-c",
+            "core.editor=false",
+        ])
+        .args(args)
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_EXEC_PATH")
+        .env_remove("GIT_TEMPLATE_DIR")
+        .env_remove("GIT_SSH_COMMAND")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GCM_INTERACTIVE", "never");
-    cmd
+        .env("GCM_INTERACTIVE", "never")
+        .output();
+    let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+    match result {
+        Ok(out) => {
+            // `git check-ignore` exits with code 1 when none of the queried paths are ignored;
+            // that is a normal non-error outcome (only exit codes >= 2 indicate a real error).
+            let ok = out.status.success()
+                || (subcommand == "check-ignore" && out.status.code() == Some(1));
+            crate::telemetry::global_record_duration(
+                TelemetrySource::Backend,
+                TelemetryDomain::Git,
+                format!("git.{subcommand}"),
+                duration_ms,
+                ok,
+                if ok {
+                    format!("git {subcommand} completed in {duration_ms:.2}ms")
+                } else {
+                    format!(
+                        "git {subcommand} failed (exit {:?}) in {duration_ms:.2}ms",
+                        out.status.code()
+                    )
+                },
+                serde_json::json!({
+                    "subcommand": subcommand,
+                    "exitCode": out.status.code(),
+                    "repo": repo_label,
+                }),
+            );
+            Ok(out)
+        }
+        Err(err) => {
+            crate::telemetry::global_record_duration(
+                TelemetrySource::Backend,
+                TelemetryDomain::Git,
+                format!("git.{subcommand}"),
+                duration_ms,
+                false,
+                format!("git {subcommand} spawn failed: {err}"),
+                serde_json::json!({
+                    "subcommand": subcommand,
+                    "repo": repo_label,
+                }),
+            );
+            Err(GitWorkflowError::Io(err))
+        }
+    }
 }
 
 pub fn list_branches(repo_path: &Path) -> Result<Vec<GitBranchInfo>, GitWorkflowError> {
-    let out = git_cmd(repo_path)
-        .args([
+    let out = run_git_c(
+        repo_path,
+        &[
             "for-each-ref",
             "--format=%(HEAD)\t%(refname:short)\t%(upstream:short)\t%(objectname:short)",
             "refs/heads",
-        ])
-        .output()?;
+        ],
+    )?;
     if !out.status.success() {
         return Err(GitWorkflowError::GitFailed(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
@@ -109,13 +192,11 @@ pub fn create_branch(
     checkout: bool,
 ) -> Result<String, GitWorkflowError> {
     let valid = validate_branch_name(branch)?;
-    let mut cmd = git_cmd(repo_path);
-    if checkout {
-        cmd.args(["switch", "-c", &valid]);
+    let out = if checkout {
+        run_git_c(repo_path, &["switch", "-c", &valid])?
     } else {
-        cmd.args(["branch", "--", &valid]);
-    }
-    let out = cmd.output()?;
+        run_git_c(repo_path, &["branch", "--", &valid])?
+    };
     if !out.status.success() {
         return Err(GitWorkflowError::GitFailed(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
@@ -127,7 +208,7 @@ pub fn create_branch(
 pub fn checkout_branch(repo_path: &Path, branch: &str) -> Result<String, GitWorkflowError> {
     let valid = validate_branch_name(branch)?;
     // Use `git switch` (never `git checkout <name>`) so a relative file path cannot silently discard edits.
-    let out = git_cmd(repo_path).args(["switch", &valid]).output()?;
+    let out = run_git_c(repo_path, &["switch", &valid])?;
     if !out.status.success() {
         return Err(GitWorkflowError::GitFailed(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
@@ -143,9 +224,7 @@ pub fn delete_branch(
 ) -> Result<String, GitWorkflowError> {
     let valid = validate_branch_name(branch)?;
     let flag = if force { "-D" } else { "-d" };
-    let out = git_cmd(repo_path)
-        .args(["branch", flag, "--", &valid])
-        .output()?;
+    let out = run_git_c(repo_path, &["branch", flag, "--", &valid])?;
     if !out.status.success() {
         return Err(GitWorkflowError::GitFailed(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
@@ -326,13 +405,77 @@ pub struct DiscoveredTerminalConfig {
 }
 
 fn run_git(worktree_path: &Path, args: &[&str]) -> Result<String, GitWorkflowError> {
+    let started_at = Instant::now();
+    let subcommand = git_subcommand(args);
+    let repo_label = worktree_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| worktree_path.to_string_lossy().into_owned());
     let output = Command::new("git")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.ext.allow=never",
+            "-c",
+            "core.pager=cat",
+            "-c",
+            "core.editor=false",
+        ])
         .args(args)
         .current_dir(worktree_path)
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_EXEC_PATH")
+        .env_remove("GIT_TEMPLATE_DIR")
+        .env_remove("GIT_SSH_COMMAND")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
         .output()
-        .map_err(|e| GitWorkflowError::GitFailed(e.to_string()))?;
-    if !output.status.success() {
+        .map_err(|e| {
+            let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+            crate::telemetry::global_record_duration(
+                TelemetrySource::Backend,
+                TelemetryDomain::Git,
+                format!("git.{subcommand}"),
+                duration_ms,
+                false,
+                format!("git {subcommand} spawn failed: {e}"),
+                serde_json::json!({
+                    "subcommand": subcommand,
+                    "repo": repo_label,
+                }),
+            );
+            GitWorkflowError::GitFailed(e.to_string())
+        })?;
+    let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+    let ok = output.status.success();
+    crate::telemetry::global_record_duration(
+        TelemetrySource::Backend,
+        TelemetryDomain::Git,
+        format!("git.{subcommand}"),
+        duration_ms,
+        ok,
+        if ok {
+            format!("git {subcommand} completed in {duration_ms:.2}ms")
+        } else {
+            format!(
+                "git {subcommand} failed (exit {:?}) in {duration_ms:.2}ms",
+                output.status.code()
+            )
+        },
+        serde_json::json!({
+            "subcommand": subcommand,
+            "exitCode": output.status.code(),
+            "repo": repo_label,
+        }),
+    );
+    if !ok {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(GitWorkflowError::GitFailed(if stderr.is_empty() {
             format!("git exited with {}", output.status)
@@ -347,6 +490,8 @@ fn validate_remote_or_ref(name: &str) -> Result<&str, GitWorkflowError> {
     let trimmed = name.trim();
     if trimmed.is_empty()
         || trimmed.starts_with('-')
+        || trimmed.starts_with('+')
+        || trimmed.contains(':')
         || trimmed.contains("..")
         || trimmed.chars().any(char::is_whitespace)
     {
@@ -385,15 +530,22 @@ pub fn git_push(
         args.push(validate_remote_or_ref(r)?);
     }
     if let Some(b) = branch {
-        validate_branch_name(b)?;
-        args.push(b);
+        let valid_branch = validate_branch_name(b)?;
+        args.push(valid_branch.as_str());
+        return run_git(worktree_path, &args);
     }
     run_git(worktree_path, &args)
 }
 
 pub fn git_discard_path(worktree_path: &Path, rel_path: &str) -> Result<(), GitWorkflowError> {
     let trimmed = rel_path.trim();
-    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains("..") {
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.starts_with('/')
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || std::path::Path::new(trimmed).is_absolute()
+    {
         return Err(GitWorkflowError::InvalidPath(rel_path.to_owned()));
     }
     let _ = run_git(worktree_path, &["checkout", "--", trimmed])?;

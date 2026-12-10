@@ -21,12 +21,29 @@ export function useTerminalContainerFitSync({
     if (!isSyncFitEnabled) {
       return
     }
-    const onSyncFit = (): void => {
-      managerRef.current?.fitAllPanes()
+    let rafId: number | null = null
+    const onSyncFit = (event: Event): void => {
+      // Pre-paint CustomEvent from useAppChromeLayout runs synchronously; generic Event bursts coalesce to 1 fit/frame.
+      if (event instanceof CustomEvent) {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId)
+          rafId = null
+        }
+        managerRef.current?.fitAllPanes()
+        return
+      }
+      if (rafId !== null) return
+      rafId = requestAnimationFrame(() => {
+        rafId = null
+        managerRef.current?.fitAllPanes()
+      })
     }
     window.addEventListener(SYNC_FIT_PANES_EVENT, onSyncFit)
     return () => {
       window.removeEventListener(SYNC_FIT_PANES_EVENT, onSyncFit)
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId)
+      }
     }
   }, [isSyncFitEnabled, managerRef])
 

@@ -35,6 +35,7 @@ export type SettingsTabId =
   | "rules"
   | "memory"
   | "mcp"
+  | "cli"
   | "vault"
   | "general"
   | "bots"

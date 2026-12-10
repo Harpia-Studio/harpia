@@ -98,9 +98,19 @@ export class TauriTransport implements HarpiaTransport {
 
   private ensureBinaryListener(): void {
     if (this.binaryUnlisten || this.binaryListenPromise) return;
-    this.binaryListenPromise = listen<number[]>("harpia://binary", (ev) => {
+    this.binaryListenPromise = listen<string | number[]>("harpia://binary", (ev) => {
       try {
-        const frame = decodeBinaryFrame(new Uint8Array(ev.payload));
+        let bytes: Uint8Array;
+        if (typeof ev.payload === "string") {
+          const bin = atob(ev.payload);
+          bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) {
+            bytes[i] = bin.charCodeAt(i);
+          }
+        } else {
+          bytes = new Uint8Array(ev.payload);
+        }
+        const frame = decodeBinaryFrame(bytes);
         const handlers = this.binarySubscribers.get(frame.channelId);
         if (!handlers) return;
         for (const handler of handlers) {

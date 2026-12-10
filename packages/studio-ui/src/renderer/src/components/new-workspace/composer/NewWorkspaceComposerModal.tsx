@@ -92,7 +92,7 @@ function ComposerModalBody({
     <Dialog open onOpenChange={(open) => !open && handleDismiss()}>
       <DialogContent
         ref={dialogRef}
-        className="flex max-h-[min(85vh,720px)] flex-col overflow-hidden sm:max-w-lg"
+        className="flex max-h-[min(88vh,820px)] flex-col overflow-hidden sm:max-w-[min(760px,calc(100vw-3rem))]"
         onEscapeKeyDown={(event) => {
           if (dismissVisibleSparsePresetEditor(dialogRef.current)) {
             event.preventDefault()

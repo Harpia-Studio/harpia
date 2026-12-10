@@ -114,7 +114,7 @@ export function BrowserPasswordEntryDialog({
   }
   return (
     <Dialog open={start !== null} onOpenChange={(open) => !open && !saving.current && close(false)}>
-      <DialogContent surface="security" scrollable className="sm:max-w-md">
+      <DialogContent surface="security" scrollable className="sm:max-w-[540px]">
         {start ? (
           <BrowserPasswordEntryForm
             key={start.mode === 'edit' ? start.entryId : 'add'}

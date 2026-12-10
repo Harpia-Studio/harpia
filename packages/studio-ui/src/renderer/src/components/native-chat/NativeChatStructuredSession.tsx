@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useNativeChatStructuredSessionController } from './use-native-chat-structured-session-controller'
 import { useBotLinkPrompt } from '@/lib/agent-session/open/bot-link-item-target'
 import { NativeChatPairedServerAskStack } from './paired-server-asks/NativeChatPairedServerAskStack'
@@ -52,7 +53,11 @@ import { structuredAgentLabel } from '@/lib/agent-session/launch/structured-agen
 import { useNativeChatStructuredComposerTransport } from '@/components/native-chat/composer/submit/use-native-chat-structured-composer-transport'
 import { useNativeChatHarnessSwitch } from '@/components/native-chat/session/options/structured/use-native-chat-harness-switch'
 import { NativeChatStructuredComposerTabStrips } from '@/components/native-chat/pane/actions/NativeChatStructuredComposerTabStrips'
-import { nativeChatPaneHeader } from '@/components/native-chat/pane/actions/NativeChatPaneHeader'
+import {
+  NativeChatPaneControlsProvider,
+  nativeChatPaneControlsValue,
+  nativeChatPaneHeader
+} from '@/components/native-chat/pane/actions/NativeChatPaneHeader'
 import { NativeChatWorkerAutoCloseBanner } from '@/components/native-chat/worker-lifetime/NativeChatWorkerAutoCloseBanner'
 import { structuredAgentSessionReadFailureNotice } from '@/components/native-chat/messages/notices/structured-agent-session-read-failure-notice'
 import { useStructuredAgentSessionDeliveryNotices } from '@/components/native-chat/session/structured/delivery/use-structured-agent-session-delivery-notices'
@@ -240,14 +245,54 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
     view: continuation.view,
     dock: usageDock
   }
+  const handOffAvailable = handOff.available
+  const handOffDisabled = handOff.preparing || handOff.dialog !== null
+  const handOffOpen = handOff.open
+  const paneControls = useMemo(
+    () =>
+      nativeChatPaneControlsValue(
+        {
+          tabId: activeProps.tabId,
+          groupId: activeProps.groupId,
+          sessionId: activeProps.sessionId,
+          agent: activeProps.agent,
+          isVisible: activeProps.isVisible,
+          isFocusedGroup: activeProps.isFocusedGroup,
+          contextMenuActions: activeProps.contextMenuActions
+        },
+        ownerWorktreeId,
+        handOffAvailable
+          ? {
+              available: true,
+              open: handOffOpen,
+              preparing: handOffDisabled,
+              dialog: null
+            }
+          : undefined
+      ),
+    [
+      activeProps.tabId,
+      activeProps.groupId,
+      activeProps.sessionId,
+      activeProps.agent,
+      activeProps.isVisible,
+      activeProps.isFocusedGroup,
+      activeProps.contextMenuActions,
+      ownerWorktreeId,
+      handOffAvailable,
+      handOffOpen,
+      handOffDisabled
+    ]
+  )
   return (
     <NativeChatAntigravityAuthProvider target={install.antigravityAuth}>
       <NativeChatSlackMirrorContext.Provider value={slackMirror}>
-        <NativeChatSurface
-          surface={surface}
-          working={controller.isWorking}
-          className="relative [container-type:size]"
-        >
+        <NativeChatPaneControlsProvider value={paneControls}>
+          <NativeChatSurface
+            surface={surface}
+            working={controller.isWorking}
+            className="relative [container-type:size]"
+          >
           <NativeChatSubagentSheetLayer {...subagents.layer}>
             {nativeChatPaneHeader(
               activeProps,
@@ -396,6 +441,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
           {handOff.dialog}
           <NativeChatRewindDialogHost controller={controller.rewind.dialogController} />
         </NativeChatSurface>
+        </NativeChatPaneControlsProvider>
       </NativeChatSlackMirrorContext.Provider>
     </NativeChatAntigravityAuthProvider>
   )

@@ -15,12 +15,14 @@ const APP_RAIL_ITEM_IDS = [
   'artifacts',
   'skills',
   'ai-memory',
+  'harpia-hub',
   'plugins',
   'mobile',
   'customize',
   'more',
   'workspaceBoard',
   'revealCurrent',
+  'settings',
   'account'
 ] as const
 export type AppRailItemId = (typeof APP_RAIL_ITEM_IDS)[number]

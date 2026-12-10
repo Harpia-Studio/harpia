@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/harpia-protocol",
+    "crates/harpia-hub",
     "crates/harpia-core",
     "crates/harpia-pty",
     "crates/harpia-vault",
@@ -27,6 +28,7 @@ panic = "deny"
 
 [workspace.dependencies]
 harpia-protocol = { path = "crates/harpia-protocol" }
+harpia-hub = { path = "crates/harpia-hub" }
 harpia-core = { path = "crates/harpia-core" }
 harpia-pty = { path = "crates/harpia-pty" }
 harpia-vault = { path = "crates/harpia-vault" }
@@ -34,24 +36,31 @@ harpia-server = { path = "crates/harpia-server" }
 harpia-cdp = { path = "crates/harpia-cdp" }
 
 axum = { version = "0.8", features = ["ws"] }
-aes-gcm = "0.10"
+aes-gcm = { version = "0.11", features = ["zeroize", "getrandom"] }
+argon2 = "0.6"
 base64 = "0.22"
+chacha20poly1305 = { version = "0.11", features = ["zeroize", "getrandom"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 dirs = "6.0"
+ed25519-dalek = { version = "3.0", features = ["zeroize", "rand_core"] }
 futures-util = "0.3"
+getrandom = { version = "0.4", features = ["sys_rng"] }
 grep-regex = "0.1"
 grep-searcher = "0.1"
-hkdf = "0.12"
-hmac = "0.12"
+hkdf = "0.13"
+hmac = "0.13"
 ignore = "0.4"
+ml-dsa = { version = "0.1", features = ["zeroize", "getrandom"] }
+ml-kem = { version = "0.3", features = ["zeroize", "getrandom"] }
 notify = "8.0"
 portable-pty = "0.9"
-rand = "0.8"
 rusqlite = { version = "0.34", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_yaml = "0.9"
-sha2 = "0.10"
+sha2 = "0.11"
+sha3 = "0.12"
+subtle = "2.6"
 thiserror = "2.0"
 tokio = { version = "1.44", features = ["full"] }
 tower-http = { version = "0.6", features = ["cors", "fs"] }
@@ -59,7 +68,15 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ts-rs = { version = "11.0", features = ["serde-json-impl"] }
 uuid = { version = "1.16", features = ["v4"] }
-zeroize = "1.8"
+x-wing = { version = "0.1", features = ["zeroize", "getrandom"] }
+x25519-dalek = { version = "3.0", features = ["static_secrets", "zeroize", "getrandom"] }
+zeroize = { version = "1.8", features = ["derive"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tauri = { version = "2.5", features = [] }
 tauri-build = { version = "2.5", features = [] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

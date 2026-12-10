@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -112,21 +112,90 @@ function killProcessTree(proc) {
   }
 }
 
+function readGitValue(args) {
+  try {
+    const out = execFileSync("git", args, {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err && err.code === "EPERM";
+  }
+}
+
+function allocateDevInstanceSlot(baseDir, forceNewInstance) {
+  for (let slot = 1; slot <= 99; slot += 1) {
+    const dir = slot === 1 ? baseDir : `${baseDir}-${slot}`;
+    const pidFile = path.join(dir, "dev-instance.pid");
+    if (forceNewInstance && slot === 1 && existsSync(dir)) {
+      continue;
+    }
+    if (existsSync(pidFile)) {
+      const existingPid = Number(readFileSync(pidFile, "utf8").trim());
+      if (isPidAlive(existingPid)) {
+        continue;
+      }
+    }
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(pidFile, `${process.pid}\n`, "utf8");
+    return { slot, instanceDir: dir, pidFile };
+  }
+  throw new Error("Unable to allocate a free Harpia Dev instance slot (slots 1..99 busy)");
+}
+
 async function main() {
   const { slug, hash } = resolveWorktreeSlugAndHash(repoRoot);
-  const instanceDir = resolveDynamicDevInstanceDir(repoRoot, slug, hash);
-  const dynamicIdentifier = `dev.getharpia.dev.${slug}.${hash}`;
+  const baseInstanceDir = resolveDynamicDevInstanceDir(repoRoot, slug, hash);
+  const forceNew =
+    process.argv.includes("--new") ||
+    process.argv.includes("--new-instance") ||
+    nonEmptyEnv("HARPIA_DEV_NEW_INSTANCE") === "1";
+  const { slot, instanceDir, pidFile } = allocateDevInstanceSlot(baseInstanceDir, forceNew);
+
+  const gitBranch =
+    nonEmptyEnv("HARPIA_DEV_BRANCH") ??
+    readGitValue(["rev-parse", "--abbrev-ref", "HEAD"]) ??
+    slug;
+  const gitCommit =
+    nonEmptyEnv("HARPIA_DEV_COMMIT") ??
+    readGitValue(["rev-parse", "--short", "HEAD"]) ??
+    "dev";
+
+  const slotSuffix = slot > 1 ? `.i${slot}` : "";
+  const dynamicIdentifier = `dev.getharpia.dev.${slug}.${hash}${slotSuffix}`;
   const devPort = await getFreePort();
   const devUrl = `http://127.0.0.1:${devPort}`;
-
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "harpia-dev-cfg-"));
   const dynamicOverlayPath = path.join(tempDir, "overlay.json");
+  // Never override `app.windows` here: Tauri replaces the whole array and would
+  // drop `decorations: false` from tauri.conf.json. The dynamic title is set at
+  // runtime in apps/desktop/src-tauri/src/lib.rs via `window.set_title(...)`.
   writeFileSync(
     dynamicOverlayPath,
-    JSON.stringify({ identifier: dynamicIdentifier, build: { devUrl } }, null, 2)
+    JSON.stringify(
+      {
+        identifier: dynamicIdentifier,
+        build: { devUrl },
+      },
+      null,
+      2
+    )
   );
 
   console.log(`[harpia-dev] channel=dev`);
+  console.log(`[harpia-dev] branch=${gitBranch} commit=${gitCommit} worktree=${slug} slot=#${slot}`);
   console.log(`[harpia-dev] identifier=${dynamicIdentifier}`);
   console.log(`[harpia-dev] instanceDir=${instanceDir}`);
   console.log(`[harpia-dev] devUrl=${devUrl}`);
@@ -137,6 +206,10 @@ async function main() {
     HARPIA_BUILD_CHANNEL: "dev",
     HARPIA_DEV_INSTANCE_DIR: instanceDir,
     HARPIA_DEV_PORT: String(devPort),
+    HARPIA_DEV_BRANCH: gitBranch,
+    HARPIA_DEV_COMMIT: gitCommit,
+    HARPIA_DEV_WORKTREE: slug,
+    HARPIA_DEV_SLOT: String(slot),
   };
 
   const isWin = process.platform === "win32";
@@ -160,6 +233,11 @@ async function main() {
       rmSync(tempDir, { recursive: true, force: true });
     } catch {
       // best-effort temp config cleanup
+    }
+    try {
+      rmSync(pidFile, { force: true });
+    } catch {
+      // best-effort pid file cleanup
     }
   };
 

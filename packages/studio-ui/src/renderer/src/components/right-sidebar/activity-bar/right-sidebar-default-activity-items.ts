@@ -24,7 +24,8 @@ export function getDefaultRightSidebarActivityItems({
   showsHomeTab = isBot,
   needsYou = 0,
   connectorsNeedingOwner = 0,
-  showsPeopleTab = false
+  showsPeopleTab = false,
+  teamCollabAttentionCount = 0
 }: {
   t: Translate
   explorerShortcut: string
@@ -37,6 +38,8 @@ export function getDefaultRightSidebarActivityItems({
   connectorsNeedingOwner?: number
   /** The owner's window on the host of a shared-capable agent: who has access, and their workspaces. */
   showsPeopleTab?: boolean
+  /** Unread updates and pending teammate decisions in Team Topics. */
+  teamCollabAttentionCount?: number
 }): ActivityBarItem[] {
   return [
     {
@@ -108,6 +111,18 @@ export function getDefaultRightSidebarActivityItems({
       icon: AgentSessionHistoryIcon,
       title: t('auto.components.right.sidebar.index.aiVaultSessionHistory', 'Agents'),
       shortcut: ''
+    },
+    {
+      id: 'team-collab',
+      icon: MessagesSquare,
+      title: t('teamCollab.rightSidebar.tabTitle', 'Harpia Hub'),
+      shortcut: '',
+      ...(teamCollabAttentionCount > 0
+        ? {
+            count: teamCollabAttentionCount,
+            countLabel: `${teamCollabAttentionCount} pending`
+          }
+        : {})
     },
     {
       id: 'workspaces',

@@ -1,20 +1,13 @@
-import { PluginUpdateReviewHost } from './components/plugins/dialogs/PluginUpdateReviewHost'
-import { useCallback, useEffect, useLayoutEffect } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { lazyWithRetry as lazy } from './app-shell/startup/lazy-with-retry'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ConfirmationDialogProvider } from './components/dismiss/confirmation/confirmation-dialog'
 import { BrowserWebAuthnAccountDialog } from './components/browser-pane/page-prompts/browser-webauthn-account-dialog'
 import { BrowserExtensionInstallDialog } from './components/browser-pane/page-prompts/browser-extension-install-dialog'
-import { AgentSecretApprovalDialog } from './components/settings/secrets-vault/AgentSecretApprovalDialog'
-import { ManagedSudoApprovalDialog } from './components/settings/secrets-vault/ManagedSudoApprovalDialog'
 import { BrowserPagePrompts } from './components/browser-pane/page-prompts/browser-page-prompts'
 import { LinkRoutingPreferenceDialogProvider } from './components/link-actions/link-routing-preference-dialog'
-import { SkillFreshnessNudge } from './components/skills/freshness/SkillFreshnessNudge'
-import PinnedTabCloseDialog from './components/terminal-pane/layout/close/PinnedTabCloseDialog'
-import RunningTerminalCloseDialog from './components/terminal-pane/layout/close/RunningTerminalCloseDialog'
-import WorktreeBaseFallbackDialog from './components/sidebar/workspace-creation/base-ref-update/WorktreeBaseFallbackDialog'
-import AccountSwitchDialog from './components/provider-accounts/account-switch/AccountSwitchDialog'
 import { UnreadDockBadgeSync } from './attention/unread/UnreadDockBadgeSync'
 import { isWebClientLocation } from './app-shell/platform/web-client-location'
 import { AppBackgroundServices } from './app-shell/AppBackgroundServices'
@@ -47,13 +40,57 @@ import { usePersistedUIWriter } from './app-shell/storage/use-persisted-ui-write
 import { useRuntimeGraphSync } from './runtime/sync-runtime-graph/use-runtime-graph-sync'
 import { useWindowVisibilityEffects } from './app-shell/chrome/use-window-visibility-effects'
 import { SpaceWindowStatePublisher } from './components/workspace-space/SpaceWindowStatePublisher'
-import { PlainSshTerminalPanels } from './components/plain-ssh-terminal/PlainSshTerminalPanels'
 import { PluginShotReplayMount } from './components/plugins/view/PluginShotReplayMount'
 import { AddToChatPointMenuHost } from './components/native-chat/selection-quotes/AddToChatPointMenuHost'
 import { installActiveWorktreeRemovalSuccessor } from './lib/workspace/activation/active-worktree-removal-successor'
 import { isManagedAuthBlocked } from '../../shared/orca-profiles/orca-managed-auth-gate'
-import { ManagedSignInGate } from './components/orca-profiles/ManagedSignInGate'
+import { TeamCollabBridge } from './components/right-sidebar/team-collab/TeamCollabBridge'
 import { useAppStore } from './store'
+
+const ManagedSignInGate = lazy(() =>
+  import('./components/orca-profiles/ManagedSignInGate').then((m) => ({
+    default: m.ManagedSignInGate
+  }))
+)
+
+// Defer non-critical root dialog hosts out of main.js and off the startup hydration burst.
+const PluginUpdateReviewHost = lazy(() =>
+  import('./components/plugins/dialogs/PluginUpdateReviewHost').then((m) => ({
+    default: m.PluginUpdateReviewHost
+  }))
+)
+const AgentSecretApprovalDialog = lazy(() =>
+  import('./components/settings/secrets-vault/AgentSecretApprovalDialog').then((m) => ({
+    default: m.AgentSecretApprovalDialog
+  }))
+)
+const ManagedSudoApprovalDialog = lazy(() =>
+  import('./components/settings/secrets-vault/ManagedSudoApprovalDialog').then((m) => ({
+    default: m.ManagedSudoApprovalDialog
+  }))
+)
+const SkillFreshnessNudge = lazy(() =>
+  import('./components/skills/freshness/SkillFreshnessNudge').then((m) => ({
+    default: m.SkillFreshnessNudge
+  }))
+)
+const PinnedTabCloseDialog = lazy(
+  () => import('./components/terminal-pane/layout/close/PinnedTabCloseDialog')
+)
+const RunningTerminalCloseDialog = lazy(
+  () => import('./components/terminal-pane/layout/close/RunningTerminalCloseDialog')
+)
+const WorktreeBaseFallbackDialog = lazy(
+  () => import('./components/sidebar/workspace-creation/base-ref-update/WorktreeBaseFallbackDialog')
+)
+const AccountSwitchDialog = lazy(
+  () => import('./components/provider-accounts/account-switch/AccountSwitchDialog')
+)
+const PlainSshTerminalPanels = lazy(() =>
+  import('./components/plain-ssh-terminal/PlainSshTerminalPanels').then((m) => ({
+    default: m.PlainSshTerminalPanels
+  }))
+)
 
 // Only the macOS desktop app has a Dock badge.
 const showsDockBadge = isMac && !isWebClientLocation()
@@ -71,6 +108,18 @@ function AppGlobalKeybindings({
 
 function App(): React.JSX.Element {
   const layout = useAppChromeLayout()
+  const persistedUIReady = useAppStore((s) => s.persistedUIReady)
+  const [backgroundSurfacesReady, setBackgroundSurfacesReady] = useState(false)
+  useEffect(() => {
+    if (!persistedUIReady || backgroundSurfacesReady) {
+      return
+    }
+    // Stagger background dialog/observer chunks past initial repo/session hydration so they don't stall startup RPCs.
+    const timer = window.setTimeout(() => {
+      setBackgroundSurfacesReady(true)
+    }, 1000)
+    return () => window.clearTimeout(timer)
+  }, [backgroundSurfacesReady, persistedUIReady])
   const tilingWindowMode = useAppStore(
     (s) => supportsLinuxTilingWindowMode && s.settings?.linuxTilingWindowMode === true
   )
@@ -84,10 +133,13 @@ function App(): React.JSX.Element {
   const windowControlsHeight = compactWorkspaceChrome
     ? 'var(--workspace-tab-row-height)'
     : WINDOW_CONTROLS_HEIGHT
-  const layoutStyle: React.CSSProperties & Record<`--${string}`, string> = {
-    '--collapsed-sidebar-header-width': `${layout.collapsedSidebarHeaderWidth}px`,
-    ...(compactWorkspaceChrome && { '--app-header-height': windowControlsHeight })
-  }
+  const layoutStyle = useMemo<React.CSSProperties & Record<`--${string}`, string>>(
+    () => ({
+      '--collapsed-sidebar-header-width': `${layout.collapsedSidebarHeaderWidth}px`,
+      ...(compactWorkspaceChrome && { '--app-header-height': windowControlsHeight })
+    }),
+    [compactWorkspaceChrome, layout.collapsedSidebarHeaderWidth, windowControlsHeight]
+  )
   const floatingWorkspace = useFloatingWorkspacePanel()
   const onboardingGate = useOnboardingAndFeatureTips()
 
@@ -135,7 +187,9 @@ function App(): React.JSX.Element {
     >
       <TooltipProvider>
         {managedAuthBlocked ? (
-          <ManagedSignInGate />
+          <Suspense fallback={null}>
+            <ManagedSignInGate />
+          </Suspense>
         ) : (
           <>
             <ConfirmationDialogProvider>
@@ -154,13 +208,22 @@ function App(): React.JSX.Element {
                 />
                 <BrowserWebAuthnAccountDialog />
                 <BrowserExtensionInstallDialog />
-                <AgentSecretApprovalDialog />
-                <ManagedSudoApprovalDialog />
+                {backgroundSurfacesReady ? (
+                  <Suspense fallback={null}>
+                    <AgentSecretApprovalDialog />
+                    <ManagedSudoApprovalDialog />
+                  </Suspense>
+                ) : null}
               </LinkRoutingPreferenceDialogProvider>
             </ConfirmationDialogProvider>
-            <PlainSshTerminalPanels />
+            {backgroundSurfacesReady ? (
+              <Suspense fallback={null}>
+                <PlainSshTerminalPanels />
+                <PluginUpdateReviewHost />
+              </Suspense>
+            ) : null}
             <PluginShotReplayMount />
-            <PluginUpdateReviewHost />
+            <TeamCollabBridge />
           </>
         )}
         {createPortal(
@@ -170,13 +233,17 @@ function App(): React.JSX.Element {
       </TooltipProvider>
       {!managedAuthBlocked && (
         <>
-          <SkillFreshnessNudge />
-          {/* One account-link confirm at a time, over whatever screen the owner is on. */}
-          <WorktreeBaseFallbackDialog />
-          <AccountSwitchDialog agent="claude" />
-          <AccountSwitchDialog agent="antigravity" />
-          <PinnedTabCloseDialog />
-          <RunningTerminalCloseDialog />
+          {backgroundSurfacesReady ? (
+            <Suspense fallback={null}>
+              <SkillFreshnessNudge />
+              {/* One account-link confirm at a time, over whatever screen the owner is on. */}
+              <WorktreeBaseFallbackDialog />
+              <AccountSwitchDialog agent="claude" />
+              <AccountSwitchDialog agent="antigravity" />
+              <PinnedTabCloseDialog />
+              <RunningTerminalCloseDialog />
+            </Suspense>
+          ) : null}
           {/* Mount last: key owners run in registration order, and the global handler must follow them. */}
           <AppGlobalKeybindings layout={layout} floatingWorkspace={floatingWorkspace} />
         </>

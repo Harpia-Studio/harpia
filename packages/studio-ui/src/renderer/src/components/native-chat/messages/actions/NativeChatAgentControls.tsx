@@ -1,4 +1,4 @@
-import { ArrowUp } from 'lucide-react'
+import { ArrowUp, MessagesSquare } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '../../../../lib/class-names'
 import { useTranslate } from '../../../../i18n/use-translate'
@@ -6,6 +6,8 @@ import { NativeChatCopyButton } from './NativeChatCopyButton'
 import { NativeChatReplyAction } from './NativeChatReplyAction'
 import { NativeChatMessageTimestamp } from '../rows/NativeChatMessageTimestamp'
 import { withoutNativeChatVisualDirectiveLines } from '../../../../../../shared/native-chat/visuals/native-chat-visual-directive'
+import { useTeamCollabStore } from '@/store/collab/team-collab-store'
+import { useNativeChatVisualOwner } from '../../media/visuals/native-chat-visual-owner'
 
 export function NativeChatAgentControls({
   markdown,
@@ -25,10 +27,14 @@ export function NativeChatAgentControls({
   className?: string
 }): React.JSX.Element {
   const t = useTranslate()
+  const visualOwner = useNativeChatVisualOwner()
+  const openShareModal = useTeamCollabStore((s) => s.openShareModal)
   const scrollToTopLabel = t(
     'components.native-chat.scrollMessageToTop',
     'Scroll this message to top'
   )
+  const sendToTeamLabel = t('components.native-chat.sendToTeamTopic', 'Send to Team Topic')
+  const cleanMarkdown = withoutNativeChatVisualDirectiveLines(markdown)
   return (
     // Row chrome, not transcript: find skips it. A 20px row right under the words (an earlier reply
     // may draw it over the gap below instead); its 24px buttons overhang it evenly. Pulled left by a
@@ -51,6 +57,30 @@ export function NativeChatAgentControls({
             text: withoutNativeChatVisualDirectiveLines(markdown)
           }}
         />
+      ) : null}
+      {markdown.length > 0 ? (
+        <Tooltip>
+          <TooltipTrigger asChild aria-describedby={undefined}>
+            <button
+              type="button"
+              onClick={() =>
+                openShareModal({
+                  body: cleanMarkdown,
+                  attachments: [],
+                  linkedSessionId: visualOwner?.sessionId ?? null,
+                  defaultAutoResume: true
+                })
+              }
+              aria-label={sendToTeamLabel}
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-chat-foreground-faint transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <MessagesSquare className="size-3.5" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={4}>
+            {sendToTeamLabel}
+          </TooltipContent>
+        </Tooltip>
       ) : null}
       {action}
       <Tooltip>

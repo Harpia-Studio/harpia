@@ -229,9 +229,12 @@ export function NativeChatComposerField({
       data-composer-field={launch ? undefined : ''}
       className={cn(!launch && '@container/composer-field shrink-0', docked && 'bg-chat-pane')}
     >
-      <div className={docked ? 'native-chat-composer-gutter pt-2 pb-4' : undefined}>
+      <div className={docked ? 'native-chat-composer-gutter pt-2 pb-3' : undefined}>
         <div
-          className={cn('relative w-full', docked && 'mx-auto max-w-(--chat-content-max-width)')}
+          className={cn(
+            'group/composer-dock relative w-full',
+            docked && 'mx-auto max-w-(--chat-content-max-width)'
+          )}
         >
           <NativeChatComposerMenus
             autocomplete={autocomplete}

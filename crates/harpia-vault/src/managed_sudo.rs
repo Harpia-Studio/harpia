@@ -14,7 +14,6 @@ use harpia_protocol::{
     SudoClassifyResult, SudoCommandClass, SudoRule, SudoRunParams, SudoRunResult,
     SudoSessionStatus,
 };
-use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -294,14 +293,14 @@ impl EncryptedMemorySession {
     fn seal(password: &Zeroizing<String>, ttl_seconds: u64) -> Result<Self, ManagedSudoError> {
         let mut key = Zeroizing::new([0u8; 32]);
         let mut nonce_bytes = [0u8; 12];
-        rand::thread_rng().fill_bytes(&mut *key);
-        rand::thread_rng().fill_bytes(&mut nonce_bytes);
+        getrandom::fill(&mut *key).map_err(|_| SealingError::RngFailed)?;
+        getrandom::fill(&mut nonce_bytes).map_err(|_| SealingError::RngFailed)?;
 
         let cipher =
             Aes256Gcm::new_from_slice(&*key).map_err(|_| SealingError::InvalidMasterKey)?;
         let ciphertext = cipher
             .encrypt(
-                Nonce::from_slice(&nonce_bytes),
+                &Nonce::from(nonce_bytes),
                 Payload {
                     msg: password.as_bytes(),
                     aad: RAM_SESSION_AAD,
@@ -329,7 +328,7 @@ impl EncryptedMemorySession {
         let plain = self
             .cipher
             .decrypt(
-                Nonce::from_slice(&self.nonce),
+                &Nonce::from(self.nonce),
                 Payload {
                     msg: self.ciphertext.as_slice(),
                     aad: RAM_SESSION_AAD,
@@ -1544,7 +1543,13 @@ fn compute_grant_binding(executable: &str, args: &[String], cwd: Option<&str>) -
         hasher.update(b"\x00");
     }
     hasher.update(cwd.unwrap_or("").as_bytes());
-    format!("{:x}", hasher.finalize())
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
 }
 
 fn now_ms() -> u64 {

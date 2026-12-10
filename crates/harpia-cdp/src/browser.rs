@@ -123,8 +123,98 @@ pub fn validate_cdp_proxy_request(
     }
 }
 
+fn fold_confusable_char(c: char) -> char {
+    match c {
+        // Fullwidth ASCII letters and digits
+        '\u{FF10}'..='\u{FF19}' => char::from_u32((c as u32) - 0xFF10 + ('0' as u32)).unwrap_or(c),
+        '\u{FF21}'..='\u{FF3A}' => char::from_u32((c as u32) - 0xFF21 + ('A' as u32)).unwrap_or(c),
+        '\u{FF41}'..='\u{FF5A}' => char::from_u32((c as u32) - 0xFF41 + ('a' as u32)).unwrap_or(c),
+        // Common Cyrillic & Greek homoglyphs
+        '\u{0410}' | '\u{0430}' | '\u{0391}' | '\u{03B1}' => 'a',
+        '\u{0412}' | '\u{0392}' => 'b',
+        '\u{0421}' | '\u{0441}' | '\u{03F2}' => 'c',
+        '\u{0415}' | '\u{0435}' | '\u{0395}' | '\u{03B5}' => 'e',
+        '\u{041D}' | '\u{0397}' => 'h',
+        '\u{0406}' | '\u{0456}' | '\u{0399}' | '\u{03B9}' => 'i',
+        '\u{0408}' | '\u{0458}' => 'j',
+        '\u{041A}' | '\u{043A}' | '\u{039A}' | '\u{03BA}' => 'k',
+        '\u{041C}' | '\u{039C}' => 'm',
+        '\u{041E}' | '\u{043E}' | '\u{039F}' | '\u{03BF}' => 'o',
+        '\u{0420}' | '\u{0440}' | '\u{03A1}' | '\u{03C1}' => 'p',
+        '\u{0405}' | '\u{0455}' => 's',
+        '\u{0422}' | '\u{03A4}' => 't',
+        '\u{0425}' | '\u{0445}' | '\u{03A7}' | '\u{03C7}' => 'x',
+        '\u{0423}' | '\u{0443}' | '\u{03A5}' | '\u{03C5}' => 'y',
+        other => other,
+    }
+}
+
+fn is_forbidden_ssrf_host(authority: &str) -> bool {
+    // Reject percent-encoding or non-ASCII confusables in host authorities.
+    if authority.contains('%') || !authority.is_ascii() {
+        return true;
+    }
+    let host_only = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let host = host_only.trim_end_matches('.');
+    if host.is_empty() {
+        return true;
+    }
+    if host == "metadata.google.internal"
+        || host == "metadata"
+        || host.ends_with(".internal")
+        || host == "0.0.0.0"
+        || host == "::"
+    {
+        return true;
+    }
+    // Reject obfuscated IPv4 encodings: integer, hex (`0x`), octal (`0...`), mixed-radix,
+    // or 2-/3-part shorthand decimal IPv4 (e.g. `169.254.43518`, `127.1`, `169.0xfe.169.254`).
+    let segments: Vec<&str> = host.split('.').collect();
+    let looks_numeric_ipv4 = !segments.is_empty()
+        && segments.len() <= 4
+        && segments.iter().all(|seg| {
+            !seg.is_empty()
+                && (seg.chars().all(|c| c.is_ascii_digit())
+                    || seg
+                        .strip_prefix("0x")
+                        .is_some_and(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_hexdigit())))
+        });
+    if looks_numeric_ipv4 {
+        let has_hex_or_octal = segments
+            .iter()
+            .any(|seg| seg.starts_with("0x") || (seg.len() > 1 && seg.starts_with('0')));
+        if has_hex_or_octal || segments.len() < 4 {
+            return true;
+        }
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => {
+                return v4.is_unspecified() || v4.is_link_local() || v4.is_broadcast();
+            }
+            std::net::IpAddr::V6(v6) => {
+                if let Some(mapped) = v6.to_ipv4_mapped().or_else(|| v6.to_ipv4()) {
+                    return mapped.is_unspecified()
+                        || mapped.is_link_local()
+                        || mapped.is_broadcast();
+                }
+                let seg0 = v6.segments()[0];
+                let is_link_local_v6 = (seg0 & 0xffc0) == 0xfe80;
+                let is_aws_imds_v6 = v6.segments() == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
+                return v6.is_unspecified() || is_link_local_v6 || is_aws_imds_v6;
+            }
+        }
+    }
+    false
+}
+
 /// Validates a browser navigation URL, blocking `file://`, `javascript:`, `chrome://`, `data:`,
-/// embedded userinfo (`user:pass@`), whitespace/control chars, empty hosts, and `doc-preview://..`.
+/// embedded userinfo (`user:pass@`), whitespace/control chars, empty hosts, cloud IMDS/SSRF
+/// targets (`169.254.169.254`, `0.0.0.0`, obfuscated IPs), and `doc-preview://..` (incl. `%2e`).
 pub fn validate_browser_url(raw: &str) -> Result<String, BrowserError> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -150,10 +240,20 @@ pub fn validate_browser_url(raw: &str) -> Result<String, BrowserError> {
                 "browser URL has empty authority or embedded credentials".to_owned(),
             ));
         }
+        if is_forbidden_ssrf_host(authority) {
+            return Err(BrowserError::PolicyDenied(format!(
+                "browser URL targets a forbidden metadata/unspecified/obfuscated host '{authority}'"
+            )));
+        }
         return Ok(trimmed.to_owned());
     }
     if let Some(rest) = lower.strip_prefix("doc-preview://") {
-        if rest.is_empty() || rest.contains("..") {
+        if rest.is_empty()
+            || rest.contains("..")
+            || rest.contains("%2e")
+            || rest.contains("%2f")
+            || rest.contains("%5c")
+        {
             return Err(BrowserError::PolicyDenied(
                 "invalid doc-preview:// URL".to_owned(),
             ));
@@ -168,16 +268,17 @@ pub fn validate_browser_url(raw: &str) -> Result<String, BrowserError> {
 fn normalize_sensitive_label(s: &str) -> String {
     s.chars()
         .filter(|&c| {
-            c.is_ascii_alphanumeric()
-                && !matches!(
-                    c,
-                    '\u{00AD}'
-                        | '\u{200B}'..='\u{200F}'
-                        | '\u{202A}'..='\u{202E}'
-                        | '\u{2060}'..='\u{206F}'
-                        | '\u{FEFF}'
-                )
+            !matches!(
+                c,
+                '\u{00AD}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{206F}'
+                    | '\u{FEFF}'
+            )
         })
+        .map(fold_confusable_char)
+        .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_lowercase())
         .collect()
 }
@@ -214,11 +315,7 @@ fn mask_snapshot_inner(
     } else {
         node.value.clone()
     };
-    let role_l = node.role.to_ascii_lowercase();
-    let name = if ancestor_masked
-        && !node.name.is_empty()
-        && matches!(role_l.as_str(), "statictext" | "inlinetextbox" | "text")
-    {
+    let name = if ancestor_masked && !node.name.is_empty() {
         "********".to_owned()
     } else {
         node.name.clone()
@@ -422,6 +519,19 @@ mod tests {
             "https://user:secret@evil.com",
             "http://",
             "doc-preview://../../etc/passwd",
+            "doc-preview://%2e%2e/%2e%2e/etc/passwd",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://0.0.0.0/",
+            "http://[::]/",
+            "http://metadata.google.internal/",
+            "http://2852039166/",
+            "http://0xa9fea9fe/",
+            "http://0251.0376.0251.0376/",
+            "http://169.254.43518/",
+            "http://169.0xfe.169.254/",
+            "http://[::ffff:169.254.169.254]/",
+            "http://[fd00:ec2::254]/",
+            "http://169.254.169%2e254/",
         ] {
             assert!(
                 validate_browser_url(bad).is_err(),
@@ -457,6 +567,13 @@ mod tests {
                         children: vec![],
                     }],
                 },
+                BrowserSnapshotNode {
+                    role: "textbox".to_owned(),
+                    name: "P\u{0430}ssword".to_owned(),
+                    value: Some("cyrillic-secret".to_owned()),
+                    masked: false,
+                    children: vec![],
+                },
             ],
         };
         let masked = mask_snapshot_node(&tree);
@@ -468,5 +585,7 @@ mod tests {
             masked.children[1].children[0].value.as_deref(),
             Some("********")
         );
+        assert_eq!(masked.children[2].value.as_deref(), Some("********"));
+        assert!(masked.children[2].masked);
     }
 }

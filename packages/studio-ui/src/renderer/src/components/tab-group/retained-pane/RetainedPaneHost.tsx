@@ -71,32 +71,38 @@ export function RetainedPaneHost({
     if (!fitTerminal || !isVisible || !anchorName) {
       return
     }
-    const dispatchFitIfMeasurable = (): void => {
+    let retryId: number | null = null
+    let settledRetryId: number | null = null
+    const dispatchFitIfMeasurable = (): boolean => {
       const rect = overlayRef.current?.getBoundingClientRect()
       if (
         !rect ||
         rect.width < MIN_OVERLAY_FIT_WIDTH_PX ||
         rect.height < MIN_OVERLAY_FIT_HEIGHT_PX
       ) {
-        return
+        return false
       }
       window.dispatchEvent(new Event(SYNC_FIT_PANES_EVENT))
+      return true
     }
 
-    // Wait for real overlay dimensions after visibility changes so PTYs cannot remain fitted to a stale tiny width.
+    // Wait for real overlay dimensions after visibility changes; skip fallback timers once the first frame succeeds.
     const frameId = requestAnimationFrame(() => {
-      dispatchFitIfMeasurable()
+      if (dispatchFitIfMeasurable()) {
+        return
+      }
+      retryId = window.setTimeout(() => {
+        if (!dispatchFitIfMeasurable()) {
+          settledRetryId = window.setTimeout(() => {
+            dispatchFitIfMeasurable()
+          }, 100)
+        }
+      }, 50)
     })
-    const retryId = window.setTimeout(() => {
-      dispatchFitIfMeasurable()
-    }, 50)
-    const settledRetryId = window.setTimeout(() => {
-      dispatchFitIfMeasurable()
-    }, 150)
     return () => {
       cancelAnimationFrame(frameId)
-      window.clearTimeout(retryId)
-      window.clearTimeout(settledRetryId)
+      if (retryId !== null) window.clearTimeout(retryId)
+      if (settledRetryId !== null) window.clearTimeout(settledRetryId)
     }
   }, [anchorName, fitTerminal, isVisible, measuredFallbackRect])
 

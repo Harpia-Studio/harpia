@@ -1,0 +1,1727 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use harpia_protocol::{
+    HubAcceptInviteParams, HubAuthResult, HubBootstrapParams, HubCreateInviteParams,
+    HubCreateUserParams, HubInviteRecord, HubLoginParams, HubServerInfo, HubUpdateUserParams,
+    HubUserRecord, HubUserRole, PROTOCOL_VERSION,
+};
+use hmac::{Hmac, KeyInit, Mac};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use thiserror::Error;
+use uuid::Uuid;
+
+use crate::pqc::{
+    HybridIdentityPublicKey, PQ_SUITE_ID, hash_password_argon2id, verify_password_argon2id,
+};
+
+type HmacSha256 = Hmac<Sha256>;
+
+const HUB_SCHEMA_VERSION: i32 = 2;
+const SESSION_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000; // 30 days
+const DEFAULT_INVITE_TTL_HOURS: u32 = 72;
+const MAX_LOGIN_FAILURES: usize = 10;
+const LOGIN_WINDOW_MS: u64 = 5 * 60 * 1000;
+
+const AVATAR_PALETTE: &[&str] = &[
+    "#D9531E", "#2563EB", "#059669", "#7C3AED", "#DB2777", "#0891B2", "#CA8A04", "#DC2626",
+];
+
+#[derive(Debug, Error)]
+pub enum HubAuthError {
+    #[error("sqlite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("lock poisoned")]
+    LockPoisoned,
+    #[error("invalid argument: {0}")]
+    InvalidArg(String),
+    #[error("unauthorized: {0}")]
+    Unauthorized(String),
+    #[error("forbidden: {0}")]
+    Forbidden(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("conflict: {0}")]
+    Conflict(String),
+    #[error("too many failed login attempts; try again later")]
+    RateLimited,
+    #[error("unsupported future hub schema version {0}")]
+    FutureSchemaVersion(i32),
+    #[error("hub database integrity check failed: {0}")]
+    CorruptDatabase(String),
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+fn u64_to_i64(val: u64) -> i64 {
+    i64::try_from(val).unwrap_or(i64::MAX)
+}
+
+fn i64_to_u64(val: i64) -> u64 {
+    u64::try_from(val).unwrap_or(0)
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.ct_eq(b).unwrap_u8() == 1
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
+
+fn random_token(prefix: &str) -> String {
+    let mut bytes = [0u8; 32];
+    if getrandom::fill(&mut bytes).is_err() {
+        for chunk in bytes.chunks_mut(16) {
+            let u = uuid::Uuid::new_v4();
+            chunk.copy_from_slice(&u.as_bytes()[..chunk.len()]);
+        }
+    }
+    format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+    let mut mac = match HmacSha256::new_from_slice(password) {
+        Ok(m) => m,
+        Err(_) => return [0u8; 32],
+    };
+    mac.update(salt);
+    mac.update(&1u32.to_be_bytes());
+    let mut u = mac.finalize().into_bytes();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&u);
+
+    for _ in 1..iterations {
+        let mut iter_mac = match HmacSha256::new_from_slice(password) {
+            Ok(m) => m,
+            Err(_) => return [0u8; 32],
+        };
+        iter_mac.update(&u);
+        u = iter_mac.finalize().into_bytes();
+        for (dst, src) in out.iter_mut().zip(u.iter()) {
+            *dst ^= *src;
+        }
+    }
+    out
+}
+
+fn hash_password(password: &str) -> Result<String, HubAuthError> {
+    if password.len() < 6 || password.len() > 256 {
+        return Err(HubAuthError::InvalidArg(
+            "password must be 6..=256 characters".to_owned(),
+        ));
+    }
+    hash_password_argon2id(password)
+        .map_err(|e| HubAuthError::InvalidArg(format!("password hashing failed: {e}")))
+}
+
+/// Returns `(valid, needs_rehash)` so legacy PBKDF2 hashes upgrade transparently to Argon2id on login.
+fn verify_password_with_upgrade(password: &str, stored: &str) -> (bool, bool) {
+    if stored.starts_with("$argon2") {
+        return (verify_password_argon2id(password, stored), false);
+    }
+    let mut parts = stored.split('$');
+    let Some(algo) = parts.next() else {
+        return (false, false);
+    };
+    let Some(iter_str) = parts.next() else {
+        return (false, false);
+    };
+    let Some(salt_b64) = parts.next() else {
+        return (false, false);
+    };
+    let Some(hash_b64) = parts.next() else {
+        return (false, false);
+    };
+    if algo != "pbkdf2-sha256" || parts.next().is_some() {
+        return (false, false);
+    }
+    let Ok(iters) = iter_str.parse::<u32>() else {
+        return (false, false);
+    };
+    if !(10_000..=1_000_000).contains(&iters) {
+        return (false, false);
+    }
+    let Ok(salt) = URL_SAFE_NO_PAD.decode(salt_b64) else {
+        return (false, false);
+    };
+    let Ok(expected) = URL_SAFE_NO_PAD.decode(hash_b64) else {
+        return (false, false);
+    };
+    let actual = pbkdf2_hmac_sha256(password.as_bytes(), &salt, iters);
+    (constant_time_eq(&actual, &expected), true)
+}
+
+pub fn role_to_str(role: HubUserRole) -> &'static str {
+    match role {
+        HubUserRole::Owner => "owner",
+        HubUserRole::Admin => "admin",
+        HubUserRole::Member => "member",
+    }
+}
+
+pub fn str_to_role(s: &str) -> HubUserRole {
+    match s {
+        "owner" => HubUserRole::Owner,
+        "admin" => HubUserRole::Admin,
+        _ => HubUserRole::Member,
+    }
+}
+
+fn normalize_handle(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in raw.trim().trim_start_matches('@').chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if (ch == '-' || ch == '_' || ch.is_whitespace()) && !out.is_empty() && !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_owned();
+    if trimmed.is_empty() {
+        "member".to_owned()
+    } else {
+        trimmed.chars().take(48).collect()
+    }
+}
+
+fn pick_avatar_color(seed: &str) -> String {
+    let hash = seed.bytes().fold(0usize, |acc, b| {
+        acc.wrapping_mul(31).wrapping_add(usize::from(b))
+    });
+    AVATAR_PALETTE
+        .get(hash % AVATAR_PALETTE.len())
+        .copied()
+        .unwrap_or("#D9531E")
+        .to_owned()
+}
+
+pub fn validate_public_url(raw: &str) -> Result<String, HubAuthError> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err(HubAuthError::InvalidArg(
+            "publicUrl must be 1..=2048 chars".to_owned(),
+        ));
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(HubAuthError::InvalidArg(
+            "publicUrl cannot contain whitespace or control chars".to_owned(),
+        ));
+    }
+    let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+    else {
+        return Err(HubAuthError::InvalidArg(
+            "publicUrl must start with http:// or https://".to_owned(),
+        ));
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err(HubAuthError::InvalidArg(
+            "publicUrl has an invalid authority".to_owned(),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn percent_encode_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+pub fn format_join_code(
+    base_url: Option<&str>,
+    invite_token: &str,
+    server_fingerprint: Option<&str>,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(url) = base_url.filter(|u| !u.is_empty()) {
+        parts.push(format!("url={}", percent_encode_component(url)));
+    }
+    parts.push(format!("token={}", percent_encode_component(invite_token)));
+    if let Some(fp) = server_fingerprint.filter(|f| !f.is_empty()) {
+        parts.push(format!("fp={}", percent_encode_component(fp)));
+    }
+    format!("harpia-hub://join?{}", parts.join("&"))
+}
+
+pub struct InvitePreview {
+    pub hub_name: String,
+    pub public_url: Option<String>,
+    pub label: Option<String>,
+    pub role: HubUserRole,
+    pub expires_at_ms: u64,
+    pub join_code: String,
+    pub server_fingerprint: String,
+}
+
+/// Fail-closed SQLite WAL authentication, user management, and invite store for Harpia Hub Server.
+pub struct HubAuthStore {
+    conn: Mutex<Connection>,
+    login_failures: Mutex<HashMap<String, Vec<u64>>>,
+    server_fingerprint: Mutex<String>,
+}
+
+impl HubAuthStore {
+    pub fn open(
+        data_dir: &Path,
+        default_name: &str,
+        initial_public_url: Option<&str>,
+    ) -> Result<Self, HubAuthError> {
+        fs::create_dir_all(data_dir)?;
+        let db_path = data_dir.join("hub.db");
+        let mut conn = Connection::open(&db_path)?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+
+        let check: String = conn.pragma_query_value(None, "quick_check", |r| r.get(0))?;
+        if !check.eq_ignore_ascii_case("ok") {
+            return Err(HubAuthError::CorruptDatabase(check));
+        }
+        let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version > HUB_SCHEMA_VERSION {
+            return Err(HubAuthError::FutureSchemaVersion(version));
+        }
+
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
+
+        let validated_url = match initial_public_url.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(u) => Some(validate_public_url(u)?),
+            None => None,
+        };
+
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        init_schema(&tx)?;
+        ensure_pq_columns(&tx)?;
+        ensure_hub_meta(&tx, default_name, validated_url.as_deref())?;
+        if version < HUB_SCHEMA_VERSION {
+            tx.pragma_update(None, "user_version", HUB_SCHEMA_VERSION)?;
+        }
+        tx.commit()?;
+
+        Ok(Self {
+            conn: Mutex::new(conn),
+            login_failures: Mutex::new(HashMap::new()),
+            server_fingerprint: Mutex::new(String::new()),
+        })
+    }
+
+    pub fn set_server_fingerprint(&self, fingerprint: impl Into<String>) {
+        if let Ok(mut guard) = self.server_fingerprint.lock() {
+            *guard = fingerprint.into();
+        }
+    }
+
+    pub fn server_fingerprint(&self) -> String {
+        self.server_fingerprint
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn server_info(&self, online_count: u32) -> Result<HubServerInfo, HubAuthError> {
+        let conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        load_server_info_conn(&conn, online_count, &self.server_fingerprint())
+    }
+
+    pub fn set_hub_name(&self, name: &str) -> Result<HubServerInfo, HubAuthError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || trimmed.len() > 120 {
+            return Err(HubAuthError::InvalidArg(
+                "hub name must be 1..=120 chars".to_owned(),
+            ));
+        }
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("UPDATE hub_meta SET name = ?1", params![trimmed])?;
+        let info = load_server_info_conn(&tx, 0, &self.server_fingerprint())?;
+        tx.commit()?;
+        Ok(info)
+    }
+
+    pub fn set_public_url(
+        &self,
+        public_url: Option<&str>,
+        online_count: u32,
+    ) -> Result<HubServerInfo, HubAuthError> {
+        let normalized = match public_url.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(u) => Some(validate_public_url(u)?),
+            None => None,
+        };
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("UPDATE hub_meta SET public_url = ?1", params![normalized])?;
+        let info = load_server_info_conn(&tx, online_count, &self.server_fingerprint())?;
+        tx.commit()?;
+        Ok(info)
+    }
+
+    /// Registers or rotates a user's validated hybrid `Ed25519 + ML-DSA-87` public identity key.
+    pub fn register_user_pq_identity(
+        &self,
+        user_id: &str,
+        public_key: &HybridIdentityPublicKey,
+    ) -> Result<String, HubAuthError> {
+        public_key
+            .validate()
+            .map_err(|e| HubAuthError::InvalidArg(format!("invalid PQ identity key: {e}")))?;
+        let json = serde_json::to_string(public_key)
+            .map_err(|e| HubAuthError::InvalidArg(format!("serialize PQ identity key: {e}")))?;
+        let now = now_ms();
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE hub_users
+             SET pq_public_key_json = ?1, pq_identity_fingerprint = ?2, updated_at_ms = ?3
+             WHERE id = ?4",
+            params![json, public_key.fingerprint, u64_to_i64(now), user_id],
+        )?;
+        tx.commit()?;
+        if changed == 0 {
+            return Err(HubAuthError::NotFound(format!(
+                "user '{user_id}' not found"
+            )));
+        }
+        Ok(public_key.fingerprint.clone())
+    }
+
+    pub fn get_user_pq_public_key(
+        &self,
+        user_id: &str,
+    ) -> Result<Option<HybridIdentityPublicKey>, HubAuthError> {
+        let conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT pq_public_key_json FROM hub_users WHERE id = ?1",
+                params![user_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        match raw {
+            Some(json) if !json.trim().is_empty() => serde_json::from_str(&json)
+                .map(Some)
+                .map_err(|e| HubAuthError::CorruptDatabase(format!("invalid stored PQ key: {e}"))),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn bootstrap_owner(
+        &self,
+        params: HubBootstrapParams,
+    ) -> Result<HubAuthResult, HubAuthError> {
+        let name = params.name.trim().to_owned();
+        if name.is_empty() || name.len() > 100 {
+            return Err(HubAuthError::InvalidArg(
+                "owner name must be 1..=100 chars".to_owned(),
+            ));
+        }
+        let handle = normalize_handle(&params.handle);
+        let email = params
+            .email
+            .map(|e| e.trim().to_ascii_lowercase())
+            .filter(|e| !e.is_empty());
+        let password_hash = hash_password(&params.password)?;
+        let now = now_ms();
+
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing_count: i64 =
+            tx.query_row("SELECT COUNT(*) FROM hub_users", [], |r| r.get(0))?;
+        if existing_count > 0 {
+            return Err(HubAuthError::Conflict(
+                "hub is already initialized; sign in with your account".to_owned(),
+            ));
+        }
+
+        if let Some(hub_name) = params
+            .hub_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            tx.execute("UPDATE hub_meta SET name = ?1", params![hub_name])?;
+        }
+
+        let id = Uuid::new_v4().to_string();
+        let avatar_color = "#D9531E".to_owned();
+        tx.execute(
+            "INSERT INTO hub_users (id, name, handle, email, role, avatar_color, password_hash, active, created_at_ms, updated_at_ms, last_seen_ms)
+             VALUES (?1, ?2, ?3, ?4, 'owner', ?5, ?6, 1, ?7, ?8, ?9)",
+            params![
+                id,
+                name,
+                handle,
+                email,
+                avatar_color,
+                password_hash,
+                u64_to_i64(now),
+                u64_to_i64(now),
+                u64_to_i64(now)
+            ],
+        )?;
+
+        let (token, expires_at_ms) = mint_session_tx(
+            &tx,
+            &id,
+            params.device_name.as_deref().unwrap_or("Harpia Desktop"),
+            now,
+        )?;
+        let server = load_server_info_conn(&tx, 1, &self.server_fingerprint())?;
+        tx.commit()?;
+
+        Ok(HubAuthResult {
+            token,
+            user: HubUserRecord {
+                id,
+                name,
+                handle,
+                email,
+                role: HubUserRole::Owner,
+                avatar_color,
+                active: true,
+                online: true,
+                pq_identity_fingerprint: None,
+                created_at_ms: now,
+                updated_at_ms: now,
+                last_seen_ms: Some(now),
+            },
+            server,
+            expires_at_ms,
+        })
+    }
+
+    /// Idempotent helper for 1-click "Host on this PC" inside Harpia Desktop:
+    /// bootstraps the owner if the hub is fresh, or mints a fresh local-host session for the primary owner.
+    pub fn ensure_local_owner_session(
+        &self,
+        hub_name: Option<&str>,
+        owner_name: &str,
+        owner_handle: &str,
+        owner_password: Option<&str>,
+    ) -> Result<HubAuthResult, HubAuthError> {
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = now_ms();
+
+        if let Some(hname) = hub_name.map(str::trim).filter(|s| !s.is_empty()) {
+            tx.execute("UPDATE hub_meta SET name = ?1", params![hname])?;
+        }
+
+        let existing_owner = tx
+            .query_row(
+                "SELECT id, name, handle, email, role, avatar_color, active, created_at_ms, updated_at_ms, last_seen_ms, pq_identity_fingerprint
+                 FROM hub_users
+                 WHERE role = 'owner' AND active = 1
+                 ORDER BY created_at_ms ASC
+                 LIMIT 1",
+                [],
+                |r| map_user_row(r, true),
+            )
+            .optional()?;
+
+        let user = if let Some(owner) = existing_owner {
+            owner
+        } else {
+            let name = owner_name.trim();
+            let final_name = if name.is_empty() { "Owner" } else { name }.to_owned();
+            let handle = normalize_handle(owner_handle);
+            let pw = owner_password
+                .filter(|p| p.len() >= 6)
+                .map(str::to_owned)
+                .unwrap_or_else(|| random_token("pw_"));
+            let password_hash = hash_password(&pw)?;
+            let id = Uuid::new_v4().to_string();
+            let avatar_color = "#D9531E".to_owned();
+            tx.execute(
+                "INSERT INTO hub_users (id, name, handle, email, role, avatar_color, password_hash, active, created_at_ms, updated_at_ms, last_seen_ms)
+                 VALUES (?1, ?2, ?3, NULL, 'owner', ?4, ?5, 1, ?6, ?7, ?8)",
+                params![
+                    id,
+                    final_name,
+                    handle,
+                    avatar_color,
+                    password_hash,
+                    u64_to_i64(now),
+                    u64_to_i64(now),
+                    u64_to_i64(now)
+                ],
+            )?;
+            HubUserRecord {
+                id,
+                name: final_name,
+                handle,
+                email: None,
+                role: HubUserRole::Owner,
+                avatar_color,
+                active: true,
+                online: true,
+                pq_identity_fingerprint: None,
+                created_at_ms: now,
+                updated_at_ms: now,
+                last_seen_ms: Some(now),
+            }
+        };
+
+        let (token, expires_at_ms) =
+            mint_session_tx(&tx, &user.id, "Harpia Desktop (Local Host)", now)?;
+        let server = load_server_info_conn(&tx, 1, &self.server_fingerprint())?;
+        tx.commit()?;
+
+        Ok(HubAuthResult {
+            token,
+            user,
+            server,
+            expires_at_ms,
+        })
+    }
+
+    pub fn login(
+        &self,
+        params: HubLoginParams,
+        online_count: u32,
+    ) -> Result<HubAuthResult, HubAuthError> {
+        let key = params
+            .identifier
+            .trim()
+            .trim_start_matches('@')
+            .to_ascii_lowercase();
+        if key.is_empty() || params.password.is_empty() {
+            return Err(HubAuthError::Unauthorized(
+                "invalid handle/email or password".to_owned(),
+            ));
+        }
+        let now = now_ms();
+        self.check_login_rate_limit(&key, now)?;
+
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let found = tx
+            .query_row(
+                "SELECT id, name, handle, email, role, avatar_color, password_hash, active, created_at_ms, updated_at_ms, last_seen_ms, pq_identity_fingerprint
+                 FROM hub_users
+                 WHERE lower(handle) = ?1 OR lower(email) = ?1
+                 LIMIT 1",
+                params![key],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, i64>(7)? != 0,
+                        i64_to_u64(r.get::<_, i64>(8)?),
+                        i64_to_u64(r.get::<_, i64>(9)?),
+                        r.get::<_, Option<i64>>(10)?.map(i64_to_u64),
+                        r.get::<_, Option<String>>(11)?,
+                    ))
+                },
+            )
+            .optional()?;
+
+        let Some((
+            id,
+            name,
+            handle,
+            email,
+            role_str,
+            avatar_color,
+            password_hash,
+            active,
+            created_at_ms,
+            updated_at_ms,
+            _,
+            pq_identity_fingerprint,
+        )) = found
+        else {
+            self.record_login_failure(&key, now);
+            return Err(HubAuthError::Unauthorized(
+                "invalid handle/email or password".to_owned(),
+            ));
+        };
+
+        if !active {
+            return Err(HubAuthError::Forbidden(
+                "this account has been disabled by a hub administrator".to_owned(),
+            ));
+        }
+
+        let (valid_pw, needs_rehash) =
+            verify_password_with_upgrade(&params.password, &password_hash);
+        if !valid_pw {
+            self.record_login_failure(&key, now);
+            return Err(HubAuthError::Unauthorized(
+                "invalid handle/email or password".to_owned(),
+            ));
+        }
+
+        self.clear_login_failures(&key);
+        if needs_rehash && let Ok(upgraded_hash) = hash_password(&params.password) {
+            let _ = tx.execute(
+                "UPDATE hub_users SET password_hash = ?1, last_seen_ms = ?2 WHERE id = ?3",
+                params![upgraded_hash, u64_to_i64(now), id],
+            );
+        } else {
+            tx.execute(
+                "UPDATE hub_users SET last_seen_ms = ?1 WHERE id = ?2",
+                params![u64_to_i64(now), id],
+            )?;
+        }
+        let (token, expires_at_ms) = mint_session_tx(
+            &tx,
+            &id,
+            params.device_name.as_deref().unwrap_or("Harpia Client"),
+            now,
+        )?;
+        let server = load_server_info_conn(&tx, online_count, &self.server_fingerprint())?;
+        tx.commit()?;
+
+        Ok(HubAuthResult {
+            token,
+            user: HubUserRecord {
+                id,
+                name,
+                handle,
+                email,
+                role: str_to_role(&role_str),
+                avatar_color,
+                active,
+                online: true,
+                pq_identity_fingerprint,
+                created_at_ms,
+                updated_at_ms,
+                last_seen_ms: Some(now),
+            },
+            server,
+            expires_at_ms,
+        })
+    }
+
+    pub fn verify_token(
+        &self,
+        raw_token: &str,
+        online_ids: &HashSet<String>,
+    ) -> Result<HubUserRecord, HubAuthError> {
+        let trimmed = raw_token.trim();
+        if trimmed.len() < 16 {
+            return Err(HubAuthError::Unauthorized(
+                "missing or malformed token".to_owned(),
+            ));
+        }
+        let token_hash = sha256_hex(trimmed.as_bytes());
+        let now = now_ms();
+        let conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let found = conn
+            .query_row(
+                "SELECT u.id, u.name, u.handle, u.email, u.role, u.avatar_color, u.active,
+                        u.created_at_ms, u.updated_at_ms, u.last_seen_ms, s.expires_at_ms, s.revoked_at_ms, u.pq_identity_fingerprint
+                 FROM hub_sessions s
+                 INNER JOIN hub_users u ON u.id = s.user_id
+                 WHERE s.token_hash = ?1",
+                params![token_hash],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, i64>(6)? != 0,
+                        i64_to_u64(r.get::<_, i64>(7)?),
+                        i64_to_u64(r.get::<_, i64>(8)?),
+                        r.get::<_, Option<i64>>(9)?.map(i64_to_u64),
+                        i64_to_u64(r.get::<_, i64>(10)?),
+                        r.get::<_, Option<i64>>(11)?,
+                        r.get::<_, Option<String>>(12)?,
+                    ))
+                },
+            )
+            .optional()?;
+
+        let Some((
+            id,
+            name,
+            handle,
+            email,
+            role_str,
+            avatar_color,
+            active,
+            created_at_ms,
+            updated_at_ms,
+            last_seen_ms,
+            expires_at_ms,
+            revoked_at_ms,
+            pq_identity_fingerprint,
+        )) = found
+        else {
+            return Err(HubAuthError::Unauthorized(
+                "invalid session token".to_owned(),
+            ));
+        };
+        if revoked_at_ms.is_some() || expires_at_ms <= now {
+            return Err(HubAuthError::Unauthorized(
+                "session expired or revoked".to_owned(),
+            ));
+        }
+        if !active {
+            return Err(HubAuthError::Forbidden("account disabled".to_owned()));
+        }
+        let online = online_ids.contains(&id);
+        Ok(HubUserRecord {
+            id,
+            name,
+            handle,
+            email,
+            role: str_to_role(&role_str),
+            avatar_color,
+            active,
+            online,
+            pq_identity_fingerprint,
+            created_at_ms,
+            updated_at_ms,
+            last_seen_ms,
+        })
+    }
+
+    pub fn logout(&self, raw_token: &str) -> Result<bool, HubAuthError> {
+        let token_hash = sha256_hex(raw_token.trim().as_bytes());
+        let now = now_ms();
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE hub_sessions SET revoked_at_ms = ?1 WHERE token_hash = ?2 AND revoked_at_ms IS NULL",
+            params![u64_to_i64(now), token_hash],
+        )?;
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    pub fn touch_last_seen(&self, user_id: &str) {
+        if let Ok(conn) = self.conn.lock() {
+            let _ = conn.execute(
+                "UPDATE hub_users SET last_seen_ms = ?1 WHERE id = ?2",
+                params![u64_to_i64(now_ms()), user_id],
+            );
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // User Management
+    // -------------------------------------------------------------------------
+
+    pub fn list_users(
+        &self,
+        online_ids: &HashSet<String>,
+    ) -> Result<Vec<HubUserRecord>, HubAuthError> {
+        let conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, name, handle, email, role, avatar_color, active, created_at_ms, updated_at_ms, last_seen_ms, pq_identity_fingerprint
+             FROM hub_users
+             ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, name COLLATE NOCASE ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let id: String = r.get(0)?;
+            let is_online = online_ids.contains(&id);
+            map_user_row(r, is_online)
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn create_user(&self, params: HubCreateUserParams) -> Result<HubUserRecord, HubAuthError> {
+        let name = params.name.trim().to_owned();
+        if name.is_empty() || name.len() > 100 {
+            return Err(HubAuthError::InvalidArg(
+                "user name must be 1..=100 chars".to_owned(),
+            ));
+        }
+        let base_handle = normalize_handle(params.handle.as_deref().unwrap_or(&name));
+        let email = params
+            .email
+            .map(|e| e.trim().to_ascii_lowercase())
+            .filter(|e| !e.is_empty());
+        let role = params.role.unwrap_or(HubUserRole::Member);
+        let password_hash = hash_password(&params.password)?;
+        let now = now_ms();
+
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let handle = dedupe_handle_tx(&tx, &base_handle)?;
+        let id = Uuid::new_v4().to_string();
+        let avatar_color = pick_avatar_color(&handle);
+        tx.execute(
+            "INSERT INTO hub_users (id, name, handle, email, role, avatar_color, password_hash, active, created_at_ms, updated_at_ms, last_seen_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, NULL)",
+            params![
+                id,
+                name,
+                handle,
+                email,
+                role_to_str(role),
+                avatar_color,
+                password_hash,
+                u64_to_i64(now),
+                u64_to_i64(now)
+            ],
+        )?;
+        tx.commit()?;
+
+        Ok(HubUserRecord {
+            id,
+            name,
+            handle,
+            email,
+            role,
+            avatar_color,
+            active: true,
+            online: false,
+            pq_identity_fingerprint: None,
+            created_at_ms: now,
+            updated_at_ms: now,
+            last_seen_ms: None,
+        })
+    }
+
+    pub fn update_user(
+        &self,
+        params: HubUpdateUserParams,
+        online_ids: &HashSet<String>,
+    ) -> Result<HubUserRecord, HubAuthError> {
+        let now = now_ms();
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let existing = tx
+            .query_row(
+                "SELECT id, name, handle, email, role, avatar_color, active, created_at_ms, updated_at_ms, last_seen_ms, pq_identity_fingerprint
+                 FROM hub_users WHERE id = ?1",
+                params![params.id],
+                |r| map_user_row(r, online_ids.contains(&params.id)),
+            )
+            .optional()?;
+        let Some(mut user) = existing else {
+            return Err(HubAuthError::NotFound(format!(
+                "user '{}' not found",
+                params.id
+            )));
+        };
+
+        let next_role = params.role.unwrap_or(user.role);
+        let next_active = params.active.unwrap_or(user.active);
+
+        // Guard: never remove/disable the last active owner.
+        if user.role == HubUserRole::Owner && (next_role != HubUserRole::Owner || !next_active) {
+            let other_owners: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM hub_users WHERE role = 'owner' AND active = 1 AND id != ?1",
+                params![user.id],
+                |r| r.get(0),
+            )?;
+            if other_owners == 0 {
+                return Err(HubAuthError::Conflict(
+                    "cannot demote or disable the last active hub owner".to_owned(),
+                ));
+            }
+        }
+
+        if let Some(name) = params.name {
+            let trimmed = name.trim().to_owned();
+            if trimmed.is_empty() || trimmed.len() > 100 {
+                return Err(HubAuthError::InvalidArg(
+                    "user name must be 1..=100 chars".to_owned(),
+                ));
+            }
+            user.name = trimmed;
+        }
+        if let Some(email) = params.email {
+            let trimmed = email.trim().to_ascii_lowercase();
+            user.email = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            };
+        }
+        user.role = next_role;
+        user.active = next_active;
+        user.updated_at_ms = now;
+
+        tx.execute(
+            "UPDATE hub_users SET name = ?1, email = ?2, role = ?3, active = ?4, updated_at_ms = ?5 WHERE id = ?6",
+            params![
+                user.name,
+                user.email,
+                role_to_str(user.role),
+                i64::from(user.active),
+                u64_to_i64(now),
+                user.id
+            ],
+        )?;
+
+        if let Some(ref new_pw) = params.new_password {
+            let hash = hash_password(new_pw)?;
+            tx.execute(
+                "UPDATE hub_users SET password_hash = ?1 WHERE id = ?2",
+                params![hash, user.id],
+            )?;
+            // Revoke existing sessions on password reset
+            tx.execute(
+                "UPDATE hub_sessions SET revoked_at_ms = ?1 WHERE user_id = ?2 AND revoked_at_ms IS NULL",
+                params![u64_to_i64(now), user.id],
+            )?;
+        }
+        if !user.active {
+            tx.execute(
+                "UPDATE hub_sessions SET revoked_at_ms = ?1 WHERE user_id = ?2 AND revoked_at_ms IS NULL",
+                params![u64_to_i64(now), user.id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(user)
+    }
+
+    pub fn delete_user(&self, user_id: &str) -> Result<bool, HubAuthError> {
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let role: Option<String> = tx
+            .query_row(
+                "SELECT role FROM hub_users WHERE id = ?1",
+                params![user_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if role.as_deref() == Some("owner") {
+            let other_owners: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM hub_users WHERE role = 'owner' AND active = 1 AND id != ?1",
+                params![user_id],
+                |r| r.get(0),
+            )?;
+            if other_owners == 0 {
+                return Err(HubAuthError::Conflict(
+                    "cannot delete the last active hub owner".to_owned(),
+                ));
+            }
+        }
+        let changed = tx.execute("DELETE FROM hub_users WHERE id = ?1", params![user_id])?;
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    // -------------------------------------------------------------------------
+    // Invites
+    // -------------------------------------------------------------------------
+
+    pub fn create_invite(
+        &self,
+        created_by_user_id: &str,
+        params: HubCreateInviteParams,
+        fallback_base_url: Option<&str>,
+    ) -> Result<HubInviteRecord, HubAuthError> {
+        let role = params.role.unwrap_or(HubUserRole::Member);
+        if role == HubUserRole::Owner {
+            return Err(HubAuthError::InvalidArg(
+                "cannot mint owner invites; invite as admin or member".to_owned(),
+            ));
+        }
+        let max_uses = params.max_uses.unwrap_or(1).clamp(1, 100);
+        let ttl_hours = params
+            .expires_in_hours
+            .unwrap_or(DEFAULT_INVITE_TTL_HOURS)
+            .clamp(1, 24 * 30);
+        let label = params
+            .label
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty());
+
+        let now = now_ms();
+        let expires_at_ms = now.saturating_add(u64::from(ttl_hours) * 3_600_000);
+        let id = Uuid::new_v4().to_string();
+        let token = random_token("hi_");
+
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let fp = self.server_fingerprint();
+        let server = load_server_info_conn(&tx, 0, &fp)?;
+        tx.execute(
+            "INSERT INTO hub_invites (id, token, label, role, created_by_user_id, max_uses, uses_count, revoked, created_at_ms, expires_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?8)",
+            params![
+                id,
+                token,
+                label,
+                role_to_str(role),
+                created_by_user_id,
+                i64::from(max_uses),
+                u64_to_i64(now),
+                u64_to_i64(expires_at_ms)
+            ],
+        )?;
+        tx.commit()?;
+
+        let effective_base = server.public_url.as_deref().or(fallback_base_url);
+        let fp_opt = (!fp.is_empty()).then_some(fp.as_str());
+        let join_url = effective_base.map(|base| match fp_opt {
+            Some(f) => format!("{base}/hub/join/{token}?fp={}", percent_encode_component(f)),
+            None => format!("{base}/hub/join/{token}"),
+        });
+        let join_code = format_join_code(effective_base, &token, fp_opt);
+
+        Ok(HubInviteRecord {
+            id,
+            token,
+            label,
+            role,
+            created_by_user_id: created_by_user_id.to_owned(),
+            max_uses,
+            uses_count: 0,
+            revoked: false,
+            join_url,
+            join_code,
+            created_at_ms: now,
+            expires_at_ms,
+        })
+    }
+
+    pub fn list_invites(
+        &self,
+        fallback_base_url: Option<&str>,
+    ) -> Result<Vec<HubInviteRecord>, HubAuthError> {
+        let conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let fp = self.server_fingerprint();
+        let fp_opt = (!fp.is_empty()).then_some(fp.as_str());
+        let server = load_server_info_conn(&conn, 0, &fp)?;
+        let effective_base = server.public_url.as_deref().or(fallback_base_url);
+        let mut stmt = conn.prepare(
+            "SELECT id, token, label, role, created_by_user_id, max_uses, uses_count, revoked, created_at_ms, expires_at_ms
+             FROM hub_invites
+             ORDER BY created_at_ms DESC
+             LIMIT 100",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let token: String = r.get(1)?;
+            let join_url = effective_base.map(|base| match fp_opt {
+                Some(f) => format!("{base}/hub/join/{token}?fp={}", percent_encode_component(f)),
+                None => format!("{base}/hub/join/{token}"),
+            });
+            let join_code = format_join_code(effective_base, &token, fp_opt);
+            Ok(HubInviteRecord {
+                id: r.get(0)?,
+                token,
+                label: r.get(2)?,
+                role: str_to_role(&r.get::<_, String>(3)?),
+                created_by_user_id: r.get(4)?,
+                max_uses: u32::try_from(r.get::<_, i64>(5)?).unwrap_or(1),
+                uses_count: u32::try_from(r.get::<_, i64>(6)?).unwrap_or(0),
+                revoked: r.get::<_, i64>(7)? != 0,
+                join_url,
+                join_code,
+                created_at_ms: i64_to_u64(r.get(8)?),
+                expires_at_ms: i64_to_u64(r.get(9)?),
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn revoke_invite(&self, invite_id: &str) -> Result<bool, HubAuthError> {
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE hub_invites SET revoked = 1 WHERE id = ?1",
+            params![invite_id],
+        )?;
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    pub fn get_invite_preview(
+        &self,
+        invite_token: &str,
+        fallback_base_url: Option<&str>,
+    ) -> Result<Option<InvitePreview>, HubAuthError> {
+        let token = invite_token.trim();
+        let now = now_ms();
+        let conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let fp = self.server_fingerprint();
+        let fp_opt = (!fp.is_empty()).then_some(fp.as_str());
+        let server = load_server_info_conn(&conn, 0, &fp)?;
+        let row = conn
+            .query_row(
+                "SELECT label, role, max_uses, uses_count, revoked, expires_at_ms
+                 FROM hub_invites WHERE token = ?1",
+                params![token],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)? != 0,
+                        i64_to_u64(r.get::<_, i64>(5)?),
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((label, role_str, max_uses, uses_count, revoked, expires_at_ms)) = row else {
+            return Ok(None);
+        };
+        if revoked || uses_count >= max_uses || expires_at_ms <= now {
+            return Ok(None);
+        }
+        let join_code = format_join_code(
+            server.public_url.as_deref().or(fallback_base_url),
+            token,
+            fp_opt,
+        );
+        Ok(Some(InvitePreview {
+            hub_name: server.name,
+            public_url: server.public_url,
+            label,
+            role: str_to_role(&role_str),
+            expires_at_ms,
+            join_code,
+            server_fingerprint: fp,
+        }))
+    }
+
+    pub fn accept_invite(
+        &self,
+        params: HubAcceptInviteParams,
+        online_count: u32,
+    ) -> Result<HubAuthResult, HubAuthError> {
+        let token = params.invite_token.trim();
+        let name = params.name.trim().to_owned();
+        if name.is_empty() || name.len() > 100 {
+            return Err(HubAuthError::InvalidArg(
+                "name must be 1..=100 chars".to_owned(),
+            ));
+        }
+        let effective_password = if params.password.trim().is_empty() {
+            random_token("pw_")
+        } else {
+            params.password.clone()
+        };
+        let password_hash = hash_password(&effective_password)?;
+        let base_handle = normalize_handle(params.handle.as_deref().unwrap_or(&name));
+        let email = params
+            .email
+            .map(|e| e.trim().to_ascii_lowercase())
+            .filter(|e| !e.is_empty());
+        let now = now_ms();
+
+        let mut conn = self.conn.lock().map_err(|_| HubAuthError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let invite = tx
+            .query_row(
+                "SELECT id, role, max_uses, uses_count, revoked, expires_at_ms
+                 FROM hub_invites WHERE token = ?1",
+                params![token],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)? != 0,
+                        i64_to_u64(r.get::<_, i64>(5)?),
+                    ))
+                },
+            )
+            .optional()?;
+
+        let Some((invite_id, role_str, max_uses, uses_count, revoked, expires_at_ms)) = invite
+        else {
+            return Err(HubAuthError::NotFound("invalid invite token".to_owned()));
+        };
+        if revoked || uses_count >= max_uses || expires_at_ms <= now {
+            return Err(HubAuthError::Conflict(
+                "invite has expired, been revoked, or reached its use limit".to_owned(),
+            ));
+        }
+
+        let handle = dedupe_handle_tx(&tx, &base_handle)?;
+        let user_id = Uuid::new_v4().to_string();
+        let avatar_color = pick_avatar_color(&handle);
+        let role = str_to_role(&role_str);
+
+        tx.execute(
+            "INSERT INTO hub_users (id, name, handle, email, role, avatar_color, password_hash, active, created_at_ms, updated_at_ms, last_seen_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, ?10)",
+            params![
+                user_id,
+                name,
+                handle,
+                email,
+                role_to_str(role),
+                avatar_color,
+                password_hash,
+                u64_to_i64(now),
+                u64_to_i64(now),
+                u64_to_i64(now)
+            ],
+        )?;
+        tx.execute(
+            "UPDATE hub_invites SET uses_count = uses_count + 1 WHERE id = ?1",
+            params![invite_id],
+        )?;
+
+        let (session_token, session_expires_at_ms) = mint_session_tx(
+            &tx,
+            &user_id,
+            params.device_name.as_deref().unwrap_or("Harpia Desktop"),
+            now,
+        )?;
+        let server = load_server_info_conn(&tx, online_count, &self.server_fingerprint())?;
+        tx.commit()?;
+
+        Ok(HubAuthResult {
+            token: session_token,
+            user: HubUserRecord {
+                id: user_id,
+                name,
+                handle,
+                email,
+                role,
+                avatar_color,
+                active: true,
+                online: true,
+                pq_identity_fingerprint: None,
+                created_at_ms: now,
+                updated_at_ms: now,
+                last_seen_ms: Some(now),
+            },
+            server,
+            expires_at_ms: session_expires_at_ms,
+        })
+    }
+
+    fn check_login_rate_limit(&self, key: &str, now: u64) -> Result<(), HubAuthError> {
+        let mut guard = self
+            .login_failures
+            .lock()
+            .map_err(|_| HubAuthError::LockPoisoned)?;
+        let cutoff = now.saturating_sub(LOGIN_WINDOW_MS);
+        let entries = guard.entry(key.to_owned()).or_default();
+        entries.retain(|&ts| ts >= cutoff);
+        if entries.len() >= MAX_LOGIN_FAILURES {
+            return Err(HubAuthError::RateLimited);
+        }
+        Ok(())
+    }
+
+    fn record_login_failure(&self, key: &str, now: u64) {
+        if let Ok(mut guard) = self.login_failures.lock() {
+            let cutoff = now.saturating_sub(LOGIN_WINDOW_MS);
+            let entries = guard.entry(key.to_owned()).or_default();
+            entries.retain(|&ts| ts >= cutoff);
+            entries.push(now);
+        }
+    }
+
+    fn clear_login_failures(&self, key: &str) {
+        if let Ok(mut guard) = self.login_failures.lock() {
+            guard.remove(key);
+        }
+    }
+}
+
+fn init_schema(tx: &Transaction<'_>) -> Result<(), HubAuthError> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS hub_meta (
+            hub_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            public_url TEXT,
+            created_at_ms INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS hub_users (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            handle TEXT NOT NULL UNIQUE,
+            email TEXT,
+            role TEXT NOT NULL DEFAULT 'member',
+            avatar_color TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at_ms INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL,
+            last_seen_ms INTEGER,
+            pq_public_key_json TEXT,
+            pq_identity_fingerprint TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS hub_sessions (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            token_hash TEXT NOT NULL UNIQUE,
+            device_name TEXT NOT NULL,
+            created_at_ms INTEGER NOT NULL,
+            expires_at_ms INTEGER NOT NULL,
+            revoked_at_ms INTEGER,
+            FOREIGN KEY (user_id) REFERENCES hub_users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_hub_sessions_user ON hub_sessions(user_id);
+
+        CREATE TABLE IF NOT EXISTS hub_invites (
+            id TEXT PRIMARY KEY,
+            token TEXT NOT NULL UNIQUE,
+            label TEXT,
+            role TEXT NOT NULL DEFAULT 'member',
+            created_by_user_id TEXT NOT NULL,
+            max_uses INTEGER NOT NULL DEFAULT 1,
+            uses_count INTEGER NOT NULL DEFAULT 0,
+            revoked INTEGER NOT NULL DEFAULT 0,
+            created_at_ms INTEGER NOT NULL,
+            expires_at_ms INTEGER NOT NULL,
+            FOREIGN KEY (created_by_user_id) REFERENCES hub_users(id) ON DELETE CASCADE
+        );",
+    )?;
+    Ok(())
+}
+
+fn ensure_pq_columns(tx: &Transaction<'_>) -> Result<(), HubAuthError> {
+    let mut stmt = tx.prepare("PRAGMA table_info(hub_users)")?;
+    let cols: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .collect();
+    drop(stmt);
+    if !cols.iter().any(|c| c == "pq_public_key_json") {
+        tx.execute(
+            "ALTER TABLE hub_users ADD COLUMN pq_public_key_json TEXT",
+            [],
+        )?;
+    }
+    if !cols.iter().any(|c| c == "pq_identity_fingerprint") {
+        tx.execute(
+            "ALTER TABLE hub_users ADD COLUMN pq_identity_fingerprint TEXT",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+fn ensure_hub_meta(
+    tx: &Transaction<'_>,
+    default_name: &str,
+    initial_public_url: Option<&str>,
+) -> Result<(), HubAuthError> {
+    let exists: Option<String> = tx
+        .query_row("SELECT hub_id FROM hub_meta LIMIT 1", [], |r| r.get(0))
+        .optional()?;
+    if exists.is_none() {
+        let name = if default_name.trim().is_empty() {
+            "Harpia Hub"
+        } else {
+            default_name.trim()
+        };
+        tx.execute(
+            "INSERT INTO hub_meta (hub_id, name, public_url, created_at_ms) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                Uuid::new_v4().to_string(),
+                name,
+                initial_public_url,
+                u64_to_i64(now_ms())
+            ],
+        )?;
+    } else if let Some(url) = initial_public_url {
+        tx.execute("UPDATE hub_meta SET public_url = ?1", params![url])?;
+    }
+    Ok(())
+}
+
+fn load_server_info_conn(
+    conn: &Connection,
+    online_count: u32,
+    server_fingerprint: &str,
+) -> Result<HubServerInfo, HubAuthError> {
+    let (hub_id, name, public_url): (String, String, Option<String>) = conn.query_row(
+        "SELECT hub_id, name, public_url FROM hub_meta LIMIT 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let user_count: i64 = conn.query_row("SELECT COUNT(*) FROM hub_users", [], |r| r.get(0))?;
+    Ok(HubServerInfo {
+        hub_id,
+        name,
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        protocol_version: PROTOCOL_VERSION,
+        public_url,
+        needs_setup: user_count == 0,
+        capabilities: vec![
+            "collab".to_owned(),
+            "pq-hybrid-mlkem1024-mldsa87".to_owned(),
+            "argon2id".to_owned(),
+        ],
+        online_count,
+        pq_suite: PQ_SUITE_ID.to_owned(),
+        server_fingerprint: server_fingerprint.to_owned(),
+        pq_active_channels: 0,
+    })
+}
+
+fn map_user_row(r: &rusqlite::Row<'_>, online: bool) -> rusqlite::Result<HubUserRecord> {
+    Ok(HubUserRecord {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        handle: r.get(2)?,
+        email: r.get(3)?,
+        role: str_to_role(&r.get::<_, String>(4)?),
+        avatar_color: r.get(5)?,
+        active: r.get::<_, i64>(6)? != 0,
+        online,
+        pq_identity_fingerprint: r.get(10)?,
+        created_at_ms: i64_to_u64(r.get(7)?),
+        updated_at_ms: i64_to_u64(r.get(8)?),
+        last_seen_ms: r.get::<_, Option<i64>>(9)?.map(i64_to_u64),
+    })
+}
+
+fn dedupe_handle_tx(tx: &Transaction<'_>, base: &str) -> Result<String, HubAuthError> {
+    let mut candidate = base.to_owned();
+    let mut suffix = 2u32;
+    while tx
+        .query_row(
+            "SELECT 1 FROM hub_users WHERE handle = ?1",
+            params![candidate],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?
+        .is_some()
+    {
+        candidate = format!("{base}-{suffix}");
+        suffix = suffix.saturating_add(1);
+    }
+    Ok(candidate)
+}
+
+fn mint_session_tx(
+    tx: &Transaction<'_>,
+    user_id: &str,
+    device_name: &str,
+    now: u64,
+) -> Result<(String, u64), HubAuthError> {
+    let raw_token = random_token("hk_");
+    let token_hash = sha256_hex(raw_token.as_bytes());
+    let expires_at_ms = now.saturating_add(SESSION_TTL_MS);
+    tx.execute(
+        "INSERT INTO hub_sessions (id, user_id, token_hash, device_name, created_at_ms, expires_at_ms, revoked_at_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+        params![
+            Uuid::new_v4().to_string(),
+            user_id,
+            token_hash,
+            device_name.chars().take(100).collect::<String>(),
+            u64_to_i64(now),
+            u64_to_i64(expires_at_ms)
+        ],
+    )?;
+    Ok((raw_token, expires_at_ms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bootstrap_invite_accept_login_and_owner_protection() {
+        let dir = std::env::temp_dir().join(format!("harpia-hub-auth-test-{}", Uuid::new_v4()));
+        let store = match HubAuthStore::open(&dir, "BidChex Hub", Some("https://hub.bidchex.com")) {
+            Ok(s) => s,
+            Err(e) => unreachable!("auth store failed: {e}"),
+        };
+
+        let info = store.server_info(0).ok();
+        assert!(info.as_ref().is_some_and(|i| i.needs_setup));
+
+        let owner_auth = store
+            .bootstrap_owner(HubBootstrapParams {
+                hub_name: Some("BidChex Hub".to_owned()),
+                name: "Joao".to_owned(),
+                handle: "joao".to_owned(),
+                email: Some("joao@bidchex.com".to_owned()),
+                password: "super-secret-password".to_owned(),
+                device_name: Some("Joao Linux".to_owned()),
+            })
+            .ok();
+        let Some(owner_auth) = owner_auth else {
+            unreachable!("bootstrap failed");
+        };
+        assert_eq!(owner_auth.user.role, HubUserRole::Owner);
+
+        // Negative control: second bootstrap rejected
+        let dup_bootstrap = store.bootstrap_owner(HubBootstrapParams {
+            hub_name: None,
+            name: "Attacker".to_owned(),
+            handle: "evil".to_owned(),
+            email: None,
+            password: "password123".to_owned(),
+            device_name: None,
+        });
+        assert!(matches!(dup_bootstrap, Err(HubAuthError::Conflict(_))));
+
+        // Create invite for Kermit
+        let invite = store
+            .create_invite(
+                &owner_auth.user.id,
+                HubCreateInviteParams {
+                    label: Some("Kermit".to_owned()),
+                    role: Some(HubUserRole::Member),
+                    max_uses: Some(1),
+                    expires_in_hours: Some(24),
+                },
+                None,
+            )
+            .ok();
+        let Some(invite) = invite else {
+            unreachable!("invite create failed");
+        };
+        assert!(
+            invite
+                .join_url
+                .as_deref()
+                .is_some_and(|u| u.starts_with("https://hub.bidchex.com/hub/join/"))
+        );
+        assert!(invite.join_code.starts_with("harpia-hub://join?"));
+
+        // Kermit accepts invite
+        let kermit_auth = store
+            .accept_invite(
+                HubAcceptInviteParams {
+                    invite_token: invite.token.clone(),
+                    name: "Kermit".to_owned(),
+                    handle: Some("kermit".to_owned()),
+                    email: Some("kermit@bidchex.com".to_owned()),
+                    password: "kermit-password".to_owned(),
+                    device_name: Some("Kermit Mac".to_owned()),
+                },
+                2,
+            )
+            .ok();
+        let Some(kermit_auth) = kermit_auth else {
+            unreachable!("accept invite failed");
+        };
+        assert_eq!(kermit_auth.user.handle, "kermit");
+
+        // Negative control: single-use invite cannot be reused
+        let reuse = store.accept_invite(
+            HubAcceptInviteParams {
+                invite_token: invite.token,
+                name: "Someone Else".to_owned(),
+                handle: None,
+                email: None,
+                password: "password123".to_owned(),
+                device_name: None,
+            },
+            2,
+        );
+        assert!(matches!(reuse, Err(HubAuthError::Conflict(_))));
+
+        // Kermit logs in with handle + password and fails with wrong password
+        let bad_login = store.login(
+            HubLoginParams {
+                identifier: "kermit".to_owned(),
+                password: "wrong-password".to_owned(),
+                device_name: None,
+            },
+            1,
+        );
+        assert!(matches!(bad_login, Err(HubAuthError::Unauthorized(_))));
+
+        let good_login = store.login(
+            HubLoginParams {
+                identifier: "kermit@bidchex.com".to_owned(),
+                password: "kermit-password".to_owned(),
+                device_name: Some("Harpia Web".to_owned()),
+            },
+            1,
+        );
+        assert!(good_login.is_ok());
+
+        // Logout invalidates token
+        assert_eq!(store.logout(&kermit_auth.token).ok(), Some(true));
+        let verified = store.verify_token(&kermit_auth.token, &HashSet::new());
+        assert!(matches!(verified, Err(HubAuthError::Unauthorized(_))));
+
+        // Negative control: cannot delete last owner
+        let del_owner = store.delete_user(&owner_auth.user.id);
+        assert!(matches!(del_owner, Err(HubAuthError::Conflict(_))));
+
+        // Passwordless invite join generates strong random Argon2id password and issues valid bearer session
+        let pwless_invite = store.create_invite(
+            &owner_auth.user.id,
+            HubCreateInviteParams {
+                label: Some("Designer".to_owned()),
+                role: Some(HubUserRole::Member),
+                max_uses: Some(1),
+                expires_in_hours: Some(24),
+            },
+            None,
+        );
+        assert!(pwless_invite.is_ok());
+        if let Ok(inv) = pwless_invite {
+            let joined = store.accept_invite(
+                HubAcceptInviteParams {
+                    invite_token: inv.token,
+                    name: "Alex Reviewer".to_owned(),
+                    handle: None,
+                    email: None,
+                    password: String::new(),
+                    device_name: Some("Harpia Preview".to_owned()),
+                },
+                2,
+            );
+            assert!(joined.is_ok());
+            if let Ok(auth) = joined {
+                assert!(!auth.token.is_empty());
+                assert!(store.verify_token(&auth.token, &HashSet::new()).is_ok());
+            }
+        }
+
+        let _ = fs::remove_dir_all(dir);
+    }
+}

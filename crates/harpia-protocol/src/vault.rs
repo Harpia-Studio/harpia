@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use zeroize::Zeroize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
@@ -79,7 +81,7 @@ pub struct ScopedSecretMeta {
     pub updated_at_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SetScopedSecretParams {
@@ -92,6 +94,30 @@ pub struct SetScopedSecretParams {
     pub exposure: Option<SecretExposure>,
     pub binding: Option<SecretBindingKind>,
     pub external_ref: Option<String>,
+}
+
+impl fmt::Debug for SetScopedSecretParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SetScopedSecretParams")
+            .field("name", &self.name)
+            .field("value", &self.value.as_ref().map(|_| "[REDACTED]"))
+            .field("scope", &self.scope)
+            .field("project_id", &self.project_id)
+            .field("folder_scope", &self.folder_scope)
+            .field("stage", &self.stage)
+            .field("exposure", &self.exposure)
+            .field("binding", &self.binding)
+            .field("external_ref", &self.external_ref)
+            .finish()
+    }
+}
+
+impl Drop for SetScopedSecretParams {
+    fn drop(&mut self) {
+        if let Some(ref mut v) = self.value {
+            v.zeroize();
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -179,7 +205,7 @@ pub struct CliProfileMeta {
     pub updated_at_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AddCliProfileParams {
@@ -189,6 +215,33 @@ pub struct AddCliProfileParams {
     pub policy: Option<CliAccessPolicy>,
     pub daily_limit: Option<u32>,
     pub env_secrets: Option<BTreeMap<String, String>>,
+}
+
+impl fmt::Debug for AddCliProfileParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted_keys: Option<Vec<&str>> = self
+            .env_secrets
+            .as_ref()
+            .map(|m| m.keys().map(String::as_str).collect());
+        f.debug_struct("AddCliProfileParams")
+            .field("name", &self.name)
+            .field("provider", &self.provider)
+            .field("executable", &self.executable)
+            .field("policy", &self.policy)
+            .field("daily_limit", &self.daily_limit)
+            .field("env_secret_keys", &redacted_keys)
+            .finish()
+    }
+}
+
+impl Drop for AddCliProfileParams {
+    fn drop(&mut self) {
+        if let Some(ref mut map) = self.env_secrets {
+            for v in map.values_mut() {
+                v.zeroize();
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -208,7 +261,7 @@ pub struct CliClassifyResult {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CliRunParams {
@@ -217,6 +270,28 @@ pub struct CliRunParams {
     pub cwd: Option<String>,
     /// Single-use, server-minted approval grant bound to `(profile, args, cwd)`.
     pub approval_grant: Option<String>,
+}
+
+impl fmt::Debug for CliRunParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CliRunParams")
+            .field("profile", &self.profile)
+            .field("args", &self.args)
+            .field("cwd", &self.cwd)
+            .field(
+                "approval_grant",
+                &self.approval_grant.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
+impl Drop for CliRunParams {
+    fn drop(&mut self) {
+        if let Some(ref mut grant) = self.approval_grant {
+            grant.zeroize();
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -255,7 +330,7 @@ pub struct ApiKeyMeta {
     pub updated_at_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AddApiKeyParams {
@@ -268,6 +343,28 @@ pub struct AddApiKeyParams {
     pub attach_name: Option<String>,
     pub attach_prefix: Option<String>,
     pub daily_limit: Option<u32>,
+}
+
+impl fmt::Debug for AddApiKeyParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AddApiKeyParams")
+            .field("name", &self.name)
+            .field("env_var", &self.env_var)
+            .field("secret_value", &"[REDACTED]")
+            .field("allowed_hosts", &self.allowed_hosts)
+            .field("allowed_methods", &self.allowed_methods)
+            .field("attach_mode", &self.attach_mode)
+            .field("attach_name", &self.attach_name)
+            .field("attach_prefix", &self.attach_prefix)
+            .field("daily_limit", &self.daily_limit)
+            .finish()
+    }
+}
+
+impl Drop for AddApiKeyParams {
+    fn drop(&mut self) {
+        self.secret_value.zeroize();
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -500,4 +597,73 @@ pub struct SudoApprovalDecisionResult {
     pub resolved: bool,
     pub approved: bool,
     pub saved_rule: Option<SudoRule>,
+}
+
+/// Cryptographic agility suite identifiers for post-quantum hybrid transport and vault sealing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum PqcSuite {
+    /// Hybrid X25519 + ML-KEM-768 (X-Wing / FIPS 203) + Ed25519 + ML-DSA-65 (FIPS 204) + XChaCha20-Poly1305 + HKDF-SHA384.
+    HybridXWingMlDsa65V3,
+}
+
+/// Public metadata for the host's persisted post-quantum hybrid identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PqcHostIdentityMeta {
+    pub suite: PqcSuite,
+    /// Compact 32-byte SHA3-256 hex fingerprint binding Ed25519 + ML-DSA-65 + X-Wing public keys (safe for QR codes).
+    pub fingerprint_hex: String,
+    /// Base64-encoded X-Wing (X25519 + ML-KEM-768) encapsulation key.
+    pub kem_encapsulation_key_b64: String,
+    /// Base64-encoded Ed25519 verifying key (32 bytes).
+    pub ed25519_verifying_key_b64: String,
+    /// Base64-encoded ML-DSA-65 verifying key (1952 bytes).
+    pub ml_dsa_65_verifying_key_b64: String,
+    #[ts(type = "number")]
+    pub created_at_ms: u64,
+}
+
+/// Post-quantum cryptographic posture summary exposed to desktop/web/CLI diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PqcStatusInfo {
+    pub suite: PqcSuite,
+    pub envelope_version: u8,
+    pub default_aead: String,
+    pub kdf: String,
+    pub kem_algorithm: String,
+    pub signature_algorithm: String,
+    pub audit_mac_algorithm: String,
+    pub identity_fingerprint_hex: String,
+    pub v1_compat_enabled: bool,
+}
+
+/// Result of verifying the tamper-evident hash chain and hybrid-signed anchor of `SealedAuditLog`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AuditIntegrityReport {
+    pub valid: bool,
+    #[ts(type = "number")]
+    pub verified_entries: u64,
+    #[ts(type = "number")]
+    pub head_seq: u64,
+    pub anchor_signature_verified: bool,
+    pub detail: String,
+}
+
+/// Caller provenance used to distinguish desktop owner IDE actions from autonomous agents
+/// or remote paired clients when enforcing file guards and sensitive RPCs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum CallerProvenance {
+    DesktopOwner,
+    LocalAuthenticatedRpc,
+    RemotePairedClient,
+    AgentTool,
 }

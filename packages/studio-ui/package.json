@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
   "exports": {
     ".": "./src/bridge/index.ts",
     "./renderer-root": "./src/bridge/StudioAppRoot.tsx",

@@ -114,7 +114,7 @@ function SourceControlAgentActionEditor(
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="flex max-h-[min(82vh,42rem)] min-w-0 flex-col overflow-hidden sm:max-w-2xl">
+      <DialogContent className="flex max-h-[min(86vh,48rem)] min-w-0 flex-col overflow-hidden sm:max-w-[min(840px,calc(100vw-3rem))]">
         <DialogHeader className="shrink-0">
           <DialogTitle className="text-sm">{title}</DialogTitle>
           <DialogDescription className="text-xs">{description}</DialogDescription>

@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 
 use crate::audit::{AuditError, SealedAuditLog};
 use crate::sealing::{
-    HostSecretStore, SealingError, SecretScrubber, check_regular_file_present,
+    HostSecretStore, SealingError, SecretScrubber, VaultDomain, check_regular_file_present,
     write_atomic_owner_only,
 };
 
@@ -88,6 +88,8 @@ const BLOCKED_CUSTOM_EXECUTABLES: &[&str] = &[
 
 const BLOCKED_ENV_KEYS: &[&str] = &[
     "PATH",
+    "HOME",
+    "XDG_CONFIG_HOME",
     "BASH_ENV",
     "ENV",
     "IFS",
@@ -101,6 +103,28 @@ const BLOCKED_ENV_KEYS: &[&str] = &[
     "ALL_PROXY",
     "NO_PROXY",
     "GH_HOST",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "SSL_CERT_FILE",
+    "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "REQUESTS_CA_BUNDLE",
+    "EDITOR",
+    "VISUAL",
+    "PAGER",
+    "AWS_PAGER",
+    "GIT_PAGER",
+    "MANPAGER",
+    "BROWSER",
+    "AWS_ENDPOINT_URL",
+    "DOCKER_HOST",
+    "OPENSSL_CONF",
+    "OPENSSL_ENGINES",
+    "ZDOTDIR",
+    "PROMPT_COMMAND",
+    "GCONV_PATH",
+    "GLIBC_TUNABLES",
 ];
 
 const UNIVERSAL_EXFIL_FLAGS: &[&str] = &[
@@ -286,16 +310,21 @@ pub fn classify_cli_command(
             };
         }
 
-        if provider == CliProvider::Gh && (raw == "-t" || raw.starts_with("-t=")) {
+        if provider == CliProvider::Gh
+            && raw.starts_with('-')
+            && !raw.starts_with("--")
+            && (raw == "-t" || raw.starts_with("-t=") || raw[1..].contains('t'))
+        {
             saw_gh_short_t = true;
         }
 
-        // Block endpoint/server/host redirect flags (case-sensitive for short `-H` / `-s`).
+        // Block endpoint/server/host redirect flags (case-sensitive for short `-H` / `-s`,
+        // including attached Cobra/pflag values like `-Htcp://...` and `-shttps://...`).
         let is_redirect = ENDPOINT_REDIRECT_FLAGS
             .iter()
             .any(|f| lower == *f || lower.starts_with(&format!("{f}=")))
-            || (provider == CliProvider::Docker && (raw == "-H" || raw.starts_with("-H=")))
-            || (provider == CliProvider::Kubectl && (raw == "-s" || raw.starts_with("-s=")));
+            || (provider == CliProvider::Docker && raw.starts_with("-H"))
+            || (provider == CliProvider::Kubectl && raw.starts_with("-s"));
         if is_redirect {
             return CliClassifyResult {
                 class: CliCommandClass::Denied,
@@ -462,14 +491,28 @@ pub fn classify_cli_command(
                 }
             }
             CliProvider::Kubectl => {
-                no_flag_through(0) && matches!(p0, "get" | "describe" | "logs" | "top" | "version")
+                // Exclude `logs`, `--raw`, and secret/configmap reads across ALL positionals
+                // (including compound `pods,cm` or `configmap/name`) from auto-approved Readonly.
+                let has_raw_flag = args.iter().any(|a| {
+                    let al = a.to_ascii_lowercase();
+                    al == "--raw" || al.starts_with("--raw=")
+                });
+                let has_secret_resource = positionals.iter().any(|pos| {
+                    pos.split([',', '/', '.']).any(|tok| {
+                        matches!(
+                            tok,
+                            "secret" | "secrets" | "configmap" | "configmaps" | "cm"
+                        )
+                    })
+                });
+                no_flag_through(0)
+                    && !has_raw_flag
+                    && !has_secret_resource
+                    && matches!(p0, "get" | "describe" | "top" | "version")
             }
             CliProvider::Docker => {
-                no_flag_through(0)
-                    && matches!(
-                        p0,
-                        "ps" | "images" | "logs" | "inspect" | "version" | "info"
-                    )
+                // Exclude `inspect` and `logs` from Readonly because container Env/logs expose secrets.
+                no_flag_through(0) && matches!(p0, "ps" | "images" | "version" | "info")
             }
             CliProvider::Sentry
             | CliProvider::Twilio
@@ -478,9 +521,11 @@ pub fn classify_cli_command(
             | CliProvider::Vercel
             | CliProvider::Fly
             | CliProvider::Supabase => {
-                (no_flag_through(0) && matches!(p0, "status" | "whoami" | "version"))
-                    || (no_flag_through(1)
-                        && matches!(p1, "list" | "ls" | "get" | "status" | "view" | "logs"))
+                let touches_secrets = matches!(p0, "secrets" | "secret" | "env");
+                !touches_secrets
+                    && ((no_flag_through(0) && matches!(p0, "status" | "whoami" | "version"))
+                        || (no_flag_through(1)
+                            && matches!(p1, "list" | "ls" | "get" | "status" | "view")))
             }
             CliProvider::Custom => false,
         }
@@ -542,7 +587,12 @@ fn compute_grant_binding(profile_id: &str, args: &[String], cwd: Option<&str>) -
     if let Some(c) = cwd {
         h.update(c.as_bytes());
     }
-    format!("{:x}", h.finalize())
+    let digest = h.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
 }
 
 pub struct CliVaultStore {
@@ -666,14 +716,22 @@ impl CliVaultStore {
             .unwrap_or_else(|| format!("cli-{}", uuid::Uuid::new_v4().simple()));
 
         // Preserve existing sealed_env when updating metadata with env_secrets: None.
-        let (sealed_env, env_keys) = match params.env_secrets {
+        let (sealed_env, env_keys) = match params.env_secrets.as_ref() {
             Some(env_map) => {
                 let mut sealed = BTreeMap::new();
                 let mut keys = Vec::new();
                 for (k, v) in env_map {
-                    let clean_k = validate_env_key(&k)?;
+                    let clean_k = validate_env_key(k)?;
                     let aad = format!("cli-vault-env:{id}:{clean_k}");
-                    sealed.insert(clean_k.clone(), self.sealer.seal(v.as_bytes(), &aad)?);
+                    sealed.insert(
+                        clean_k.clone(),
+                        self.sealer.seal_in_domain(
+                            v.as_bytes(),
+                            &aad,
+                            VaultDomain::CliEnv,
+                            self.sealer.default_cipher(),
+                        )?,
+                    );
                     keys.push(clean_k);
                 }
                 keys.sort();
@@ -814,7 +872,10 @@ impl CliVaultStore {
         let mut unsealed_env: Vec<(String, Zeroizing<String>)> = Vec::new();
         for (k, sealed_b64) in &stored.sealed_env {
             let aad = format!("cli-vault-env:{}:{k}", stored.meta.id);
-            let pt = self.sealer.unseal(sealed_b64, &aad)?;
+            let pt = self
+                .sealer
+                .unseal_in_domain(sealed_b64, &aad, VaultDomain::CliEnv)
+                .or_else(|_| self.sealer.unseal(sealed_b64, &aad))?;
             let utf8 = std::str::from_utf8(&pt).map_err(|_| {
                 CliVaultError::InvalidArg(format!("sealed env '{k}' is not valid UTF-8"))
             })?;
@@ -827,6 +888,19 @@ impl CliVaultStore {
         if let Some(ref cwd) = params.cwd {
             cmd.current_dir(cwd);
         }
+        // Fail-closed clean environment: clear all inherited host variables (preventing
+        // cross-provider credential leakage) and restore only safe baseline OS/toolchain vars.
+        cmd.env_clear();
+        for key in harpia_protocol::SAFE_ALLOWLIST_ENV_KEYS {
+            if let Ok(val) = std::env::var(key) {
+                cmd.env(key, val);
+            }
+        }
+        for home_key in ["HOME", "USERPROFILE"] {
+            if let Ok(val) = std::env::var(home_key) {
+                cmd.env(home_key, val);
+            }
+        }
         for var in stripped_inherited_env_vars(stored.meta.provider) {
             cmd.env_remove(var);
         }
@@ -834,7 +908,7 @@ impl CliVaultStore {
             cmd.env(k, v.as_str());
         }
 
-        let output = match cmd.output() {
+        let mut output = match cmd.output() {
             Ok(o) => o,
             Err(err) => {
                 let _ = self.audit.record_outcome(
@@ -850,8 +924,11 @@ impl CliVaultStore {
         };
 
         let exit_code = output.status.code().unwrap_or(-1);
-        let raw_stdout = String::from_utf8_lossy(&output.stdout);
-        let raw_stderr = String::from_utf8_lossy(&output.stderr);
+        let raw_stdout = Zeroizing::new(String::from_utf8_lossy(&output.stdout).into_owned());
+        let raw_stderr = Zeroizing::new(String::from_utf8_lossy(&output.stderr).into_owned());
+        use zeroize::Zeroize;
+        output.stdout.zeroize();
+        output.stderr.zeroize();
         let (stdout, c1) = scrubber.scrub(&raw_stdout);
         let (stderr, c2) = scrubber.scrub(&raw_stderr);
 
