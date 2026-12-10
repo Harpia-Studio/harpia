@@ -7,7 +7,10 @@ use harpia_core::HarpiaRuntime;
 use harpia_protocol::{
     AppChannel, BinaryFrame, PROTOCOL_VERSION, PingResult, RpcErrorCode, RpcRequest, RpcResponse,
 };
-use harpia_server::{ServerError, start_server_with_shutdown};
+use harpia_server::{
+    ServerError, ServerSecurityConfig, generate_bearer_token, start_server_with_security,
+    start_server_with_shutdown,
+};
 use tokio::sync::oneshot;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -221,4 +224,111 @@ async fn live_server_enforces_guards_serves_http_ws_binary_and_spa() {
     let join_res = handle.await;
     assert!(matches!(join_res, Ok(Ok(()))));
     let _ = std::fs::remove_dir_all(&temp_web);
+}
+
+#[tokio::test]
+async fn bearer_auth_single_use_ws_ticket_and_security_headers_are_enforced() {
+    let runtime = Arc::new(HarpiaRuntime::new(
+        AppChannel::Prod,
+        std::env::temp_dir().join(format!("harpia-srv-auth-{}", std::process::id())),
+    ));
+    let token_res = generate_bearer_token();
+    assert!(token_res.is_ok(), "token generation failed");
+    let Ok(token) = token_res else { return };
+    let (tx, rx) = oneshot::channel::<()>();
+    let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+    let started = start_server_with_security(
+        runtime,
+        bind_addr,
+        None,
+        ServerSecurityConfig::with_bearer_token(token.to_string()),
+        async {
+            let _ = rx.await;
+        },
+    )
+    .await;
+    assert!(started.is_ok());
+    let Ok((addr, handle)) = started else { return };
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+
+    // 1. Unauthenticated /api/rpc and /api/auth/ws-ticket MUST fail with 401 + security headers
+    let unauth_rpc = client
+        .post(format!("{base}/api/rpc"))
+        .body(r#"{"id":"a1","method":"system.ping","params":null,"target":null}"#)
+        .send()
+        .await;
+    assert!(unauth_rpc.is_ok());
+    if let Ok(r) = unauth_rpc {
+        assert_eq!(r.status(), reqwest::StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            r.headers()
+                .get("x-content-type-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            r.headers()
+                .get("x-frame-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("DENY")
+        );
+        assert_eq!(
+            r.headers()
+                .get("cache-control")
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+    }
+
+    // 2. Authenticated /api/rpc succeeds
+    let auth_header = format!("Bearer {}", token.as_str());
+    let auth_rpc = client
+        .post(format!("{base}/api/rpc"))
+        .header("Authorization", &auth_header)
+        .json(&RpcRequest {
+            id: "a2".to_owned(),
+            method: "system.ping".to_owned(),
+            params: serde_json::json!({ "message": "authed" }),
+            target: None,
+        })
+        .send()
+        .await;
+    assert!(auth_rpc.is_ok_and(|r| r.status() == reqwest::StatusCode::OK));
+
+    // 3. Unauthenticated WS upgrade MUST fail
+    let ws_unauth = tokio_tungstenite::connect_async(format!("ws://{addr}/ws")).await;
+    assert!(ws_unauth.is_err());
+
+    // 4. Mint single-use WS ticket, connect once (succeeds), replay (fails)
+    let ticket_res = client
+        .post(format!("{base}/api/auth/ws-ticket"))
+        .header("Authorization", &auth_header)
+        .send()
+        .await;
+    assert!(ticket_res.is_ok());
+    let ticket = if let Ok(r) = ticket_res {
+        assert_eq!(r.status(), reqwest::StatusCode::OK);
+        let body: serde_json::Value = r.json().await.unwrap_or_default();
+        body.get("ticket")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned()
+    } else {
+        String::new()
+    };
+    assert!(!ticket.is_empty());
+
+    let ws_url = format!("ws://{addr}/ws?ticket={ticket}");
+    let ws_first = tokio_tungstenite::connect_async(&ws_url).await;
+    assert!(ws_first.is_ok());
+    drop(ws_first);
+
+    // Replay of the exact same single-use ticket MUST be rejected!
+    let ws_replay = tokio_tungstenite::connect_async(&ws_url).await;
+    assert!(ws_replay.is_err());
+
+    let _ = tx.send(());
+    let _ = handle.await;
 }

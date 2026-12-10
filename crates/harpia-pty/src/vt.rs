@@ -253,8 +253,16 @@ impl ScrollbackHistory {
         if let Some(ref p) = log_path {
             if let Some(parent) = p.parent() {
                 let _ = fs::create_dir_all(parent);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+                }
             }
-            if let Ok(existing) = fs::read(p) {
+            let is_safe_existing = fs::symlink_metadata(p)
+                .map(|m| !m.file_type().is_symlink() && m.file_type().is_file())
+                .unwrap_or(false);
+            if is_safe_existing && let Ok(existing) = fs::read(p) {
                 let len_u64 = u64::try_from(existing.len()).unwrap_or(u64::MAX);
                 total_bytes = len_u64;
                 disk_bytes_written = len_u64;
@@ -291,10 +299,23 @@ impl ScrollbackHistory {
 
         if let Some(ref p) = self.log_path
             && self.disk_bytes_written < MAX_DISK_LOG_BYTES
-            && let Ok(mut f) = OpenOptions::new().create(true).append(true).open(p)
         {
-            let _ = f.write_all(data);
-            self.disk_bytes_written = self.disk_bytes_written.saturating_add(chunk_u64);
+            let is_symlink = fs::symlink_metadata(p)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false);
+            if !is_symlink {
+                let mut opts = OpenOptions::new();
+                opts.create(true).append(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                if let Ok(mut f) = opts.open(p) {
+                    let _ = f.write_all(data);
+                    self.disk_bytes_written = self.disk_bytes_written.saturating_add(chunk_u64);
+                }
+            }
         }
     }
 
@@ -302,7 +323,19 @@ impl ScrollbackHistory {
         self.ring.clear();
         self.disk_bytes_written = 0;
         if let Some(ref p) = self.log_path {
-            let _ = fs::write(p, b"");
+            let is_symlink = fs::symlink_metadata(p)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false);
+            if !is_symlink {
+                let mut opts = OpenOptions::new();
+                opts.write(true).truncate(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                let _ = opts.open(p);
+            }
         }
     }
 

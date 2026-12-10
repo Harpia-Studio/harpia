@@ -54,14 +54,7 @@ fn now_ms() -> u64 {
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
+    crate::runtime_loops::constant_time_eq(a, b)
 }
 
 /// Strict ASCII allowlist for SSH aliases, hostnames, usernames, WSL distros, and recipe names.
@@ -215,7 +208,12 @@ pub fn compute_pair_transcript_hash(
         h.update((part.len() as u64).to_be_bytes());
         h.update(part.as_bytes());
     }
-    format!("{:x}", h.finalize())
+    let digest = h.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
 }
 
 /// Fail-closed RPC method allowlist for paired / mobile roles.

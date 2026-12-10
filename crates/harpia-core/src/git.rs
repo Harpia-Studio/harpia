@@ -74,8 +74,33 @@ impl GitEngine {
         priority: GitPriority,
     ) -> Result<Output, GitError> {
         let _permit = self.scheduler.acquire(cwd, class, priority)?;
-        let output = Command::new("git")
-            .current_dir(cwd)
+        let is_user_commit = args.first().copied() == Some("commit");
+        let mut cmd = Command::new("git");
+        cmd.current_dir(cwd)
+            .args([
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "protocol.ext.allow=never",
+                "-c",
+                "core.pager=cat",
+                "-c",
+                "core.editor=false",
+            ])
+            .env_remove("GIT_EXTERNAL_DIFF")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_EXEC_PATH")
+            .env_remove("GIT_TEMPLATE_DIR")
+            .env_remove("GIT_SSH_COMMAND")
+            .env_remove("GIT_ASKPASS")
+            .env_remove("SSH_ASKPASS");
+        // Neutralize repo-local git hooks on all non-commit internal operations
+        // (prevents agent-planted `.git/hooks/*` RCE during status/diff/checkout/fetch/apply).
+        if !is_user_commit {
+            cmd.args(["-c", "core.hooksPath=/dev/null"]);
+        }
+        let output = cmd
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never")
@@ -124,20 +149,13 @@ impl GitEngine {
     }
 
     pub fn current_branch(&self, path: &Path) -> Result<Option<String>, GitError> {
-        let _permit =
-            self.scheduler
-                .acquire(path, GitOpClass::General, GitPriority::Interactive)?;
-        let out = Command::new("git")
-            .current_dir(path)
-            .args(["symbolic-ref", "--short", "HEAD"])
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GCM_INTERACTIVE", "never")
-            .output()?;
-        if out.status.success() {
-            let name = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-            return Ok(if name.is_empty() { None } else { Some(name) });
+        match self.run_git(path, &["symbolic-ref", "--short", "HEAD"]) {
+            Ok(out) => {
+                let name = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                Ok(if name.is_empty() { None } else { Some(name) })
+            }
+            Err(_) => Ok(None),
         }
-        Ok(None)
     }
 
     pub fn status(&self, worktree_path: &Path) -> Result<GitStatusSummary, GitError> {
@@ -502,13 +520,13 @@ impl GitEngine {
                 ".harpia-ckpt-{}.patch",
                 uuid::Uuid::new_v4().simple()
             ));
-            std::fs::write(&patch_path, diff_blob)?;
+            write_private_patch_file(&patch_path, diff_blob)?;
             let patch_str = patch_path.to_string_lossy().into_owned();
             let apply_res = self.run_git(
                 worktree_path,
                 &["apply", "--whitespace=nowarn", "--", &patch_str],
             );
-            let _ = std::fs::remove_file(&patch_path);
+            wipe_and_remove_file(&patch_path, diff_blob.len());
 
             if let Err(err) = apply_res {
                 // Roll back to pre-restore state so working-tree changes are not lost.
@@ -519,13 +537,13 @@ impl GitEngine {
                             ".harpia-ckpt-rb-{}.patch",
                             uuid::Uuid::new_v4().simple()
                         ));
-                        if std::fs::write(&rb_path, &prev_diff).is_ok() {
+                        if write_private_patch_file(&rb_path, &prev_diff).is_ok() {
                             let rb_str = rb_path.to_string_lossy().into_owned();
                             let _ = self.run_git(
                                 worktree_path,
                                 &["apply", "--whitespace=nowarn", "--", &rb_str],
                             );
-                            let _ = std::fs::remove_file(&rb_path);
+                            wipe_and_remove_file(&rb_path, prev_diff.len());
                         }
                     }
                 }
@@ -830,6 +848,48 @@ fn link_directory(src: &Path, dst: &Path) -> std::io::Result<()> {
     {
         std::os::windows::fs::symlink_dir(src, dst)
     }
+}
+
+fn write_private_patch_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    Ok(())
+}
+
+fn wipe_and_remove_file(path: &Path, len: usize) {
+    use std::io::Write as _;
+    let is_regular_non_symlink = std::fs::symlink_metadata(path)
+        .map(|m| !m.file_type().is_symlink() && m.file_type().is_file())
+        .unwrap_or(false);
+    if is_regular_non_symlink && let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(path)
+    {
+        let actual_len = f
+            .metadata()
+            .ok()
+            .and_then(|m| usize::try_from(m.len()).ok())
+            .unwrap_or(0);
+        let total = len.max(actual_len);
+        let zeros = vec![0u8; total.min(64 * 1024)];
+        let mut remaining = total;
+        while remaining > 0 {
+            let chunk = remaining.min(zeros.len());
+            if f.write_all(&zeros[..chunk]).is_err() {
+                break;
+            }
+            remaining -= chunk;
+        }
+        let _ = f.sync_all();
+    }
+    let _ = std::fs::remove_file(path);
 }
 
 fn remove_path_force(path: &Path) -> Result<(), GitError> {

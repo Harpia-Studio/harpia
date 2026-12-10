@@ -13,7 +13,6 @@ use harpia_protocol::{
     RewindCheckpointRecord, SendChatMessageParams, UpdateArtifactParams,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use sha2::{Digest, Sha256};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -61,9 +60,7 @@ fn u64_to_i64(val: u64) -> i64 {
 }
 
 fn hex_sha256(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    format!("{:x}", h.finalize())
+    crate::policy::hex_sha256(bytes)
 }
 
 fn status_to_str(s: ChatSessionStatus) -> &'static str {

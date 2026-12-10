@@ -114,10 +114,14 @@ pub fn search_external_sessions(
             if score == 0 {
                 continue;
             }
-            let pos = first_pos.unwrap_or(0);
-            let start = raw.floor_char_boundary(pos.saturating_sub(40));
-            let end = raw.ceil_char_boundary((pos + 140).min(raw.len()));
-            let snippet = raw[start..end].replace(['\n', '\r'], " ").trim().to_owned();
+            let (redacted_raw, _) = crate::diagnostics::redact_sensitive_text(&raw);
+            let pos = first_pos.unwrap_or(0).min(redacted_raw.len());
+            let start = redacted_raw.floor_char_boundary(pos.saturating_sub(40));
+            let end = redacted_raw.ceil_char_boundary((pos + 140).min(redacted_raw.len()));
+            let snippet = redacted_raw[start..end]
+                .replace(['\n', '\r'], " ")
+                .trim()
+                .to_owned();
             let title = file
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())

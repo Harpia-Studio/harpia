@@ -1315,15 +1315,18 @@ pub(crate) async fn send_http_rpc_with_timeout(
 ) -> Result<RpcResponse, String> {
     let client = reqwest::Client::builder()
         .timeout(timeout)
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
-    let res = client
-        .post(endpoint)
-        .json(req)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut builder = client.post(endpoint).json(req);
+    if let Ok(tok) = std::env::var("HARPIA_AUTH_TOKEN") {
+        let trimmed = tok.trim();
+        if !trimmed.is_empty() {
+            builder = builder.header("Authorization", format!("Bearer {trimmed}"));
+        }
+    }
+    let res = builder.send().await.map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         let status = res.status();
         let bytes = read_bounded_body(res, MAX_CLI_HTTP_ERROR_SNIPPET_BYTES, true)
