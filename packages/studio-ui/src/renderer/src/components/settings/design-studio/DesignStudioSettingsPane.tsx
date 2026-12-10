@@ -66,7 +66,7 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
   const loadPlaybooks = useCallback(async () => {
     setLoadingPlaybooks(true)
     try {
-      const list = await transport.rpc<StudioPlaybookSummary[]>('studio.playbook.list', {})
+      const list = await transport.call<StudioPlaybookSummary[]>('studio.playbook.list', {})
       setPlaybooks(list)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load Harpia Studio engines')
@@ -87,7 +87,7 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
     setExpandedId(id)
     if (!playbookDetail[id]) {
       try {
-        const detail = await transport.rpc<StudioPlaybookDetail>('studio.playbook.get', { id })
+        const detail = await transport.call<StudioPlaybookDetail>('studio.playbook.get', { id })
         setPlaybookDetail((prev) => ({ ...prev, [id]: detail }))
       } catch (err) {
         toast.error(err instanceof Error ? err.message : 'Could not load playbook details')
@@ -98,7 +98,7 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
   const handleSyncSkills = async (): Promise<void> => {
     setSyncingSkills(true)
     try {
-      const res = await transport.rpc<StudioSyncResult>('studio.skills.sync', {})
+      const res = await transport.call<StudioSyncResult>('studio.skills.sync', {})
       setSyncResult(res)
       toast.success(`Synced ${res.syncedSkills.length} native Harpia Studio packs to detected agents`)
     } catch (err) {
@@ -116,7 +116,7 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
         .split(',')
         .map((s) => Number.parseInt(s.trim(), 10))
         .filter((n) => Number.isFinite(n) && n >= 0)
-      const report = await transport.rpc<UiLintReport>('studio.ui.lint', {
+      const report = await transport.call<UiLintReport>('studio.ui.lint', {
         workspaceId: activeWorktreeId ?? null,
         path: lintPath.trim() || null,
         files: [],
@@ -136,7 +136,7 @@ export function DesignStudioSettingsPane(): React.JSX.Element {
     setBuildingDb(true)
     setDbError(null)
     try {
-      const res = await transport.rpc<DbDiagramResult>('studio.db.renderDiagram', {
+      const res = await transport.call<DbDiagramResult>('studio.db.renderDiagram', {
         title: dbTitle.trim() || 'Workspace Database Schema',
         workspaceId: activeWorktreeId ?? null,
         path: dbPath.trim() || null,

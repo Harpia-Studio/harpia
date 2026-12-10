@@ -466,7 +466,7 @@ export default function TeamCollabPanel(): React.JSX.Element {
     if (!activeTopic) return
     setDbQuickBusy(true)
     try {
-      const res = await transport.rpc<DbDiagramResult>('studio.db.renderDiagram', {
+      const res = await transport.call<DbDiagramResult>('studio.db.renderDiagram', {
         title: `${activeTopic.title} - DB Schema`,
         workspaceId: activeWorktreeId ?? null,
         path: dbQuickPath.trim() || null,
@@ -491,7 +491,7 @@ export default function TeamCollabPanel(): React.JSX.Element {
   const handleInstantUiLint = async (): Promise<void> => {
     setLintQuickBusy(true)
     try {
-      const report = await transport.rpc<UiLintReport>('studio.ui.lint', {
+      const report = await transport.call<UiLintReport>('studio.ui.lint', {
         workspaceId: activeWorktreeId ?? null,
         gitDiff: true,
         files: [],
