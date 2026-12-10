@@ -58,6 +58,7 @@ import {
 } from './settings-interface-secondary-section-renderers'
 import {
   renderDeveloperPermissionsSettingsSection,
+  renderHarpiaHubSettingsSection,
   renderPrivacySettingsSection,
   renderServersSettingsSection,
   renderSshSettingsSection
@@ -264,6 +265,7 @@ export function renderLegacySettingsPage(
                     {renderNotificationsSettingsSection(context, t)}
                     {renderShortcutsSettingsSection(context, t)}
                     {renderStatsSettingsSection(context, t)}
+                    {renderHarpiaHubSettingsSection(context)}
                     {renderServersSettingsSection(context, t)}
                     {renderSshSettingsSection(context, t)}
                     {renderDeveloperPermissionsSettingsSection(context, t)}

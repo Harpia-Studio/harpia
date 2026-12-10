@@ -6,6 +6,7 @@ import {
   Cpu,
   FlaskConical,
   Palette,
+  Radio,
   Rocket,
   Shield,
   TerminalSquare,
@@ -15,6 +16,7 @@ import type { SettingsNavSection } from '../navigation/settings-navigation-types
 
 export type SettingsHubId =
   | 'quick-setup'
+  | 'harpia-hub'
   | 'ai-agents'
   | 'workspace-dev'
   | 'security-privacy'
@@ -44,6 +46,16 @@ export const SETTINGS_HUB_DEFINITIONS: readonly SettingsHubDefinition[] = [
     icon: Rocket,
     sectionIds: ['setup-guide'],
     defaultDetailSectionId: 'setup-guide'
+  },
+  {
+    id: 'harpia-hub',
+    title: 'Harpia Hub',
+    shortTitle: 'Harpia Hub',
+    description:
+      'Harpia Hub Collab, Post-Quantum Harpia Hub Server hosting, team invites, and standalone server downloads.',
+    icon: Radio,
+    sectionIds: ['harpia-hub'],
+    defaultDetailSectionId: 'harpia-hub'
   },
   {
     id: 'ai-agents',

@@ -1,3 +1,5 @@
+mod collab_review;
+
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -53,8 +55,8 @@ struct HealthResponse {
 }
 
 #[derive(Clone)]
-struct AppState {
-    runtime: Arc<HarpiaRuntime>,
+pub(crate) struct AppState {
+    pub(crate) runtime: Arc<HarpiaRuntime>,
 }
 
 fn is_valid_numeric_port(port: &str) -> bool {
@@ -163,6 +165,19 @@ pub fn build_router(runtime: Arc<HarpiaRuntime>, web_dir: Option<PathBuf>) -> Ro
             post(rpc_handler).layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES)),
         )
         .route("/ws", get(ws_handler))
+        .route(
+            "/collab/review/{token}",
+            get(collab_review::review_page_handler),
+        )
+        .route(
+            "/api/collab/review/{token}",
+            get(collab_review::review_context_json_handler),
+        )
+        .route(
+            "/api/collab/review/{token}/answer",
+            post(collab_review::review_answer_handler)
+                .layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES)),
+        )
         .with_state(state);
 
     if let Some(dir) = web_dir {

@@ -2,8 +2,10 @@ import { useAppStore } from '@/store/index'
 import { captureLinkOpenIntent } from '@/lib/links/placement/link-open-intent'
 import { beginLinkOpenRequest } from '@/lib/links/link-open-request'
 import { useContext, useEffect, useRef, useState } from 'react'
-import { SquareArrowOutUpRight } from 'lucide-react'
+import { MessagesSquare, SquareArrowOutUpRight } from 'lucide-react'
 import { toast } from 'sonner'
+import { useTeamCollabStore } from '@/store/collab/team-collab-store'
+import { extractUiExploreVariants } from '@/store/collab/ui-explore-parser'
 import { ArtifactPublishButton } from '@/components/artifacts/ArtifactPublishButton'
 import {
   ArtifactPublishPreparationError,
@@ -132,6 +134,53 @@ export function NativeChatInlineVisual({
   }
   const label = title ?? file
   const openLabel = t('components.native-chat.visualOpenInNewTab', 'Open in new tab')
+  const sendToTeamLabel = t(
+    'components.native-chat.visualSendToTeam',
+    'Send artifact to Team Topic for decision'
+  )
+  const openShareModal = useTeamCollabStore((s) => s.openShareModal)
+
+  const handleSendVisualToTeam = async (): Promise<void> => {
+    if (state.status !== 'ready') return
+    let html = state.document.html
+    try {
+      const prepared = await readNativeChatVisualShareRequest(owner, file)
+      const req = 'request' in prepared ? prepared.request : prepared
+      if (req.content) {
+        html = req.content
+      }
+    } catch {
+      // Fall back to the already-loaded inline HTML document.
+    }
+    const detectedOptions = extractUiExploreVariants(html)
+    const fileName = basename(state.document.path) || label
+    openShareModal({
+      sourceLabel: label,
+      body: `Please review ${label} and pick the direction we should implement.`,
+      attachments: [
+        {
+          kind: 'html-artifact',
+          title: fileName,
+          mimeType: 'text/html',
+          url: null,
+          artifactId: null,
+          content: html,
+          sourcePath: state.document.path
+        }
+      ],
+      suggestedQuestion: `Which direction from "${label}" should we build?`,
+      suggestedOptions:
+        detectedOptions.length >= 2
+          ? detectedOptions
+          : [
+              { id: 'variant-1', label: 'Direction 1', description: null, variantIndex: 1 },
+              { id: 'variant-2', label: 'Direction 2', description: null, variantIndex: 2 },
+              { id: 'variant-3', label: 'Direction 3', description: null, variantIndex: 3 }
+            ],
+      linkedSessionId: owner.sessionId,
+      defaultAutoResume: true
+    })
+  }
 
   return (
     <div ref={boxRef} className="group/visual my-3 last:mb-0">
@@ -142,6 +191,21 @@ export function NativeChatInlineVisual({
             data-share-open={shareOpen}
             className="flex items-center justify-end gap-1 pb-1 transition-opacity can-hover:opacity-0 group-hover/visual:opacity-100 focus-within:opacity-100 data-[share-open=true]:opacity-100"
           >
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon-xs"
+                  aria-label={sendToTeamLabel}
+                  onClick={() => void handleSendVisualToTeam()}
+                >
+                  <MessagesSquare />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={4}>
+                {sendToTeamLabel}
+              </TooltipContent>
+            </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button

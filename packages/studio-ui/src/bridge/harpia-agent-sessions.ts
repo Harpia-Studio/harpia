@@ -83,6 +83,30 @@ export class HarpiaAgentSessionManager {
     this.statusListeners.clear()
   }
 
+  hasSession(sessionId: string): boolean {
+    return this.sessions.has(sessionId)
+  }
+
+  listLiveSessions(): Array<{
+    sessionId: string
+    workspaceId: string
+    agent: string
+    conversationName: string
+    status: 'idle' | 'working' | 'attention' | null
+    updatedAt: number
+  }> {
+    return Array.from(this.sessions.values())
+      .map((s) => ({
+        sessionId: s.sessionId,
+        workspaceId: s.workspaceId,
+        agent: s.agent,
+        conversationName: s.conversationName || `${s.agent} session`,
+        status: s.status,
+        updatedAt: s.updatedAt
+      }))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
   private ensureTransportSubscription(): void {
     if (this.transportUnsubscribe) return
     this.transportUnsubscribe = this.transport.subscribe('*', (ev) => {

@@ -2512,3 +2512,341 @@ pub async fn handle_computer(
         }
     }
 }
+
+#[derive(Debug, Subcommand)]
+pub enum CollabAction {
+    /// List team members
+    Members,
+    /// Add or update a team member (e.g., Kermit)
+    AddMember {
+        name: String,
+        #[arg(long)]
+        handle: Option<String>,
+        #[arg(long)]
+        role: Option<String>,
+        #[arg(long)]
+        email: Option<String>,
+    },
+    /// List collaboration topics
+    Topics {
+        #[arg(long)]
+        workspace_id: Option<String>,
+        #[arg(long)]
+        include_archived: bool,
+    },
+    /// Create a collaboration topic
+    CreateTopic {
+        title: String,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long = "member")]
+        members: Vec<String>,
+        #[arg(long)]
+        workspace_id: Option<String>,
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long)]
+        auto_resume: bool,
+    },
+    /// Send a message, HTML artifact, media link, or interactive decision to a topic
+    Send {
+        topic_id: String,
+        #[arg(long, default_value = "")]
+        body: String,
+        #[arg(long)]
+        html_file: Option<std::path::PathBuf>,
+        #[arg(long)]
+        link: Option<String>,
+        #[arg(long)]
+        link_title: Option<String>,
+        #[arg(long)]
+        question: Option<String>,
+        /// Decision option in "Label" or "Label|Description" format (repeatable)
+        #[arg(long = "option")]
+        options: Vec<String>,
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long)]
+        auto_resume: bool,
+    },
+    /// Answer a pending collaboration decision
+    Answer {
+        #[arg(long)]
+        decision_id: Option<String>,
+        #[arg(long)]
+        share_token: Option<String>,
+        #[arg(long)]
+        option: Option<String>,
+        #[arg(long)]
+        custom: Option<String>,
+        #[arg(long)]
+        comment: Option<String>,
+        #[arg(long)]
+        as_member: Option<String>,
+        #[arg(long)]
+        as_name: Option<String>,
+    },
+    /// List collaboration decisions
+    Decisions {
+        #[arg(long)]
+        topic_id: Option<String>,
+        #[arg(long)]
+        pending_only: bool,
+    },
+    /// Wait until a teammate answers a decision, then print the decision JSON
+    Wait {
+        decision_id: String,
+        #[arg(long, default_value_t = 3600)]
+        timeout_secs: u64,
+        #[arg(long, default_value_t = 1000)]
+        poll_ms: u64,
+    },
+}
+
+pub async fn handle_collab(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: CollabAction,
+) -> ExitCode {
+    match action {
+        CollabAction::Members => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "collab.member.list",
+                serde_json::Value::Null,
+                false,
+            )
+            .await
+        }
+        CollabAction::AddMember {
+            name,
+            handle,
+            role,
+            email,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "collab.member.upsert",
+                serde_json::json!({
+                    "name": name,
+                    "handle": handle,
+                    "role": role,
+                    "email": email
+                }),
+                false,
+            )
+            .await
+        }
+        CollabAction::Topics {
+            workspace_id,
+            include_archived,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "collab.topic.list",
+                serde_json::json!({
+                    "workspaceId": workspace_id,
+                    "includeArchived": include_archived
+                }),
+                false,
+            )
+            .await
+        }
+        CollabAction::CreateTopic {
+            title,
+            description,
+            members,
+            workspace_id,
+            session_id,
+            auto_resume,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "collab.topic.create",
+                serde_json::json!({
+                    "title": title,
+                    "description": description,
+                    "memberIds": members,
+                    "workspaceId": workspace_id,
+                    "linkedSessionId": session_id,
+                    "autoResumeAgent": auto_resume
+                }),
+                false,
+            )
+            .await
+        }
+        CollabAction::Send {
+            topic_id,
+            body,
+            html_file,
+            link,
+            link_title,
+            question,
+            options,
+            session_id,
+            auto_resume,
+        } => {
+            let mut attachments = Vec::new();
+            if let Some(path) = html_file {
+                let html = match std::fs::read_to_string(&path) {
+                    Ok(content) => content,
+                    Err(err) => {
+                        eprintln!("failed to read html file '{}': {err}", path.display());
+                        return ExitCode::FAILURE;
+                    }
+                };
+                let title = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("artifact.html")
+                    .to_owned();
+                attachments.push(serde_json::json!({
+                    "kind": "html-artifact",
+                    "title": title,
+                    "mimeType": "text/html",
+                    "content": html,
+                    "sourcePath": path.display().to_string()
+                }));
+            }
+            if let Some(link_url) = link {
+                let title = link_title.unwrap_or_else(|| link_url.clone());
+                attachments.push(serde_json::json!({
+                    "kind": "link",
+                    "title": title,
+                    "url": link_url
+                }));
+            }
+            let decision = question.map(|q| {
+                let parsed_options: Vec<serde_json::Value> = options
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, raw)| {
+                        let mut parts = raw.splitn(2, '|');
+                        let label = parts.next().unwrap_or(&raw).trim().to_owned();
+                        let description = parts.next().map(|d| d.trim().to_owned());
+                        serde_json::json!({
+                            "id": format!("opt-{}", idx + 1),
+                            "label": label,
+                            "description": description,
+                            "variantIndex": (idx + 1) as u32
+                        })
+                    })
+                    .collect();
+                serde_json::json!({
+                    "question": q,
+                    "options": parsed_options,
+                    "allowCustomAnswer": true,
+                    "linkedSessionId": session_id,
+                    "autoResumeAgent": auto_resume
+                })
+            });
+            dispatch_rpc(
+                runtime,
+                url,
+                "collab.message.send",
+                serde_json::json!({
+                    "topicId": topic_id,
+                    "body": body,
+                    "sourceSessionId": session_id,
+                    "attachments": attachments,
+                    "decision": decision
+                }),
+                false,
+            )
+            .await
+        }
+        CollabAction::Answer {
+            decision_id,
+            share_token,
+            option,
+            custom,
+            comment,
+            as_member,
+            as_name,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "collab.decision.answer",
+                serde_json::json!({
+                    "decisionId": decision_id,
+                    "shareToken": share_token,
+                    "selectedOptionId": option,
+                    "customAnswer": custom,
+                    "comment": comment,
+                    "answeredByMemberId": as_member,
+                    "answeredByName": as_name
+                }),
+                false,
+            )
+            .await
+        }
+        CollabAction::Decisions {
+            topic_id,
+            pending_only,
+        } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "collab.decision.list",
+                serde_json::json!({
+                    "topicId": topic_id,
+                    "pendingOnly": pending_only
+                }),
+                false,
+            )
+            .await
+        }
+        CollabAction::Wait {
+            decision_id,
+            timeout_secs,
+            poll_ms,
+        } => {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs.max(1));
+            let interval = Duration::from_millis(poll_ms.clamp(200, 10_000));
+            loop {
+                let list_val = match call_rpc_raw(
+                    runtime,
+                    url,
+                    "collab.decision.list",
+                    serde_json::json!({ "pendingOnly": false }),
+                    false,
+                )
+                .await
+                {
+                    Ok(v) => v,
+                    Err(err) => {
+                        eprintln!("{err}");
+                        return ExitCode::FAILURE;
+                    }
+                };
+                if let Some(arr) = list_val.as_array() {
+                    if let Some(found) = arr
+                        .iter()
+                        .find(|item| item.get("id").and_then(|v| v.as_str()) == Some(&decision_id))
+                    {
+                        let status = found
+                            .get("status")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("pending");
+                        if status != "pending" {
+                            return print_json(found);
+                        }
+                    } else {
+                        eprintln!("decision '{decision_id}' not found");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    eprintln!("timed out waiting for decision '{decision_id}'");
+                    return ExitCode::FAILURE;
+                }
+                tokio::time::sleep(interval).await;
+            }
+        }
+    }
+}

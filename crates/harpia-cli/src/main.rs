@@ -12,15 +12,15 @@ use harpia_protocol::{AppChannel, RpcRequest, RpcResponse, SystemInfo};
 
 use crate::commands::{
     AccountAction, AgentAction, ArtifactsAction, AuditAction, AutomationAction, BotAction,
-    BrowserAction, ChatAction, CliVaultAction, ComputerAction, ConnectorAction, EmulatorAction,
-    FileAction, GitAction, HostAction, KeysAction, McpAction, MemoryAction, OrchestrationAction,
-    PairAction, PluginAction, RulesAction, SecretsAction, ShieldAction, SkillsAction, VmAction,
-    call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc, dispatch_rpc_with_timeout,
-    handle_account, handle_agent, handle_artifacts, handle_audit, handle_automation, handle_bot,
-    handle_browser, handle_chat, handle_cli_vault, handle_computer, handle_connector,
-    handle_emulator, handle_file, handle_git, handle_host, handle_keys, handle_mcp, handle_memory,
-    handle_orchestration, handle_pair, handle_plugin, handle_rules, handle_secrets, handle_shield,
-    handle_skills, handle_vm,
+    BrowserAction, ChatAction, CliVaultAction, CollabAction, ComputerAction, ConnectorAction,
+    EmulatorAction, FileAction, GitAction, HostAction, KeysAction, McpAction, MemoryAction,
+    OrchestrationAction, PairAction, PluginAction, RulesAction, SecretsAction, ShieldAction,
+    SkillsAction, VmAction, call_rpc_raw, call_rpc_raw_with_timeout, dispatch_rpc,
+    dispatch_rpc_with_timeout, handle_account, handle_agent, handle_artifacts, handle_audit,
+    handle_automation, handle_bot, handle_browser, handle_chat, handle_cli_vault, handle_collab,
+    handle_computer, handle_connector, handle_emulator, handle_file, handle_git, handle_host,
+    handle_keys, handle_mcp, handle_memory, handle_orchestration, handle_pair, handle_plugin,
+    handle_rules, handle_secrets, handle_shield, handle_skills, handle_vm,
 };
 
 #[derive(Debug, Parser)]
@@ -240,6 +240,16 @@ enum Commands {
         #[command(subcommand)]
         action: ComputerAction,
     },
+    /// Team collaboration topics, shared artifacts, and interactive decisions
+    Collab {
+        #[command(subcommand)]
+        action: CollabAction,
+    },
+    /// Run or inspect a lightweight Harpia Hub Server (Linux/macOS/Windows)
+    Hub {
+        #[command(subcommand)]
+        action: HubCliAction,
+    },
     /// Show cumulative Harpia Studio usage and workspace statistics
     Stats,
     /// Show provider token and cost usage summary
@@ -266,6 +276,33 @@ enum Commands {
         /// Export a full redacted diagnostic bundle JSON (including recent spans)
         #[arg(long)]
         bundle: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum HubCliAction {
+    /// Start a standalone Harpia Hub Server for real-time team collaboration
+    Serve {
+        /// IP to bind (0.0.0.0 for LAN/VPN/tunnel access, or 127.0.0.1 for local-only)
+        #[arg(long, default_value = "0.0.0.0")]
+        host: IpAddr,
+        /// TCP port to listen on
+        #[arg(long, default_value_t = harpia_hub::DEFAULT_HUB_PORT)]
+        port: u16,
+        /// Display name of this Harpia Hub
+        #[arg(long, default_value = "Harpia Hub")]
+        name: String,
+        /// Optional data directory for hub.db and collab.db
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// Public URL (e.g. https://hub.example.com, Tailscale Funnel, or ngrok URL)
+        #[arg(long)]
+        public_url: Option<String>,
+    },
+    /// Detect Tailscale and ngrok tunnels available on this machine
+    Tunnels {
+        #[arg(long, default_value_t = harpia_hub::DEFAULT_HUB_PORT)]
+        port: u16,
     },
 }
 
@@ -1121,6 +1158,66 @@ async fn main() -> ExitCode {
         Commands::Computer { action } => {
             handle_computer(&runtime, global_url.as_deref(), action).await
         }
+        Commands::Collab { action } => handle_collab(&runtime, global_url.as_deref(), action).await,
+        Commands::Hub { action } => match action {
+            HubCliAction::Serve {
+                host,
+                port,
+                name,
+                data_dir,
+                public_url,
+            } => {
+                let dir = data_dir.unwrap_or_else(|| {
+                    resolve_instance_dir(harpia_protocol::AppChannel::from_env()).join("hub-server")
+                });
+                let bind_addr = SocketAddr::new(host, port);
+                match harpia_hub::start_hub_server(
+                    harpia_hub::HubServerConfig {
+                        data_dir: dir.clone(),
+                        hub_name: name,
+                        bind_addr,
+                        public_url,
+                    },
+                    async {
+                        let _ = tokio::signal::ctrl_c().await;
+                    },
+                )
+                .await
+                {
+                    Ok((bound, state, handle)) => {
+                        if let Ok(info) = state.auth.server_info(0) {
+                            println!(
+                                "Harpia Hub Server \"{}\" listening on http://{bound}",
+                                info.name
+                            );
+                            if let Some(pub_url) = info.public_url {
+                                println!("Public URL: {pub_url}");
+                            }
+                            println!("Data dir: {}", dir.display());
+                        }
+                        match handle.await {
+                            Ok(Ok(())) => ExitCode::SUCCESS,
+                            Ok(Err(err)) => {
+                                eprintln!("harpia hub serve failed: {err}");
+                                ExitCode::FAILURE
+                            }
+                            Err(err) => {
+                                eprintln!("harpia hub serve task failed: {err}");
+                                ExitCode::FAILURE
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!("failed to start Harpia Hub Server: {err}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            HubCliAction::Tunnels { port } => {
+                let detected = harpia_hub::detect_tunnels(port);
+                print_json(&detected)
+            }
+        },
         Commands::Doctor { bundle } => {
             let method = if bundle {
                 "diagnostics.bundle.export"

@@ -9,6 +9,15 @@ import { HarpiaRuntimeClient } from './harpia-runtime-client'
 const HARPIA_LOCAL_ENV_ID = 'harpia-local'
 
 let installedTransport: HarpiaTransport | null = null
+let installedRuntimeClient: HarpiaRuntimeClient | null = null
+
+export function getActiveHarpiaTransport(): HarpiaTransport | null {
+  return installedTransport
+}
+
+export function getActiveHarpiaRuntimeClient(): HarpiaRuntimeClient | null {
+  return installedRuntimeClient
+}
 
 export function installHarpiaStudioApi(transport: HarpiaTransport): void {
   if (installedTransport === transport && window.api) {
@@ -51,6 +60,7 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
     environmentId: HARPIA_LOCAL_ENV_ID,
     pairingRevision: createdAt
   })
+  installedRuntimeClient = harpiaClient
   webRuntimeState.activeEnvironment = localEnv
   webRuntimeState.activeClient = harpiaClient as unknown as typeof webRuntimeState.activeClient
   webRuntimeState.activeClientEnvironmentId = HARPIA_LOCAL_ENV_ID

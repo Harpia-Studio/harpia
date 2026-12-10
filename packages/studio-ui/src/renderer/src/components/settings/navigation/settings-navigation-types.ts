@@ -58,6 +58,7 @@ const SETTINGS_NAV_TARGETS = [
   'orca-account',
   'linear',
   'setup-guide',
+  'harpia-hub',
   'servers',
   'mobile',
   'mobile-emulator',

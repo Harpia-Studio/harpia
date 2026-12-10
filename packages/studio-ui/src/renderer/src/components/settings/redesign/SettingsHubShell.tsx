@@ -9,6 +9,7 @@ import {
   type SettingsSearchResult
 } from '../navigation/settings-search-results'
 import { SettingsDetailSections } from './SettingsDetailSections'
+import { HarpiaHubSettingsPane } from '../harpia-hub/HarpiaHubSettingsPane'
 import { SettingsHubQuickPanel, SettingsQuickSetupPanel } from './SettingsQuickControls'
 import {
   getAvailableSectionsForHub,
@@ -338,7 +339,7 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
             </span>
           </div>
 
-          {!isProjectMode && activeHubId !== 'quick-setup' ? (
+          {!isProjectMode && activeHubId !== 'quick-setup' && activeHubId !== 'harpia-hub' ? (
             <div
               role="tablist"
               aria-label="Configuration depth"
@@ -378,6 +379,7 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
 
         {!isProjectMode &&
         activeHubId !== 'quick-setup' &&
+        activeHubId !== 'harpia-hub' &&
         detailMode === 'detail' &&
         hubSections.length > 1 ? (
           <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border/50 bg-card/20 px-6 py-2">
@@ -411,6 +413,8 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
           <div className="mx-auto w-full max-w-[840px] space-y-6">
             {isProjectMode ? (
               <SettingsDetailSections context={context} sectionId={activeDetailSectionId} />
+            ) : activeHubId === 'harpia-hub' ? (
+              <HarpiaHubSettingsPane />
             ) : activeHubId === 'quick-setup' ? (
               <>
                 <div className="space-y-1">

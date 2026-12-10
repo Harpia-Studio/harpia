@@ -222,3 +222,236 @@ async fn live_server_enforces_guards_serves_http_ws_binary_and_spa() {
     assert!(matches!(join_res, Ok(Ok(()))));
     let _ = std::fs::remove_dir_all(&temp_web);
 }
+
+#[tokio::test]
+async fn live_collab_review_page_answer_and_ws_push_event() {
+    let instance_dir =
+        std::env::temp_dir().join(format!("harpia-collab-srv-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&instance_dir);
+    let runtime = Arc::new(HarpiaRuntime::new(AppChannel::Dev, instance_dir.clone()));
+    let (tx, rx) = oneshot::channel::<()>();
+    let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+
+    let started = start_server_with_shutdown(runtime, bind_addr, None, async {
+        let _ = rx.await;
+    })
+    .await;
+    let Ok((addr, handle)) = started else {
+        let _ = std::fs::remove_dir_all(&instance_dir);
+        unreachable!("server failed to bind");
+    };
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+    let ws_url = format!("ws://{addr}/ws");
+
+    // Connect a live WebSocket client to verify push notifications when Kermit votes.
+    let ws_conn = tokio_tungstenite::connect_async(&ws_url).await;
+    assert!(ws_conn.is_ok());
+    let Ok((mut ws, _)) = ws_conn else {
+        let _ = tx.send(());
+        let _ = std::fs::remove_dir_all(&instance_dir);
+        return;
+    };
+
+    // 1. Add teammate Kermit via RPC
+    let member_rpc: RpcResponse = match client
+        .post(format!("{base}/api/rpc"))
+        .json(&RpcRequest {
+            id: "c-1".to_owned(),
+            method: "collab.member.upsert".to_owned(),
+            params: serde_json::json!({ "name": "Kermit", "role": "Co-founder" }),
+            target: None,
+        })
+        .send()
+        .await
+    {
+        Ok(r) => match r.json().await {
+            Ok(v) => v,
+            Err(_) => unreachable!("invalid json"),
+        },
+        Err(_) => unreachable!("rpc request failed"),
+    };
+    assert!(member_rpc.ok);
+    let kermit_id = member_rpc
+        .result
+        .as_ref()
+        .and_then(|v| v.get("id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    assert!(!kermit_id.is_empty());
+
+    // 2. Create Topic "Frontdesk Dashboard Redesign" with auto-resume armed
+    let topic_rpc: RpcResponse = match client
+        .post(format!("{base}/api/rpc"))
+        .json(&RpcRequest {
+            id: "c-2".to_owned(),
+            method: "collab.topic.create".to_owned(),
+            params: serde_json::json!({
+                "title": "Frontdesk Dashboard Redesign",
+                "memberIds": [kermit_id],
+                "linkedSessionId": "sess-ui-explore",
+                "autoResumeAgent": true
+            }),
+            target: None,
+        })
+        .send()
+        .await
+    {
+        Ok(r) => match r.json().await {
+            Ok(v) => v,
+            Err(_) => unreachable!("invalid json"),
+        },
+        Err(_) => unreachable!("rpc request failed"),
+    };
+    assert!(topic_rpc.ok);
+    let topic_id = topic_rpc
+        .result
+        .as_ref()
+        .and_then(|v| v.get("id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+
+    // 3. Send an HTML artifact + 2 design options decision
+    let msg_rpc: RpcResponse = match client
+        .post(format!("{base}/api/rpc"))
+        .json(&RpcRequest {
+            id: "c-3".to_owned(),
+            method: "collab.message.send".to_owned(),
+            params: serde_json::json!({
+                "topicId": topic_id,
+                "body": "Pick your favorite Frontdesk layout",
+                "attachments": [{
+                    "kind": "html-artifact",
+                    "title": "frontdesk.html",
+                    "mimeType": "text/html",
+                    "content": "<html><body><h1>Variants</h1></body></html>"
+                }],
+                "decision": {
+                    "question": "Which Frontdesk design should we ship?",
+                    "options": [
+                        { "id": "opt-1", "label": "Dense Command", "variantIndex": 1 },
+                        { "id": "opt-2", "label": "Editorial Split", "variantIndex": 2 }
+                    ],
+                    "assignedMemberIds": [kermit_id],
+                    "linkedSessionId": "sess-ui-explore",
+                    "autoResumeAgent": true
+                }
+            }),
+            target: None,
+        })
+        .send()
+        .await
+    {
+        Ok(r) => match r.json().await {
+            Ok(v) => v,
+            Err(_) => unreachable!("invalid json"),
+        },
+        Err(_) => unreachable!("rpc request failed"),
+    };
+    assert!(msg_rpc.ok);
+    let share_token = msg_rpc
+        .result
+        .as_ref()
+        .and_then(|v| v.get("decision"))
+        .and_then(|d| d.get("shareToken"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    assert!(share_token.len() >= 32);
+
+    // 4. GET /collab/review/{token} renders sandboxed HTML review page with CSP
+    let review_res = client
+        .get(format!("{base}/collab/review/{share_token}"))
+        .send()
+        .await;
+    assert!(review_res.is_ok());
+    if let Ok(res) = review_res {
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        assert!(res.headers().contains_key("content-security-policy"));
+        let html = res.text().await.unwrap_or_default();
+        assert!(html.contains("Frontdesk Dashboard Redesign"));
+        assert!(html.contains(r#"sandbox="allow-scripts""#));
+    }
+
+    // 5. Kermit submits choice via POST /api/collab/review/{token}/answer
+    let answer_res = client
+        .post(format!("{base}/api/collab/review/{share_token}/answer"))
+        .json(&serde_json::json!({
+            "selectedOptionId": "opt-2",
+            "comment": "Editorial Split feels much cleaner",
+            "answeredByMemberId": kermit_id
+        }))
+        .send()
+        .await;
+    assert!(answer_res.is_ok());
+    if let Ok(res) = answer_res {
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        let body = res.json::<serde_json::Value>().await.unwrap_or_default();
+        assert_eq!(
+            body.get("status").and_then(|v| v.as_str()),
+            Some("answered")
+        );
+        assert_eq!(
+            body.get("selectedOptionLabel").and_then(|v| v.as_str()),
+            Some("Editorial Split")
+        );
+    }
+
+    // Negative control: re-answering the same share token returns 409 Conflict
+    let dup_res = client
+        .post(format!("{base}/api/collab/review/{share_token}/answer"))
+        .json(&serde_json::json!({ "selectedOptionId": "opt-1" }))
+        .send()
+        .await;
+    assert!(dup_res.is_ok());
+    if let Ok(res) = dup_res {
+        assert_eq!(res.status(), reqwest::StatusCode::CONFLICT);
+    }
+
+    // 6. Verify WebSocket client received the live collab.decision.answered push event
+    let mut saw_answered_event = false;
+    for _ in 0..10 {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(2), ws.next()).await;
+        if let Ok(Some(Ok(WsMessage::Text(text)))) = next
+            && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
+            && val
+                .get("event")
+                .and_then(|e| e.get("topic"))
+                .and_then(|t| t.as_str())
+                == Some("collab.decision.answered")
+        {
+            let payload = val.get("event").and_then(|e| e.get("payload"));
+            assert_eq!(
+                payload
+                    .and_then(|p| p.get("answeredByName"))
+                    .and_then(|v| v.as_str()),
+                Some("Kermit")
+            );
+            assert_eq!(
+                payload
+                    .and_then(|p| p.get("selectedOptionLabel"))
+                    .and_then(|v| v.as_str()),
+                Some("Editorial Split")
+            );
+            assert_eq!(
+                payload
+                    .and_then(|p| p.get("autoResumeAgent"))
+                    .and_then(|v| v.as_bool()),
+                Some(true)
+            );
+            saw_answered_event = true;
+            break;
+        }
+    }
+    assert!(
+        saw_answered_event,
+        "expected live collab.decision.answered WS push event"
+    );
+
+    let _ = tx.send(());
+    let _ = handle.await;
+    let _ = std::fs::remove_dir_all(&instance_dir);
+}

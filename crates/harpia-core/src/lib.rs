@@ -5,6 +5,7 @@ pub mod agents_store;
 pub mod ai_vault_search;
 pub mod automations;
 pub mod bots;
+pub mod collab;
 pub mod connectors;
 pub mod diagnostics;
 pub mod extensions;
@@ -14,6 +15,7 @@ pub mod fs_guard;
 pub mod git;
 pub mod git_scheduler;
 pub mod git_workflows;
+pub mod hub_manager;
 pub mod orchestration;
 pub mod os_bridges;
 pub mod policy;
@@ -36,22 +38,26 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use harpia_cdp::AutomationUiManager;
 use harpia_protocol::{
     AccountSwitchParams, AddAccountParams, AddApiKeyParams, AddCliProfileParams, AddProjectParams,
-    AppChannel, ArtifactIdParams, BinaryError, BinaryFrame, ChatSearchParams, ChatSessionIdParams,
-    CleanupRunParams, CliClassifyParams, CliRunParams, CreateArtifactParams,
-    CreateChatSessionParams, CreateCheckpointParams, CreateMultiWorkspaceParams,
-    CreateTerminalParams, CreateWorkspaceParams, DeleteApiKeyParams, DeleteScopedSecretParams,
-    DetachMemberParams, EditorDirtyStateParams, EnqueueChatMessageParams, FileGuardCheckParams,
-    ForkChatParams, GitBlameParams, GitCommitLogParams, GitCommitParams, GitDiffMode,
-    GitDiffParams, GitStageParams, HostTarget, ImportTerminalThemeParams, LaunchAgentParams,
-    LaunchAgentResult, ListAccountsParams, ListArtifactsParams, ListAuditParams,
-    ListChatSessionsParams, ListDirParams, ListScopedSecretsParams, PROTOCOL_VERSION,
-    PauseAccountParams, PingParams, PingResult, PushEvent, ReadTerminalParams,
-    ReadWorkspaceFileParams, ReorderAccountsParams, ResizeTerminalParams,
-    ResolveScopedSecretsParams, RestoreCheckpointParams, RpcErrorCode, RpcRequest, RpcResponse,
-    SearchParams, SendChatMessageParams, SetChatStatusParams, SetScopedSecretParams,
-    SettingsGetParams, SettingsMapResult, SettingsSetParams, SettingsSetResult, SubsystemStatus,
-    SystemInfo, TerminalIdParams, UiStateGetParams, UiStateGetResult, UiStateSaveParams,
-    UiStateSaveResult, UpdateArtifactParams, UpdateProjectParams, UpdateWorkspaceParams,
+    AnswerCollabDecisionParams, AppChannel, ArtifactIdParams, BinaryError, BinaryFrame,
+    CancelCollabDecisionParams, ChatSearchParams, ChatSessionIdParams, CleanupRunParams,
+    CliClassifyParams, CliRunParams, CollabDecisionAnsweredEvent, CollabTopicIdParams,
+    CreateArtifactParams, CreateChatSessionParams, CreateCheckpointParams, CreateCollabTopicParams,
+    CreateMultiWorkspaceParams, CreateTerminalParams, CreateWorkspaceParams, DeleteApiKeyParams,
+    DeleteScopedSecretParams, DeleteTeamMemberParams, DetachMemberParams, EditorDirtyStateParams,
+    EnqueueChatMessageParams, FileGuardCheckParams, ForkChatParams, GitBlameParams,
+    GitCommitLogParams, GitCommitParams, GitDiffMode, GitDiffParams, GitStageParams, HostTarget,
+    HubConnectionProfile, HubHostStartParams, HubHostUpdatePublicUrlParams, HubPqConnectParams,
+    ImportTerminalThemeParams, LaunchAgentParams, LaunchAgentResult, ListAccountsParams,
+    ListArtifactsParams, ListAuditParams, ListChatSessionsParams, ListCollabDecisionsParams,
+    ListCollabMessagesParams, ListCollabTopicsParams, ListDirParams, ListScopedSecretsParams,
+    MarkDecisionResumedParams, PROTOCOL_VERSION, PauseAccountParams, PingParams, PingResult,
+    PushEvent, ReadTerminalParams, ReadWorkspaceFileParams, ReorderAccountsParams,
+    ResizeTerminalParams, ResolveScopedSecretsParams, RestoreCheckpointParams, RpcErrorCode,
+    RpcRequest, RpcResponse, SearchParams, SendChatMessageParams, SendCollabMessageParams,
+    SetChatStatusParams, SetScopedSecretParams, SettingsGetParams, SettingsMapResult,
+    SettingsSetParams, SettingsSetResult, SubsystemStatus, SystemInfo, TerminalIdParams,
+    UiStateGetParams, UiStateGetResult, UiStateSaveParams, UiStateSaveResult, UpdateArtifactParams,
+    UpdateCollabTopicParams, UpdateProjectParams, UpdateWorkspaceParams, UpsertTeamMemberParams,
     WaitTerminalParams, WorkspaceIdParams, WorkspaceMemberParams, WorkspaceSleepParams,
     WriteTerminalParams, WriteWorkspaceFileParams,
 };
@@ -66,6 +72,7 @@ use crate::agents_catalog::{
 use crate::agents_store::{AgentJournalStore, AgentStoreError};
 use crate::automations::AutomationStore;
 use crate::bots::BotStore;
+use crate::collab::{AnswerDecisionOutcome, CollabStore, CollabStoreError};
 use crate::connectors::{ConnectorStore, jira_adf_to_markdown, markdown_to_jira_adf};
 use crate::diagnostics::DiagnosticsEngine;
 use crate::extensions::ExtensionsStore;
@@ -73,6 +80,10 @@ use crate::files::{
     UnsavedEditorHoldRegistry, list_workspace_dir, read_workspace_file, write_workspace_file,
 };
 use crate::forges::detect_hosted_review_for_worktree;
+use crate::hub_manager::{
+    HubHostManager, HubPqClient, clear_hub_connection, load_hub_connection,
+    load_or_create_device_pq_identity, save_hub_connection,
+};
 use crate::orchestration::{ActiveOrchestrationHoldProvider, OrchestrationStore};
 use crate::policy::LoadedPolicy;
 use crate::profiles::ProfileRegistry;
@@ -92,6 +103,7 @@ type CachedAutomationStore = Option<(PathBuf, Arc<AutomationStore>)>;
 type CachedConnectorStore = Option<(PathBuf, Arc<ConnectorStore>)>;
 type CachedExtensionsStore = Option<(PathBuf, Arc<ExtensionsStore>)>;
 type CachedRemoteStore = Option<(PathBuf, Arc<RemoteStore>)>;
+type CachedCollabStore = Option<(PathBuf, Arc<CollabStore>)>;
 
 struct TerminalSafetyHold {
     pty: Arc<PtyManager>,
@@ -124,6 +136,7 @@ pub struct HarpiaRuntime {
     connectors: Arc<Mutex<CachedConnectorStore>>,
     extensions: Arc<Mutex<CachedExtensionsStore>>,
     remote: Arc<Mutex<CachedRemoteStore>>,
+    collab: Arc<Mutex<CachedCollabStore>>,
     automation_ui: Arc<AutomationUiManager>,
     diagnostics: Arc<DiagnosticsEngine>,
     pty: Arc<PtyManager>,
@@ -132,6 +145,8 @@ pub struct HarpiaRuntime {
     unsaved_editors: Arc<UnsavedEditorHoldRegistry>,
     stats: Arc<crate::stats::StatsCollector>,
     agent_supervisor: Arc<crate::agent_runner::AgentProcessSupervisor>,
+    hub_host: Arc<HubHostManager>,
+    hub_pq: Arc<Mutex<Option<Arc<HubPqClient>>>>,
     event_tx: tokio::sync::broadcast::Sender<PushEvent>,
     event_seq: Arc<AtomicU64>,
 }
@@ -168,6 +183,7 @@ impl HarpiaRuntime {
             connectors: Arc::new(Mutex::new(None)),
             extensions: Arc::new(Mutex::new(None)),
             remote: Arc::new(Mutex::new(None)),
+            collab: Arc::new(Mutex::new(None)),
             automation_ui: Arc::new(AutomationUiManager::new()),
             diagnostics: Arc::new(DiagnosticsEngine::new()),
             pty,
@@ -176,6 +192,8 @@ impl HarpiaRuntime {
             unsaved_editors: Arc::new(UnsavedEditorHoldRegistry::new()),
             stats,
             agent_supervisor: Arc::new(crate::agent_runner::AgentProcessSupervisor::new()),
+            hub_host: Arc::new(HubHostManager::new()),
+            hub_pq: Arc::new(Mutex::new(None)),
             event_tx,
             event_seq: Arc::new(AtomicU64::new(0)),
         }
@@ -382,6 +400,59 @@ impl HarpiaRuntime {
         Ok(store)
     }
 
+    pub fn collab(&self) -> Result<Arc<CollabStore>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .collab
+            .lock()
+            .map_err(|_| "collab lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let store = Arc::new(CollabStore::open(&active_dir).map_err(|e| e.to_string())?);
+        *guard = Some((active_dir, Arc::clone(&store)));
+        Ok(store)
+    }
+
+    /// Resolves a collaboration decision and emits live push events (used by RPC and HTTP review routes).
+    pub fn answer_collab_decision(
+        &self,
+        params: AnswerCollabDecisionParams,
+    ) -> Result<AnswerDecisionOutcome, CollabStoreError> {
+        let store = self.collab().map_err(CollabStoreError::InvalidArg)?;
+        let outcome = store.answer_decision(params)?;
+
+        if let Ok(val) = serde_json::to_value(&outcome.reply_message) {
+            self.emit_event("collab.message.created", val);
+        }
+        if let Ok(val) = serde_json::to_value(&outcome.topic) {
+            self.emit_event("collab.topic.changed", val);
+        }
+        if let Ok(val) = serde_json::to_value(&outcome.event) {
+            self.emit_event("collab.decision.answered", val);
+        }
+
+        // If the linked AI session exists in the SQLite journal and auto-resume is enabled,
+        // also record the teammate's decision in the session journal for durable history.
+        if outcome.event.auto_resume_agent
+            && let Some(ref session_id) = outcome.event.linked_session_id
+            && let Ok(journal) = self.agent_journal()
+            && let Ok(Some(_)) = journal.get_session(session_id)
+        {
+            let _ = journal.send_message(SendChatMessageParams {
+                session_id: session_id.clone(),
+                role: Some(harpia_protocol::ChatRole::User),
+                content: outcome.event.resume_prompt.clone(),
+                tool_name: None,
+                create_checkpoint: Some(false),
+            });
+        }
+
+        Ok(outcome)
+    }
+
     fn agent_journal_for_dir(
         &self,
         active_dir: &PathBuf,
@@ -437,6 +508,9 @@ impl HarpiaRuntime {
             *guard = None;
         }
         if let Ok(mut guard) = self.vault.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.collab.lock() {
             *guard = None;
         }
     }
@@ -995,6 +1069,33 @@ impl HarpiaRuntime {
                 self.with_journal_params::<ListArtifactsParams, _>(req, |j, p| j.list_artifacts(p))
             }
             "artifact.delete" => self.handle_artifact_delete(req),
+            "collab.member.list" => self.handle_collab_member_list(req),
+            "collab.member.upsert" => self.handle_collab_member_upsert(req),
+            "collab.member.delete" => self.handle_collab_member_delete(req),
+            "collab.topic.list" => self.handle_collab_topic_list(req),
+            "collab.topic.create" => self.handle_collab_topic_create(req),
+            "collab.topic.update" => self.handle_collab_topic_update(req),
+            "collab.topic.markRead" => self.handle_collab_topic_mark_read(req),
+            "collab.topic.delete" => self.handle_collab_topic_delete(req),
+            "collab.message.list" => self.handle_collab_message_list(req),
+            "collab.message.send" => self.handle_collab_message_send(req),
+            "collab.decision.answer" => self.handle_collab_decision_answer(req),
+            "collab.decision.cancel" => self.handle_collab_decision_cancel(req),
+            "collab.decision.list" => self.handle_collab_decision_list(req),
+            "collab.decision.markResumed" => self.handle_collab_decision_mark_resumed(req),
+            "hub.host.status" => self.handle_hub_host_status(req),
+            "hub.host.start" => self.handle_hub_host_start(req),
+            "hub.host.stop" => self.handle_hub_host_stop(req),
+            "hub.host.updatePublicUrl" => self.handle_hub_host_update_public_url(req),
+            "hub.host.detectTunnels" => self.handle_hub_host_detect_tunnels(req),
+            "hub.connection.get" => self.handle_hub_connection_get(req),
+            "hub.connection.save" => self.handle_hub_connection_save(req),
+            "hub.connection.clear" => self.handle_hub_connection_clear(req),
+            "hub.pq.status" => self.handle_hub_pq_status(req),
+            "hub.pq.connect" => self.handle_hub_pq_connect(req),
+            "hub.pq.disconnect" => self.handle_hub_pq_disconnect(req),
+            "hub.pq.rpc" => self.handle_hub_pq_rpc(req),
+            "hub.pq.verifyDecision" => self.handle_hub_pq_verify_decision(req),
             "vault.status" => match self.vault() {
                 Ok(v) => serialize_ok(req.id, &v.status()),
                 Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
@@ -3815,6 +3916,612 @@ impl HarpiaRuntime {
         }
     }
 
+    fn handle_collab_member_list(&self, req: RpcRequest) -> RpcResponse {
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.list_members() {
+            Ok(list) => serialize_ok(req.id, &list),
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_member_upsert(&self, req: RpcRequest) -> RpcResponse {
+        let params: UpsertTeamMemberParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.member.upsert: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.upsert_member(params) {
+            Ok(member) => {
+                if let Ok(val) = serde_json::to_value(&member) {
+                    self.emit_event("collab.member.changed", val);
+                }
+                serialize_ok(req.id, &member)
+            }
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_member_delete(&self, req: RpcRequest) -> RpcResponse {
+        let params: DeleteTeamMemberParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.member.delete: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.delete_member(&params.id) {
+            Ok(deleted) => {
+                if deleted {
+                    self.emit_event(
+                        "collab.member.changed",
+                        serde_json::json!({ "deletedId": params.id }),
+                    );
+                }
+                serialize_ok(req.id, &deleted)
+            }
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_topic_list(&self, req: RpcRequest) -> RpcResponse {
+        let params: ListCollabTopicsParams = if req.params.is_null() {
+            ListCollabTopicsParams::default()
+        } else {
+            match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for collab.topic.list: {err}"),
+                    );
+                }
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.list_topics(params) {
+            Ok(list) => serialize_ok(req.id, &list),
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_topic_create(&self, req: RpcRequest) -> RpcResponse {
+        let params: CreateCollabTopicParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.topic.create: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.create_topic(params) {
+            Ok(topic) => {
+                if let Ok(val) = serde_json::to_value(&topic) {
+                    self.emit_event("collab.topic.changed", val);
+                }
+                serialize_ok(req.id, &topic)
+            }
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_topic_update(&self, req: RpcRequest) -> RpcResponse {
+        let params: UpdateCollabTopicParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.topic.update: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.update_topic(params) {
+            Ok(topic) => {
+                if let Ok(val) = serde_json::to_value(&topic) {
+                    self.emit_event("collab.topic.changed", val);
+                }
+                serialize_ok(req.id, &topic)
+            }
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_topic_mark_read(&self, req: RpcRequest) -> RpcResponse {
+        let params: CollabTopicIdParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.topic.markRead: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.mark_topic_read(&params.id) {
+            Ok(topic) => {
+                if let Ok(val) = serde_json::to_value(&topic) {
+                    self.emit_event("collab.topic.changed", val);
+                }
+                serialize_ok(req.id, &topic)
+            }
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_topic_delete(&self, req: RpcRequest) -> RpcResponse {
+        let params: CollabTopicIdParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.topic.delete: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.delete_topic(&params.id) {
+            Ok(deleted) => {
+                if deleted {
+                    self.emit_event(
+                        "collab.topic.changed",
+                        serde_json::json!({ "deletedId": params.id }),
+                    );
+                }
+                serialize_ok(req.id, &deleted)
+            }
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_message_list(&self, req: RpcRequest) -> RpcResponse {
+        let params: ListCollabMessagesParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.message.list: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.list_messages(params) {
+            Ok(messages) => serialize_ok(req.id, &messages),
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_message_send(&self, req: RpcRequest) -> RpcResponse {
+        let params: SendCollabMessageParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.message.send: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.send_message(params) {
+            Ok((msg, topic)) => {
+                if let Ok(val) = serde_json::to_value(&msg) {
+                    self.emit_event("collab.message.created", val);
+                }
+                if let Ok(val) = serde_json::to_value(&topic) {
+                    self.emit_event("collab.topic.changed", val);
+                }
+                serialize_ok(req.id, &msg)
+            }
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_decision_answer(&self, req: RpcRequest) -> RpcResponse {
+        let params: AnswerCollabDecisionParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.decision.answer: {err}"),
+                );
+            }
+        };
+        match self.answer_collab_decision(params) {
+            Ok(outcome) => serialize_ok(req.id, &outcome.decision),
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_decision_cancel(&self, req: RpcRequest) -> RpcResponse {
+        let params: CancelCollabDecisionParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.decision.cancel: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.cancel_decision(params) {
+            Ok((decision, topic)) => {
+                if let Ok(val) = serde_json::to_value(&topic) {
+                    self.emit_event("collab.topic.changed", val);
+                }
+                serialize_ok(req.id, &decision)
+            }
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_decision_list(&self, req: RpcRequest) -> RpcResponse {
+        let params: ListCollabDecisionsParams = if req.params.is_null() {
+            ListCollabDecisionsParams::default()
+        } else {
+            match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for collab.decision.list: {err}"),
+                    );
+                }
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.list_decisions(params) {
+            Ok(decisions) => serialize_ok(req.id, &decisions),
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_collab_decision_mark_resumed(&self, req: RpcRequest) -> RpcResponse {
+        let params: MarkDecisionResumedParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for collab.decision.markResumed: {err}"),
+                );
+            }
+        };
+        let store = match self.collab() {
+            Ok(s) => s,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match store.mark_decision_resumed(&params.decision_id) {
+            Ok(decision) => serialize_ok(req.id, &decision),
+            Err(err) => collab_err_response(req.id, err),
+        }
+    }
+
+    fn handle_hub_host_status(&self, req: RpcRequest) -> RpcResponse {
+        match self.hub_host.status() {
+            Ok(st) => serialize_ok(req.id, &st),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        }
+    }
+
+    fn handle_hub_host_start(&self, req: RpcRequest) -> RpcResponse {
+        let params: HubHostStartParams = if req.params.is_null() {
+            HubHostStartParams {
+                hub_name: None,
+                bind_host: None,
+                port: None,
+                public_url: None,
+                owner_name: None,
+                owner_handle: None,
+                owner_password: None,
+            }
+        } else {
+            match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for hub.host.start: {err}"),
+                    );
+                }
+            }
+        };
+        let active_dir = match self.active_profile_dir() {
+            Ok(d) => d,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let hub_dir = active_dir.join("hub-server");
+        match self.hub_host.start(&hub_dir, params) {
+            Ok(st) => {
+                if let Ok(v) = serde_json::to_value(&st) {
+                    self.emit_event("hub.host.changed", v);
+                }
+                serialize_ok(req.id, &st)
+            }
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        }
+    }
+
+    fn handle_hub_host_stop(&self, req: RpcRequest) -> RpcResponse {
+        match self.hub_host.stop() {
+            Ok(st) => {
+                if let Ok(v) = serde_json::to_value(&st) {
+                    self.emit_event("hub.host.changed", v);
+                }
+                serialize_ok(req.id, &st)
+            }
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        }
+    }
+
+    fn handle_hub_host_update_public_url(&self, req: RpcRequest) -> RpcResponse {
+        let params: HubHostUpdatePublicUrlParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for hub.host.updatePublicUrl: {err}"),
+                );
+            }
+        };
+        match self
+            .hub_host
+            .update_public_url(params.public_url.as_deref())
+        {
+            Ok(st) => {
+                if let Ok(v) = serde_json::to_value(&st) {
+                    self.emit_event("hub.host.changed", v);
+                }
+                serialize_ok(req.id, &st)
+            }
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        }
+    }
+
+    fn handle_hub_host_detect_tunnels(&self, req: RpcRequest) -> RpcResponse {
+        let port = req
+            .params
+            .get("port")
+            .and_then(|v| v.as_u64())
+            .and_then(|p| u16::try_from(p).ok());
+        let res = self.hub_host.detect_tunnels(port);
+        serialize_ok(req.id, &res)
+    }
+
+    fn hub_pq_client(&self) -> Result<Arc<HubPqClient>, String> {
+        let mut guard = self
+            .hub_pq
+            .lock()
+            .map_err(|_| "hub pq client lock poisoned".to_owned())?;
+        if let Some(ref existing) = *guard {
+            return Ok(Arc::clone(existing));
+        }
+        let active_dir = self.active_profile_dir()?;
+        let vault = self.vault()?;
+        let identity = load_or_create_device_pq_identity(&active_dir, &vault.sealer)?;
+        let client = Arc::new(HubPqClient::new(identity));
+        *guard = Some(Arc::clone(&client));
+        Ok(client)
+    }
+
+    fn handle_hub_connection_get(&self, req: RpcRequest) -> RpcResponse {
+        let active_dir = match self.active_profile_dir() {
+            Ok(d) => d,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let vault = match self.vault() {
+            Ok(v) => v,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match load_hub_connection(&active_dir, &vault.sealer) {
+            Ok(conn) => serialize_ok(req.id, &conn),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        }
+    }
+
+    fn handle_hub_connection_save(&self, req: RpcRequest) -> RpcResponse {
+        let profile: HubConnectionProfile = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for hub.connection.save: {err}"),
+                );
+            }
+        };
+        let active_dir = match self.active_profile_dir() {
+            Ok(d) => d,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let vault = match self.vault() {
+            Ok(v) => v,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match save_hub_connection(&active_dir, &vault.sealer, &profile) {
+            Ok(saved) => serialize_ok(req.id, &saved),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        }
+    }
+
+    fn handle_hub_connection_clear(&self, req: RpcRequest) -> RpcResponse {
+        if let Ok(pq) = self.hub_pq_client() {
+            let _ = pq.disconnect();
+        }
+        let active_dir = match self.active_profile_dir() {
+            Ok(d) => d,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match clear_hub_connection(&active_dir) {
+            Ok(cleared) => serialize_ok(req.id, &cleared),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        }
+    }
+
+    fn handle_hub_pq_status(&self, req: RpcRequest) -> RpcResponse {
+        match self.hub_pq_client() {
+            Ok(pq) => serialize_ok(req.id, &pq.status()),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        }
+    }
+
+    fn handle_hub_pq_connect(&self, req: RpcRequest) -> RpcResponse {
+        let params: HubPqConnectParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for hub.pq.connect: {err}"),
+                );
+            }
+        };
+        let pq = match self.hub_pq_client() {
+            Ok(c) => c,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match pq.connect(&self.hub_host, params) {
+            Ok(status) => {
+                if let Ok(v) = serde_json::to_value(&status) {
+                    self.emit_event("hub.pq.changed", v);
+                }
+                serialize_ok(req.id, &status)
+            }
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        }
+    }
+
+    fn handle_hub_pq_disconnect(&self, req: RpcRequest) -> RpcResponse {
+        let pq = match self.hub_pq_client() {
+            Ok(c) => c,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let status = pq.disconnect();
+        if let Ok(v) = serde_json::to_value(&status) {
+            self.emit_event("hub.pq.changed", v);
+        }
+        serialize_ok(req.id, &status)
+    }
+
+    fn handle_hub_pq_rpc(&self, req: RpcRequest) -> RpcResponse {
+        let Some(method) = req.params.get("method").and_then(|v| v.as_str()) else {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                "hub.pq.rpc requires 'method'".to_owned(),
+            );
+        };
+        let inner_params = req
+            .params
+            .get("params")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let pq = match self.hub_pq_client() {
+            Ok(c) => c,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match pq.call_collab_rpc(&self.hub_host, method, inner_params) {
+            Ok(val) => RpcResponse::success(req.id, val),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        }
+    }
+
+    fn handle_hub_pq_verify_decision(&self, req: RpcRequest) -> RpcResponse {
+        let Some(hub_id) = req.params.get("hubId").and_then(|v| v.as_str()) else {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                "hub.pq.verifyDecision requires 'hubId'".to_owned(),
+            );
+        };
+        let Some(event_val) = req.params.get("event").cloned() else {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                "hub.pq.verifyDecision requires 'event'".to_owned(),
+            );
+        };
+        let event: CollabDecisionAnsweredEvent = match serde_json::from_value(event_val) {
+            Ok(e) => e,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid event for hub.pq.verifyDecision: {err}"),
+                );
+            }
+        };
+        let pq = match self.hub_pq_client() {
+            Ok(c) => c,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        match pq.verify_decision_event(hub_id, &event) {
+            Ok(verified) => serialize_ok(req.id, &serde_json::json!({ "verified": verified })),
+            Err(reason) => serialize_ok(
+                req.id,
+                &serde_json::json!({ "verified": false, "reason": reason }),
+            ),
+        }
+    }
+
     pub fn handle_binary_frame(&self, raw: &[u8]) -> Result<Vec<u8>, BinaryError> {
         let frame = BinaryFrame::decode(raw)?;
         Ok(frame.encode())
@@ -3882,6 +4589,16 @@ fn store_err_response(id: String, err: AgentStoreError) -> RpcResponse {
         AgentStoreError::InvalidArg(_)
         | AgentStoreError::NotFound(_)
         | AgentStoreError::CasConflict { .. } => RpcErrorCode::InvalidParams,
+        _ => RpcErrorCode::InternalError,
+    };
+    RpcResponse::failure(id, code, err.to_string())
+}
+
+fn collab_err_response(id: String, err: CollabStoreError) -> RpcResponse {
+    let code = match &err {
+        CollabStoreError::InvalidArg(_)
+        | CollabStoreError::NotFound(_)
+        | CollabStoreError::Conflict(_) => RpcErrorCode::InvalidParams,
         _ => RpcErrorCode::InternalError,
     };
     RpcResponse::failure(id, code, err.to_string())
