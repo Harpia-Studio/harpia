@@ -1,14 +1,23 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FileCode2, ListChecks, MessagesSquare, Plus, Send, Sparkles, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { CollabDecisionOptionInput } from '@harpia/protocol'
 import { useAppStore } from '@/store/index'
-import { useTeamCollabStore } from '@/store/collab/team-collab-store'
+import { type ShareToTeamDraft, useTeamCollabStore } from '@/store/collab/team-collab-store'
 import { getActiveHarpiaRuntimeClient } from '../../../../../bridge/install-harpia-api'
 
 export function SendToTeamDialog(): React.JSX.Element | null {
   const shareDraft = useTeamCollabStore((s) => s.shareDraft)
+  if (!shareDraft) return null
+  return <SendToTeamDialogInner shareDraft={shareDraft} />
+}
+
+function SendToTeamDialogInner({
+  shareDraft
+}: {
+  shareDraft: ShareToTeamDraft
+}): React.JSX.Element {
   const topics = useTeamCollabStore((s) => s.topics)
   const activeTopicId = useTeamCollabStore((s) => s.activeTopicId)
   const members = useTeamCollabStore((s) => s.members)
@@ -17,34 +26,72 @@ export function SendToTeamDialog(): React.JSX.Element | null {
   const createTopic = useTeamCollabStore((s) => s.createTopic)
   const sendMessage = useTeamCollabStore((s) => s.sendMessage)
   const selectTopic = useTeamCollabStore((s) => s.selectTopic)
+  const markDraftShared = useTeamCollabStore((s) => s.markDraftShared)
+  const closeArtifactViewer = useTeamCollabStore((s) => s.closeArtifactViewer)
   const closeShareModal = useTeamCollabStore((s) => s.closeShareModal)
 
-  const [targetMode, setTargetMode] = useState<'existing' | 'new'>('existing')
-  const [selectedTopicId, setSelectedTopicId] = useState<string>('')
-  const [newTopicTitle, setNewTopicTitle] = useState('')
-  const [newTopicMembers, setNewTopicMembers] = useState<string[]>([])
-  const [body, setBody] = useState('')
-  const [includeDecision, setIncludeDecision] = useState(false)
-  const [question, setQuestion] = useState('')
-  const [options, setOptions] = useState<CollabDecisionOptionInput[]>([])
-  const [assignedMemberId, setAssignedMemberId] = useState('')
-  const [autoResumeAgent, setAutoResumeAgent] = useState(true)
+  const hasSuggested = (shareDraft.suggestedOptions?.length ?? 0) > 0
+  const initialTeammate = members.find((m) => !m.isSelf)
+  const preferredTopicId =
+    topics.length > 0
+      ? activeTopicId && topics.some((t) => t.id === activeTopicId)
+        ? activeTopicId
+        : topics[0].id
+      : ''
+
+  const [targetMode, setTargetMode] = useState<'existing' | 'new'>(() =>
+    topics.length > 0 ? 'existing' : 'new'
+  )
+  const [selectedTopicId, setSelectedTopicId] = useState<string>(preferredTopicId)
+  const [newTopicTitle, setNewTopicTitle] = useState(
+    () => shareDraft.sourceLabel ?? 'UI Design Review'
+  )
+  const [newTopicMembers, setNewTopicMembers] = useState<string[]>(() =>
+    initialTeammate ? [initialTeammate.id] : []
+  )
+  const [body, setBody] = useState(() => shareDraft.body)
+  const [includeDecision, setIncludeDecision] = useState(
+    () => hasSuggested || Boolean(shareDraft.suggestedQuestion)
+  )
+  const [question, setQuestion] = useState(
+    () =>
+      shareDraft.suggestedQuestion ??
+      (hasSuggested ? 'Which direction should we build?' : '')
+  )
+  const [options, setOptions] = useState<CollabDecisionOptionInput[]>(() =>
+    hasSuggested
+      ? shareDraft.suggestedOptions ?? []
+      : [
+          { id: 'opt-1', label: 'Direction 1', description: null, variantIndex: 1 },
+          { id: 'opt-2', label: 'Direction 2', description: null, variantIndex: 2 },
+          { id: 'opt-3', label: 'Direction 3', description: null, variantIndex: 3 }
+        ]
+  )
+  const [assignedMemberId, setAssignedMemberId] = useState(() => initialTeammate?.id ?? '')
+  const [autoResumeAgent, setAutoResumeAgent] = useState(
+    () => shareDraft.defaultAutoResume ?? true
+  )
   const [submitting, setSubmitting] = useState(false)
+  const syncedDraftRef = useRef<ShareToTeamDraft>(shareDraft)
 
   useEffect(() => {
-    if (!shareDraft) return
     if (!hydrated) {
       void hydrate()
     }
+  }, [hydrated, hydrate])
+
+  useEffect(() => {
+    if (syncedDraftRef.current === shareDraft) return
+    syncedDraftRef.current = shareDraft
+    const nextSuggested = (shareDraft.suggestedOptions?.length ?? 0) > 0
     setBody(shareDraft.body)
-    const hasSuggested = (shareDraft.suggestedOptions?.length ?? 0) > 0
-    setIncludeDecision(hasSuggested || Boolean(shareDraft.suggestedQuestion))
+    setIncludeDecision(nextSuggested || Boolean(shareDraft.suggestedQuestion))
     setQuestion(
       shareDraft.suggestedQuestion ??
-        (hasSuggested ? 'Which direction should we build?' : '')
+        (nextSuggested ? 'Which direction should we build?' : '')
     )
     setOptions(
-      hasSuggested
+      nextSuggested
         ? shareDraft.suggestedOptions ?? []
         : [
             { id: 'opt-1', label: 'Direction 1', description: null, variantIndex: 1 },
@@ -53,32 +100,16 @@ export function SendToTeamDialog(): React.JSX.Element | null {
           ]
     )
     setAutoResumeAgent(shareDraft.defaultAutoResume ?? true)
-    if (topics.length > 0) {
-      setTargetMode('existing')
-      const preferred =
-        activeTopicId && topics.some((t) => t.id === activeTopicId)
-          ? activeTopicId
-          : topics[0].id
-      setSelectedTopicId(preferred)
-    } else {
-      setTargetMode('new')
-      setNewTopicTitle(shareDraft.sourceLabel ?? 'UI Design Review')
-    }
-    const teammate = members.find((m) => !m.isSelf)
-    setAssignedMemberId(teammate?.id ?? '')
-    setNewTopicMembers(teammate ? [teammate.id] : [])
-  }, [shareDraft, hydrated, hydrate, topics, activeTopicId, members])
+    setNewTopicTitle(shareDraft.sourceLabel ?? 'UI Design Review')
+  }, [shareDraft])
 
   useEffect(() => {
-    if (!shareDraft) return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') closeShareModal()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [shareDraft, closeShareModal])
-
-  if (!shareDraft) return null
+  }, [closeShareModal])
 
   const teammates = members.filter((m) => !m.isSelf)
   const resolvedSessionId =
@@ -123,7 +154,7 @@ export function SendToTeamDialog(): React.JSX.Element | null {
         topicId = created.id
       }
 
-      await sendMessage({
+      const sentMessage = await sendMessage({
         topicId,
         senderKind: 'human',
         senderMemberId: null,
@@ -142,6 +173,11 @@ export function SendToTeamDialog(): React.JSX.Element | null {
             }
           : null
       })
+
+      if (shareDraft.sourceDraftId) {
+        void markDraftShared(shareDraft.sourceDraftId, topicId, sentMessage?.id ?? null)
+        closeArtifactViewer()
+      }
 
       closeShareModal()
       // Open the right sidebar directly on the Team topic so the user sees it immediately.

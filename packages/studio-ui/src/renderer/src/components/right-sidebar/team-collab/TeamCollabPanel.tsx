@@ -46,6 +46,7 @@ import {
 import { useHarpiaHubStore } from '@/store/hub/harpia-hub-store'
 import { getActiveHarpiaRuntimeClient } from '../../../../../bridge/install-harpia-api'
 import { useHarpiaTransport } from '../../../../../bridge/transport-context'
+import { MyDesignDraftsStrip } from './MyDesignDraftsStrip'
 import { TeamDecisionCard } from './TeamDecisionCard'
 import { TeamTopicComposer } from './TeamTopicComposer'
 
@@ -1007,6 +1008,9 @@ export default function TeamCollabPanel(): React.JSX.Element {
             </div>
           </div>
         ) : null}
+
+        {/* Private Local Design Workbench (review & refine with AI before sharing to Team) */}
+        <MyDesignDraftsStrip compact />
 
         {/* Fast Pending Review Inbox Strip */}
         {topics.some((t) => t.pendingDecisionCount > 0) ? (

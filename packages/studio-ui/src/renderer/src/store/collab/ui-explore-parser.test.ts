@@ -108,4 +108,76 @@ describe('studio artifact parser and feedback prompts', () => {
     expect(callMock).toHaveBeenCalledTimes(1)
     expect(getCachedStagedPreviewUrl(bridged)).toBe(url1)
   })
+
+  it('reads canonical harpia-source-manifest variants without false positives on bundled React JS', () => {
+    const html = `<!DOCTYPE html><html data-harpia-artifact="ui-explore"><body>
+      <script>const decoy = { name: "ViewComponent", desc: "not a variant" }; const decoy2 = { name: "TextNode" };</script>
+      <script type="application/json" id="harpia-source-manifest">{"hasBaseline":true,"variants":[{"index":1,"name":"Compact Cards","description":"Tighter 8px spacing"},{"index":2,"name":"Split Layout","description":"Two-column grid"}]}</script>
+    </body></html>`
+
+    const withBaseline = extractUiExploreVariants(html, { includeBaseline: true })
+    expect(withBaseline.map((v) => `${v.variantIndex}:${v.label}`)).toEqual([
+      '0:Current (Baseline)',
+      '1:Compact Cards',
+      '2:Split Layout'
+    ])
+
+    const forTeamDecision = extractUiExploreVariants(html, { includeBaseline: false })
+    expect(forTeamDecision.map((v) => `${v.variantIndex}:${v.label}`)).toEqual([
+      '1:Compact Cards',
+      '2:Split Layout'
+    ])
+
+    const bridged = withInteractiveVariantBridge(html, 0, 'tok999')
+    expect(bridged).toContain("getAttribute('data-harpia-region')")
+    expect(bridged).toContain("getAttribute('data-harpia-source-file')")
+    expect(bridged).toContain('button[data-variant="')
+  })
+
+  it('formats private draft AI refinement prompts to stay private and target Round N+1', () => {
+    const prompt = formatDesignFeedbackPrompt({
+      topicTitle: 'Mobile Packages',
+      artifactTitle: 'Mobile Packages',
+      artifactKind: 'ui',
+      decision: null,
+      annotations: [
+        {
+          id: 'da-1',
+          topicId: 'draft:mobile-packages',
+          messageId: 'sd_1',
+          attachmentId: 'sd_1',
+          number: 1,
+          kind: 'region',
+          variantIndex: 1,
+          variantLabel: 'Compact Cards',
+          viewportPreset: 'mobile',
+          x: 0.1,
+          y: 0.2,
+          width: 0.8,
+          height: 0.15,
+          domSelector: 'div[region=package-row][file=src/components/package-row.tsx]',
+          elementTag: 'div',
+          elementText: 'FedEx #1042',
+          comment: 'Make status pill softer and tighten row padding',
+          authorMemberId: 'self',
+          authorName: 'Joao',
+          status: 'open',
+          resolvedByName: null,
+          resolvedAtMs: null,
+          createdAtMs: 1,
+          updatedAtMs: 1
+        }
+      ],
+      mode: 'revise',
+      extraDirection: 'Keep header and tab bar 100% untouched',
+      isPrivateDraft: true,
+      roundNumber: 1
+    })
+
+    expect(prompt).toContain('[Harpia Design Studio (Private Draft R1)')
+    expect(prompt).toContain('do NOT pass shareTopicId')
+    expect(prompt).toContain('Round 2')
+    expect(prompt).toContain('div[region=package-row][file=src/components/package-row.tsx]')
+    expect(prompt).toContain('Keep header and tab bar 100% untouched')
+  })
 })

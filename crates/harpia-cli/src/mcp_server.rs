@@ -684,6 +684,101 @@ pub fn mcp_tool_definitions() -> Value {
             }
         }),
         json!({
+            "name": "harpia_studio_ui_inspect",
+            "description": "ALWAYS run first before UI Show/Design/Explore: extracts exact light/dark theme tokens, radii, spacing, typography, transitive child components, styles, labels, state branches, region IDs, and node_modules icon packs directly from source code.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["entryFile"],
+                "properties": {
+                    "workspaceId": { "type": "string" },
+                    "repoPath": { "type": "string" },
+                    "entryFile": { "type": "string", "description": "Repo-relative or absolute path to the real screen or component file" },
+                    "extraFiles": { "type": "array", "items": { "type": "string" }, "description": "Optional chrome files such as FloatingTabBar or DashboardHeader" },
+                    "maxDepth": { "type": "integer", "default": 3 }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_studio_ui_render_source",
+            "description": "Compile real React or React Native / Expo source components directly into a 1:1 self-contained offline HTML preview (with real TTF/Lucide icons from node_modules). Supports virtual in-memory `fileOverrides` and multi-variant `variants` so untouched components (header, tab bar, theme, sibling cards) compile verbatim from the unmodified repo with zero drift.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["title"],
+                "properties": {
+                    "title": { "type": "string" },
+                    "workspaceId": { "type": "string" },
+                    "repoPath": { "type": "string" },
+                    "entryFile": { "type": "string" },
+                    "exportName": { "type": "string" },
+                    "harnessCode": { "type": "string", "description": "Optional React/RN TSX harness importing real repo components and wiring fixture states/theme" },
+                    "moduleMocks": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Map of API/data-hook module paths to tiny mock TS/JS code" },
+                    "fileOverrides": { "type": "object", "additionalProperties": { "type": "string" }, "description": "In-memory virtual file replacements for single preview" },
+                    "variants": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["name"],
+                            "properties": {
+                                "name": { "type": "string" },
+                                "description": { "type": "string" },
+                                "fileOverrides": { "type": "object", "additionalProperties": { "type": "string" } },
+                                "harnessCode": { "type": "string" }
+                            }
+                        }
+                    },
+                    "includeBaseline": { "type": "boolean", "default": true },
+                    "viewport": { "type": "string", "enum": ["mobile", "tablet", "desktop"] },
+                    "themeMode": { "type": "string", "enum": ["both", "light", "dark"], "default": "both" },
+                    "extraIcons": { "type": "array", "items": { "type": "string" } },
+                    "cssFiles": { "type": "array", "items": { "type": "string" }, "description": "Optional repo-relative CSS/Tailwind stylesheets to inline" },
+                    "extraCss": { "type": "string", "description": "Optional raw CSS appended to the rendered artifact" },
+                    "autoStubNative": { "type": "boolean", "default": true },
+                    "usePreset": { "type": "boolean", "default": true, "description": "Auto-load .harpia/ui-studio.json if present in repo" },
+                    "outPath": { "type": "string" },
+                    "shareTopicId": { "type": "string" },
+                    "askDecision": { "type": "boolean", "default": false },
+                    "decisionQuestion": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_studio_ui_capture_script",
+            "description": "Return a zero-dependency browser snippet to snapshot any running web app (Angular, Vue, Svelte, React) with inlined computed styles, inline SVGs, and automatic <!-- @harpia-region:ID --> markers ready for region-locked UI Explore.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "harpia_studio_ui_capture_url",
+            "description": "Capture a live running local/web URL (e.g. Angular http://localhost:4200/...) via headless Chromium into a self-contained HTML snapshot with computed styles and automatic <!-- @harpia-region:ID --> markers, ready for ui-show or region-locked ui-explore.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["url"],
+                "properties": {
+                    "url": { "type": "string" },
+                    "title": { "type": "string" },
+                    "waitSelector": { "type": "string" },
+                    "waitMs": { "type": "integer", "default": 500 },
+                    "viewportWidth": { "type": "integer", "default": 1440 },
+                    "viewportHeight": { "type": "integer", "default": 900 },
+                    "outPath": { "type": "string" },
+                    "shareTopicId": { "type": "string" },
+                    "askDecision": { "type": "boolean", "default": false },
+                    "decisionQuestion": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "harpia_studio_ui_verify_explore",
+            "description": "Verify a compiled UI Show or UI Explore HTML artifact in headless Chromium before sharing: asserts 0 JS/console errors, 100% resolved SVG icons, and 0 bounding-box layout leaks on untouched locked regions across Baseline (0) and Variants (1..N).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "html": { "type": "string" },
+                    "htmlPath": { "type": "string" },
+                    "maxDriftPx": { "type": "integer", "default": 2 }
+                }
+            }
+        }),
+        json!({
             "name": "harpia_studio_ui_lint",
             "description": "Run Harpia's pure-Rust deterministic UI slop, motion, and craft linter across workspace files or uncommitted Git changes.",
             "inputSchema": {
@@ -718,21 +813,28 @@ pub fn mcp_tool_definitions() -> Value {
         }),
         json!({
             "name": "harpia_studio_ui_build_explore",
-            "description": "Compile 2 to 5 genuinely divergent HTML UI variants into one interactive Harpia Explore artifact (keyboard 1-N switcher, arrows, R replay, Spatial Review bridge), optionally sharing directly to Harpia Collab.",
+            "description": "Compile 1 to 8 surgical region-locked or divergent HTML UI variants into one interactive Harpia Explore artifact (keyboard 0 Baseline, 1-N variants, D Diff Highlight, R replay, Spatial Review bridge). Pass `baseHtml` + `allowedRegions` + per-variant `regionPatches` to guarantee byte-for-byte preservation of untouched areas.",
             "inputSchema": {
                 "type": "object",
                 "required": ["title", "variants"],
                 "properties": {
                     "title": { "type": "string" },
+                    "baseHtml": { "type": "string", "description": "Verified current-UI baseline HTML with <!-- @harpia-region:ID -->...<!-- @/harpia-region:ID --> markers" },
+                    "allowedRegions": { "type": "array", "items": { "type": "string" }, "description": "Region IDs permitted to change; any edit outside them fails closed" },
+                    "includeBaseline": { "type": "boolean", "default": true },
+                    "repoPath": { "type": "string" },
                     "variants": {
                         "type": "array",
                         "items": {
                             "type": "object",
-                            "required": ["name", "html"],
+                            "required": ["name"],
                             "properties": {
                                 "name": { "type": "string" },
                                 "description": { "type": "string" },
-                                "html": { "type": "string" }
+                                "html": { "type": "string" },
+                                "regionPatches": { "type": "object", "additionalProperties": { "type": "string" } },
+                                "scopedCss": { "type": "string" },
+                                "changedRegions": { "type": "array", "items": { "type": "string" } }
                             }
                         }
                     },
@@ -2346,6 +2448,66 @@ async fn execute_mcp_tool(
                 .await
             }
         }
+        "harpia_studio_ui_inspect" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "studio.ui.inspect",
+                args,
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_studio_ui_render_source" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "studio.ui.renderSource",
+                args,
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_studio_ui_capture_script" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "studio.ui.captureScript",
+                json!({}),
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_studio_ui_capture_url" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "studio.ui.captureUrl",
+                args,
+                None,
+                default_timeout,
+            )
+            .await
+        }
+        "harpia_studio_ui_verify_explore" => {
+            forward_mcp_rpc(
+                runtime,
+                url,
+                agent_name,
+                "studio.ui.verifyExplore",
+                args,
+                None,
+                default_timeout,
+            )
+            .await
+        }
         "harpia_studio_ui_lint" => {
             forward_mcp_rpc(
                 runtime,
@@ -2616,7 +2778,7 @@ mod tests {
         .await
         .expect("tools reply");
         let tool_list = tools["result"]["tools"].as_array().unwrap();
-        assert_eq!(tool_list.len(), 52);
+        assert_eq!(tool_list.len(), 57);
         for required_tool in [
             "harpia_collab_list_topics",
             "harpia_collab_get_feedback",
@@ -2624,6 +2786,11 @@ mod tests {
             "harpia_collab_resolve_annotation",
             "harpia_collab_wait_decision",
             "harpia_studio_playbook",
+            "harpia_studio_ui_inspect",
+            "harpia_studio_ui_render_source",
+            "harpia_studio_ui_capture_script",
+            "harpia_studio_ui_capture_url",
+            "harpia_studio_ui_verify_explore",
             "harpia_studio_ui_lint",
             "harpia_studio_ui_build_show",
             "harpia_studio_ui_build_explore",

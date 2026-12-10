@@ -1696,6 +1696,31 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "stage an isolated sandboxed HTML artifact preview on local loopback",
     ),
     (
+        "studio.draft.list",
+        AgentPolicyTier::AutoAllow,
+        "list private local Design Studio drafts and their rounds",
+    ),
+    (
+        "studio.draft.create",
+        AgentPolicyTier::WorkspaceScoped,
+        "save a private local Design Studio draft for interactive self-review before sharing",
+    ),
+    (
+        "studio.draft.updateAnnotations",
+        AgentPolicyTier::WorkspaceScoped,
+        "update local spatial area notes on a private Design Studio draft",
+    ),
+    (
+        "studio.draft.markShared",
+        AgentPolicyTier::WorkspaceScoped,
+        "link a private Design Studio draft to a shared Harpia Hub team topic",
+    ),
+    (
+        "studio.draft.delete",
+        AgentPolicyTier::WorkspaceScoped,
+        "delete a private local Design Studio draft",
+    ),
+    (
         "studio.playbook.get",
         AgentPolicyTier::AutoAllow,
         "read native Harpia UI Studio or Database Diagram workflow playbook",
@@ -1709,6 +1734,31 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "studio.ui.lint",
         AgentPolicyTier::AutoAllow,
         "run pure-Rust deterministic UI slop and craft linter on workspace files",
+    ),
+    (
+        "studio.ui.inspect",
+        AgentPolicyTier::AutoAllow,
+        "extract real design tokens, component graph, styles, icons, and region IDs from source",
+    ),
+    (
+        "studio.ui.renderSource",
+        AgentPolicyTier::WorkspaceScoped,
+        "compile live React/React Native components directly from source with optional virtual overrides",
+    ),
+    (
+        "studio.ui.captureScript",
+        AgentPolicyTier::AutoAllow,
+        "get live DOM + computed style + region-marker capture snippet for running web apps",
+    ),
+    (
+        "studio.ui.captureUrl",
+        AgentPolicyTier::WorkspaceScoped,
+        "capture a live local/web URL in headless Chromium into region-marked HTML",
+    ),
+    (
+        "studio.ui.verifyExplore",
+        AgentPolicyTier::AutoAllow,
+        "verify compiled UI Show/Explore artifact in headless Chromium for JS errors, icons, and layout leaks",
     ),
     (
         "studio.ui.wiring.snapshot",

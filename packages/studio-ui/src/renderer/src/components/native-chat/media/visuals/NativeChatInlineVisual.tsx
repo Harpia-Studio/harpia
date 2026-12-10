@@ -2,7 +2,7 @@ import { useAppStore } from '@/store/index'
 import { captureLinkOpenIntent } from '@/lib/links/placement/link-open-intent'
 import { beginLinkOpenRequest } from '@/lib/links/link-open-request'
 import { useContext, useEffect, useRef, useState } from 'react'
-import { MessagesSquare, SquareArrowOutUpRight } from 'lucide-react'
+import { MessagesSquare, SquareArrowOutUpRight, SquareDashedMousePointer } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTeamCollabStore } from '@/store/collab/team-collab-store'
 import { extractUiExploreVariants } from '@/store/collab/ui-explore-parser'
@@ -134,11 +134,46 @@ export function NativeChatInlineVisual({
   }
   const label = title ?? file
   const openLabel = t('components.native-chat.visualOpenInNewTab', 'Open in new tab')
+  const openWorkbenchLabel = t(
+    'components.native-chat.visualOpenDesignStudio',
+    'Work on design privately (Select Area & Refine with AI)'
+  )
   const sendToTeamLabel = t(
     'components.native-chat.visualSendToTeam',
     'Send artifact to Team Topic for decision'
   )
   const openShareModal = useTeamCollabStore((s) => s.openShareModal)
+  const createDraft = useTeamCollabStore((s) => s.createDraft)
+  const openDraftViewer = useTeamCollabStore((s) => s.openDraftViewer)
+
+  const handleOpenInDesignStudio = async (): Promise<void> => {
+    if (state.status !== 'ready') return
+    let html = state.document.html
+    try {
+      const prepared = await readNativeChatVisualShareRequest(owner, file)
+      const req = 'request' in prepared ? prepared.request : prepared
+      if (req.content) {
+        html = req.content
+      }
+    } catch {
+      // Fall back to the already-loaded inline HTML document.
+    }
+    const fileName = basename(state.document.path) || label
+    const draft = await createDraft({
+      title: fileName.replace(/\.html?$/i, '') || label,
+      groupKey: null,
+      kind: null,
+      html,
+      imageDataUrl: null,
+      sourcePath: state.document.path,
+      linkedSessionId: owner.sessionId,
+      manifestJson: null
+    })
+    if (draft) {
+      const initVariant = draft.kind === 'ui-explore' ? 1 : null
+      openDraftViewer(draft.id, initVariant)
+    }
+  }
 
   const handleSendVisualToTeam = async (): Promise<void> => {
     if (state.status !== 'ready') return
@@ -203,6 +238,21 @@ export function NativeChatInlineVisual({
             data-share-open={shareOpen}
             className="flex items-center justify-end gap-1 pb-1 transition-opacity can-hover:opacity-0 group-hover/visual:opacity-100 focus-within:opacity-100 data-[share-open=true]:opacity-100"
           >
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon-xs"
+                  aria-label={openWorkbenchLabel}
+                  onClick={() => void handleOpenInDesignStudio()}
+                >
+                  <SquareDashedMousePointer />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={4}>
+                {openWorkbenchLabel}
+              </TooltipContent>
+            </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button

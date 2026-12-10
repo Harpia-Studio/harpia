@@ -9,18 +9,31 @@ const MAX_DETECTED_VARIANTS = 6
 
 /**
  * Extracts divergent design direction labels from a `/ui-explore` HTML prototype
- * so sharing it to a Team Topic can pre-populate interactive decision options.
+ * so sharing it to a Team Topic (or opening it in the Private Design Studio) can
+ * pre-populate interactive variant switchers and decision options.
  */
-export function extractUiExploreVariants(html: string): CollabDecisionOptionInput[] {
+export function extractUiExploreVariants(
+  html: string,
+  options?: { includeBaseline?: boolean }
+): CollabDecisionOptionInput[] {
+  const includeBaseline = Boolean(options?.includeBaseline)
   const found: CollabDecisionOptionInput[] = []
   const seenLabels = new Set<string>()
+  const seenIndices = new Set<number>()
 
   const pushOption = (label: string, variantIndex: number, description?: string): void => {
-    const clean = label.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+    if (!includeBaseline && variantIndex === 0) return
+    if (seenIndices.has(variantIndex)) return
+    const clean = label
+      .replace(/<[^>]+>/g, '')
+      .replace(/^\d+\s*[.:-]\s*/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
     if (!clean || clean.length > 120) return
     const key = clean.toLowerCase()
     if (seenLabels.has(key)) return
     seenLabels.add(key)
+    seenIndices.add(variantIndex)
     found.push({
       id: `variant-${variantIndex}`,
       label: clean,
@@ -29,9 +42,66 @@ export function extractUiExploreVariants(html: string): CollabDecisionOptionInpu
     })
   }
 
-  // Pattern 1: data-variant-name / data-variant-label attributes
-  const dataLabelRegex = /data-variant(?:-(?:name|label|title))?=["']([^"']{2,100})["']/gi
+  // Pattern 0 (Canonical): Harpia's embedded JSON source manifest (zero false positives on bundled React JS).
+  const manifestMarker = '<script type="application/json" id="harpia-source-manifest">'
+  const manifestStart = html.indexOf(manifestMarker)
+  if (manifestStart !== -1) {
+    const bodyStart = manifestStart + manifestMarker.length
+    const bodyEnd = html.indexOf('</script>', bodyStart)
+    if (bodyEnd !== -1) {
+      try {
+        const parsed = JSON.parse(html.slice(bodyStart, bodyEnd)) as {
+          hasBaseline?: boolean
+          variants?: Array<{
+            index?: number
+            variantIndex?: number
+            name?: string
+            label?: string
+            description?: string | null
+          }>
+        }
+        if (Array.isArray(parsed.variants) && parsed.variants.length > 0) {
+          if (includeBaseline && parsed.hasBaseline) {
+            pushOption('Current (Baseline)', 0, 'Unmodified production baseline')
+          }
+          parsed.variants.forEach((v, idx) => {
+            const rawIdx =
+              typeof v.index === 'number'
+                ? v.index
+                : typeof v.variantIndex === 'number'
+                  ? v.variantIndex
+                  : idx + 1
+            const name = v.name ?? v.label ?? `Direction ${rawIdx}`
+            pushOption(name, rawIdx, v.description ?? undefined)
+          })
+          if (found.length >= 1) {
+            return found
+          }
+        }
+      } catch {
+        // Fall through to HTML attribute heuristics.
+      }
+    }
+  }
+
+  // Pattern 1: buttons with data-variant="0|1|2" or data-v="1|2" (explicit switcher UI).
+  const btnRegex = /<button[^>]*data-(?:variant|v)=["'](\d+)["'][^>]*>([\s\S]*?)<\/button>/gi
   let match: RegExpExecArray | null
+  while ((match = btnRegex.exec(html)) !== null && found.length < MAX_DETECTED_VARIANTS + 1) {
+    const num = Number.parseInt(match[1], 10)
+    if (Number.isFinite(num) && num >= 0) {
+      pushOption(match[2], num)
+    }
+  }
+  if (found.length >= 2) {
+    return found
+  }
+
+  // Pattern 2: data-variant-name / data-variant-label attributes.
+  found.length = 0
+  seenLabels.clear()
+  seenIndices.clear()
+  const dataLabelRegex = /data-variant(?:-(?:name|label|title))?=["']([^"']{2,100})["']/gi
   let idx = 1
   while ((match = dataLabelRegex.exec(html)) !== null && found.length < MAX_DETECTED_VARIANTS) {
     const candidate = match[1].trim()
@@ -44,9 +114,16 @@ export function extractUiExploreVariants(html: string): CollabDecisionOptionInpu
     return found
   }
 
-  // Pattern 2: JS array objects like { id: 1, name: "Dense Command", desc: "..." }
+  // Only run loose JS heuristics on non-bundled small/hand-authored explore artifacts (never on ui-show).
+  const head = html.length > 1024 ? html.slice(0, 1024) : html
+  if (head.includes('data-harpia-artifact="ui-show"')) {
+    return []
+  }
+
+  // Pattern 3: JS array objects like { id: 1, name: "Dense Command", desc: "..." }
   found.length = 0
   seenLabels.clear()
+  seenIndices.clear()
   const jsObjRegex =
     /\{\s*(?:[a-zA-Z_$][\w$]*\s*:\s*[^,}]+,\s*)*?(?:name|title|label)\s*:\s*['"]([^'"]{3,90})['"](?:\s*,\s*(?:desc|description|subtitle)\s*:\s*['"]([^'"]{3,160})['"])?/g
   idx = 1
@@ -58,24 +135,9 @@ export function extractUiExploreVariants(html: string): CollabDecisionOptionInpu
     return found
   }
 
-  // Pattern 3: buttons with data-variant="1" or data-v="1"
-  found.length = 0
-  seenLabels.clear()
-  const btnRegex = /<button[^>]*data-(?:variant|v)=["'](\d+)["'][^>]*>([\s\S]*?)<\/button>/gi
-  while ((match = btnRegex.exec(html)) !== null && found.length < MAX_DETECTED_VARIANTS) {
-    const num = Number.parseInt(match[1], 10)
-    if (Number.isFinite(num) && num >= 1) {
-      pushOption(match[2], num)
-    }
-  }
-  if (found.length >= 2) {
-    return found
-  }
-
   // Pattern 4: Detect generic /ui-explore switcher cues and offer 3 default directions
   const looksLikeExplore =
-    /variant|direction|\?v=1|data-variant|switcher/i.test(html) ||
-    /addEventListener\(['"]keydown['"]/.test(html)
+    /data-variant|\?v=1|ui-explore|picker-btn/i.test(html)
   if (looksLikeExplore) {
     return [
       { id: 'variant-1', label: 'Direction 1', description: null, variantIndex: 1 },
@@ -253,7 +315,7 @@ export function withInteractiveVariantBridge(
 
   const earlyHeadScript = `<script>(function(){var TOKEN=${JSON.stringify(safeToken)};window.__HARPIA_BRIDGE_TOKEN__=TOKEN;window.addEventListener('error',function(e){try{window.parent.postMessage({type:'harpia:artifact-error',bridgeToken:TOKEN,message:String(e&&e.message||'Script error'),line:Number(e&&e.lineno||0)},'*');}catch(_){}});window.addEventListener('unhandledrejection',function(e){try{var r=e&&e.reason;window.parent.postMessage({type:'harpia:artifact-error',bridgeToken:TOKEN,message:String(r&&r.message?r.message:r||'Unhandled promise rejection'),line:0},'*');}catch(_){}});})();</script>`
 
-  const bridge = `<script>(function(){var TOKEN=${JSON.stringify(safeToken)};var currentVariant=${safeInit};function buildSelector(el){if(!el||!el.tagName)return null;var colRow=el.closest?el.closest('[data-column]'):null;if(colRow){var dt=colRow.getAttribute('data-table');var dc=colRow.getAttribute('data-column');if(dt&&dc)return 'table:'+dt+'.'+dc;}var tbl=el.closest?el.closest('[data-table]'):null;if(tbl){var tn=tbl.getAttribute('data-table');if(tn)return 'table:'+tn;}var parts=[];var node=el;for(var d=0;d<4&&node&&node.nodeType===1;d++){var tag=node.tagName.toLowerCase();if(tag==='html'||tag==='body')break;var seg=tag;if(node.id&&/^[a-zA-Z0-9_-]{1,40}$/.test(node.id)){seg+='#'+node.id;parts.unshift(seg);break;}if(node.className&&typeof node.className==='string'){var cls=node.className.trim().split(/\\s+/).filter(function(c){return /^[a-zA-Z0-9_-]{1,32}$/.test(c);}).slice(0,2);if(cls.length)seg+='.'+cls.join('.');}parts.unshift(seg);node=node.parentElement;}return parts.join(' > ').slice(0,180)||null;}function extractText(el){if(!el)return null;var colRow=el.closest?el.closest('[data-column]'):null;var target=colRow||el;var txt=(target.innerText||target.getAttribute&&target.getAttribute('aria-label')||target.getAttribute&&target.getAttribute('placeholder')||'').replace(/\\s+/g,' ').trim();return txt?txt.slice(0,180):null;}function selectVariant(n){if(!n)return;currentVariant=n;var target=document.querySelector('[data-variant="'+n+'"],[data-v="'+n+'"],button[data-index="'+(n-1)+'"]');if(target&&typeof target.click==='function'){target.click();return;}window.dispatchEvent(new KeyboardEvent('keydown',{key:String(n),code:'Digit'+n,bubbles:true}));}window.addEventListener('message',function(e){if(!e||!e.data||typeof e.data!=='object')return;if(e.data.type==='harpia:select-variant'){selectVariant(Number(e.data.variant));return;}if(e.data.type==='harpia:inspect-rect'){if(document.documentElement&&document.documentElement.getAttribute('data-harpia-artifact')==='ui-explore')return;var cx=Math.max(0,Math.min(window.innerWidth-1,(Number(e.data.xRatio)||0)*window.innerWidth));var cy=Math.max(0,Math.min(window.innerHeight-1,(Number(e.data.yRatio)||0)*window.innerHeight));var el=document.elementFromPoint(cx,cy);window.parent.postMessage({type:'harpia:inspect-result',bridgeToken:TOKEN,reqId:e.data.reqId,domSelector:buildSelector(el),elementTag:el&&el.tagName?el.tagName.toLowerCase():null,elementText:extractText(el),detectedVariant:currentVariant||null},'*');}});document.addEventListener('click',function(e){var btn=e.target&&e.target.closest?e.target.closest('[data-variant],[data-v]'):null;if(btn){var raw=btn.getAttribute('data-variant')||btn.getAttribute('data-v');var n=Number.parseInt(raw||'',10);if(Number.isFinite(n)&&n>=1&&n<=9){currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}}},true);window.addEventListener('keydown',function(e){if(e.key>='1'&&e.key<='9'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){var tag=e.target&&e.target.tagName?e.target.tagName.toLowerCase():'';if(tag==='input'||tag==='textarea'||tag==='select')return;var n=Number.parseInt(e.key,10);currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}});if(${safeInit}>0){window.addEventListener('load',function(){setTimeout(function(){selectVariant(${safeInit});},60);});}})();</script>`
+  const bridge = `<script>(function(){var TOKEN=${JSON.stringify(safeToken)};var currentVariant=${safeInit};function buildSelector(el){if(!el||!el.tagName)return null;var colRow=el.closest?el.closest('[data-column]'):null;if(colRow){var dt=colRow.getAttribute('data-table');var dc=colRow.getAttribute('data-column');if(dt&&dc)return 'table:'+dt+'.'+dc;}var tbl=el.closest?el.closest('[data-table]'):null;if(tbl){var tn=tbl.getAttribute('data-table');if(tn)return 'table:'+tn;}var parts=[];var node=el;for(var d=0;d<5&&node&&node.nodeType===1;d++){var tag=node.tagName.toLowerCase();if(tag==='html'||tag==='body')break;var seg=tag;var region=node.getAttribute&&node.getAttribute('data-harpia-region');if(region){seg+='[region='+region+']';var srcFile=node.getAttribute('data-harpia-source-file');if(srcFile)seg+='[file='+srcFile+']';parts.unshift(seg);break;}if(node.id&&/^[a-zA-Z0-9_-]{1,40}$/.test(node.id)){seg+='#'+node.id;parts.unshift(seg);break;}if(node.className&&typeof node.className==='string'){var cls=node.className.trim().split(/\\s+/).filter(function(c){return /^[a-zA-Z0-9_-]{1,32}$/.test(c);}).slice(0,2);if(cls.length)seg+='.'+cls.join('.');}parts.unshift(seg);node=node.parentElement;}return parts.join(' > ').slice(0,220)||null;}function extractText(el){if(!el)return null;var colRow=el.closest?el.closest('[data-column]'):null;var target=colRow||el;var txt=(target.innerText||target.getAttribute&&target.getAttribute('aria-label')||target.getAttribute&&target.getAttribute('placeholder')||'').replace(/\\s+/g,' ').trim();return txt?txt.slice(0,180):null;}function selectVariant(n){if(!Number.isFinite(n)||n<0)return;currentVariant=n;var target=document.querySelector('button[data-variant="'+n+'"],button[data-v="'+n+'"],[role="tab"][data-variant="'+n+'"]'+(n>0?',button[data-index="'+(n-1)+'"]':''));if(target&&typeof target.click==='function'){target.click();return;}window.dispatchEvent(new KeyboardEvent('keydown',{key:String(n),code:'Digit'+n,bubbles:true}));}window.addEventListener('message',function(e){if(!e||!e.data||typeof e.data!=='object')return;if(e.data.type==='harpia:select-variant'){selectVariant(Number(e.data.variant));return;}if(e.data.type==='harpia:inspect-rect'){if(document.documentElement&&document.documentElement.getAttribute('data-harpia-artifact')==='ui-explore')return;var cx=Math.max(0,Math.min(window.innerWidth-1,(Number(e.data.xRatio)||0)*window.innerWidth));var cy=Math.max(0,Math.min(window.innerHeight-1,(Number(e.data.yRatio)||0)*window.innerHeight));var el=document.elementFromPoint(cx,cy);window.parent.postMessage({type:'harpia:inspect-result',bridgeToken:TOKEN,reqId:e.data.reqId,domSelector:buildSelector(el),elementTag:el&&el.tagName?el.tagName.toLowerCase():null,elementText:extractText(el),detectedVariant:Number.isFinite(currentVariant)?currentVariant:null},'*');}});document.addEventListener('click',function(e){var btn=e.target&&e.target.closest?e.target.closest('[data-variant],[data-v]'):null;if(btn){var raw=btn.getAttribute('data-variant')||btn.getAttribute('data-v');var n=Number.parseInt(raw||'',10);if(Number.isFinite(n)&&n>=0&&n<=9){currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}}},true);window.addEventListener('keydown',function(e){if(e.key>='0'&&e.key<='9'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){var tag=e.target&&e.target.tagName?e.target.tagName.toLowerCase():'';if(tag==='input'||tag==='textarea'||tag==='select')return;var n=Number.parseInt(e.key,10);currentVariant=n;window.parent.postMessage({type:'harpia:variant-changed',bridgeToken:TOKEN,variant:n},'*');}});if(${safeInit}>0){window.addEventListener('load',function(){setTimeout(function(){selectVariant(${safeInit});},60);});}})();</script>`
 
   let out = html
   // Scan only the leading 4KB for <head> instead of lowercasing the entire multi-hundred-KB document.
@@ -334,6 +396,9 @@ export function formatDesignFeedbackPrompt(args: {
   annotations: CollabAnnotationRecord[]
   mode: 'revise' | 'implement'
   extraDirection?: string
+  isPrivateDraft?: boolean
+  roundNumber?: number
+  sourcePath?: string | null
 }): string {
   const {
     topicTitle,
@@ -342,15 +407,24 @@ export function formatDesignFeedbackPrompt(args: {
     decision,
     annotations,
     mode,
-    extraDirection
+    extraDirection,
+    isPrivateDraft = false,
+    roundNumber,
+    sourcePath
   } = args
-  const lines: string[] = [
-    artifactKind === 'db'
+  const header = isPrivateDraft
+    ? artifactKind === 'db'
+      ? `[Harpia Design Studio (Private Draft${roundNumber ? ` R${roundNumber}` : ''}) - Database Schema: "${topicTitle}"]`
+      : `[Harpia Design Studio (Private Draft${roundNumber ? ` R${roundNumber}` : ''}) - UI Refinement: "${topicTitle}"]`
+    : artifactKind === 'db'
       ? `[Harpia Collab Database Schema Feedback - Topic: "${topicTitle}"]`
       : `[Harpia Collab Design Feedback - Topic: "${topicTitle}"]`
-  ]
+  const lines: string[] = [header]
   if (artifactTitle) {
     lines.push(`Artifact: ${artifactTitle}`)
+  }
+  if (sourcePath) {
+    lines.push(`Source artifact path: ${sourcePath}`)
   }
   if (decision) {
     const choice = decision.selectedOptionLabel ?? decision.customAnswer ?? 'Pending'
@@ -392,7 +466,9 @@ export function formatDesignFeedbackPrompt(args: {
   if (artifactKind === 'db') {
     if (mode === 'revise') {
       lines.push(
-        'Action: Stay in schema design mode (Harpia native db-diagram). Update the schema spec addressing every table/column spatial note above, regenerate the interactive ERD or Before/After Diff via harpia_studio_db_diagram (do not write final DB migrations yet), and share it back to the Team topic for approval.'
+        isPrivateDraft
+          ? `Action: Stay in private schema draft mode (do NOT pass shareTopicId yet). Update the schema spec addressing every table/column spatial note and owner direction above, regenerate the interactive ERD or Before/After Diff via harpia_studio_db_diagram using the SAME title ("${topicTitle}") so it lands as Round ${(roundNumber ?? 1) + 1} in the Design Studio, and wait for the owner to approve or send to the team.`
+          : 'Action: Stay in schema design mode (Harpia native db-diagram). Update the schema spec addressing every table/column spatial note above, regenerate the interactive ERD or Before/After Diff via harpia_studio_db_diagram (do not write final DB migrations yet), and share it back to the Team topic for approval.'
       )
     } else {
       lines.push(
@@ -401,7 +477,9 @@ export function formatDesignFeedbackPrompt(args: {
     }
   } else if (mode === 'revise') {
     lines.push(
-      'Action: Stay in exploration mode (Harpia native ui-explore Round N+1). Generate an updated interactive HTML prototype via harpia_studio_ui_build_explore addressing every spatial area note above (do not modify production code yet), and share it back to the Team topic for final approval.'
+      isPrivateDraft
+        ? `Action: Stay in private Design Studio draft mode (do NOT pass shareTopicId and do NOT modify production source files on disk yet). Apply ONLY the requested changes in the spatial area notes and owner direction above (preserve untouched regions/components verbatim using fileOverrides in harpia_studio_ui_render_source or baseHtml + allowedRegions + regionPatches in harpia_studio_ui_build_explore), and render Round ${(roundNumber ?? 1) + 1} using the SAME title ("${topicTitle}") so it opens directly inside the owner's Design Studio workbench.`
+        : 'Action: Stay in exploration mode (Harpia native ui-explore Round N+1). Generate an updated interactive HTML prototype via harpia_studio_ui_build_explore addressing every spatial area note above (do not modify production code yet), and share it back to the Team topic for final approval.'
     )
   } else {
     lines.push(

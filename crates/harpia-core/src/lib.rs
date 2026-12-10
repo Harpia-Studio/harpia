@@ -30,6 +30,8 @@ pub mod ssh_wsl;
 pub mod stats;
 pub mod storage;
 pub mod telemetry;
+pub mod ui_icons;
+pub mod ui_source_fidelity;
 pub mod ui_studio;
 pub mod updater;
 pub mod watcher;
@@ -269,6 +271,7 @@ pub struct HarpiaRuntime {
     agent_control: Arc<crate::agent_control::AgentControlEngine>,
     preview_server_base_url: Arc<RwLock<Option<String>>>,
     staged_previews: Arc<Mutex<std::collections::VecDeque<StagedPreviewEntry>>>,
+    studio_drafts: Arc<Mutex<Option<Vec<harpia_protocol::StudioDraftRecord>>>>,
     event_tx: tokio::sync::broadcast::Sender<PushEvent>,
     event_seq: Arc<AtomicU64>,
 }
@@ -335,6 +338,7 @@ impl HarpiaRuntime {
             agent_control: Arc::new(crate::agent_control::AgentControlEngine::new()),
             preview_server_base_url: Arc::new(RwLock::new(None)),
             staged_previews: Arc::new(Mutex::new(std::collections::VecDeque::new())),
+            studio_drafts: Arc::new(Mutex::new(None)),
             event_tx,
             event_seq: Arc::new(AtomicU64::new(0)),
         }
@@ -1265,6 +1269,7 @@ impl HarpiaRuntime {
                 | "studio.playbook.list"
                 | "studio.playbook.get"
                 | "studio.ui.breakFixtures"
+                | "studio.ui.captureScript"
                 | "hub.host.status"
                 | "hub.pq.status"
         )
@@ -2130,6 +2135,13 @@ impl HarpiaRuntime {
             "studio.playbook.get" => self.handle_studio_playbook_get(req),
             "studio.skills.sync" => self.handle_studio_skills_sync(req),
             "studio.ui.lint" => self.handle_studio_ui_lint(req),
+            "studio.ui.inspect" => self.handle_studio_ui_inspect(req),
+            "studio.ui.renderSource" => self.handle_studio_ui_render_source(req),
+            "studio.ui.captureScript" => {
+                serialize_ok(req.id, &ui_source_fidelity::live_dom_capture_script())
+            }
+            "studio.ui.captureUrl" => self.handle_studio_ui_capture_url(req),
+            "studio.ui.verifyExplore" => self.handle_studio_ui_verify_explore(req),
             "studio.ui.wiring.snapshot" => self.handle_studio_ui_wiring_snapshot(req),
             "studio.ui.wiring.compare" => self.handle_studio_ui_wiring_compare(req),
             "studio.ui.breakFixtures" => serialize_ok(req.id, &ui_studio::break_ui_fixtures()),
@@ -2139,6 +2151,11 @@ impl HarpiaRuntime {
             "studio.db.diff" => self.handle_studio_db_diff(req),
             "studio.db.renderDiagram" => self.handle_studio_db_render_diagram(req),
             "studio.preview.stage" => self.handle_studio_preview_stage(req),
+            "studio.draft.list" => self.handle_studio_draft_list(req),
+            "studio.draft.create" => self.handle_studio_draft_create(req),
+            "studio.draft.updateAnnotations" => self.handle_studio_draft_update_annotations(req),
+            "studio.draft.markShared" => self.handle_studio_draft_mark_shared(req),
+            "studio.draft.delete" => self.handle_studio_draft_delete(req),
             "vault.status" => match self.vault() {
                 Ok(v) => serialize_ok(req.id, &v.status()),
                 Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
@@ -6433,6 +6450,199 @@ impl HarpiaRuntime {
         }
     }
 
+    fn handle_studio_ui_inspect(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::UiInspectParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for studio.ui.inspect: {err}"),
+                );
+            }
+        };
+        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        match ui_source_fidelity::inspect_ui_source(&root, &params) {
+            Ok(bp) => serialize_ok(req.id, &bp),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        }
+    }
+
+    fn handle_studio_ui_render_source(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::UiRenderSourceParams = match serde_json::from_value(req.params)
+        {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for studio.ui.renderSource: {err}"),
+                );
+            }
+        };
+        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        let mut built = match ui_source_fidelity::render_source_artifact(&root, &params) {
+            Ok(b) => b,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
+        if let Some(ref topic_id) = params.share_topic_id {
+            let (kind_label, options) = if params.variants.is_empty() {
+                (
+                    "Live Source UI preview",
+                    vec![
+                        harpia_protocol::CollabDecisionOptionInput {
+                            id: None,
+                            label: "Looks great (Approve)".to_owned(),
+                            description: Some("Approve this UI direction as shown".to_owned()),
+                            variant_index: None,
+                        },
+                        harpia_protocol::CollabDecisionOptionInput {
+                            id: None,
+                            label: "Needs changes (see area notes)".to_owned(),
+                            description: Some(
+                                "Request revisions using spatial area notes".to_owned(),
+                            ),
+                            variant_index: None,
+                        },
+                    ],
+                )
+            } else {
+                (
+                    "Live Source UI variations",
+                    params
+                        .variants
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, v)| harpia_protocol::CollabDecisionOptionInput {
+                            id: None,
+                            label: v.name.clone(),
+                            description: v.description.clone(),
+                            variant_index: Some(u32::try_from(idx + 1).unwrap_or(1)),
+                        })
+                        .collect(),
+                )
+            };
+            match self.share_studio_artifact_to_collab(
+                topic_id,
+                &built.title,
+                kind_label,
+                &built.html,
+                params.ask_decision,
+                params.decision_question.clone(),
+                options,
+            ) {
+                Ok((msg_id, dec_id)) => {
+                    built.shared_message_id = Some(msg_id);
+                    built.shared_decision_id = dec_id;
+                }
+                Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            }
+        }
+        let draft_kind = if params.variants.is_empty() {
+            "ui-show"
+        } else {
+            "ui-explore"
+        };
+        let _ = self.record_studio_draft(
+            harpia_protocol::CreateStudioDraftParams {
+                title: built.title.clone(),
+                group_key: None,
+                kind: Some(draft_kind.to_owned()),
+                html: Some(built.html.clone()),
+                image_data_url: None,
+                source_path: built.out_path.clone(),
+                linked_session_id: None,
+                manifest_json: built.manifest_json.clone(),
+            },
+            params.share_topic_id.clone(),
+            built.shared_message_id.clone(),
+        );
+        serialize_ok(req.id, &built)
+    }
+
+    fn handle_studio_ui_capture_url(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::UiCaptureUrlParams = match serde_json::from_value(req.params) {
+            Ok(p) => p,
+            Err(err) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    format!("invalid params for studio.ui.captureUrl: {err}"),
+                );
+            }
+        };
+        let root = self.resolve_studio_root(None);
+        let mut built = match ui_source_fidelity::capture_live_url(&root, &params) {
+            Ok(b) => b,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
+        if let Some(ref topic_id) = params.share_topic_id {
+            let options = vec![
+                harpia_protocol::CollabDecisionOptionInput {
+                    id: None,
+                    label: "Looks great (Approve)".to_owned(),
+                    description: Some("Approve this captured UI as baseline".to_owned()),
+                    variant_index: None,
+                },
+                harpia_protocol::CollabDecisionOptionInput {
+                    id: None,
+                    label: "Needs changes (see area notes)".to_owned(),
+                    description: Some("Request revisions using spatial area notes".to_owned()),
+                    variant_index: None,
+                },
+            ];
+            match self.share_studio_artifact_to_collab(
+                topic_id,
+                &built.title,
+                "Captured Live UI",
+                &built.html,
+                params.ask_decision,
+                params.decision_question.clone(),
+                options,
+            ) {
+                Ok((msg_id, dec_id)) => {
+                    built.shared_message_id = Some(msg_id);
+                    built.shared_decision_id = dec_id;
+                }
+                Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+            }
+        }
+        let _ = self.record_studio_draft(
+            harpia_protocol::CreateStudioDraftParams {
+                title: built.title.clone(),
+                group_key: None,
+                kind: Some("ui-show".to_owned()),
+                html: Some(built.html.clone()),
+                image_data_url: None,
+                source_path: built.out_path.clone(),
+                linked_session_id: None,
+                manifest_json: built.manifest_json.clone(),
+            },
+            params.share_topic_id.clone(),
+            built.shared_message_id.clone(),
+        );
+        serialize_ok(req.id, &built)
+    }
+
+    fn handle_studio_ui_verify_explore(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::UiVerifyExploreParams =
+            match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for studio.ui.verifyExplore: {err}"),
+                    );
+                }
+            };
+        let root = self.resolve_studio_root(None);
+        match ui_source_fidelity::verify_explore_artifact(&root, &params) {
+            Ok(report) => serialize_ok(req.id, &report),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        }
+    }
+
     fn handle_studio_ui_wiring_snapshot(&self, req: RpcRequest) -> RpcResponse {
         let params: harpia_protocol::UiWiringSnapshotParams =
             serde_json::from_value(req.params).unwrap_or_default();
@@ -6517,6 +6727,20 @@ impl HarpiaRuntime {
                 Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
             }
         }
+        let _ = self.record_studio_draft(
+            harpia_protocol::CreateStudioDraftParams {
+                title: built.title.clone(),
+                group_key: None,
+                kind: Some("ui-show".to_owned()),
+                html: Some(built.html.clone()),
+                image_data_url: None,
+                source_path: built.out_path.clone(),
+                linked_session_id: None,
+                manifest_json: built.manifest_json.clone(),
+            },
+            params.share_topic_id.clone(),
+            built.shared_message_id.clone(),
+        );
         serialize_ok(req.id, &built)
     }
 
@@ -6564,6 +6788,20 @@ impl HarpiaRuntime {
                 Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
             }
         }
+        let _ = self.record_studio_draft(
+            harpia_protocol::CreateStudioDraftParams {
+                title: built.title.clone(),
+                group_key: None,
+                kind: Some("ui-explore".to_owned()),
+                html: Some(built.html.clone()),
+                image_data_url: None,
+                source_path: built.out_path.clone(),
+                linked_session_id: None,
+                manifest_json: built.manifest_json.clone(),
+            },
+            params.share_topic_id.clone(),
+            built.shared_message_id.clone(),
+        );
         serialize_ok(req.id, &built)
     }
 
@@ -6664,7 +6902,388 @@ impl HarpiaRuntime {
                 Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
             }
         }
+        let draft_kind = if rendered.mode == "diff" {
+            "db-diff"
+        } else {
+            "db-diagram"
+        };
+        let _ = self.record_studio_draft(
+            harpia_protocol::CreateStudioDraftParams {
+                title: rendered.title.clone(),
+                group_key: None,
+                kind: Some(draft_kind.to_owned()),
+                html: Some(rendered.html.clone()),
+                image_data_url: None,
+                source_path: rendered.out_path.clone(),
+                linked_session_id: None,
+                manifest_json: None,
+            },
+            params.share_topic_id.clone(),
+            rendered.shared_message_id.clone(),
+        );
         serialize_ok(req.id, &rendered)
+    }
+
+    fn studio_drafts_path(&self) -> Result<PathBuf, String> {
+        Ok(self.active_profile_dir()?.join("studio-drafts.json"))
+    }
+
+    fn normalize_draft_group_key(raw: &str) -> String {
+        let lower = raw.trim().to_ascii_lowercase();
+        let trimmed = lower
+            .split(" - round ")
+            .next()
+            .unwrap_or(&lower)
+            .split(" (r")
+            .next()
+            .unwrap_or(&lower)
+            .trim();
+        let mut slug = String::new();
+        let mut last_dash = false;
+        for ch in trimmed.chars() {
+            if ch.is_ascii_alphanumeric() {
+                slug.push(ch);
+                last_dash = false;
+            } else if !last_dash && !slug.is_empty() {
+                slug.push('-');
+                last_dash = true;
+            }
+        }
+        let slug = slug.trim_matches('-').to_owned();
+        if slug.is_empty() {
+            "design-draft".to_owned()
+        } else {
+            slug
+        }
+    }
+
+    fn detect_draft_kind(explicit: Option<&str>, html: Option<&str>, has_image: bool) -> String {
+        if let Some(k) = explicit
+            && !k.trim().is_empty()
+        {
+            return k.trim().to_owned();
+        }
+        if let Some(doc) = html {
+            let head = if doc.len() > 1024 { &doc[..1024] } else { doc };
+            if head.contains("data-harpia-artifact=\"db-diagram\"") {
+                return if head.contains("data-db-mode=\"diff\"") {
+                    "db-diff".to_owned()
+                } else {
+                    "db-diagram".to_owned()
+                };
+            }
+            if head.contains("data-harpia-artifact=\"ui-explore\"") {
+                return "ui-explore".to_owned();
+            }
+            if head.contains("data-harpia-artifact=\"ui-show\"") {
+                return "ui-show".to_owned();
+            }
+            return "generic".to_owned();
+        }
+        if has_image {
+            "image".to_owned()
+        } else {
+            "generic".to_owned()
+        }
+    }
+
+    fn load_studio_drafts_into(&self, slot: &mut Option<Vec<harpia_protocol::StudioDraftRecord>>) {
+        if slot.is_some() {
+            return;
+        }
+        let loaded = self
+            .studio_drafts_path()
+            .ok()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|raw| {
+                serde_json::from_str::<Vec<harpia_protocol::StudioDraftRecord>>(&raw).ok()
+            })
+            .unwrap_or_default();
+        *slot = Some(loaded);
+    }
+
+    fn persist_studio_drafts(&self, drafts: &[harpia_protocol::StudioDraftRecord]) {
+        let Ok(path) = self.studio_drafts_path() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let Ok(json) = serde_json::to_vec(drafts) else {
+            return;
+        };
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, &json).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            }
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
+    fn record_studio_draft(
+        &self,
+        params: harpia_protocol::CreateStudioDraftParams,
+        shared_topic_id: Option<String>,
+        shared_message_id: Option<String>,
+    ) -> Result<harpia_protocol::StudioDraftRecord, String> {
+        let title = params.title.trim();
+        let title = if title.is_empty() {
+            "Untitled Design Draft".to_owned()
+        } else {
+            title.to_owned()
+        };
+        let group_key = params
+            .group_key
+            .as_deref()
+            .map(Self::normalize_draft_group_key)
+            .unwrap_or_else(|| Self::normalize_draft_group_key(&title));
+
+        let mut html = params.html.filter(|s| !s.trim().is_empty());
+        let image_data_url = params.image_data_url.filter(|s| !s.trim().is_empty());
+        if html.is_none()
+            && image_data_url.is_none()
+            && let Some(ref sp) = params.source_path
+        {
+            let trimmed = sp.trim();
+            if !trimmed.is_empty() {
+                let raw_path = PathBuf::from(trimmed);
+                let resolved = if raw_path.is_absolute() {
+                    raw_path
+                } else {
+                    self.resolve_studio_root(None).join(raw_path)
+                };
+                if let Ok(content) = std::fs::read_to_string(&resolved)
+                    && content.len() <= 8 * 1024 * 1024
+                {
+                    html = Some(content);
+                }
+            }
+        }
+        if html.is_none() && image_data_url.is_none() {
+            return Err("draft requires html, imageDataUrl, or readable sourcePath".to_owned());
+        }
+        if let Some(ref h) = html
+            && h.len() > 8 * 1024 * 1024
+        {
+            return Err("draft HTML exceeds 8 MiB limit".to_owned());
+        }
+
+        let kind = Self::detect_draft_kind(
+            params.kind.as_deref(),
+            html.as_deref(),
+            image_data_url.is_some(),
+        );
+        let now = i64::try_from(crate::storage::now_ms()).unwrap_or(i64::MAX);
+
+        let draft = {
+            let mut guard = self
+                .studio_drafts
+                .lock()
+                .map_err(|_| "studio drafts lock poisoned".to_owned())?;
+            self.load_studio_drafts_into(&mut guard);
+            let list = guard.get_or_insert_with(Vec::new);
+            let next_round = list
+                .iter()
+                .filter(|d| d.group_key == group_key)
+                .map(|d| d.round_number)
+                .max()
+                .unwrap_or(0)
+                + 1;
+            let rec = harpia_protocol::StudioDraftRecord {
+                id: format!("sd_{}", uuid::Uuid::new_v4().simple()),
+                group_key,
+                round_number: next_round,
+                title,
+                kind,
+                html,
+                image_data_url,
+                source_path: params.source_path,
+                linked_session_id: params.linked_session_id,
+                manifest_json: params.manifest_json,
+                annotations: Vec::new(),
+                shared_topic_id,
+                shared_message_id,
+                created_at_ms: now,
+                updated_at_ms: now,
+            };
+            list.insert(0, rec.clone());
+            if list.len() > 30 {
+                list.truncate(30);
+            }
+            self.persist_studio_drafts(list);
+            rec
+        };
+
+        if let Ok(val) = serde_json::to_value(&draft) {
+            self.emit_event("studio.draft.created", val);
+        }
+        Ok(draft)
+    }
+
+    fn handle_studio_draft_list(&self, req: RpcRequest) -> RpcResponse {
+        let drafts = match self.studio_drafts.lock() {
+            Ok(mut guard) => {
+                self.load_studio_drafts_into(&mut guard);
+                guard.clone().unwrap_or_default()
+            }
+            Err(_) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InternalError,
+                    "studio drafts lock poisoned".to_owned(),
+                );
+            }
+        };
+        serialize_ok(req.id, &drafts)
+    }
+
+    fn handle_studio_draft_create(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::CreateStudioDraftParams =
+            match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for studio.draft.create: {err}"),
+                    );
+                }
+            };
+        match self.record_studio_draft(params, None, None) {
+            Ok(draft) => serialize_ok(req.id, &draft),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        }
+    }
+
+    fn handle_studio_draft_update_annotations(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::UpdateStudioDraftAnnotationsParams =
+            match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for studio.draft.updateAnnotations: {err}"),
+                    );
+                }
+            };
+        let updated = match self.studio_drafts.lock() {
+            Ok(mut guard) => {
+                self.load_studio_drafts_into(&mut guard);
+                let list = guard.get_or_insert_with(Vec::new);
+                let Some(entry) = list.iter_mut().find(|d| d.id == params.id) else {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("studio draft '{}' not found", params.id),
+                    );
+                };
+                entry.annotations = params.annotations;
+                entry.updated_at_ms = i64::try_from(crate::storage::now_ms()).unwrap_or(i64::MAX);
+                let cloned = entry.clone();
+                self.persist_studio_drafts(list);
+                cloned
+            }
+            Err(_) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InternalError,
+                    "studio drafts lock poisoned".to_owned(),
+                );
+            }
+        };
+        if let Ok(val) = serde_json::to_value(&updated) {
+            self.emit_event("studio.draft.changed", val);
+        }
+        serialize_ok(req.id, &updated)
+    }
+
+    fn handle_studio_draft_mark_shared(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::MarkStudioDraftSharedParams =
+            match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for studio.draft.markShared: {err}"),
+                    );
+                }
+            };
+        let updated = match self.studio_drafts.lock() {
+            Ok(mut guard) => {
+                self.load_studio_drafts_into(&mut guard);
+                let list = guard.get_or_insert_with(Vec::new);
+                let Some(entry) = list.iter_mut().find(|d| d.id == params.id) else {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("studio draft '{}' not found", params.id),
+                    );
+                };
+                entry.shared_topic_id = Some(params.topic_id);
+                entry.shared_message_id = params.message_id;
+                entry.updated_at_ms = i64::try_from(crate::storage::now_ms()).unwrap_or(i64::MAX);
+                let cloned = entry.clone();
+                self.persist_studio_drafts(list);
+                cloned
+            }
+            Err(_) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InternalError,
+                    "studio drafts lock poisoned".to_owned(),
+                );
+            }
+        };
+        if let Ok(val) = serde_json::to_value(&updated) {
+            self.emit_event("studio.draft.changed", val);
+        }
+        serialize_ok(req.id, &updated)
+    }
+
+    fn handle_studio_draft_delete(&self, req: RpcRequest) -> RpcResponse {
+        let params: harpia_protocol::DeleteStudioDraftParams =
+            match serde_json::from_value(req.params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid params for studio.draft.delete: {err}"),
+                    );
+                }
+            };
+        let removed = match self.studio_drafts.lock() {
+            Ok(mut guard) => {
+                self.load_studio_drafts_into(&mut guard);
+                let list = guard.get_or_insert_with(Vec::new);
+                let before = list.len();
+                list.retain(|d| d.id != params.id);
+                let did_remove = list.len() < before;
+                if did_remove {
+                    self.persist_studio_drafts(list);
+                }
+                did_remove
+            }
+            Err(_) => {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InternalError,
+                    "studio drafts lock poisoned".to_owned(),
+                );
+            }
+        };
+        if removed {
+            self.emit_event(
+                "studio.draft.changed",
+                serde_json::json!({ "deletedId": params.id }),
+            );
+        }
+        serialize_ok(req.id, &removed)
     }
 
     fn handle_studio_preview_stage(&self, req: RpcRequest) -> RpcResponse {
@@ -7942,6 +8561,144 @@ mod tests {
             assert!(settings_path.ends_with("claude-settings.json"));
             assert!(std::path::Path::new(settings_path).is_file());
         }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn studio_private_drafts_auto_record_rounds_persist_annotations_and_mark_shared() {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-studio-drafts-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.clone());
+        let mut rx = rt.subscribe_events();
+
+        let make_req = |id: &str, method: &str, params: serde_json::Value| RpcRequest {
+            id: id.to_owned(),
+            method: method.to_owned(),
+            params,
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        };
+
+        // Round 1 via studio.ui.buildShow WITHOUT shareTopicId -> auto-saved as private draft!
+        let show_r1 = rt.handle_rpc(make_req(
+            "r1",
+            "studio.ui.buildShow",
+            serde_json::json!({
+                "title": "Mobile Packages",
+                "templateHtml": "<div data-harpia-region=\"header\">Packages R1</div>"
+            }),
+        ));
+        assert!(show_r1.ok, "buildShow R1 failed: {:?}", show_r1.error);
+
+        // Round 2 with the same title -> auto-increments roundNumber to 2 under same groupKey!
+        let show_r2 = rt.handle_rpc(make_req(
+            "r2",
+            "studio.ui.buildShow",
+            serde_json::json!({
+                "title": "Mobile Packages - Round 2",
+                "templateHtml": "<div data-harpia-region=\"header\">Packages R2</div>"
+            }),
+        ));
+        assert!(show_r2.ok, "buildShow R2 failed: {:?}", show_r2.error);
+
+        // Confirm studio.draft.created push events fired.
+        let mut draft_events = 0usize;
+        while let Ok(ev) = rx.try_recv() {
+            if ev.topic == "studio.draft.created" {
+                draft_events += 1;
+            }
+        }
+        assert_eq!(draft_events, 2);
+
+        // List drafts -> newest first, R2 and R1 sharing the same groupKey.
+        let list_res = rt.handle_rpc(make_req("list", "studio.draft.list", serde_json::json!({})));
+        assert!(list_res.ok);
+        let drafts: Vec<harpia_protocol::StudioDraftRecord> =
+            serde_json::from_value(list_res.result.unwrap_or(serde_json::Value::Null))
+                .unwrap_or_default();
+        assert_eq!(drafts.len(), 2);
+        assert_eq!(drafts[0].round_number, 2);
+        assert_eq!(drafts[1].round_number, 1);
+        assert_eq!(drafts[0].group_key, "mobile-packages");
+        assert_eq!(drafts[1].group_key, "mobile-packages");
+        assert!(drafts[0].shared_topic_id.is_none());
+
+        // Persist private spatial annotation on R2.
+        let r2_id = drafts[0].id.clone();
+        let ann_res = rt.handle_rpc(make_req(
+            "ann",
+            "studio.draft.updateAnnotations",
+            serde_json::json!({
+                "id": r2_id,
+                "annotations": [{
+                    "id": "da_1",
+                    "topicId": "draft:mobile-packages",
+                    "messageId": r2_id,
+                    "attachmentId": r2_id,
+                    "number": 1,
+                    "kind": "region",
+                    "variantIndex": null,
+                    "variantLabel": null,
+                    "viewportPreset": "mobile",
+                    "x": 0.1,
+                    "y": 0.2,
+                    "width": 0.5,
+                    "height": 0.15,
+                    "domSelector": "div[region=header]",
+                    "elementTag": "div",
+                    "elementText": "Packages R2",
+                    "comment": "Tighten top margin",
+                    "authorMemberId": "self",
+                    "authorName": "Joao",
+                    "status": "open",
+                    "resolvedByName": null,
+                    "resolvedAtMs": null,
+                    "createdAtMs": 1000,
+                    "updatedAtMs": 1000
+                }]
+            }),
+        ));
+        assert!(ann_res.ok, "updateAnnotations failed: {:?}", ann_res.error);
+
+        // Mark R2 shared to a Team Topic.
+        let share_res = rt.handle_rpc(make_req(
+            "share",
+            "studio.draft.markShared",
+            serde_json::json!({
+                "id": drafts[0].id,
+                "topicId": "top_kermit_1",
+                "messageId": "msg_1"
+            }),
+        ));
+        assert!(share_res.ok);
+
+        // Re-open runtime from disk -> annotations and shared link persisted cleanly!
+        let rt2 = HarpiaRuntime::new(AppChannel::Dev, base.clone());
+        let reload = rt2.handle_rpc(make_req(
+            "reload",
+            "studio.draft.list",
+            serde_json::json!({}),
+        ));
+        assert!(reload.ok);
+        let reloaded: Vec<harpia_protocol::StudioDraftRecord> =
+            serde_json::from_value(reload.result.unwrap_or(serde_json::Value::Null))
+                .unwrap_or_default();
+        assert_eq!(reloaded.len(), 2);
+        assert_eq!(reloaded[0].annotations.len(), 1);
+        assert_eq!(reloaded[0].annotations[0].comment, "Tighten top margin");
+        assert_eq!(reloaded[0].shared_topic_id.as_deref(), Some("top_kermit_1"));
+
+        // Delete R1.
+        let del = rt2.handle_rpc(make_req(
+            "del",
+            "studio.draft.delete",
+            serde_json::json!({ "id": drafts[1].id }),
+        ));
+        assert!(del.ok);
+        assert_eq!(del.result, Some(serde_json::json!(true)));
 
         let _ = std::fs::remove_dir_all(&base);
     }

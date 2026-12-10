@@ -5,7 +5,8 @@ import type {
   CollabDecisionAnsweredEvent,
   CollabMessageRecord,
   CollabTopicRecord,
-  PushEvent
+  PushEvent,
+  StudioDraftRecord
 } from '@harpia/protocol'
 import { useAppStore } from '@/store/index'
 import {
@@ -39,6 +40,7 @@ export function TeamCollabBridge(): React.JSX.Element {
 
   useEffect(() => {
     void useHarpiaHubStore.getState().initialize()
+    void useTeamCollabStore.getState().loadDrafts()
   }, [])
 
   // Single deduplicated hydration effect whenever Hub initialization completes,
@@ -60,6 +62,52 @@ export function TeamCollabBridge(): React.JSX.Element {
 
   useEffect(() => {
     const handleCollabEvent = (ev: PushEvent): void => {
+      if (ev.topic === 'studio.draft.created' || ev.topic === 'studio.draft.changed') {
+        const payload = ev.payload as StudioDraftRecord | { deletedId?: string }
+        const collab = useTeamCollabStore.getState()
+        const prevViewer = collab.viewerState
+        const prevDraft =
+          prevViewer?.mode === 'draft'
+            ? collab.drafts.find((d) => d.id === prevViewer.draftId) ?? null
+            : null
+        collab.applyDraftEvent(payload)
+
+        if (ev.topic === 'studio.draft.created' && 'id' in payload && payload.id) {
+          const created = payload
+          const initVariant = created.kind === 'ui-explore' ? 1 : null
+          // If the user is already working on this same design group in the Design Studio,
+          // seamlessly advance to the new Round R{n} in place!
+          if (
+            prevViewer?.mode === 'draft' &&
+            prevDraft &&
+            prevDraft.groupKey === created.groupKey &&
+            prevDraft.id !== created.id
+          ) {
+            collab.openDraftViewer(created.id, initVariant)
+            toast.success(`Round R${created.roundNumber} ready: ${created.title}`, {
+              description: 'Updated live in your Design Studio workbench.'
+            })
+          } else if (!created.sharedTopicId) {
+            toast.info(
+              created.roundNumber > 1
+                ? `Design draft R${created.roundNumber} ready: ${created.title}`
+                : `Private design draft ready: ${created.title}`,
+              {
+                description:
+                  'Inspect, select areas, drop notes, and refine with AI before sending to your team.',
+                duration: 10000,
+                action: {
+                  label: 'Open Design Studio',
+                  onClick: () => {
+                    useTeamCollabStore.getState().openDraftViewer(created.id, initVariant)
+                  }
+                }
+              }
+            )
+          }
+        }
+        return
+      }
       if (ev.topic === 'collab.member.changed') {
         void useTeamCollabStore.getState().hydrate()
         void useHarpiaHubStore.getState().refreshTeamAdmin()
@@ -237,6 +285,8 @@ export function TeamCollabBridge(): React.JSX.Element {
       unsubs.push(transport.subscribe('collab.message.created', handleCollabEvent))
       unsubs.push(transport.subscribe('collab.decision.answered', handleCollabEvent))
       unsubs.push(transport.subscribe('collab.annotation.changed', handleCollabEvent))
+      unsubs.push(transport.subscribe('studio.draft.created', handleCollabEvent))
+      unsubs.push(transport.subscribe('studio.draft.changed', handleCollabEvent))
     }
 
     return () => {

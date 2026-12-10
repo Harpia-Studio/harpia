@@ -11,8 +11,10 @@ import type {
   CollabTopicRecord,
   CreateCollabAnnotationParams,
   CreateCollabTopicParams,
+  CreateStudioDraftParams,
   HarpiaTransport,
   SendCollabMessageParams,
+  StudioDraftRecord,
   TeamMemberRecord,
   UpdateCollabAnnotationParams,
   UpdateCollabTopicParams,
@@ -24,6 +26,7 @@ import { useHarpiaHubStore } from '../hub/harpia-hub-store'
 
 export interface ShareToTeamDraft {
   sourceLabel?: string
+  sourceDraftId?: string | null
   body: string
   attachments: CollabAttachmentInput[]
   suggestedQuestion?: string
@@ -31,6 +34,20 @@ export interface ShareToTeamDraft {
   linkedSessionId?: string | null
   defaultAutoResume?: boolean
 }
+
+export type ArtifactViewerState =
+  | {
+      mode: 'team'
+      topicId: string
+      message: CollabMessageRecord
+      attachmentId: string
+      initialVariant?: number | null
+    }
+  | {
+      mode: 'draft'
+      draftId: string
+      initialVariant?: number | null
+    }
 
 let transportOverride: HarpiaTransport | null = null
 
@@ -62,6 +79,8 @@ async function callCollabRpc<T>(method: string, params: unknown = {}): Promise<T
 export interface TeamCollabState {
   members: TeamMemberRecord[]
   topics: CollabTopicRecord[]
+  drafts: StudioDraftRecord[]
+  draftsHydrated: boolean
   activeTopicId: string | null
   messagesByTopic: Record<string, CollabMessageRecord[]>
   annotationsByMessage: Record<string, CollabAnnotationRecord[]>
@@ -69,14 +88,23 @@ export interface TeamCollabState {
   hydrated: boolean
   error: string | null
   shareDraft: ShareToTeamDraft | null
-  viewerState: {
-    topicId: string
-    message: CollabMessageRecord
-    attachmentId: string
-    initialVariant?: number | null
-  } | null
+  viewerState: ArtifactViewerState | null
 
   hydrate: (workspaceId?: string | null) => Promise<void>
+  loadDrafts: () => Promise<StudioDraftRecord[]>
+  createDraft: (params: CreateStudioDraftParams) => Promise<StudioDraftRecord | null>
+  updateDraftAnnotations: (
+    draftId: string,
+    annotations: CollabAnnotationRecord[]
+  ) => Promise<StudioDraftRecord | null>
+  markDraftShared: (
+    draftId: string,
+    topicId: string,
+    messageId?: string | null
+  ) => Promise<StudioDraftRecord | null>
+  deleteDraft: (draftId: string) => Promise<boolean>
+  openDraftViewer: (draftId: string, initialVariant?: number | null) => void
+  applyDraftEvent: (payload: StudioDraftRecord | { deletedId?: string }) => void
   upsertMember: (params: UpsertTeamMemberParams) => Promise<TeamMemberRecord | null>
   deleteMember: (id: string) => Promise<boolean>
   createTopic: (params: CreateCollabTopicParams) => Promise<CollabTopicRecord | null>
@@ -149,6 +177,8 @@ function isHubRealtimeSynced(): boolean {
 export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
   members: [],
   topics: [],
+  drafts: [],
+  draftsHydrated: false,
   activeTopicId: null,
   messagesByTopic: {},
   annotationsByMessage: {},
@@ -157,6 +187,106 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
   error: null,
   shareDraft: null,
   viewerState: null,
+
+  loadDrafts: async () => {
+    const transport = resolveCollabTransport()
+    if (!transport) return get().drafts
+    try {
+      const list = await transport.call<StudioDraftRecord[]>('studio.draft.list', {})
+      const safe = Array.isArray(list) ? list : []
+      set({ drafts: safe, draftsHydrated: true })
+      return safe
+    } catch {
+      return get().drafts
+    }
+  },
+
+  createDraft: async (params) => {
+    const transport = resolveCollabTransport()
+    if (!transport) return null
+    const created = await transport.call<StudioDraftRecord>('studio.draft.create', params)
+    if (!created) return null
+    get().applyDraftEvent(created)
+    return created
+  },
+
+  updateDraftAnnotations: async (draftId, annotations) => {
+    // Optimistically update local state immediately for zero-latency pin/region placement.
+    set((s) => ({
+      drafts: s.drafts.map((d) =>
+        d.id === draftId ? { ...d, annotations, updatedAtMs: Date.now() } : d
+      )
+    }))
+    const transport = resolveCollabTransport()
+    if (!transport) {
+      return get().drafts.find((d) => d.id === draftId) ?? null
+    }
+    const updated = await transport.call<StudioDraftRecord>('studio.draft.updateAnnotations', {
+      id: draftId,
+      annotations
+    })
+    if (updated) {
+      get().applyDraftEvent(updated)
+    }
+    return updated
+  },
+
+  markDraftShared: async (draftId, topicId, messageId = null) => {
+    set((s) => ({
+      drafts: s.drafts.map((d) =>
+        d.id === draftId
+          ? { ...d, sharedTopicId: topicId, sharedMessageId: messageId, updatedAtMs: Date.now() }
+          : d
+      )
+    }))
+    const transport = resolveCollabTransport()
+    if (!transport) {
+      return get().drafts.find((d) => d.id === draftId) ?? null
+    }
+    const updated = await transport.call<StudioDraftRecord>('studio.draft.markShared', {
+      id: draftId,
+      topicId,
+      messageId
+    })
+    if (updated) {
+      get().applyDraftEvent(updated)
+    }
+    return updated
+  },
+
+  deleteDraft: async (draftId) => {
+    const transport = resolveCollabTransport()
+    if (!transport) return false
+    const deleted = await transport.call<boolean>('studio.draft.delete', { id: draftId })
+    if (deleted) {
+      get().applyDraftEvent({ deletedId: draftId })
+    }
+    return Boolean(deleted)
+  },
+
+  openDraftViewer: (draftId, initialVariant = null) => {
+    set({ viewerState: { mode: 'draft', draftId, initialVariant } })
+  },
+
+  applyDraftEvent: (payload) => {
+    if ('deletedId' in payload && payload.deletedId) {
+      const deletedId = payload.deletedId
+      set((s) => ({
+        drafts: s.drafts.filter((d) => d.id !== deletedId),
+        viewerState:
+          s.viewerState?.mode === 'draft' && s.viewerState.draftId === deletedId
+            ? null
+            : s.viewerState
+      }))
+      return
+    }
+    const draft = payload as StudioDraftRecord
+    if (!draft?.id) return
+    set((s) => ({
+      drafts: upsertById(s.drafts, draft, true).sort((a, b) => b.createdAtMs - a.createdAtMs),
+      draftsHydrated: true
+    }))
+  },
 
   hydrate: async (workspaceId) => {
     const hubConn = useHarpiaHubStore.getState().connection
@@ -364,7 +494,7 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
         msg.decision?.id === decision.id ? { ...msg, decision } : msg
       )
       const viewer =
-        s.viewerState && s.viewerState.topicId === decision.topicId
+        s.viewerState?.mode === 'team' && s.viewerState.topicId === decision.topicId
           ? {
               ...s.viewerState,
               message:
@@ -438,7 +568,7 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
         msg.decision?.id === decision.id ? { ...msg, decision } : msg
       )
       const viewer =
-        s.viewerState && s.viewerState.topicId === decision.topicId
+        s.viewerState?.mode === 'team' && s.viewerState.topicId === decision.topicId
           ? {
               ...s.viewerState,
               message:
@@ -532,7 +662,7 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
   closeShareModal: () => set({ shareDraft: null }),
 
   openArtifactViewer: (topicId, message, attachmentId, initialVariant = null) => {
-    set({ viewerState: { topicId, message, attachmentId, initialVariant } })
+    set({ viewerState: { mode: 'team', topicId, message, attachmentId, initialVariant } })
     const cacheKey = `${topicId}:${message.id}`
     const age = Date.now() - (annotationsFetchedAt.get(cacheKey) ?? 0)
     const hasCached = Object.prototype.hasOwnProperty.call(get().annotationsByMessage, message.id)
@@ -597,7 +727,7 @@ export const useTeamCollabStore = create<TeamCollabState>((set, get) => ({
         }
       })
       const viewer =
-        s.viewerState && s.viewerState.topicId === event.topicId
+        s.viewerState?.mode === 'team' && s.viewerState.topicId === event.topicId
           ? {
               ...s.viewerState,
               message: updated.find((m) => m.id === s.viewerState?.message.id) ?? s.viewerState.message

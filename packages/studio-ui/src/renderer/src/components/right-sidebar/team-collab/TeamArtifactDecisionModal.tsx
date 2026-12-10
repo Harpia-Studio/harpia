@@ -8,7 +8,9 @@ import {
   Eye,
   EyeOff,
   Layers,
+  Lock,
   MessageSquarePlus,
+  MessagesSquare,
   Monitor,
   MousePointer2,
   RefreshCw,
@@ -26,8 +28,9 @@ import type { CollabAnnotationRecord, CollabMessageRecord } from '@harpia/protoc
 import { cn } from '@/lib/class-names'
 import { useTeamCollabStore } from '@/store/collab/team-collab-store'
 import {
-  formatDesignFeedbackPrompt,
   detectStudioArtifactKind,
+  extractUiExploreVariants,
+  formatDesignFeedbackPrompt,
   getCachedStagedPreviewUrl,
   getDistinctVariantOptions,
   getSessionBridgeToken,
@@ -67,19 +70,25 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
   const viewerState = useTeamCollabStore((s) => s.viewerState)
   const topics = useTeamCollabStore((s) => s.topics)
   const members = useTeamCollabStore((s) => s.members)
+  const drafts = useTeamCollabStore((s) => s.drafts)
   const activeTopicMessages = useTeamCollabStore((s) =>
-    s.viewerState ? (s.messagesByTopic[s.viewerState.topicId] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES
+    s.viewerState?.mode === 'team'
+      ? (s.messagesByTopic[s.viewerState.topicId] ?? EMPTY_MESSAGES)
+      : EMPTY_MESSAGES
   )
   const activeMessageAnnotations = useTeamCollabStore((s) =>
-    s.viewerState
+    s.viewerState?.mode === 'team'
       ? (s.annotationsByMessage[s.viewerState.message.id] ?? EMPTY_ANNOTATIONS)
       : EMPTY_ANNOTATIONS
   )
   const openArtifactViewer = useTeamCollabStore((s) => s.openArtifactViewer)
+  const openDraftViewer = useTeamCollabStore((s) => s.openDraftViewer)
+  const openShareModal = useTeamCollabStore((s) => s.openShareModal)
   const closeArtifactViewer = useTeamCollabStore((s) => s.closeArtifactViewer)
   const createAnnotation = useTeamCollabStore((s) => s.createAnnotation)
   const updateAnnotation = useTeamCollabStore((s) => s.updateAnnotation)
   const deleteAnnotation = useTeamCollabStore((s) => s.deleteAnnotation)
+  const updateDraftAnnotations = useTeamCollabStore((s) => s.updateDraftAnnotations)
   const markDecisionResumed = useTeamCollabStore((s) => s.markDecisionResumed)
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
@@ -109,54 +118,117 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
   // Co-working with AI panel state
   const [excludedNoteIds, setExcludedNoteIds] = useState<Record<string, boolean>>({})
   const [extraAiDirection, setExtraAiDirection] = useState('')
+  const [selectedAiSessionId, setSelectedAiSessionId] = useState<string>('')
   const [sendingToAi, setSendingToAi] = useState<'revise' | 'implement' | null>(null)
   const [artifactScriptError, setArtifactScriptError] = useState<string | null>(null)
 
-  const attachment = useMemo(() => {
-    if (!viewerState) return null
+  const isDraftMode = viewerState?.mode === 'draft'
+  const teamViewer = viewerState?.mode === 'team' ? viewerState : null
+
+  const activeDraft = useMemo(() => {
+    if (viewerState?.mode !== 'draft') return null
+    return drafts.find((d) => d.id === viewerState.draftId) ?? null
+  }, [viewerState, drafts])
+
+  const teamAttachment = useMemo(() => {
+    if (!teamViewer) return null
     return (
-      viewerState.message.attachments.find((a) => a.id === viewerState.attachmentId) ??
-      viewerState.message.attachments.find(
+      teamViewer.message.attachments.find((a) => a.id === teamViewer.attachmentId) ??
+      teamViewer.message.attachments.find(
         (a) => a.kind === 'html-artifact' || a.kind === 'image'
       ) ??
       null
     )
-  }, [viewerState])
+  }, [teamViewer])
 
-  const topic = useMemo(
-    () => (viewerState ? topics.find((t) => t.id === viewerState.topicId) ?? null : null),
-    [topics, viewerState]
-  )
-
-  const topicArtifactRounds = useMemo(() => {
-    if (!viewerState) return []
-    const rounds: Array<{
-      roundNumber: number
-      message: typeof viewerState.message
-      attachmentId: string
-      title: string
-      htmlContent: string | null
-    }> = []
-    for (const msg of activeTopicMessages) {
-      for (const att of msg.attachments) {
-        if (att.kind === 'html-artifact' || att.kind === 'image') {
-          rounds.push({
-            roundNumber: rounds.length + 1,
-            message: msg,
-            attachmentId: att.id,
-            title: att.title,
-            htmlContent: att.kind === 'html-artifact' ? (att.content ?? null) : null
-          })
-        }
+  const attachment = useMemo(() => {
+    if (teamAttachment) {
+      return {
+        id: teamAttachment.id,
+        kind: teamAttachment.kind,
+        title: teamAttachment.title,
+        content: teamAttachment.content ?? null,
+        url: teamAttachment.url ?? null,
+        sourcePath: teamAttachment.sourcePath ?? null
       }
     }
-    return rounds
-  }, [activeTopicMessages, viewerState])
+    if (activeDraft) {
+      return {
+        id: activeDraft.id,
+        kind: activeDraft.html ? ('html-artifact' as const) : ('image' as const),
+        title: activeDraft.title,
+        content: activeDraft.html ?? activeDraft.imageDataUrl ?? null,
+        url: activeDraft.imageDataUrl ?? null,
+        sourcePath: activeDraft.sourcePath ?? null
+      }
+    }
+    return null
+  }, [teamAttachment, activeDraft])
+
+  const topic = useMemo(
+    () => (teamViewer ? topics.find((t) => t.id === teamViewer.topicId) ?? null : null),
+    [topics, teamViewer]
+  )
+
+  const artifactRounds = useMemo(() => {
+    if (teamViewer) {
+      const rounds: Array<{
+        key: string
+        roundNumber: number
+        title: string
+        htmlContent: string | null
+        isCurrent: boolean
+        onOpen: () => void
+      }> = []
+      for (const msg of activeTopicMessages) {
+        for (const att of msg.attachments) {
+          if (att.kind === 'html-artifact' || att.kind === 'image') {
+            const roundNumber = rounds.length + 1
+            rounds.push({
+              key: `${msg.id}-${att.id}`,
+              roundNumber,
+              title: att.title,
+              htmlContent: att.kind === 'html-artifact' ? (att.content ?? null) : null,
+              isCurrent: msg.id === teamViewer.message.id && att.id === attachment?.id,
+              onOpen: () => openArtifactViewer(teamViewer.topicId, msg, att.id, activeVariant)
+            })
+          }
+        }
+      }
+      return rounds
+    }
+    if (activeDraft) {
+      return drafts
+        .filter((d) => d.groupKey === activeDraft.groupKey)
+        .sort((a, b) => a.roundNumber - b.roundNumber)
+        .map((d) => ({
+          key: d.id,
+          roundNumber: d.roundNumber,
+          title: d.title,
+          htmlContent: d.html ?? null,
+          isCurrent: d.id === activeDraft.id,
+          onOpen: () => openDraftViewer(d.id, activeVariant)
+        }))
+    }
+    return []
+  }, [
+    teamViewer,
+    activeTopicMessages,
+    attachment?.id,
+    activeDraft,
+    drafts,
+    openArtifactViewer,
+    openDraftViewer,
+    activeVariant
+  ])
 
   const allMessageAnnotations = useMemo(() => {
     if (!viewerState || !attachment) return EMPTY_ANNOTATIONS
+    if (viewerState.mode === 'draft') {
+      return activeDraft?.annotations ?? EMPTY_ANNOTATIONS
+    }
     return activeMessageAnnotations.filter((a) => a.attachmentId === attachment.id)
-  }, [activeMessageAnnotations, viewerState, attachment])
+  }, [activeMessageAnnotations, viewerState, attachment, activeDraft])
 
   const openAnnotations = useMemo(
     () => allMessageAnnotations.filter((a) => a.status === 'open'),
@@ -194,14 +266,23 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
     })
   }, [allMessageAnnotations, notesFilter, onlyActiveVariantNotes, activeVariant])
 
+  const viewerKey =
+    viewerState?.mode === 'draft'
+      ? `draft:${viewerState.draftId}`
+      : viewerState?.mode === 'team'
+        ? `team:${viewerState.message.id}:${viewerState.attachmentId}`
+        : ''
+
   useEffect(() => {
     setActiveVariant(viewerState?.initialVariant ?? null)
+    setMode('interact')
     setDraftSelection(null)
     setDraftComment('')
     setSelectedAnnotationId(null)
     setExcludedNoteIds({})
     setArtifactScriptError(null)
-  }, [viewerState?.message.id, viewerState?.attachmentId, viewerState?.initialVariant])
+    setRailTab('review')
+  }, [viewerKey, viewerState?.initialVariant])
 
   // Listen for authenticated postMessage events from our sandboxed artifact bridge.
   useEffect(() => {
@@ -220,7 +301,7 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
       }
       if (data.type === 'harpia:variant-changed') {
         const v = Number(data.variant)
-        if (Number.isInteger(v) && v >= 1 && v <= 9) {
+        if (Number.isInteger(v) && v >= 0 && v <= 9) {
           setActiveVariant(v)
         }
         return
@@ -283,10 +364,22 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [viewerState, draftSelection, closeArtifactViewer])
 
-  const distinctVariantOptions = useMemo(
-    () => getDistinctVariantOptions(viewerState?.message.decision?.options),
-    [viewerState?.message.decision?.options]
-  )
+  const distinctVariantOptions = useMemo(() => {
+    const fromDecision = getDistinctVariantOptions(teamViewer?.message.decision?.options)
+    if (fromDecision.length >= 2) return fromDecision
+    if (attachment?.kind === 'html-artifact' && attachment.content) {
+      const extracted = extractUiExploreVariants(attachment.content, { includeBaseline: true })
+      if (extracted.length >= 2) {
+        return extracted.map((o, idx) => ({
+          id: o.id ?? `variant-${o.variantIndex ?? idx + 1}`,
+          label: o.label,
+          description: o.description ?? null,
+          variantIndex: o.variantIndex ?? idx + 1
+        }))
+      }
+    }
+    return []
+  }, [teamViewer?.message.decision?.options, attachment?.kind, attachment?.content])
 
   const bridgedHtml = useMemo(() => {
     if (!attachment || attachment.kind !== 'html-artifact' || !attachment.content) {
@@ -383,10 +476,12 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
 
   if (!viewerState || !attachment) return null
 
-  const decision = viewerState.message.decision
+  const decision = teamViewer?.message.decision ?? null
   const variantOptions = distinctVariantOptions
   const activeVariantLabel =
     variantOptions.find((o) => o.variantIndex === activeVariant)?.label ?? null
+  const liveSessions = getActiveHarpiaRuntimeClient()?.agentSessions.listLiveSessions() ?? []
+  const selfMember = members.find((m) => m.isSelf) ?? null
 
   const getRelativePoint = (clientX: number, clientY: number): { x: number; y: number } | null => {
     const el = stageSurfaceRef.current
@@ -489,30 +584,67 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
     if (!draftSelection || !draftComment.trim()) return
     setSavingNote(true)
     try {
-      const created = await createAnnotation({
-        topicId: viewerState.topicId,
-        messageId: viewerState.message.id,
-        attachmentId: attachment.id,
-        kind: draftSelection.kind,
-        x: draftSelection.x,
-        y: draftSelection.y,
-        width: draftSelection.width,
-        height: draftSelection.height,
-        variantIndex: activeVariant,
-        variantLabel: activeVariantLabel,
-        viewportPreset: viewport,
-        domSelector: draftSelection.domSelector,
-        elementText: draftSelection.elementText,
-        comment: draftComment.trim(),
-        authorMemberId: null,
-        authorName: null
-      })
-      if (created) {
+      if (isDraftMode && activeDraft) {
+        const now = Date.now()
+        const nextNum =
+          activeDraft.annotations.reduce((max, a) => Math.max(max, a.number), 0) + 1
+        const created: CollabAnnotationRecord = {
+          id: `da_${now}_${Math.random().toString(16).slice(2, 8)}`,
+          topicId: `draft:${activeDraft.groupKey}`,
+          messageId: activeDraft.id,
+          attachmentId: activeDraft.id,
+          number: nextNum,
+          kind: draftSelection.kind,
+          variantIndex: activeVariant,
+          variantLabel: activeVariantLabel,
+          viewportPreset: viewport,
+          x: draftSelection.x,
+          y: draftSelection.y,
+          width: draftSelection.width,
+          height: draftSelection.height,
+          domSelector: draftSelection.domSelector,
+          elementTag: null,
+          elementText: draftSelection.elementText,
+          comment: draftComment.trim(),
+          authorMemberId: selfMember?.id ?? 'self',
+          authorName: selfMember?.name ?? 'You',
+          status: 'open',
+          resolvedByName: null,
+          resolvedAtMs: null,
+          createdAtMs: now,
+          updatedAtMs: now
+        }
+        await updateDraftAnnotations(activeDraft.id, [...activeDraft.annotations, created])
         setDraftSelection(null)
         setDraftComment('')
         setSelectedAnnotationId(created.id)
-        setRailTab('notes')
-        toast.success(`Added area note #${created.number}`)
+        toast.success(`Added private area note #${created.number}`)
+      } else if (teamViewer) {
+        const created = await createAnnotation({
+          topicId: teamViewer.topicId,
+          messageId: teamViewer.message.id,
+          attachmentId: attachment.id,
+          kind: draftSelection.kind,
+          x: draftSelection.x,
+          y: draftSelection.y,
+          width: draftSelection.width,
+          height: draftSelection.height,
+          variantIndex: activeVariant,
+          variantLabel: activeVariantLabel,
+          viewportPreset: viewport,
+          domSelector: draftSelection.domSelector,
+          elementText: draftSelection.elementText,
+          comment: draftComment.trim(),
+          authorMemberId: null,
+          authorName: null
+        })
+        if (created) {
+          setDraftSelection(null)
+          setDraftComment('')
+          setSelectedAnnotationId(created.id)
+          setRailTab('notes')
+          toast.success(`Added area note #${created.number}`)
+        }
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to save area note')
@@ -539,6 +671,22 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
   const handleToggleResolveAnnotation = async (ann: CollabAnnotationRecord): Promise<void> => {
     try {
       const nextStatus = ann.status === 'resolved' ? 'open' : 'resolved'
+      if (isDraftMode && activeDraft) {
+        const now = Date.now()
+        const nextList = activeDraft.annotations.map((item) =>
+          item.id === ann.id
+            ? {
+                ...item,
+                status: nextStatus as 'open' | 'resolved',
+                resolvedByName: nextStatus === 'resolved' ? (selfMember?.name ?? 'You') : null,
+                resolvedAtMs: nextStatus === 'resolved' ? now : null,
+                updatedAtMs: now
+              }
+            : item
+        )
+        await updateDraftAnnotations(activeDraft.id, nextList)
+        return
+      }
       await updateAnnotation({
         id: ann.id,
         comment: null,
@@ -552,9 +700,19 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
 
   const handleDeleteAnnotation = async (ann: CollabAnnotationRecord): Promise<void> => {
     try {
-      await deleteAnnotation(ann.id, viewerState.message.id)
-      if (selectedAnnotationId === ann.id) {
-        setSelectedAnnotationId(null)
+      if (isDraftMode && activeDraft) {
+        const nextList = activeDraft.annotations.filter((item) => item.id !== ann.id)
+        await updateDraftAnnotations(activeDraft.id, nextList)
+        if (selectedAnnotationId === ann.id) {
+          setSelectedAnnotationId(null)
+        }
+        return
+      }
+      if (teamViewer) {
+        await deleteAnnotation(ann.id, teamViewer.message.id)
+        if (selectedAnnotationId === ann.id) {
+          setSelectedAnnotationId(null)
+        }
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not delete note')
@@ -563,32 +721,55 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
 
   const selectedNotesForAi = openAnnotations.filter((a) => !excludedNoteIds[a.id])
 
+  const resolveAiTargetSessionId = (): string | null => {
+    const runtimeClient = getActiveHarpiaRuntimeClient()
+    if (!runtimeClient) return null
+    if (selectedAiSessionId && runtimeClient.agentSessions.hasSession(selectedAiSessionId)) {
+      return selectedAiSessionId
+    }
+    const candidateSession =
+      decision?.linkedSessionId ?? topic?.linkedSessionId ?? activeDraft?.linkedSessionId ?? null
+    if (candidateSession && runtimeClient.agentSessions.hasSession(candidateSession)) {
+      return candidateSession
+    }
+    return runtimeClient.agentSessions.listLiveSessions()[0]?.sessionId ?? null
+  }
+
   const handleWorkWithAi = async (aiMode: 'revise' | 'implement'): Promise<void> => {
     const runtimeClient = getActiveHarpiaRuntimeClient()
     if (!runtimeClient) {
       toast.error('No active AI runtime available')
       return
     }
-    const candidateSession =
-      decision?.linkedSessionId ?? topic?.linkedSessionId ?? null
-    const targetSessionId =
-      candidateSession && runtimeClient.agentSessions.hasSession(candidateSession)
-        ? candidateSession
-        : runtimeClient.agentSessions.listLiveSessions()[0]?.sessionId
+    const targetSessionId = resolveAiTargetSessionId()
     if (!targetSessionId) {
-      toast.error('Open an AI chat session first to work on this feedback')
+      toast.error('Open an AI chat session first to work on this design')
+      return
+    }
+    if (
+      isDraftMode &&
+      aiMode === 'revise' &&
+      selectedNotesForAi.length === 0 &&
+      !extraAiDirection.trim()
+    ) {
+      toast.error('Drop an area note or write what you want the AI to refine first')
       return
     }
     const artKind = detectStudioArtifactKind(attachment.content)
     const isDbArtifact = artKind === 'db-diagram' || artKind === 'db-diff'
     const prompt = formatDesignFeedbackPrompt({
-      topicTitle: topic?.title ?? 'Design Review',
+      topicTitle: isDraftMode
+        ? (activeDraft?.title ?? attachment.title)
+        : (topic?.title ?? 'Design Review'),
       artifactTitle: attachment.title,
       artifactKind: isDbArtifact ? 'db' : 'ui',
       decision,
       annotations: selectedNotesForAi,
       mode: aiMode,
-      extraDirection: extraAiDirection
+      extraDirection: extraAiDirection,
+      isPrivateDraft: isDraftMode,
+      roundNumber: activeDraft?.roundNumber,
+      sourcePath: attachment.sourcePath
     })
     setSendingToAi(aiMode)
     try {
@@ -601,13 +782,17 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
       }
       setExtraAiDirection('')
       toast.success(
-        isDbArtifact
+        isDraftMode
           ? aiMode === 'revise'
-            ? 'Sent schema notes to AI to revise Database Diagram'
-            : 'Sent approved schema to AI to generate migrations & entities'
-          : aiMode === 'revise'
-            ? 'Sent feedback to AI to generate Next Round (UI Explore)'
-            : 'Sent approved feedback to AI to implement in code'
+            ? `Sent refinement to AI - Round R${(activeDraft?.roundNumber ?? 1) + 1} will appear right here when ready`
+            : 'Sent design to AI to implement in production code'
+          : isDbArtifact
+            ? aiMode === 'revise'
+              ? 'Sent schema notes to AI to revise Database Diagram'
+              : 'Sent approved schema to AI to generate migrations & entities'
+            : aiMode === 'revise'
+              ? 'Sent feedback to AI to generate Next Round (UI Explore)'
+              : 'Sent approved feedback to AI to implement in code'
       )
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not send feedback to AI')
@@ -619,13 +804,18 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
   const handleCopyAiBrief = async (): Promise<void> => {
     const artKind = detectStudioArtifactKind(attachment.content)
     const brief = formatDesignFeedbackPrompt({
-      topicTitle: topic?.title ?? 'Design Review',
+      topicTitle: isDraftMode
+        ? (activeDraft?.title ?? attachment.title)
+        : (topic?.title ?? 'Design Review'),
       artifactTitle: attachment.title,
       artifactKind: artKind === 'db-diagram' || artKind === 'db-diff' ? 'db' : 'ui',
       decision,
       annotations: selectedNotesForAi,
-      mode: decision?.verdict === 'revise' ? 'revise' : 'implement',
-      extraDirection: extraAiDirection
+      mode: isDraftMode ? 'revise' : decision?.verdict === 'revise' ? 'revise' : 'implement',
+      extraDirection: extraAiDirection,
+      isPrivateDraft: isDraftMode,
+      roundNumber: activeDraft?.roundNumber,
+      sourcePath: attachment.sourcePath
     })
     try {
       await navigator.clipboard.writeText(brief)
@@ -633,6 +823,74 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
     } catch {
       toast.error('Clipboard access unavailable')
     }
+  }
+
+  const handleSendDraftToTeam = (): void => {
+    if (!activeDraft || !attachment) return
+    const html = attachment.kind === 'html-artifact' ? (attachment.content ?? '') : ''
+    const detectedOptions = html ? extractUiExploreVariants(html, { includeBaseline: false }) : []
+    const artKind = detectStudioArtifactKind(html)
+    const isDb = artKind === 'db-diagram' || artKind === 'db-diff'
+    openShareModal({
+      sourceLabel: activeDraft.title,
+      sourceDraftId: activeDraft.id,
+      body: isDb
+        ? `Please review the database schema "${activeDraft.title}" and drop notes on any table or column before we generate migrations.`
+        : detectedOptions.length >= 2
+          ? `Please review "${activeDraft.title}" and pick the direction we should build (use Select Area to pin specific tweaks).`
+          : `Please review "${activeDraft.title}" in Spatial Review and approve or drop area notes for revisions.`,
+      attachments: [
+        {
+          kind: attachment.kind,
+          title: activeDraft.title,
+          mimeType: attachment.kind === 'html-artifact' ? 'text/html' : 'image/png',
+          url: attachment.kind === 'image' ? (attachment.url ?? null) : null,
+          artifactId: null,
+          content: attachment.content,
+          sourcePath: activeDraft.sourcePath ?? null
+        }
+      ],
+      suggestedQuestion:
+        detectedOptions.length >= 2
+          ? `Which direction from "${activeDraft.title}" should we build?`
+          : isDb
+            ? `Approve database schema "${activeDraft.title}" or request table/column changes?`
+            : `Review "${activeDraft.title}" - approve as-is or request changes with area notes?`,
+      suggestedOptions:
+        detectedOptions.length >= 2
+          ? detectedOptions
+          : isDb
+            ? [
+                {
+                  id: 'approve-schema',
+                  label: 'Approve schema & generate migration',
+                  description: 'Ready to implement entities and migrations',
+                  variantIndex: null
+                },
+                {
+                  id: 'revise-schema',
+                  label: 'Revise schema (see area notes)',
+                  description: 'Iterate on schema diagram before migration',
+                  variantIndex: null
+                }
+              ]
+            : [
+                {
+                  id: 'approve',
+                  label: 'Looks great (Approve)',
+                  description: 'Ready to implement as shown',
+                  variantIndex: null
+                },
+                {
+                  id: 'revise',
+                  label: 'Needs changes (see area notes)',
+                  description: 'Generate next iteration addressing spatial notes',
+                  variantIndex: null
+                }
+              ],
+      linkedSessionId: resolveAiTargetSessionId(),
+      defaultAutoResume: true
+    })
   }
 
   const artifactKind = detectStudioArtifactKind(attachment.content)
@@ -671,47 +929,45 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <p className="truncate text-sm font-semibold text-foreground">{attachment.title}</p>
-                {topicArtifactRounds.length > 1 ? (
+                {isDraftMode ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                    <Lock className="size-2.5" />
+                    {activeDraft?.sharedTopicId ? 'Draft (Shared)' : 'Private Draft'}
+                  </span>
+                ) : null}
+                {artifactRounds.length > 1 ? (
                   <div className="flex items-center gap-0.5 rounded-md border border-border/80 bg-[#0F1115] p-0.5">
-                    {topicArtifactRounds.map((r) => {
-                      const isCurrent =
-                        r.message.id === viewerState.message.id &&
-                        r.attachmentId === attachment.id
-                      return (
-                        <button
-                          key={`${r.message.id}-${r.attachmentId}`}
-                          type="button"
-                          onMouseEnter={() => {
-                            if (r.htmlContent) {
-                              prestageArtifactPreview(transport, r.htmlContent, activeVariant)
-                            }
-                          }}
-                          onClick={() =>
-                            openArtifactViewer(
-                              viewerState.topicId,
-                              r.message,
-                              r.attachmentId,
-                              activeVariant
-                            )
+                    {artifactRounds.map((r) => (
+                      <button
+                        key={r.key}
+                        type="button"
+                        onMouseEnter={() => {
+                          if (r.htmlContent) {
+                            prestageArtifactPreview(transport, r.htmlContent, activeVariant)
                           }
-                          title={r.title}
-                          className={cn(
-                            'rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors',
-                            isCurrent
-                              ? 'bg-[#D9531E] text-white'
-                              : 'text-muted-foreground hover:text-foreground'
-                          )}
-                        >
-                          R{r.roundNumber}
-                        </button>
-                      )
-                    })}
+                        }}
+                        onClick={r.onOpen}
+                        title={r.title}
+                        className={cn(
+                          'rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors',
+                          r.isCurrent
+                            ? 'bg-[#D9531E] text-white'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        R{r.roundNumber}
+                      </button>
+                    ))}
                   </div>
                 ) : null}
               </div>
-              {topic ? (
+              {topic && teamViewer ? (
                 <p className="truncate text-[11px] text-muted-foreground">
-                  Topic: {topic.title} · Shared by {viewerState.message.senderName}
+                  Topic: {topic.title} · Shared by {teamViewer.message.senderName}
+                </p>
+              ) : isDraftMode ? (
+                <p className="truncate text-[11px] text-muted-foreground">
+                  Design Workbench · Only visible to you until you send to Team
                 </p>
               ) : null}
             </div>
@@ -842,6 +1098,18 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
               {showPins ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
               <span>{openAnnotations.length}</span>
             </button>
+
+            {isDraftMode ? (
+              <button
+                type="button"
+                onClick={handleSendDraftToTeam}
+                data-testid="workbench-send-to-team-top"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#D9531E] px-2.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-95"
+              >
+                <MessagesSquare className="size-3.5" />
+                <span>Send to Team</span>
+              </button>
+            ) : null}
           </div>
 
           <button
@@ -1131,7 +1399,7 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
                     : 'text-muted-foreground hover:text-foreground'
                 )}
               >
-                Review &amp; Decision
+                {isDraftMode ? 'Work & Refine' : 'Review & Decision'}
               </button>
               <button
                 type="button"
@@ -1160,9 +1428,20 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
             <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5 scrollbar-sleek">
               {railTab === 'review' ? (
                 <>
-                  {viewerState.message.body.trim() ? (
+                  {teamViewer && teamViewer.message.body.trim() ? (
                     <div className="rounded-lg border border-border/70 bg-background/60 p-3 text-xs leading-relaxed text-foreground/90 whitespace-pre-wrap">
-                      {viewerState.message.body}
+                      {teamViewer.message.body}
+                    </div>
+                  ) : null}
+
+                  {isDraftMode ? (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-3 text-[11px] leading-relaxed text-amber-100/90">
+                      <p className="font-semibold text-amber-200">Private Design Workbench</p>
+                      <p className="mt-0.5 text-amber-100/80">
+                        Use <strong>Interact (I)</strong> and <strong>Select Area (A)</strong> to
+                        inspect and pin changes for the AI. Nothing is visible to your team until
+                        you click <strong>Send to Team</strong>.
+                      </p>
                     </div>
                   ) : null}
 
@@ -1203,13 +1482,13 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
                     />
                   ) : null}
 
-                  {/* Co-Working with AI on Feedback */}
-                  {openAnnotations.length > 0 || decision?.status === 'answered' ? (
+                  {/* Co-Working with AI on Feedback (Always visible in Private Draft Workbench) */}
+                  {isDraftMode || openAnnotations.length > 0 || decision?.status === 'answered' ? (
                     <div className="rounded-xl border border-border/80 bg-[#11141B] p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="flex items-center gap-1.5 font-semibold text-foreground">
                           <Bot className="size-3.5 text-[#F97316]" />
-                          Work with AI on this Feedback
+                          {isDraftMode ? 'Refine Design with AI' : 'Work with AI on this Feedback'}
                         </span>
                         <button
                           type="button"
@@ -1222,8 +1501,25 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
                         </button>
                       </div>
 
+                      {isDraftMode && liveSessions.length > 0 ? (
+                        <div className="mt-2 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                          <span className="shrink-0">AI Session:</span>
+                          <select
+                            value={selectedAiSessionId || resolveAiTargetSessionId() || ''}
+                            onChange={(e) => setSelectedAiSessionId(e.target.value)}
+                            className="min-w-0 flex-1 truncate rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-foreground focus:border-[#D9531E] focus:outline-none"
+                          >
+                            {liveSessions.map((s) => (
+                              <option key={s.sessionId} value={s.sessionId}>
+                                {s.agent}: {s.conversationName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ) : null}
+
                       {openAnnotations.length > 0 ? (
-                        <div className="mt-2 max-h-32 space-y-1 overflow-y-auto pr-1">
+                        <div className="mt-2 max-h-36 space-y-1 overflow-y-auto pr-1">
                           {openAnnotations.map((ann) => {
                             const included = !excludedNoteIds[ann.id]
                             return (
@@ -1252,12 +1548,22 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
                         </div>
                       ) : null}
 
-                      <input
-                        type="text"
+                      <textarea
+                        rows={isDraftMode ? 3 : 2}
                         value={extraAiDirection}
                         onChange={(e) => setExtraAiDirection(e.target.value)}
-                        placeholder="Add your direction to AI (optional)..."
-                        className="mt-2 w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-[11px] text-foreground placeholder:text-muted-foreground focus:border-[#D9531E] focus:outline-none"
+                        onKeyDown={(e) => {
+                          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                            e.preventDefault()
+                            void handleWorkWithAi('revise')
+                          }
+                        }}
+                        placeholder={
+                          isDraftMode
+                            ? 'Ask AI for changes (e.g. tighten row padding, softer badges)... Ctrl+Enter to send'
+                            : 'Add your direction to AI (optional)...'
+                        }
+                        className="mt-2 w-full resize-none rounded-md border border-border bg-background px-2.5 py-1.5 text-[11px] text-foreground placeholder:text-muted-foreground focus:border-[#D9531E] focus:outline-none"
                       />
 
                       <div className="mt-2 grid grid-cols-2 gap-1.5">
@@ -1271,16 +1577,18 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
                           {sendingToAi === 'revise'
                             ? 'Sending...'
                             : isDbArtifact
-                              ? 'Revise Schema Diagram'
-                              : 'Iterate (Next Round)'}
+                              ? 'Revise Schema'
+                              : isDraftMode
+                                ? `Refine (R${(activeDraft?.roundNumber ?? 1) + 1})`
+                                : 'Iterate (Next Round)'}
                         </button>
                         <button
                           type="button"
                           disabled={sendingToAi !== null}
                           onClick={() => void handleWorkWithAi('implement')}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#D9531E] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-50"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-accent/80 disabled:opacity-50"
                         >
-                          <Sparkles className="size-3" />
+                          <Sparkles className="size-3 text-[#F97316]" />
                           {sendingToAi === 'implement'
                             ? 'Sending...'
                             : isDbArtifact
@@ -1288,6 +1596,25 @@ export function TeamArtifactDecisionModal(): React.JSX.Element | null {
                               : 'Implement in Code'}
                         </button>
                       </div>
+                    </div>
+                  ) : null}
+
+                  {isDraftMode ? (
+                    <div className="rounded-xl border border-[#D9531E]/40 bg-[#D9531E]/[0.07] p-3 text-xs">
+                      <p className="font-semibold text-foreground">Ready for teammate feedback?</p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        Send this refined round to a Harpia Hub Team Topic so your partner can
+                        inspect, drop area notes, and vote.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleSendDraftToTeam}
+                        data-testid="workbench-send-to-team-rail"
+                        className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#D9531E] px-3 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-95"
+                      >
+                        <MessagesSquare className="size-3.5" />
+                        Send to Team for Review
+                      </button>
                     </div>
                   ) : null}
                 </>

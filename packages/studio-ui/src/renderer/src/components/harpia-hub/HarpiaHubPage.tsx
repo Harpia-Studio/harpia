@@ -47,6 +47,7 @@ import {
 import { useHarpiaHubStore } from '@/store/hub/harpia-hub-store'
 import { getActiveHarpiaRuntimeClient } from '../../../../bridge/install-harpia-api'
 import { useHarpiaTransport } from '../../../../bridge/transport-context'
+import { MyDesignDraftsStrip } from '@/components/right-sidebar/team-collab/MyDesignDraftsStrip'
 import { TeamDecisionCard } from '@/components/right-sidebar/team-collab/TeamDecisionCard'
 import { TeamTopicComposer } from '@/components/right-sidebar/team-collab/TeamTopicComposer'
 
@@ -648,6 +649,7 @@ export function HarpiaHubPage(): React.JSX.Element {
         {/* Left Topics Rail */}
         <aside className="flex w-[310px] shrink-0 flex-col border-r border-border bg-card/30">
           <div className="space-y-2 border-b border-border p-3">
+            <MyDesignDraftsStrip />
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />

@@ -99,4 +99,68 @@ describe('Harpia Hub full-page navigation & store contracts', () => {
     expect(bridged).toContain('harpia:artifact-error')
     expect(bridged).toContain('harpia:inspect-rect')
   })
+
+  it('supports private Design Workbench draft lifecycle (create, annotate, view, share, delete)', () => {
+    const collab = useTeamCollabStore.getState()
+    expect(typeof collab.loadDrafts).toBe('function')
+    expect(typeof collab.createDraft).toBe('function')
+    expect(typeof collab.updateDraftAnnotations).toBe('function')
+    expect(typeof collab.markDraftShared).toBe('function')
+    expect(typeof collab.deleteDraft).toBe('function')
+    expect(typeof collab.openDraftViewer).toBe('function')
+
+    collab.applyDraftEvent({
+      id: 'sd_test_1',
+      groupKey: 'mobile-packages',
+      roundNumber: 1,
+      title: 'Mobile Packages',
+      kind: 'ui-explore',
+      html: '<html data-harpia-artifact="ui-explore"><body>R1</body></html>',
+      imageDataUrl: null,
+      sourcePath: null,
+      linkedSessionId: 'sess-1',
+      manifestJson: null,
+      annotations: [],
+      sharedTopicId: null,
+      sharedMessageId: null,
+      createdAtMs: 100,
+      updatedAtMs: 100
+    })
+
+    collab.openDraftViewer('sd_test_1', 1)
+    expect(useTeamCollabStore.getState().viewerState).toEqual({
+      mode: 'draft',
+      draftId: 'sd_test_1',
+      initialVariant: 1
+    })
+
+    collab.applyDraftEvent({
+      id: 'sd_test_2',
+      groupKey: 'mobile-packages',
+      roundNumber: 2,
+      title: 'Mobile Packages',
+      kind: 'ui-explore',
+      html: '<html data-harpia-artifact="ui-explore"><body>R2</body></html>',
+      imageDataUrl: null,
+      sourcePath: null,
+      linkedSessionId: 'sess-1',
+      manifestJson: null,
+      annotations: [],
+      sharedTopicId: null,
+      sharedMessageId: null,
+      createdAtMs: 200,
+      updatedAtMs: 200
+    })
+
+    expect(
+      useTeamCollabStore
+        .getState()
+        .drafts.filter((d) => d.groupKey === 'mobile-packages')
+        .map((d) => d.roundNumber)
+    ).toEqual([2, 1])
+
+    collab.applyDraftEvent({ deletedId: 'sd_test_1' })
+    expect(useTeamCollabStore.getState().viewerState).toBeNull()
+    collab.applyDraftEvent({ deletedId: 'sd_test_2' })
+  })
 })

@@ -6291,6 +6291,109 @@ pub enum StudioUiAction {
         /// Explicit file paths to lint
         files: Vec<String>,
     },
+    /// Extract real design tokens, component tree, styles, icons, and region IDs from source code
+    Inspect {
+        /// Target workspace ID
+        #[arg(long)]
+        workspace_id: Option<String>,
+        /// Optional repository root directory
+        #[arg(long)]
+        repo: Option<PathBuf>,
+        /// Entry screen or component file (repo-relative or absolute)
+        #[arg(long)]
+        entry: String,
+        /// Extra chrome/sibling files to include (repeatable)
+        #[arg(long)]
+        extra: Vec<String>,
+        /// Import traversal depth (default: 3, max: 5)
+        #[arg(long)]
+        depth: Option<u32>,
+    },
+    /// Compile live React / React Native components directly from source with optional virtual overrides
+    Render {
+        /// Artifact title
+        #[arg(long)]
+        title: String,
+        /// Target workspace ID
+        #[arg(long)]
+        workspace_id: Option<String>,
+        /// Optional repository root directory
+        #[arg(long)]
+        repo: Option<PathBuf>,
+        /// Real entry screen or component file in repo
+        #[arg(long)]
+        entry: Option<String>,
+        /// Optional named export (defaults to default export or first component function)
+        #[arg(long)]
+        export_name: Option<String>,
+        /// Optional TSX/JSX harness file importing real repo components + wiring fixture states
+        #[arg(long)]
+        harness: Option<PathBuf>,
+        /// Optional JSON file mapping module specifiers to virtual mock TS/JS source
+        #[arg(long)]
+        mocks: Option<PathBuf>,
+        /// Optional JSON file mapping repo-relative file paths to virtual in-memory override source
+        #[arg(long)]
+        overrides: Option<PathBuf>,
+        /// Optional JSON file containing array of { name, description?, fileOverrides?, harnessCode? } variants
+        #[arg(long)]
+        variants: Option<PathBuf>,
+        /// Viewport preset: mobile | tablet | desktop
+        #[arg(long)]
+        viewport: Option<String>,
+        /// Theme mode: both | light | dark
+        #[arg(long)]
+        theme_mode: Option<String>,
+        /// Output HTML path
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Optional Harpia Collab topic ID to share directly for team review
+        #[arg(long)]
+        share_topic: Option<String>,
+        /// Attach a decision request when sharing to Collab
+        #[arg(long)]
+        ask_decision: bool,
+    },
+    /// Print browser capture snippet to snapshot live Angular/web screens with computed styles and region markers
+    CaptureScript,
+    /// Capture a running web URL (e.g. Angular localhost:4200) directly via headless Chromium into region-marked HTML
+    Capture {
+        /// Running URL to capture (http:// or https://)
+        #[arg(long)]
+        url: String,
+        /// Optional title
+        #[arg(long)]
+        title: Option<String>,
+        /// Optional CSS selector to wait for before capturing
+        #[arg(long)]
+        wait_selector: Option<String>,
+        /// Optional settle delay in milliseconds (default: 500)
+        #[arg(long)]
+        wait_ms: Option<u32>,
+        /// Viewport width (default: 1440)
+        #[arg(long)]
+        width: Option<u32>,
+        /// Viewport height (default: 900)
+        #[arg(long)]
+        height: Option<u32>,
+        /// Output HTML path
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Optional Harpia Collab topic ID to share directly
+        #[arg(long)]
+        share_topic: Option<String>,
+        /// Attach a decision request when sharing to Collab
+        #[arg(long)]
+        ask_decision: bool,
+    },
+    /// Verify a compiled UI Show or UI Explore HTML artifact in headless Chromium (0 JS errors, 0 broken icons, 0 layout leaks)
+    Verify {
+        /// Path to compiled HTML artifact
+        html_path: PathBuf,
+        /// Maximum tolerated px drift on untouched locked regions (default: 2)
+        #[arg(long)]
+        max_drift_px: Option<u32>,
+    },
     /// Compile a zero-emulator current-UI preview from HTML template + JSON data
     Show {
         /// Preview title
@@ -6302,6 +6405,9 @@ pub enum StudioUiAction {
         /// Optional structured JSON fixture file
         #[arg(long)]
         data: Option<PathBuf>,
+        /// Optional repository root directory for extracting real node_modules TTF/Lucide icons
+        #[arg(long)]
+        repo: Option<PathBuf>,
         /// Output HTML path
         #[arg(long)]
         out: Option<PathBuf>,
@@ -6312,14 +6418,23 @@ pub enum StudioUiAction {
         #[arg(long)]
         ask_decision: bool,
     },
-    /// Compile 2-5 divergent UI HTML variants into one interactive Harpia Explore artifact
+    /// Compile 1-8 surgical region-locked or divergent UI HTML variants into one interactive Harpia Explore artifact
     Explore {
         /// Exploration title
         #[arg(long)]
         title: String,
-        /// JSON file containing array of { name, description?, html } variants
+        /// JSON file containing array of { name, description?, html?, regionPatches?, scopedCss? } variants
         #[arg(long)]
         variants: PathBuf,
+        /// Optional verified baseline HTML file (enables surgical regionPatches, Variant 0, and Diff Highlight)
+        #[arg(long)]
+        base: Option<PathBuf>,
+        /// Comma-separated allowed region IDs (e.g. --allowed-regions package-row,filters)
+        #[arg(long)]
+        allowed_regions: Option<String>,
+        /// Optional repository root directory for extracting real node_modules TTF/Lucide icons
+        #[arg(long)]
+        repo: Option<PathBuf>,
         /// Output HTML path
         #[arg(long)]
         out: Option<PathBuf>,
@@ -6459,10 +6574,178 @@ pub async fn handle_studio(
                 )
                 .await
             }
+            StudioUiAction::Inspect {
+                workspace_id,
+                repo,
+                entry,
+                extra,
+                depth,
+            } => {
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "studio.ui.inspect",
+                    serde_json::json!({
+                        "workspaceId": workspace_id,
+                        "repoPath": repo.map(|p| p.display().to_string()),
+                        "entryFile": entry,
+                        "extraFiles": extra,
+                        "maxDepth": depth
+                    }),
+                    false,
+                )
+                .await
+            }
+            StudioUiAction::Render {
+                title,
+                workspace_id,
+                repo,
+                entry,
+                export_name,
+                harness,
+                mocks,
+                overrides,
+                variants,
+                viewport,
+                theme_mode,
+                out,
+                share_topic,
+                ask_decision,
+            } => {
+                let harness_code = match harness {
+                    Some(p) => match std::fs::read_to_string(&p) {
+                        Ok(s) => Some(s),
+                        Err(err) => {
+                            eprintln!("failed to read harness '{}': {err}", p.display());
+                            return ExitCode::FAILURE;
+                        }
+                    },
+                    None => None,
+                };
+                let module_mocks = match mocks {
+                    Some(p) => match std::fs::read_to_string(&p)
+                        .ok()
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                    {
+                        Some(v) => v,
+                        None => {
+                            eprintln!("failed to read/parse mocks JSON '{}'", p.display());
+                            return ExitCode::FAILURE;
+                        }
+                    },
+                    None => serde_json::json!({}),
+                };
+                let file_overrides = match overrides {
+                    Some(p) => match std::fs::read_to_string(&p)
+                        .ok()
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                    {
+                        Some(v) => v,
+                        None => {
+                            eprintln!("failed to read/parse overrides JSON '{}'", p.display());
+                            return ExitCode::FAILURE;
+                        }
+                    },
+                    None => serde_json::json!({}),
+                };
+                let variants_val = match variants {
+                    Some(p) => match std::fs::read_to_string(&p)
+                        .ok()
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                    {
+                        Some(v) => v,
+                        None => {
+                            eprintln!("failed to read/parse variants JSON '{}'", p.display());
+                            return ExitCode::FAILURE;
+                        }
+                    },
+                    None => serde_json::json!([]),
+                };
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "studio.ui.renderSource",
+                    serde_json::json!({
+                        "title": title,
+                        "workspaceId": workspace_id,
+                        "repoPath": repo.map(|p| p.display().to_string()),
+                        "entryFile": entry,
+                        "exportName": export_name,
+                        "harnessCode": harness_code,
+                        "moduleMocks": module_mocks,
+                        "fileOverrides": file_overrides,
+                        "variants": variants_val,
+                        "viewport": viewport,
+                        "themeMode": theme_mode,
+                        "outPath": out.map(|p| p.display().to_string()),
+                        "shareTopicId": share_topic,
+                        "askDecision": ask_decision
+                    }),
+                    false,
+                )
+                .await
+            }
+            StudioUiAction::CaptureScript => {
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "studio.ui.captureScript",
+                    serde_json::json!({}),
+                    false,
+                )
+                .await
+            }
+            StudioUiAction::Capture {
+                url: target_url,
+                title,
+                wait_selector,
+                wait_ms,
+                width,
+                height,
+                out,
+                share_topic,
+                ask_decision,
+            } => {
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "studio.ui.captureUrl",
+                    serde_json::json!({
+                        "url": target_url,
+                        "title": title,
+                        "waitSelector": wait_selector,
+                        "waitMs": wait_ms,
+                        "viewportWidth": width,
+                        "viewportHeight": height,
+                        "outPath": out.map(|p| p.display().to_string()),
+                        "shareTopicId": share_topic,
+                        "askDecision": ask_decision
+                    }),
+                    false,
+                )
+                .await
+            }
+            StudioUiAction::Verify {
+                html_path,
+                max_drift_px,
+            } => {
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "studio.ui.verifyExplore",
+                    serde_json::json!({
+                        "htmlPath": html_path.display().to_string(),
+                        "maxDriftPx": max_drift_px
+                    }),
+                    false,
+                )
+                .await
+            }
             StudioUiAction::Show {
                 title,
                 template,
                 data,
+                repo,
                 out,
                 share_topic,
                 ask_decision,
@@ -6492,6 +6775,7 @@ pub async fn handle_studio(
                         "title": title,
                         "templateHtml": template_html,
                         "dataJson": data_json,
+                        "repoPath": repo.map(|p| p.display().to_string()),
                         "outPath": out.map(|p| p.display().to_string()),
                         "shareTopicId": share_topic,
                         "askDecision": ask_decision
@@ -6503,6 +6787,9 @@ pub async fn handle_studio(
             StudioUiAction::Explore {
                 title,
                 variants,
+                base,
+                allowed_regions,
+                repo,
                 out,
                 share_topic,
                 ask_decision,
@@ -6524,6 +6811,22 @@ pub async fn handle_studio(
                         return ExitCode::FAILURE;
                     }
                 };
+                let base_html = match base {
+                    Some(p) => match std::fs::read_to_string(&p) {
+                        Ok(s) => Some(s),
+                        Err(err) => {
+                            eprintln!("failed to read base HTML '{}': {err}", p.display());
+                            return ExitCode::FAILURE;
+                        }
+                    },
+                    None => None,
+                };
+                let allowed: Vec<String> = allowed_regions
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect();
                 dispatch_rpc(
                     runtime,
                     url,
@@ -6531,6 +6834,9 @@ pub async fn handle_studio(
                     serde_json::json!({
                         "title": title,
                         "variants": parsed,
+                        "baseHtml": base_html,
+                        "allowedRegions": allowed,
+                        "repoPath": repo.map(|p| p.display().to_string()),
                         "outPath": out.map(|p| p.display().to_string()),
                         "shareTopicId": share_topic,
                         "askDecision": ask_decision
