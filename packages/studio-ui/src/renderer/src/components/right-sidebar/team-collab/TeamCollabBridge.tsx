@@ -97,10 +97,14 @@ export function TeamCollabBridge(): React.JSX.Element {
         ) {
           const openReviewNow = (): void => {
             const app = useAppStore.getState()
-            if (!app.rightSidebarOpen) {
-              app.toggleRightSidebar()
+            if (!app.activeWorktreeId) {
+              app.openHarpiaHubPage()
+            } else {
+              if (!app.rightSidebarOpen) {
+                app.toggleRightSidebar()
+              }
+              app.setRightSidebarTab('team-collab')
             }
-            app.setRightSidebarTab('team-collab')
             const collab = useTeamCollabStore.getState()
             void collab.selectTopic(msg.topicId)
             if (reviewableAtt) {
@@ -137,10 +141,14 @@ export function TeamCollabBridge(): React.JSX.Element {
           noteCount > 0 ? ` (${noteCount} area note${noteCount === 1 ? '' : 's'})` : ''
         const openTopic = (): void => {
           const app = useAppStore.getState()
-          if (!app.rightSidebarOpen) {
-            app.toggleRightSidebar()
+          if (!app.activeWorktreeId) {
+            app.openHarpiaHubPage()
+          } else {
+            if (!app.rightSidebarOpen) {
+              app.toggleRightSidebar()
+            }
+            app.setRightSidebarTab('team-collab')
           }
-          app.setRightSidebarTab('team-collab')
           void useTeamCollabStore.getState().selectTopic(event.topicId)
         }
 

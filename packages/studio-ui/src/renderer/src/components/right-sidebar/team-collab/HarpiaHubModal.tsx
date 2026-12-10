@@ -85,6 +85,7 @@ export function HarpiaHubModal(): React.JSX.Element | null {
   const [hubNameClaim, setHubNameClaim] = useState('Harpia Hub')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
 
   // Host tab state
   const [hostHubName, setHostHubName] = useState('My Harpia Hub')
@@ -169,11 +170,27 @@ export function HarpiaHubModal(): React.JSX.Element | null {
 
   const handleConnectSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
+    setFormError(null)
     setBusy(true)
     try {
       if (connectMode === 'invite') {
         if (!serverUrl.trim() || !inviteToken.trim()) {
-          toast.error('Paste a valid Invite Link / Join Code or enter both Server URL and Invite Token')
+          const msg =
+            'Paste a valid Invite Link / Join Code or enter both Server URL and Invite Token'
+          setFormError(msg)
+          toast.error(msg)
+          return
+        }
+        if (!name.trim()) {
+          const msg = 'Enter your name (e.g. Kermit) to join the team'
+          setFormError(msg)
+          toast.error(msg)
+          return
+        }
+        if (password.length > 0 && password.length < 6) {
+          const msg = 'Optional password must be at least 6 characters (or leave blank)'
+          setFormError(msg)
+          toast.error(msg)
           return
         }
         const profile = await connectWithInvite(
@@ -186,13 +203,27 @@ export function HarpiaHubModal(): React.JSX.Element | null {
         )
         toast.success(`Joined ${profile.hubName} as @${profile.userHandle}`)
         setPassword('')
+        setFormError(null)
         setModalTab('team')
       } else if (connectMode === 'login') {
+        if (!serverUrl.trim() || !identifier.trim() || !password) {
+          const msg = 'Server URL, handle/email, and password are required'
+          setFormError(msg)
+          toast.error(msg)
+          return
+        }
         const profile = await connectWithLogin(serverUrl, identifier, password)
         toast.success(`Connected to ${profile.hubName} as @${profile.userHandle}`)
         setPassword('')
+        setFormError(null)
         closeModal()
       } else {
+        if (!serverUrl.trim() || !name.trim() || password.length < 6) {
+          const msg = 'Server URL, owner name, and password (6+ chars) are required'
+          setFormError(msg)
+          toast.error(msg)
+          return
+        }
         const profile = await bootstrapAndConnect(
           serverUrl,
           hubNameClaim,
@@ -202,10 +233,13 @@ export function HarpiaHubModal(): React.JSX.Element | null {
         )
         toast.success(`Claimed Owner of ${profile.hubName}`)
         setPassword('')
+        setFormError(null)
         setModalTab('team')
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Connection failed')
+      const msg = err instanceof Error ? err.message : 'Connection failed'
+      setFormError(msg)
+      toast.error(msg)
     } finally {
       setBusy(false)
     }
@@ -441,7 +475,7 @@ export function HarpiaHubModal(): React.JSX.Element | null {
                 ))}
               </div>
 
-              <form onSubmit={(e) => void handleConnectSubmit(e)} className="space-y-3 rounded-xl border border-border bg-[#161922] p-4">
+              <form noValidate onSubmit={(e) => void handleConnectSubmit(e)} className="space-y-3 rounded-xl border border-border bg-[#161922] p-4">
                 {connectMode === 'invite' ? (
                   <>
                     <label className="block space-y-1">
@@ -503,18 +537,21 @@ export function HarpiaHubModal(): React.JSX.Element | null {
                         />
                       </label>
                       <label className="block space-y-1">
-                        <span className="text-[11px] text-muted-foreground">Choose Password</span>
+                        <span className="text-[11px] text-muted-foreground">Password (optional)</span>
                         <input
                           type="password"
-                          required
-                          minLength={6}
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
-                          placeholder="Min 6 chars"
+                          placeholder="Optional"
                           className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs focus:border-[#D9531E] focus:outline-none"
                         />
                       </label>
                     </div>
+                    {formError ? (
+                      <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                        {formError}
+                      </div>
+                    ) : null}
                   </>
                 ) : (
                   <>

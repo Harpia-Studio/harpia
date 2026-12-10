@@ -1239,7 +1239,12 @@ impl HubAuthStore {
                 "name must be 1..=100 chars".to_owned(),
             ));
         }
-        let password_hash = hash_password(&params.password)?;
+        let effective_password = if params.password.trim().is_empty() {
+            random_token("pw_")
+        } else {
+            params.password.clone()
+        };
+        let password_hash = hash_password(&effective_password)?;
         let base_handle = normalize_handle(params.handle.as_deref().unwrap_or(&name));
         let email = params
             .email

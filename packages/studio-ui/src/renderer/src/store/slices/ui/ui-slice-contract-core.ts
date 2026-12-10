@@ -141,6 +141,7 @@ export type UiViewHistory =
   | 'space'
   | 'skills'
   | 'ai-memory'
+  | 'harpia-hub'
   | 'plugins'
   | 'artifacts'
   | 'mobile'
@@ -191,6 +192,7 @@ export type UISliceCore = {
   previousViewBeforeSpace: Exclude<UiViewHistory, 'space'>
   previousViewBeforeSkills: Exclude<UiViewHistory, 'skills'>
   previousViewBeforeAiMemory: Exclude<UiViewHistory, 'ai-memory'>
+  previousViewBeforeHarpiaHub: Exclude<UiViewHistory, 'harpia-hub'>
   previousViewBeforeMobile: Exclude<UiViewHistory, 'mobile'>
   previousViewBeforePlugins: Exclude<UiViewHistory, 'plugins'>
   previousViewBeforeArtifacts: Exclude<UiViewHistory, 'artifacts'>
@@ -239,6 +241,8 @@ export type UISliceCore = {
   closeSkillsPage: () => void
   openAiMemoryPage: () => void
   closeAiMemoryPage: () => void
+  openHarpiaHubPage: () => void
+  closeHarpiaHubPage: () => void
   /** The template Bot templates last showed; it reopens on it. Null shows the first. */
   botTemplateSelected: string | null
   selectBotTemplate: (templateId: string) => void

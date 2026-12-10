@@ -71,6 +71,7 @@ const ActivityPrototypePage = trackedLazy('ActivityPrototypePage', () => import(
 const Settings = trackedLazy('Settings', () => import('../components/settings/Settings'))
 const SkillsPage = trackedLazy('SkillsPage', () => import('../components/skills/SkillsPage'))
 const AiMemoryPage = trackedLazy('AiMemoryPage', () => import('../components/ai-memory/AiMemoryPage'))
+const HarpiaHubPage = trackedLazy('HarpiaHubPage', () => import('../components/harpia-hub/HarpiaHubPage'))
 const ArtifactsPage = trackedLazy('ArtifactsPage', () => import('../components/artifacts/ArtifactsPage'))
 const WorkspaceSpacePage = trackedLazy('WorkspaceSpacePage', () => import('../components/workspace-space/WorkspaceSpacePage'))
 const MobilePage = trackedLazy('MobilePage', () => import('../components/mobile/MobilePage'))
@@ -203,6 +204,7 @@ function ActivePage({ layout }: { layout: AppChromeLayout }): React.JSX.Element 
       {activeView === 'settings' ? <Settings /> : null}
       {activeView === 'skills' ? <SkillsPage /> : null}
       {activeView === 'ai-memory' ? <AiMemoryPage /> : null}
+      {activeView === 'harpia-hub' ? <HarpiaHubPage /> : null}
       {activeView === 'artifacts' ? <ArtifactsPage /> : null}
       {activeView === 'tasks' ? <TaskPage /> : null}
       {activeView === 'automations' ? <AutomationsPage /> : null}

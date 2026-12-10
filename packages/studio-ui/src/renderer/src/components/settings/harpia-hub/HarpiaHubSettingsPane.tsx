@@ -84,6 +84,7 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
   )
   const [connectMode, setConnectMode] = useState<ConnectMode>('invite')
   const [busy, setBusy] = useState(false)
+  const [connectFormError, setConnectFormError] = useState<string | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   // Connect / Join form
@@ -163,6 +164,10 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
 
   const handleOpenCollabSidebar = (): void => {
     const app = useAppStore.getState()
+    if (!app.activeWorktreeId) {
+      app.openHarpiaHubPage()
+      return
+    }
     app.setActiveView('terminal')
     if (!app.rightSidebarOpen) {
       app.toggleRightSidebar()
@@ -206,16 +211,27 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
 
   const handleConnectSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
+    setConnectFormError(null)
     const normalized = normalizeHubUrl(serverUrl)
     if (!normalized) {
-      toast.error('Enter a Harpia Hub Server URL')
+      const msg = 'Enter a Harpia Hub Server URL (or paste the invite link above)'
+      setConnectFormError(msg)
+      toast.error(msg)
       return
     }
     setBusy(true)
     try {
       if (connectMode === 'invite') {
-        if (!inviteToken.trim() || !fullName.trim() || password.length < 6) {
-          toast.error('Invite token, your name, and a password (6+ chars) are required')
+        if (!inviteToken.trim() || !fullName.trim()) {
+          const msg = 'Invite token and your display name are required'
+          setConnectFormError(msg)
+          toast.error(msg)
+          return
+        }
+        if (password.length > 0 && password.length < 6) {
+          const msg = 'Optional password must be at least 6 characters (or leave blank)'
+          setConnectFormError(msg)
+          toast.error(msg)
           return
         }
         await connectWithInvite(
@@ -229,7 +245,9 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
         toast.success('Joined Harpia Hub over Post-Quantum channel')
       } else if (connectMode === 'login') {
         if (!identifier.trim() || !password) {
-          toast.error('Enter your handle or email and password')
+          const msg = 'Enter your handle or email and password'
+          setConnectFormError(msg)
+          toast.error(msg)
           return
         }
         await connectWithLogin(
@@ -241,7 +259,9 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
         toast.success('Connected to Harpia Hub over Post-Quantum channel')
       } else {
         if (!fullName.trim() || !handle.trim() || password.length < 6) {
-          toast.error('Owner name, handle, and password (6+ chars) are required')
+          const msg = 'Owner name, handle, and password (6+ chars) are required'
+          setConnectFormError(msg)
+          toast.error(msg)
           return
         }
         await bootstrapAndConnect(
@@ -254,9 +274,12 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
         toast.success('Initialized & connected to Harpia Hub (PQ protected)')
       }
       setPassword('')
+      setConnectFormError(null)
       setActiveTab('team')
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Connection failed')
+      const msg = err instanceof Error ? err.message : 'Connection failed'
+      setConnectFormError(msg)
+      toast.error(msg)
     } finally {
       setBusy(false)
     }
@@ -1042,12 +1065,12 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
                     />
                   </label>
                   <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">Choose Password (Argon2id)</span>
+                    <span className="text-muted-foreground">Password (optional)</span>
                     <input
                       type="password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Minimum 6 characters"
+                      placeholder="Optional (only needed to sign in on another PC)"
                       className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
                     />
                   </label>
@@ -1119,6 +1142,12 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
                       className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
                     />
                   </label>
+                </div>
+              ) : null}
+
+              {connectFormError ? (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                  {connectFormError}
                 </div>
               ) : null}
 

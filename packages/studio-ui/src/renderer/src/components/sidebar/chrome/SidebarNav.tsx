@@ -1,7 +1,9 @@
 import React from 'react'
-import { BookOpen, Brain, CalendarClock, EyeOff, Files, Search, Smartphone } from 'lucide-react'
+import { BookOpen, Brain, CalendarClock, EyeOff, Files, Radio, Search, Smartphone } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAppStore } from '@/store/index'
+import { useTeamCollabStore } from '@/store/collab/team-collab-store'
+import { useHarpiaHubStore } from '@/store/hub/harpia-hub-store'
 import { cn } from '@/lib/class-names'
 import { useShortcutKeyComboDetails } from '@/lib/keyboard/useShortcutLabel'
 import { ShortcutKeyCombo } from '@/components/ui/ShortcutKeyCombo'
@@ -76,6 +78,7 @@ const SidebarNav = React.memo(function SidebarNav() {
   const openArtifactsPage = useAppStore((s) => s.openArtifactsPage)
   const openSkillsPage = useAppStore((s) => s.openSkillsPage)
   const openAiMemoryPage = useAppStore((s) => s.openAiMemoryPage)
+  const openHarpiaHubPage = useAppStore((s) => s.openHarpiaHubPage)
   const openModal = useAppStore((s) => s.openModal)
   const updateSettings = useAppStore((s) => s.updateSettings)
   const activeView = useAppStore((s) => s.activeView)
@@ -92,6 +95,15 @@ const SidebarNav = React.memo(function SidebarNav() {
   const artifactsActive = activeView === 'artifacts'
   const skillsActive = activeView === 'skills'
   const aiMemoryActive = activeView === 'ai-memory'
+  const harpiaHubActive = activeView === 'harpia-hub'
+  const hubConnected = useHarpiaHubStore((s) => s.connectionState === 'connected')
+  const hubPendingCount = useTeamCollabStore((s) =>
+    s.topics.reduce((acc, t) => acc + t.pendingDecisionCount, 0)
+  )
+  const hubUnreadCount = useTeamCollabStore((s) =>
+    s.topics.reduce((acc, t) => acc + t.unreadCount, 0)
+  )
+  const hubBadgeCount = hubPendingCount > 0 ? hubPendingCount : hubUnreadCount
   // The badge's paired-device lookup runs only while the list shows the Mobile row.
   const mobileOnboardingBadge = useMobileSidebarOnboardingBadge(showMobileButton && !appRailVisible)
   const hideAutomationsButton = React.useCallback(() => {
@@ -239,6 +251,44 @@ const SidebarNav = React.memo(function SidebarNav() {
           <HideSidebarMenu onHide={hideAiMemoryButton} />
         </ContextMenu>
       ) : null}
+      <button
+        type="button"
+        onClick={openHarpiaHubPage}
+        aria-current={harpiaHubActive ? 'page' : undefined}
+        data-testid="sidebar-harpia-hub-nav"
+        className={cn(
+          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-medium tracking-tight transition-colors',
+          harpiaHubActive
+            ? 'bg-worktree-sidebar-accent text-worktree-sidebar-accent-foreground'
+            : 'text-worktree-sidebar-foreground/60 hover:bg-worktree-sidebar-foreground/8'
+        )}
+      >
+        <span className="relative inline-flex shrink-0">
+          <Radio
+            className={cn(
+              'size-4 shrink-0',
+              !harpiaHubActive && SIDEBAR_NAV_DIMMED_ICON_CLASS_NAME
+            )}
+            strokeWidth={harpiaHubActive ? 2.25 : 1.75}
+          />
+          {hubConnected ? (
+            <span className="absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-400 ring-1 ring-background" />
+          ) : null}
+        </span>
+        <span className="flex-1 truncate">Harpia Hub</span>
+        {hubBadgeCount > 0 ? (
+          <span
+            className={cn(
+              'shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold',
+              hubPendingCount > 0
+                ? 'bg-[#D9531E] text-white'
+                : 'bg-worktree-sidebar-foreground/15 text-worktree-sidebar-foreground'
+            )}
+          >
+            {hubBadgeCount}
+          </span>
+        ) : null}
+      </button>
       {showAutomationsButton && !appRailVisible ? (
         <ContextMenu>
           <ContextMenuTrigger asChild>

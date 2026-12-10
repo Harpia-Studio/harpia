@@ -140,6 +140,7 @@ export type TopLevelView =
   | 'space'
   | 'skills'
   | 'ai-memory'
+  | 'harpia-hub'
   | 'plugins'
   | 'artifacts'
   | 'mobile'
