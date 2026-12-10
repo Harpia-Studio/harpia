@@ -4195,6 +4195,763 @@ pub async fn handle_computer(
 }
 
 #[derive(Debug, Subcommand)]
+pub enum PolicyAction {
+    /// Show global and optional project Agent Policy Gate configuration
+    Status {
+        #[arg(long)]
+        project_id: Option<String>,
+    },
+    /// Evaluate a file write or shell command against effective Agent Policy (non-blocking)
+    Check {
+        #[arg(long, default_value = "write")]
+        op: String,
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long)]
+        command: Option<String>,
+        #[arg(long)]
+        project_id: Option<String>,
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long)]
+        agent_id: Option<String>,
+    },
+    /// Request explicit permission via the Harpia approval modal and wait for the user's decision
+    Request {
+        #[arg(long, default_value = "write")]
+        op: String,
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long)]
+        command: Option<String>,
+        #[arg(long)]
+        reason: Option<String>,
+        #[arg(long)]
+        project_id: Option<String>,
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long)]
+        agent_id: Option<String>,
+    },
+    /// PreToolUse hook shim for any AI agent (reads hook JSON from stdin)
+    Hook {
+        #[arg(long, default_value = "claude")]
+        agent: String,
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// Print ready-to-paste hook configuration snippet for an AI agent
+    ExportHooks {
+        #[arg(long, default_value = "claude")]
+        agent: String,
+    },
+    /// Safely install Harpia's PreToolUse policy hook into an agent's config file
+    InstallHooks {
+        #[arg(long, default_value = "claude")]
+        agent: String,
+    },
+    /// Run a command inside Harpia's OS sandbox with self-protection and Deny paths read-only
+    SandboxRun {
+        #[arg(long)]
+        project_id: Option<String>,
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+}
+
+fn parse_policy_op(raw: &str) -> harpia_protocol::PolicyOperation {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "read" => harpia_protocol::PolicyOperation::Read,
+        "create" => harpia_protocol::PolicyOperation::Create,
+        "edit" => harpia_protocol::PolicyOperation::Edit,
+        "delete" => harpia_protocol::PolicyOperation::Delete,
+        "exec" | "shell" | "bash" => harpia_protocol::PolicyOperation::Exec,
+        "tool" => harpia_protocol::PolicyOperation::Tool,
+        _ => harpia_protocol::PolicyOperation::Write,
+    }
+}
+
+fn parse_loopback_http_url(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("http://")?;
+    let (host_port, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
+    let host_only = host_port
+        .rsplit_once(':')
+        .map(|(h, _)| h)
+        .unwrap_or(host_port);
+    if !matches!(host_only, "127.0.0.1" | "localhost" | "[::1]") {
+        return None;
+    }
+    Some((host_port.to_owned(), path.to_owned()))
+}
+
+fn decode_chunked_http_body(raw: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut pos = 0usize;
+    while pos < raw.len() {
+        let Some(rel_end) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
+            return Err("malformed chunked HTTP response".to_owned());
+        };
+        let size_line = std::str::from_utf8(&raw[pos..pos + rel_end])
+            .map_err(|e| format!("invalid chunk size header: {e}"))?;
+        let hex_part = size_line.split(';').next().unwrap_or("").trim();
+        let chunk_len = usize::from_str_radix(hex_part, 16)
+            .map_err(|e| format!("invalid chunk length '{hex_part}': {e}"))?;
+        pos += rel_end + 2;
+        if chunk_len == 0 {
+            break;
+        }
+        if pos + chunk_len > raw.len() {
+            return Err("truncated chunked HTTP response".to_owned());
+        }
+        out.extend_from_slice(&raw[pos..pos + chunk_len]);
+        pos += chunk_len;
+        if raw.get(pos..pos + 2) == Some(b"\r\n") {
+            pos += 2;
+        }
+    }
+    Ok(out)
+}
+
+/// Zero-overhead loopback HTTP/1.1 POST over raw `TcpStream` (skips `reqwest` + `rustls` CA load).
+fn post_to_loopback_policy_broker_sync(
+    broker_url: &str,
+    token: &str,
+    req: &harpia_protocol::PolicyEvalRequest,
+) -> Result<Option<harpia_protocol::PolicyEvalDecision>, String> {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpStream;
+
+    let Some((host_port, path)) = parse_loopback_http_url(broker_url) else {
+        return Ok(None);
+    };
+    let body =
+        serde_json::to_vec(req).map_err(|e| format!("failed to encode policy request: {e}"))?;
+    let mut stream = TcpStream::connect(&host_port)
+        .map_err(|e| format!("failed to reach Harpia policy broker ({broker_url}): {e}"))?;
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(210)));
+
+    let header = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host_port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream
+        .write_all(header.as_bytes())
+        .and_then(|()| stream.write_all(&body))
+        .map_err(|e| format!("failed to write to Harpia policy broker ({broker_url}): {e}"))?;
+
+    let mut resp_bytes = Vec::with_capacity(1024);
+    stream
+        .read_to_end(&mut resp_bytes)
+        .map_err(|e| format!("failed to read Harpia policy broker response ({broker_url}): {e}"))?;
+
+    let Some(hdr_end) = resp_bytes.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return Err(
+            "invalid HTTP response from policy broker (missing header terminator)".to_owned(),
+        );
+    };
+    let header_text = std::str::from_utf8(&resp_bytes[..hdr_end])
+        .map_err(|e| format!("non-UTF8 policy broker HTTP headers: {e}"))?;
+    let status_code = header_text
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| "invalid HTTP status line from policy broker".to_owned())?;
+
+    let is_chunked = header_text.lines().any(|line| {
+        line.to_ascii_lowercase().starts_with("transfer-encoding:")
+            && line.to_ascii_lowercase().contains("chunked")
+    });
+    let raw_body = &resp_bytes[hdr_end + 4..];
+    let decoded_body = if is_chunked {
+        decode_chunked_http_body(raw_body)?
+    } else {
+        raw_body.to_vec()
+    };
+
+    if !(200..300).contains(&status_code) {
+        let text = String::from_utf8_lossy(&decoded_body);
+        return Err(format!("policy broker HTTP {status_code}: {text}"));
+    }
+    let decision = serde_json::from_slice::<harpia_protocol::PolicyEvalDecision>(&decoded_body)
+        .map_err(|e| format!("invalid policy broker response: {e}"))?;
+    Ok(Some(decision))
+}
+
+/// Ultra-fast synchronous entry point for `harpia policy hook` that bypasses Tokio threadpool
+/// startup, tracing_subscriber init, full clap subcommand parsing, HarpiaRuntime DB init,
+/// and reqwest/rustls CA certificate loading on the loopback hot path.
+pub fn try_fast_policy_hook_main() -> Option<ExitCode> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() < 3 || args[1] != "policy" || args[2] != "hook" {
+        return None;
+    }
+    let mut agent = "claude".to_owned();
+    let mut no_wait = false;
+    let mut i = 3usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "-h" || arg == "--help" {
+            return None;
+        } else if arg == "--no-wait" {
+            no_wait = true;
+            i += 1;
+        } else if arg == "--agent" {
+            let val = args.get(i + 1)?;
+            agent = val.clone();
+            i += 2;
+        } else {
+            let val = arg.strip_prefix("--agent=")?;
+            agent = val.to_owned();
+            i += 1;
+        }
+    }
+
+    let loopback_broker = match std::env::var("HARPIA_POLICY_URL") {
+        Ok(raw_url) if !raw_url.trim().is_empty() => {
+            let clean = raw_url.trim().to_owned();
+            // Non-loopback/HTTPS URL: defer to full async reqwest path BEFORE consuming stdin.
+            parse_loopback_http_url(&clean)?;
+            Some(clean)
+        }
+        _ => None,
+    };
+
+    use std::io::Read as _;
+    let mut raw = String::new();
+    if std::io::stdin().read_to_string(&mut raw).is_err() {
+        return Some(emit_hook_deny(
+            &agent,
+            "[harpia-policy:hook-io] Failed to read hook payload from stdin (fail-closed).",
+        ));
+    }
+    if raw.trim().is_empty() {
+        return Some(ExitCode::SUCCESS);
+    }
+    let stdin_val = match serde_json::from_str::<serde_json::Value>(&raw) {
+        Ok(v) => v,
+        Err(err) => {
+            return Some(emit_hook_deny(
+                &agent,
+                &format!(
+                    "[harpia-policy:invalid-hook-payload] Refusing unparseable hook JSON (fail-closed): {err}"
+                ),
+            ));
+        }
+    };
+    let req = translate_hook_stdin_to_request(&agent, &stdin_val, !no_wait);
+
+    let decision = if let Some(clean_url) = loopback_broker {
+        let token = std::env::var("HARPIA_POLICY_TOKEN").unwrap_or_default();
+        match post_to_loopback_policy_broker_sync(&clean_url, &token, &req) {
+            Ok(Some(d)) => d,
+            Ok(None) => {
+                return Some(emit_hook_deny(
+                    &agent,
+                    "[harpia-policy:broker-error] Loopback broker URL became invalid (fail-closed).",
+                ));
+            }
+            Err(err) => {
+                return Some(emit_hook_deny(
+                    &agent,
+                    &format!(
+                        "[harpia-policy:broker-error] Harpia policy broker rejected or could not process this request (fail-closed): {err}"
+                    ),
+                ));
+            }
+        }
+    } else {
+        // Standalone hook (no broker running): zero-write read-only evaluation without
+        // booting Tokio, tracing_subscriber, StatsCollector, or SQLite WAL write locks.
+        let instance_dir =
+            harpia_core::resolve_instance_dir(harpia_protocol::AppChannel::from_env());
+        match harpia_core::policy_gate::evaluate_standalone_readonly(&instance_dir, &req) {
+            Ok(d) => d,
+            Err(err) => {
+                return Some(emit_hook_deny(
+                    &agent,
+                    &format!(
+                        "[harpia-policy:eval-error] Local policy evaluation failed (fail-closed): {err}"
+                    ),
+                ));
+            }
+        }
+    };
+
+    if decision.allowed {
+        return Some(ExitCode::SUCCESS);
+    }
+    let rule_tag = decision.rule_id.as_deref().unwrap_or("policy");
+    let mut full_reason = format!("[harpia-policy:{rule_tag}] {}", decision.message);
+    if let Some(ref rem) = decision.remediation {
+        full_reason.push(' ');
+        full_reason.push_str(rem);
+    }
+    Some(emit_hook_deny(&agent, &full_reason))
+}
+
+async fn post_to_policy_broker(
+    req: &harpia_protocol::PolicyEvalRequest,
+) -> Result<Option<harpia_protocol::PolicyEvalDecision>, String> {
+    let Ok(broker_url) = std::env::var("HARPIA_POLICY_URL") else {
+        return Ok(None);
+    };
+    let broker_url = broker_url.trim().to_owned();
+    if broker_url.is_empty() {
+        return Ok(None);
+    }
+    let token = std::env::var("HARPIA_POLICY_TOKEN").unwrap_or_default();
+    if let Some(d) = post_to_loopback_policy_broker_sync(&broker_url, &token, req)? {
+        return Ok(Some(d));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(210))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .post(&broker_url)
+        .header("Authorization", format!("Bearer {token}"))
+        .json(req)
+        .send()
+        .await
+        .map_err(|e| format!("failed to reach Harpia policy broker ({broker_url}): {e}"))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        return Err(format!("policy broker HTTP {status}: {text}"));
+    }
+    let decision = resp
+        .json::<harpia_protocol::PolicyEvalDecision>()
+        .await
+        .map_err(|e| format!("invalid policy broker response: {e}"))?;
+    Ok(Some(decision))
+}
+
+fn emit_hook_deny(agent: &str, full_reason: &str) -> ExitCode {
+    if agent.eq_ignore_ascii_case("claude") || agent.eq_ignore_ascii_case("gemini") {
+        let payload = serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": full_reason
+            }
+        });
+        println!("{payload}");
+        ExitCode::SUCCESS
+    } else {
+        eprintln!("{full_reason}");
+        ExitCode::FAILURE
+    }
+}
+
+fn extract_tool_content(ti: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    if let Some(direct) = ti
+        .get("content")
+        .or_else(|| ti.get("Content"))
+        .or_else(|| ti.get("new_string"))
+        .or_else(|| ti.get("Replacement"))
+        .or_else(|| ti.get("new_source"))
+        .and_then(|v| v.as_str())
+    {
+        return Some(direct.to_owned());
+    }
+    let edits = ti
+        .get("edits")
+        .or_else(|| ti.get("Edits"))
+        .and_then(|v| v.as_array())?;
+    let mut combined = Vec::new();
+    for item in edits {
+        if let Some(rep) = item
+            .get("new_string")
+            .or_else(|| item.get("Replacement"))
+            .or_else(|| item.get("replacement"))
+            .or_else(|| item.get("content"))
+            .and_then(|v| v.as_str())
+        {
+            combined.push(rep);
+        }
+    }
+    (!combined.is_empty()).then(|| combined.join("\n"))
+}
+
+fn translate_hook_stdin_to_request(
+    agent: &str,
+    stdin_json: &serde_json::Value,
+    wait_for_approval: bool,
+) -> harpia_protocol::PolicyEvalRequest {
+    let tool_name = stdin_json
+        .get("tool_name")
+        .or_else(|| stdin_json.get("tool"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_owned();
+    let tool_input = stdin_json
+        .get("tool_input")
+        .or_else(|| stdin_json.get("input"))
+        .and_then(|v| v.as_object());
+
+    let lower_tool = tool_name.to_ascii_lowercase();
+    let is_shell = matches!(
+        lower_tool.as_str(),
+        "bash" | "powershell" | "run_command" | "shell" | "execute_command" | "exec"
+    );
+    let is_delete = matches!(
+        lower_tool.as_str(),
+        "delete_file" | "remove_file" | "mcp__filesystem__delete_file"
+    );
+    let is_edit_only = matches!(
+        lower_tool.as_str(),
+        "edit"
+            | "multiedit"
+            | "notebookedit"
+            | "edit_file"
+            | "mcp__filesystem__edit_file"
+            | "mcp__serena__replace_content"
+            | "mcp__serena__replace_symbol_body"
+            | "mcp__serena__insert_after_symbol"
+            | "mcp__serena__insert_before_symbol"
+    );
+    let is_create_or_write = matches!(
+        lower_tool.as_str(),
+        "write"
+            | "write_file"
+            | "create_file"
+            | "mcp__filesystem__write_file"
+            | "mcp__filesystem__move_file"
+            | "move_file"
+            | "rename_file"
+    );
+
+    let path = tool_input.and_then(|ti| {
+        ti.get("destination")
+            .or_else(|| ti.get("new_path"))
+            .or_else(|| ti.get("to"))
+            .or_else(|| ti.get("file_path"))
+            .or_else(|| ti.get("path"))
+            .or_else(|| ti.get("Path"))
+            .or_else(|| ti.get("relative_path"))
+            .and_then(|v| v.as_str())
+            .map(ToOwned::to_owned)
+    });
+    let shell_command = tool_input.and_then(|ti| {
+        ti.get("command")
+            .or_else(|| ti.get("CommandLine"))
+            .or_else(|| ti.get("cmd"))
+            .and_then(|v| v.as_str())
+            .map(ToOwned::to_owned)
+    });
+    let content = tool_input.and_then(extract_tool_content);
+    let cwd = stdin_json
+        .get("cwd")
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|p| p.display().to_string())
+        });
+
+    let op = if is_shell {
+        harpia_protocol::PolicyOperation::Exec
+    } else if is_delete {
+        harpia_protocol::PolicyOperation::Delete
+    } else if is_edit_only {
+        harpia_protocol::PolicyOperation::Edit
+    } else if is_create_or_write {
+        let target_exists = path.as_deref().is_some_and(|p| {
+            let pb = std::path::Path::new(p);
+            if pb.is_absolute() {
+                pb.exists()
+            } else if let Some(ref c) = cwd {
+                std::path::Path::new(c).join(pb).exists()
+            } else {
+                pb.exists()
+            }
+        });
+        if target_exists {
+            harpia_protocol::PolicyOperation::Edit
+        } else {
+            harpia_protocol::PolicyOperation::Create
+        }
+    } else if lower_tool.contains("read") || lower_tool == "cat" {
+        harpia_protocol::PolicyOperation::Read
+    } else {
+        harpia_protocol::PolicyOperation::Tool
+    };
+
+    harpia_protocol::PolicyEvalRequest {
+        project_id: std::env::var("HARPIA_POLICY_PROJECT_ID").ok(),
+        workspace_id: std::env::var("HARPIA_POLICY_WORKSPACE_ID").ok(),
+        session_id: std::env::var("HARPIA_POLICY_SESSION_ID").ok(),
+        agent_id: std::env::var("HARPIA_POLICY_AGENT_ID")
+            .ok()
+            .or_else(|| Some(agent.to_owned())),
+        tool_name,
+        op,
+        path,
+        shell_command,
+        content,
+        cwd,
+        wait_for_approval,
+        reason: None,
+    }
+}
+
+pub async fn handle_policy(
+    runtime: &HarpiaRuntime,
+    url: Option<&str>,
+    action: PolicyAction,
+) -> ExitCode {
+    match action {
+        PolicyAction::Status { project_id } => {
+            if let Some(pid) = project_id {
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "policy.project.get",
+                    serde_json::json!({ "projectId": pid }),
+                    false,
+                )
+                .await
+            } else {
+                dispatch_rpc(
+                    runtime,
+                    url,
+                    "policy.global.get",
+                    serde_json::Value::Null,
+                    false,
+                )
+                .await
+            }
+        }
+        PolicyAction::ExportHooks { agent } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "policy.hook.snippet",
+                serde_json::json!({ "agentId": agent }),
+                false,
+            )
+            .await
+        }
+        PolicyAction::InstallHooks { agent } => {
+            dispatch_rpc(
+                runtime,
+                url,
+                "policy.hook.install",
+                serde_json::json!({ "agentId": agent }),
+                false,
+            )
+            .await
+        }
+        PolicyAction::SandboxRun {
+            project_id,
+            command,
+        } => {
+            let Some((program, args)) = command.split_first() else {
+                eprintln!("sandbox-run requires a command after --");
+                return ExitCode::FAILURE;
+            };
+            let cwd = std::env::current_dir().ok();
+            let pid = project_id.or_else(|| std::env::var("HARPIA_POLICY_PROJECT_ID").ok());
+            let (final_prog, final_args) = runtime.wrap_command_for_policy_sandbox(
+                pid.as_deref(),
+                cwd.as_deref(),
+                false,
+                program,
+                args,
+            );
+            match std::process::Command::new(&final_prog)
+                .args(&final_args)
+                .status()
+            {
+                Ok(status) => status
+                    .code()
+                    .and_then(|c| u8::try_from(c).ok())
+                    .map(ExitCode::from)
+                    .unwrap_or(ExitCode::FAILURE),
+                Err(err) => {
+                    eprintln!("sandbox-run failed to spawn '{final_prog}': {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        PolicyAction::Check {
+            op,
+            path,
+            command,
+            project_id,
+            session_id,
+            agent_id,
+        } => {
+            let req = harpia_protocol::PolicyEvalRequest {
+                project_id: project_id.or_else(|| std::env::var("HARPIA_POLICY_PROJECT_ID").ok()),
+                workspace_id: std::env::var("HARPIA_POLICY_WORKSPACE_ID").ok(),
+                session_id: session_id.or_else(|| std::env::var("HARPIA_POLICY_SESSION_ID").ok()),
+                agent_id: agent_id
+                    .or_else(|| std::env::var("HARPIA_POLICY_AGENT_ID").ok())
+                    .or_else(|| Some("cli".to_owned())),
+                tool_name: "harpia_policy_check".to_owned(),
+                op: parse_policy_op(&op),
+                path,
+                shell_command: command,
+                content: None,
+                cwd: std::env::current_dir()
+                    .ok()
+                    .map(|p| p.display().to_string()),
+                wait_for_approval: false,
+                reason: None,
+            };
+            let decision = match post_to_policy_broker(&req).await {
+                Ok(Some(d)) => Ok(d),
+                Ok(None) => runtime.evaluate_agent_policy(&req),
+                Err(e) => Err(e),
+            };
+            match decision {
+                Ok(d) => {
+                    let _ = crate::print_json(&d);
+                    if d.allowed {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
+                }
+                Err(err) => {
+                    eprintln!("policy check failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        PolicyAction::Request {
+            op,
+            path,
+            command,
+            reason,
+            project_id,
+            session_id,
+            agent_id,
+        } => {
+            let req = harpia_protocol::PolicyEvalRequest {
+                project_id: project_id.or_else(|| std::env::var("HARPIA_POLICY_PROJECT_ID").ok()),
+                workspace_id: std::env::var("HARPIA_POLICY_WORKSPACE_ID").ok(),
+                session_id: session_id.or_else(|| std::env::var("HARPIA_POLICY_SESSION_ID").ok()),
+                agent_id: agent_id
+                    .or_else(|| std::env::var("HARPIA_POLICY_AGENT_ID").ok())
+                    .or_else(|| Some("cli".to_owned())),
+                tool_name: "harpia_policy_request".to_owned(),
+                op: parse_policy_op(&op),
+                path,
+                shell_command: command,
+                content: None,
+                cwd: std::env::current_dir()
+                    .ok()
+                    .map(|p| p.display().to_string()),
+                wait_for_approval: true,
+                reason,
+            };
+            let decision = match post_to_policy_broker(&req).await {
+                Ok(Some(d)) => Ok(d),
+                Ok(None) => {
+                    if let Some(u) = url {
+                        let params = serde_json::to_value(&req).unwrap_or(serde_json::Value::Null);
+                        call_rpc_raw_with_timeout(
+                            runtime,
+                            Some(u),
+                            "policy.request",
+                            params,
+                            false,
+                            Duration::from_secs(210),
+                        )
+                        .await
+                        .and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
+                    } else {
+                        runtime.evaluate_agent_policy(&req)
+                    }
+                }
+                Err(e) => Err(e),
+            };
+            match decision {
+                Ok(d) => {
+                    let _ = crate::print_json(&d);
+                    if d.allowed {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
+                }
+                Err(err) => {
+                    eprintln!("policy request failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        PolicyAction::Hook { agent, no_wait } => {
+            use std::io::Read as _;
+            let mut raw = String::new();
+            if std::io::stdin().read_to_string(&mut raw).is_err() {
+                return emit_hook_deny(
+                    &agent,
+                    "[harpia-policy:hook-io] Failed to read hook payload from stdin (fail-closed).",
+                );
+            }
+            if raw.trim().is_empty() {
+                return ExitCode::SUCCESS;
+            }
+            let stdin_val = match serde_json::from_str::<serde_json::Value>(&raw) {
+                Ok(v) => v,
+                Err(err) => {
+                    return emit_hook_deny(
+                        &agent,
+                        &format!(
+                            "[harpia-policy:invalid-hook-payload] Refusing unparseable hook JSON (fail-closed): {err}"
+                        ),
+                    );
+                }
+            };
+            let req = translate_hook_stdin_to_request(&agent, &stdin_val, !no_wait);
+            let decision = match post_to_policy_broker(&req).await {
+                Ok(Some(d)) => d,
+                Ok(None) => match runtime.evaluate_agent_policy(&req) {
+                    Ok(d) => d,
+                    Err(err) => {
+                        return emit_hook_deny(
+                            &agent,
+                            &format!(
+                                "[harpia-policy:eval-error] Local policy evaluation failed (fail-closed): {err}"
+                            ),
+                        );
+                    }
+                },
+                Err(err) => {
+                    return emit_hook_deny(
+                        &agent,
+                        &format!(
+                            "[harpia-policy:broker-error] Harpia policy broker rejected or could not process this request (fail-closed): {err}"
+                        ),
+                    );
+                }
+            };
+            if decision.allowed {
+                return ExitCode::SUCCESS;
+            }
+            let rule_tag = decision.rule_id.as_deref().unwrap_or("policy");
+            let mut full_reason = format!("[harpia-policy:{rule_tag}] {}", decision.message);
+            if let Some(ref rem) = decision.remediation {
+                full_reason.push(' ');
+                full_reason.push_str(rem);
+            }
+            emit_hook_deny(&agent, &full_reason)
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
 pub enum CollabAction {
     /// List team members
     Members,

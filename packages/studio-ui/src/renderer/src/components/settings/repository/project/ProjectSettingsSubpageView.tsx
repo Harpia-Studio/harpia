@@ -39,6 +39,7 @@ import {
   type SecretProviderDialogKind
 } from './ProjectSecretConnectorsSection'
 import { ProjectSecretsSection } from './ProjectSecretsSection'
+import { ProjectAgentPolicySection } from '../policy/ProjectAgentPolicySection'
 import type { ProjectSettingsSubpage } from './ProjectSettingsHub'
 
 type ProjectSettingsSubpageViewProps = {
@@ -130,6 +131,14 @@ export function ProjectSettingsSubpageView(
           project={project}
           updateProject={updateProject}
           forceVisible
+        />
+      )
+      break
+    case 'policy':
+      content = (
+        <ProjectAgentPolicySection
+          projectId={project?.id ?? repo.id}
+          projectName={projectName}
         />
       )
       break

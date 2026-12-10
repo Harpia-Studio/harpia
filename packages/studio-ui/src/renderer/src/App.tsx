@@ -69,6 +69,11 @@ const ManagedSudoApprovalDialog = lazy(() =>
     default: m.ManagedSudoApprovalDialog
   }))
 )
+const AgentPolicyApprovalDialog = lazy(() =>
+  import('./components/settings/agent-policy/AgentPolicyApprovalDialog').then((m) => ({
+    default: m.AgentPolicyApprovalDialog
+  }))
+)
 const SkillFreshnessNudge = lazy(() =>
   import('./components/skills/freshness/SkillFreshnessNudge').then((m) => ({
     default: m.SkillFreshnessNudge
@@ -212,6 +217,7 @@ function App(): React.JSX.Element {
                   <Suspense fallback={null}>
                     <AgentSecretApprovalDialog />
                     <ManagedSudoApprovalDialog />
+                    <AgentPolicyApprovalDialog />
                   </Suspense>
                 ) : null}
               </LinkRoutingPreferenceDialogProvider>

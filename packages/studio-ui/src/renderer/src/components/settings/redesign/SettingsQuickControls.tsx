@@ -11,6 +11,7 @@ import {
   Keyboard,
   MessageSquare,
   Palette,
+  ShieldCheck,
   Terminal
 } from 'lucide-react'
 import { cn } from '@/lib/class-names'
@@ -59,11 +60,11 @@ const SECONDARY_SHORTCUTS: readonly {
   target: { kind: 'hub'; hubId: SettingsHubId } | { kind: 'detail'; hubId: SettingsHubId; sectionId: string }
 }[] = [
   {
-    id: 'ai-memory',
-    title: 'AI Memory',
-    cue: 'Project context',
-    icon: Brain,
-    target: { kind: 'hub', hubId: 'ai-memory' }
+    id: 'agent-policy',
+    title: 'Agent Policy Gate',
+    cue: 'Trust Pyramid & guardrails',
+    icon: ShieldCheck,
+    target: { kind: 'hub', hubId: 'agent-policy' }
   },
   {
     id: 'secrets-vault',
@@ -71,6 +72,13 @@ const SECONDARY_SHORTCUTS: readonly {
     cue: 'Keys & shield',
     icon: KeyRound,
     target: { kind: 'hub', hubId: 'secrets-vault' }
+  },
+  {
+    id: 'ai-memory',
+    title: 'AI Memory',
+    cue: 'Project context',
+    icon: Brain,
+    target: { kind: 'hub', hubId: 'ai-memory' }
   },
   {
     id: 'appearance',
@@ -414,7 +422,7 @@ export function SettingsQuickSetupPanel({
       <QuickGlobalRulesCard onOpenHubDetail={onOpenHubDetail} />
 
       {/* 4. Secondary shortcuts (dedicated full pages) */}
-      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
         {SECONDARY_SHORTCUTS.map((item) => {
           const Icon = item.icon
           return (

@@ -99,6 +99,41 @@ export function buildRemoteSettingsSections(
       searchEntries: [runtimeEnvironmentsSearchEntry, ...getWslHostsSearchEntries()],
       group: 'remote'
     },
+    {
+      id: 'agent-policy',
+      title: t('settings.agentPolicy.title', 'Agent Policy Gate'),
+      description: t(
+        'settings.agentPolicy.desc',
+        'Global Trust Pyramid rules, allowed temp/plan paths, approval modal, and agent hooks.'
+      ),
+      icon: ShieldCheck,
+      searchEntries: [
+        {
+          id: 'agent-policy-gate',
+          title: 'Agent Policy Gate (Trust Pyramid)',
+          description:
+            'Global Trust Pyramid rules, allowed temp/plan paths, approval modal, OS sandbox, and agent hooks.',
+          keywords: [
+            'policy',
+            'trust pyramid',
+            'guard',
+            'markdown',
+            'md',
+            'git push',
+            'approval',
+            'modal',
+            'always allow',
+            'hooks',
+            'sandbox',
+            'bubblewrap',
+            'bwrap',
+            'filewatcher',
+            'self-protection'
+          ]
+        }
+      ],
+      group: 'security'
+    },
     ...(showDesktopOnlySettings && isMac
       ? [
           {

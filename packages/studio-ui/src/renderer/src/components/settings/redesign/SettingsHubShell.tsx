@@ -134,6 +134,7 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
       initialHub !== 'design-studio' &&
       initialHub !== 'harpia-cli' &&
       initialHub !== 'secrets-vault' &&
+      initialHub !== 'agent-policy' &&
       initialHub !== 'ai-memory' &&
       initialHub !== 'global-rules' &&
       initialHub !== 'orchestration' &&
@@ -202,6 +203,7 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
         mappedHub !== 'design-studio' &&
         mappedHub !== 'harpia-cli' &&
         mappedHub !== 'secrets-vault' &&
+        mappedHub !== 'agent-policy' &&
         mappedHub !== 'ai-memory' &&
         mappedHub !== 'global-rules' &&
         mappedHub !== 'orchestration' &&

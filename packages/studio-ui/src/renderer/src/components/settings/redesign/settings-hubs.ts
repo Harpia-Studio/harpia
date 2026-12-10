@@ -15,6 +15,7 @@ import {
   Rocket,
   ScrollText,
   Shield,
+  ShieldCheck,
   Terminal,
   TerminalSquare,
   Workflow
@@ -28,6 +29,7 @@ export type SettingsHubId =
   | 'harpia-cli'
   | 'mcp-plugins'
   | 'secrets-vault'
+  | 'agent-policy'
   | 'ai-memory'
   | 'global-rules'
   | 'orchestration'
@@ -64,6 +66,16 @@ export const HARPIA_FEATURE_HUBS: readonly SettingsHubDefinition[] = [
     icon: KeyRound,
     sectionIds: ['api-keys'],
     defaultDetailSectionId: 'api-keys'
+  },
+  {
+    id: 'agent-policy',
+    title: 'Agent Policy Gate',
+    shortTitle: 'Policy Gate',
+    description:
+      'Trust Pyramid guardrails, allowed Markdown & temp paths, live approval modals, and agent hooks.',
+    icon: ShieldCheck,
+    sectionIds: ['agent-policy'],
+    defaultDetailSectionId: 'agent-policy'
   },
   {
     id: 'ai-memory',

@@ -151,7 +151,27 @@ pub fn match_file_protection_in(
     path: &str,
     cwd: Option<&Path>,
 ) -> (FileProtectionMode, Option<String>) {
-    let raw_p = Path::new(path.trim());
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return (FileProtectionMode::Allow, None);
+    }
+
+    // Fast path: check lexical pattern first so already-blocked paths fail immediately with 0 syscalls.
+    let norm = normalize_path_lexical(trimmed);
+    let (lex_mode, lex_rule) = match_normalized_path(&norm);
+    if lex_mode != FileProtectionMode::Allow {
+        return (lex_mode, lex_rule);
+    }
+
+    // Skip filesystem syscalls for obvious shell flags (`-m`, `--verbose`) or pure numbers.
+    if (trimmed.starts_with('-') && !trimmed.contains(['/', '\\']))
+        || trimmed.bytes().all(|b| b.is_ascii_digit())
+    {
+        return (FileProtectionMode::Allow, None);
+    }
+
+    let raw_p = Path::new(trimmed);
+    let has_sep = trimmed.contains(['/', '\\']);
     let candidate = if raw_p.is_relative()
         && let Some(base_dir) = cwd
     {
@@ -159,6 +179,14 @@ pub fn match_file_protection_in(
     } else {
         raw_p.to_path_buf()
     };
+
+    // For bare single-segment tokens (like `git`, `push`, `origin`, `main`), a single cheap
+    // `symlink_metadata` avoids `canonicalize` path walking on non-existent words while still
+    // catching symlinks (`alias.txt -> .env` or `.env.example -> .env`).
+    if !has_sep && fs::symlink_metadata(&candidate).is_err() {
+        return (FileProtectionMode::Allow, None);
+    }
+
     if let Ok(canon) = fs::canonicalize(&candidate) {
         let canon_norm = normalize_path_lexical(&canon.to_string_lossy());
         let (canon_mode, canon_rule) = match_normalized_path(&canon_norm);
@@ -167,8 +195,7 @@ pub fn match_file_protection_in(
         }
     }
 
-    let norm = normalize_path_lexical(path);
-    match_normalized_path(&norm)
+    (lex_mode, lex_rule)
 }
 
 pub fn match_file_protection(path: &str) -> (FileProtectionMode, Option<String>) {
@@ -299,17 +326,36 @@ pub fn detect_sandbox_engine() -> (bool, String) {
     }
 }
 
+/// Configuration for OS-level process sandboxing (Linux `bwrap` / macOS `sandbox-exec`).
+#[derive(Debug, Clone, Default)]
+pub struct SandboxPolicyConfig {
+    pub hidden_dirs: Vec<PathBuf>,
+    pub hidden_files: Vec<PathBuf>,
+    pub readonly_paths: Vec<PathBuf>,
+    pub unshare_pid: bool,
+    pub unshare_net: bool,
+    /// Set `false` for interactive PTY TUIs so the controlling TTY is preserved.
+    pub new_session: bool,
+}
+
+impl SandboxPolicyConfig {
+    pub fn has_any_restrictions(&self) -> bool {
+        !self.hidden_dirs.is_empty()
+            || !self.hidden_files.is_empty()
+            || !self.readonly_paths.is_empty()
+            || self.unshare_pid
+            || self.unshare_net
+    }
+}
+
 /// Builds a hardened Linux `bwrap` command line:
-/// - `--new-session` (prevents TIOCSTI injection)
-/// - `--unshare-net` when `unshare_net == true`
-/// - `--unshare-pid --proc /proc` when `unshare_pid == true`
-/// - Canonicalizes existing `hidden_dirs` (masked with `--tmpfs`) and `hidden_files`
-///   (masked with `--ro-bind /dev/null`) so nonexistent paths or symlinks never crash `bwrap`.
-pub fn build_bwrap_args(
-    hidden_dirs: &[PathBuf],
-    hidden_files: &[PathBuf],
-    unshare_pid: bool,
-    unshare_net: bool,
+/// - `--new-session` when `config.new_session == true` (prevents TIOCSTI injection on non-PTY runs)
+/// - `--unshare-net` when `config.unshare_net == true`
+/// - `--unshare-pid --proc /proc` when `config.unshare_pid == true`
+/// - Canonicalizes existing `hidden_dirs` (`--tmpfs`), `hidden_files` (`--ro-bind /dev/null`),
+///   and `readonly_paths` (`--ro-bind <path> <path>`) so nonexistent paths or symlinks never crash `bwrap`.
+pub fn build_bwrap_args_for_policy(
+    config: &SandboxPolicyConfig,
     program: &str,
     args: &[String],
 ) -> Vec<String> {
@@ -318,24 +364,38 @@ pub fn build_bwrap_args(
         "/".to_owned(),
         "/".to_owned(),
         "--die-with-parent".to_owned(),
-        "--new-session".to_owned(),
     ];
-    if unshare_pid {
+    if config.new_session {
+        out.push("--new-session".to_owned());
+    }
+    if config.unshare_pid {
         out.push("--unshare-pid".to_owned());
         out.push("--proc".to_owned());
         out.push("/proc".to_owned());
     }
-    if unshare_net {
+    if config.unshare_net {
         out.push("--unshare-net".to_owned());
     }
-    for dir in hidden_dirs {
+    let mut seen_ro = std::collections::BTreeSet::<PathBuf>::new();
+    for ro in &config.readonly_paths {
+        if let Ok(resolved) = fs::canonicalize(ro)
+            && (resolved.is_file() || resolved.is_dir())
+            && seen_ro.insert(resolved.clone())
+        {
+            let s = resolved.display().to_string();
+            out.push("--ro-bind".to_owned());
+            out.push(s.clone());
+            out.push(s);
+        }
+    }
+    for dir in &config.hidden_dirs {
         let resolved = fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
         if resolved.is_dir() {
             out.push("--tmpfs".to_owned());
             out.push(resolved.display().to_string());
         }
     }
-    for file in hidden_files {
+    for file in &config.hidden_files {
         if let Ok(resolved) = fs::canonicalize(file)
             && resolved.is_file()
         {
@@ -348,6 +408,111 @@ pub fn build_bwrap_args(
     out.push(program.to_owned());
     out.extend(args.iter().cloned());
     out
+}
+
+fn escape_seatbelt_string(raw: &str) -> String {
+    raw.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Builds a macOS Seatbelt (`sandbox-exec -p`) profile enforcing read-only and hidden paths.
+pub fn build_seatbelt_profile(config: &SandboxPolicyConfig) -> String {
+    let mut lines = vec!["(version 1)".to_owned(), "(allow default)".to_owned()];
+    if config.unshare_net {
+        lines.push("(deny network*)".to_owned());
+    }
+    for ro in &config.readonly_paths {
+        if let Ok(resolved) = fs::canonicalize(ro) {
+            let escaped = escape_seatbelt_string(&resolved.to_string_lossy());
+            if resolved.is_dir() {
+                lines.push(format!("(deny file-write* (subpath \"{escaped}\"))"));
+            } else if resolved.is_file() {
+                lines.push(format!("(deny file-write* (literal \"{escaped}\"))"));
+            }
+        }
+    }
+    for dir in &config.hidden_dirs {
+        if let Ok(resolved) = fs::canonicalize(dir)
+            && resolved.is_dir()
+        {
+            let escaped = escape_seatbelt_string(&resolved.to_string_lossy());
+            lines.push(format!("(deny file-read* (subpath \"{escaped}\"))"));
+            lines.push(format!("(deny file-write* (subpath \"{escaped}\"))"));
+        }
+    }
+    for file in &config.hidden_files {
+        if let Ok(resolved) = fs::canonicalize(file)
+            && resolved.is_file()
+        {
+            let escaped = escape_seatbelt_string(&resolved.to_string_lossy());
+            lines.push(format!("(deny file-read* (literal \"{escaped}\"))"));
+            lines.push(format!("(deny file-write* (literal \"{escaped}\"))"));
+        }
+    }
+    lines.join("\n")
+}
+
+/// Wraps `program` + `args` inside the host OS sandbox (`bwrap` on Linux, `sandbox-exec` on macOS)
+/// when an engine is available and `config` specifies at least one effective restriction.
+/// Returns `None` if no sandbox engine is available or no existing paths needed protection.
+pub fn wrap_command_with_sandbox(
+    config: &SandboxPolicyConfig,
+    program: &str,
+    args: &[String],
+) -> Option<(String, Vec<String>)> {
+    if !config.has_any_restrictions() {
+        return None;
+    }
+    let has_existing_path_rule = config.readonly_paths.iter().any(|p| p.exists())
+        || config.hidden_dirs.iter().any(|p| p.is_dir())
+        || config.hidden_files.iter().any(|p| p.is_file());
+    if !has_existing_path_rule && !config.unshare_pid && !config.unshare_net {
+        return None;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let bwrap_bin = find_binary_in_path("bwrap")?;
+        let wrapped = build_bwrap_args_for_policy(config, program, args);
+        Some((bwrap_bin.display().to_string(), wrapped))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !Path::new("/usr/bin/sandbox-exec").is_file() {
+            return None;
+        }
+        let profile = build_seatbelt_profile(config);
+        let mut wrapped = vec!["-p".to_owned(), profile, program.to_owned()];
+        wrapped.extend(args.iter().cloned());
+        Some(("/usr/bin/sandbox-exec".to_owned(), wrapped))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (program, args);
+        None
+    }
+}
+
+/// Builds a hardened Linux `bwrap` command line (backwards-compatible helper).
+pub fn build_bwrap_args(
+    hidden_dirs: &[PathBuf],
+    hidden_files: &[PathBuf],
+    unshare_pid: bool,
+    unshare_net: bool,
+    program: &str,
+    args: &[String],
+) -> Vec<String> {
+    build_bwrap_args_for_policy(
+        &SandboxPolicyConfig {
+            hidden_dirs: hidden_dirs.to_vec(),
+            hidden_files: hidden_files.to_vec(),
+            readonly_paths: Vec::new(),
+            unshare_pid,
+            unshare_net,
+            new_session: true,
+        },
+        program,
+        args,
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -474,5 +639,34 @@ mod tests {
             })
             .allowed
         );
+    }
+
+    #[test]
+    fn sandbox_readonly_args_and_seatbelt_profile_lock_deny_paths() {
+        let tmp = std::env::temp_dir().join(format!("harpia-ro-sandbox-{}", uuid::Uuid::new_v4()));
+        let locked_dir = tmp.join("migrations");
+        let locked_file = tmp.join("policy.json");
+        assert!(fs::create_dir_all(&locked_dir).is_ok());
+        assert!(fs::write(&locked_file, "{}\n").is_ok());
+
+        let cfg = SandboxPolicyConfig {
+            hidden_dirs: vec![],
+            hidden_files: vec![],
+            readonly_paths: vec![locked_dir.clone(), locked_file.clone()],
+            unshare_pid: false,
+            unshare_net: false,
+            new_session: false,
+        };
+        let bwrap_args =
+            build_bwrap_args_for_policy(&cfg, "sh", &["-c".to_owned(), "true".to_owned()]);
+        assert!(!bwrap_args.iter().any(|a| a == "--new-session"));
+        let ro_count = bwrap_args.iter().filter(|a| *a == "--ro-bind").count();
+        assert_eq!(ro_count, 2);
+
+        let seatbelt = build_seatbelt_profile(&cfg);
+        assert!(seatbelt.contains("(deny file-write* (subpath"));
+        assert!(seatbelt.contains("(deny file-write* (literal"));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -147,6 +147,8 @@ const LazyRemoteSecuritySections = lazy(async () => {
   const mod = await import('../page/settings-remote-security-section-renderers')
   const RemoteSecuritySections = ({ context, sectionId, t }: LazySectionGroupProps) => {
     switch (sectionId) {
+      case 'agent-policy':
+        return mod.renderAgentPolicySettingsSection(context, t)
       case 'harpia-hub':
         return mod.renderHarpiaHubSettingsSection(context)
       case 'design-studio':
@@ -237,6 +239,7 @@ const SECTION_GROUP_BY_ID: Record<string, LazySectionGroupComponent> = {
   notifications: LazyInterfaceSecondarySections,
   shortcuts: LazyInterfaceSecondarySections,
   stats: LazyInterfaceSecondarySections,
+  'agent-policy': LazyRemoteSecuritySections,
   'harpia-hub': LazyRemoteSecuritySections,
   'design-studio': LazyRemoteSecuritySections,
   servers: LazyRemoteSecuritySections,

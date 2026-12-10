@@ -19,6 +19,14 @@ See [`docs/architecture.md`](./docs/architecture.md) for the canonical monorepo 
 - Generate TypeScript protocol types from `crates/harpia-protocol` rather than duplicating schemas by hand.
 - Keep changes minimal, typed, and well-tested (`cargo fmt`, `cargo clippy`, `cargo test`, TypeScript strict mode).
 
+## Security, Privacy & Agility Principle
+
+Harpia must protect user privacy and repository safety without killing day-to-day developer agility:
+
+- **Gate only critical risks by default:** Out of the box, block or ask only on high-risk actions (secret access, policy/hook self-protection, remote pushes, destructive git commands, pipe-to-shell, and unsolicited repo Markdown writes outside temp/plan folders). Keep heavier OS-level sandboxing (`bwrap` / `sandbox-exec`) surgical and opt-in so builds, tests, Docker, and local tooling stay fast.
+- **User-configurable everywhere:** Every guard rule must be configurable globally and per project so teams and individual projects can tighten or relax boundaries cleanly.
+- **One-click permanent trust ("Always allow"):** Whenever an approval modal asks the user to authorize an action and permanent persistence is safe, offer an "Always allow" option (per project or globally) that writes a visible, revocable allow rule in Settings so the user is never nagged repeatedly for trusted actions.
+
 ## Privacy, Cryptography & Protection
 
 Always prioritize user privacy, cryptography, and defense-in-depth protection wherever it is useful, necessary, and delivers real security value without degrading performance:

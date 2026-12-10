@@ -235,6 +235,12 @@ pub fn run() {
                 channel.identity().product_name.to_owned()
             };
 
+            // Start the loopback-only Agent Policy Gate broker so spawned AI hooks can reach the approval modal.
+            let broker_runtime = Arc::clone(&runtime);
+            tauri::async_runtime::spawn(async move {
+                let _ = harpia_server::start_policy_broker(broker_runtime).await;
+            });
+
             // Bridge runtime push events to Tauri frontend listeners.
             let mut event_rx = runtime.subscribe_events();
             let event_handle = app.handle().clone();
