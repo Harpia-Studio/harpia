@@ -14,7 +14,7 @@ export const usePluginUpdateReviewNoticesStore = create<{
  * earlier one; a newer version of a plugin replaces its older notice.
  */
 export function announcePluginUpdateReviews(fresh: readonly PluginUpdateReviewNotice[]): void {
-  if (fresh.length === 0) {
+  if (!Array.isArray(fresh) || fresh.length === 0) {
     return
   }
   const freshKeys = new Set(fresh.map((notice) => notice.pluginKey))

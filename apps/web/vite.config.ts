@@ -105,33 +105,8 @@ function studioManualChunks(id: string, meta: RollupChunkMeta): string | undefin
   if (normalized.endsWith("/i18n/en-runtime-required.json") || normalized.endsWith("/protected-copy-keys.json")) {
     return "i18n-data";
   }
-  if (normalized.includes("/packages/studio-ui/src/shared/")) {
-    if (/\/packages\/studio-ui\/src\/shared\/(agent-|native-chat|terminal|bots)/.test(normalized)) {
-      return "harpia-shared-agents";
-    }
-    return "harpia-shared";
-  }
-  if (
-    normalized.includes("/packages/studio-ui/src/bridge/") ||
-    normalized.includes("/packages/studio-ui/src/renderer/src/web/")
-  ) {
-    return "harpia-bridge";
-  }
-  if (normalized.includes("/packages/studio-ui/src/renderer/src/runtime/")) {
-    return "harpia-runtime";
-  }
-  if (
-    normalized.includes("/packages/studio-ui/src/renderer/src/store/slices/worktrees/") ||
-    normalized.includes("/packages/studio-ui/src/renderer/src/store/repos/")
-  ) {
-    return "harpia-store-workspaces";
-  }
-  if (normalized.includes("/packages/studio-ui/src/renderer/src/store/")) {
-    return "harpia-store-core";
-  }
-  if (normalized.includes("/packages/studio-ui/src/renderer/src/lib/")) {
-    return "harpia-lib";
-  }
+  // Leave internal app modules to Rollup's cycle-safe chunking so cross-module
+  // imports never hit ESM TDZ ("Cannot access X before initialization") at boot.
   return undefined;
 }
 
