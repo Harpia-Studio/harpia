@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::Path;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
@@ -43,6 +44,10 @@ const IDENTITY_FP_DOMAIN: &[u8] = b"harpia-pq-identity-v1\0";
 const SIG_TRANSCRIPT_DOMAIN: &[u8] = b"harpia-pq-sig-v1\0";
 const HANDSHAKE_TH_DOMAIN: &[u8] = b"harpia-pq-handshake-th-v1\0";
 const FRAME_AAD_DOMAIN: &[u8] = b"harpia-pq-frame-v1\0";
+const IDENTITY_SEAL_CIPHER: &str = "aes-256-gcm-hkdf-sha384";
+const IDENTITY_SEAL_HKDF_INFO: &[u8] = b"harpia-hub-pq-identity-seal-v1";
+const IDENTITY_SEAL_AAD_PREFIX: &[u8] = b"harpia-hub-pq-identity-v1\0";
+const IDENTITY_MASTER_KEY_FILE: &str = "hub-pq-master.key";
 
 #[derive(Debug, Error)]
 pub enum PqcError {
@@ -224,6 +229,232 @@ struct StoredIdentitySeeds {
     mldsa87_seed_b64: String,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SealedIdentityEnvelope {
+    version: u32,
+    suite_id: String,
+    cipher: String,
+    salt_b64: String,
+    nonce_b64: String,
+    ciphertext_b64: String,
+}
+
+fn fill_csprng_strict(dest: &mut [u8]) -> Result<(), PqcError> {
+    getrandom::fill(dest).map_err(|_| PqcError::Io(std::io::Error::other("OS CSPRNG unavailable")))
+}
+
+fn verify_private_file_metadata(path: &Path) -> Result<(), PqcError> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(PqcError::InvalidKey(
+            "identity key file must be a regular non-symlink file".to_owned(),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        if (mode & 0o077) != 0 {
+            return Err(PqcError::InvalidKey(format!(
+                "identity key file has insecure permissions {mode:04o} (must be 0600)"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn write_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), PqcError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("hub-pq-identity.json");
+    let tmp = parent.join(format!(
+        ".{file_name}.tmp.{}.{}",
+        std::process::id(),
+        Uuid::new_v4()
+    ));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let write_res = (|| -> Result<(), PqcError> {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+        }
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    write_res
+}
+
+fn load_or_create_identity_master_key(dir: &Path) -> Result<Zeroizing<[u8; 32]>, PqcError> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    let key_path = dir.join(IDENTITY_MASTER_KEY_FILE);
+    match fs::symlink_metadata(&key_path) {
+        Ok(_) => {
+            verify_private_file_metadata(&key_path)?;
+            let raw = Zeroizing::new(fs::read(&key_path)?);
+            if raw.len() != 32 {
+                return Err(PqcError::InvalidKey(
+                    "invalid hub PQ master key length".to_owned(),
+                ));
+            }
+            let mut key = Zeroizing::new([0u8; 32]);
+            key.copy_from_slice(&raw);
+            Ok(key)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let mut key = Zeroizing::new([0u8; 32]);
+            fill_csprng_strict(&mut *key)?;
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            match opts.open(&key_path) {
+                Ok(mut f) => {
+                    f.write_all(&*key)?;
+                    f.sync_all()?;
+                    drop(f);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600))?;
+                    }
+                    Ok(key)
+                }
+                Err(create_err) if create_err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    verify_private_file_metadata(&key_path)?;
+                    let raw = Zeroizing::new(fs::read(&key_path)?);
+                    if raw.len() != 32 {
+                        return Err(PqcError::InvalidKey(
+                            "invalid hub PQ master key length".to_owned(),
+                        ));
+                    }
+                    let mut existing = Zeroizing::new([0u8; 32]);
+                    existing.copy_from_slice(&raw);
+                    Ok(existing)
+                }
+                Err(create_err) => Err(PqcError::Io(create_err)),
+            }
+        }
+        Err(err) => Err(PqcError::Io(err)),
+    }
+}
+
+fn identity_seal_aad(suite_id: &str) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(IDENTITY_SEAL_AAD_PREFIX.len() + suite_id.len());
+    aad.extend_from_slice(IDENTITY_SEAL_AAD_PREFIX);
+    aad.extend_from_slice(suite_id.as_bytes());
+    aad
+}
+
+fn derive_identity_seal_key(
+    master_key: &[u8; 32],
+    salt: &[u8; 32],
+) -> Result<Zeroizing<[u8; 32]>, PqcError> {
+    let hk = Hkdf::<Sha384>::new(Some(salt), master_key);
+    let mut derived = Zeroizing::new([0u8; 32]);
+    hk.expand(IDENTITY_SEAL_HKDF_INFO, &mut *derived)
+        .map_err(|_| PqcError::KdfFailed)?;
+    Ok(derived)
+}
+
+fn seal_identity_seeds(seeds_json: &[u8], master_key: &[u8; 32]) -> Result<Vec<u8>, PqcError> {
+    let mut salt = [0u8; 32];
+    let mut nonce_bytes = [0u8; 12];
+    fill_csprng_strict(&mut salt)?;
+    fill_csprng_strict(&mut nonce_bytes)?;
+
+    let seal_key = derive_identity_seal_key(master_key, &salt)?;
+    let cipher = Aes256Gcm::new_from_slice(&*seal_key).map_err(|_| PqcError::EncryptFailed)?;
+    let aad = identity_seal_aad(PQ_SUITE_ID);
+    let nonce = Nonce::from(nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: seeds_json,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| PqcError::EncryptFailed)?;
+
+    let env = SealedIdentityEnvelope {
+        version: 1,
+        suite_id: PQ_SUITE_ID.to_owned(),
+        cipher: IDENTITY_SEAL_CIPHER.to_owned(),
+        salt_b64: URL_SAFE_NO_PAD.encode(salt),
+        nonce_b64: URL_SAFE_NO_PAD.encode(nonce_bytes),
+        ciphertext_b64: URL_SAFE_NO_PAD.encode(ciphertext),
+    };
+    Ok(serde_json::to_vec(&env)?)
+}
+
+fn unseal_identity_seeds(
+    env: &SealedIdentityEnvelope,
+    master_key: &[u8; 32],
+) -> Result<Zeroizing<String>, PqcError> {
+    if env.version != 1 {
+        return Err(PqcError::UnsupportedSuite(format!(
+            "unsupported sealed identity version {}",
+            env.version
+        )));
+    }
+    if env.suite_id != PQ_SUITE_ID {
+        return Err(PqcError::UnsupportedSuite(env.suite_id.clone()));
+    }
+    if env.cipher != IDENTITY_SEAL_CIPHER {
+        return Err(PqcError::UnsupportedSuite(env.cipher.clone()));
+    }
+    let salt = decode_fixed::<32>(&env.salt_b64, "salt")?;
+    let nonce_bytes = decode_fixed::<12>(&env.nonce_b64, "nonce")?;
+    let ciphertext = decode_b64(&env.ciphertext_b64, "ciphertext")?;
+    let seal_key = derive_identity_seal_key(master_key, &salt)?;
+    let cipher = Aes256Gcm::new_from_slice(&*seal_key).map_err(|_| PqcError::DecryptFailed)?;
+    let aad = identity_seal_aad(&env.suite_id);
+    let nonce = Nonce::from(nonce_bytes);
+    let plaintext = Zeroizing::new(
+        cipher
+            .decrypt(
+                &nonce,
+                Payload {
+                    msg: &ciphertext,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| PqcError::DecryptFailed)?,
+    );
+    let text = String::from_utf8(plaintext.to_vec())
+        .map_err(|_| PqcError::InvalidEncoding("sealed seeds utf8".to_owned()))?;
+    Ok(Zeroizing::new(text))
+}
+
 /// Persistent hybrid identity keypair (`Ed25519 + ML-DSA-87`) with zeroized seeds.
 pub struct HybridIdentityKeypair {
     ed25519_seed: Zeroizing<[u8; 32]>,
@@ -299,25 +530,43 @@ impl HybridIdentityKeypair {
         Ok(Self::from_seeds(*ed_seed, *ml_seed))
     }
 
-    /// Loads or creates a persistent hybrid identity keypair at `path` with `0o600` permissions.
+    /// Loads or creates a persistent hybrid identity keypair at `path`, sealed at rest
+    /// with AES-256-GCM + HKDF-SHA-384 and written atomically with `0o600` permissions.
     pub fn load_or_create(path: &Path) -> Result<Self, PqcError> {
-        if path.is_file() {
-            let raw = Zeroizing::new(fs::read_to_string(path)?);
-            return Self::import_seeds_json(&raw);
+        let key_dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let master_key = load_or_create_identity_master_key(key_dir)?;
+
+        match fs::symlink_metadata(path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.is_file() {
+                    return Err(PqcError::InvalidKey(
+                        "identity file must be a regular non-symlink file".to_owned(),
+                    ));
+                }
+                let raw = Zeroizing::new(fs::read_to_string(path)?);
+                if let Ok(sealed) = serde_json::from_str::<SealedIdentityEnvelope>(&raw) {
+                    verify_private_file_metadata(path)?;
+                    let seeds_json = unseal_identity_seeds(&sealed, &master_key)?;
+                    return Self::import_seeds_json(&seeds_json);
+                }
+                // Transparently upgrade legacy plaintext seed files in place to sealed 0o600 format.
+                let legacy = Self::import_seeds_json(&raw)?;
+                let seeds_json = legacy.export_seeds_json()?;
+                let sealed_bytes = seal_identity_seeds(seeds_json.as_bytes(), &master_key)?;
+                write_atomic_0600(path, &sealed_bytes)?;
+                return Ok(legacy);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(PqcError::Io(err)),
         }
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
+
         let generated = Self::generate();
-        let json = generated.export_seeds_json()?;
-        let tmp = path.with_extension("tmp");
-        fs::write(&tmp, json.as_bytes())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-        }
-        fs::rename(&tmp, path)?;
+        let seeds_json = generated.export_seeds_json()?;
+        let sealed_bytes = seal_identity_seeds(seeds_json.as_bytes(), &master_key)?;
+        write_atomic_0600(path, &sealed_bytes)?;
         Ok(generated)
     }
 
@@ -1273,5 +1522,71 @@ mod tests {
         assert!(hash.starts_with("$argon2id$"));
         assert!(verify_password_argon2id("SuperSecurePQ#2026!", &hash));
         assert!(!verify_password_argon2id("wrong-password", &hash));
+    }
+
+    #[test]
+    fn pq_identity_seeds_are_sealed_at_rest_with_0600_and_tamper_checked() {
+        let dir = std::env::temp_dir().join(format!("harpia-pqc-seal-{}", Uuid::new_v4()));
+        let id_path = dir.join("hub-pq-identity.json");
+
+        let kp1 = match HybridIdentityKeypair::load_or_create(&id_path) {
+            Ok(k) => k,
+            Err(e) => {
+                assert!(e.to_string().is_empty(), "load_or_create failed: {e}");
+                return;
+            }
+        };
+
+        // Raw file on disk MUST NOT contain plaintext seed keys.
+        let disk_text = fs::read_to_string(&id_path).unwrap_or_default();
+        assert!(!disk_text.contains("ed25519SeedB64"));
+        assert!(!disk_text.contains("mldsa87SeedB64"));
+        assert!(disk_text.contains("aes-256-gcm-hkdf-sha384"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let id_mode = fs::metadata(&id_path)
+                .map(|m| m.permissions().mode() & 0o777)
+                .unwrap_or(0o777);
+            assert_eq!(id_mode, 0o600);
+            let key_mode = fs::metadata(dir.join(IDENTITY_MASTER_KEY_FILE))
+                .map(|m| m.permissions().mode() & 0o777)
+                .unwrap_or(0o777);
+            assert_eq!(key_mode, 0o600);
+        }
+
+        // Reloading returns identical identity fingerprint.
+        let kp2 = match HybridIdentityKeypair::load_or_create(&id_path) {
+            Ok(k) => k,
+            Err(e) => {
+                assert!(e.to_string().is_empty(), "reload failed: {e}");
+                return;
+            }
+        };
+        assert_eq!(kp1.fingerprint(), kp2.fingerprint());
+
+        // Negative control: tampering ciphertext fails closed on load.
+        let mut env: SealedIdentityEnvelope = match serde_json::from_str(&disk_text) {
+            Ok(v) => v,
+            Err(_) => {
+                let _ = fs::remove_dir_all(&dir);
+                return;
+            }
+        };
+        let mut ct = URL_SAFE_NO_PAD
+            .decode(&env.ciphertext_b64)
+            .unwrap_or_default();
+        if let Some(first) = ct.first_mut() {
+            *first ^= 0xFF;
+        }
+        env.ciphertext_b64 = URL_SAFE_NO_PAD.encode(ct);
+        let _ = write_atomic_0600(&id_path, &serde_json::to_vec(&env).unwrap_or_default());
+        assert!(matches!(
+            HybridIdentityKeypair::load_or_create(&id_path),
+            Err(PqcError::DecryptFailed)
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

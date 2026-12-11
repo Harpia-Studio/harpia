@@ -250,6 +250,11 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "wait for human approval decision",
     ),
     (
+        "control.approval.get",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may inspect unredacted approval challenge codes",
+    ),
+    (
         "control.approval.resolve",
         AgentPolicyTier::HardDeny,
         "only HumanUi may resolve approvals",
@@ -312,6 +317,31 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "upgrade folder project to git",
     ),
     (
+        "project.probeMemberPath",
+        AgentPolicyTier::AutoAllow,
+        "probe directory for git repository identity",
+    ),
+    (
+        "project.getMultiRepoStatus",
+        AgentPolicyTier::AutoAllow,
+        "read multi-repo workspace git status",
+    ),
+    (
+        "project.commitCompanionMember",
+        AgentPolicyTier::WorkspaceScoped,
+        "commit changes in companion git repository",
+    ),
+    (
+        "project.pushCompanionMember",
+        AgentPolicyTier::RequireHumanApproval,
+        "push companion git repository to remote",
+    ),
+    (
+        "project.getCompanionFileDiff",
+        AgentPolicyTier::AutoAllow,
+        "read file diff in companion git repository",
+    ),
+    (
         "project.remove",
         AgentPolicyTier::RequireHumanApproval,
         "remove project registration",
@@ -335,6 +365,11 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "workspace.createMulti",
         AgentPolicyTier::WorkspaceScoped,
         "create multi-repo workspace",
+    ),
+    (
+        "workspace.createMultiRepo",
+        AgentPolicyTier::WorkspaceScoped,
+        "create multi-repo workspace with companion worktrees",
     ),
     (
         "workspace.members",
@@ -375,6 +410,21 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "workspace.deletePermanent",
         AgentPolicyTier::RequireHumanApproval,
         "permanently delete workspace",
+    ),
+    (
+        "workspace.purgeDeleted",
+        AgentPolicyTier::RequireHumanApproval,
+        "permanently purge a soft-deleted workspace",
+    ),
+    (
+        "workspace.purgeAllDeleted",
+        AgentPolicyTier::RequireHumanApproval,
+        "permanently purge all soft-deleted workspaces",
+    ),
+    (
+        "workspace.setDeletedRetention",
+        AgentPolicyTier::WorkspaceScoped,
+        "update soft-deleted workspace retention limit and prune overflow",
     ),
     (
         "workspace.gitStatus",
@@ -493,6 +543,21 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "file.read",
         AgentPolicyTier::AutoAllow,
         "read workspace file",
+    ),
+    (
+        "file.readChunk",
+        AgentPolicyTier::AutoAllow,
+        "read workspace file chunk",
+    ),
+    (
+        "file.readPreview",
+        AgentPolicyTier::AutoAllow,
+        "read workspace file preview",
+    ),
+    (
+        "file.listAll",
+        AgentPolicyTier::AutoAllow,
+        "list workspace files recursively",
     ),
     (
         "file.write",
@@ -632,9 +697,39 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "read commit diff",
     ),
     (
+        "git.branchCompare",
+        AgentPolicyTier::AutoAllow,
+        "compare two git refs",
+    ),
+    (
+        "git.commitCompare",
+        AgentPolicyTier::AutoAllow,
+        "compare git commit against parent",
+    ),
+    (
+        "git.blameFile",
+        AgentPolicyTier::AutoAllow,
+        "read full-file git blame",
+    ),
+    (
+        "git.rebaseAutoStash",
+        AgentPolicyTier::AutoAllow,
+        "read git rebase.autoStash config",
+    ),
+    (
         "git.discoverRepos",
         AgentPolicyTier::AutoAllow,
         "discover git repositories",
+    ),
+    (
+        "git.scanNestedRepos",
+        AgentPolicyTier::AutoAllow,
+        "scan directory for nested git repositories",
+    ),
+    (
+        "git.clone",
+        AgentPolicyTier::WorkspaceScoped,
+        "clone git repository into destination directory",
     ),
     // --- Agents, Accounts, Chat & Artifacts ---
     (
@@ -849,6 +944,11 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "delete secret from vault (Strong 2FA required)",
     ),
     (
+        "vault.env.bulkImport",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may bulk import .env secrets",
+    ),
+    (
         "vault.cli.list",
         AgentPolicyTier::AutoAllow,
         "list CLI vault profiles (metadata)",
@@ -983,6 +1083,16 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "policy.workspace.scan",
         AgentPolicyTier::AutoAllow,
         "scan workspace for unhooked policy violations",
+    ),
+    (
+        "policy.shield.getMode",
+        AgentPolicyTier::AutoAllow,
+        "read agent file protection shield mode",
+    ),
+    (
+        "policy.shield.setMode",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may change agent file protection shield mode",
     ),
     // --- Managed Sudo (Human-only configuration and approval; governed execution) ---
     (
@@ -1174,6 +1284,21 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "create automation schedule/trigger",
     ),
     (
+        "automation.update",
+        AgentPolicyTier::RequireHumanApproval,
+        "update automation schedule/trigger",
+    ),
+    (
+        "automation.delete",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete automation",
+    ),
+    (
+        "automation.runNow",
+        AgentPolicyTier::WorkspaceScoped,
+        "run automation immediately",
+    ),
+    (
         "automation.list",
         AgentPolicyTier::AutoAllow,
         "list automations",
@@ -1243,6 +1368,106 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         AgentPolicyTier::AutoAllow,
         "list WakaTime heartbeats",
     ),
+    (
+        "wakatime.status",
+        AgentPolicyTier::AutoAllow,
+        "read WakaTime integration status",
+    ),
+    (
+        "wakatime.setApiKey",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may set WakaTime API key",
+    ),
+    (
+        "wakatime.clearApiKey",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may clear WakaTime API key",
+    ),
+    (
+        "wakatime.setOAuthToken",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may set WakaTime OAuth token",
+    ),
+    (
+        "wakatime.clearOAuthToken",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may clear WakaTime OAuth token",
+    ),
+    (
+        "wakatime.setRelayConfig",
+        AgentPolicyTier::RequireHumanApproval,
+        "update WakaTime relay configuration",
+    ),
+    (
+        "wakatime.togglePause",
+        AgentPolicyTier::AutoAllow,
+        "pause or resume WakaTime heartbeat relay",
+    ),
+    (
+        "wakatime.syncOpenProjects",
+        AgentPolicyTier::AutoAllow,
+        "sync open projects list for WakaTime relay",
+    ),
+    (
+        "wakatime.flush",
+        AgentPolicyTier::AutoAllow,
+        "flush pending WakaTime heartbeats",
+    ),
+    (
+        "wakatime.healthCheck",
+        AgentPolicyTier::AutoAllow,
+        "check WakaTime API connectivity",
+    ),
+    (
+        "wakatime.refreshToday",
+        AgentPolicyTier::AutoAllow,
+        "refresh today's WakaTime coding summary",
+    ),
+    (
+        "linear.status",
+        AgentPolicyTier::AutoAllow,
+        "read Linear integration status",
+    ),
+    (
+        "linear.setApiKey",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may set Linear API key",
+    ),
+    (
+        "linear.clearApiKey",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may clear Linear API key",
+    ),
+    (
+        "linear.listTeams",
+        AgentPolicyTier::AutoAllow,
+        "list Linear teams",
+    ),
+    (
+        "linear.listStates",
+        AgentPolicyTier::AutoAllow,
+        "list Linear workflow states",
+    ),
+    (
+        "linear.listIssues",
+        AgentPolicyTier::AutoAllow,
+        "list Linear issues",
+    ),
+    (
+        "linear.createIssue",
+        AgentPolicyTier::RequireHumanApproval,
+        "create Linear issue",
+    ),
+    (
+        "linear.updateIssue",
+        AgentPolicyTier::RequireHumanApproval,
+        "update Linear issue",
+    ),
+    (
+        "linear.addComment",
+        AgentPolicyTier::RequireHumanApproval,
+        "add comment to Linear issue",
+    ),
     // --- Extensions, Rules, Memory, Skills, MCP & Plugins ---
     (
         "extensions.discoverGlobal",
@@ -1260,6 +1485,16 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "sync global agent rules across targets",
     ),
     (
+        "rules.status",
+        AgentPolicyTier::AutoAllow,
+        "inspect global agent rules disk symlink status",
+    ),
+    (
+        "rules.unlink",
+        AgentPolicyTier::RequireHumanApproval,
+        "unlink global agent rule target symlink",
+    ),
+    (
         "memory.write",
         AgentPolicyTier::WorkspaceScoped,
         "write AI memory page",
@@ -1270,11 +1505,31 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "read AI memory page",
     ),
     (
+        "memory.list",
+        AgentPolicyTier::AutoAllow,
+        "list AI memory pages",
+    ),
+    (
+        "memory.delete",
+        AgentPolicyTier::WorkspaceScoped,
+        "delete AI memory page",
+    ),
+    (
         "memory.search",
         AgentPolicyTier::AutoAllow,
         "search AI memory",
     ),
     ("memory.lint", AgentPolicyTier::AutoAllow, "lint AI memory"),
+    (
+        "memory.export",
+        AgentPolicyTier::WorkspaceScoped,
+        "export AI memory pages to disk",
+    ),
+    (
+        "memory.import",
+        AgentPolicyTier::WorkspaceScoped,
+        "import AI memory pages from disk",
+    ),
     (
         "skills.install",
         AgentPolicyTier::RequireHumanApproval,
@@ -1679,6 +1934,11 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         "hub.pq.rpc",
         AgentPolicyTier::HardDeny,
         "raw PQ RPC tunnel is human-UI only; agents must call governed collab.* RPCs",
+    ),
+    (
+        "hub.pq.pinMemberKey",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may pin teammate post-quantum identity public keys",
     ),
     (
         "hub.pq.verifyDecision",

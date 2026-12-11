@@ -19,6 +19,18 @@ import { SettingsGroup } from '../section-layout/SettingsGroup'
 import { SearchableSetting } from '../section-layout/SearchableSetting'
 import { getWorkspaceCleanupSettingsSearchParts } from './workspace-cleanup-settings-search'
 
+type DeletedRetentionBridgeApi = {
+  setDeletedRetention?: (args: { limit: number }) => Promise<unknown>
+}
+
+function getDeletedRetentionBridgeApi(): DeletedRetentionBridgeApi | null {
+  const worktrees: unknown = typeof window !== 'undefined' ? window.api?.worktrees : undefined
+  if (!worktrees || typeof worktrees !== 'object') {
+    return null
+  }
+  return worktrees as DeletedRetentionBridgeApi
+}
+
 /** How many soft-deleted workspaces stay recoverable before FIFO eviction. */
 export function WorkspaceCleanupDeletedSection({
   settings,
@@ -47,8 +59,12 @@ export function WorkspaceCleanupDeletedSection({
                 if (nextLimit === limit) {
                   return
                 }
+                const retentionApi = getDeletedRetentionBridgeApi()
                 void Promise.resolve(updateSettings({ deletedWorkspacesLimit: nextLimit }))
-                  .then(() => {
+                  .then(async () => {
+                    if (retentionApi && typeof retentionApi.setDeletedRetention === 'function') {
+                      await retentionApi.setDeletedRetention({ limit: nextLimit })
+                    }
                     if (nextLimit < limit) {
                       void scheduleOverflowDeletedWorkspaceEviction()
                     }

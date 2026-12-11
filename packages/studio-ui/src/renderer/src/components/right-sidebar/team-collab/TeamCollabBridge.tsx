@@ -5,6 +5,7 @@ import type {
   CollabDecisionAnsweredEvent,
   CollabMessageRecord,
   CollabTopicRecord,
+  HarpiaTransport,
   PushEvent,
   StudioDraftRecord
 } from '@harpia/protocol'
@@ -22,6 +23,85 @@ import { getActiveHarpiaRuntimeClient } from '../../../../../bridge/install-harp
 import { HarpiaHubModal } from './HarpiaHubModal'
 import { SendToTeamDialog } from './SendToTeamDialog'
 import { TeamArtifactDecisionModal } from './TeamArtifactDecisionModal'
+
+type VerifyDecisionResponse = {
+  verified?: boolean
+  signatureVerified?: boolean
+  reason?: string
+}
+
+export type AutoResumeVerificationResult =
+  | { verified: true; promptText: string }
+  | { verified: false; reason: string }
+
+/**
+ * Constructs an auto-resume prompt strictly from cryptographically verified decision fields
+ * rather than forwarding untrusted server-supplied `event.resumePrompt`.
+ */
+export function buildVerifiedAutoResumePrompt(event: CollabDecisionAnsweredEvent): string {
+  const lines: string[] = [
+    `[PQ-Verified Team Decision: ${event.topicTitle}]`,
+    `Question: ${event.question}`,
+    `Reviewer: ${event.answeredByName}`,
+    `Verdict: ${event.verdict ?? 'answered'}`
+  ]
+  if (event.selectedOptionLabel || event.selectedOptionId) {
+    lines.push(`Selected option: ${event.selectedOptionLabel ?? event.selectedOptionId}`)
+  }
+  if (event.customAnswer) {
+    lines.push(`Answer: ${event.customAnswer}`)
+  }
+  if (event.comment) {
+    lines.push(`Comment: ${event.comment}`)
+  }
+  return lines.join('\n')
+}
+
+/**
+ * Fail-closed cryptographic verification gate before auto-resuming a local AI session from a
+ * collab decision event. Refuses auto-resume unless local Rust `hub.pq.verifyDecision` confirms
+ * a valid PQ signature against pinned identity keys.
+ */
+export async function verifyDecisionForAutoResume(params: {
+  event: CollabDecisionAnsweredEvent
+  hubId: string | null
+  transport: HarpiaTransport | null
+}): Promise<AutoResumeVerificationResult> {
+  if (!params.transport) {
+    return { verified: false, reason: 'Local Post-Quantum signature verifier is unavailable.' }
+  }
+  if (!params.hubId) {
+    return {
+      verified: false,
+      reason: 'Missing authenticated Hub identity required for Post-Quantum signature verification.'
+    }
+  }
+  let check: VerifyDecisionResponse | null = null
+  try {
+    check = await params.transport.call<VerifyDecisionResponse>('hub.pq.verifyDecision', {
+      hubId: params.hubId,
+      event: params.event
+    })
+  } catch (err) {
+    return {
+      verified: false,
+      reason: err instanceof Error ? err.message : 'Local Post-Quantum signature verification failed.'
+    }
+  }
+  const signatureVerified = check?.signatureVerified === true || check?.verified === true
+  if (!signatureVerified) {
+    return {
+      verified: false,
+      reason:
+        check?.reason ??
+        'Decision is missing a verified hybrid Post-Quantum signature.'
+    }
+  }
+  return {
+    verified: true,
+    promptText: buildVerifiedAutoResumePrompt(params.event)
+  }
+}
 
 /**
  * Global Harpia Hub & Harpia Collab bridge mounted once inside App:
@@ -205,9 +285,8 @@ export function TeamCollabBridge(): React.JSX.Element {
         }
 
         const hubState = useHarpiaHubStore.getState()
-        const pqBadge = event.pqSignatureVerified ? ' [PQ Verified]' : ''
         if (hubState.collabPrefs.desktopNotifications) {
-          toast.success(`${event.answeredByName} ${verdictPrefix} "${chosen}"${noteBadge}${pqBadge}`, {
+          toast.success(`${event.answeredByName} ${verdictPrefix} "${chosen}"${noteBadge}`, {
             description: event.comment
               ? `${event.topicTitle}: "${event.comment}"`
               : `Topic: ${event.topicTitle}`,
@@ -231,35 +310,29 @@ export function TeamCollabBridge(): React.JSX.Element {
               const currentHub = useHarpiaHubStore.getState()
               const activeConn = currentHub.connection
               const localTransport = resolveCollabTransport()
-              let locallyVerified = false
-              if (activeConn && localTransport) {
-                const check = await localTransport
-                  .call<{ verified: boolean; reason?: string }>('hub.pq.verifyDecision', {
-                    hubId: activeConn.hubId,
-                    event
-                  })
-                  .catch(() => ({ verified: false, reason: 'local PQ verifier unavailable' }))
-                locallyVerified = Boolean(check?.verified)
-                if (currentHub.collabPrefs.requirePqSignedAutoResume && !locallyVerified) {
-                  resumedDecisionIdsRef.current.delete(event.decisionId)
-                  toast.warning('Blocked AI auto-resume: decision is missing a verified PQ signature', {
-                    description:
-                      check?.reason ??
-                      'Review the decision in Harpia Hub Collab and click "Send to AI" manually if you trust it.'
-                  })
-                  return
-                }
+              const verification = await verifyDecisionForAutoResume({
+                event,
+                hubId: activeConn?.hubId ?? null,
+                transport: localTransport
+              })
+              if (!verification.verified) {
+                resumedDecisionIdsRef.current.delete(event.decisionId)
+                toast.warning(
+                  'Blocked AI auto-resume: decision failed cryptographic PQ verification',
+                  {
+                    description: `${verification.reason} Review the decision in Harpia Hub Collab and click "Send to AI" manually if you trust it.`
+                  }
+                )
+                return
               }
 
               await runtimeClient.agentSessions.sendTurn({
                 sessionId: event.linkedSessionId!,
-                text: event.resumePrompt
+                text: verification.promptText
               })
               await useTeamCollabStore.getState().markDecisionResumed(event.decisionId)
               toast.info(
-                locallyVerified
-                  ? `AI agent resumed with ${event.answeredByName}'s PQ-verified decision`
-                  : `AI agent resumed with ${event.answeredByName}'s decision`,
+                `AI agent resumed with ${event.answeredByName}'s PQ-verified decision`,
                 {
                   description: chosen
                 }

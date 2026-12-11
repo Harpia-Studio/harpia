@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
     CreateRunParams, CreateTaskParams, DecisionGate, DispatchState, DispatchTaskParams, GateStatus,
@@ -12,10 +12,11 @@ use harpia_protocol::{
     PeerGuardDecision, PeerGuardResult, PermissionRank, ResolveGateParams, RunPhase,
     SendMailParams, TaskStatus, WorkerDispatch, WorkerDoneParams,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::storage::{SecondarySqliteError, open_secondary_sqlite_checked};
 use crate::workspaces::SafetyHoldProvider;
 
 pub const ORCHESTRATION_SCHEMA_VERSION: u32 = 1;
@@ -436,27 +437,11 @@ impl OrchestrationStore {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let existed_before_open = db_path.exists();
-        if existed_before_open {
-            let ro = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let uv: u32 = ro.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
-            if uv > ORCHESTRATION_SCHEMA_VERSION {
-                return Err(OrchestrationError::FutureSchemaVersion(uv));
-            }
-            let check: String = ro.query_row("PRAGMA quick_check(1);", [], |r| r.get(0))?;
-            if check != "ok" {
-                return Err(OrchestrationError::CorruptDb(check));
-            }
-        }
-        let conn = Connection::open(&db_path)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
-        let uv: u32 = conn.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
-        if uv > ORCHESTRATION_SCHEMA_VERSION {
-            return Err(OrchestrationError::FutureSchemaVersion(uv));
-        }
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let (conn, uv) = open_secondary_sqlite_checked(&db_path, ORCHESTRATION_SCHEMA_VERSION)
+            .map_err(|err| match err {
+                SecondarySqliteError::FutureSchema(v) => OrchestrationError::FutureSchemaVersion(v),
+                SecondarySqliteError::Sqlite(e) => OrchestrationError::Db(e),
+            })?;
         if uv < ORCHESTRATION_SCHEMA_VERSION {
             conn.execute_batch(
                 "

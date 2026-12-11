@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import {
   AlertTriangle,
   Bot,
@@ -26,6 +26,14 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
+import {
+  computeRemainingApprovalSecs,
+  isTerminalApprovalError
+} from '../../../../../bridge/approval-expiration'
+import {
+  APPROVAL_FOCUS_COOLDOWN_MS,
+  isTrustedApprovalEvent
+} from '../../../../../bridge/StudioApprovalOverlay'
 import { SettingsBadge } from '../form-controls/SettingsFormControls'
 import { getAgentPolicyApi } from './agent-policy-api'
 
@@ -55,6 +63,11 @@ export function AgentPolicyApprovalDialog(): React.JSX.Element | null {
   const [denyNote, setDenyNote] = useState('')
   const [showNoteInput, setShowNoteInput] = useState(false)
   const [copiedTarget, setCopiedTarget] = useState(false)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [terminalState, setTerminalState] = useState(false)
+  const [remainingSecs, setRemainingSecs] = useState(0)
+  const [cooldownActive, setCooldownActive] = useState(true)
+  const activeSinceMsRef = useRef<number>(0)
 
   useEffect(() => {
     const api = getAgentPolicyApi()
@@ -66,9 +79,11 @@ export function AgentPolicyApprovalDialog(): React.JSX.Element | null {
       .listPendingApprovals()
       .then((items) => {
         if (mounted && Array.isArray(items) && items.length > 0) {
+          const now = Date.now()
+          const valid = items.filter((item) => item.expiresAtMs > now)
           setQueue((prev) => {
             const seen = new Set(prev.map((item) => item.id))
-            return [...prev, ...items.filter((item) => !seen.has(item.id))]
+            return [...prev, ...valid.filter((item) => !seen.has(item.id))]
           })
         }
       })
@@ -96,11 +111,59 @@ export function AgentPolicyApprovalDialog(): React.JSX.Element | null {
   }, [])
 
   const current = queue[0]
+
+  useEffect(() => {
+    setErrorMessage(null)
+    setTerminalState(false)
+    setDenyNote('')
+    setShowNoteInput(false)
+    if (!current) {
+      setCooldownActive(false)
+      setRemainingSecs(0)
+      return
+    }
+    activeSinceMsRef.current = Date.now()
+    setCooldownActive(true)
+    const cooldownTimer = window.setTimeout(() => {
+      setCooldownActive(false)
+    }, APPROVAL_FOCUS_COOLDOWN_MS)
+
+    const updateRemaining = (): void => {
+      const next = computeRemainingApprovalSecs(current.expiresAtMs)
+      setRemainingSecs(next)
+      if (next <= 0) {
+        setTerminalState(true)
+        setErrorMessage('This approval request has expired. Dismiss to close.')
+      }
+    }
+    updateRemaining()
+    const expiryInterval = window.setInterval(updateRemaining, 1000)
+    return () => {
+      window.clearTimeout(cooldownTimer)
+      window.clearInterval(expiryInterval)
+    }
+  }, [current?.id, current?.expiresAtMs])
+
   if (!current && violations.length === 0) {
     return null
   }
 
-  const handleAllowViolationInProject = async (alert: PolicyViolationAlert): Promise<void> => {
+  const dismissCurrent = (id: string): void => {
+    setQueue((prev) => prev.filter((item) => item.id !== id))
+    setDenyNote('')
+    setShowNoteInput(false)
+    setErrorMessage(null)
+    setTerminalState(false)
+    setSubmittingId((cur) => (cur === id ? null : cur))
+  }
+
+  const handleAllowViolationInProject = async (
+    alert: PolicyViolationAlert,
+    event?: MouseEvent<HTMLButtonElement>
+  ): Promise<void> => {
+    if (!isTrustedApprovalEvent(event)) {
+      return
+    }
     const api = getAgentPolicyApi()
     if (!api) return
     try {
@@ -149,7 +212,7 @@ export function AgentPolicyApprovalDialog(): React.JSX.Element | null {
                   size="sm"
                   variant="outline"
                   className="h-7 px-2.5 text-2xs"
-                  onClick={() => void handleAllowViolationInProject(alert)}
+                  onClick={(e) => void handleAllowViolationInProject(alert, e)}
                 >
                   Always allow in project
                 </Button>
@@ -175,41 +238,96 @@ export function AgentPolicyApprovalDialog(): React.JSX.Element | null {
 
   const isBusy = submittingId === current.id
   const isShell = current.op === 'exec'
+  const isExpired = remainingSecs <= 0
+  const approveDisabled = isBusy || isExpired || terminalState || cooldownActive
 
-  const handleResolve = async (resolution: PolicyApprovalResolution): Promise<void> => {
+  const handleResolve = async (
+    resolution: PolicyApprovalResolution,
+    event?: MouseEvent<HTMLButtonElement>
+  ): Promise<void> => {
     const api = getAgentPolicyApi()
-    if (isBusy || !api) {
+    if (isBusy) {
       return
     }
+    if (resolution !== 'deny') {
+      if (!isTrustedApprovalEvent(event)) {
+        setErrorMessage('Authorization requires a direct human click.')
+        return
+      }
+      if (
+        cooldownActive ||
+        Date.now() - activeSinceMsRef.current < APPROVAL_FOCUS_COOLDOWN_MS
+      ) {
+        setErrorMessage('Please review the request before authorizing.')
+        return
+      }
+      if (isExpired || terminalState) {
+        setErrorMessage('This approval request has expired. Dismiss to close.')
+        setTerminalState(true)
+        return
+      }
+    } else if (isExpired || terminalState || !api) {
+      dismissCurrent(current.id)
+      return
+    }
+
+    if (!api) {
+      setErrorMessage('Policy approval service is unavailable. You can dismiss this prompt.')
+      return
+    }
+
     setSubmittingId(current.id)
+    setErrorMessage(null)
     try {
       const res = await api.resolveApproval({
         approvalId: current.id,
         resolution,
         note: resolution === 'deny' && denyNote.trim() ? denyNote.trim() : null
       })
-      if (res?.resolved) {
-        setQueue((prev) => prev.filter((item) => item.id !== current.id))
-        setDenyNote('')
-        setShowNoteInput(false)
+      if (res?.resolved || resolution === 'deny') {
+        dismissCurrent(current.id)
+      } else {
+        setTerminalState(true)
+        setErrorMessage('This approval request has already expired or been resolved.')
       }
-    } catch {
-      // Keep prompt visible so the user can retry.
+    } catch (err) {
+      if (resolution === 'deny') {
+        dismissCurrent(current.id)
+      } else {
+        const message = err instanceof Error ? err.message : String(err)
+        if (isTerminalApprovalError(err)) {
+          setTerminalState(true)
+        }
+        setErrorMessage(message || 'Could not resolve approval request.')
+      }
     } finally {
       setSubmittingId(null)
     }
   }
 
+  const canDismissDirectly = isExpired || terminalState || Boolean(errorMessage)
+
   return (
     <>
-      <Dialog open onOpenChange={() => undefined}>
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open && canDismissDirectly) {
+            dismissCurrent(current.id)
+          }
+        }}
+      >
         <DialogContent
           surface="security"
-          showCloseButton={false}
+          showCloseButton={canDismissDirectly}
           className="sm:max-w-xl"
           onEscapeKeyDown={(event) => {
             event.preventDefault()
-            void handleResolve('deny')
+            if (canDismissDirectly) {
+              dismissCurrent(current.id)
+            } else {
+              void handleResolve('deny')
+            }
           }}
           onPointerDownOutside={(event) => {
             event.preventDefault()
@@ -230,14 +348,18 @@ export function AgentPolicyApprovalDialog(): React.JSX.Element | null {
                   </DialogDescription>
                 </div>
               </div>
-              {queue.length > 1 ? (
-                <SettingsBadge tone="accent">1 of {queue.length}</SettingsBadge>
-              ) : null}
+              <div className="flex items-center gap-1.5">
+                {queue.length > 1 ? (
+                  <SettingsBadge tone="accent">1 of {queue.length}</SettingsBadge>
+                ) : null}
+                <span className="rounded-md border border-border bg-background px-2 py-0.5 font-mono text-2xs tabular-nums text-muted-foreground">
+                  {isExpired ? 'Expired' : `${remainingSecs}s`}
+                </span>
+              </div>
             </div>
           </DialogHeader>
 
           <div className="space-y-3.5 text-xs">
-            {/* Compact metadata bar */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-y border-border/60 py-2 text-2xs text-muted-foreground">
               <span className="inline-flex items-center gap-1.5 font-mono text-foreground">
                 <Bot className="size-3.5 text-[#D9531E]" />
@@ -259,7 +381,6 @@ export function AgentPolicyApprovalDialog(): React.JSX.Element | null {
               </span>
             </div>
 
-            {/* Target path / command */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-2xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -323,26 +444,37 @@ export function AgentPolicyApprovalDialog(): React.JSX.Element | null {
                 <span>Add optional note if denying</span>
               </button>
             )}
+
+            {errorMessage ? (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-2xs text-destructive"
+              >
+                {errorMessage}
+              </div>
+            ) : null}
           </div>
 
           <DialogFooter className="flex-wrap gap-2 border-t border-border/60 pt-3 sm:justify-between">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isBusy}
-              className="hover:border-destructive/50 hover:text-destructive"
-              onClick={() => void handleResolve('deny')}
-            >
-              Deny
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isBusy}
+                className="hover:border-destructive/50 hover:text-destructive"
+                onClick={() => void handleResolve('deny')}
+              >
+                {canDismissDirectly ? 'Dismiss' : 'Deny'}
+              </Button>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                disabled={isBusy}
-                onClick={() => void handleResolve('once')}
+                disabled={approveDisabled}
+                onClick={(e) => void handleResolve('once', e)}
               >
                 Once
               </Button>
@@ -350,8 +482,8 @@ export function AgentPolicyApprovalDialog(): React.JSX.Element | null {
                 type="button"
                 variant="secondary"
                 size="sm"
-                disabled={isBusy}
-                onClick={() => void handleResolve('session')}
+                disabled={approveDisabled}
+                onClick={(e) => void handleResolve('session', e)}
               >
                 Session
               </Button>
@@ -360,8 +492,8 @@ export function AgentPolicyApprovalDialog(): React.JSX.Element | null {
                   type="button"
                   variant="default"
                   size="sm"
-                  disabled={isBusy}
-                  onClick={() => void handleResolve('project-permanent')}
+                  disabled={approveDisabled}
+                  onClick={(e) => void handleResolve('project-permanent', e)}
                   className="bg-[#D9531E] text-white hover:bg-[#c04818]"
                 >
                   Always allow in project
@@ -372,8 +504,8 @@ export function AgentPolicyApprovalDialog(): React.JSX.Element | null {
                   type="button"
                   variant={current.canAllowPermanentlyInProject ? 'outline' : 'default'}
                   size="sm"
-                  disabled={isBusy}
-                  onClick={() => void handleResolve('global-permanent')}
+                  disabled={approveDisabled}
+                  onClick={(e) => void handleResolve('global-permanent', e)}
                   className={
                     current.canAllowPermanentlyInProject
                       ? undefined

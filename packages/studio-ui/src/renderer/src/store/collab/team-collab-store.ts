@@ -21,7 +21,6 @@ import type {
   UpsertTeamMemberParams
 } from '@harpia/protocol'
 import { getActiveHarpiaTransport } from '../../../../bridge/install-harpia-api'
-import { callHubCollabRpc } from '../hub/harpia-hub-client'
 import { useHarpiaHubStore } from '../hub/harpia-hub-store'
 
 export interface ShareToTeamDraft {
@@ -64,12 +63,13 @@ async function callCollabRpc<T>(method: string, params: unknown = {}): Promise<T
   const hubConn = hubState.connection
   if (!transportOverride && hubConn?.serverUrl && hubConn.token) {
     const localTransport = getActiveHarpiaTransport()
-    if (localTransport && hubState.pqStatus?.pqChannelActive) {
-      // Route through native Rust Hybrid Post-Quantum channel (X25519+ML-KEM-1024 + AES-256-GCM
-      // + automatic Ed25519+ML-DSA-87 decision signing).
-      return localTransport.call<T>('hub.pq.rpc', { method, params })
+    if (!localTransport || !hubState.pqStatus?.pqChannelActive) {
+      const reason =
+        hubState.connectionError ??
+        'Post-Quantum Hub channel is inactive. Verify the server fingerprint and reconnect to Harpia Hub.'
+      throw new Error(`Refusing insecure classical Hub fallback for "${method}": ${reason}`)
     }
-    return callHubCollabRpc<T>(hubConn.serverUrl, hubConn.token, method, params)
+    return localTransport.call<T>('hub.pq.rpc', { method, params })
   }
   const transport = resolveCollabTransport()
   if (!transport) return null

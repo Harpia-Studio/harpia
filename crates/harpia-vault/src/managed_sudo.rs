@@ -36,6 +36,8 @@ const GRANT_TTL_MS: u64 = 120_000;
 const DEFAULT_EXEC_TIMEOUT_MS: u64 = 120_000;
 const MAX_EXEC_TIMEOUT_MS: u64 = 600_000;
 const OS_SUDO_CACHE_PROBE_TTL_MS: u64 = 15_000;
+const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
+const TIMEOUT_REAP_GRACE_MS: u64 = 250;
 
 const SAFE_SUDO_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
 
@@ -80,6 +82,20 @@ const DANGEROUS_EXTRA_ARGS: &[&str] = &[
     "-execdir",
     "-ok",
     "--command",
+];
+
+const HARD_DENIED_EXEC_FLAGS: &[&str] = &["--exec", "-exec", "-execdir", "--eval", "--command"];
+
+const HARD_DENIED_SYSTEMCTL_SUBCOMMANDS: &[&str] = &[
+    "edit",
+    "cat",
+    "daemon-reexec",
+    "set-environment",
+    "import-environment",
+    "set-property",
+    "emergency",
+    "rescue",
+    "kexec",
 ];
 
 #[derive(Debug, Error)]
@@ -194,20 +210,12 @@ impl SystemSudoExecutor {
             drop(stdin);
         }
 
-        // Drain stdout and stderr concurrently to prevent 64 KiB pipe buffer deadlocks.
-        let stdout_handle = child.stdout.take().map(|mut reader| {
-            std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                let _ = reader.read_to_end(&mut buf);
-                buf
-            })
+        // Drain stdout and stderr concurrently with a hard byte cap to prevent pipe deadlocks and OOM.
+        let stdout_handle = child.stdout.take().map(|reader| {
+            std::thread::spawn(move || read_bounded_stream(reader, MAX_OUTPUT_BYTES))
         });
-        let stderr_handle = child.stderr.take().map(|mut reader| {
-            std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                let _ = reader.read_to_end(&mut buf);
-                buf
-            })
+        let stderr_handle = child.stderr.take().map(|reader| {
+            std::thread::spawn(move || read_bounded_stream(reader, MAX_OUTPUT_BYTES))
         });
 
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
@@ -217,8 +225,14 @@ impl SystemSudoExecutor {
                 Some(status) => break status,
                 None => {
                     if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        terminate_timed_out_child(
+                            &mut child,
+                            Duration::from_millis(TIMEOUT_REAP_GRACE_MS),
+                        );
+                        // Detach reader threads instead of joining, because an unkillable setuid
+                        // child (EPERM) may still hold the write ends of stdout/stderr open.
+                        drop(stdout_handle);
+                        drop(stderr_handle);
                         Self::invalidate_os_timestamp_async();
                         return Err(ManagedSudoError::ExecutionTimeout(timeout_ms));
                     }
@@ -1460,6 +1474,162 @@ fn is_hard_denied_executable(base: &str) -> bool {
         .is_ok()
 }
 
+fn read_bounded_stream<R: Read>(reader: R, max_bytes: u64) -> Vec<u8> {
+    let mut buf = Vec::new();
+    let mut limited = reader.take(max_bytes.saturating_add(1));
+    let _ = limited.read_to_end(&mut buf);
+    let cap = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+    if buf.len() > cap {
+        buf.truncate(cap);
+        buf.extend_from_slice(b"\n...[output truncated]...");
+    }
+    buf
+}
+
+fn terminate_timed_out_child(child: &mut std::process::Child, reap_grace: Duration) {
+    match child.kill() {
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            // Setuid root `sudo` rejects SIGKILL from an unprivileged UID with EPERM;
+            // never block forever in `child.wait()`.
+            let _ = child.try_wait();
+        }
+        _ => {
+            let reap_deadline = Instant::now() + reap_grace;
+            while Instant::now() < reap_deadline {
+                match child.try_wait() {
+                    Ok(Some(_)) | Err(_) => return,
+                    Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+        }
+    }
+}
+
+fn lexical_normalize_posix_path(raw: &str) -> String {
+    let replaced = raw.replace('\\', "/");
+    let leading_slash = replaced.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in replaced.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if let Some(&last) = parts.last() {
+                    if last != ".." {
+                        parts.pop();
+                    } else if !leading_slash {
+                        parts.push("..");
+                    }
+                } else if !leading_slash {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    if leading_slash {
+        format!("/{}", parts.join("/"))
+    } else {
+        parts.join("/")
+    }
+}
+
+fn flag_matches_exact_or_assign(arg: &str, flag: &str) -> bool {
+    if arg.eq_ignore_ascii_case(flag) {
+        return true;
+    }
+    let Some((lhs, _)) = arg.split_once('=') else {
+        return false;
+    };
+    lhs.eq_ignore_ascii_case(flag)
+}
+
+fn is_dangerous_env_override_arg(arg: &str) -> bool {
+    let Some((lhs, _)) = arg.split_once('=') else {
+        return false;
+    };
+    matches!(
+        lhs.to_ascii_uppercase().as_str(),
+        "LD_PRELOAD" | "LD_LIBRARY_PATH" | "BASH_ENV" | "ENV"
+    )
+}
+
+fn is_hard_denied_exec_flag(arg: &str) -> bool {
+    if HARD_DENIED_EXEC_FLAGS
+        .iter()
+        .any(|flag| flag_matches_exact_or_assign(arg, flag))
+    {
+        return true;
+    }
+    if is_dangerous_env_override_arg(arg) {
+        return true;
+    }
+    if let Some((lhs, rhs)) = arg.split_once('=')
+        && lhs.eq_ignore_ascii_case("--checkpoint-action")
+        && contains_ascii_ignore_case(rhs, "exec")
+    {
+        return true;
+    }
+    false
+}
+
+fn is_dangerous_extra_arg(arg: &str) -> bool {
+    DANGEROUS_EXTRA_ARGS
+        .iter()
+        .any(|flag| flag_matches_exact_or_assign(arg, flag))
+        || is_hard_denied_exec_flag(arg)
+}
+
+fn systemctl_subcommand(args: &[String]) -> Option<&str> {
+    let mut i = 0usize;
+    while i < args.len() {
+        let tok = args[i].as_str();
+        if tok == "--" {
+            return args.get(i + 1).map(String::as_str);
+        }
+        if !tok.starts_with('-') || tok == "-" {
+            return Some(tok);
+        }
+        if tok.contains('=') {
+            i += 1;
+            continue;
+        }
+        let takes_value = matches!(
+            tok,
+            "-t" | "-p"
+                | "-n"
+                | "-o"
+                | "-H"
+                | "-M"
+                | "-s"
+                | "-T"
+                | "--type"
+                | "--state"
+                | "--property"
+                | "--lines"
+                | "--output"
+                | "--host"
+                | "--machine"
+                | "--root"
+                | "--image"
+                | "--image-policy"
+                | "--kill-whom"
+                | "--kill-value"
+                | "--signal"
+                | "--job-mode"
+                | "--preset-mode"
+                | "--timestamp"
+                | "--check-inhibitors"
+                | "--what"
+                | "--when"
+                | "--legend"
+                | "--drop-in"
+                | "--capsule"
+        );
+        i += if takes_value { 2 } else { 1 };
+    }
+    None
+}
+
 fn check_hard_denylist(executable: &str, args: &[String]) -> Option<String> {
     let base = executable_basename(executable);
     if is_hard_denied_executable(base) {
@@ -1469,18 +1639,56 @@ fn check_hard_denylist(executable: &str, args: &[String]) -> Option<String> {
         ));
     }
     if base.eq_ignore_ascii_case("systemctl")
-        && args
-            .first()
-            .is_some_and(|sub| sub.eq_ignore_ascii_case("edit"))
+        && let Some(sub) = systemctl_subcommand(args)
+        && HARD_DENIED_SYSTEMCTL_SUBCOMMANDS
+            .iter()
+            .any(|denied| sub.eq_ignore_ascii_case(denied))
     {
-        return Some("`systemctl edit` can modify root unit files and is hard-denied".to_owned());
+        return Some(format!(
+            "`systemctl {}` can modify or expose root system state and is hard-denied",
+            sub.to_ascii_lowercase()
+        ));
     }
     for arg in args {
-        for sensitive in DENIED_SENSITIVE_PATHS {
-            if contains_ascii_ignore_case(arg, sensitive) {
-                return Some(format!(
-                    "argument touches protected security path '{sensitive}'"
-                ));
+        if is_hard_denied_exec_flag(arg) {
+            return Some(format!(
+                "argument '{arg}' uses a forbidden command-execution or loader flag"
+            ));
+        }
+
+        let mut candidates: Vec<String> = Vec::with_capacity(4);
+        candidates.push(arg.clone());
+        let norm_whole = lexical_normalize_posix_path(arg);
+        if norm_whole != *arg {
+            candidates.push(norm_whole);
+        }
+        if let Some((_, rhs)) = arg.split_once('=')
+            && !rhs.is_empty()
+        {
+            candidates.push(rhs.to_owned());
+            let norm_rhs = lexical_normalize_posix_path(rhs);
+            if norm_rhs != rhs {
+                candidates.push(norm_rhs);
+            }
+        }
+        let abs_snapshot: Vec<String> = candidates
+            .iter()
+            .filter(|c| c.starts_with('/'))
+            .cloned()
+            .collect();
+        for abs in abs_snapshot {
+            if let Ok(canon) = fs::canonicalize(Path::new(&abs)) {
+                candidates.push(canon.to_string_lossy().into_owned());
+            }
+        }
+
+        for cand in &candidates {
+            for sensitive in DENIED_SENSITIVE_PATHS {
+                if contains_ascii_ignore_case(cand, sensitive) {
+                    return Some(format!(
+                        "argument touches protected security path '{sensitive}'"
+                    ));
+                }
             }
         }
     }
@@ -1520,12 +1728,7 @@ fn match_pre_authorized_rule<'a>(
         }
         if rule.allow_extra_args {
             let extra = &args[rule.args_prefix.len()..];
-            if extra.iter().any(|a| {
-                DANGEROUS_EXTRA_ARGS.contains(&a.as_str())
-                    || a.starts_with("LD_PRELOAD=")
-                    || a.starts_with("LD_LIBRARY_PATH=")
-                    || a.starts_with("BASH_ENV=")
-            }) {
+            if extra.iter().any(|a| is_dangerous_extra_arg(a)) {
                 continue;
             }
         }
@@ -1852,5 +2055,118 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn denylist_blocks_normalized_paths_systemctl_global_flags_and_equals_exec_flags() {
+        let (dir, store, _) = test_store("s3cr3t");
+
+        // Normalized paths: repeated slashes, dot segments, parent traversal, and key=value forms.
+        for path_arg in [
+            "/etc//sudoers",
+            "/etc/./sudoers",
+            "/etc/foo/../sudoers",
+            "/tmp/../../etc/sudoers",
+            "--config=/etc//sudoers",
+            "of=/etc//shadow",
+        ] {
+            let cls = store.classify("cat", &[path_arg.to_owned()]);
+            assert!(
+                cls.is_ok_and(|c| c.class == SudoCommandClass::Denied),
+                "expected `{path_arg}` to be hard-denied"
+            );
+        }
+
+        // systemctl global flags before dangerous subcommands.
+        for args in [
+            vec!["--no-pager".to_owned(), "edit".to_owned(), "foo".to_owned()],
+            vec![
+                "-H".to_owned(),
+                "localhost".to_owned(),
+                "--no-pager".to_owned(),
+                "edit".to_owned(),
+                "foo".to_owned(),
+            ],
+            vec!["--no-pager".to_owned(), "cat".to_owned(), "sshd".to_owned()],
+            vec!["--system".to_owned(), "daemon-reexec".to_owned()],
+            vec![
+                "--no-pager".to_owned(),
+                "--".to_owned(),
+                "edit".to_owned(),
+                "foo".to_owned(),
+            ],
+        ] {
+            let cls = store.classify("systemctl", &args);
+            assert!(
+                cls.is_ok_and(|c| c.class == SudoCommandClass::Denied),
+                "expected `systemctl {args:?}` to be hard-denied"
+            );
+        }
+
+        // Safe systemctl subcommand behind global flag is NOT hard-denied.
+        let safe_systemctl = store.classify(
+            "systemctl",
+            &[
+                "--no-pager".to_owned(),
+                "status".to_owned(),
+                "nginx".to_owned(),
+            ],
+        );
+        assert!(safe_systemctl.is_ok_and(|c| c.class != SudoCommandClass::Denied));
+
+        // `--exec=...` and similar `=` command-execution flags are hard-denied.
+        for flag_arg in [
+            "--exec=/bin/sh",
+            "--eval=system('id')",
+            "--command=/bin/sh",
+            "--checkpoint-action=exec=/bin/sh",
+            "LD_PRELOAD=/tmp/evil.so",
+        ] {
+            let cls = store.classify("tar", &[flag_arg.to_owned()]);
+            assert!(
+                cls.is_ok_and(|c| c.class == SudoCommandClass::Denied),
+                "expected `{flag_arg}` to be hard-denied"
+            );
+        }
+
+        // Pre-authorized rule with allow_extra_args must also reject `-e=...` and `--exec=...`.
+        let rule = SudoRule {
+            id: "r1".to_owned(),
+            label: "journalctl".to_owned(),
+            executable: "journalctl".to_owned(),
+            args_prefix: vec!["-u".to_owned()],
+            allow_extra_args: true,
+            enabled: true,
+            created_at_ms: 0,
+            last_used_at_ms: None,
+            use_count: 0,
+        };
+        assert!(
+            match_pre_authorized_rule(
+                &[rule],
+                "journalctl",
+                &[
+                    "-u".to_owned(),
+                    "nginx".to_owned(),
+                    "--exec=/bin/sh".to_owned()
+                ],
+            )
+            .is_none()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bounded_stream_reader_caps_runaway_output() {
+        let oversized = vec![b'A'; 1024];
+        let capped = read_bounded_stream(&oversized[..], 128);
+        assert!(capped.starts_with(&[b'A'; 128]));
+        assert!(String::from_utf8_lossy(&capped).contains("output truncated"));
+        assert!(capped.len() < 200);
+
+        let small = b"hello world";
+        let exact = read_bounded_stream(&small[..], 128);
+        assert_eq!(exact, small);
     }
 }

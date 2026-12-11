@@ -1,5 +1,6 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -412,6 +413,295 @@ impl ScopedSecretStore {
         sealed_keys.sort();
         Ok((env_out, sealed_keys))
     }
+
+    /// Bulk-imports `.env` entries into the scoped secret store using `set_secret`,
+    /// never returning secret values in the response.
+    pub fn bulk_import_dotenv(
+        &self,
+        params: BulkDotenvImportParams,
+    ) -> Result<BulkDotenvImportResult, SecretStoreError> {
+        let raw_content: Zeroizing<String> = if let Some(raw) = params.raw {
+            if raw.len() > MAX_DOTENV_IMPORT_BYTES {
+                return Err(SecretStoreError::InvalidArg(format!(
+                    "dotenv payload exceeds maximum size of {} bytes",
+                    MAX_DOTENV_IMPORT_BYTES
+                )));
+            }
+            Zeroizing::new(raw)
+        } else if let Some(ref fp) = params.file_path {
+            let trimmed = fp.trim();
+            if trimmed.is_empty() {
+                return Err(SecretStoreError::InvalidArg(
+                    "filePath cannot be empty".to_owned(),
+                ));
+            }
+            read_dotenv_file_safely(Path::new(trimmed))?
+        } else {
+            return Err(SecretStoreError::InvalidArg(
+                "either raw or filePath must be provided".to_owned(),
+            ));
+        };
+
+        let project_id = params
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let folder_scope = normalize_folder_scope(params.folder_scope.as_deref())?;
+
+        match params.scope {
+            SecretScopeKind::Global => {}
+            SecretScopeKind::Project => {
+                if project_id.is_none() {
+                    return Err(SecretStoreError::InvalidArg(
+                        "project_id is required for project-scoped secret".to_owned(),
+                    ));
+                }
+            }
+            SecretScopeKind::Folder => {
+                if project_id.is_none() || folder_scope.is_none() {
+                    return Err(SecretStoreError::InvalidArg(
+                        "project_id and valid folder_scope are required for folder-scoped secret"
+                            .to_owned(),
+                    ));
+                }
+            }
+        }
+
+        let entries = parse_dotenv_bulk_entries(&raw_content);
+        let overwrite = params.overwrite.unwrap_or(true);
+        let existing_list = self.list_secrets(project_id.as_deref())?;
+        let mut existing_names: HashSet<String> = existing_list
+            .into_iter()
+            .filter(|meta| {
+                meta.scope == params.scope
+                    && meta.project_id == project_id
+                    && meta.folder_scope == folder_scope
+            })
+            .map(|meta| meta.name)
+            .collect();
+
+        let mut result = BulkDotenvImportResult::default();
+        for entry in entries {
+            let existed = existing_names.contains(&entry.name);
+            if existed && !overwrite {
+                result.skipped_count += 1;
+                continue;
+            }
+            let set_res = self.set_secret(SetScopedSecretParams {
+                name: entry.name.clone(),
+                value: Some((*entry.value).clone()),
+                scope: params.scope,
+                project_id: project_id.clone(),
+                folder_scope: folder_scope.clone(),
+                stage: params.stage.or(Some(SecretStage::Runtime)),
+                exposure: params.exposure.or(Some(SecretExposure::Sealed)),
+                binding: Some(SecretBindingKind::HostVault),
+                external_ref: None,
+            });
+            match set_res {
+                Ok(_) => {
+                    if existed {
+                        result.updated_count += 1;
+                    } else {
+                        result.imported_count += 1;
+                        existing_names.insert(entry.name.clone());
+                    }
+                    result.names.push(entry.name);
+                }
+                Err(err) => {
+                    result.errors.push(format!("{}: {err}", entry.name));
+                }
+            }
+        }
+
+        Ok(result)
+    }
+}
+
+pub const MAX_DOTENV_IMPORT_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotenvEntry {
+    pub name: String,
+    pub value: Zeroizing<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkDotenvImportParams {
+    pub raw: Option<String>,
+    pub file_path: Option<String>,
+    pub scope: SecretScopeKind,
+    pub project_id: Option<String>,
+    pub folder_scope: Option<String>,
+    pub overwrite: Option<bool>,
+    pub stage: Option<SecretStage>,
+    pub exposure: Option<SecretExposure>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkDotenvImportResult {
+    pub imported_count: usize,
+    pub updated_count: usize,
+    pub skipped_count: usize,
+    pub names: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+/// Validates a POSIX environment variable name (`[A-Za-z_][A-Za-z0-9_]*`).
+pub fn is_valid_posix_env_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn parse_dotenv_value(raw_val: &str) -> String {
+    let trimmed = raw_val.trim_start();
+    if let Some(rest) = trimmed.strip_prefix('\'') {
+        if let Some(end) = rest.find('\'') {
+            return rest[..end].to_owned();
+        }
+        return rest.trim_end().to_owned();
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let mut out = String::with_capacity(rest.len());
+        let mut chars = rest.chars();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\\' => match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('r') => out.push('\r'),
+                    Some('t') => out.push('\t'),
+                    Some('"') => out.push('"'),
+                    Some('\\') => out.push('\\'),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => out.push('\\'),
+                },
+                '"' => break,
+                other => out.push(other),
+            }
+        }
+        return out;
+    }
+
+    let mut prev_ws = true;
+    let mut cut = trimmed.len();
+    for (idx, ch) in trimmed.char_indices() {
+        if ch == '#' && prev_ws {
+            cut = idx;
+            break;
+        }
+        prev_ws = ch.is_whitespace();
+    }
+    trimmed[..cut].trim_end().to_owned()
+}
+
+/// Parses `.env` content into validated, deduplicated entries (keeping the last value per key).
+pub fn parse_dotenv_bulk_entries(raw: &str) -> Vec<DotenvEntry> {
+    let input = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let mut entries: Vec<DotenvEntry> = Vec::new();
+    let mut index_by_name: HashMap<String, usize> = HashMap::new();
+
+    for raw_line in input.lines() {
+        let line = raw_line.trim_end_matches('\r').trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let body = if let Some(after_export) = line.strip_prefix("export")
+            && after_export.chars().next().is_some_and(char::is_whitespace)
+        {
+            after_export.trim_start()
+        } else {
+            line
+        };
+
+        let Some((raw_key, raw_val)) = body.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim();
+        if !is_valid_posix_env_name(key) {
+            continue;
+        }
+        let parsed_val = Zeroizing::new(parse_dotenv_value(raw_val));
+
+        if let Some(&idx) = index_by_name.get(key) {
+            entries[idx].value = parsed_val;
+        } else {
+            let idx = entries.len();
+            index_by_name.insert(key.to_owned(), idx);
+            entries.push(DotenvEntry {
+                name: key.to_owned(),
+                value: parsed_val,
+            });
+        }
+    }
+
+    entries
+}
+
+/// Safely reads up to `MAX_DOTENV_IMPORT_BYTES` (1 MiB) from a regular file (rejecting FIFOs,
+/// sockets, devices, and directories).
+pub fn read_dotenv_file_safely(path: &Path) -> Result<Zeroizing<String>, SecretStoreError> {
+    let meta = fs::metadata(path)?;
+    ensure_regular_dotenv_file(&meta, path)?;
+    if meta.len() > MAX_DOTENV_IMPORT_BYTES as u64 {
+        return Err(SecretStoreError::InvalidArg(format!(
+            "dotenv file '{}' exceeds maximum size of {} bytes",
+            path.display(),
+            MAX_DOTENV_IMPORT_BYTES
+        )));
+    }
+
+    let file = fs::File::open(path)?;
+    let opened_meta = file.metadata()?;
+    ensure_regular_dotenv_file(&opened_meta, path)?;
+
+    let mut buf = Zeroizing::new(Vec::new());
+    let limit = (MAX_DOTENV_IMPORT_BYTES as u64).saturating_add(1);
+    file.take(limit).read_to_end(&mut buf)?;
+    if buf.len() > MAX_DOTENV_IMPORT_BYTES {
+        return Err(SecretStoreError::InvalidArg(format!(
+            "dotenv file '{}' exceeds maximum size of {} bytes",
+            path.display(),
+            MAX_DOTENV_IMPORT_BYTES
+        )));
+    }
+
+    let utf8 = std::str::from_utf8(&buf)
+        .map_err(|_| SecretStoreError::InvalidArg("dotenv file is not valid UTF-8".to_owned()))?;
+    Ok(Zeroizing::new(utf8.to_owned()))
+}
+
+fn ensure_regular_dotenv_file(meta: &fs::Metadata, path: &Path) -> Result<(), SecretStoreError> {
+    let ft = meta.file_type();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        if ft.is_fifo() || ft.is_socket() || ft.is_char_device() || ft.is_block_device() {
+            return Err(SecretStoreError::InvalidArg(format!(
+                "dotenv path '{}' must be a regular file (special files and FIFOs are not allowed)",
+                path.display()
+            )));
+        }
+    }
+    if !ft.is_file() {
+        return Err(SecretStoreError::InvalidArg(format!(
+            "dotenv path '{}' must be a regular file",
+            path.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Parses `.env` content and extracts likely secret values (>= 8 chars) for output scrubbing.
@@ -549,6 +839,83 @@ mod tests {
                 !m.contains_key("API_KEY") && s == vec!["API_KEY".to_owned()]
             })
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_dotenv_bulk_entries_handles_quotes_escapes_comments_and_dedup() {
+        let raw = "\
+# leading comment
+
+export API_KEY=first-val # trailing comment
+API_KEY=\"second\\nline\\t\\\"quoted\\\"\\\\end\" # override keeps last
+SINGLE='raw\\n#notcomment' # ignored comment
+UNQUOTED=abc#123 # inline comment
+1INVALID=bad
+BAD-NAME=bad
+_VALID_2=ok
+";
+        let entries = parse_dotenv_bulk_entries(raw);
+        let map: HashMap<String, String> = entries
+            .into_iter()
+            .map(|e| (e.name, (*e.value).clone()))
+            .collect();
+        assert_eq!(map.len(), 4);
+        assert_eq!(
+            map.get("API_KEY").map(String::as_str),
+            Some("second\nline\t\"quoted\"\\end")
+        );
+        assert_eq!(
+            map.get("SINGLE").map(String::as_str),
+            Some("raw\\n#notcomment")
+        );
+        assert_eq!(map.get("UNQUOTED").map(String::as_str), Some("abc#123"));
+        assert_eq!(map.get("_VALID_2").map(String::as_str), Some("ok"));
+    }
+
+    #[test]
+    fn bulk_import_dotenv_respects_overwrite_and_never_returns_values() {
+        let dir = std::env::temp_dir().join(format!("harpia-bulk-{}", uuid::Uuid::new_v4()));
+        let Ok(sealer) = HostSecretStore::open(&dir) else {
+            return;
+        };
+        let store = ScopedSecretStore::new(&dir, Arc::new(sealer));
+
+        let first = store.bulk_import_dotenv(BulkDotenvImportParams {
+            raw: Some("TOKEN_A=secret-aaa\nTOKEN_B=secret-bbb\n".to_owned()),
+            file_path: None,
+            scope: SecretScopeKind::Global,
+            project_id: None,
+            folder_scope: None,
+            overwrite: Some(true),
+            stage: None,
+            exposure: None,
+        });
+        assert!(first.is_ok_and(|r| {
+            r.imported_count == 2
+                && r.updated_count == 0
+                && r.skipped_count == 0
+                && r.errors.is_empty()
+                && r.names == vec!["TOKEN_A".to_owned(), "TOKEN_B".to_owned()]
+        }));
+
+        let second = store.bulk_import_dotenv(BulkDotenvImportParams {
+            raw: Some("TOKEN_A=new-aaa\nTOKEN_C=secret-ccc\n".to_owned()),
+            file_path: None,
+            scope: SecretScopeKind::Global,
+            project_id: None,
+            folder_scope: None,
+            overwrite: Some(false),
+            stage: None,
+            exposure: None,
+        });
+        assert!(second.is_ok_and(|r| {
+            r.imported_count == 1
+                && r.updated_count == 0
+                && r.skipped_count == 1
+                && r.names == vec!["TOKEN_C".to_owned()]
+        }));
 
         let _ = fs::remove_dir_all(&dir);
     }

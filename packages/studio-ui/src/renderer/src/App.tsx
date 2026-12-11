@@ -7,14 +7,7 @@ import { LinkRoutingPreferenceDialogProvider } from './components/link-actions/l
 import { isWebClientLocation } from './app-shell/platform/web-client-location'
 import { lazyWithRetry as lazy } from './app-shell/startup/lazy-with-retry'
 import { WindowControls } from './app-shell/chrome/WindowControls'
-import {
-  MAC_TRAFFIC_LIGHTS_WIDTH,
-  WINDOW_CONTROLS_HEIGHT,
-  WINDOW_CONTROLS_WIDTH,
-  hasCustomTitleBar,
-  isMac,
-  supportsLinuxTilingWindowMode
-} from './app-shell/chrome/app-window-chrome'
+import { getAppWindowChrome } from './app-shell/chrome/app-window-chrome'
 import { useAppChromeLayout } from './app-shell/chrome/use-app-chrome-layout'
 import { useAppSessionPersistence } from './app-shell/storage/use-app-session-persistence'
 import { useAppStartupHydration } from './app-shell/startup/use-app-startup-hydration'
@@ -105,10 +98,10 @@ const AppGlobalKeybindings = lazy(() =>
   }))
 )
 
-// Only the macOS desktop app has a Dock badge.
-const showsDockBadge = isMac && !isWebClientLocation()
-
 function App(): React.JSX.Element {
+  const chrome = getAppWindowChrome()
+  // Only the macOS desktop app has a Dock badge.
+  const showsDockBadge = chrome.isMac && !chrome.isWebClient && !isWebClientLocation()
   const layout = useAppChromeLayout()
   const persistedUIReady = useAppStore((s) => s.persistedUIReady)
   const [backgroundSurfacesReady, setBackgroundSurfacesReady] = useState(false)
@@ -123,18 +116,18 @@ function App(): React.JSX.Element {
     return () => window.clearTimeout(timer)
   }, [backgroundSurfacesReady, persistedUIReady])
   const tilingWindowMode = useAppStore(
-    (s) => supportsLinuxTilingWindowMode && s.settings?.linuxTilingWindowMode === true
+    (s) => chrome.supportsLinuxTilingWindowMode && s.settings?.linuxTilingWindowMode === true
   )
   const managedAuthBlocked = useAppStore(
     (s) =>
       isManagedAuthBlocked(s.orcaProfileAuthStatus) ||
       (window.api.orcaProfiles?.initialManagedDevice === true && s.orcaProfileAuthStatus === null)
   )
-  const windowControlsWidth = tilingWindowMode ? '46px' : WINDOW_CONTROLS_WIDTH
+  const windowControlsWidth = tilingWindowMode ? '46px' : chrome.windowControlsWidth
   const compactWorkspaceChrome = tilingWindowMode && layout.workspaceChromeActive
   const windowControlsHeight = compactWorkspaceChrome
     ? 'var(--workspace-tab-row-height)'
-    : WINDOW_CONTROLS_HEIGHT
+    : chrome.windowControlsHeight
   const layoutStyle = useMemo<React.CSSProperties & Record<`--${string}`, string>>(
     () => ({
       '--collapsed-sidebar-header-width': `${layout.collapsedSidebarHeaderWidth}px`,
@@ -165,8 +158,8 @@ function App(): React.JSX.Element {
     const root = document.documentElement.style
     root.setProperty('--window-controls-width', windowControlsWidth)
     root.setProperty('--window-controls-height', windowControlsHeight)
-    root.setProperty('--mac-traffic-lights-width', MAC_TRAFFIC_LIGHTS_WIDTH)
-  }, [windowControlsHeight, windowControlsWidth])
+    root.setProperty('--mac-traffic-lights-width', chrome.macTrafficLightsWidth)
+  }, [chrome.macTrafficLightsWidth, windowControlsHeight, windowControlsWidth])
 
   const { cancelReturnFocusFrame } = floatingWorkspace
   const setAppRootNode = useCallback(
@@ -259,7 +252,7 @@ function App(): React.JSX.Element {
         </Suspense>
       )}
       {/* Electron drag hit-testing follows DOM order, ignoring z-index; render controls last to keep them clickable. */}
-      {hasCustomTitleBar && <WindowControls closeOnly={tilingWindowMode} />}
+      {chrome.hasCustomTitleBar && <WindowControls closeOnly={tilingWindowMode} />}
     </div>
   )
 }

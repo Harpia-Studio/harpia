@@ -1,3 +1,4 @@
+import "./init-desktop-env";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "@harpia/ui/styles.css";

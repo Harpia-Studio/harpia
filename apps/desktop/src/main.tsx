@@ -1,3 +1,4 @@
+import "./init-desktop-env";
 import { createRoot } from "react-dom/client";
 import { TauriTransport } from "@harpia/protocol";
 import { StudioAppRoot } from "@harpia/studio-ui";

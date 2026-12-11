@@ -12,7 +12,7 @@ import {
 import { readStoredWebRuntimeEnvironment } from '../../pairing/web-runtime-environment'
 import {
   mergeSettings,
-  stripBrowserLocalRuntimeSettings,
+  stripRetiredWebChatSettings,
   migrateStoredWebSettings,
   needsChatUiChoiceCarry,
   retainOriginalWebChatSetting,
@@ -141,11 +141,24 @@ export async function getRuntimeBackedStoredSettings(): Promise<GlobalSettings> 
   try {
     // A reply after the host changed still merges; publish keeps consent to the pairing that answered.
     const result = await callRuntimeResult<SettingsResult>('settings.get', undefined, 15_000)
-    const runtimeSettings = followHostVoiceSettings(local, result.settings)
+    const hostSettings = result.settings ?? {}
+    const runtimeSettings: Partial<GlobalSettings> = {
+      ...stripRetiredWebChatSettings(hostSettings),
+      ...followHostVoiceSettings(local, hostSettings)
+    }
+    delete runtimeSettings.activeRuntimeEnvironmentId
+    delete runtimeSettings.nativeChatAutoContinueAfterUsageLimit
+    delete runtimeSettings.zcodePlanSite
+    delete runtimeSettings.worktreeVisibilityDefaults
+    delete runtimeSettings.hostSettingWrites
+    delete runtimeSettings.floatingTerminalEnabled
+    if (!hostSettings.voice) {
+      delete runtimeSettings.voice
+    }
     const currentEnvironment = requireActiveEnvironmentOrNull()
     if (currentEnvironment?.id === requestedEnvironment.id) {
       const visibilityDefaults = normalizeWorktreeVisibilityDefaults(
-        result.settings.worktreeVisibilityDefaults
+        hostSettings.worktreeVisibilityDefaults
       )
       webRuntimeState.worktreeVisibilityDefaultsRuntimeEnvironmentId = visibilityDefaults
         ? requestedEnvironment.id
@@ -155,39 +168,37 @@ export async function getRuntimeBackedStoredSettings(): Promise<GlobalSettings> 
     Object.assign(
       runtimeSettings,
       cardPreferences.read(
-        result.settings,
+        hostSettings,
         requestedEnvironment.id,
         currentEnvironment?.id === requestedEnvironment.id
       )
     )
-    if (typeof result.settings.minimaxGroupId === 'string') {
-      runtimeSettings.minimaxGroupId = result.settings.minimaxGroupId
-    }
-    if (typeof result.settings.minimaxUsageModels === 'string') {
-      runtimeSettings.minimaxUsageModels = result.settings.minimaxUsageModels
-    }
     if (zcodePlanSiteOwner(currentEnvironment) === requestedSiteOwner) {
       webRuntimeState.zcodePlanSiteRuntimeOwner = requestedSiteOwner
-      const site = result.settings.zcodePlanSite
+      const site = hostSettings.zcodePlanSite
       webRuntimeState.zcodePlanSiteRuntimeValue =
         site === 'zai' || site === 'bigmodel' ? site : null
     }
     if (
-      result.settings.minimaxEndpoint === 'overseas' ||
-      result.settings.minimaxEndpoint === 'cn'
+      'minimaxEndpoint' in runtimeSettings &&
+      runtimeSettings.minimaxEndpoint !== 'overseas' &&
+      runtimeSettings.minimaxEndpoint !== 'cn'
     ) {
-      runtimeSettings.minimaxEndpoint = result.settings.minimaxEndpoint
+      delete runtimeSettings.minimaxEndpoint
     }
-    if (Array.isArray(result.settings.prBotAuthorOverrides)) {
+    if (Array.isArray(hostSettings.prBotAuthorOverrides)) {
       runtimeSettings.prBotAuthorOverrides = normalizePRBotAuthorOverrides(
-        result.settings.prBotAuthorOverrides
+        hostSettings.prBotAuthorOverrides
       )
+    } else {
+      delete runtimeSettings.prBotAuthorOverrides
     }
-    Object.assign(runtimeSettings, runtimeChatPermissionSetting(result.settings))
-    chatSettings.publish(requestedEnvironment, result.settings)
+    delete runtimeSettings.nativeChatPermissionMode
+    Object.assign(runtimeSettings, runtimeChatPermissionSetting(hostSettings))
+    chatSettings.publish(requestedEnvironment, hostSettings)
     // Read-only host capability; a host without a sharing service omits it, which must not keep a stale local grant.
-    runtimeSettings.artifactSharingEnabled = result.settings.artifactSharingEnabled === true
-    runtimeSettings.agentSkillSharingEnabled = result.settings.agentSkillSharingEnabled === true
+    runtimeSettings.artifactSharingEnabled = hostSettings.artifactSharingEnabled === true
+    runtimeSettings.agentSkillSharingEnabled = hostSettings.agentSkillSharingEnabled === true
     return settingsForActiveVisibilityOwner(settleRuntimeSettings(runtimeSettings))
   } catch {
     // Why: unpaired/offline web clients keep a local settings fallback.
@@ -219,7 +230,16 @@ export async function syncRuntimeBackedSettings(
 ): Promise<GlobalSettings> {
   const requestedEnvironment = requireActiveEnvironmentOrNull()
   if (requestedEnvironment) {
-    const runtimeUpdates: Partial<GlobalSettings> = {}
+    const runtimeUpdates: Partial<GlobalSettings> = stripRetiredWebChatSettings(updates)
+    delete runtimeUpdates.activeRuntimeEnvironmentId
+    delete runtimeUpdates.worktreeVisibilityDefaults
+    delete runtimeUpdates.nativeChatAutoContinueAfterUsageLimit
+    delete runtimeUpdates.worktreeCardDetailsRow
+    delete runtimeUpdates.experimentalWorktreeCardV2
+    delete runtimeUpdates.worktreeCardStyleInSettings
+    delete runtimeUpdates.experimentalNewWorktreeCardStyle
+    delete runtimeUpdates.zcodePlanSite
+    delete runtimeUpdates.hostSettingWrites
     const visibilityDefaults = normalizeWorktreeVisibilityDefaults(
       updates.worktreeVisibilityDefaults
     )
@@ -227,21 +247,17 @@ export async function syncRuntimeBackedSettings(
       runtimeUpdates.worktreeVisibilityDefaults = visibilityDefaults
     }
     Object.assign(runtimeUpdates, cardPreferences.updates(updates, requestedEnvironment.id))
-    if (typeof updates.minimaxGroupId === 'string') {
-      runtimeUpdates.minimaxGroupId = updates.minimaxGroupId
-    }
-    if (typeof updates.minimaxUsageModels === 'string') {
-      runtimeUpdates.minimaxUsageModels = updates.minimaxUsageModels
-    }
-    if (updates.minimaxEndpoint === 'overseas' || updates.minimaxEndpoint === 'cn') {
-      runtimeUpdates.minimaxEndpoint = updates.minimaxEndpoint
-    }
     if (Array.isArray(updates.prBotAuthorOverrides)) {
       runtimeUpdates.prBotAuthorOverrides = normalizePRBotAuthorOverrides(
         updates.prBotAuthorOverrides
       )
     }
     Object.assign(runtimeUpdates, await chatSettings.updates(updates, requestedEnvironment))
+    for (const [key, value] of Object.entries(runtimeUpdates)) {
+      if (value === undefined) {
+        Reflect.deleteProperty(runtimeUpdates, key)
+      }
+    }
     if (Object.keys(runtimeUpdates).length > 0) {
       try {
         // Host-gated settings are written only to the host whose support was checked.
@@ -255,9 +271,17 @@ export async function syncRuntimeBackedSettings(
                 runtimeUpdates
               )
             : await callRuntimeResult<SettingsResult>('settings.update', runtimeUpdates, 15_000)
-        chatSettings.publish(requestedEnvironment, result.settings)
-        const runtimeSettings = stripBrowserLocalRuntimeSettings(result.settings)
+        const hostSettings = result.settings ?? {}
+        chatSettings.publish(requestedEnvironment, hostSettings)
+        const runtimeSettings: Partial<GlobalSettings> = {
+          ...stripRetiredWebChatSettings(hostSettings),
+          ...(hostSettings.voice ? followHostVoiceSettings(getStoredSettings(), hostSettings) : {})
+        }
         delete runtimeSettings.activeRuntimeEnvironmentId
+        delete runtimeSettings.nativeChatAutoContinueAfterUsageLimit
+        delete runtimeSettings.zcodePlanSite
+        delete runtimeSettings.hostSettingWrites
+        delete runtimeSettings.floatingTerminalEnabled
         const updatedVisibilityDefaults = normalizeWorktreeVisibilityDefaults(
           runtimeSettings.worktreeVisibilityDefaults
         )

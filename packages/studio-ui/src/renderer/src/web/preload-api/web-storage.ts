@@ -14,14 +14,36 @@ export const SEARCH_DEFAULTS_STORAGE_KEY = 'orca.web.searchKeybindingSeed.v1'
 
 export const NON_MAC_SEARCH_DEFAULTS_STORAGE_KEY = 'orca.web.nonMacSearchKeybindingSeed.v1'
 
+type NavigatorWithUserAgentData = Navigator & {
+  userAgentData?: { platform?: string }
+}
+
 export function getBrowserPlatform(): NodeJS.Platform {
-  if (navigator.userAgent.includes('Windows')) {
-    return 'win32'
-  }
-  if (navigator.userAgent.includes('Linux')) {
+  if (typeof navigator === 'undefined') {
     return 'linux'
   }
-  return 'darwin'
+  const nav = navigator as NavigatorWithUserAgentData
+  const candidates = [
+    nav.userAgentData?.platform ?? '',
+    navigator.platform ?? '',
+    navigator.userAgent ?? ''
+  ]
+  for (const raw of candidates) {
+    const value = raw.toLowerCase()
+    if (!value) {
+      continue
+    }
+    if (value.includes('darwin') || value.includes('mac')) {
+      return 'darwin'
+    }
+    if (value.includes('windows') || value.startsWith('win') || value.includes('win32') || value.includes('win64')) {
+      return 'win32'
+    }
+    if (value.includes('linux') || value.includes('x11') || value.includes('cros')) {
+      return 'linux'
+    }
+  }
+  return 'linux'
 }
 
 export function readJson<T>(key: string, fallback: T): T {

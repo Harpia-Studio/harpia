@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { Lock, ShieldAlert, ShieldCheck, Terminal } from 'lucide-react'
 import type { SudoApprovalRequest } from '@harpia/protocol'
 import { Button } from '@/components/ui/button'
@@ -18,6 +18,14 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select'
+import {
+  computeRemainingApprovalSecs,
+  isTerminalApprovalError
+} from '../../../../../bridge/approval-expiration'
+import {
+  APPROVAL_FOCUS_COOLDOWN_MS,
+  isTrustedApprovalEvent
+} from '../../../../../bridge/StudioApprovalOverlay'
 import { SettingsBadge } from '../form-controls/SettingsFormControls'
 
 const TTL_OPTIONS = [
@@ -35,6 +43,10 @@ export function ManagedSudoApprovalDialog(): React.JSX.Element | null {
   const [saveAsRule, setSaveAsRule] = useState(false)
   const [ruleLabel, setRuleLabel] = useState('')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [terminalState, setTerminalState] = useState(false)
+  const [remainingSecs, setRemainingSecs] = useState(0)
+  const [cooldownActive, setCooldownActive] = useState(true)
+  const activeSinceMsRef = useRef<number>(0)
 
   useEffect(() => {
     const api = window.api?.managedSudo
@@ -46,9 +58,11 @@ export function ManagedSudoApprovalDialog(): React.JSX.Element | null {
       .listPendingApprovals()
       .then((items) => {
         if (mounted && Array.isArray(items) && items.length > 0) {
+          const now = Date.now()
+          const valid = items.filter((item) => item.expiresAtMs > now)
           setQueue((prev) => {
             const seen = new Set(prev.map((item) => item.id))
-            return [...prev, ...items.filter((item) => !seen.has(item.id))]
+            return [...prev, ...valid.filter((item) => !seen.has(item.id))]
           })
         }
       })
@@ -79,26 +93,92 @@ export function ManagedSudoApprovalDialog(): React.JSX.Element | null {
     setSaveAsRule(false)
     setRuleLabel('')
     setErrorMessage(null)
-  }, [current?.id])
+    setTerminalState(false)
+    if (!current) {
+      setCooldownActive(false)
+      setRemainingSecs(0)
+      return
+    }
+    activeSinceMsRef.current = Date.now()
+    setCooldownActive(true)
+    const cooldownTimer = window.setTimeout(() => {
+      setCooldownActive(false)
+    }, APPROVAL_FOCUS_COOLDOWN_MS)
+
+    const updateRemaining = (): void => {
+      const next = computeRemainingApprovalSecs(current.expiresAtMs)
+      setRemainingSecs(next)
+      if (next <= 0) {
+        setTerminalState(true)
+        setErrorMessage('This sudo approval request has expired. Dismiss to close.')
+      }
+    }
+    updateRemaining()
+    const expiryInterval = window.setInterval(updateRemaining, 1000)
+    return () => {
+      window.clearTimeout(cooldownTimer)
+      window.clearInterval(expiryInterval)
+    }
+  }, [current?.id, current?.expiresAtMs])
 
   if (!current) {
     return null
   }
 
+  const dismissCurrent = (id: string): void => {
+    setPassword('')
+    setSaveAsRule(false)
+    setRuleLabel('')
+    setErrorMessage(null)
+    setTerminalState(false)
+    setQueue((prev) => prev.filter((item) => item.id !== id))
+    setSubmittingId((cur) => (cur === id ? null : cur))
+  }
+
   const isBusy = submittingId === current.id
+  const isExpired = remainingSecs <= 0
   const needsPassword = !current.sessionUnlocked
   const fullCommand =
     current.args.length > 0
       ? `sudo ${current.executable} ${current.args.join(' ')}`
       : `sudo ${current.executable}`
 
-  const handleRespond = async (approved: boolean): Promise<void> => {
+  const handleRespond = async (
+    approved: boolean,
+    event?: MouseEvent<HTMLButtonElement> | KeyboardEvent<HTMLInputElement>
+  ): Promise<void> => {
     const api = window.api?.managedSudo
-    if (isBusy || !api) {
+    if (isBusy) {
       return
     }
-    if (approved && needsPassword && !password) {
-      setErrorMessage('Enter your sudo password to unlock and approve this command.')
+    if (approved) {
+      if (!isTrustedApprovalEvent(event)) {
+        setErrorMessage('Authorization requires a direct human action.')
+        return
+      }
+      if (
+        cooldownActive ||
+        Date.now() - activeSinceMsRef.current < APPROVAL_FOCUS_COOLDOWN_MS
+      ) {
+        setErrorMessage('Please review the command before authorizing.')
+        return
+      }
+      if (isExpired || terminalState) {
+        setErrorMessage('This sudo approval request has expired. Dismiss to close.')
+        setTerminalState(true)
+        return
+      }
+      if (needsPassword && !password) {
+        setErrorMessage('Enter your sudo password to unlock and approve this command.')
+        return
+      }
+    } else if (isExpired || terminalState || !api) {
+      dismissCurrent(current.id)
+      return
+    }
+
+    if (!api) {
+      setErrorMessage('Managed Sudo service is unavailable. You can dismiss this prompt.')
       return
     }
 
@@ -113,24 +193,45 @@ export function ManagedSudoApprovalDialog(): React.JSX.Element | null {
         saveAsRule: approved && current.canSaveRule ? saveAsRule : false,
         ruleLabel: approved && saveAsRule && ruleLabel.trim() ? ruleLabel.trim() : null
       })
-      setPassword('')
-      setQueue((prev) => prev.filter((item) => item.id !== current.id))
+      dismissCurrent(current.id)
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err))
+      if (!approved) {
+        dismissCurrent(current.id)
+      } else {
+        if (isTerminalApprovalError(err)) {
+          setTerminalState(true)
+        }
+        setErrorMessage(err instanceof Error ? err.message : String(err))
+      }
     } finally {
       setSubmittingId(null)
     }
   }
 
+  const canDismissDirectly = isExpired || terminalState || Boolean(errorMessage)
+  const approveDisabled =
+    isBusy || isExpired || terminalState || cooldownActive || (needsPassword && !password)
+
   return (
-    <Dialog open onOpenChange={() => undefined}>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && canDismissDirectly) {
+          dismissCurrent(current.id)
+        }
+      }}
+    >
       <DialogContent
         surface="security"
-        showCloseButton={false}
+        showCloseButton={canDismissDirectly}
         className="sm:max-w-lg"
         onEscapeKeyDown={(event) => {
           event.preventDefault()
-          void handleRespond(false)
+          if (canDismissDirectly) {
+            dismissCurrent(current.id)
+          } else {
+            void handleRespond(false)
+          }
         }}
         onPointerDownOutside={(event) => {
           event.preventDefault()
@@ -142,9 +243,14 @@ export function ManagedSudoApprovalDialog(): React.JSX.Element | null {
               <ShieldAlert className="size-4 shrink-0 text-amber-400" />
               <span>Managed Sudo Approval</span>
             </DialogTitle>
-            {queue.length > 1 ? (
-              <SettingsBadge tone="muted">1 of {queue.length}</SettingsBadge>
-            ) : null}
+            <div className="flex items-center gap-1.5">
+              {queue.length > 1 ? (
+                <SettingsBadge tone="muted">1 of {queue.length}</SettingsBadge>
+              ) : null}
+              <span className="rounded-md border border-border bg-background px-2 py-0.5 font-mono text-2xs tabular-nums text-muted-foreground">
+                {isExpired ? 'Expired' : `${remainingSecs}s`}
+              </span>
+            </div>
           </div>
           <DialogDescription className="text-xs text-muted-foreground">
             An autonomous agent requested elevated execution through Harpia Managed Sudo.
@@ -201,14 +307,18 @@ export function ManagedSudoApprovalDialog(): React.JSX.Element | null {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !isBusy) {
+                  if (e.key === 'Enter' && !approveDisabled) {
                     e.preventDefault()
-                    void handleRespond(true)
+                    void handleRespond(true, e)
                   }
                 }}
-                disabled={isBusy}
+                disabled={isBusy || isExpired || terminalState}
               />
-              <Select value={ttlSeconds} onValueChange={setTtlSeconds} disabled={isBusy}>
+              <Select
+                value={ttlSeconds}
+                onValueChange={setTtlSeconds}
+                disabled={isBusy || isExpired || terminalState}
+              >
                 <SelectTrigger className="h-8 text-xs">
                   <SelectValue />
                 </SelectTrigger>
@@ -230,7 +340,7 @@ export function ManagedSudoApprovalDialog(): React.JSX.Element | null {
                   type="checkbox"
                   checked={saveAsRule}
                   onChange={(e) => setSaveAsRule(e.target.checked)}
-                  disabled={isBusy}
+                  disabled={isBusy || isExpired || terminalState}
                   className="size-3.5 rounded border-border"
                 />
                 <span>Pre-authorize this exact command for future agent runs</span>
@@ -240,7 +350,7 @@ export function ManagedSudoApprovalDialog(): React.JSX.Element | null {
                   placeholder="Optional rule label (e.g. Restart nginx)"
                   value={ruleLabel}
                   onChange={(e) => setRuleLabel(e.target.value)}
-                  disabled={isBusy}
+                  disabled={isBusy || isExpired || terminalState}
                   className="h-8 text-xs"
                 />
               ) : null}
@@ -248,7 +358,10 @@ export function ManagedSudoApprovalDialog(): React.JSX.Element | null {
           ) : null}
 
           {errorMessage ? (
-            <div className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-2xs text-destructive">
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-2xs text-destructive"
+            >
               {errorMessage}
             </div>
           ) : null}
@@ -262,16 +375,16 @@ export function ManagedSudoApprovalDialog(): React.JSX.Element | null {
             disabled={isBusy}
             onClick={() => void handleRespond(false)}
           >
-            Deny
+            {canDismissDirectly ? 'Dismiss' : 'Deny'}
           </Button>
           <Button
             type="button"
             variant="default"
             size="sm"
-            disabled={isBusy || (needsPassword && !password)}
-            onClick={() => void handleRespond(true)}
+            disabled={approveDisabled}
+            onClick={(e) => void handleRespond(true, e)}
           >
-            {isBusy ? 'Authorizing...' : 'Approve'}
+            {isBusy ? 'Authorizing...' : isExpired ? 'Expired' : 'Approve'}
           </Button>
         </DialogFooter>
       </DialogContent>

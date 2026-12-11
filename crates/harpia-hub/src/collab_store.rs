@@ -1268,6 +1268,64 @@ impl CollabStore {
         Ok(changed > 0)
     }
 
+    pub fn get_topic_member_ids(
+        &self,
+        topic_id: &str,
+    ) -> Result<Option<Vec<String>>, CollabStoreError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| CollabStoreError::LockPoisoned)?;
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM collab_topics WHERE id = ?1",
+                params![topic_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Ok(None);
+        }
+        let mut stmt = conn.prepare_cached(
+            "SELECT member_id FROM collab_topic_members WHERE topic_id = ?1 ORDER BY added_at_ms ASC",
+        )?;
+        let rows = stmt.query_map(params![topic_id], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(Some(out))
+    }
+
+    pub fn is_topic_member(
+        &self,
+        topic_id: &str,
+        member_id: &str,
+    ) -> Result<Option<bool>, CollabStoreError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| CollabStoreError::LockPoisoned)?;
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM collab_topics WHERE id = ?1",
+                params![topic_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Ok(None);
+        }
+        let member_exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM collab_topic_members WHERE topic_id = ?1 AND member_id = ?2 LIMIT 1",
+                params![topic_id, member_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(Some(member_exists.is_some()))
+    }
+
     // -------------------------------------------------------------------------
     // Messages & Decisions
     // -------------------------------------------------------------------------

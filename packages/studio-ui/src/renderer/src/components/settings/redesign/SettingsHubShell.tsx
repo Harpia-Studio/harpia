@@ -167,11 +167,17 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
   const deferredPane = useDeferredValue(paneTarget)
   const lastConsumedNavTickRef = useRef<number>(model.pendingNavRequestTick)
   const lastConsumedTargetRef = useRef(model.settingsNavigationTarget)
+  const pendingDirectHubNavRef = useRef<{ expectedTick: number; activeSectionAtNav: string } | null>(
+    model.settingsNavigationTarget &&
+      resolveHubIdForSection(model.settingsNavigationTarget.pane) !== null
+      ? {
+          expectedTick: model.pendingNavRequestTick + 1,
+          activeSectionAtNav: model.activeSectionId
+        }
+      : null
+  )
 
   useEffect(() => {
-    if (!model.activeSectionId) {
-      return
-    }
     const tickAdvanced = model.pendingNavRequestTick > lastConsumedNavTickRef.current
     const targetChanged =
       model.settingsNavigationTarget != null &&
@@ -182,19 +188,48 @@ export function SettingsHubShell({ context }: SettingsHubShellProps): React.JSX.
     lastConsumedNavTickRef.current = model.pendingNavRequestTick
     lastConsumedTargetRef.current = model.settingsNavigationTarget
 
-    if (isProjectOrBotSection(model.activeSectionId)) {
-      setIsProjectMode(true)
-      setProjectsOpen(true)
-      setActiveDetailSectionId(model.activeSectionId)
+    const directNavPane =
+      targetChanged &&
+      model.settingsNavigationTarget &&
+      resolveHubIdForSection(model.settingsNavigationTarget.pane) !== null
+        ? model.settingsNavigationTarget.pane
+        : null
+
+    if (directNavPane) {
+      pendingDirectHubNavRef.current = {
+        expectedTick: model.pendingNavRequestTick + 1,
+        activeSectionAtNav: model.activeSectionId
+      }
+    } else if (
+      tickAdvanced &&
+      pendingDirectHubNavRef.current &&
+      model.pendingNavRequestTick === pendingDirectHubNavRef.current.expectedTick &&
+      model.activeSectionId === pendingDirectHubNavRef.current.activeSectionAtNav
+    ) {
+      pendingDirectHubNavRef.current = null
+      return
+    } else if (tickAdvanced) {
+      pendingDirectHubNavRef.current = null
+    }
+
+    const targetSectionId = directNavPane ?? model.activeSectionId
+    if (!targetSectionId) {
       return
     }
-    const mappedHub = resolveHubIdForSection(model.activeSectionId)
+
+    if (isProjectOrBotSection(targetSectionId)) {
+      setIsProjectMode(true)
+      setProjectsOpen(true)
+      setActiveDetailSectionId(targetSectionId)
+      return
+    }
+    const mappedHub = resolveHubIdForSection(targetSectionId)
     if (mappedHub) {
       setIsProjectMode(false)
       setActiveHubId(mappedHub)
-      setActiveDetailSectionId(model.activeSectionId)
+      setActiveDetailSectionId(targetSectionId)
       if (mappedHub === 'mcp-plugins') {
-        setMcpPluginsView(model.activeSectionId === 'mcp-servers' ? 'mcp' : 'plugins')
+        setMcpPluginsView(targetSectionId === 'mcp-servers' ? 'mcp' : 'plugins')
       }
       if (
         mappedHub !== 'quick-setup' &&

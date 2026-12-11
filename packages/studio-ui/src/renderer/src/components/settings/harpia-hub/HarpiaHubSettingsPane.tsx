@@ -103,8 +103,8 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
   const [hostHubName, setHostHubName] = useState(hostStatus?.hubName ?? 'My Harpia Hub')
   const [hostBindHost, setHostBindHost] = useState('0.0.0.0')
   const [hostPort, setHostPort] = useState('4270')
-  const [hostOwnerName, setHostOwnerName] = useState('Joao')
-  const [hostOwnerHandle, setHostOwnerHandle] = useState('joao')
+  const [hostOwnerName, setHostOwnerName] = useState('')
+  const [hostOwnerHandle, setHostOwnerHandle] = useState('')
   const [hostOwnerPassword, setHostOwnerPassword] = useState('')
   const [publicUrlInput, setPublicUrlInput] = useState('')
 
@@ -801,6 +801,7 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
                         type="text"
                         value={hostOwnerName}
                         onChange={(e) => setHostOwnerName(e.target.value)}
+                        placeholder="Your name"
                         className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
                       />
                     </label>
@@ -810,6 +811,7 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
                         type="text"
                         value={hostOwnerHandle}
                         onChange={(e) => setHostOwnerHandle(e.target.value)}
+                        placeholder="owner"
                         className="h-8 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-xs text-foreground"
                       />
                     </label>
@@ -1050,7 +1052,7 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
                       type="text"
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Kermit"
+                      placeholder="Your name"
                       className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
                     />
                   </label>
@@ -1060,7 +1062,7 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
                       type="text"
                       value={handle}
                       onChange={(e) => setHandle(e.target.value)}
-                      placeholder="kermit"
+                      placeholder="teammate"
                       className="h-8 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-xs text-foreground"
                     />
                   </label>
@@ -1085,7 +1087,7 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
                       type="text"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
-                      placeholder="kermit"
+                      placeholder="teammate"
                       className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
                     />
                   </label>
@@ -1118,7 +1120,7 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
                       type="text"
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Joao"
+                      placeholder="Your name"
                       className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
                     />
                   </label>
@@ -1128,7 +1130,7 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
                       type="text"
                       value={handle}
                       onChange={(e) => setHandle(e.target.value)}
-                      placeholder="joao"
+                      placeholder="owner"
                       className="h-8 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-xs text-foreground"
                     />
                   </label>
@@ -1192,7 +1194,7 @@ export function HarpiaHubSettingsPane(): React.JSX.Element {
                         type="text"
                         value={inviteLabel}
                         onChange={(e) => setInviteLabel(e.target.value)}
-                        placeholder="Label (e.g. Kermit)"
+                        placeholder="Label (e.g. Teammate)"
                         className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
                       />
                       <select

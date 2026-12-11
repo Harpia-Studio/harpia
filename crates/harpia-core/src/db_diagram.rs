@@ -1663,6 +1663,15 @@ pub fn render_db_diagram(
     root_dir: &Path,
     params: &DbDiagramRenderParams,
 ) -> Result<DbDiagramResult, String> {
+    render_db_diagram_in_roots(root_dir, &[root_dir.to_path_buf()], params)
+}
+
+#[allow(clippy::too_many_lines)]
+pub fn render_db_diagram_in_roots(
+    root_dir: &Path,
+    allowed_roots: &[PathBuf],
+    params: &DbDiagramRenderParams,
+) -> Result<DbDiagramResult, String> {
     let (before_schema, after_schema) =
         match (&params.before_schema, &params.after_schema, &params.schema) {
             (Some(before), Some(after), _) => (Some(before.clone()), after.clone()),
@@ -2385,15 +2394,12 @@ pub fn render_db_diagram(
 "##
     );
 
-    if let Some(out) = params.out_path.as_deref() {
-        let out_path = Path::new(out);
-        if let Some(parent) = out_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|e| format!("failed to create output dir: {e}"))?;
-        }
-        fs::write(out_path, &html).map_err(|e| format!("failed to write output HTML: {e}"))?;
-    }
+    let written_out_path = if let Some(out) = params.out_path.as_deref() {
+        let resolved = crate::ui_studio::write_confined_studio_artifact(allowed_roots, out, &html)?;
+        Some(resolved.display().to_string())
+    } else {
+        None
+    };
 
     let relation_count = u32::try_from(
         after_schema
@@ -2413,7 +2419,7 @@ pub fn render_db_diagram(
         before_schema,
         diff,
         html,
-        out_path: params.out_path.clone(),
+        out_path: written_out_path,
         shared_message_id: None,
         shared_decision_id: None,
     })
@@ -2661,5 +2667,96 @@ export class AuditEventEntity {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn render_db_diagram_confines_out_path_and_blocks_protected_files() {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-db-out-guard-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let ws = base.join("ws");
+        let outside = base.join("outside");
+        assert!(fs::create_dir_all(&ws).is_ok());
+        assert!(fs::create_dir_all(&outside).is_ok());
+
+        let schema = DbSchemaSpec {
+            name: "Test".to_owned(),
+            dialect: "postgresql".to_owned(),
+            source_format: "json".to_owned(),
+            tables: vec![DbTableSpec {
+                name: "users".to_owned(),
+                schema: None,
+                source_file: None,
+                description: None,
+                columns: vec![DbColumnSpec {
+                    name: "id".to_owned(),
+                    data_type: "uuid".to_owned(),
+                    nullable: false,
+                    primary_key: true,
+                    unique: true,
+                    default_value: None,
+                    references: None,
+                    comment: None,
+                }],
+                foreign_keys: Vec::new(),
+                indexes: Vec::new(),
+            }],
+            warnings: Vec::new(),
+        };
+
+        // Valid write inside root succeeds.
+        let ok = render_db_diagram(
+            &ws,
+            &DbDiagramRenderParams {
+                title: "ERD".to_owned(),
+                schema: Some(schema.clone()),
+                out_path: Some("diagrams/erd.html".to_owned()),
+                ..DbDiagramRenderParams::default()
+            },
+        );
+        assert!(
+            ok.is_ok(),
+            "expected in-root db diagram write to succeed: {ok:?}"
+        );
+        assert!(ws.join("diagrams/erd.html").is_file());
+
+        // Escape outside root MUST fail closed.
+        let escaped = render_db_diagram(
+            &ws,
+            &DbDiagramRenderParams {
+                title: "ERD".to_owned(),
+                schema: Some(schema.clone()),
+                out_path: Some("../outside/pwn.html".to_owned()),
+                ..DbDiagramRenderParams::default()
+            },
+        );
+        assert!(escaped.is_err());
+        assert!(!outside.join("pwn.html").exists());
+
+        // Protected paths MUST fail closed.
+        for protected in [
+            ".env",
+            ".harpia/policy.json",
+            ".claude/hooks/hook.sh",
+            ".git/hooks/pre-commit",
+        ] {
+            let blocked = render_db_diagram(
+                &ws,
+                &DbDiagramRenderParams {
+                    title: "ERD".to_owned(),
+                    schema: Some(schema.clone()),
+                    out_path: Some(protected.to_owned()),
+                    ..DbDiagramRenderParams::default()
+                },
+            );
+            assert!(
+                blocked.is_err(),
+                "expected protected db diagram outPath '{protected}' to fail closed"
+            );
+            assert!(!ws.join(protected).exists());
+        }
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

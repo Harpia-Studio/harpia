@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
@@ -10,17 +11,40 @@ import {
 
 function harpiaBootSplashPlugin(): Plugin {
   const styles = renderBootSplashStyles();
-  const themeScript = renderBootSplashThemeScript();
+  const rawThemeScriptTag = renderBootSplashThemeScript();
+  const themeScriptBody = rawThemeScriptTag
+    .replace(/^<script[^>]*>\s*/i, "")
+    .replace(/\s*<\/script>\s*$/i, "");
   const markup = renderBootSplashMarkup();
   return {
     name: "harpia-boot-splash",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url === "/boot-splash-theme.js") {
+          res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+          res.end(themeScriptBody);
+          return;
+        }
+        next();
+      });
+    },
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "boot-splash-theme.js",
+        source: themeScriptBody,
+      });
+    },
     transformIndexHtml(html, ctx) {
       const target = (ctx.filename ?? ctx.path ?? "").replace(/\\/g, "/");
       if (!target.endsWith("/index.html") && target !== "index.html") {
         return html;
       }
       return html
-        .replace("</head>", `  ${styles}\n  ${themeScript}\n  </head>`)
+        .replace(
+          "</head>",
+          `  ${styles}\n  <script id="harpia-boot-splash-theme" src="/boot-splash-theme.js"></script>\n  </head>`
+        )
         .replace("<body>", `<body>\n    ${markup}`);
     },
   };
@@ -29,12 +53,29 @@ function harpiaBootSplashPlugin(): Plugin {
 const backendUrl = process.env.VITE_HARPIA_BACKEND_URL?.trim() || "http://127.0.0.1:4173";
 const rawChannel = (process.env.HARPIA_CHANNEL ?? process.env.HARPIA_BUILD_CHANNEL ?? "prod").trim().toLowerCase();
 const buildChannel = rawChannel === "dev" || rawChannel === "preview" ? rawChannel : "prod";
-const studioRendererSrc = resolve(__dirname, "../../packages/studio-ui/src/renderer/src");
-const nodeCryptoShim = resolve(__dirname, "../../packages/studio-ui/src/bridge/node-crypto-shim.ts");
-const xtermLigaturesUmd = resolve(
-  __dirname,
-  "../../packages/studio-ui/node_modules/@xterm/addon-ligatures/lib/addon-ligatures.js"
-);
+const repoRootDir = resolve(__dirname, "../..");
+const studioUiRoot = resolve(__dirname, "../../packages/studio-ui");
+const studioRendererSrc = resolve(studioUiRoot, "src/renderer/src");
+const nodeCryptoShim = resolve(studioUiRoot, "src/bridge/node-crypto-shim.ts");
+const nodeRequire = createRequire(import.meta.url);
+
+function resolveXtermLigaturesUmd(): string {
+  try {
+    return nodeRequire.resolve("@xterm/addon-ligatures/lib/addon-ligatures.js", {
+      paths: [studioUiRoot, repoRootDir],
+    });
+  } catch {
+    try {
+      return nodeRequire.resolve("@xterm/addon-ligatures", {
+        paths: [studioUiRoot, repoRootDir],
+      });
+    } catch {
+      return resolve(studioUiRoot, "node_modules/@xterm/addon-ligatures/lib/addon-ligatures.js");
+    }
+  }
+}
+
+const xtermLigaturesUmd = resolveXtermLigaturesUmd();
 
 type RollupChunkMeta = {
   getModuleIds: () => IterableIterator<string>;
@@ -45,6 +86,15 @@ type RollupChunkMeta = {
 };
 
 let staticEntryModules: Set<string> | null = null;
+
+function resetStaticEntryCachePlugin(): Plugin {
+  return {
+    name: "harpia-reset-static-entry-cache",
+    buildStart() {
+      staticEntryModules = null;
+    },
+  };
+}
 
 /** Computes the exact set of modules reachable via static imports from any entry in O(V+E). */
 function getStaticEntryModules(meta: RollupChunkMeta): Set<string> {
@@ -105,38 +155,12 @@ function studioManualChunks(id: string, meta: RollupChunkMeta): string | undefin
   if (normalized.endsWith("/i18n/en-runtime-required.json") || normalized.endsWith("/protected-copy-keys.json")) {
     return "i18n-data";
   }
-  if (normalized.includes("/packages/studio-ui/src/shared/")) {
-    if (/\/packages\/studio-ui\/src\/shared\/(agent-|native-chat|terminal|bots)/.test(normalized)) {
-      return "harpia-shared-agents";
-    }
-    return "harpia-shared";
-  }
-  if (
-    normalized.includes("/packages/studio-ui/src/bridge/") ||
-    normalized.includes("/packages/studio-ui/src/renderer/src/web/")
-  ) {
-    return "harpia-bridge";
-  }
-  if (normalized.includes("/packages/studio-ui/src/renderer/src/runtime/")) {
-    return "harpia-runtime";
-  }
-  if (
-    normalized.includes("/packages/studio-ui/src/renderer/src/store/slices/worktrees/") ||
-    normalized.includes("/packages/studio-ui/src/renderer/src/store/repos/")
-  ) {
-    return "harpia-store-workspaces";
-  }
-  if (normalized.includes("/packages/studio-ui/src/renderer/src/store/")) {
-    return "harpia-store-core";
-  }
-  if (normalized.includes("/packages/studio-ui/src/renderer/src/lib/")) {
-    return "harpia-lib";
-  }
+  // Keep internal studio-ui modules under Rollup's cycle-free chunker to prevent circular TDZ boot crashes.
   return undefined;
 }
 
 export default defineConfig({
-  plugins: [harpiaBootSplashPlugin(), react(), tailwindcss()],
+  plugins: [resetStaticEntryCachePlugin(), harpiaBootSplashPlugin(), react(), tailwindcss()],
   define: {
     __HARPIA_CHANNEL__: JSON.stringify(buildChannel),
     ORCA_BUILD_COMMIT: JSON.stringify(`harpia-${buildChannel}`),
@@ -187,7 +211,7 @@ export default defineConfig({
     emptyOutDir: true,
     cssCodeSplit: true,
     assetsInlineLimit: 0,
-    chunkSizeWarningLimit: 4000,
+    chunkSizeWarningLimit: 1000,
     target: "es2022",
     rollupOptions: {
       output: {

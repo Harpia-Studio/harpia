@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Globe, Search, Upload } from 'lucide-react'
+import { Globe, Search, ShieldCheck, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -16,6 +16,7 @@ import {
 } from '../repository/project/ImportDotenvSecretsDialog'
 import { applyGlobalDotenvImportBatch } from '../repository/project/import-dotenv-global-action'
 import { applyDotenvImportBatch } from '../repository/project/import-dotenv-secrets-action'
+import { BulkEnvImportDialog } from './BulkEnvImportDialog'
 import { ProjectSecretsAccordionCard, buildRowsFromScope } from './ProjectSecretsAccordionCard'
 import { SecretsScopeGroupCard, type SecretsBulkAction } from './SecretsScopeGroupCard'
 import { runSerializedScope } from './global-secrets-mutations'
@@ -38,6 +39,7 @@ export function SecretsEnvironmentManager(): React.JSX.Element {
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set())
   const [filterQuery, setFilterQuery] = useState('')
   const [importOpen, setImportOpen] = useState(false)
+  const [bulkImportOpen, setBulkImportOpen] = useState(false)
   const reloadRequestId = useRef(0)
   const publishedRequestId = useRef(0)
 
@@ -214,10 +216,20 @@ export function SecretsEnvironmentManager(): React.JSX.Element {
             )}
           </p>
         </div>
-        <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-          <Upload className="size-3.5" />
-          {t('settings.cliVault.importGlobalDotenv', 'Import .env')}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            className="bg-[#D9531E] text-white hover:bg-[#D9531E]/90"
+            onClick={() => setBulkImportOpen(true)}
+          >
+            <ShieldCheck className="size-3.5" />
+            {t('settings.secretsVault.bulkImportButton', 'Bulk import .env')}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
+            <Upload className="size-3.5" />
+            {t('settings.cliVault.importGlobalDotenv', 'Import .env')}
+          </Button>
+        </div>
       </div>
 
       <div className="relative">
@@ -284,6 +296,15 @@ export function SecretsEnvironmentManager(): React.JSX.Element {
           allowProjectScopes={projects.length > 0}
           projects={projects}
           onImport={handleImport}
+        />
+      ) : null}
+
+      {bulkImportOpen ? (
+        <BulkEnvImportDialog
+          open={bulkImportOpen}
+          onOpenChange={setBulkImportOpen}
+          projects={projects}
+          onImported={reload}
         />
       ) : null}
     </div>

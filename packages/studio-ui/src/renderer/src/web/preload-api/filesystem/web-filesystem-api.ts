@@ -131,16 +131,30 @@ export function createFileApi(): NonNullable<Partial<PreloadApi>['fs']> {
         throw error
       }
     },
-    listFiles: async ({ rootPath, excludePaths }) => {
+    listFiles: async ({
+      rootPath,
+      excludePaths,
+      includeIgnored,
+      followSymlinks,
+      maxResults,
+      candidatePaths
+    }) => {
       const file = await resolveRuntimeFilePath(rootPath)
-      const result = await callRuntimeResult<{ files: { relativePath: string }[] }>(
+      const result = await callRuntimeResult<string[] | { files: { relativePath: string }[] }>(
         'files.listAll',
         {
           worktree: toRuntimeWorktreeSelector(file.worktree.id),
-          excludePaths
+          excludePaths,
+          ...(includeIgnored === undefined ? {} : { includeIgnored }),
+          ...(followSymlinks === undefined ? {} : { followSymlinks }),
+          ...(maxResults === undefined ? {} : { maxResults }),
+          ...(candidatePaths === undefined ? {} : { candidatePaths })
         }
       )
-      return result.files.map((entry) => entry.relativePath)
+      if (Array.isArray(result)) {
+        return result
+      }
+      return Array.isArray(result?.files) ? result.files.map((entry) => entry.relativePath) : []
     },
     cancelListFiles: async () => {
       // Runtime RPC owns its timeout; no host-side search cancellation exists here.

@@ -1,0 +1,25 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "noUncheckedIndexedAccess": false,
+    "paths": {
+      "@/*": ["./src/renderer/src/*"],
+      "@renderer/*": ["./src/renderer/src/*"]
+    }
+  },
+  "include": [
+    "src/bridge/**/*.ts",
+    "src/bridge/**/*.tsx",
+    "src/bridge/**/*.d.ts"
+  ],
+  "exclude": [
+    "src/bridge/**/*.test.ts",
+    "src/bridge/**/*.test.tsx",
+    "src/bridge/StudioAppRoot.tsx",
+    "src/bridge/desktop-splash-handoff.ts",
+    "src/bridge/install-harpia-api.ts",
+    "src/bridge/index.ts"
+  ]
+}

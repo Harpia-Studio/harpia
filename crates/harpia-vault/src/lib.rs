@@ -20,6 +20,10 @@ use crate::managed_sudo::ManagedSudoStore;
 use crate::pqc::HostPqcIdentity;
 use crate::sealing::{HostSecretStore, SealingError};
 use crate::secrets::ScopedSecretStore;
+pub use crate::secrets::{
+    BulkDotenvImportParams, BulkDotenvImportResult, DotenvEntry, parse_dotenv_bulk_entries,
+    read_dotenv_file_safely,
+};
 use crate::shield::detect_sandbox_engine;
 
 pub fn subsystem_status() -> SubsystemStatus {

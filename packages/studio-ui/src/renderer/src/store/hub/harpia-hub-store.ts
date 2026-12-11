@@ -155,6 +155,18 @@ export interface HarpiaHubStoreState {
   deleteUser: (id: string) => Promise<void>
 }
 
+function formatPqConnectionError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '')
+  const lower = raw.toLowerCase()
+  if (lower.includes('fingerprint') || lower.includes('mismatch') || lower.includes('pin')) {
+    return `Security error: Hub server fingerprint verification failed (${raw}). Connection blocked to prevent MITM downgrade. Verify the Hub SHA-384 fingerprint before reconnecting.`
+  }
+  if (raw.trim()) {
+    return `Post-Quantum Hub handshake failed (${raw}). Connection blocked instead of downgrading to classical HTTP/WS.`
+  }
+  return 'Post-Quantum Hub handshake failed. Connection blocked instead of downgrading to classical HTTP/WS.'
+}
+
 function buildProfile(
   serverUrl: string,
   auth: HubAuthResult,
@@ -208,38 +220,61 @@ export const useHarpiaHubStore = create<HarpiaHubStoreState>((set, get) => {
     pinnedFingerprint?: string | null
   ): Promise<HubConnectionProfile> => {
     const transport = getActiveHarpiaTransport()
+    if (!transport) {
+      activeSocket?.close()
+      activeSocket = null
+      const msg =
+        'Local Post-Quantum transport is unavailable. Refusing insecure classical Hub connection.'
+      set({
+        pqStatus: null,
+        connectionState: 'error',
+        connectionError: msg
+      })
+      throw new Error(msg)
+    }
+
     let nextProfile: HubConnectionProfile = { ...profile }
     const expectedFp = pinnedFingerprint?.trim() || profile.serverFingerprint || null
 
-    if (transport) {
-      // Establish native Rust Hybrid Post-Quantum channel (X25519 + ML-KEM-1024 + Ed25519 + ML-DSA-87)
-      // and verify pinned SHA-384 server fingerprint before activating session!
+    try {
       const pqRes = await transport.call<HubPqStatus>('hub.pq.connect', {
         serverUrl: nextProfile.serverUrl,
         token: nextProfile.token,
         pinnedFingerprint: expectedFp
       })
+      if (!pqRes?.pqChannelActive) {
+        throw new Error('Post-Quantum channel did not activate')
+      }
       set({ pqStatus: pqRes })
       nextProfile = {
         ...nextProfile,
         serverFingerprint: pqRes.serverFingerprint ?? nextProfile.serverFingerprint,
         pqSuite: pqRes.pqSuite ?? nextProfile.pqSuite,
-        pqProtected: pqRes.pqChannelActive
+        pqProtected: true
       }
+    } catch (pqErr) {
+      activeSocket?.close()
+      activeSocket = null
+      const msg = formatPqConnectionError(pqErr)
+      set({
+        pqStatus: null,
+        connectionState: 'error',
+        connectionError: msg
+      })
+      throw new Error(msg)
     }
+
     const savePromise = transport
-      ? transport
-          .call<HubConnectionProfile>('hub.connection.save', nextProfile)
-          .then((saved) => {
-            if (saved) {
-              nextProfile = saved
-              set({ connection: saved })
-            }
-          })
-          .catch(() => {
-            // Non-fatal in web/test environments
-          })
-      : Promise.resolve()
+      .call<HubConnectionProfile>('hub.connection.save', nextProfile)
+      .then((saved) => {
+        if (saved) {
+          nextProfile = saved
+          set({ connection: saved })
+        }
+      })
+      .catch(() => {
+        // Non-fatal in web/test environments
+      })
 
     set({
       connection: nextProfile,
@@ -315,31 +350,42 @@ export const useHarpiaHubStore = create<HarpiaHubStoreState>((set, get) => {
               return
             }
           }
-          set({ connection: saved, connectionState: 'connecting' })
-          // Re-establish native Rust PQ channel pinned to saved SHA-384 server fingerprint
+          set({ connection: saved, connectionState: 'connecting', connectionError: null })
+          let verifiedProfile: HubConnectionProfile = saved
           try {
             const pqConnected = await transport.call<HubPqStatus>('hub.pq.connect', {
               serverUrl: saved.serverUrl,
               token: saved.token,
               pinnedFingerprint: saved.serverFingerprint ?? null
             })
+            if (!pqConnected?.pqChannelActive) {
+              throw new Error('Post-Quantum channel did not activate')
+            }
+            verifiedProfile = {
+              ...saved,
+              pqProtected: true,
+              pqSuite: pqConnected.pqSuite ?? saved.pqSuite,
+              serverFingerprint: pqConnected.serverFingerprint ?? saved.serverFingerprint
+            }
             set({
               pqStatus: pqConnected,
-              connection: {
-                ...saved,
-                pqProtected: pqConnected.pqChannelActive,
-                serverFingerprint: pqConnected.serverFingerprint ?? saved.serverFingerprint
-              }
+              connection: verifiedProfile,
+              connectionError: null
             })
           } catch (pqErr) {
+            activeSocket?.close()
+            activeSocket = null
             set({
-              connectionError:
-                pqErr instanceof Error ? pqErr.message : 'Post-Quantum channel handshake failed'
+              pqStatus: null,
+              connection: { ...saved, pqProtected: false },
+              connectionState: 'error',
+              connectionError: formatPqConnectionError(pqErr)
             })
+            return
           }
-          attachSocket(saved)
+          attachSocket(verifiedProfile)
           await Promise.all([
-            hubFetchMe(saved.serverUrl, saved.token)
+            hubFetchMe(verifiedProfile.serverUrl, verifiedProfile.token)
               .then((me) => {
                 set({ serverInfo: me.server, onlineUserIds: me.onlineUserIds })
               })

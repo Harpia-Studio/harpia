@@ -58,6 +58,7 @@ import { useTranslate, type Translate } from '@/i18n/use-translate'
 import type { SettingsNavSection } from '@/components/settings/navigation/settings-navigation-types'
 import type { Repo } from '../../../../../shared/repository/repo-types'
 import type { SettingsNavigationBuildOptions } from './settings-navigation-build-options'
+import { isSettingsSectionVisibleInMvp } from '../redesign/harpia-mvp-features'
 
 export function buildSettingsNavigationMetadata(
   {
@@ -165,7 +166,7 @@ export function buildSettingsNavigationMetadata(
     // Directly above Projects, as bots sit above the projects in the sidebar.
     ...buildBotSettingsSections(options),
     ...buildProjectSettingsSections(options, reposById, t)
-  ]
+  ].filter((section) => isSettingsSectionVisibleInMvp(section.id))
 }
 
 const NO_SETTINGS_NAV_SECTIONS: SettingsNavSection[] = []

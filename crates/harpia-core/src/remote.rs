@@ -5,7 +5,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
     AcceptPairInviteParams, AddSshHostParams, CreatePortForwardParams, CreateVmRecipeParams,
@@ -13,9 +13,11 @@ use harpia_protocol::{
     PairedServerRole, SshHostRecord, SshPortForwardKind, SshPortForwardRecord, VmInstanceRecord,
     VmLifecycleState, VmRecipeRecord, WslBootReason, WslDistroRecord, WslDistroState,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+
+use crate::storage::{SecondarySqliteError, open_secondary_sqlite_checked};
 
 pub const REMOTE_SCHEMA_VERSION: u32 = 1;
 const PAIR_INVITE_TTL_MS: u64 = 5 * 60 * 1000;
@@ -414,23 +416,12 @@ impl RemoteStore {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        if db_path.exists() {
-            let ro = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let _ = ro.busy_timeout(Duration::from_secs(5));
-            let uv: u32 = ro.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
-            if uv > REMOTE_SCHEMA_VERSION {
-                return Err(RemoteError::FutureSchemaVersion(uv));
-            }
-            let check: String = ro.query_row("PRAGMA quick_check;", [], |r| r.get(0))?;
-            if check != "ok" {
-                return Err(RemoteError::CorruptDb(check));
-            }
-        }
-        let conn = Connection::open(&db_path)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let (conn, _uv) = open_secondary_sqlite_checked(&db_path, REMOTE_SCHEMA_VERSION).map_err(
+            |err| match err {
+                SecondarySqliteError::FutureSchema(v) => RemoteError::FutureSchemaVersion(v),
+                SecondarySqliteError::Sqlite(e) => RemoteError::Db(e),
+            },
+        )?;
         conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS ssh_hosts (

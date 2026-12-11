@@ -26,17 +26,25 @@ export type LazySliceSpec<TSlice extends Record<string, unknown>> = {
   mergeNonFunctionKeys?: readonly (keyof TSlice)[]
 }
 
+export const LAZY_SLICE_META = Symbol('harpia.lazySliceMeta')
+
+export interface LazySliceMeta {
+  readonly load: () => Promise<StateCreator<AppState, [], [], Record<string, unknown>>>
+}
+
 /**
  * Creates a Zustand slice that ships only plain initial state in the boot bundle and
- * dynamically loads the real slice chunk on first action invocation, hot-patching all
- * real actions into the live store so subsequent calls run natively without overhead.
+ * dynamically loads the real slice chunk on first action invocation. Action wrappers keep
+ * stable references on the live store across hydration so selectors and React effects
+ * do not observe action identity churn when a chunk resolves.
  */
 export function createLazyZustandSlice<TSlice extends Record<string, unknown>>(
   spec: LazySliceSpec<TSlice>
 ): StateCreator<AppState, [], [], TSlice> {
-  return (set, get, store) => {
+  const creator: StateCreator<AppState, [], [], TSlice> = (set, get, store) => {
     let hydratedSlice: TSlice | null = null
     let loadPromise: Promise<TSlice> | null = null
+    const wrappedActionKeys = new Set<string>()
 
     const ensureLoaded = (): Promise<TSlice> => {
       if (hydratedSlice) {
@@ -45,17 +53,22 @@ export function createLazyZustandSlice<TSlice extends Record<string, unknown>>(
       if (!loadPromise) {
         loadPromise = spec
           .load()
-          .then((creator) => {
-            const real = creator(set, get, store)
+          .then((realCreator) => {
+            const real = realCreator(set, get, store)
             hydratedSlice = real
             const patch: Record<string, unknown> = {}
             const mergeExtra = new Set<keyof TSlice>(spec.mergeNonFunctionKeys ?? [])
             for (const [key, value] of Object.entries(real)) {
-              if (typeof value === 'function' || mergeExtra.has(key as keyof TSlice)) {
+              if (
+                mergeExtra.has(key as keyof TSlice) ||
+                (typeof value === 'function' && !wrappedActionKeys.has(key))
+              ) {
                 patch[key] = value
               }
             }
-            set(patch as Partial<AppState>)
+            if (Object.keys(patch).length > 0) {
+              set(patch as Partial<AppState>)
+            }
             return real
           })
           .catch((error) => {
@@ -70,15 +83,22 @@ export function createLazyZustandSlice<TSlice extends Record<string, unknown>>(
 
     for (const key of spec.asyncActions ?? []) {
       const prop = key as string
-      slice[prop] = (...args: unknown[]) =>
-        ensureLoaded().then((real) => {
+      wrappedActionKeys.add(prop)
+      slice[prop] = (...args: unknown[]) => {
+        if (hydratedSlice) {
+          const fn = hydratedSlice[key] as unknown as AnyFn | undefined
+          return fn ? fn(...(args as never[])) : Promise.resolve(undefined)
+        }
+        return ensureLoaded().then((real) => {
           const fn = real[key] as unknown as AnyFn | undefined
           return fn ? fn(...(args as never[])) : undefined
         })
+      }
     }
 
     for (const key of spec.syncVoidActions ?? []) {
       const prop = key as string
+      wrappedActionKeys.add(prop)
       slice[prop] = (...args: unknown[]) => {
         if (hydratedSlice) {
           const fn = hydratedSlice[key] as unknown as AnyFn | undefined
@@ -98,6 +118,7 @@ export function createLazyZustandSlice<TSlice extends Record<string, unknown>>(
 
     for (const key of spec.subscribeActions ?? []) {
       const prop = key as string
+      wrappedActionKeys.add(prop)
       slice[prop] = (...args: unknown[]) => {
         if (hydratedSlice) {
           const fn = hydratedSlice[key] as unknown as ((...a: unknown[]) => () => void) | undefined
@@ -122,11 +143,33 @@ export function createLazyZustandSlice<TSlice extends Record<string, unknown>>(
     }
 
     if (spec.syncOverrides) {
-      Object.assign(slice, spec.syncOverrides(set, get, store, ensureLoaded))
+      const overrides = spec.syncOverrides(set, get, store, ensureLoaded)
+      for (const [prop, value] of Object.entries(overrides)) {
+        if (typeof value === 'function') {
+          wrappedActionKeys.add(prop)
+          const fallbackFn = value as AnyFn
+          slice[prop] = (...args: unknown[]) => {
+            if (hydratedSlice) {
+              const realFn = hydratedSlice[prop] as unknown as AnyFn | undefined
+              if (typeof realFn === 'function') {
+                return realFn(...(args as never[]))
+              }
+            }
+            return fallbackFn(...(args as never[]))
+          }
+        } else {
+          slice[prop] = value
+        }
+      }
     }
 
     return slice as TSlice
   }
+  Object.defineProperty(creator, LAZY_SLICE_META, {
+    value: { load: spec.load } satisfies LazySliceMeta,
+    enumerable: false
+  })
+  return creator
 }
 
 /**

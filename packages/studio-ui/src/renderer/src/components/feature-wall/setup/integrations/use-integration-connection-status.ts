@@ -161,8 +161,8 @@ export function deriveIntegrationConnectionStatus(
   const linearChecking = !linearStatusCurrent || !facts.linearStatusChecked
   const jiraChecking = !jiraStatusCurrent || !facts.jiraStatusChecked
   const linearConnected =
-    !linearChecking && linearStatusCurrent && facts.linearStatus.connected === true
-  const jiraConnected = !jiraChecking && jiraStatusCurrent && facts.jiraStatus.connected === true
+    !linearChecking && linearStatusCurrent && facts.linearStatus?.connected === true
+  const jiraConnected = !jiraChecking && jiraStatusCurrent && facts.jiraStatus?.connected === true
 
   const reviewProviderName = githubConnected
     ? 'GitHub'

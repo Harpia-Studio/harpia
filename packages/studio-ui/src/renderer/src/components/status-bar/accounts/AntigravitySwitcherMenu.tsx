@@ -79,11 +79,12 @@ function antigravityDriftNotes(state: AntigravityAccountState | null): {
   const unread = state.currentAccount?.unread === true
   const moved =
     !unread && state.selectedAccountId !== null && state.activeAccountId !== state.selectedAccountId
+  const accounts = Array.isArray(state.accounts) ? state.accounts : []
   const launchesUse =
     moved &&
     state.restoresSelectionAtLaunch === true &&
     state.activeAccountId !== null &&
-    state.accounts.some((account) => account.id === state.selectedAccountId)
+    accounts.some((account) => account.id === state.selectedAccountId)
       ? state.selectedAccountId
       : null
   const changed = moved && (!state.currentAccount || state.activeAccountId === null)
@@ -252,8 +253,9 @@ function AntigravitySwitcherForOwner({
       ? listedState.selectedAccountId
       : streamSelectedId
 
-  const sourceAccounts = listedState
-    ? listedState.accounts.map((account) => {
+  const listedAccounts = listedState && Array.isArray(listedState.accounts) ? listedState.accounts : null
+  const sourceAccounts = listedAccounts
+    ? listedAccounts.map((account) => {
         const cached = cachedById.get(account.id)
         return {
           id: account.id,

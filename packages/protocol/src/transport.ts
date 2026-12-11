@@ -28,12 +28,29 @@ export class HarpiaRpcError extends Error {
   }
 }
 
+export class TransportReconnectError extends Error {
+  readonly reconnectable = true;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "TransportReconnectError";
+  }
+}
+
+export interface WebSocketTransportOptions {
+  reconnectBaseDelayMs?: number;
+  reconnectMaxDelayMs?: number;
+  reconnectJitterRatio?: number;
+  random?: () => number;
+}
+
 export type PushEventHandler = (event: PushEvent) => void;
 export type BinaryFrameHandler = (frame: BinaryFrame) => void;
 
 export interface HarpiaTransport {
   readonly kind: TransportKind;
   readonly endpointLabel: string;
+  connect?(): Promise<void>;
   call<TResult>(method: string, params?: unknown, target?: HostTarget | null): Promise<TResult>;
   echoBinaryFrame(channelId: number, payload: Uint8Array): Promise<BinaryFrame>;
   sendBinaryFrame?(frame: BinaryFrame): Promise<void>;
@@ -70,35 +87,35 @@ export class TauriTransport implements HarpiaTransport {
   private readonly eventSubscribers = new Map<string, Set<PushEventHandler>>();
   private readonly binarySubscribers = new Map<number, Set<BinaryFrameHandler>>();
   private eventUnlisten: UnlistenFn | null = null;
-  private eventListenPromise: Promise<void> | null = null;
   private binaryUnlisten: UnlistenFn | null = null;
-  private binaryListenPromise: Promise<void> | null = null;
+  private readyPromise: Promise<void> | null = null;
+  private connectEpoch = 0;
 
-  private ensureEventListener(): void {
-    if (this.eventUnlisten || this.eventListenPromise) return;
-    this.eventListenPromise = listen<PushEvent>("harpia://event", (ev) => {
+  connect(): Promise<void> {
+    if (this.readyPromise) {
+      return this.readyPromise;
+    }
+
+    const epoch = this.connectEpoch;
+    const eventReady = listen<PushEvent>("harpia://event", (ev) => {
+      if (this.connectEpoch !== epoch) return;
       const evt = ev.payload;
       if (!evt || typeof evt.topic !== "string") return;
       this.dispatchEvent(evt);
     })
       .then((unlisten) => {
-        if (this.eventSubscribers.size === 0) {
+        if (this.connectEpoch !== epoch) {
           unlisten();
-        } else {
-          this.eventUnlisten = unlisten;
+          return;
         }
+        this.eventUnlisten = unlisten;
       })
       .catch(() => {
         // Non-Tauri test environments may not provide the event bridge.
-      })
-      .finally(() => {
-        this.eventListenPromise = null;
       });
-  }
 
-  private ensureBinaryListener(): void {
-    if (this.binaryUnlisten || this.binaryListenPromise) return;
-    this.binaryListenPromise = listen<string | number[]>("harpia://binary", (ev) => {
+    const binaryReady = listen<string | number[]>("harpia://binary", (ev) => {
+      if (this.connectEpoch !== epoch) return;
       try {
         let bytes: Uint8Array;
         if (typeof ev.payload === "string") {
@@ -113,36 +130,63 @@ export class TauriTransport implements HarpiaTransport {
         const frame = decodeBinaryFrame(bytes);
         const handlers = this.binarySubscribers.get(frame.channelId);
         if (!handlers) return;
-        for (const handler of handlers) {
-          handler(frame);
+        for (const handler of Array.from(handlers)) {
+          try {
+            handler(frame);
+          } catch {
+            // Isolate subscriber errors so one handler cannot break other listeners.
+          }
         }
       } catch {
         // Ignore malformed frames
       }
     })
       .then((unlisten) => {
-        if (this.binarySubscribers.size === 0) {
+        if (this.connectEpoch !== epoch) {
           unlisten();
-        } else {
-          this.binaryUnlisten = unlisten;
+          return;
         }
+        this.binaryUnlisten = unlisten;
       })
       .catch(() => {
-        // Non-Tauri test environments
-      })
-      .finally(() => {
-        this.binaryListenPromise = null;
+        // Non-Tauri test environments may not provide the event bridge.
       });
+
+    const promise = Promise.all([eventReady, binaryReady]).then(() => undefined);
+    this.readyPromise = promise;
+    return promise;
+  }
+
+  private async ensureReady(): Promise<void> {
+    const epoch = this.connectEpoch;
+    await this.connect();
+    if (this.connectEpoch !== epoch) {
+      throw new HarpiaRpcError("INTERNAL_ERROR", "Tauri transport closed");
+    }
   }
 
   private dispatchEvent(evt: PushEvent): void {
     const exact = this.eventSubscribers.get(evt.topic);
     if (exact) {
-      for (const h of exact) h(evt);
+      for (const h of Array.from(exact)) {
+        try {
+          h(evt);
+        } catch {
+          // Isolate subscriber errors so one handler cannot break other listeners.
+        }
+      }
     }
-    const wildcard = this.eventSubscribers.get("*");
-    if (wildcard) {
-      for (const h of wildcard) h(evt);
+    if (evt.topic !== "*") {
+      const wildcard = this.eventSubscribers.get("*");
+      if (wildcard) {
+        for (const h of Array.from(wildcard)) {
+          try {
+            h(evt);
+          } catch {
+            // Isolate subscriber errors so one handler cannot break other listeners.
+          }
+        }
+      }
     }
   }
 
@@ -153,7 +197,7 @@ export class TauriTransport implements HarpiaTransport {
       this.eventSubscribers.set(topic, set);
     }
     set.add(handler);
-    this.ensureEventListener();
+    void this.connect();
     return () => {
       const current = this.eventSubscribers.get(topic);
       if (current) {
@@ -161,10 +205,6 @@ export class TauriTransport implements HarpiaTransport {
         if (current.size === 0) {
           this.eventSubscribers.delete(topic);
         }
-      }
-      if (this.eventSubscribers.size === 0 && this.eventUnlisten) {
-        this.eventUnlisten();
-        this.eventUnlisten = null;
       }
     };
   }
@@ -177,7 +217,7 @@ export class TauriTransport implements HarpiaTransport {
       this.binarySubscribers.set(channelId, set);
     }
     set.add(handler);
-    this.ensureBinaryListener();
+    void this.connect();
     return () => {
       const current = this.binarySubscribers.get(channelId);
       if (current) {
@@ -186,15 +226,12 @@ export class TauriTransport implements HarpiaTransport {
           this.binarySubscribers.delete(channelId);
         }
       }
-      if (this.binarySubscribers.size === 0 && this.binaryUnlisten) {
-        this.binaryUnlisten();
-        this.binaryUnlisten = null;
-      }
     };
   }
 
   async sendBinaryFrame(frame: BinaryFrame): Promise<void> {
     assertValidChannelId(frame.channelId);
+    await this.ensureReady();
     const encoded = encodeBinaryFrame(frame);
     try {
       await invoke("harpia_binary_send", { frame: Array.from(encoded) });
@@ -204,6 +241,8 @@ export class TauriTransport implements HarpiaTransport {
   }
 
   close(): void {
+    this.connectEpoch += 1;
+    this.readyPromise = null;
     this.eventSubscribers.clear();
     this.binarySubscribers.clear();
     if (this.eventUnlisten) {
@@ -221,6 +260,7 @@ export class TauriTransport implements HarpiaTransport {
     params: unknown = null,
     target: HostTarget | null = null
   ): Promise<TResult> {
+    await this.ensureReady();
     const request: RpcRequest = {
       id: makeId(),
       method,
@@ -239,6 +279,7 @@ export class TauriTransport implements HarpiaTransport {
 
   async echoBinaryFrame(channelId: number, payload: Uint8Array): Promise<BinaryFrame> {
     assertValidChannelId(channelId);
+    await this.ensureReady();
     const encoded = encodeBinaryFrame({
       opcode: BinaryOpcode.Data,
       channelId,
@@ -276,15 +317,29 @@ interface BinaryWaiter {
   reject: (err: Error) => void;
 }
 
+const DEFAULT_RECONNECT_BASE_DELAY_MS = 500;
+const DEFAULT_RECONNECT_MAX_DELAY_MS = 10_000;
+const DEFAULT_RECONNECT_JITTER_RATIO = 0.15;
+const NON_RECONNECTABLE_CLOSE_CODES = new Set([1008, 4001, 4003]);
+
 export class WebSocketTransport implements HarpiaTransport {
   readonly kind: TransportKind = "websocket";
   readonly endpointLabel: string;
   private readonly wsUrl: string;
+  private readonly reconnectBaseDelayMs: number;
+  private readonly reconnectMaxDelayMs: number;
+  private readonly reconnectJitterRatio: number;
+  private readonly random: () => number;
   private socket: WebSocket | null = null;
   private connectingSocket: WebSocket | null = null;
   private connectingPromise: Promise<WebSocket> | null = null;
   private connectingReject: ((err: Error) => void) | null = null;
   private connectionEpoch = 0;
+  private closed = false;
+  private hasConnectedOnce = false;
+  private reconnecting = false;
+  private reconnectAttempt = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly pendingRpc = new Map<
     string,
     { resolve: (res: RpcResponse) => void; reject: (err: Error) => void }
@@ -293,7 +348,7 @@ export class WebSocketTransport implements HarpiaTransport {
   private readonly eventSubscribers = new Map<string, Set<PushEventHandler>>();
   private readonly binarySubscribers = new Map<number, Set<BinaryFrameHandler>>();
 
-  constructor(wsUrl?: string) {
+  constructor(wsUrl?: string, options?: WebSocketTransportOptions) {
     let resolved = wsUrl;
     if (!resolved) {
       if (typeof window === "undefined") {
@@ -303,10 +358,26 @@ export class WebSocketTransport implements HarpiaTransport {
     }
     this.wsUrl = resolved;
     this.endpointLabel = resolved;
+    this.reconnectBaseDelayMs = options?.reconnectBaseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS;
+    this.reconnectMaxDelayMs = options?.reconnectMaxDelayMs ?? DEFAULT_RECONNECT_MAX_DELAY_MS;
+    this.reconnectJitterRatio = options?.reconnectJitterRatio ?? DEFAULT_RECONNECT_JITTER_RATIO;
+    this.random = options?.random ?? Math.random;
+  }
+
+  async connect(): Promise<void> {
+    await this.ensureSocket();
   }
 
   close(): void {
+    this.closed = true;
     this.connectionEpoch += 1;
+    this.reconnecting = false;
+    this.reconnectAttempt = 0;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
     const active = this.socket;
     const connecting = this.connectingSocket;
     const rejectConnecting = this.connectingReject;
@@ -314,6 +385,8 @@ export class WebSocketTransport implements HarpiaTransport {
     this.connectingSocket = null;
     this.connectingPromise = null;
     this.connectingReject = null;
+    this.eventSubscribers.clear();
+    this.binarySubscribers.clear();
 
     const closedErr = new Error("WebSocket transport closed");
     if (rejectConnecting) {
@@ -331,6 +404,62 @@ export class WebSocketTransport implements HarpiaTransport {
     }
   }
 
+  private hasActiveSubscriptions(): boolean {
+    return this.eventSubscribers.size > 0 || this.binarySubscribers.size > 0;
+  }
+
+  private computeReconnectDelayMs(attempt: number): number {
+    const exponential = Math.min(
+      this.reconnectBaseDelayMs * 2 ** Math.min(attempt, 30),
+      this.reconnectMaxDelayMs
+    );
+    const jitterSpan = exponential * this.reconnectJitterRatio;
+    const rawRandom = this.random();
+    const clampedRandom = Number.isFinite(rawRandom)
+      ? Math.min(1, Math.max(0, rawRandom))
+      : 0;
+    return Math.min(
+      this.reconnectMaxDelayMs,
+      Math.round(exponential + jitterSpan * clampedRandom)
+    );
+  }
+
+  private scheduleReconnect(epoch: number): void {
+    if (this.closed || this.connectionEpoch !== epoch || this.reconnectTimer !== null) {
+      return;
+    }
+    this.reconnecting = true;
+    const delayMs = this.computeReconnectDelayMs(this.reconnectAttempt);
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.closed || this.connectionEpoch !== epoch) {
+        return;
+      }
+      void this.ensureSocket(true).catch(() => {
+        if (
+          !this.closed &&
+          this.connectionEpoch === epoch &&
+          !this.socket &&
+          !this.connectingSocket &&
+          this.reconnectTimer === null
+        ) {
+          this.scheduleReconnect(epoch);
+        }
+      });
+    }, delayMs);
+  }
+
+  private handleProtocolError(ws: WebSocket, err: unknown): void {
+    const protocolErr =
+      err instanceof Error ? err : new Error(`Malformed WebSocket frame: ${String(err)}`);
+    if (this.socket === ws) {
+      this.socket = null;
+    }
+    this.rejectAllPending(protocolErr);
+    ws.close(1002, "protocol error");
+  }
+
   private rejectAllPending(reason: Error): void {
     for (const entry of this.pendingRpc.values()) {
       entry.reject(reason);
@@ -345,12 +474,18 @@ export class WebSocketTransport implements HarpiaTransport {
     this.pendingBinaryByChannel.clear();
   }
 
-  private ensureSocket(): Promise<WebSocket> {
+  private ensureSocket(fromReconnectTimer = false): Promise<WebSocket> {
+    if (this.closed) {
+      return Promise.reject(new Error("WebSocket transport closed"));
+    }
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       return Promise.resolve(this.socket);
     }
     if (this.connectingPromise) {
       return this.connectingPromise;
+    }
+    if (!fromReconnectTimer && this.reconnecting) {
+      return Promise.reject(new TransportReconnectError("WebSocket is reconnecting"));
     }
 
     const epoch = this.connectionEpoch;
@@ -365,11 +500,12 @@ export class WebSocketTransport implements HarpiaTransport {
     }
 
     const promise = new Promise<WebSocket>((resolve, reject) => {
+      let closeHandled = false;
       this.connectingSocket = ws;
       this.connectingReject = reject;
 
       ws.onopen = () => {
-        if (this.connectionEpoch !== epoch) {
+        if (this.closed || this.connectionEpoch !== epoch) {
           ws.close(1000, "superseded");
           return;
         }
@@ -378,8 +514,20 @@ export class WebSocketTransport implements HarpiaTransport {
           this.connectingSocket = null;
           this.connectingReject = null;
         }
+        const wasReconnect = this.hasConnectedOnce;
+        this.hasConnectedOnce = true;
+        this.reconnecting = false;
+        this.reconnectAttempt = 0;
         this.socket = ws;
         resolve(ws);
+        if (wasReconnect) {
+          this.dispatchEvent({
+            topic: "resync.required",
+            seq: 0,
+            timestampMs: Date.now(),
+            payload: { reason: "reconnected" },
+          });
+        }
       };
 
       ws.onerror = () => {
@@ -387,78 +535,113 @@ export class WebSocketTransport implements HarpiaTransport {
           this.connectingPromise = null;
           this.connectingSocket = null;
           this.connectingReject = null;
-          reject(new Error(`WebSocket connection failed (${this.wsUrl})`));
+          const err = this.reconnecting
+            ? new TransportReconnectError(`WebSocket reconnect failed (${this.wsUrl})`)
+            : new Error(`WebSocket connection failed (${this.wsUrl})`);
+          reject(err);
         }
       };
 
       ws.onclose = (ev) => {
+        if (closeHandled) return;
+        closeHandled = true;
+
         const wasActive = this.socket === ws;
         if (wasActive) {
           this.socket = null;
         }
+
+        const isCurrentEpoch = !this.closed && this.connectionEpoch === epoch;
+        const canReconnect =
+          isCurrentEpoch &&
+          !NON_RECONNECTABLE_CLOSE_CODES.has(ev.code) &&
+          (wasActive || this.hasConnectedOnce || this.reconnecting || this.hasActiveSubscriptions());
+
         if (this.connectingPromise === promise) {
           this.connectingPromise = null;
           this.connectingSocket = null;
           this.connectingReject = null;
-          reject(new Error(`WebSocket closed during connect (${ev.code})`));
-        }
-        if (wasActive) {
-          this.rejectAllPending(
-            new Error(`WebSocket closed (${ev.code}${ev.reason ? `: ${ev.reason}` : ""})`)
+          const connectMsg = `WebSocket closed during connect (${ev.code})`;
+          reject(
+            canReconnect
+              ? new TransportReconnectError(`${connectMsg}; reconnecting`)
+              : new Error(connectMsg)
           );
+        }
+
+        if (wasActive) {
+          const closeMsg = `WebSocket closed (${ev.code}${ev.reason ? `: ${ev.reason}` : ""})`;
+          this.rejectAllPending(
+            canReconnect
+              ? new TransportReconnectError(`${closeMsg}; reconnecting`)
+              : new Error(closeMsg)
+          );
+        }
+
+        if (canReconnect) {
+          this.scheduleReconnect(epoch);
+        } else if (isCurrentEpoch) {
+          this.reconnecting = false;
+          this.reconnectAttempt = 0;
         }
       };
 
       ws.onmessage = (event) => {
-        try {
-          if (typeof event.data === "string") {
-            const parsed = JSON.parse(event.data) as RpcResponse | { event?: PushEvent };
-            if ("event" in parsed && parsed.event && typeof parsed.event.topic === "string") {
-              this.dispatchEvent(parsed.event);
-              return;
-            }
-            const rpc = parsed as RpcResponse;
-            const pending = this.pendingRpc.get(rpc.id);
-            if (pending) {
-              this.pendingRpc.delete(rpc.id);
-              pending.resolve(rpc);
-            }
-          } else if (event.data instanceof ArrayBuffer) {
-            const frame = decodeBinaryFrame(new Uint8Array(event.data));
-            const subs = this.binarySubscribers.get(frame.channelId);
-            if (subs && subs.size > 0) {
-              for (const handler of subs) {
+        if (typeof event.data === "string") {
+          let parsed: RpcResponse | { event?: PushEvent };
+          try {
+            parsed = JSON.parse(event.data) as RpcResponse | { event?: PushEvent };
+          } catch (err) {
+            this.handleProtocolError(ws, err);
+            return;
+          }
+          if ("event" in parsed && parsed.event && typeof parsed.event.topic === "string") {
+            this.dispatchEvent(parsed.event);
+            return;
+          }
+          const rpc = parsed as RpcResponse;
+          const pending = this.pendingRpc.get(rpc.id);
+          if (pending) {
+            this.pendingRpc.delete(rpc.id);
+            pending.resolve(rpc);
+          }
+        } else if (event.data instanceof ArrayBuffer) {
+          let frame: BinaryFrame;
+          try {
+            frame = decodeBinaryFrame(new Uint8Array(event.data));
+          } catch (err) {
+            this.handleProtocolError(ws, err);
+            return;
+          }
+          const subs = this.binarySubscribers.get(frame.channelId);
+          if (subs && subs.size > 0) {
+            for (const handler of Array.from(subs)) {
+              try {
                 handler(frame);
+              } catch {
+                // Isolate subscriber errors from socket lifecycle.
               }
             }
-            const queue = this.pendingBinaryByChannel.get(frame.channelId);
-            if (!queue || queue.length === 0) return;
-
-            if (frame.opcode === BinaryOpcode.Close) {
-              this.pendingBinaryByChannel.delete(frame.channelId);
-              const closedErr = new Error(`Binary channel ${frame.channelId} closed by server`);
-              for (const waiter of queue) {
-                waiter.reject(closedErr);
-              }
-              return;
-            }
-
-            const waiter = queue.shift();
-            if (queue.length === 0) {
-              this.pendingBinaryByChannel.delete(frame.channelId);
-            }
-            if (waiter) {
-              waiter.resolve(frame);
-            }
           }
-        } catch (err) {
-          if (this.socket === ws) {
-            this.socket = null;
+          const queue = this.pendingBinaryByChannel.get(frame.channelId);
+          if (!queue || queue.length === 0) return;
+
+          if (frame.opcode === BinaryOpcode.Close) {
+            this.pendingBinaryByChannel.delete(frame.channelId);
+            const closedErr = new Error(`Binary channel ${frame.channelId} closed by server`);
+            for (const waiter of queue) {
+              waiter.reject(closedErr);
+            }
+            return;
           }
-          this.rejectAllPending(
-            err instanceof Error ? err : new Error(`Malformed WebSocket frame: ${String(err)}`)
-          );
-          ws.close(1002, "protocol error");
+
+          const waiter = queue.shift();
+          if (queue.length === 0) {
+            this.pendingBinaryByChannel.delete(frame.channelId);
+          }
+          if (waiter) {
+            waiter.resolve(frame);
+          }
         }
       };
     });
@@ -521,11 +704,25 @@ export class WebSocketTransport implements HarpiaTransport {
   private dispatchEvent(evt: PushEvent): void {
     const exact = this.eventSubscribers.get(evt.topic);
     if (exact) {
-      for (const h of exact) h(evt);
+      for (const h of Array.from(exact)) {
+        try {
+          h(evt);
+        } catch {
+          // Isolate subscriber errors so one handler cannot break other listeners.
+        }
+      }
     }
-    const wildcard = this.eventSubscribers.get("*");
-    if (wildcard) {
-      for (const h of wildcard) h(evt);
+    if (evt.topic !== "*") {
+      const wildcard = this.eventSubscribers.get("*");
+      if (wildcard) {
+        for (const h of Array.from(wildcard)) {
+          try {
+            h(evt);
+          } catch {
+            // Isolate subscriber errors so one handler cannot break other listeners.
+          }
+        }
+      }
     }
   }
 

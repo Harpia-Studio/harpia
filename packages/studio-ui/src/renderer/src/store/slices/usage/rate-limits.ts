@@ -33,13 +33,25 @@ export type RateLimitSlice = {
   setRateLimitsFromPush: (state: RateLimitState) => void
 }
 
+function isValidRateLimitState(value: unknown): value is RateLimitState {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'claude' in value &&
+    'codex' in value &&
+    'antigravity' in value
+  )
+}
+
 export const createRateLimitSlice: StateCreator<AppState, [], [], RateLimitSlice> = (set, get) => ({
   rateLimits: createEmptyRateLimitState(),
 
   fetchRateLimits: async () => {
     try {
       const state = await window.api.rateLimits.get()
-      set({ rateLimits: state })
+      if (isValidRateLimitState(state)) {
+        set({ rateLimits: state })
+      }
     } catch (error) {
       console.error('Failed to fetch rate limits:', error)
     }
@@ -48,7 +60,9 @@ export const createRateLimitSlice: StateCreator<AppState, [], [], RateLimitSlice
   refreshRateLimits: async (displayedAccounts) => {
     try {
       const state = await window.api.rateLimits.refresh(displayedAccounts)
-      set({ rateLimits: state })
+      if (isValidRateLimitState(state)) {
+        set({ rateLimits: state })
+      }
     } catch (error) {
       console.error('Failed to refresh rate limits:', error)
     }

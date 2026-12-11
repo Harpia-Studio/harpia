@@ -1,12 +1,171 @@
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use harpia_core::collab::CollabStoreError;
 use harpia_protocol::{AnswerCollabDecisionParams, CollabAttachmentKind, CollabReviewContext};
 use serde::Deserialize;
 
 use crate::AppState;
+
+pub(crate) const REVIEW_PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self'; img-src 'self' https: http: data:; media-src 'self' https: http: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+pub(crate) const REVIEW_ARTIFACT_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob: https: http:; font-src data:; media-src data: blob: https: http:; connect-src 'none'; form-action 'none'; frame-src blob: data:; frame-ancestors 'self'";
+
+pub(crate) const REVIEW_CLIENT_JS: &str = r#"(function() {
+  var dataEl = document.getElementById('review-data');
+  var ctx = JSON.parse((dataEl && dataEl.textContent) || '{}');
+  var decision = ctx.decision || {};
+  var mount = document.getElementById('decisionMount');
+  var extra = document.getElementById('extraMedia');
+  var noteEl = document.getElementById('senderNote');
+  if (!mount || !extra) return;
+  if (!ctx.message || !ctx.message.body || !ctx.message.body.trim()) {
+    if (noteEl) noteEl.style.display = 'none';
+  }
+
+  function isSafeHttpUrl(url) {
+    return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+  }
+
+  ((ctx.message && ctx.message.attachments) || []).forEach(function(att) {
+    if (att.kind === 'html-artifact') return;
+    if (att.kind === 'image' && (att.content || att.url)) {
+      var img = document.createElement('img');
+      img.src = att.content || att.url;
+      img.alt = att.title || 'Image';
+      extra.appendChild(img);
+    } else if (att.kind === 'video' && (att.content || att.url)) {
+      var v = document.createElement('video');
+      v.controls = true;
+      v.src = att.content || att.url;
+      extra.appendChild(v);
+    } else if (att.kind === 'link' && isSafeHttpUrl(att.url)) {
+      var a = document.createElement('a');
+      a.className = 'media-link';
+      a.href = att.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = (att.title || att.url) + ' (' + att.url + ')';
+      extra.appendChild(a);
+    }
+  });
+  if (!extra.children.length && !document.getElementById('artifactFrame')) {
+    var empty = document.createElement('div');
+    empty.className = 'empty-stage';
+    empty.textContent = 'Review the details on the right and choose a direction.';
+    extra.appendChild(empty);
+  }
+
+  if (decision.status !== 'pending') {
+    var chosen = decision.selectedOptionLabel || decision.customAnswer || decision.status || '';
+    var box = document.createElement('div');
+    box.className = 'status-banner';
+    box.textContent = 'Decision recorded: ' + chosen + (decision.answeredByName ? ' by ' + decision.answeredByName : '') + (decision.comment ? ' - "' + decision.comment + '"' : '');
+    mount.appendChild(box);
+    return;
+  }
+
+  var selectedId = null;
+  var optList = document.createElement('div');
+  optList.className = 'options';
+  (decision.options || []).forEach(function(opt) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'opt-btn';
+    var lbl = document.createElement('span');
+    lbl.className = 'opt-label';
+    lbl.textContent = opt.label;
+    btn.appendChild(lbl);
+    if (opt.description) {
+      var d = document.createElement('span');
+      d.className = 'opt-desc';
+      d.textContent = opt.description;
+      btn.appendChild(d);
+    }
+    btn.addEventListener('click', function() {
+      selectedId = opt.id;
+      Array.prototype.forEach.call(optList.children, function(c) { c.classList.remove('selected'); });
+      btn.classList.add('selected');
+      var frame = document.getElementById('artifactFrame');
+      if (frame && frame.contentWindow && opt.variantIndex) {
+        frame.contentWindow.postMessage({ type: 'harpia:select-variant', variant: opt.variantIndex }, '*');
+      }
+    });
+    optList.appendChild(btn);
+  });
+  mount.appendChild(optList);
+
+  var whoField = document.createElement('label');
+  whoField.className = 'field';
+  whoField.textContent = 'Your name';
+  var whoSelect = document.createElement('select');
+  var members = (ctx.members || []).filter(function(m) { return !m.isSelf; });
+  if (!members.length) members = ctx.members || [];
+  members.forEach(function(m) {
+    var o = document.createElement('option');
+    o.value = m.id;
+    o.textContent = m.name + (m.role ? ' (' + m.role + ')' : '');
+    if ((decision.assignedMemberIds || []).indexOf(m.id) !== -1) o.selected = true;
+    whoSelect.appendChild(o);
+  });
+  whoField.appendChild(whoSelect);
+  mount.appendChild(whoField);
+
+  var noteField = document.createElement('label');
+  noteField.className = 'field';
+  noteField.textContent = 'Optional note for the team / AI';
+  var noteInput = document.createElement('textarea');
+  noteInput.placeholder = 'Any tweaks or context to pass along...';
+  noteField.appendChild(noteInput);
+  mount.appendChild(noteField);
+
+  var errEl = document.createElement('div');
+  errEl.className = 'err-banner';
+  errEl.style.display = 'none';
+  mount.appendChild(errEl);
+
+  var submitBtn = document.createElement('button');
+  submitBtn.type = 'button';
+  submitBtn.className = 'submit-btn';
+  submitBtn.textContent = decision.autoResumeAgent ? 'Confirm Decision & Resume AI' : 'Confirm Decision';
+  submitBtn.addEventListener('click', function() {
+    if (!selectedId) {
+      errEl.textContent = 'Please select an option first.';
+      errEl.style.display = 'block';
+      return;
+    }
+    errEl.style.display = 'none';
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Sending...';
+    fetch('/api/collab/review/' + encodeURIComponent(decision.shareToken) + '/answer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        selectedOptionId: selectedId,
+        comment: noteInput.value.trim() || null,
+        answeredByMemberId: whoSelect.value || null
+      })
+    }).then(function(r) {
+      return r.json().then(function(data) { return { ok: r.ok, data: data }; });
+    }).then(function(res) {
+      if (!res.ok) {
+        throw new Error((res.data && res.data.error) || 'Request failed');
+      }
+      mount.textContent = '';
+      var done = document.createElement('div');
+      done.className = 'status-banner';
+      done.textContent = 'Decision sent: ' + ((res.data && (res.data.selectedOptionLabel || res.data.customAnswer)) || 'Recorded') + (decision.autoResumeAgent ? '. The waiting AI agent has been notified to continue.' : '. Your teammate has been notified.');
+      mount.appendChild(done);
+    }).catch(function(e) {
+      errEl.textContent = (e && e.message) || 'Could not submit decision.';
+      errEl.style.display = 'block';
+      submitBtn.disabled = false;
+      submitBtn.textContent = decision.autoResumeAgent ? 'Confirm Decision & Resume AI' : 'Confirm Decision';
+    });
+  });
+  mount.appendChild(submitBtn);
+})();
+"#;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +198,76 @@ fn safe_json_for_script<T: serde::Serialize>(value: &T) -> Result<String, serde_
         .replace('&', "\\u0026")
         .replace('<', "\\u003c")
         .replace('>', "\\u003e"))
+}
+
+fn percent_encode_path_segment(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+pub async fn review_script_handler() -> Response {
+    (
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/javascript; charset=utf-8"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        REVIEW_CLIENT_JS,
+    )
+        .into_response()
+}
+
+pub async fn review_artifact_handler(
+    Path(token): Path<String>,
+    State(state): State<AppState>,
+) -> Response {
+    let runtime = std::sync::Arc::clone(&state.runtime);
+    let lookup = tokio::task::spawn_blocking(move || {
+        runtime.collab().and_then(|s| {
+            s.get_review_context_by_token(&token)
+                .map_err(|e| e.to_string())
+        })
+    })
+    .await;
+
+    let ctx = match lookup {
+        Ok(Ok(Some(ctx))) => ctx,
+        Ok(Ok(None)) => return StatusCode::NOT_FOUND.into_response(),
+        Ok(Err(_)) | Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let Some(html_content) = ctx
+        .message
+        .attachments
+        .iter()
+        .find(|a| a.kind == CollabAttachmentKind::HtmlArtifact && a.content.is_some())
+        .and_then(|a| a.content.as_deref())
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let mut resp = Html(html_content.to_owned()).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(REVIEW_ARTIFACT_CSP),
+    );
+    resp.headers_mut().insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
 }
 
 pub async fn review_page_handler(
@@ -82,17 +311,21 @@ pub async fn review_page_handler(
     let mut resp = Html(html).into_response();
     resp.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self' 'unsafe-inline' data: blob:; frame-src 'self' data: blob:; img-src 'self' https: http: data:; media-src 'self' https: http: data:; connect-src 'self'; base-uri 'none'; form-action 'self'",
-        ),
+        HeaderValue::from_static(REVIEW_PAGE_CSP),
     );
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     resp
 }
 
 pub async fn review_context_json_handler(
+    headers: HeaderMap,
     Path(token): Path<String>,
     State(state): State<AppState>,
 ) -> Response {
+    if let Err(forbidden) = crate::check_origin_header(&headers) {
+        return forbidden;
+    }
     let runtime = std::sync::Arc::clone(&state.runtime);
     let lookup = tokio::task::spawn_blocking(move || {
         runtime.collab().and_then(|s| {
@@ -123,10 +356,14 @@ pub async fn review_context_json_handler(
 }
 
 pub async fn review_answer_handler(
+    headers: HeaderMap,
     Path(token): Path<String>,
     State(state): State<AppState>,
     Json(payload): Json<ReviewAnswerPayload>,
 ) -> Response {
+    if let Err(forbidden) = crate::check_origin_header(&headers) {
+        return forbidden;
+    }
     let runtime = std::sync::Arc::clone(&state.runtime);
     let result = tokio::task::spawn_blocking(move || {
         runtime.answer_collab_decision(AnswerCollabDecisionParams {
@@ -203,19 +440,18 @@ fn render_review_html(ctx: &CollabReviewContext) -> Result<String, serde_json::E
     let sender = escape_html(&ctx.message.sender_name);
     let body = escape_html(&ctx.message.body);
     let question = escape_html(&ctx.decision.question);
-    let primary_html_attachment = ctx
+    let has_primary_html = ctx
         .message
         .attachments
         .iter()
-        .find(|a| a.kind == CollabAttachmentKind::HtmlArtifact && a.content.is_some());
-    let iframe_block = match primary_html_attachment.and_then(|a| a.content.as_deref()) {
-        Some(html_content) => {
-            let escaped_srcdoc = escape_html(html_content);
-            format!(
-                r#"<div class="artifact-stage"><iframe id="artifactFrame" sandbox="allow-scripts" srcdoc="{escaped_srcdoc}" title="Interactive UI Artifact"></iframe></div>"#
-            )
-        }
-        None => String::new(),
+        .any(|a| a.kind == CollabAttachmentKind::HtmlArtifact && a.content.is_some());
+    let iframe_block = if has_primary_html {
+        let encoded_token = percent_encode_path_segment(&ctx.decision.share_token);
+        format!(
+            r#"<div class="artifact-stage"><iframe id="artifactFrame" sandbox="allow-scripts" src="/collab/review/{encoded_token}/artifact" title="Interactive UI Artifact"></iframe></div>"#
+        )
+    } else {
+        String::new()
     };
 
     let ctx_json = safe_json_for_script(ctx)?;
@@ -278,151 +514,7 @@ fn render_review_html(ctx: &CollabReviewContext) -> Result<String, serde_json::E
     </aside>
   </main>
   <script id="review-data" type="application/json">{ctx_json}</script>
-  <script>
-  (function() {{
-    var ctx = JSON.parse(document.getElementById('review-data').textContent || '{{}}');
-    var decision = ctx.decision;
-    var mount = document.getElementById('decisionMount');
-    var extra = document.getElementById('extraMedia');
-    var noteEl = document.getElementById('senderNote');
-    if (!ctx.message.body || !ctx.message.body.trim()) noteEl.style.display = 'none';
-
-    (ctx.message.attachments || []).forEach(function(att) {{
-      if (att.kind === 'html-artifact') return;
-      if (att.kind === 'image' && (att.content || att.url)) {{
-        var img = document.createElement('img');
-        img.src = att.content || att.url;
-        img.alt = att.title || 'Image';
-        extra.appendChild(img);
-      }} else if (att.kind === 'video' && (att.content || att.url)) {{
-        var v = document.createElement('video');
-        v.controls = true;
-        v.src = att.content || att.url;
-        extra.appendChild(v);
-      }} else if (att.kind === 'link' && att.url) {{
-        var a = document.createElement('a');
-        a.className = 'media-link';
-        a.href = att.url;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.textContent = att.title + ' (' + att.url + ')';
-        extra.appendChild(a);
-      }}
-    }});
-    if (!extra.children.length && !document.getElementById('artifactFrame')) {{
-      extra.innerHTML = '<div class="empty-stage">Review the details on the right and choose a direction.</div>';
-    }}
-
-    if (decision.status !== 'pending') {{
-      var chosen = decision.selectedOptionLabel || decision.customAnswer || decision.status;
-      var box = document.createElement('div');
-      box.className = 'status-banner';
-      box.textContent = 'Decision recorded: ' + chosen + (decision.answeredByName ? ' by ' + decision.answeredByName : '') + (decision.comment ? ' - "' + decision.comment + '"' : '');
-      mount.appendChild(box);
-      return;
-    }}
-
-    var selectedId = null;
-    var optList = document.createElement('div');
-    optList.className = 'options';
-    (decision.options || []).forEach(function(opt) {{
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'opt-btn';
-      var lbl = document.createElement('span');
-      lbl.className = 'opt-label';
-      lbl.textContent = opt.label;
-      btn.appendChild(lbl);
-      if (opt.description) {{
-        var d = document.createElement('span');
-        d.className = 'opt-desc';
-        d.textContent = opt.description;
-        btn.appendChild(d);
-      }}
-      btn.addEventListener('click', function() {{
-        selectedId = opt.id;
-        Array.prototype.forEach.call(optList.children, function(c) {{ c.classList.remove('selected'); }});
-        btn.classList.add('selected');
-        var frame = document.getElementById('artifactFrame');
-        if (frame && frame.contentWindow && opt.variantIndex) {{
-          frame.contentWindow.postMessage({{ type: 'harpia:select-variant', variant: opt.variantIndex }}, '*');
-        }}
-      }});
-      optList.appendChild(btn);
-    }});
-    mount.appendChild(optList);
-
-    var whoField = document.createElement('label');
-    whoField.className = 'field';
-    whoField.textContent = 'Your name';
-    var whoSelect = document.createElement('select');
-    var members = (ctx.members || []).filter(function(m) {{ return !m.isSelf; }});
-    if (!members.length) members = ctx.members || [];
-    members.forEach(function(m) {{
-      var o = document.createElement('option');
-      o.value = m.id;
-      o.textContent = m.name + (m.role ? ' (' + m.role + ')' : '');
-      if ((decision.assignedMemberIds || []).indexOf(m.id) !== -1) o.selected = true;
-      whoSelect.appendChild(o);
-    }});
-    whoField.appendChild(whoSelect);
-    mount.appendChild(whoField);
-
-    var noteField = document.createElement('label');
-    noteField.className = 'field';
-    noteField.textContent = 'Optional note for the team / AI';
-    var noteInput = document.createElement('textarea');
-    noteInput.placeholder = 'Any tweaks or context to pass along...';
-    noteField.appendChild(noteInput);
-    mount.appendChild(noteField);
-
-    var errEl = document.createElement('div');
-    errEl.className = 'err-banner';
-    errEl.style.display = 'none';
-    mount.appendChild(errEl);
-
-    var submitBtn = document.createElement('button');
-    submitBtn.type = 'button';
-    submitBtn.className = 'submit-btn';
-    submitBtn.textContent = decision.autoResumeAgent ? 'Confirm Decision & Resume AI' : 'Confirm Decision';
-    submitBtn.addEventListener('click', function() {{
-      if (!selectedId) {{
-        errEl.textContent = 'Please select an option first.';
-        errEl.style.display = 'block';
-        return;
-      }}
-      errEl.style.display = 'none';
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Sending...';
-      fetch('/api/collab/review/' + encodeURIComponent(decision.shareToken) + '/answer', {{
-        method: 'POST',
-        headers: {{ 'Content-Type': 'application/json' }},
-        body: JSON.stringify({{
-          selectedOptionId: selectedId,
-          comment: noteInput.value.trim() || null,
-          answeredByMemberId: whoSelect.value || null
-        }})
-      }}).then(function(r) {{
-        return r.json().then(function(data) {{ return {{ ok: r.ok, data: data }}; }});
-      }}).then(function(res) {{
-        if (!res.ok) {{
-          throw new Error((res.data && res.data.error) || 'Request failed');
-        }}
-        mount.innerHTML = '';
-        var done = document.createElement('div');
-        done.className = 'status-banner';
-        done.textContent = 'Decision sent: ' + (res.data.selectedOptionLabel || 'Recorded') + (decision.autoResumeAgent ? '. The waiting AI agent has been notified to continue.' : '. Your teammate has been notified.');
-        mount.appendChild(done);
-      }}).catch(function(e) {{
-        errEl.textContent = e.message || 'Could not submit decision.';
-        errEl.style.display = 'block';
-        submitBtn.disabled = false;
-        submitBtn.textContent = decision.autoResumeAgent ? 'Confirm Decision & Resume AI' : 'Confirm Decision';
-      }});
-    }});
-    mount.appendChild(submitBtn);
-  }})();
-  </script>
+  <script src="/collab/review-client.js" defer></script>
 </body>
 </html>"##
     );

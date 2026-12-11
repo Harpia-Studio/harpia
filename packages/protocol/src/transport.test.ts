@@ -1,6 +1,47 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BinaryOpcode, encodeBinaryFrame } from "./binary";
-import { HarpiaRpcError, WebSocketTransport } from "./transport";
+import type { PushEvent } from "./generated/PushEvent";
+import {
+  HarpiaRpcError,
+  TauriTransport,
+  TransportReconnectError,
+  WebSocketTransport,
+} from "./transport";
+
+const { mockInvoke, mockListen } = vi.hoisted(() => ({
+  mockInvoke: vi.fn(),
+  mockListen: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: mockInvoke,
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: mockListen,
+}));
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (err: unknown) => void;
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flushMicrotasks(turns = 5): Promise<void> {
+  for (let i = 0; i < turns; i += 1) {
+    await Promise.resolve();
+  }
+}
 
 class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -50,9 +91,134 @@ class FakeWebSocket {
   }
 }
 
+describe("TauriTransport listener readiness", () => {
+  afterEach(() => {
+    mockInvoke.mockReset();
+    mockListen.mockReset();
+  });
+
+  it("awaits async listen() registration in connect() and before dispatching early RPCs so early events and binary frames are never dropped", async () => {
+    const eventDeferred = createDeferred<() => void>();
+    const binaryDeferred = createDeferred<() => void>();
+    const unlistenEvent = vi.fn();
+    const unlistenBinary = vi.fn();
+
+    let eventHandler: ((ev: { payload: PushEvent }) => void) | null = null;
+    let binaryHandler: ((ev: { payload: number[] }) => void) | null = null;
+
+    mockListen.mockImplementation((channel: string, cb: (ev: { payload: unknown }) => void) => {
+      if (channel === "harpia://event") {
+        eventHandler = cb as (ev: { payload: PushEvent }) => void;
+        return eventDeferred.promise;
+      }
+      if (channel === "harpia://binary") {
+        binaryHandler = cb as (ev: { payload: number[] }) => void;
+        return binaryDeferred.promise;
+      }
+      throw new Error(`Unexpected listen channel: ${channel}`);
+    });
+
+    const transport = new TauriTransport();
+    const receivedEvents: PushEvent[] = [];
+    const receivedFrames: string[] = [];
+
+    transport.subscribe("boot.ready", (evt) => receivedEvents.push(evt));
+    transport.subscribeBinary(7, (frame) => {
+      receivedFrames.push(new TextDecoder().decode(frame.payload));
+    });
+
+    let connectResolved = false;
+    const connectPromise = transport.connect().then(() => {
+      connectResolved = true;
+    });
+
+    mockInvoke.mockImplementation(async (cmd: string, args: { request?: { id: string } }) => {
+      expect(cmd).toBe("harpia_rpc");
+      // Emit early push event and initial PTY binary frame synchronously during the first RPC
+      eventHandler?.({
+        payload: { topic: "boot.ready", seq: 1, timestampMs: 100, payload: { ok: true } },
+      });
+      binaryHandler?.({
+        payload: Array.from(
+          encodeBinaryFrame({
+            opcode: BinaryOpcode.Data,
+            channelId: 7,
+            payload: new TextEncoder().encode("initial-pty-banner"),
+          })
+        ),
+      });
+      return {
+        id: args.request?.id ?? "req",
+        ok: true,
+        result: { started: true },
+        error: null,
+        protocolVersion: 1,
+      };
+    });
+
+    // Call before connect() completes: must wait for both listen() promises before invoking
+    const rpcPromise = transport.call<{ started: boolean }>("terminal.create", { cwd: "/tmp" });
+
+    await flushMicrotasks();
+    expect(mockListen).toHaveBeenCalledTimes(2);
+    expect(connectResolved).toBe(false);
+    expect(mockInvoke).not.toHaveBeenCalled();
+
+    // Resolving only the event listener is not enough; binary listener must also be ready
+    eventDeferred.resolve(unlistenEvent);
+    await flushMicrotasks();
+    expect(connectResolved).toBe(false);
+    expect(mockInvoke).not.toHaveBeenCalled();
+
+    // Once binary listener also resolves, connect() resolves and RPC dispatches cleanly
+    binaryDeferred.resolve(unlistenBinary);
+    await connectPromise;
+    expect(connectResolved).toBe(true);
+
+    await expect(rpcPromise).resolves.toEqual({ started: true });
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+    expect(mockListen).toHaveBeenCalledTimes(2);
+    expect(receivedEvents).toHaveLength(1);
+    expect(receivedEvents[0]?.topic).toBe("boot.ready");
+    expect(receivedFrames).toEqual(["initial-pty-banner"]);
+
+    transport.close();
+    expect(unlistenEvent).toHaveBeenCalledTimes(1);
+    expect(unlistenBinary).toHaveBeenCalledTimes(1);
+  });
+
+  it("unregisters late listen() handles and rejects pending call when close() runs mid-connect", async () => {
+    const eventDeferred = createDeferred<() => void>();
+    const binaryDeferred = createDeferred<() => void>();
+    const unlistenEvent = vi.fn();
+    const unlistenBinary = vi.fn();
+
+    mockListen.mockImplementation((channel: string) => {
+      if (channel === "harpia://event") return eventDeferred.promise;
+      if (channel === "harpia://binary") return binaryDeferred.promise;
+      throw new Error(`Unexpected listen channel: ${channel}`);
+    });
+
+    const transport = new TauriTransport();
+    const rpcPromise = transport.call("system.ping");
+
+    await flushMicrotasks();
+    transport.close();
+
+    eventDeferred.resolve(unlistenEvent);
+    binaryDeferred.resolve(unlistenBinary);
+
+    await expect(rpcPromise).rejects.toThrow(/closed/);
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(unlistenEvent).toHaveBeenCalledTimes(1);
+    expect(unlistenBinary).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("WebSocketTransport state machine", () => {
   afterEach(() => {
     FakeWebSocket.instances = [];
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -197,5 +363,164 @@ describe("WebSocketTransport state machine", () => {
     expect(receivedExact).toEqual(["settings.changed"]);
     expect(receivedWildcard).toEqual([1]);
     transport.close();
+  });
+
+  it("auto-reconnects with exponential backoff, rejects in-flight RPCs cleanly, preserves subscriptions, and emits resync.required", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+
+    const transport = new WebSocketTransport("ws://127.0.0.1:4173/ws", {
+      random: () => 0,
+    });
+
+    const resyncEvents: PushEvent[] = [];
+    const taskEvents: PushEvent[] = [];
+    const wildcardTopics: string[] = [];
+    const binaryPayloads: string[] = [];
+
+    transport.subscribe("resync.required", (evt) => resyncEvents.push(evt));
+    transport.subscribe("tasks.updated", (evt) => taskEvents.push(evt));
+    transport.subscribe("*", (evt) => wildcardTopics.push(evt.topic));
+    transport.subscribeBinary(55, (frame) => {
+      binaryPayloads.push(new TextDecoder().decode(frame.payload));
+    });
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const ws1 = FakeWebSocket.instances[0]!;
+    ws1.open();
+    // Initial connect must not emit synthetic resync.required
+    expect(resyncEvents).toHaveLength(0);
+
+    const inflightRpc = transport.call("workspace.list");
+    await flushMicrotasks();
+    expect(ws1.sent).toHaveLength(1);
+
+    // Unexpected disconnect rejects in-flight RPC with a reconnectable error
+    ws1.close(1006, "network drop");
+    await expect(inflightRpc).rejects.toSatisfy(
+      (err: unknown) => err instanceof TransportReconnectError && err.reconnectable
+    );
+
+    // New RPCs while waiting on reconnect backoff must reject immediately instead of hanging
+    await expect(transport.call("git.status")).rejects.toSatisfy(
+      (err: unknown) => err instanceof TransportReconnectError && err.reconnectable
+    );
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    // Verify exponential backoff schedule: 500ms -> 1s -> 2s -> 4s -> 8s -> 10s (cap)
+    const expectedDelays = [500, 1000, 2000, 4000, 8000, 10_000];
+    for (let i = 0; i < expectedDelays.length; i += 1) {
+      const delay = expectedDelays[i]!;
+      const countBefore = FakeWebSocket.instances.length;
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(FakeWebSocket.instances).toHaveLength(countBefore);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(FakeWebSocket.instances).toHaveLength(countBefore + 1);
+
+      const attemptWs = FakeWebSocket.instances[countBefore]!;
+      if (i < expectedDelays.length - 1) {
+        attemptWs.close(1006, "still down");
+      } else {
+        attemptWs.open();
+      }
+    }
+
+    // Reconnect must emit synthetic local resync.required event
+    expect(resyncEvents).toHaveLength(1);
+    expect(resyncEvents[0]).toMatchObject({
+      topic: "resync.required",
+      payload: { reason: "reconnected" },
+    });
+    expect(wildcardTopics).toContain("resync.required");
+
+    const reconnectedWs = FakeWebSocket.instances[FakeWebSocket.instances.length - 1]!;
+
+    // Existing event and binary channel subscriptions keep receiving on the new socket
+    reconnectedWs.receiveText(
+      JSON.stringify({
+        event: {
+          topic: "tasks.updated",
+          seq: 10,
+          timestampMs: 500,
+          payload: { id: "t-1" },
+        },
+      })
+    );
+    reconnectedWs.receiveBinary(
+      encodeBinaryFrame({
+        opcode: BinaryOpcode.Data,
+        channelId: 55,
+        payload: new TextEncoder().encode("after-reconnect"),
+      })
+    );
+    expect(taskEvents).toHaveLength(1);
+    expect(binaryPayloads).toEqual(["after-reconnect"]);
+
+    // Server-emitted resync.required (e.g. RecvError::Lagged) is also forwarded cleanly
+    reconnectedWs.receiveText(
+      JSON.stringify({
+        event: {
+          topic: "resync.required",
+          seq: 11,
+          timestampMs: 501,
+          payload: { reason: "lagged", skipped: 4 },
+        },
+      })
+    );
+    expect(resyncEvents).toHaveLength(2);
+    expect(resyncEvents[1]?.payload).toEqual({ reason: "lagged", skipped: 4 });
+
+    // Backoff resets after successful reconnect: next drop retries after 500ms, not 10s
+    const countBeforeSecondDrop = FakeWebSocket.instances.length;
+    reconnectedWs.close(1006, "second drop");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(FakeWebSocket.instances).toHaveLength(countBeforeSecondDrop + 1);
+
+    transport.close();
+  });
+
+  it("cancels pending reconnect timer immediately on close() and skips reconnect on permanent auth failures", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+
+    // 1) Manual close() cancels pending backoff timer and prevents future reconnects
+    const transport = new WebSocketTransport("ws://127.0.0.1:4173/ws", {
+      random: () => 0,
+    });
+    const resyncEvents: PushEvent[] = [];
+    transport.subscribe("resync.required", (evt) => resyncEvents.push(evt));
+
+    const ws1 = FakeWebSocket.instances[0]!;
+    ws1.open();
+    ws1.close(1006, "dropped");
+
+    await vi.advanceTimersByTimeAsync(250);
+    transport.close();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(resyncEvents).toHaveLength(0);
+
+    // 2) Permanent auth failures (4001 / 1008) must not trigger auto-reconnect
+    FakeWebSocket.instances = [];
+    for (const authCode of [4001, 1008]) {
+      const authTransport = new WebSocketTransport("ws://127.0.0.1:4173/ws", {
+        random: () => 0,
+      });
+      const rpcP = authTransport.call("system.info");
+      const sock = FakeWebSocket.instances[FakeWebSocket.instances.length - 1]!;
+      sock.open();
+      await flushMicrotasks();
+
+      const countBeforeClose = FakeWebSocket.instances.length;
+      sock.close(authCode, "unauthorized");
+      await expect(rpcP).rejects.toSatisfy(
+        (err: unknown) => err instanceof Error && !(err instanceof TransportReconnectError)
+      );
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(FakeWebSocket.instances).toHaveLength(countBeforeClose);
+      authTransport.close();
+    }
   });
 });

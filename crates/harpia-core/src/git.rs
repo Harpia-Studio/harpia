@@ -246,7 +246,7 @@ impl GitEngine {
                 "status",
                 "--porcelain=v2",
                 "-z",
-                "--untracked-files=normal",
+                "--untracked-files=all",
             ],
         )?;
         Ok(parse_changed_files_porcelain_v2_z(&out.stdout))
@@ -435,7 +435,7 @@ impl GitEngine {
             let mut args: Vec<&str> = if has_head {
                 vec!["reset", "HEAD", "--"]
             } else {
-                vec!["rm", "--cached", "--"]
+                vec!["rm", "-r", "--cached", "--"]
             };
             args.extend(clean_paths);
             self.run_git(worktree_path, &args)?;
@@ -1049,6 +1049,7 @@ pub fn parse_changed_files_porcelain_v2_z(output: &[u8]) -> Vec<GitChangedFile> 
         if let Some(path) = line.strip_prefix("? ") {
             files.push(GitChangedFile {
                 relative_path: path.to_owned(),
+                old_path: None,
                 status: "untracked".to_owned(),
                 staged: false,
                 unstaged: false,
@@ -1059,6 +1060,7 @@ pub fn parse_changed_files_porcelain_v2_z(output: &[u8]) -> Vec<GitChangedFile> 
             if let Some(path) = line.splitn(11, ' ').nth(10) {
                 files.push(GitChangedFile {
                     relative_path: path.to_owned(),
+                    old_path: None,
                     status: "conflict".to_owned(),
                     staged: false,
                     unstaged: true,
@@ -1074,6 +1076,7 @@ pub fn parse_changed_files_porcelain_v2_z(output: &[u8]) -> Vec<GitChangedFile> 
                 let unstaged = xy.get(1).is_some_and(|&c| c != b'.');
                 files.push(GitChangedFile {
                     relative_path: parts[8].to_owned(),
+                    old_path: None,
                     status: parts[1].to_owned(),
                     staged,
                     unstaged,
@@ -1083,14 +1086,17 @@ pub fn parse_changed_files_porcelain_v2_z(output: &[u8]) -> Vec<GitChangedFile> 
             }
         } else if line.starts_with("2 ") {
             let parts: Vec<&str> = line.splitn(10, ' ').collect();
-            // Consume the original source path NUL-record following a `2 ` rename/copy entry.
-            let _orig_path = iter.next();
+            let orig_path = iter
+                .next()
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+                .filter(|s| !s.is_empty());
             if parts.len() == 10 {
                 let xy = parts[1].as_bytes();
                 let staged = xy.first().is_some_and(|&c| c != b'.');
                 let unstaged = xy.get(1).is_some_and(|&c| c != b'.');
                 files.push(GitChangedFile {
                     relative_path: parts[9].to_owned(),
+                    old_path: orig_path,
                     status: parts[1].to_owned(),
                     staged,
                     unstaged,
@@ -1330,5 +1336,93 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs
         }
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn changed_files_expands_untracked_dirs_preserves_rename_old_path_and_unstages_dot_on_unborn()
+    -> Result<(), String> {
+        let base =
+            std::env::temp_dir().join(format!("harpia-git-pide10-11-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("sub")).map_err(|e| e.to_string())?;
+        assert!(
+            Command::new("git")
+                .current_dir(&base)
+                .args(["init", "-b", "main"])
+                .output()
+                .is_ok_and(|o| o.status.success())
+        );
+        let _ = Command::new("git")
+            .current_dir(&base)
+            .args(["config", "user.email", "test@getharpia.dev"])
+            .output();
+        let _ = Command::new("git")
+            .current_dir(&base)
+            .args(["config", "user.name", "Harpia Test"])
+            .output();
+
+        let engine = GitEngine::new();
+
+        // Untracked nested file expands to sub/file.txt (never sub/)
+        std::fs::write(base.join("sub/file.txt"), "hello world\n").map_err(|e| e.to_string())?;
+        std::fs::write(base.join("orig.txt"), "content for rename detection\n")
+            .map_err(|e| e.to_string())?;
+
+        let untracked = engine.changed_files(&base).map_err(|e| e.to_string())?;
+        assert!(
+            untracked
+                .iter()
+                .any(|f| f.relative_path == "sub/file.txt" && f.untracked && f.old_path.is_none()),
+            "expected expanded untracked file sub/file.txt, got {untracked:?}"
+        );
+        assert!(
+            !untracked.iter().any(|f| f.relative_path == "sub/"),
+            "must not emit collapsed untracked directory sub/"
+        );
+
+        // Stage everything on unborn HEAD, then unstage "." (requires -r on git rm --cached)
+        engine
+            .stage_files(&base, &[".".to_owned()], false)
+            .map_err(|e| e.to_string())?;
+        let after_stage = engine.changed_files(&base).map_err(|e| e.to_string())?;
+        assert!(after_stage.iter().all(|f| f.staged && !f.untracked));
+
+        engine
+            .stage_files(&base, &[".".to_owned()], true)
+            .map_err(|e| e.to_string())?;
+        let after_unstage = engine.changed_files(&base).map_err(|e| e.to_string())?;
+        assert!(
+            after_unstage.iter().all(|f| f.untracked && !f.staged),
+            "expected all files back to untracked after unstaging '.', got {after_unstage:?}"
+        );
+
+        // Commit orig.txt, then stage a rename orig.txt -> renamed.txt and verify old_path
+        engine
+            .stage_files(&base, &["orig.txt".to_owned()], false)
+            .map_err(|e| e.to_string())?;
+        engine
+            .commit(&base, "feat: add orig", false)
+            .map_err(|e| e.to_string())?;
+
+        std::fs::rename(base.join("orig.txt"), base.join("renamed.txt"))
+            .map_err(|e| e.to_string())?;
+        engine
+            .stage_files(
+                &base,
+                &["orig.txt".to_owned(), "renamed.txt".to_owned()],
+                false,
+            )
+            .map_err(|e| e.to_string())?;
+
+        let renamed = engine.changed_files(&base).map_err(|e| e.to_string())?;
+        let entry = renamed
+            .iter()
+            .find(|f| f.relative_path == "renamed.txt")
+            .ok_or_else(|| format!("expected renamed.txt entry in {renamed:?}"))?;
+        assert_eq!(entry.old_path.as_deref(), Some("orig.txt"));
+        assert!(entry.staged);
+        assert!(entry.status.starts_with('R'));
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
     }
 }

@@ -122,6 +122,7 @@ function createStubGitHubTaskCache() {
   return new Proxy(
     {},
     {
+      has: (_target, prop) => typeof prop === 'string',
       get: (_target, prop) => {
         if (typeof prop === 'symbol') return undefined
         return () => undefined
@@ -434,7 +435,17 @@ export const createLazyRateLimitSlice = createLazyZustandSlice<RateLimitSlice>({
     'fetchInactiveCodexAccountUsage'
   ],
   syncOverrides: (set) => ({
-    setRateLimitsFromPush: (rateLimits) => set({ rateLimits })
+    setRateLimitsFromPush: (rateLimits) => {
+      if (
+        rateLimits &&
+        typeof rateLimits === 'object' &&
+        'claude' in rateLimits &&
+        'codex' in rateLimits &&
+        'antigravity' in rateLimits
+      ) {
+        set({ rateLimits })
+      }
+    }
   })
 })
 

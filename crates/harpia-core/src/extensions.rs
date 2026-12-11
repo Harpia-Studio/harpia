@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
     AddMcpServerParams, AddPluginSourceParams, DiscoveredPluginInfo, DiscoveredSkillInfo,
@@ -22,11 +22,79 @@ use harpia_protocol::{
     SyncPluginSourceParams, ToggleMcpServerParams, TogglePluginParams, UninstallPluginParams,
     WriteMemoryPageParams,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::storage::{SecondarySqliteError, open_secondary_sqlite_checked};
+
 pub const EXTENSIONS_SCHEMA_VERSION: u32 = 1;
+
+const MAX_MEMORY_IMPORT_FILES: usize = 500;
+const MAX_MEMORY_IMPORT_BYTES: u64 = 1024 * 1024;
+const MAX_MEMORY_IMPORT_DEPTH: usize = 8;
+const MAX_RULE_READ_BYTES: u64 = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalRuleTargetStatus {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+    pub linked: bool,
+    pub exists: bool,
+    pub is_symlink: bool,
+    pub has_backup: bool,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalRulesDiskStatus {
+    pub canonical_path: String,
+    pub content: String,
+    pub targets: Vec<GlobalRuleTargetStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryExportResult {
+    pub ok: bool,
+    pub output_path: String,
+    pub exported_count: usize,
+    pub message: String,
+    pub pages: Vec<String>,
+    pub exported_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryImportResult {
+    pub ok: bool,
+    pub imported_count: usize,
+    pub skipped_count: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryPageFrontmatter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    slug: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(default, alias = "project_id", skip_serializing_if = "Option::is_none")]
+    project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
+    #[serde(
+        default,
+        alias = "updated_at_ms",
+        skip_serializing_if = "Option::is_none"
+    )]
+    updated_at_ms: Option<u64>,
+}
 
 pub const ALL_RULES_TARGETS: &[GlobalRulesAgentTarget] = &[
     GlobalRulesAgentTarget::Claude,
@@ -327,6 +395,391 @@ fn rules_target_key(target: GlobalRulesAgentTarget) -> &'static str {
     }
 }
 
+fn rules_target_from_id(id: &str) -> Option<GlobalRulesAgentTarget> {
+    match id.trim().to_ascii_lowercase().as_str() {
+        "claude" => Some(GlobalRulesAgentTarget::Claude),
+        "codex" => Some(GlobalRulesAgentTarget::Codex),
+        "gemini" => Some(GlobalRulesAgentTarget::Gemini),
+        "opencode" => Some(GlobalRulesAgentTarget::Opencode),
+        "copilot" => Some(GlobalRulesAgentTarget::Copilot),
+        "qwen-code" | "qwencode" | "qwen" => Some(GlobalRulesAgentTarget::QwenCode),
+        "droid" => Some(GlobalRulesAgentTarget::Droid),
+        "amp" => Some(GlobalRulesAgentTarget::Amp),
+        "pi" => Some(GlobalRulesAgentTarget::Pi),
+        "goose" => Some(GlobalRulesAgentTarget::Goose),
+        _ => None,
+    }
+}
+
+fn rules_target_label(target: GlobalRulesAgentTarget) -> &'static str {
+    match target {
+        GlobalRulesAgentTarget::Claude => "Claude Code",
+        GlobalRulesAgentTarget::Codex => "Codex",
+        GlobalRulesAgentTarget::Gemini => "Gemini CLI",
+        GlobalRulesAgentTarget::Opencode => "OpenCode",
+        GlobalRulesAgentTarget::Copilot => "GitHub Copilot",
+        GlobalRulesAgentTarget::QwenCode => "Qwen Code",
+        GlobalRulesAgentTarget::Droid => "Droid",
+        GlobalRulesAgentTarget::Amp => "Amp",
+        GlobalRulesAgentTarget::Pi => "Pi",
+        GlobalRulesAgentTarget::Goose => "Goose",
+    }
+}
+
+fn rules_target_home_rel_path(target: GlobalRulesAgentTarget) -> &'static str {
+    match target {
+        GlobalRulesAgentTarget::Claude => ".claude/CLAUDE.md",
+        GlobalRulesAgentTarget::Codex => ".codex/AGENTS.md",
+        GlobalRulesAgentTarget::Gemini => ".gemini/GEMINI.md",
+        GlobalRulesAgentTarget::Opencode => ".config/opencode/AGENTS.md",
+        GlobalRulesAgentTarget::Copilot => ".copilot/copilot-instructions.md",
+        GlobalRulesAgentTarget::QwenCode => ".qwen/QWEN.md",
+        GlobalRulesAgentTarget::Droid => ".factory/AGENTS.md",
+        GlobalRulesAgentTarget::Amp => ".config/amp/AGENTS.md",
+        GlobalRulesAgentTarget::Pi => ".pi/agent/AGENTS.md",
+        GlobalRulesAgentTarget::Goose => ".config/goose/AGENTS.md",
+    }
+}
+
+fn ensure_ancestors_contained_no_symlinks(
+    root: &Path,
+    target: &Path,
+) -> Result<PathBuf, ExtensionError> {
+    ensure_not_symlink(root)?;
+    let canon_root = fs::canonicalize(root)?;
+    let rel = target.strip_prefix(root).map_err(|_| {
+        ExtensionError::PolicyDenied(format!(
+            "path '{}' is outside root '{}'",
+            target.display(),
+            root.display()
+        ))
+    })?;
+    let comps: Vec<std::path::Component<'_>> = rel.components().collect();
+    if comps.is_empty() {
+        return Err(ExtensionError::PolicyDenied(format!(
+            "target '{}' cannot equal root '{}'",
+            target.display(),
+            root.display()
+        )));
+    }
+    let mut cur = root.to_path_buf();
+    let mut deepest_existing = root.to_path_buf();
+    for (idx, comp) in comps.iter().enumerate() {
+        if !matches!(comp, std::path::Component::Normal(_)) {
+            return Err(ExtensionError::PolicyDenied(format!(
+                "non-normal path component rejected in '{}'",
+                target.display()
+            )));
+        }
+        cur.push(comp);
+        if idx + 1 < comps.len() {
+            ensure_not_symlink(&cur)?;
+            if cur.exists() {
+                deepest_existing = cur.clone();
+            }
+        }
+    }
+    let canon_deepest = fs::canonicalize(&deepest_existing)?;
+    if !canon_deepest.starts_with(&canon_root) {
+        return Err(ExtensionError::PolicyDenied(format!(
+            "path '{}' escapes root '{}'",
+            target.display(),
+            root.display()
+        )));
+    }
+    Ok(canon_root)
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn resolve_symlink_target_contained(
+    link_path: &Path,
+    allowed_roots: &[PathBuf],
+) -> Result<Option<PathBuf>, ExtensionError> {
+    let raw_target = fs::read_link(link_path)?;
+    let joined = if raw_target.is_absolute() {
+        raw_target
+    } else {
+        link_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(raw_target)
+    };
+    let resolved = match fs::canonicalize(link_path) {
+        Ok(canon) => canon,
+        Err(_) => normalize_lexical_path(&joined),
+    };
+    if allowed_roots.iter().any(|r| resolved.starts_with(r)) {
+        Ok(Some(resolved))
+    } else {
+        Ok(None)
+    }
+}
+
+fn append_filename_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+fn find_safe_backup(root: &Path, target: &Path) -> Option<PathBuf> {
+    let parent = target.parent()?;
+    if !parent.is_dir() || ensure_contained_no_symlinks(root, parent).is_err() {
+        return None;
+    }
+    for suffix in [".harpia-backup", ".bak"] {
+        let cand = append_filename_suffix(target, suffix);
+        if let Ok(meta) = fs::symlink_metadata(&cand)
+            && !meta.file_type().is_symlink()
+            && meta.is_file()
+            && ensure_contained_no_symlinks(root, &cand).is_ok()
+        {
+            return Some(cand);
+        }
+    }
+    let base_name = target.file_name()?.to_str()?;
+    let prefix = format!("{base_name}.bak.");
+    let mut timestamped: Vec<(String, PathBuf)> = Vec::new();
+    if let Ok(entries) = fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            if !name_str.starts_with(&prefix) {
+                continue;
+            }
+            let cand = entry.path();
+            if let Ok(meta) = fs::symlink_metadata(&cand)
+                && !meta.file_type().is_symlink()
+                && meta.is_file()
+                && ensure_contained_no_symlinks(root, &cand).is_ok()
+            {
+                timestamped.push((name_str.to_owned(), cand));
+            }
+        }
+    }
+    timestamped.sort_by(|a, b| b.0.cmp(&a.0));
+    timestamped.into_iter().next().map(|(_, p)| p)
+}
+
+fn atomic_restore_backup(backup: &Path, target: &Path) -> Result<(), ExtensionError> {
+    #[cfg(unix)]
+    {
+        fs::rename(backup, target)?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        if fs::symlink_metadata(target).is_ok() {
+            fs::remove_file(target)?;
+        }
+        fs::rename(backup, target)?;
+        Ok(())
+    }
+}
+
+fn read_small_regular_file(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    fs::read(path).ok()
+}
+
+fn now_iso8601_utc() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3600;
+    let minute = (rem % 3600) / 60;
+    let second = rem % 60;
+
+    // Civil date from Unix epoch days (Howard Hinnant algorithm).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn safe_export_filename(slug: &str, used: &mut HashSet<String>) -> String {
+    let mut base = String::with_capacity(slug.len());
+    for ch in slug.chars() {
+        if ch == '/' {
+            base.push_str("__");
+        } else if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+            base.push(ch);
+        } else {
+            base.push('-');
+        }
+    }
+    let trimmed = base.trim_matches(['-', '_', '.']);
+    let stem = if trimmed.is_empty() { "page" } else { trimmed };
+    let mut candidate = format!("{stem}.md");
+    if !used.insert(candidate.to_ascii_lowercase()) {
+        let short_hash = &sha256_hex(slug.as_bytes())[..8];
+        candidate = format!("{stem}-{short_hash}.md");
+        used.insert(candidate.to_ascii_lowercase());
+    }
+    candidate
+}
+
+fn parse_memory_frontmatter(raw: &str) -> (Option<MemoryPageFrontmatter>, String) {
+    let normalized = raw.replace("\r\n", "\n");
+    let Some(rest) = normalized.strip_prefix("---\n") else {
+        return (None, raw.to_owned());
+    };
+    let mut offset = 0usize;
+    let mut close_start: Option<usize> = None;
+    let mut body_start: Option<usize> = None;
+    for segment in rest.split_inclusive('\n') {
+        let line = segment.trim_end_matches('\n').trim();
+        if line == "---" {
+            close_start = Some(offset);
+            body_start = Some(offset + segment.len());
+            break;
+        }
+        offset += segment.len();
+    }
+    let (Some(yaml_end), Some(after_close)) = (close_start, body_start) else {
+        return (None, raw.to_owned());
+    };
+    let yaml_block = &rest[..yaml_end];
+    let Ok(fm) = serde_yaml::from_str::<MemoryPageFrontmatter>(yaml_block) else {
+        return (None, raw.to_owned());
+    };
+    let body = rest[after_close..].trim_start_matches('\n').to_owned();
+    (Some(fm), body)
+}
+
+fn derive_slug_from_rel_path(rel_no_ext: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for seg in rel_no_ext.split('/') {
+        let mut clean = String::new();
+        let mut prev_dash = false;
+        for ch in seg.chars() {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+                clean.push(ch);
+                prev_dash = false;
+            } else if !prev_dash && !clean.is_empty() {
+                clean.push('-');
+                prev_dash = true;
+            }
+        }
+        let trimmed = clean.trim_matches(['-', '.']);
+        if !trimmed.is_empty() {
+            parts.push(trimmed.to_owned());
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let joined = parts.join("/");
+    validate_safe_slug(&joined).ok()
+}
+
+fn extract_first_markdown_heading(body: &str) -> Option<String> {
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix('#') {
+            let heading = rest.trim_start_matches('#').trim();
+            if !heading.is_empty() {
+                return Some(heading.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn collect_memory_import_files(
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<PathBuf>,
+    skipped: &mut usize,
+) -> Result<(), ExtensionError> {
+    if depth > MAX_MEMORY_IMPORT_DEPTH {
+        return Ok(());
+    }
+    let mut entries: Vec<fs::DirEntry> = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        entries.push(entry?);
+    }
+    entries.sort_by_key(|e| e.file_name());
+
+    for entry in entries {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let ft = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => {
+                *skipped = skipped.saturating_add(1);
+                continue;
+            }
+        };
+        if ft.is_symlink() {
+            *skipped = skipped.saturating_add(1);
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
+            if depth < MAX_MEMORY_IMPORT_DEPTH {
+                collect_memory_import_files(&path, depth + 1, out, skipped)?;
+            } else {
+                *skipped = skipped.saturating_add(1);
+            }
+            continue;
+        }
+        if !ft.is_file() {
+            continue;
+        }
+        let is_md = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+        if !is_md {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            *skipped = skipped.saturating_add(1);
+            continue;
+        };
+        if meta.file_type().is_symlink() || meta.len() > MAX_MEMORY_IMPORT_BYTES {
+            *skipped = skipped.saturating_add(1);
+            continue;
+        }
+        if out.len() >= MAX_MEMORY_IMPORT_FILES {
+            *skipped = skipped.saturating_add(1);
+            continue;
+        }
+        out.push(path);
+    }
+    Ok(())
+}
+
 fn mcp_target_rel_path(target: McpAgentTarget) -> &'static str {
     match target {
         McpAgentTarget::Claude => "claude/mcp.json",
@@ -420,27 +873,11 @@ impl ExtensionsStore {
         ensure_not_symlink(&root_dir)?;
         fs::create_dir_all(&root_dir)?;
         let db_path = root_dir.join("extensions.db");
-        let existed_before_open = db_path.exists();
-        if existed_before_open {
-            let ro = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let uv: u32 = ro.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
-            if uv > EXTENSIONS_SCHEMA_VERSION {
-                return Err(ExtensionError::FutureSchemaVersion(uv));
-            }
-            let check: String = ro.query_row("PRAGMA quick_check(1);", [], |r| r.get(0))?;
-            if check != "ok" {
-                return Err(ExtensionError::CorruptDb(check));
-            }
-        }
-        let conn = Connection::open(&db_path)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
-        let uv: u32 = conn.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
-        if uv > EXTENSIONS_SCHEMA_VERSION {
-            return Err(ExtensionError::FutureSchemaVersion(uv));
-        }
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let (conn, uv) = open_secondary_sqlite_checked(&db_path, EXTENSIONS_SCHEMA_VERSION)
+            .map_err(|err| match err {
+                SecondarySqliteError::FutureSchema(v) => ExtensionError::FutureSchemaVersion(v),
+                SecondarySqliteError::Sqlite(e) => ExtensionError::Db(e),
+            })?;
         if uv < EXTENSIONS_SCHEMA_VERSION {
             conn.execute_batch(
                 "
@@ -695,6 +1132,296 @@ impl ExtensionsStore {
         })
     }
 
+    pub fn get_global_rules_disk_status(&self) -> Result<GlobalRulesDiskStatus, ExtensionError> {
+        let home = user_home_dir();
+        self.get_global_rules_disk_status_in_home(home.as_deref())
+    }
+
+    fn get_global_rules_disk_status_in_home(
+        &self,
+        home: Option<&Path>,
+    ) -> Result<GlobalRulesDiskStatus, ExtensionError> {
+        let rules_root = self.root_dir.join("rules");
+        let managed_canonical = rules_root.join("AGENTS.md");
+        let home_canonical = home.map(|h| h.join(".agents").join("AGENTS.md"));
+
+        let managed_content = read_small_regular_file(&managed_canonical, MAX_RULE_READ_BYTES)
+            .and_then(|b| String::from_utf8(b).ok())
+            .filter(|s| !s.trim().is_empty());
+
+        let home_content = home_canonical.as_ref().and_then(|p| {
+            let h = home?;
+            ensure_ancestors_contained_no_symlinks(h, p).ok()?;
+            read_small_regular_file(p, MAX_RULE_READ_BYTES).and_then(|b| String::from_utf8(b).ok())
+        });
+
+        let (canonical_path, content) = if let Some(body) = managed_content {
+            (managed_canonical.clone(), body)
+        } else if let Some(body) = home_content {
+            let path = home_canonical
+                .clone()
+                .unwrap_or_else(|| managed_canonical.clone());
+            (path, body)
+        } else if let Some(hc) = home_canonical.clone() {
+            (hc, String::new())
+        } else {
+            (managed_canonical.clone(), String::new())
+        };
+
+        let canonical_sha = if content.trim().is_empty() {
+            None
+        } else {
+            Some(sha256_hex(content.as_bytes()))
+        };
+
+        let mut allowed_roots = Vec::new();
+        if let Ok(canon_root) = fs::canonicalize(&self.root_dir) {
+            allowed_roots.push(canon_root);
+        }
+        if let Some(h) = home
+            && let Ok(canon_home) = fs::canonicalize(h)
+        {
+            allowed_roots.push(canon_home);
+        }
+
+        let mut canonical_targets = Vec::new();
+        if let Ok(c) = fs::canonicalize(&managed_canonical) {
+            canonical_targets.push(c);
+        }
+        if let Some(ref hc) = home_canonical
+            && let Ok(c) = fs::canonicalize(hc)
+        {
+            canonical_targets.push(c);
+        }
+
+        let managed_hashes: HashMap<String, String> = {
+            let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            let mut stmt = conn.prepare("SELECT target_key, sha256 FROM rules_managed_hashes")?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut map = HashMap::new();
+            for row in rows {
+                let (k, v) = row?;
+                map.insert(k, v);
+            }
+            map
+        };
+
+        let mut targets = Vec::with_capacity(ALL_RULES_TARGETS.len());
+        for &target in ALL_RULES_TARGETS {
+            let id = rules_target_key(target).to_owned();
+            let label = rules_target_label(target).to_owned();
+            let managed_path = rules_root.join(rules_target_rel_path(target));
+            let home_path = home.map(|h| h.join(rules_target_home_rel_path(target)));
+            let managed_hash = managed_hashes.get(&id).map(String::as_str);
+
+            let (inspected_root, inspected_path, using_managed) = match (&home, &home_path) {
+                (Some(h), Some(hp)) if fs::symlink_metadata(hp).is_ok() => (*h, hp.clone(), false),
+                _ if fs::symlink_metadata(&managed_path).is_ok() => {
+                    (self.root_dir.as_path(), managed_path.clone(), true)
+                }
+                (Some(h), Some(hp)) => (*h, hp.clone(), false),
+                _ => (self.root_dir.as_path(), managed_path.clone(), true),
+            };
+
+            let has_backup = find_safe_backup(inspected_root, &inspected_path).is_some()
+                || (!using_managed && find_safe_backup(&self.root_dir, &managed_path).is_some());
+
+            let (exists, is_symlink, linked, status) = match fs::symlink_metadata(&inspected_path) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    let target_exists = inspected_path.exists();
+                    let safe_resolved =
+                        resolve_symlink_target_contained(&inspected_path, &allowed_roots)
+                            .ok()
+                            .flatten();
+                    match safe_resolved {
+                        None => (target_exists, true, false, "external-symlink".to_owned()),
+                        Some(dest) if !target_exists => {
+                            let _ = dest;
+                            (false, true, false, "broken-symlink".to_owned())
+                        }
+                        Some(dest) => {
+                            let points_canonical = canonical_targets.iter().any(|c| c == &dest)
+                                || (canonical_sha.is_some()
+                                    && read_small_regular_file(&dest, MAX_RULE_READ_BYTES)
+                                        .is_some_and(|b| {
+                                            canonical_sha.as_deref()
+                                                == Some(sha256_hex(&b).as_str())
+                                        }));
+                            if points_canonical {
+                                (true, true, true, "linked".to_owned())
+                            } else {
+                                (true, true, false, "custom-symlink".to_owned())
+                            }
+                        }
+                    }
+                }
+                Ok(meta) if meta.is_file() => {
+                    let file_sha = read_small_regular_file(&inspected_path, MAX_RULE_READ_BYTES)
+                        .map(|b| sha256_hex(&b));
+                    let matches_canonical = canonical_sha.is_some() && file_sha == canonical_sha;
+                    let matches_managed =
+                        managed_hash.is_some() && file_sha.as_deref() == managed_hash;
+                    if matches_canonical || (using_managed && matches_managed) {
+                        (true, false, true, "synced".to_owned())
+                    } else if managed_hash.is_some() {
+                        (true, false, false, "modified".to_owned())
+                    } else {
+                        (true, false, false, "custom".to_owned())
+                    }
+                }
+                Ok(_) => (true, false, false, "custom".to_owned()),
+                Err(_) => (false, false, false, "unlinked".to_owned()),
+            };
+
+            targets.push(GlobalRuleTargetStatus {
+                id,
+                label,
+                path: inspected_path.to_string_lossy().to_string(),
+                linked,
+                exists,
+                is_symlink,
+                has_backup,
+                status,
+            });
+        }
+
+        Ok(GlobalRulesDiskStatus {
+            canonical_path: canonical_path.to_string_lossy().to_string(),
+            content,
+            targets,
+        })
+    }
+
+    pub fn unlink_global_rule_target(
+        &self,
+        target_id: &str,
+    ) -> Result<GlobalRulesDiskStatus, ExtensionError> {
+        let home = user_home_dir();
+        self.unlink_global_rule_target_in_home(target_id, home.as_deref())
+    }
+
+    fn unlink_global_rule_target_in_home(
+        &self,
+        target_id: &str,
+        home: Option<&Path>,
+    ) -> Result<GlobalRulesDiskStatus, ExtensionError> {
+        let target = rules_target_from_id(target_id).ok_or_else(|| {
+            ExtensionError::InvalidArg(format!("unknown global rules target '{target_id}'"))
+        })?;
+        let key = rules_target_key(target);
+        let rules_root = self.root_dir.join("rules");
+        let managed_canonical = rules_root.join("AGENTS.md");
+        let managed_path = rules_root.join(rules_target_rel_path(target));
+        let home_canonical = home.map(|h| h.join(".agents").join("AGENTS.md"));
+        let home_path = home.map(|h| h.join(rules_target_home_rel_path(target)));
+
+        let mut allowed_roots = Vec::new();
+        if let Ok(canon_root) = fs::canonicalize(&self.root_dir) {
+            allowed_roots.push(canon_root);
+        }
+        if let Some(h) = home
+            && let Ok(canon_home) = fs::canonicalize(h)
+        {
+            allowed_roots.push(canon_home);
+        }
+
+        let canonical_sha = read_small_regular_file(&managed_canonical, MAX_RULE_READ_BYTES)
+            .or_else(|| {
+                home_canonical
+                    .as_ref()
+                    .and_then(|p| read_small_regular_file(p, MAX_RULE_READ_BYTES))
+            })
+            .filter(|b| !b.is_empty())
+            .map(|b| sha256_hex(&b));
+
+        let managed_hash: Option<String> = {
+            let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            conn.query_row(
+                "SELECT sha256 FROM rules_managed_hashes WHERE target_key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()?
+        };
+
+        // 1. Unlink real home target if present and safe.
+        if let (Some(h), Some(hp)) = (home, home_path.as_ref())
+            && let Ok(meta) = fs::symlink_metadata(hp)
+        {
+            ensure_ancestors_contained_no_symlinks(h, hp)?;
+            let backup = find_safe_backup(h, hp);
+            if meta.file_type().is_symlink() {
+                let safe_dest = resolve_symlink_target_contained(hp, &allowed_roots)?;
+                if safe_dest.is_none() {
+                    return Err(ExtensionError::PolicyDenied(format!(
+                        "refusing to unlink symlink '{}' pointing outside allowed roots",
+                        hp.display()
+                    )));
+                }
+                if let Some(bak) = backup {
+                    atomic_restore_backup(&bak, hp)?;
+                } else {
+                    fs::remove_file(hp)?;
+                }
+            } else if meta.is_file() {
+                let file_sha =
+                    read_small_regular_file(hp, MAX_RULE_READ_BYTES).map(|b| sha256_hex(&b));
+                let is_managed_copy = backup.is_some()
+                    || (canonical_sha.is_some() && file_sha == canonical_sha)
+                    || (managed_hash.is_some() && file_sha == managed_hash);
+                if !is_managed_copy {
+                    return Err(ExtensionError::Conflict(format!(
+                        "refusing to remove unmanaged rules file '{}'",
+                        hp.display()
+                    )));
+                }
+                if let Some(bak) = backup {
+                    atomic_restore_backup(&bak, hp)?;
+                } else {
+                    fs::remove_file(hp)?;
+                }
+            }
+        }
+
+        // 2. Unlink Harpia-managed copy inside self.root_dir/rules if present.
+        if let Ok(meta) = fs::symlink_metadata(&managed_path) {
+            ensure_ancestors_contained_no_symlinks(&self.root_dir, &managed_path)?;
+            let backup = find_safe_backup(&self.root_dir, &managed_path);
+            if meta.file_type().is_symlink() {
+                let safe_dest = resolve_symlink_target_contained(&managed_path, &allowed_roots)?;
+                if safe_dest.is_none() {
+                    return Err(ExtensionError::PolicyDenied(format!(
+                        "refusing to unlink symlink '{}' pointing outside allowed roots",
+                        managed_path.display()
+                    )));
+                }
+                if let Some(bak) = backup {
+                    atomic_restore_backup(&bak, &managed_path)?;
+                } else {
+                    fs::remove_file(&managed_path)?;
+                }
+            } else if meta.is_file() {
+                if let Some(bak) = backup {
+                    atomic_restore_backup(&bak, &managed_path)?;
+                } else {
+                    fs::remove_file(&managed_path)?;
+                }
+            }
+        }
+
+        // 3. Remove managed hash record so status accurately reflects unlinked state.
+        {
+            let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            conn.execute(
+                "DELETE FROM rules_managed_hashes WHERE target_key = ?1",
+                params![key],
+            )?;
+        }
+
+        self.get_global_rules_disk_status_in_home(home)
+    }
+
     // -----------------------------------------------------------------------
     // Phase 8.1: AI Memory Wiki CRUD, Hybrid Search & Lint
     // -----------------------------------------------------------------------
@@ -771,6 +1498,68 @@ impl ExtensionsStore {
         .ok_or_else(|| ExtensionError::NotFound(format!("memory page '{clean}'")))
     }
 
+    pub fn list_memory_pages(
+        &self,
+        project_id: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<Vec<MemoryPageRecord>, ExtensionError> {
+        let cap = i64::from(limit.unwrap_or(100).clamp(1, 500));
+        let clean_proj = project_id.map(str::trim).filter(|s| !s.is_empty());
+        let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+        let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<MemoryPageRecord> {
+            let tags_raw: String = r.get(3)?;
+            Ok(MemoryPageRecord {
+                slug: r.get(0)?,
+                title: r.get(1)?,
+                project_id: r.get(2)?,
+                tags: serde_json::from_str(&tags_raw).unwrap_or_default(),
+                content_md: r.get(4)?,
+                sha256: r.get(5)?,
+                updated_at_ms: u64::try_from(r.get::<_, i64>(6)?).unwrap_or(0),
+            })
+        };
+        let mut out = Vec::new();
+        if let Some(pid) = clean_proj {
+            let mut stmt = conn.prepare(
+                "SELECT slug, title, project_id, tags_json, content_md, sha256, updated_at_ms
+                 FROM memory_pages WHERE project_id = ?1
+                 ORDER BY updated_at_ms DESC, rowid DESC LIMIT ?2",
+            )?;
+            for row in stmt.query_map(params![pid, cap], map_row)? {
+                out.push(row?);
+            }
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT slug, title, project_id, tags_json, content_md, sha256, updated_at_ms
+                 FROM memory_pages
+                 ORDER BY updated_at_ms DESC, rowid DESC LIMIT ?1",
+            )?;
+            for row in stmt.query_map(params![cap], map_row)? {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn delete_memory_page(
+        &self,
+        slug: &str,
+        project_id: Option<&str>,
+    ) -> Result<bool, ExtensionError> {
+        let clean = validate_safe_slug(slug)?;
+        let clean_proj = project_id.map(str::trim).filter(|s| !s.is_empty());
+        let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+        let changed = if let Some(pid) = clean_proj {
+            conn.execute(
+                "DELETE FROM memory_pages WHERE slug = ?1 AND project_id = ?2",
+                params![clean, pid],
+            )?
+        } else {
+            conn.execute("DELETE FROM memory_pages WHERE slug = ?1", params![clean])?
+        };
+        Ok(changed > 0)
+    }
+
     pub fn search_memory(
         &self,
         params: SearchMemoryParams,
@@ -782,8 +1571,19 @@ impl ExtensionsStore {
             .map(str::to_lowercase)
             .filter(|t| !t.is_empty() && seen.insert(t.clone()))
             .collect();
+        let limit = usize::try_from(params.limit.unwrap_or(20).clamp(1, 200)).unwrap_or(20);
         if terms.is_empty() {
-            return Ok(Vec::new());
+            let pages = self.list_memory_pages(params.project_id.as_deref(), params.limit)?;
+            return Ok(pages
+                .into_iter()
+                .take(limit)
+                .map(|p| MemorySearchHit {
+                    slug: p.slug,
+                    title: p.title,
+                    snippet: p.content_md.chars().take(160).collect(),
+                    score: 1,
+                })
+                .collect());
         }
         let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
         let mut stmt = conn.prepare(
@@ -833,7 +1633,7 @@ impl ExtensionsStore {
             }
         }
         hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.slug.cmp(&b.slug)));
-        hits.truncate(usize::try_from(params.limit.unwrap_or(20).clamp(1, 200)).unwrap_or(20));
+        hits.truncate(limit);
         Ok(hits)
     }
 
@@ -873,6 +1673,273 @@ impl ExtensionsStore {
             total_pages: total,
             empty_pages,
             duplicate_titles,
+        })
+    }
+
+    pub fn export_memory_pages(
+        &self,
+        destination_dir: &Path,
+        project_id: Option<&str>,
+    ) -> Result<MemoryExportResult, ExtensionError> {
+        if destination_dir.as_os_str().is_empty() {
+            return Err(ExtensionError::InvalidArg(
+                "export destination directory cannot be empty".to_owned(),
+            ));
+        }
+        ensure_not_symlink(destination_dir)?;
+        fs::create_dir_all(destination_dir)?;
+        ensure_not_symlink(destination_dir)?;
+        let canon_dest = fs::canonicalize(destination_dir)?;
+        if !canon_dest.is_dir() {
+            return Err(ExtensionError::InvalidArg(format!(
+                "export destination '{}' is not a directory",
+                canon_dest.display()
+            )));
+        }
+
+        let clean_proj = project_id.map(str::trim).filter(|s| !s.is_empty());
+        let records = {
+            let conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<MemoryPageRecord> {
+                let tags_raw: String = r.get(3)?;
+                Ok(MemoryPageRecord {
+                    slug: r.get(0)?,
+                    title: r.get(1)?,
+                    project_id: r.get(2)?,
+                    tags: serde_json::from_str(&tags_raw).unwrap_or_default(),
+                    content_md: r.get(4)?,
+                    sha256: r.get(5)?,
+                    updated_at_ms: u64::try_from(r.get::<_, i64>(6)?).unwrap_or(0),
+                })
+            };
+            let mut out = Vec::new();
+            if let Some(pid) = clean_proj {
+                let mut stmt = conn.prepare(
+                    "SELECT slug, title, project_id, tags_json, content_md, sha256, updated_at_ms
+                     FROM memory_pages WHERE project_id = ?1
+                     ORDER BY slug ASC",
+                )?;
+                for row in stmt.query_map(params![pid], map_row)? {
+                    out.push(row?);
+                }
+            } else {
+                let mut stmt = conn.prepare(
+                    "SELECT slug, title, project_id, tags_json, content_md, sha256, updated_at_ms
+                     FROM memory_pages
+                     ORDER BY slug ASC",
+                )?;
+                for row in stmt.query_map([], map_row)? {
+                    out.push(row?);
+                }
+            }
+            out
+        };
+
+        let mut used_names = HashSet::new();
+        let mut exported_pages = Vec::with_capacity(records.len());
+
+        for rec in &records {
+            let file_name = safe_export_filename(&rec.slug, &mut used_names);
+            let out_path = canon_dest.join(&file_name);
+            let fm = MemoryPageFrontmatter {
+                slug: Some(rec.slug.clone()),
+                title: Some(rec.title.clone()),
+                project_id: rec.project_id.clone(),
+                tags: rec.tags.clone(),
+                updated_at_ms: Some(rec.updated_at_ms),
+            };
+            let yaml_raw = serde_yaml::to_string(&fm).map_err(|e| {
+                ExtensionError::InvalidArg(format!("failed to serialize memory frontmatter: {e}"))
+            })?;
+            let yaml_clean = yaml_raw
+                .strip_prefix("---\n")
+                .unwrap_or(&yaml_raw)
+                .trim_end();
+            let rendered = format!("---\n{yaml_clean}\n---\n\n{}", rec.content_md);
+            atomic_write_contained(&canon_dest, &out_path, rendered.as_bytes())?;
+            exported_pages.push(file_name);
+        }
+
+        let exported_count = exported_pages.len();
+        let output_path = canon_dest.to_string_lossy().to_string();
+        let exported_at = now_iso8601_utc();
+        let message = format!(
+            "Exported {exported_count} memory page(s) to {}",
+            canon_dest.display()
+        );
+        Ok(MemoryExportResult {
+            ok: true,
+            output_path,
+            exported_count,
+            message,
+            pages: exported_pages,
+            exported_at,
+        })
+    }
+
+    pub fn import_memory_pages(
+        &self,
+        source_dir: &Path,
+        project_id: Option<&str>,
+    ) -> Result<MemoryImportResult, ExtensionError> {
+        if source_dir.as_os_str().is_empty() {
+            return Err(ExtensionError::InvalidArg(
+                "import source directory cannot be empty".to_owned(),
+            ));
+        }
+        let meta = fs::symlink_metadata(source_dir).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                ExtensionError::NotFound(format!(
+                    "import source directory '{}' does not exist",
+                    source_dir.display()
+                ))
+            } else {
+                ExtensionError::Io(err)
+            }
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(ExtensionError::PolicyDenied(format!(
+                "refusing symlink import directory '{}'",
+                source_dir.display()
+            )));
+        }
+        if !meta.is_dir() {
+            return Err(ExtensionError::InvalidArg(format!(
+                "import source '{}' is not a directory",
+                source_dir.display()
+            )));
+        }
+        let canon_src = fs::canonicalize(source_dir)?;
+
+        let mut md_files = Vec::new();
+        let mut skipped_count = 0usize;
+        collect_memory_import_files(&canon_src, 0, &mut md_files, &mut skipped_count)?;
+
+        let override_proj = project_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let now = now_ms();
+
+        let mut prepared = Vec::with_capacity(md_files.len());
+        for file_path in md_files {
+            if ensure_contained_no_symlinks(&canon_src, &file_path).is_err() {
+                skipped_count = skipped_count.saturating_add(1);
+                continue;
+            }
+            let Ok(bytes) = fs::read(&file_path) else {
+                skipped_count = skipped_count.saturating_add(1);
+                continue;
+            };
+            if bytes.len() as u64 > MAX_MEMORY_IMPORT_BYTES {
+                skipped_count = skipped_count.saturating_add(1);
+                continue;
+            }
+            let Ok(raw_text) = String::from_utf8(bytes) else {
+                skipped_count = skipped_count.saturating_add(1);
+                continue;
+            };
+
+            let (fm, content_md) = parse_memory_frontmatter(&raw_text);
+            let rel_no_ext = file_path
+                .strip_prefix(&canon_src)
+                .ok()
+                .map(|p| p.with_extension(""))
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+
+            let slug = fm
+                .as_ref()
+                .and_then(|f| f.slug.as_deref())
+                .and_then(|s| validate_safe_slug(s).ok())
+                .or_else(|| derive_slug_from_rel_path(&rel_no_ext));
+            let Some(slug) = slug else {
+                skipped_count = skipped_count.saturating_add(1);
+                continue;
+            };
+
+            let title = fm
+                .as_ref()
+                .and_then(|f| f.title.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .or_else(|| extract_first_markdown_heading(&content_md))
+                .unwrap_or_else(|| slug.rsplit('/').next().unwrap_or(&slug).to_owned());
+
+            let effective_project_id = override_proj.clone().or_else(|| {
+                fm.as_ref()
+                    .and_then(|f| f.project_id.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+            });
+
+            let tags: Vec<String> = fm
+                .as_ref()
+                .map(|f| {
+                    f.tags
+                        .iter()
+                        .map(|t| t.trim().to_owned())
+                        .filter(|t| !t.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let tags_json = serde_json::to_string(&tags)?;
+            let digest = sha256_hex(content_md.as_bytes());
+            let updated_at_ms = fm.as_ref().and_then(|f| f.updated_at_ms).unwrap_or(now);
+
+            prepared.push((
+                slug,
+                title,
+                effective_project_id,
+                tags_json,
+                content_md,
+                digest,
+                updated_at_ms,
+            ));
+        }
+
+        let imported_count = {
+            let mut conn = self.conn.lock().map_err(|_| ExtensionError::LockPoisoned)?;
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut count = 0usize;
+            for (slug, title, proj_id, tags_json, content_md, digest, updated_at_ms) in prepared {
+                tx.execute(
+                    "INSERT INTO memory_pages (slug, title, project_id, tags_json, content_md, sha256, updated_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(slug) DO UPDATE SET
+                         title = excluded.title,
+                         project_id = excluded.project_id,
+                         tags_json = excluded.tags_json,
+                         content_md = excluded.content_md,
+                         sha256 = excluded.sha256,
+                         updated_at_ms = excluded.updated_at_ms",
+                    params![
+                        slug,
+                        title,
+                        proj_id,
+                        tags_json,
+                        content_md,
+                        digest,
+                        i64::try_from(updated_at_ms).unwrap_or(0),
+                    ],
+                )?;
+                count = count.saturating_add(1);
+            }
+            tx.commit()?;
+            count
+        };
+
+        let message = format!(
+            "Imported {imported_count} memory page(s) ({skipped_count} skipped) from {}",
+            canon_src.display()
+        );
+        Ok(MemoryImportResult {
+            ok: true,
+            imported_count,
+            skipped_count,
+            message,
         })
     }
 

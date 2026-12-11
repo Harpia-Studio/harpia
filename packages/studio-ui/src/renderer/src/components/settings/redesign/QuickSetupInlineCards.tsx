@@ -349,7 +349,7 @@ export function QuickMcpPluginsCard({
         command: srv.transport === 'stdio' ? srv.command : null,
         args: srv.transport === 'stdio' ? srv.args : [],
         url: srv.transport === 'http' ? srv.url : null,
-        envSecretRefs: []
+        envSecretRefs: {}
       })
       await load()
       flash(`Imported ${srv.name}`)

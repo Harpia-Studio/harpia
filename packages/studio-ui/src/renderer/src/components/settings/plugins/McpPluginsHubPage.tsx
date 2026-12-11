@@ -334,7 +334,7 @@ export function McpPluginsHubPage({ activeView }: McpPluginsHubPageProps): React
           url: srv.transport === 'http' ? srv.url : null,
           command: srv.transport === 'stdio' ? srv.command : null,
           args: srv.transport === 'stdio' ? srv.args : [],
-          envSecretRefs: []
+          envSecretRefs: {}
         })
       }
       await transport.call('mcp.sync', {}).catch(() => {})
@@ -399,7 +399,7 @@ export function McpPluginsHubPage({ activeView }: McpPluginsHubPageProps): React
         url: srv.transport === 'http' ? srv.url : null,
         command: srv.transport === 'stdio' ? srv.command : null,
         args: srv.transport === 'stdio' ? srv.args : [],
-        envSecretRefs: []
+        envSecretRefs: {}
       })
       await transport.call('mcp.sync', {}).catch(() => {})
       await loadAll()
@@ -423,7 +423,7 @@ export function McpPluginsHubPage({ activeView }: McpPluginsHubPageProps): React
           url: srv.transport === 'http' ? srv.url : null,
           command: srv.transport === 'stdio' ? srv.command : null,
           args: srv.transport === 'stdio' ? srv.args : [],
-          envSecretRefs: []
+          envSecretRefs: {}
         })
       }
       await transport.call('mcp.sync', {}).catch(() => {})
