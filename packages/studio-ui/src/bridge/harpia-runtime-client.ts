@@ -24,7 +24,6 @@ import {
   mapRustWakaTimeHealthCheck,
   mapRustWakaTimeStatus,
   mapWorkspaceToWorktreeRecord,
-  normalizeRawAccounts,
   stripMemorySlug,
   writeFileWithDiskPrecondition,
   type RuntimeRpcResponse
@@ -48,7 +47,6 @@ import {
   encodeTerminalStreamText
 } from '../shared/terminal/stream/terminal-stream-protocol'
 import {
-  buildAccountsSnapshotFromRaw,
   buildEmptyAntigravityChatSignInStatus,
   buildEmptyWakaTimeStatus
 } from './harpia-rpc-contracts'
@@ -1592,9 +1590,6 @@ export class HarpiaRuntimeClient {
         case 'repo.gitAvailable':
           return ok({ available: true })
 
-        case 'repo.hooksCheck':
-          return ok({ hasSetupScript: false, hasArchiveScript: false, trusted: true })
-
         case 'projectGroup.list': {
           const groups = await this.listProjectGroups(opts?.force === true)
           return ok({ groups })
@@ -2198,18 +2193,22 @@ export class HarpiaRuntimeClient {
             'accounts.list',
             3_000,
             async () => {
-              const raw = await this.transport
-                .call<unknown[]>('account.list', {})
-                .catch(() => [] as unknown[])
-              return buildAccountsSnapshotFromRaw(normalizeRawAccounts(raw))
+              const bridgeRes = await handleAccountsExtendedRpc(
+                'accounts.list',
+                p,
+                this.transport
+              )
+              if (bridgeRes && bridgeRes.ok) {
+                return bridgeRes.result
+              }
+              throw new Error(
+                bridgeRes && !bridgeRes.ok ? bridgeRes.error.message : 'accounts.list failed'
+              )
             },
             opts?.force === true
           )
           return ok(snapshot)
         }
-
-        case 'ssh.listTargetSummaries':
-          return ok({ targets: [] })
 
         case 'linear.status':
         case 'linear.readStatus':
@@ -2220,24 +2219,6 @@ export class HarpiaRuntimeClient {
           } catch {
             return ok({ connected: false, authenticated: false })
           }
-        }
-
-        case 'jira.status': {
-          const configs = await this.transport
-            .call<Array<Record<string, unknown>>>('connector.config.list', {})
-            .catch(() => [] as Array<Record<string, unknown>>)
-          const matching = (Array.isArray(configs) ? configs : []).filter(
-            (c) => String(c.provider ?? '').toLowerCase() === 'jira'
-          )
-          return ok({
-            connected: matching.length > 0,
-            authenticated: matching.length > 0,
-            sites: matching.map((c) => ({
-              id: String(c.id ?? ''),
-              name: String(c.label ?? 'Jira'),
-              url: typeof c.baseUrl === 'string' ? c.baseUrl : ''
-            }))
-          })
         }
 
         case 'agentCliUpdate.check':
@@ -2934,9 +2915,6 @@ export class HarpiaRuntimeClient {
           return ok({ ok: true })
         }
 
-        case 'hostedReview.forBranch':
-          return ok({ review: null, readOutcome: 'none' })
-
         case 'session.tabs.createTerminal': {
           const wsId = this.resolveWorkspaceId(p.worktree ?? p.worktreeId)
           const wsObj = wsId ? this.workspaceById.get(wsId) : undefined
@@ -3414,9 +3392,6 @@ export class HarpiaRuntimeClient {
             })
           return ok(limit !== undefined ? relPaths.slice(0, limit) : relPaths)
         }
-
-        case 'github.prForBranch':
-          return ok(null)
 
         case 'settings.get': {
           const merged = await this.getSettingsEntriesCached(opts?.force === true)

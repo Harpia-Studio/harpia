@@ -921,6 +921,20 @@ impl Drop for BrowserCdpBridge {
                     );
                 }
             }
+            // Reap killed browser children briefly so profile directories are not still written to on exit.
+            let deadline = std::time::Instant::now() + Duration::from_millis(500);
+            while std::time::Instant::now() < deadline {
+                let mut any_alive = false;
+                for managed in list.iter_mut() {
+                    if matches!(managed.child.try_wait(), Ok(None)) {
+                        any_alive = true;
+                    }
+                }
+                if !any_alive {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
             list.clear();
         }
     }

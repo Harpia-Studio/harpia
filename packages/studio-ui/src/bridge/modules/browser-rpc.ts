@@ -576,14 +576,24 @@ async function readSettingJson<T>(
   fallback: T
 ): Promise<T> {
   try {
-    const raw = await transport.call<unknown>('settings.get', { key })
+    const raw = await transport.call<{ entries?: Record<string, unknown> } | unknown>('settings.get', {
+      keys: [key]
+    })
     if (raw === null || raw === undefined) {
       return fallback
     }
-    if (typeof raw === 'string') {
-      return JSON.parse(raw) as T
+    const entries =
+      typeof raw === 'object' && raw !== null && 'entries' in raw
+        ? (raw as { entries?: Record<string, unknown> }).entries
+        : undefined
+    const value = entries ? entries[key] : raw
+    if (value === null || value === undefined) {
+      return fallback
     }
-    return raw as T
+    if (typeof value === 'string') {
+      return JSON.parse(value) as T
+    }
+    return value as T
   } catch {
     return fallback
   }

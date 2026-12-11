@@ -272,7 +272,106 @@ for (const rel of preloadApiFiles) {
   }
 }
 
-// 6. Check Tauri bundle includes harpia-cli sidecar
+// 6. Axis 1B: Field-level SentKeys \ AcceptedKeys check for BOTH typed protocol structs AND manual-param Rust handlers
+function snakeToCamel(s) {
+  return s.replace(/_([a-z0-9])/g, (_, ch) => ch.toUpperCase())
+}
+
+// Parse Rust structs across harpia-protocol, harpia-core, harpia-vault
+const structFieldMap = new Map() // StructName -> { fields: Set<string>, hasFlatten: boolean }
+const rustStructFiles = [
+  ...walk('crates/harpia-protocol/src', ['.rs']),
+  ...walk('crates/harpia-core/src', ['.rs']),
+  ...walk('crates/harpia-vault/src', ['.rs'])
+]
+for (const rel of rustStructFiles) {
+  const src = read(rel)
+  for (const sm of src.matchAll(/pub\s+struct\s+([A-Za-z0-9_]+)\s*\{([\s\S]*?)^\}/gm)) {
+    const name = sm[1]
+    const body = sm[2]
+    const fields = new Set()
+    const hasFlatten = /#\[serde\([^)]*flatten/.test(body)
+    for (const fm of body.matchAll(/(?:#\[serde\([^\]]*\)\]\s*)*pub\s+([a-zA-Z0-9_]+)\s*:/g)) {
+      const raw = fm[1]
+      fields.add(raw)
+      fields.add(snakeToCamel(raw))
+    }
+    for (const am of body.matchAll(/(?:rename|alias)\s*=\s*"([a-zA-Z0-9_-]+)"/g)) {
+      fields.add(am[1])
+    }
+    structFieldMap.set(name, { fields, hasFlatten })
+  }
+}
+
+const handlerAcceptedKeys = new Map()
+for (const rel of rustCoreFiles) {
+  if (rel.endsWith('/agent_control.rs')) continue
+  const src = read(rel)
+  const arms = [...src.matchAll(/^\s*"([a-zA-Z0-9_.-]+)"\s*=>/gm)]
+  for (let i = 0; i < arms.length; i++) {
+    const op = arms[i][1]
+    if (handlerAcceptedKeys.has(op)) continue
+    const start = arms[i].index
+    const end = i + 1 < arms.length ? Math.min(arms[i + 1].index, start + 3500) : Math.min(src.length, start + 3500)
+    const body = src.slice(start, end)
+    // Case A: Typed struct deserialization via handle_m7_rpc::<...::StructName, _>
+    const typedMatch = body.match(/handle_m7_rpc::<(?:[a-zA-Z0-9_]+::)*([A-Z][A-Za-z0-9_]+)\s*,/)
+    if (typedMatch && typedMatch[1] !== 'Value') {
+      const info = structFieldMap.get(typedMatch[1])
+      if (info && !info.hasFlatten) {
+        handlerAcceptedKeys.set(op, {
+          accepted: info.fields,
+          location: `${rel}:${lineOf(src, start)} (${typedMatch[1]})`
+        })
+        continue
+      }
+    }
+    // Case B: Manual .get("key") extraction without forwarding raw params to another function
+    const usesManualGet = /\.get\(\s*"[a-zA-Z0-9_-]+"\s*\)/.test(body)
+    const forwardsRawParams = /from_value|dispatch_|params\.clone\(\)|&req\.params|&params\b|req\.params\b(?!\.get)/.test(body)
+    if (usesManualGet && !forwardsRawParams) {
+      const accepted = new Set([...body.matchAll(/"([a-zA-Z0-9_-]+)"/g)].map((m) => m[1]))
+      if (body.includes('resolve_git_repo_path')) {
+        for (const k of ['workspaceId', 'repoPath', 'worktreePath', 'path']) accepted.add(k)
+      }
+      handlerAcceptedKeys.set(op, { accepted, location: `${rel}:${lineOf(src, start)}` })
+    }
+  }
+}
+
+const fieldLevelDroppedKeys = []
+const excludedFieldDrift = new Set(allowlist.excludedFieldDriftKeys || [])
+const literalCallObjRe =
+  /\btransport\.call\s*(?:<[\s\S]{0,140}?>)?\s*\(\s*['"]([a-zA-Z0-9_.-]+)['"]\s*,\s*\{([^{}]{1,600})\}/g
+for (const rel of tsBridgeAndAppFiles) {
+  const src = read(rel)
+  for (const m of src.matchAll(literalCallObjRe)) {
+    const op = m[1]
+    const objBody = m[2]
+    const handler = handlerAcceptedKeys.get(op)
+    if (!handler || objBody.includes('...')) continue
+    const cleaned = objBody
+      .replace(/\/\/[^\n]*/g, '')
+      .replace(/'(?:\\.|[^'\\])*'/g, "''")
+      .replace(/"(?:\\.|[^"\\])*"/g, '""')
+    const sentKeys = []
+    for (const part of cleaned.split(',')) {
+      const km = part.trim().match(/^([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(?::|$)/)
+      if (km) sentKeys.push(km[1])
+    }
+    const dropped = sentKeys.filter((k) => !handler.accepted.has(k) && !excludedFieldDrift.has(`${op}:${k}`))
+    if (dropped.length > 0) {
+      fieldLevelDroppedKeys.push({
+        operation: op,
+        caller: `${rel}:${lineOf(src, m.index)}`,
+        handler: handler.location,
+        droppedKeys: dropped
+      })
+    }
+  }
+}
+
+// 7. Check Tauri bundle includes harpia-cli sidecar
 const tauriConf = JSON.parse(read('apps/desktop/src-tauri/tauri.conf.json'))
 const externalBins = tauriConf?.bundle?.externalBin || []
 const hasCliSidecar = Array.isArray(externalBins) && externalBins.some((b) => String(b).includes('harpia'))
@@ -285,6 +384,7 @@ const summary = {
   unallowlistedUnsupported: unallowlistedUnsupported.length,
   missingProxyFallback: missingProxyFallback.length,
   webOnlyRejectsInUnoverriddenFiles: webOnlyRejectsInUnoverriddenFiles.length,
+  fieldLevelDroppedKeys: fieldLevelDroppedKeys.length,
   hasCliSidecar
 }
 
@@ -295,6 +395,7 @@ const totalGap =
   summary.unallowlistedUnsupported +
   summary.missingProxyFallback +
   summary.webOnlyRejectsInUnoverriddenFiles +
+  summary.fieldLevelDroppedKeys +
   (summary.hasCliSidecar ? 0 : 1)
 
 const reportOnly = process.argv.includes('--report')
@@ -310,7 +411,8 @@ if (reportOnly) {
         unallowlistedStaticStubs,
         unallowlistedUnsupported,
         missingProxyFallback,
-        webOnlyRejectsInUnoverriddenFiles
+        webOnlyRejectsInUnoverriddenFiles,
+        fieldLevelDroppedKeys
       },
       null,
       2
@@ -321,7 +423,7 @@ if (reportOnly) {
 
 if (totalGap === 0) {
   console.log(
-    `OK check:mvp-surface (Gap = 0): ${summary.rustHandlersTotal} Rust handlers, 0 phantom calls, 0 unhandled UI RPCs, 0 static stubs, 0 unsupported, 0 missing proxies, 0 unoverridden web-only rejects, CLI sidecar bundled.`
+    `OK check:mvp-surface (Gap = 0): ${summary.rustHandlersTotal} Rust handlers, 0 phantom calls, 0 unhandled UI RPCs, 0 static stubs, 0 unsupported, 0 missing proxies, 0 unoverridden web-only rejects, 0 dropped request keys, CLI sidecar bundled.`
   )
   process.exit(0)
 }
@@ -335,5 +437,7 @@ if (unallowlistedUnsupported.length) console.error('Explicit unsupported RPCs:',
 if (missingProxyFallback.length) console.error('Missing Proxy fallback namespaces:', missingProxyFallback)
 if (webOnlyRejectsInUnoverriddenFiles.length)
   console.error('Web-only rejects in unoverridden namespaces:', webOnlyRejectsInUnoverriddenFiles.slice(0, 15))
+if (fieldLevelDroppedKeys.length)
+  console.error('Axis 1B dropped request keys:', fieldLevelDroppedKeys.slice(0, 20))
 if (!hasCliSidecar) console.error('Missing harpia-cli sidecar in apps/desktop/src-tauri/tauri.conf.json bundle.externalBin')
 process.exit(2)

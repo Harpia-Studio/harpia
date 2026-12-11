@@ -20,13 +20,16 @@
     "brand:ascii": "node scripts/generate-brand.mjs --ascii",
     "typecheck": "pnpm -r --workspace-concurrency=1 --if-present typecheck",
     "test:ts": "pnpm -r --if-present test",
+    "test:roundtrip": "pnpm --filter @harpia/studio-ui exec vitest run src/bridge/real-boundary-roundtrip.test.ts",
+    "behavior:check": "node scripts/behavior-contract/behavior-contract.mjs check --contract=behavior-contracts",
+    "behavior:prove": "node scripts/behavior-contract/behavior-contract.mjs prove --contract=behavior-contracts",
     "test:e2e:interactive": "node scripts/e2e/interactive-prod-e2e.mjs",
     "test:rust": "cargo test --workspace",
     "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
     "license:check": "node scripts/check-licenses.mjs",
     "license:self-test": "node scripts/check-licenses.mjs --self-test",
     "check:mvp-surface": "node scripts/check-mvp-surface.mjs",
-    "verify": "pnpm lint:rust && pnpm test:rust && pnpm typecheck && pnpm test:ts && pnpm build:web && pnpm build:desktop:frontend && pnpm license:check && pnpm check:mvp-surface"
+    "verify": "pnpm lint:rust && pnpm test:rust && pnpm typecheck && pnpm test:ts && pnpm build:web && pnpm build:desktop:frontend && pnpm license:check && pnpm check:mvp-surface && pnpm behavior:check"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.0",

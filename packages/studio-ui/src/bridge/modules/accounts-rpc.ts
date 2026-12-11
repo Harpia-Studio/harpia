@@ -63,7 +63,10 @@ import {
   buildEmptyCodexAccountsState,
   type HarpiaProviderAccountsSnapshot
 } from '../harpia-rpc-contracts'
-import type { RuntimeRpcResponse } from '../harpia-runtime-rpc-extended'
+import {
+  normalizeRawAccounts,
+  type RuntimeRpcResponse
+} from '../harpia-runtime-rpc-extended'
 
 export const DESKTOP_API_NAMESPACES = [
   'claudeAccounts',
@@ -394,9 +397,13 @@ async function fetchFullAccountsSnapshot(
   ])
 
   if (bridgeRes && isStructuredSnapshot(bridgeRes)) {
+    const antigravity = isStructuredAntigravityState(bridgeRes.antigravity)
+      ? bridgeRes.antigravity
+      : buildAntigravityAccountStateFromRaw([])
     return {
       claude: bridgeRes.claude,
       codex: bridgeRes.codex,
+      antigravity,
       rateLimits: normalizeRateLimitState(bridgeRes.rateLimits, liveWindows)
     }
   }
@@ -404,7 +411,9 @@ async function fetchFullAccountsSnapshot(
   const rawAccounts = await transport
     .call<unknown[]>('account.list', {})
     .catch(() => [] as unknown[])
-  const fallback = buildAccountsSnapshotFromRaw(normalizeRawAccountArray(rawAccounts))
+  const fallback = buildAccountsSnapshotFromRaw(
+    normalizeRawAccounts(normalizeRawAccountArray(rawAccounts))
+  )
   return {
     ...fallback,
     rateLimits: normalizeRateLimitState(fallback.rateLimits, liveWindows)
@@ -1150,9 +1159,15 @@ export function createDesktopAccountsApis(
         const liveWindows = await fetchLiveRateLimitWindows(transport)
         const rateLimits = normalizeRateLimitState(resp.result.rateLimits, liveWindows)
         publishRateLimits(rateLimits)
+        const antigravity = isStructuredAntigravityState(
+          (resp.result as Record<string, unknown>).antigravity
+        )
+          ? ((resp.result as Record<string, unknown>).antigravity as AntigravityAccountState)
+          : buildAntigravityAccountStateFromRaw([])
         return {
           claude: resp.result.claude,
           codex: resp.result.codex,
+          antigravity,
           rateLimits
         }
       }

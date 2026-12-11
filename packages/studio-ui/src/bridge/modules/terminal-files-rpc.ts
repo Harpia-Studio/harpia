@@ -1981,6 +1981,32 @@ export function createDesktopTerminalAndFsApis(
     },
     requestClose: () => {
       void tauriInvoke('harpia_window_close')?.catch(() => {})
+    },
+    getJiraQuickFilters: async () => {
+      const res = await runtimeClient.call<unknown>('ui.getJiraQuickFilters', {})
+      if (res.ok && res.result) return res.result as never
+      return { statuses: [] } as never
+    },
+    setJiraQuickFilters: async (state: unknown) => {
+      const res = await runtimeClient.call<unknown>(
+        'ui.setJiraQuickFilters',
+        asRecord(state)
+      )
+      if (res.ok && res.result) return res.result as never
+      return state as never
+    },
+    getJiraSavedFilters: async () => {
+      const res = await runtimeClient.call<unknown>('ui.getJiraSavedFilters', {})
+      if (res.ok && res.result) return res.result as never
+      return { filters: [], activeFilterId: null } as never
+    },
+    setJiraSavedFilters: async (state: unknown) => {
+      const res = await runtimeClient.call<unknown>(
+        'ui.setJiraSavedFilters',
+        asRecord(state)
+      )
+      if (res.ok && res.result) return res.result as never
+      return state as never
     }
   })
 

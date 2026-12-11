@@ -605,12 +605,11 @@ export function createDesktopCliVaultOverrides(
         .filter((item): item is AgentSecretApprovalRequest => item !== null)
     },
 
-    respondApproval: async (args: { id: string; allowed: boolean }) => {
+    respondApproval: async (args: { id: string; allowed: boolean; scope?: 'once' | 'session' | 'project-permanent' | 'global-permanent' }) => {
       try {
         await transport.call('policy.approval.resolve', {
-          id: args.id,
-          decision: args.allowed ? 'allow_once' : 'deny',
-          allowed: Boolean(args.allowed)
+          approvalId: args.id,
+          resolution: args.allowed ? (args.scope ?? 'once') : 'deny'
         })
         return true
       } catch {
@@ -734,8 +733,7 @@ export function createDesktopCliVaultOverrides(
         const saved = await transport.call<CliProfileMeta & Record<string, unknown>>(
           'vault.cli.resync',
           {
-            id: args.id,
-            removeSourceAfterImport: Boolean(args.removeSourceAfterImport)
+            id: args.id
           }
         )
         return { ok: true as const, entry: mapCliProfileToEntry(saved) }

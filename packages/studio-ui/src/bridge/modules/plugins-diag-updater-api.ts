@@ -861,8 +861,8 @@ export function createDesktopPluginsDiagUpdaterApis(
     consent: async (args) => {
       await transport.call('plugin.consent', {
         pluginId: args.pluginKey,
-        approved: args.decision === 'approve',
-        fingerprint: args.reviewedFingerprint
+        capability: 'read-workspace',
+        granted: args.decision === 'approve'
       })
       emitPluginsChanged()
       return listInstalledPlugins()

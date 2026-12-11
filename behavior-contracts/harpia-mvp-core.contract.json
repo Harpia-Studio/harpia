@@ -1,0 +1,247 @@
+{
+  "feature": "harpia-mvp-core-roundtrip",
+  "root": "..",
+  "dimensions": [
+    {
+      "id": "bridge_entrypoints",
+      "extractor": "regex",
+      "files": [
+        "packages/studio-ui/src/bridge/harpia-agent-sessions.ts",
+        "packages/studio-ui/src/bridge/modules/accounts-rpc.ts",
+        "packages/studio-ui/src/bridge/modules/browser-rpc.ts",
+        "packages/studio-ui/src/bridge/modules/desktop-cli-and-vault-api.ts",
+        "packages/studio-ui/src/bridge/modules/extras-api.ts",
+        "packages/studio-ui/src/bridge/modules/git-advanced-rpc.ts",
+        "packages/studio-ui/src/bridge/modules/github-rpc.ts",
+        "packages/studio-ui/src/bridge/modules/orchestration-vault-rpc.ts",
+        "packages/studio-ui/src/bridge/modules/plugins-diag-updater-api.ts",
+        "packages/studio-ui/src/bridge/modules/ssh-and-trackers-rpc.ts",
+        "packages/studio-ui/src/bridge/modules/terminal-files-rpc.ts",
+        "packages/studio-ui/src/bridge/modules/workspace-and-stats-rpc.ts"
+      ],
+      "pattern": "export (?:async )?function (handle[A-Z][A-Za-z0-9_]+|createDesktop[A-Z][A-Za-z0-9_]+)",
+      "template": "$1",
+      "minCount": 20,
+      "canary": "handleGitAdvancedRpc"
+    }
+  ],
+  "runners": {
+    "vitest": {
+      "timeoutSeconds": 90,
+      "run": [
+        "node",
+        "node_modules/vitest/vitest.mjs",
+        "run",
+        "--config",
+        "packages/studio-ui/vitest.config.ts",
+        "--reporter=json",
+        "--outputFile={report}",
+        "{files}"
+      ],
+      "filter": ["-t", "{pattern}"]
+    }
+  },
+  "rules": [],
+  "claims": [
+    {
+      "id": "vault-cli-and-apikey-roundtrip",
+      "polarity": "positive",
+      "statement": "CLI vault and API key CRUD, rename keeping env, secret reveal, and metadata-only update round-trip cleanly against real Rust harpia-core.",
+      "covers": [
+        "bridge_entrypoints:createDesktopCliApi",
+        "bridge_entrypoints:createDesktopCliVaultOverrides",
+        "bridge_entrypoints:createDesktopApiKeysOverrides"
+      ],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/modules/desktop-cli-and-vault-api.ts",
+        "find": "if (res && typeof res.value === 'string' && res.value.length > 0) {\n          return { ok: true as const, value: res.value, note: res.note ?? '' }\n        }",
+        "replace": "if (false && res) {\n          return { ok: true as const, value: '', note: '' }\n        }"
+      }
+    },
+    {
+      "id": "vault-bulk-import-and-shield-roundtrip",
+      "polarity": "positive",
+      "statement": "Bulk dotenv import across global/project/folder scopes, Hybrid Shield mode toggling, Cursor hooks schema inference, and real sandbox homePathOptions round-trip cleanly.",
+      "covers": ["bridge_entrypoints:createDesktopCliVaultOverrides"],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/modules/desktop-cli-and-vault-api.ts",
+        "find": "return buildShieldStatus(sandboxRes, shieldModeRes)",
+        "replace": "return { available: false, enabled: false, backend: 'none', platform: detectDesktopPlatform(), pidIsolation: false, hiddenPaths: [], homePathOptions: [] }"
+      }
+    },
+    {
+      "id": "global-rules-home-conflict",
+      "polarity": "negative",
+      "statement": "Global rules link syncs real $HOME files, detects external edits as conflict, and refuses overwrite when onConflict is refuse.",
+      "covers": [],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/harpia-runtime-client.ts",
+        "find": "const refusedConflict =\n            conflictPolicy === 'refuse' &&",
+        "replace": "const refusedConflict =\n            false && conflictPolicy === 'refuse' &&"
+      }
+    },
+    {
+      "id": "ai-memory-dryrun-and-archive",
+      "polarity": "negative",
+      "statement": "AI memory project-filtered export creates a real .tar.gz archive file, dryRun import previews without writing SQLite rows, and config persists.",
+      "covers": [],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/harpia-runtime-rpc-extended.ts",
+        "find": "const dryRun = Boolean(p.dryRun)",
+        "replace": "const dryRun = false"
+      }
+    },
+    {
+      "id": "builtin-skills-real-and-delete",
+      "polarity": "positive",
+      "statement": "Built-in skills install substantive SKILL.md guides (>100 bytes) and previewDelete/delete remove them from disk through the TS bridge.",
+      "covers": ["bridge_entrypoints:handleSkillsAndUpdaterRpc"],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/modules/plugins-diag-updater-api.ts",
+        "find": "const canDelete = preview.canDelete !== false",
+        "replace": "const canDelete = false"
+      }
+    },
+    {
+      "id": "wakatime-apikey-and-relay",
+      "polarity": "positive",
+      "statement": "WakaTime API key reports apiKeySource === 'orca', relay config persists across reads, and clearing removes the key.",
+      "covers": [],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/harpia-runtime-rpc-extended.ts",
+        "find": "apiKeySource: hasApiKey ? 'orca' : 'none',",
+        "replace": "apiKeySource: hasApiKey ? 'vault' : 'none',"
+      }
+    },
+    {
+      "id": "multi-repo-and-workspace-space",
+      "polarity": "positive",
+      "statement": "Multi-repo scanning, worktree lifecycle, workspaceSpace.analyze, artifacts CRUD, usage.call, and layout.subscribe round-trip cleanly.",
+      "covers": [
+        "bridge_entrypoints:createDesktopWorkspaceSpaceApi",
+        "bridge_entrypoints:handleArtifactsAndStatsRpc"
+      ],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/modules/workspace-and-stats-rpc.ts",
+        "find": "transport.call<WorkspaceSpaceReport>('workspace.spaceAnalysis', {}),",
+        "replace": "Promise.reject(new Error('mutant-disabled-space-analysis')),"
+      }
+    },
+    {
+      "id": "accounts-and-ratelimits-roundtrip",
+      "polarity": "positive",
+      "statement": "Accounts list/subscribe return full provider snapshots including antigravity and rateLimits, and managed account mutations persist.",
+      "covers": [
+        "bridge_entrypoints:handleAccountsExtendedRpc",
+        "bridge_entrypoints:createDesktopAccountsApis"
+      ],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/modules/accounts-rpc.ts",
+        "find": "case 'accounts.list': {\n      try {\n        const snapshot = await fetchFullAccountsSnapshot(transport, p)\n        return ok(snapshot)",
+        "replace": "case 'accounts.list': {\n      try {\n        return ok({ claude: { accounts: [] }, codex: { accounts: [] } })"
+      }
+    },
+    {
+      "id": "chat-advanced-and-attachments",
+      "polarity": "positive",
+      "statement": "Native chat chunked attachment upload/commit/read/readTextChunk and thread compact/rename/outline/models/close/delete round-trip cleanly.",
+      "covers": ["bridge_entrypoints:createDesktopNativeChatApi"],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/harpia-agent-sessions.ts",
+        "find": "const res = (await this.transport.call('chat.attachment.uploadCommit', {\n      uploadId: String(params.uploadId ?? '')\n    })) as Record<string, unknown>",
+        "replace": "const res = { ok: false, path: '' } as Record<string, unknown>"
+      }
+    },
+    {
+      "id": "git-advanced-real-repo",
+      "polarity": "positive",
+      "statement": "Real git merge conflict detection, conflict resolution, merge completion, cherry-pick, revert, diffs, and commit/PR generation work against a live repo.",
+      "covers": [
+        "bridge_entrypoints:handleGitAdvancedRpc",
+        "bridge_entrypoints:createDesktopGitOverrides",
+        "bridge_entrypoints:handleGithubAndHostedReviewRpc",
+        "bridge_entrypoints:createDesktopGithubApis"
+      ],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/modules/git-advanced-rpc.ts",
+        "find": "return ok(normalizeConflictOperation(rawOp))",
+        "replace": "return ok('unknown' as GitConflictOperation)"
+      }
+    },
+    {
+      "id": "terminal-ports-files-clipboard",
+      "polarity": "positive",
+      "statement": "Clipboard PNG persistence, JSON formatting, terminal artifacts, and loopback-only workspacePorts.probePage round-trip cleanly with SSRF protection.",
+      "covers": [
+        "bridge_entrypoints:handleTerminalAndFilesRpc",
+        "bridge_entrypoints:createDesktopTerminalAndFsApis"
+      ],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/modules/terminal-files-rpc.ts",
+        "find": "const reachable = Boolean(raw.reachable)\n        const statusCode = typeof raw.statusCode === 'number' ? raw.statusCode : null",
+        "replace": "const reachable = false\n        const statusCode = null"
+      }
+    },
+    {
+      "id": "orchestration-dock-and-aivault",
+      "polarity": "positive",
+      "statement": "Orchestration worker dock read/subscribe/ack/stop and aiVault session discovery, prompt, resume, handoff, and disk deletion round-trip cleanly.",
+      "covers": [
+        "bridge_entrypoints:handleOrchestrationAndAiVaultRpc",
+        "bridge_entrypoints:createDesktopAiVaultApi"
+      ],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/modules/orchestration-vault-rpc.ts",
+        "find": "const raw = await transport.call<Record<string, unknown>>('aiVault.deleteSession', {\n          agent: args.agent,\n          filePath: args.filePath,\n          ...(args.sessionId ? { sessionId: args.sessionId } : {})\n        })",
+        "replace": "const raw = { outcome: 'failed', error: 'mutant' } as Record<string, unknown>"
+      }
+    },
+    {
+      "id": "plugins-diagnostics-crash-updater",
+      "polarity": "positive",
+      "statement": "Crash report recording/dismissal, diagnostics bundle creation/deletion, updater version/instructions, plugin consent, and approval resolution round-trip cleanly.",
+      "covers": ["bridge_entrypoints:createDesktopPluginsDiagUpdaterApis"],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/modules/plugins-diag-updater-api.ts",
+        "find": "const res = asRecord(await transport.call<unknown>('crashReports.recordRendererError', args))",
+        "replace": "const res = asRecord({ report: null, deduped: false })"
+      }
+    },
+    {
+      "id": "block3-browser-ssh-trackers-voice-notebook-extras",
+      "polarity": "positive",
+      "statement": "Embedded CDP browser, SSH targets CRUD, Jira/GitLab/Bitbucket trackers, speech dictation, emulator/google, Python notebook execution, and desktop extras round-trip cleanly.",
+      "covers": [
+        "bridge_entrypoints:handleBrowserCdpRpc",
+        "bridge_entrypoints:createDesktopBrowserApi",
+        "bridge_entrypoints:handleSshAndTrackersRpc",
+        "bridge_entrypoints:createDesktopSshAndTrackersApis",
+        "bridge_entrypoints:handleExtrasRpc",
+        "bridge_entrypoints:createDesktopExtrasApis"
+      ],
+      "proof": { "runner": "vitest", "file": "packages/studio-ui/src/bridge/real-boundary-roundtrip.test.ts" },
+      "control": {
+        "file": "packages/studio-ui/src/bridge/modules/extras-api.ts",
+        "find": "const frames = Array.isArray(res.frames) ? (res.frames as KernelFrame[]) : []",
+        "replace": "const frames: KernelFrame[] = []"
+      }
+    }
+  ],
+  "exclusions": [],
+  "knownGaps": [],
+  "pendingClaims": [],
+  "ceilings": { "knownGaps": 0, "waivedControls": 0, "pendingClaims": 0 }
+}

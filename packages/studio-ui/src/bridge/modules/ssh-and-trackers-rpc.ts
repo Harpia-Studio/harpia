@@ -390,8 +390,8 @@ export async function handleSshAndTrackersRpc(
     }
   }
 
-  // --- Jira filters (`ui.*Jira*`) ---
-  if (method === 'ui.getJiraQuickFilters') {
+  // --- Jira filters (`ui.*Jira*` and `jira.*QuickFilters` / `jira.*SavedFilters`) ---
+  if (method === 'ui.getJiraQuickFilters' || method === 'jira.getQuickFilters') {
     try {
       const raw = await transport.call<unknown>('jira.ext.getQuickFilters', {})
       return ok(normalizeJiraQuickFilterPayload(raw))
@@ -400,7 +400,7 @@ export async function handleSshAndTrackersRpc(
     }
   }
 
-  if (method === 'ui.setJiraQuickFilters') {
+  if (method === 'ui.setJiraQuickFilters' || method === 'jira.setQuickFilters') {
     try {
       const raw = await transport.call<unknown>('jira.ext.setQuickFilters', p)
       return ok(normalizeJiraQuickFilterPayload(raw))
@@ -409,7 +409,7 @@ export async function handleSshAndTrackersRpc(
     }
   }
 
-  if (method === 'ui.getJiraSavedFilters') {
+  if (method === 'ui.getJiraSavedFilters' || method === 'jira.getSavedFilters') {
     try {
       const raw = await transport.call<unknown>('jira.ext.getSavedFilters', {})
       return ok(normalizeJiraSavedFilterPayload(raw))

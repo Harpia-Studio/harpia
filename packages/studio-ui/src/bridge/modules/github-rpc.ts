@@ -757,7 +757,7 @@ export function createDesktopGithubApis(
       try {
         const res = await transport.call<{ entries?: Record<string, unknown> } | Record<string, unknown>>(
           'settings.get',
-          { key: GITHUB_CACHE_SETTINGS_KEY }
+          { keys: [GITHUB_CACHE_SETTINGS_KEY] }
         )
         const rec = asRecord(res)
         const entries = asRecord(rec.entries ?? rec)

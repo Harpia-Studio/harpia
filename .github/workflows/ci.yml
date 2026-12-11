@@ -24,6 +24,8 @@ jobs:
       - run: pnpm build:web
       - run: pnpm build:desktop:frontend
       - run: pnpm check:mvp-surface
+      - run: pnpm behavior:check
+      - run: node --test scripts/behavior-contract/behavior-contract.test.mjs
 
   rust:
     name: Rust (${{ matrix.os }})

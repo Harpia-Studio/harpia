@@ -20,6 +20,7 @@ import type {
 export type HarpiaProviderAccountsSnapshot = {
   claude: ClaudeRateLimitAccountsState
   codex: CodexRateLimitAccountsState
+  antigravity: AntigravityAccountState
   rateLimits: RateLimitState
 }
 
@@ -43,6 +44,7 @@ export function buildEmptyAccountsSnapshot(): HarpiaProviderAccountsSnapshot {
   return {
     claude: buildEmptyClaudeAccountsState(),
     codex: buildEmptyCodexAccountsState(),
+    antigravity: buildAntigravityAccountStateFromRaw([]),
     rateLimits: createEmptyRateLimitState()
   }
 }
