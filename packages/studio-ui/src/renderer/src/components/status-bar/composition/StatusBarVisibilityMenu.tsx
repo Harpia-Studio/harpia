@@ -12,6 +12,7 @@ import {
 import { ShortcutKeyCombo } from '@/components/ui/ShortcutKeyCombo'
 import { useShortcutKeyComboDetails } from '@/lib/keyboard/useShortcutLabel'
 import { togglePluginsSettings } from '@/components/settings/navigation/open-plugins-settings'
+import { HARPIA_MVP_FEATURES } from '@/components/settings/redesign/harpia-mvp-features'
 import { shouldShowPluginsStatusSegment } from '@/components/app-rail/plugins-rail-page-visibility'
 import { isPairedWebClientWindow } from '@/app-shell/chrome/desktop-window-chrome'
 import { useAppStore } from '@/store/index'
@@ -248,13 +249,15 @@ export function StatusBarVisibilityMenu({
           <GitCommitHorizontal className="size-3.5" />
           {t('editor.gitBlame.statusBarItem', 'Git Blame')}
         </DropdownMenuCheckboxItem>
-        <DropdownMenuCheckboxItem
-          checked={statusBarItems.includes('wakatime')}
-          onCheckedChange={() => toggleStatusBarItem('wakatime')}
-        >
-          <Clock className="size-3.5" />
-          {t('wakatime.title', 'WakaTime')}
-        </DropdownMenuCheckboxItem>
+        {HARPIA_MVP_FEATURES.wakatime ? (
+          <DropdownMenuCheckboxItem
+            checked={statusBarItems.includes('wakatime')}
+            onCheckedChange={() => toggleStatusBarItem('wakatime')}
+          >
+            <Clock className="size-3.5" />
+            {t('wakatime.title', 'WakaTime')}
+          </DropdownMenuCheckboxItem>
+        ) : null}
         {showPlugins ? (
           <>
             <DropdownMenuSeparator />

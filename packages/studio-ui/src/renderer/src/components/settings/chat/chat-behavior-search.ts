@@ -92,7 +92,7 @@ export const getChatBehaviorEntriesByKey = createLocalizedCatalog(() => ({
     ),
     description: translate(
       'components.settings.nativeChat.autoCompactCopy',
-      'Automatically runs /compact after a turn finishes once a chat reaches the configured token threshold, keeping the prompt cache warm and avoiding higher context pricing tiers.'
+      'Automatically runs /compact after a turn finishes once a chat reaches the configured context utilization threshold, keeping the prompt cache warm and avoiding higher context pricing tiers.'
     ),
     keywords: [
       ...translateSearchKeyword(

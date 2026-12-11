@@ -182,7 +182,7 @@ export function HarpiaHubModal(): React.JSX.Element | null {
           return
         }
         if (!name.trim()) {
-          const msg = 'Enter your name (e.g. Kermit) to join the team'
+          const msg = 'Enter your name to join the team'
           setFormError(msg)
           toast.error(msg)
           return
@@ -522,7 +522,7 @@ export function HarpiaHubModal(): React.JSX.Element | null {
                           required
                           value={name}
                           onChange={(e) => setName(e.target.value)}
-                          placeholder="Kermit"
+                          placeholder="Your name"
                           className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs focus:border-[#D9531E] focus:outline-none"
                         />
                       </label>
@@ -532,7 +532,7 @@ export function HarpiaHubModal(): React.JSX.Element | null {
                           type="text"
                           value={handle}
                           onChange={(e) => setHandle(e.target.value)}
-                          placeholder="kermit"
+                          placeholder="teammate"
                           className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs focus:border-[#D9531E] focus:outline-none"
                         />
                       </label>
@@ -591,7 +591,7 @@ export function HarpiaHubModal(): React.JSX.Element | null {
                             required
                             value={identifier}
                             onChange={(e) => setIdentifier(e.target.value)}
-                            placeholder="kermit"
+                            placeholder="teammate"
                             className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs focus:border-[#D9531E] focus:outline-none"
                           />
                         </label>
@@ -625,7 +625,7 @@ export function HarpiaHubModal(): React.JSX.Element | null {
                             required
                             value={name}
                             onChange={(e) => setName(e.target.value)}
-                            placeholder="Joao"
+                            placeholder="Your name"
                             className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs focus:border-[#D9531E] focus:outline-none"
                           />
                         </label>
@@ -636,7 +636,7 @@ export function HarpiaHubModal(): React.JSX.Element | null {
                             required
                             value={handle}
                             onChange={(e) => setHandle(e.target.value)}
-                            placeholder="joao"
+                            placeholder="owner"
                             className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs focus:border-[#D9531E] focus:outline-none"
                           />
                         </label>
@@ -749,7 +749,7 @@ export function HarpiaHubModal(): React.JSX.Element | null {
                         type="text"
                         value={hostOwnerName}
                         onChange={(e) => setHostOwnerName(e.target.value)}
-                        placeholder="Joao"
+                        placeholder="Your name"
                         className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs focus:border-[#D9531E] focus:outline-none"
                       />
                     </label>
@@ -759,7 +759,7 @@ export function HarpiaHubModal(): React.JSX.Element | null {
                         type="text"
                         value={hostOwnerHandle}
                         onChange={(e) => setHostOwnerHandle(e.target.value)}
-                        placeholder="joao"
+                        placeholder="owner"
                         className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs focus:border-[#D9531E] focus:outline-none"
                       />
                     </label>
@@ -977,7 +977,7 @@ export function HarpiaHubModal(): React.JSX.Element | null {
                         type="text"
                         value={inviteLabel}
                         onChange={(e) => setInviteLabel(e.target.value)}
-                        placeholder="Label (e.g. Kermit)"
+                        placeholder="Label (e.g. Teammate)"
                         className="col-span-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs focus:border-[#D9531E] focus:outline-none"
                       />
                       <select
@@ -1038,14 +1038,14 @@ export function HarpiaHubModal(): React.JSX.Element | null {
                         required
                         value={directName}
                         onChange={(e) => setDirectName(e.target.value)}
-                        placeholder="Full name (e.g. Kermit)"
+                        placeholder="Full name"
                         className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs"
                       />
                       <input
                         type="text"
                         value={directHandle}
                         onChange={(e) => setDirectHandle(e.target.value)}
-                        placeholder="Handle (e.g. kermit)"
+                        placeholder="Handle (e.g. teammate)"
                         className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs"
                       />
                       <input

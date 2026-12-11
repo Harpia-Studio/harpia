@@ -26,72 +26,225 @@ pub enum ShellConfigError {
     ParseFailed { format_name: String, detail: String },
 }
 
+/// Extracts the lowercased shell executable stem across Unix and Windows paths
+/// (e.g., `C:\Windows\...\powershell.exe` -> `powershell`, `/bin/zsh` -> `zsh`).
+pub fn normalize_shell_name(shell: &str) -> String {
+    let trimmed = shell.trim();
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    let lower = base.to_ascii_lowercase();
+    let stripped = lower.strip_suffix(".exe").unwrap_or(&lower);
+    if stripped.is_empty() {
+        "sh".to_owned()
+    } else {
+        stripped.to_owned()
+    }
+}
+
 /// Content-addressed shell integration script materializer (`zsh`, `bash`, `fish`, `pwsh`)
 /// injecting OSC 7 (CWD) and OSC 777/133 prompt-ready barriers.
 pub fn ensure_shell_integration_script(
     cache_dir: &Path,
     shell_name: &str,
 ) -> Result<PathBuf, std::io::Error> {
-    let (ext, body) = match shell_name {
+    let normalized = normalize_shell_name(shell_name);
+    let (ext, body) = match normalized.as_str() {
         "zsh" => (
             "zsh",
             r#"
-__harpia_precmd() {
-  printf '\033]7;file://%s%s\007' "${HOST:-localhost}" "$PWD"
-  printf '\033]133;A\007\033]777;harpia-ready\007'
-}
-autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd __harpia_precmd
+if [[ -z "${__HARPIA_ZSH_INTEGRATION_LOADED:-}" ]]; then
+  __HARPIA_ZSH_INTEGRATION_LOADED=1
+  __harpia_precmd() {
+    local __harpia_ec=$?
+    printf '\033]7;file://%s%s\007' "${HOST:-localhost}" "$PWD"
+    printf '\033]133;A\007\033]777;harpia-ready\007'
+    return "$__harpia_ec"
+  }
+  autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd __harpia_precmd
+fi
 "#,
         ),
         "fish" => (
             "fish",
             r#"
-function __harpia_prompt --on-event fish_prompt
-  printf '\033]7;file://%s%s\007' (hostname) "$PWD"
-  printf '\033]133;A\007\033]777;harpia-ready\007'
+if not set -q __HARPIA_FISH_INTEGRATION_LOADED
+  set -g __HARPIA_FISH_INTEGRATION_LOADED 1
+  function __harpia_prompt --on-event fish_prompt
+    set -l __harpia_ec $status
+    printf '\033]7;file://%s%s\007' (hostname) "$PWD"
+    printf '\033]133;A\007\033]777;harpia-ready\007'
+    return $__harpia_ec
+  end
 end
 "#,
         ),
         "pwsh" | "powershell" => (
             "ps1",
             r#"
-$esc = [char]27
-$bel = [char]7
-function global:prompt {
-  $p = (Get-Location).ProviderPath
-  Write-Host -NoNewline "$esc]7;file://localhost/$p$bel$esc]133;A$bel$esc]777;harpia-ready$bel"
-  return "PS $p> "
+if (-not $global:__harpia_prompt_wrapped) {
+  $global:__harpia_prompt_wrapped = $true
+  $global:__harpia_orig_prompt = $function:prompt
+  function global:prompt {
+    $__harpia_ec = $global:LASTEXITCODE
+    $esc = [char]27
+    $bel = [char]7
+    $p = (Get-Location).ProviderPath
+    $uriPath = ($p -replace '\\', '/').TrimStart('/')
+    Write-Host -NoNewline "$esc]7;file://localhost/$uriPath$bel$esc]133;A$bel$esc]777;harpia-ready$bel"
+    $global:LASTEXITCODE = $__harpia_ec
+    if ($null -ne $global:__harpia_orig_prompt) {
+      & $global:__harpia_orig_prompt
+    } else {
+      "PS $p> "
+    }
+  }
 }
 "#,
         ),
         _ => (
             "bash",
             r#"
-__harpia_prompt_cmd() {
-  printf '\033]7;file://%s%s\007' "${HOSTNAME:-localhost}" "$PWD"
-  printf '\033]133;A\007\033]777;harpia-ready\007'
-}
-PROMPT_COMMAND="__harpia_prompt_cmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+if [ -z "${__HARPIA_BASH_INTEGRATION_LOADED:-}" ]; then
+  __HARPIA_BASH_INTEGRATION_LOADED=1
+  if [ -r /etc/bash.bashrc ]; then
+    source /etc/bash.bashrc
+  fi
+  if [ -r "${HOME}/.bashrc" ]; then
+    source "${HOME}/.bashrc"
+  fi
+  __harpia_prompt_cmd() {
+    local __harpia_ec=$?
+    printf '\033]7;file://%s%s\007' "${HOSTNAME:-localhost}" "$PWD"
+    printf '\033]133;A\007\033]777;harpia-ready\007'
+    return "$__harpia_ec"
+  }
+  if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" =~ "declare -a" ]]; then
+    PROMPT_COMMAND=(__harpia_prompt_cmd "${PROMPT_COMMAND[@]}")
+  elif [ -n "${PROMPT_COMMAND:-}" ]; then
+    PROMPT_COMMAND="__harpia_prompt_cmd;${PROMPT_COMMAND#;}"
+  else
+    PROMPT_COMMAND="__harpia_prompt_cmd"
+  fi
+fi
 "#,
         ),
     };
 
-    let digest = Sha256::digest(body.as_bytes());
+    let short_hash = short_sha256_hex(body.as_bytes());
+    let dir = ensure_private_dir(&cache_dir.join("shell-integration"))?;
+    let path = dir.join(format!("harpia-{ext}-{short_hash}.{ext}"));
+    write_content_file(&path, body)?;
+    Ok(path)
+}
+
+/// Content-addressed `ZDOTDIR` directory for `zsh` shell integration that sources the user's
+/// original `.zshenv`, `.zprofile`, `.zshrc`, and `.zlogin`, restores `ZDOTDIR` cleanly, and
+/// then loads `$HARPIA_SHELL_INTEGRATION`.
+pub fn ensure_zsh_zdotdir(cache_dir: &Path) -> Result<PathBuf, std::io::Error> {
+    const ZSHENV: &str = r#"__harpia_zdotdir="${HARPIA_ZDOTDIR:-}"
+if [[ -n "${HARPIA_ORIG_ZDOTDIR+x}" ]]; then
+  export ZDOTDIR="$HARPIA_ORIG_ZDOTDIR"
+else
+  unset ZDOTDIR
+fi
+if [[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]]; then
+  source "${ZDOTDIR:-$HOME}/.zshenv"
+fi
+if [[ -o interactive && -n "$__harpia_zdotdir" ]]; then
+  if [[ -n "${ZDOTDIR+x}" ]]; then
+    export HARPIA_ORIG_ZDOTDIR="$ZDOTDIR"
+  else
+    unset HARPIA_ORIG_ZDOTDIR
+  fi
+  export ZDOTDIR="$__harpia_zdotdir"
+else
+  unset HARPIA_ORIG_ZDOTDIR HARPIA_ZDOTDIR
+fi
+unset __harpia_zdotdir
+"#;
+
+    const ZPROFILE: &str = r#"if [[ -r "${HARPIA_ORIG_ZDOTDIR:-$HOME}/.zprofile" ]]; then
+  source "${HARPIA_ORIG_ZDOTDIR:-$HOME}/.zprofile"
+fi
+"#;
+
+    const ZSHRC: &str = r#"if [[ -n "${HARPIA_ORIG_ZDOTDIR+x}" ]]; then
+  export ZDOTDIR="$HARPIA_ORIG_ZDOTDIR"
+else
+  unset ZDOTDIR
+fi
+unset HARPIA_ORIG_ZDOTDIR HARPIA_ZDOTDIR
+if [[ -r "${ZDOTDIR:-$HOME}/.zshrc" ]]; then
+  source "${ZDOTDIR:-$HOME}/.zshrc"
+fi
+if [[ -n "${HARPIA_SHELL_INTEGRATION:-}" && -r "$HARPIA_SHELL_INTEGRATION" ]]; then
+  source "$HARPIA_SHELL_INTEGRATION"
+fi
+"#;
+
+    const ZLOGIN: &str = r#"if [[ -r "${HARPIA_ORIG_ZDOTDIR:-$HOME}/.zlogin" ]]; then
+  source "${HARPIA_ORIG_ZDOTDIR:-$HOME}/.zlogin"
+fi
+"#;
+
+    let files = [
+        (".zshenv", ZSHENV),
+        (".zprofile", ZPROFILE),
+        (".zshrc", ZSHRC),
+        (".zlogin", ZLOGIN),
+    ];
+
+    let mut hasher = Sha256::new();
+    for (name, body) in files {
+        hasher.update(name.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(body.as_bytes());
+        hasher.update(b"\0");
+    }
+    let digest = hasher.finalize();
+    let short_hash = format_hex_prefix(&digest);
+
+    let root = ensure_private_dir(&cache_dir.join("shell-integration"))?;
+    let zdotdir = ensure_private_dir(&root.join(format!("zsh-{short_hash}")))?;
+    for (name, body) in files {
+        write_content_file(&zdotdir.join(name), body)?;
+    }
+    Ok(zdotdir)
+}
+
+fn short_sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    format_hex_prefix(&digest)
+}
+
+fn format_hex_prefix(digest: &[u8]) -> String {
     let mut short_hash = String::with_capacity(16);
-    for b in &digest[..8] {
+    for b in digest.iter().take(8) {
         use std::fmt::Write as _;
         let _ = write!(&mut short_hash, "{b:02x}");
     }
+    short_hash
+}
 
-    let dir = cache_dir.join("shell-integration");
-    fs::create_dir_all(&dir)?;
+fn ensure_private_dir(dir: &Path) -> Result<PathBuf, std::io::Error> {
+    if let Ok(meta) = fs::symlink_metadata(dir)
+        && (meta.file_type().is_symlink() || !meta.file_type().is_dir())
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "shell integration directory must be a regular non-symlink directory",
+        ));
+    }
+    fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
     }
-    let path = dir.join(format!("harpia-{ext}-{short_hash}.{ext}"));
-    match fs::symlink_metadata(&path) {
+    Ok(dir.to_path_buf())
+}
+
+fn write_content_file(path: &Path, body: &str) -> Result<(), std::io::Error> {
+    match fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() || !meta.file_type().is_file() {
                 return Err(std::io::Error::new(
@@ -109,7 +262,7 @@ PROMPT_COMMAND="__harpia_prompt_cmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
                 use std::os::unix::fs::OpenOptionsExt;
                 opts.mode(0o600);
             }
-            match opts.open(&path) {
+            match opts.open(path) {
                 Ok(mut f) => {
                     f.write_all(body.as_bytes())?;
                     f.sync_all()?;
@@ -120,7 +273,7 @@ PROMPT_COMMAND="__harpia_prompt_cmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
         }
         Err(err) => return Err(err),
     }
-    Ok(path)
+    Ok(())
 }
 
 /// Imports a terminal theme/config from **Ghostty**, **Kitty** (with cycle-safe recursive `include`),
@@ -397,6 +550,51 @@ mod tests {
         if let Ok(t) = w {
             assert_eq!(t.name, "Harpia Dark");
             assert_eq!(t.cursor.as_deref(), Some("#D9531E"));
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalizes_shell_names_and_materializes_shell_integration_files() {
+        assert_eq!(normalize_shell_name("/bin/zsh"), "zsh");
+        assert_eq!(normalize_shell_name("/usr/bin/bash"), "bash");
+        assert_eq!(
+            normalize_shell_name(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
+            "powershell"
+        );
+        assert_eq!(normalize_shell_name("PWSH.EXE"), "pwsh");
+        assert_eq!(normalize_shell_name("bash.exe"), "bash");
+        assert_eq!(normalize_shell_name(""), "sh");
+
+        let dir = std::env::temp_dir().join(format!("harpia-shell-int-{}", uuid::Uuid::new_v4()));
+        let ps = ensure_shell_integration_script(&dir, "powershell.exe");
+        assert!(ps.is_ok());
+        if let Ok(ps_path) = ps {
+            assert_eq!(ps_path.extension().and_then(|e| e.to_str()), Some("ps1"));
+            let body = fs::read_to_string(&ps_path).unwrap_or_default();
+            assert!(body.contains("$global:__harpia_orig_prompt = $function:prompt"));
+            assert!(body.contains("LASTEXITCODE"));
+        }
+
+        let bash = ensure_shell_integration_script(&dir, "/usr/bin/bash");
+        assert!(bash.is_ok());
+        if let Ok(bash_path) = bash {
+            let body = fs::read_to_string(&bash_path).unwrap_or_default();
+            assert!(body.contains("source \"${HOME}/.bashrc\""));
+            assert!(body.contains("declare -a"));
+        }
+
+        let zdot = ensure_zsh_zdotdir(&dir);
+        assert!(zdot.is_ok());
+        if let Ok(zdot_dir) = zdot {
+            let zshrc = fs::read_to_string(zdot_dir.join(".zshrc")).unwrap_or_default();
+            assert!(zshrc.contains("HARPIA_ORIG_ZDOTDIR"));
+            assert!(zshrc.contains("${ZDOTDIR:-$HOME}/.zshrc"));
+            assert!(zshrc.contains("HARPIA_SHELL_INTEGRATION"));
+            assert!(zdot_dir.join(".zshenv").is_file());
+            assert!(zdot_dir.join(".zprofile").is_file());
+            assert!(zdot_dir.join(".zlogin").is_file());
         }
 
         let _ = fs::remove_dir_all(&dir);

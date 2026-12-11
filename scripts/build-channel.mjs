@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const VALID_CHANNELS = new Set(["prod", "preview", "dev"]);
 const channel = (process.argv[2] ?? "").trim().toLowerCase();
+const extraTauriArgs = process.argv.slice(3);
 
 if (!VALID_CHANNELS.has(channel)) {
-  console.error("Usage: node scripts/build-channel.mjs <prod|preview|dev>");
+  console.error("Usage: node scripts/build-channel.mjs <prod|preview|dev> [extra tauri build args...]");
   process.exit(1);
 }
 
@@ -39,19 +41,49 @@ if (fe.status !== 0) {
   process.exit(fe.status ?? 1);
 }
 
-console.log(`[harpia-build] Building Tauri desktop bundle (${overlayConfig})...`);
-const tauri = spawnSync(
-  pnpmCmd,
-  ["exec", "tauri", "build", "--config", overlayConfig],
-  {
-    cwd: tauriDir,
-    env,
-    stdio: "inherit",
-    shell: isWin,
+const stagedLegalFiles = [
+  ["LICENSE", "LICENSE.txt"],
+  ["NOTICE", "NOTICE.txt"],
+  ["THIRD_PARTY_LICENSES.md", "THIRD_PARTY_LICENSES.txt"],
+];
+const createdLegalPaths = [];
+
+try {
+  for (const [srcRel, dstName] of stagedLegalFiles) {
+    const src = path.join(repoRoot, srcRel);
+    const dst = path.join(tauriDir, dstName);
+    if (fs.existsSync(src)) {
+      const existedBefore = fs.existsSync(dst);
+      fs.copyFileSync(src, dst);
+      if (!existedBefore) {
+        createdLegalPaths.push(dst);
+      }
+    }
   }
-);
-if (tauri.error) {
-  console.error("[harpia-build] Failed to spawn tauri build:", tauri.error.message);
-  process.exit(1);
+
+  console.log(`[harpia-build] Building Tauri desktop bundle (${overlayConfig})...`);
+  const tauri = spawnSync(
+    pnpmCmd,
+    ["exec", "tauri", "build", "--config", overlayConfig, ...extraTauriArgs],
+    {
+      cwd: tauriDir,
+      env,
+      stdio: "inherit",
+      shell: isWin,
+    }
+  );
+  if (tauri.error) {
+    console.error("[harpia-build] Failed to spawn tauri build:", tauri.error.message);
+    process.exitCode = 1;
+  } else {
+    process.exitCode = tauri.status ?? 1;
+  }
+} finally {
+  for (const dst of createdLegalPaths) {
+    try {
+      fs.rmSync(dst, { force: true });
+    } catch {
+      // ignore cleanup errors
+    }
+  }
 }
-process.exit(tauri.status ?? 1);

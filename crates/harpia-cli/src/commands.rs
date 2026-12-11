@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use clap::Subcommand;
 use harpia_core::HarpiaRuntime;
-use harpia_protocol::{RpcRequest, RpcResponse};
+use harpia_protocol::{CallerContext, RpcRequest, RpcResponse};
 
 use crate::{print_json, send_http_rpc_with_auth, send_http_rpc_with_timeout};
 
@@ -666,6 +666,68 @@ pub async fn call_rpc_raw(
     .await
 }
 
+fn resolve_local_fallback_caller(control_endpoint_present: bool) -> CallerContext {
+    resolve_local_fallback_caller_with(control_endpoint_present, global_agent_name(), |key| {
+        std::env::var(key).ok()
+    })
+}
+
+fn resolve_local_fallback_caller_with<F>(
+    control_endpoint_present: bool,
+    agent_name_flag: Option<&str>,
+    env_get: F,
+) -> CallerContext
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let non_empty = |key: &str| {
+        env_get(key)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let session_id = non_empty("HARPIA_AGENT_SESSION_ID");
+    let role_raw = non_empty("HARPIA_CALLER_ROLE").or_else(|| non_empty("HARPIA_CALLER"));
+    let agent_name = agent_name_flag
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| non_empty("HARPIA_AGENT_NAME"))
+        .or_else(|| non_empty("HARPIA_AGENT_ID"));
+
+    let detected_agent_env = session_id.is_some()
+        || role_raw.is_some()
+        || agent_name.is_some()
+        || [
+            "HARPIA_AGENT_TMP",
+            "CLAUDECODE",
+            "CLAUDE_CODE_ENTRYPOINT",
+            "CODEX_SANDBOX",
+            "CODEX_CI",
+            "CURSOR_AGENT",
+            "GEMINI_CLI",
+            "OPENCODE",
+            "AIDER",
+            "MCP_CLIENT",
+        ]
+        .iter()
+        .any(|k| non_empty(k).is_some());
+
+    if control_endpoint_present || detected_agent_env {
+        let is_mcp = role_raw.as_deref().is_some_and(|r| {
+            r.eq_ignore_ascii_case("agent-mcp")
+                || r.eq_ignore_ascii_case("agent_mcp")
+                || r.eq_ignore_ascii_case("mcp")
+        });
+        if is_mcp {
+            CallerContext::agent_mcp(agent_name, session_id)
+        } else {
+            CallerContext::agent_cli(agent_name, session_id)
+        }
+    } else {
+        CallerContext::human_ui()
+    }
+}
+
 pub async fn call_rpc_raw_with_timeout(
     runtime: &HarpiaRuntime,
     url: Option<&str>,
@@ -682,12 +744,13 @@ pub async fn call_rpc_raw_with_timeout(
         approval_grant_id: global_approval_grant(),
     };
 
+    let control_endpoint = crate::mcp_server::discover_control_endpoint(runtime.instance_dir());
     let resp: RpcResponse = if let Some(base) = url {
         let endpoint = crate::validate_rpc_endpoint(base)?;
         send_http_rpc_with_timeout(&endpoint, &req, timeout)
             .await
             .map_err(|err| format!("failed to reach {endpoint}: {err}"))?
-    } else if let Some(ctrl) = crate::mcp_server::discover_control_endpoint(runtime.instance_dir())
+    } else if let Some(ref ctrl) = control_endpoint
         && let Ok(endpoint) = crate::validate_rpc_endpoint(&ctrl.url)
         && let Ok(resp) = send_http_rpc_with_auth(
             &endpoint,
@@ -705,7 +768,8 @@ pub async fn call_rpc_raw_with_timeout(
             "'{method}' requires a running server: pass --url http://127.0.0.1:<port> or set HARPIA_SERVER_URL"
         ));
     } else {
-        runtime.handle_rpc(req)
+        let caller = resolve_local_fallback_caller(control_endpoint.is_some());
+        runtime.handle_rpc_with_caller(req, caller)
     };
 
     if resp.ok {
@@ -6939,5 +7003,87 @@ pub async fn handle_studio(
                 .await
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use harpia_protocol::{AppChannel, CallerKind, ControlEndpointFile};
+
+    #[test]
+    fn local_fallback_caller_fails_closed_for_agent_env_and_unreachable_control_socket() {
+        let empty = |_: &str| None;
+
+        // Clean standalone CLI with no control.json and no agent env resolves to HumanUi.
+        let human = resolve_local_fallback_caller_with(false, None, empty);
+        assert_eq!(human.kind, CallerKind::HumanUi);
+
+        // Unreachable control.json MUST NOT escalate to HumanUi.
+        let unreachable_ctrl = resolve_local_fallback_caller_with(true, None, empty);
+        assert_eq!(unreachable_ctrl.kind, CallerKind::AgentCli);
+
+        // Agent session env vars must always resolve to non-human caller contexts.
+        let with_session = resolve_local_fallback_caller_with(false, None, |k| {
+            (k == "HARPIA_AGENT_SESSION_ID").then(|| "sess-99".to_owned())
+        });
+        assert_eq!(with_session.kind, CallerKind::AgentCli);
+        assert_eq!(with_session.session_id.as_deref(), Some("sess-99"));
+
+        let with_claudecode = resolve_local_fallback_caller_with(false, None, |k| {
+            (k == "CLAUDECODE").then(|| "1".to_owned())
+        });
+        assert_eq!(with_claudecode.kind, CallerKind::AgentCli);
+
+        let with_role_mcp = resolve_local_fallback_caller_with(false, None, |k| {
+            (k == "HARPIA_CALLER_ROLE").then(|| "agent-mcp".to_owned())
+        });
+        assert_eq!(with_role_mcp.kind, CallerKind::AgentMcp);
+
+        // Even an explicit non-empty HARPIA_CALLER_ROLE cannot spoof HumanUi.
+        let with_spoofed_role = resolve_local_fallback_caller_with(false, None, |k| {
+            (k == "HARPIA_CALLER_ROLE").then(|| "human_ui".to_owned())
+        });
+        assert_eq!(with_spoofed_role.kind, CallerKind::AgentCli);
+    }
+
+    #[tokio::test]
+    async fn call_rpc_raw_local_fallback_enforces_agent_policy_when_control_socket_unreachable() {
+        let dir =
+            std::env::temp_dir().join(format!("harpia-cli-fallback-sec-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&dir);
+        // Write a control.json pointing to a closed loopback port so daemon discovery succeeds
+        // but HTTP delivery fails and falls back locally.
+        let ctrl = ControlEndpointFile {
+            url: "http://127.0.0.1:1/api/rpc".to_owned(),
+            token: "dead-token".to_owned(),
+            pid: 999_999,
+            channel: "dev".to_owned(),
+            started_at_ms: 0,
+        };
+        let raw = serde_json::to_string(&ctrl).unwrap_or_default();
+        assert!(std::fs::write(dir.join("control.json"), raw).is_ok());
+
+        let rt = HarpiaRuntime::new(AppChannel::Dev, dir.clone());
+        let res = call_rpc_raw_with_timeout(
+            &rt,
+            None,
+            "project.remove",
+            serde_json::json!({ "id": "nonexistent" }),
+            false,
+            Duration::from_millis(500),
+        )
+        .await;
+        assert!(
+            res.is_err(),
+            "local fallback with unreachable control.json must fail closed on RequireHumanApproval RPC"
+        );
+        let msg = res.err().unwrap_or_default().to_ascii_lowercase();
+        assert!(
+            msg.contains("approval") || msg.contains("policy") || msg.contains("denied"),
+            "expected agent policy/approval rejection, got: {msg}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

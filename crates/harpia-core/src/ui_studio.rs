@@ -1076,9 +1076,139 @@ struct CompiledExploreVariant {
 /// - Synchronized Light/Dark theme and application State across all variant iframes
 /// - Embedded `<script type="application/json" id="harpia-source-manifest">` for zero-drift code promotion
 /// - Isolated frames, keyboard switcher (`0`, `1-N`, arrows, `S` split, `D` diff, `R` replay, `?v=2`), and Spatial Review bridge.
+pub(crate) fn write_confined_studio_artifact(
+    allowed_roots: &[PathBuf],
+    raw_out_path: &str,
+    html: &str,
+) -> Result<PathBuf, String> {
+    let trimmed = raw_out_path.trim();
+    if trimmed.is_empty() {
+        return Err("outPath cannot be empty".to_owned());
+    }
+    let canonical_roots: Vec<PathBuf> = allowed_roots
+        .iter()
+        .filter_map(|r| fs::canonicalize(r).ok())
+        .collect();
+    if canonical_roots.is_empty() {
+        return Err(
+            "outPath requires an authorized workspace root or managed studio artifacts directory"
+                .to_owned(),
+        );
+    }
+
+    let raw_p = Path::new(trimmed);
+    let candidate = if raw_p.is_absolute() {
+        raw_p.to_path_buf()
+    } else {
+        canonical_roots[0].join(raw_p)
+    };
+    let resolved = crate::fs_guard::resolve_authorized_path(&canonical_roots, &candidate)
+        .map_err(|e| format!("outPath escapes authorized workspace or studio roots: {e}"))?;
+
+    if canonical_roots.iter().any(|r| r == &resolved) || resolved.is_dir() {
+        return Err("outPath must target a file path, not a directory".to_owned());
+    }
+
+    let matched_root = canonical_roots
+        .iter()
+        .find(|r| resolved.starts_with(r))
+        .ok_or_else(|| "outPath escapes authorized workspace or studio roots".to_owned())?;
+
+    let has_git_component = |p: &Path| {
+        p.components().any(|c| match c {
+            std::path::Component::Normal(os) => os.to_string_lossy().eq_ignore_ascii_case(".git"),
+            _ => false,
+        })
+    };
+    if has_git_component(raw_p)
+        || resolved
+            .strip_prefix(matched_root)
+            .ok()
+            .is_some_and(has_git_component)
+    {
+        return Err("outPath cannot write inside a .git directory".to_owned());
+    }
+
+    let root_str = matched_root.to_string_lossy().into_owned();
+    let resolved_str = resolved.to_string_lossy().into_owned();
+    let rel_str = resolved
+        .strip_prefix(matched_root)
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+
+    for candidate_check in [
+        Some(trimmed),
+        Some(resolved_str.as_str()),
+        rel_str.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let guard =
+            harpia_vault::shield::evaluate_file_guard(&harpia_protocol::FileGuardCheckParams {
+                tool_name: "studio.write".to_owned(),
+                path: Some(candidate_check.to_owned()),
+                shell_command: None,
+                cwd: Some(root_str.clone()),
+            });
+        if !guard.allowed {
+            return Err(format!(
+                "outPath blocked by Secret Shield: {}",
+                guard.reason
+            ));
+        }
+    }
+
+    let policy_decision = crate::policy_gate::evaluate_policy_pure(
+        &crate::policy_gate::default_global_agent_policy(),
+        None,
+        &harpia_protocol::PolicyEvalRequest {
+            project_id: None,
+            workspace_id: None,
+            session_id: None,
+            agent_id: Some("studio".to_owned()),
+            tool_name: "studio.write".to_owned(),
+            op: harpia_protocol::PolicyOperation::Write,
+            path: Some(resolved_str),
+            shell_command: None,
+            content: None,
+            cwd: Some(root_str),
+            wait_for_approval: false,
+            reason: None,
+        },
+        Some(matched_root),
+    );
+    if policy_decision.decision == harpia_protocol::PolicyDecisionKind::Deny {
+        return Err(format!(
+            "outPath blocked by Policy Gate: {}",
+            policy_decision.message
+        ));
+    }
+
+    crate::fs_guard::safe_write_file_guarded(&canonical_roots, &resolved, html.as_bytes(), None)
+        .map_err(|e| format!("failed to write output HTML: {e}"))?;
+    Ok(resolved)
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn build_explore_artifact(
     params: &UiExploreBuildParams,
+) -> Result<StudioArtifactResult, String> {
+    let roots: Vec<PathBuf> = params
+        .repo_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    build_explore_artifact_in_roots(params, &roots)
+}
+
+#[allow(clippy::too_many_lines)]
+pub fn build_explore_artifact_in_roots(
+    params: &UiExploreBuildParams,
+    allowed_roots: &[PathBuf],
 ) -> Result<StudioArtifactResult, String> {
     let has_base = params
         .base_html
@@ -1527,15 +1657,12 @@ pub fn build_explore_artifact(
 "##
     );
 
-    if let Some(out) = params.out_path.as_deref() {
-        let out_path = Path::new(out);
-        if let Some(parent) = out_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|e| format!("failed to create output dir: {e}"))?;
-        }
-        fs::write(out_path, &html).map_err(|e| format!("failed to write output HTML: {e}"))?;
-    }
+    let written_out_path = if let Some(out) = params.out_path.as_deref() {
+        let resolved = write_confined_studio_artifact(allowed_roots, out, &html)?;
+        Some(resolved.display().to_string())
+    } else {
+        None
+    };
 
     Ok(StudioArtifactResult {
         title: params.title.clone(),
@@ -1543,7 +1670,7 @@ pub fn build_explore_artifact(
         size_bytes: u32::try_from(html.len()).unwrap_or(u32::MAX),
         variant_count: u32::try_from(params.variants.len()).unwrap_or(0),
         extracted_icons: extracted_icons_all.into_iter().collect(),
-        out_path: params.out_path.clone(),
+        out_path: written_out_path,
         html,
         shared_message_id: None,
         shared_decision_id: None,
@@ -1828,6 +1955,21 @@ fn replace_ui_show_data_marker(html: &str, replacement: Option<&str>) -> String 
 }
 
 pub fn build_show_artifact(params: &UiShowBuildParams) -> Result<StudioArtifactResult, String> {
+    let roots: Vec<PathBuf> = params
+        .repo_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    build_show_artifact_in_roots(params, &roots)
+}
+
+pub fn build_show_artifact_in_roots(
+    params: &UiShowBuildParams,
+    allowed_roots: &[PathBuf],
+) -> Result<StudioArtifactResult, String> {
     if params.template_html.trim().is_empty() {
         return Err("templateHtml cannot be empty".to_owned());
     }
@@ -1860,15 +2002,12 @@ pub fn build_show_artifact(params: &UiShowBuildParams) -> Result<StudioArtifactR
         }
     }
 
-    if let Some(out) = params.out_path.as_deref() {
-        let out_path = Path::new(out);
-        if let Some(parent) = out_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|e| format!("failed to create output dir: {e}"))?;
-        }
-        fs::write(out_path, &html).map_err(|e| format!("failed to write output HTML: {e}"))?;
-    }
+    let written_out_path = if let Some(out) = params.out_path.as_deref() {
+        let resolved = write_confined_studio_artifact(allowed_roots, out, &html)?;
+        Some(resolved.display().to_string())
+    } else {
+        None
+    };
 
     Ok(StudioArtifactResult {
         title: params.title.clone(),
@@ -1876,7 +2015,7 @@ pub fn build_show_artifact(params: &UiShowBuildParams) -> Result<StudioArtifactR
         size_bytes: u32::try_from(html.len()).unwrap_or(u32::MAX),
         variant_count: 1,
         extracted_icons: icons,
-        out_path: params.out_path.clone(),
+        out_path: written_out_path,
         html,
         shared_message_id: None,
         shared_decision_id: None,
@@ -2128,5 +2267,104 @@ export function GoodCard({ onSave }: { onSave: () => void }) {
         if let Ok(snd) = show_no_data {
             assert!(snd.html.contains("const D = {};"));
         }
+    }
+
+    #[test]
+    fn studio_out_path_confines_to_roots_and_blocks_protected_paths() {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-ui-out-guard-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let ws = base.join("ws");
+        let outside = base.join("outside");
+        assert!(fs::create_dir_all(&ws).is_ok());
+        assert!(fs::create_dir_all(&outside).is_ok());
+        let roots = vec![ws.clone()];
+
+        let make_show = |out: &str| UiShowBuildParams {
+            title: "Preview".to_owned(),
+            template_html: "<html><body><h1>Safe</h1></body></html>".to_owned(),
+            data_json: None,
+            repo_path: Some(ws.display().to_string()),
+            out_path: Some(out.to_owned()),
+            share_topic_id: None,
+            ask_decision: false,
+            decision_question: None,
+        };
+
+        // Valid write inside workspace succeeds.
+        let ok_res = build_show_artifact_in_roots(&make_show("previews/ok.html"), &roots);
+        assert!(
+            ok_res.is_ok(),
+            "expected in-root write to succeed: {ok_res:?}"
+        );
+        assert!(ws.join("previews/ok.html").is_file());
+
+        // Traversal outside root MUST fail closed.
+        let escape_rel = build_show_artifact_in_roots(&make_show("../outside/pwn.html"), &roots);
+        assert!(escape_rel.is_err());
+        assert!(!outside.join("pwn.html").exists());
+
+        // Absolute path outside root MUST fail closed.
+        let escape_abs = build_show_artifact_in_roots(
+            &make_show(&outside.join("abs-pwn.html").display().to_string()),
+            &roots,
+        );
+        assert!(escape_abs.is_err());
+        assert!(!outside.join("abs-pwn.html").exists());
+
+        // Protected paths inside workspace MUST fail closed.
+        for protected in [
+            ".env",
+            ".env.local",
+            ".harpia/policy.json",
+            ".claude/hooks/pre-tool.sh",
+            ".git/hooks/pre-commit",
+        ] {
+            let blocked = build_show_artifact_in_roots(&make_show(protected), &roots);
+            assert!(
+                blocked.is_err(),
+                "expected protected path '{protected}' to be rejected"
+            );
+            assert!(!ws.join(protected).exists());
+        }
+
+        // Symlink escape inside workspace MUST fail closed.
+        #[cfg(unix)]
+        {
+            let link = ws.join("escape-link");
+            if std::os::unix::fs::symlink(&outside, &link).is_ok() {
+                let via_symlink =
+                    build_show_artifact_in_roots(&make_show("escape-link/pwn.html"), &roots);
+                assert!(via_symlink.is_err());
+                assert!(!outside.join("pwn.html").exists());
+            }
+        }
+
+        // buildExplore enforces the same confinement.
+        let explore_escape = build_explore_artifact_in_roots(
+            &UiExploreBuildParams {
+                title: "Explore".to_owned(),
+                variants: vec![
+                    UiExploreVariantInput {
+                        name: "A".to_owned(),
+                        html: "<html><body>A</body></html>".to_owned(),
+                        ..UiExploreVariantInput::default()
+                    },
+                    UiExploreVariantInput {
+                        name: "B".to_owned(),
+                        html: "<html><body>B</body></html>".to_owned(),
+                        ..UiExploreVariantInput::default()
+                    },
+                ],
+                out_path: Some("../outside/explore-pwn.html".to_owned()),
+                ..UiExploreBuildParams::default()
+            },
+            &roots,
+        );
+        assert!(explore_escape.is_err());
+        assert!(!outside.join("explore-pwn.html").exists());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

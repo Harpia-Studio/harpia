@@ -21,6 +21,17 @@ import {
   Workflow
 } from 'lucide-react'
 import type { SettingsNavSection } from '../navigation/settings-navigation-types'
+import {
+  HARPIA_MVP_FEATURES,
+  HARPIA_MVP_HIDDEN_SETTINGS_SECTIONS,
+  isSettingsSectionVisibleInMvp
+} from './harpia-mvp-features'
+
+export {
+  HARPIA_MVP_FEATURES,
+  HARPIA_MVP_HIDDEN_SETTINGS_SECTIONS,
+  isSettingsSectionVisibleInMvp
+}
 
 export type SettingsHubId =
   | 'quick-setup'
@@ -235,9 +246,9 @@ export const SETTINGS_HUB_DEFINITIONS: readonly SettingsHubDefinition[] = [
   },
   {
     id: 'remote-mobile',
-    title: 'Remote & Mobile',
+    title: 'Remote & SSH',
     shortTitle: 'Remote',
-    description: 'SSH hosts, remote Harpia servers, mobile companion, and account sync.',
+    description: 'SSH hosts and remote development workspaces.',
     icon: Cable,
     sectionIds: ['ssh', 'servers', 'mobile', 'orca-account'],
     defaultDetailSectionId: 'ssh'
@@ -304,6 +315,7 @@ export function getAvailableSectionsForHub(
   const hub = getHubById(hubId)
   const byId = new Map(allNavSections.map((section) => [section.id, section] as const))
   return hub.sectionIds
+    .filter((id) => isSettingsSectionVisibleInMvp(id))
     .map((id) => byId.get(id))
     .filter((section): section is SettingsNavSection => section !== undefined)
 }

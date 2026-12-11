@@ -21,6 +21,8 @@ import { DESKTOP_TERMINAL_SCROLLBACK_ROWS_DEFAULT } from '../terminal/replay/ter
 import { NESTED_WORKER_MAX_DEPTH_DEFAULT } from '../orchestration/workers/nested-worker-depth'
 import { getDefaultWorkspaceCleanupRules } from '../workspace-cleanup/workspace-cleanup-policy'
 import { getDefaultWakaTimeSettings } from '../wakatime/wakatime-types'
+import { DEFAULT_DELETED_WORKSPACES_LIMIT } from '../workspace/deleted-workspaces'
+import { getDefaultNativeChatAutoCompactConfig } from './native-chat-auto-compact'
 
 export function buildDefaultSettings(args: {
   workspaceDir: string
@@ -164,6 +166,7 @@ export function buildDefaultSettings(args: {
     nativeChatIdleStopMinutes: DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES,
     nativeChatIdleCompaction: true,
     nativeChatAutoCompactThresholds: {},
+    nativeChatAutoCompact: getDefaultNativeChatAutoCompactConfig(),
     nativeChatInlineVisuals: true,
     nativeChatLinkPreviews: true,
     nativeChatOpenedPullRequests: true,
@@ -253,6 +256,7 @@ export function buildDefaultSettings(args: {
     skipDeleteWorktreeConfirm: false,
     alwaysForceDeleteWorktrees: false,
     alwaysForceDeletePreservedBranches: false,
+    deletedWorkspacesLimit: DEFAULT_DELETED_WORKSPACES_LIMIT,
     skipCloseTerminalWithRunningProcessConfirm: false,
     skipDeleteAutomationConfirm: false,
     skipDeleteArtifactConfirm: false,

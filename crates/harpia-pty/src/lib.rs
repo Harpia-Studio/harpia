@@ -15,8 +15,11 @@ pub use checkpoint::{
     decode_checkpoint, encode_checkpoint,
 };
 pub use proxy::{LocalhostWorktreeLabelProxy, ProxyError, WorktreeProxyRoute};
-pub use session::{FIRST_PTY_CHANNEL_ID, PtyError, PtyManager, PtyStreamEvent};
-pub use shell::{ShellConfigError, ensure_shell_integration_script, import_terminal_theme};
+pub use session::{FIRST_PTY_CHANNEL_ID, PtyError, PtyExitEvent, PtyManager, PtyStreamEvent};
+pub use shell::{
+    ShellConfigError, ensure_shell_integration_script, ensure_zsh_zdotdir, import_terminal_theme,
+    normalize_shell_name,
+};
 
 pub fn subsystem_status() -> SubsystemStatus {
     SubsystemStatus {

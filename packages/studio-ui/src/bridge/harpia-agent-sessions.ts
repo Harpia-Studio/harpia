@@ -1,5 +1,5 @@
 import type { HarpiaTransport } from '@harpia/protocol'
-import type { RuntimeRpcResponse } from '../shared/remote-runtime/rpc/runtime-rpc-envelope'
+import type { RuntimeRpcResponse } from './harpia-runtime-rpc-extended'
 
 interface JournalItem {
   itemId: string
@@ -29,15 +29,20 @@ interface ManagedSession {
   model: string
   effort: string
   permissionMode: string
+  options: Record<string, string>
+  messagesHydrated: boolean
   epoch: string
   fence: number
   sequence: number
   status: 'idle' | 'working' | 'attention' | null
+  hostExecutionPhase: 'starting' | 'ready'
+  turnPhase: 'spawning' | 'working' | null
   latestPrompt: string
   lastAssistantMessage: string
   conversationName: string
   createdAt: number
   updatedAt: number
+  lastActivityAt: number
   items: JournalItem[]
   itemIndexById: Map<string, number>
   submissions: Array<Record<string, unknown>>
@@ -48,7 +53,25 @@ interface ManagedSession {
   workflows: Map<string, TrackedWorkflow>
   lastStatusPublishedAt: number
   pendingStatusTimer: ReturnType<typeof setTimeout> | null
+  quietTurnTimer: ReturnType<typeof setTimeout> | null
+  compactedTurnIds: Set<string>
+  pendingAutoCompact: { usagePercent: number; thresholdPercent: number } | null
+  lastContextUsage?: {
+    usedTokens: number
+    windowTokens: number
+    percentage: number
+    capturedAt: number
+  }
 }
+
+interface AutoCompactConfig {
+  enabled: boolean
+  defaultPercent: number
+  perAgentPercent: Record<string, number>
+}
+
+const DEFAULT_AUTO_COMPACT_PERCENT = 80
+const QUIET_TURN_CHECK_MS = 45_000
 
 type FrameListener = (event: Record<string, unknown>) => void
 
@@ -90,6 +113,13 @@ export class HarpiaAgentSessionManager {
   private installedAgentsCache: { expiresAt: number; ids: string[] } | null = null
   private installedAgentsInFlight: Promise<string[]> | null = null
   private installedAgentsGen = 0
+  private catalogAgentsCache: { expiresAt: number; ids: string[] } | null = null
+  private catalogAgentsInFlight: Promise<string[]> | null = null
+  private hydratedFromBackend = false
+  private hydrateSessionsInFlight: Promise<void> | null = null
+  private readonly hydrateMessagesInFlight = new Map<string, Promise<void>>()
+  private autoCompactConfigCache: { expiresAt: number; config: AutoCompactConfig } | null = null
+  private autoCompactConfigInFlight: Promise<AutoCompactConfig> | null = null
 
   constructor(transport: HarpiaTransport) {
     this.transport = transport
@@ -99,11 +129,18 @@ export class HarpiaAgentSessionManager {
     this.installedAgentsGen += 1
     this.installedAgentsCache = null
     this.installedAgentsInFlight = null
+    this.catalogAgentsCache = null
+    this.catalogAgentsInFlight = null
+    this.autoCompactConfigCache = null
+    this.autoCompactConfigInFlight = null
   }
 
   dispose(): void {
     this.disposed = true
     this.invalidateCatalogCache()
+    this.hydratedFromBackend = false
+    this.hydrateSessionsInFlight = null
+    this.hydrateMessagesInFlight.clear()
     this.transportUnsubscribe?.()
     this.transportUnsubscribe = null
     for (const s of this.sessions.values()) {
@@ -111,11 +148,235 @@ export class HarpiaAgentSessionManager {
         clearTimeout(s.pendingStatusTimer)
         s.pendingStatusTimer = null
       }
+      if (s.quietTurnTimer !== null) {
+        clearTimeout(s.quietTurnTimer)
+        s.quietTurnTimer = null
+      }
     }
     this.sessions.clear()
     this.backendToSessionId.clear()
     this.sessionListeners.clear()
     this.statusListeners.clear()
+  }
+
+  async hydrateSessions(
+    resolveWorkspaceDisplayId?: (harpiaWsId: string) => string
+  ): Promise<void> {
+    if (this.disposed || this.hydratedFromBackend) return
+    if (this.hydrateSessionsInFlight) {
+      return this.hydrateSessionsInFlight
+    }
+    const req = (async () => {
+      try {
+        const raw = (await this.transport.call('chat.list', {
+          workspaceId: null,
+          includeArchived: false
+        })) as
+          | { sessions?: Array<Record<string, unknown>> }
+          | Array<Record<string, unknown>>
+          | null
+        const list = Array.isArray(raw) ? raw : Array.isArray(raw?.sessions) ? raw.sessions : []
+        for (const rec of list) {
+          if (!rec || typeof rec !== 'object') continue
+          const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : ''
+          if (!id) continue
+          if (this.sessions.has(id) || this.backendToSessionId.has(id)) continue
+          const harpiaWorkspaceId = typeof rec.workspaceId === 'string' ? rec.workspaceId : ''
+          const workspaceId = resolveWorkspaceDisplayId?.(harpiaWorkspaceId) || harpiaWorkspaceId
+          const agent = typeof rec.agentId === 'string' && rec.agentId ? rec.agentId : 'claude'
+          const defaultModel = String(this.getModelCatalog(agent).defaultModel ?? 'claude-sonnet-4-5')
+          const rawStatus = String(rec.status ?? 'idle')
+          const status: 'idle' | 'working' | 'attention' =
+            rawStatus === 'streaming'
+              ? 'working'
+              : rawStatus === 'waiting-approval'
+                ? 'attention'
+                : 'idle'
+          const createdAt = Number(rec.createdAtMs ?? rec.createdAt ?? Date.now())
+          const updatedAt = Number(rec.updatedAtMs ?? rec.updatedAt ?? createdAt)
+          const session: ManagedSession = {
+            sessionId: id,
+            backendSessionId: id,
+            workspaceId,
+            harpiaWorkspaceId,
+            agent,
+            model: typeof rec.model === 'string' && rec.model ? rec.model : defaultModel,
+            effort: typeof rec.effort === 'string' && rec.effort ? rec.effort : 'medium',
+            permissionMode:
+              typeof rec.permissionMode === 'string' && rec.permissionMode
+                ? rec.permissionMode
+                : 'default',
+            options: {},
+            messagesHydrated: false,
+            epoch: `epoch-${createdAt}`,
+            fence: Math.max(1, Number(rec.runtimeFence ?? 1)),
+            sequence: 0,
+            status,
+            hostExecutionPhase: 'ready',
+            turnPhase: status === 'working' ? 'working' : null,
+            latestPrompt: '',
+            lastAssistantMessage: '',
+            conversationName:
+              typeof rec.title === 'string' && rec.title.trim()
+                ? rec.title.trim()
+                : `${agent[0]?.toUpperCase() ?? 'A'}${agent.slice(1)} Chat`,
+            createdAt,
+            updatedAt,
+            lastActivityAt: updatedAt,
+            items: [],
+            itemIndexById: new Map(),
+            submissions: [],
+            activeAssistantItemId: null,
+            activeTurnItemId: null,
+            activeAssistantText: '',
+            toolItemIds: new Map(),
+            workflows: new Map(),
+            lastStatusPublishedAt: 0,
+            pendingStatusTimer: null,
+            quietTurnTimer: null,
+            compactedTurnIds: new Set(),
+            pendingAutoCompact: null
+          }
+          this.sessions.set(id, session)
+          this.backendToSessionId.set(id, id)
+        }
+        this.hydratedFromBackend = true
+      } catch {
+        // Keep in-memory state if backend chat.list is unavailable.
+      }
+    })().finally(() => {
+      if (this.hydrateSessionsInFlight === req) {
+        this.hydrateSessionsInFlight = null
+      }
+    })
+    this.hydrateSessionsInFlight = req
+    return req
+  }
+
+  async hydrateSessionMessages(sessionId: string): Promise<void> {
+    if (this.disposed || !sessionId) return
+    if (!this.hydratedFromBackend) {
+      await this.hydrateSessions()
+    }
+    const existing = this.sessions.get(sessionId)
+    if (existing?.messagesHydrated) return
+    const inFlight = this.hydrateMessagesInFlight.get(sessionId)
+    if (inFlight) return inFlight
+
+    const req = (async () => {
+      try {
+        const backendId = existing?.backendSessionId ?? sessionId
+        const raw = (await this.transport.call('chat.messages', {
+          sessionId: backendId
+        })) as
+          | { messages?: Array<Record<string, unknown>> }
+          | Array<Record<string, unknown>>
+          | null
+        const records = Array.isArray(raw)
+          ? raw
+          : Array.isArray(raw?.messages)
+            ? raw.messages
+            : []
+        let target = this.sessions.get(sessionId)
+        if (!target && records.length > 0) {
+          const now = Date.now()
+          const defaultModel = String(
+            this.getModelCatalog('claude').defaultModel ?? 'claude-sonnet-4-5'
+          )
+          target = {
+            sessionId,
+            backendSessionId: backendId,
+            workspaceId: '',
+            harpiaWorkspaceId: '',
+            agent: 'claude',
+            model: defaultModel,
+            effort: 'medium',
+            permissionMode: 'default',
+            options: {},
+            messagesHydrated: false,
+            epoch: `epoch-${now}`,
+            fence: 1,
+            sequence: 0,
+            status: 'idle',
+            hostExecutionPhase: 'ready',
+            turnPhase: null,
+            latestPrompt: '',
+            lastAssistantMessage: '',
+            conversationName: 'Claude Chat',
+            createdAt: now,
+            updatedAt: now,
+            lastActivityAt: now,
+            items: [],
+            itemIndexById: new Map(),
+            submissions: [],
+            activeAssistantItemId: null,
+            activeTurnItemId: null,
+            activeAssistantText: '',
+            toolItemIds: new Map(),
+            workflows: new Map(),
+            lastStatusPublishedAt: 0,
+            pendingStatusTimer: null,
+            quietTurnTimer: null,
+            compactedTurnIds: new Set(),
+            pendingAutoCompact: null
+          }
+          this.sessions.set(sessionId, target)
+          this.backendToSessionId.set(backendId, sessionId)
+        }
+        if (!target) return
+
+        const sorted = [...records].sort(
+          (a, b) => Number(a?.seq ?? 0) - Number(b?.seq ?? 0)
+        )
+        for (const msg of sorted) {
+          if (!msg || typeof msg !== 'object') continue
+          const msgId =
+            typeof msg.id === 'string' && msg.id.trim()
+              ? `msg-${msg.id.trim()}`
+              : `msg-hydrated-${target.sequence + 1}`
+          if (target.itemIndexById.has(msgId)) continue
+          const rawRole = String(msg.role ?? 'assistant').toLowerCase()
+          const role =
+            rawRole === 'user' || rawRole === 'assistant' || rawRole === 'system' || rawRole === 'tool'
+              ? rawRole
+              : 'assistant'
+          const content = typeof msg.content === 'string' ? msg.content : ''
+          const observedAt = Number(msg.createdAtMs ?? msg.timestamp ?? target.updatedAt)
+          target.sequence += 1
+          const item: JournalItem = {
+            itemId: msgId,
+            sequence: target.sequence,
+            revision: 1,
+            observedAt,
+            body: {
+              kind: 'message',
+              role,
+              state: 'completed',
+              completedAt: observedAt,
+              blocks: [{ type: 'text', text: content }]
+            }
+          }
+          this.pushJournalItem(target, item)
+          if (role === 'user' && content) {
+            target.latestPrompt = content
+          } else if (role === 'assistant' && content) {
+            target.lastAssistantMessage = content.slice(0, 240)
+          }
+          if (observedAt > target.updatedAt) {
+            target.updatedAt = observedAt
+          }
+        }
+        target.messagesHydrated = true
+      } catch {
+        // Keep in-memory state if chat.messages is unavailable.
+      }
+    })().finally(() => {
+      if (this.hydrateMessagesInFlight.get(sessionId) === req) {
+        this.hydrateMessagesInFlight.delete(sessionId)
+      }
+    })
+    this.hydrateMessagesInFlight.set(sessionId, req)
+    return req
   }
 
   hasSession(sessionId: string): boolean {
@@ -143,7 +404,7 @@ export class HarpiaAgentSessionManager {
   }
 
   private ensureTransportSubscription(): void {
-    if (this.transportUnsubscribe) return
+    if (this.transportUnsubscribe || !this.transport.subscribe) return
     this.transportUnsubscribe = this.transport.subscribe('*', (ev) => {
       const rec = ev as unknown as Record<string, unknown>
       const topic = String(rec.topic ?? rec.type ?? '')
@@ -162,6 +423,45 @@ export class HarpiaAgentSessionManager {
           inner.data && typeof inner.data === 'object'
             ? (inner.data as Record<string, unknown>)
             : null
+
+        if (kind === 'starting' || kind === 'spawning') {
+          session.hostExecutionPhase = 'starting'
+          session.turnPhase = 'spawning'
+          session.status = 'working'
+          session.updatedAt = Date.now()
+          this.publishStatusSummary(session, true)
+          return
+        }
+
+        const hasMeaningfulPayload =
+          text.length > 0 ||
+          (data !== null && Object.keys(data).length > 0) ||
+          kind !== 'text'
+        if (hasMeaningfulPayload && session.hostExecutionPhase === 'starting') {
+          session.hostExecutionPhase = 'ready'
+          session.turnPhase = 'working'
+          this.publishStatusSummary(session, true)
+        }
+        if (hasMeaningfulPayload) {
+          session.lastActivityAt = Date.now()
+          this.armQuietTurnMonitor(session)
+        }
+
+        if (
+          kind === 'usage' ||
+          kind === 'context_usage' ||
+          kind === 'turn_result' ||
+          kind === 'turn_complete' ||
+          data?.usage !== undefined ||
+          data?.contextUsage !== undefined ||
+          payload.usage !== undefined
+        ) {
+          this.recordUsageTelemetry(session, data, payload)
+        }
+
+        if (kind === 'usage' || kind === 'context_usage' || kind === 'heartbeat' || kind === 'keepalive') {
+          return
+        }
 
         if (kind === 'session_init' || kind === 'turn_result') {
           const cid = typeof data?.conversationId === 'string' ? data.conversationId.trim() : ''
@@ -252,8 +552,21 @@ export class HarpiaAgentSessionManager {
           )
         }
       } else if (topic === 'chat.status') {
-        const st = String(payload.status ?? '')
-        if (st === 'idle' || st === 'cancelled' || st === 'completed') {
+        const st = String(payload.status ?? '').toLowerCase()
+        if (st === 'starting' || st === 'spawning') {
+          session.hostExecutionPhase = 'starting'
+          session.turnPhase = 'spawning'
+          session.status = 'working'
+          session.updatedAt = Date.now()
+          this.publishStatusSummary(session, true)
+        } else if (st === 'streaming' || st === 'working' || st === 'running') {
+          session.hostExecutionPhase = 'ready'
+          session.turnPhase = 'working'
+          session.status = 'working'
+          session.lastActivityAt = Date.now()
+          this.armQuietTurnMonitor(session)
+          this.publishStatusSummary(session, true)
+        } else if (st === 'idle' || st === 'cancelled' || st === 'completed') {
           this.finishTurn(session, st === 'cancelled' ? 'interrupted' : 'completed')
         }
       }
@@ -345,7 +658,8 @@ export class HarpiaAgentSessionManager {
       agent: session.agent,
       status: session.status,
       hostExecutionOwned: true,
-      hostExecutionPhase: 'ready',
+      hostExecutionPhase: session.hostExecutionPhase,
+      ...(session.turnPhase ? { turnPhase: session.turnPhase } : {}),
       latestPrompt: session.latestPrompt,
       model: session.model,
       effort: session.effort,
@@ -353,16 +667,19 @@ export class HarpiaAgentSessionManager {
       lastAssistantMessage: session.lastAssistantMessage || undefined,
       conversationName: session.conversationName,
       updatedAt: session.updatedAt,
+      ...(session.lastContextUsage ? { contextUsage: session.lastContextUsage } : {}),
       ...(runningTasks.length > 0 ? { backgroundTasks: runningTasks } : {})
     }
   }
 
   private buildHistoryPage(session: ManagedSession): Record<string, unknown> {
-    const oldest = session.items.length > 0
-      ? { epoch: session.epoch, sequence: session.items[0].sequence }
+    const firstItem = session.items[0]
+    const lastItem = session.items[session.items.length - 1]
+    const oldest = firstItem
+      ? { epoch: session.epoch, sequence: firstItem.sequence }
       : null
-    const newest = session.items.length > 0
-      ? { epoch: session.epoch, sequence: session.items[session.items.length - 1].sequence }
+    const newest = lastItem
+      ? { epoch: session.epoch, sequence: lastItem.sequence }
       : null
     const nextCursor = { epoch: session.epoch, sequence: session.sequence }
     return {
@@ -926,10 +1243,318 @@ export class HarpiaAgentSessionManager {
     }
   }
 
+  private hasActiveBackgroundWork(session: ManagedSession): boolean {
+    for (const wf of session.workflows.values()) {
+      if (wf.state === 'running') {
+        return true
+      }
+    }
+    for (const itemId of session.toolItemIds.values()) {
+      const idx = session.itemIndexById.get(itemId)
+      if (idx !== undefined && session.items[idx]?.body.state === 'running') {
+        return true
+      }
+    }
+    return false
+  }
+
+  private clearQuietTurnMonitor(session: ManagedSession): void {
+    if (session.quietTurnTimer !== null) {
+      clearTimeout(session.quietTurnTimer)
+      session.quietTurnTimer = null
+    }
+  }
+
+  private armQuietTurnMonitor(session: ManagedSession): void {
+    this.clearQuietTurnMonitor(session)
+    if (this.disposed || session.status !== 'working' || !session.activeTurnItemId) {
+      return
+    }
+    const turnId = session.activeTurnItemId
+    session.quietTurnTimer = setTimeout(() => {
+      session.quietTurnTimer = null
+      if (this.disposed || session.status !== 'working' || session.activeTurnItemId !== turnId) {
+        return
+      }
+      if (this.hasActiveBackgroundWork(session)) {
+        this.armQuietTurnMonitor(session)
+        return
+      }
+      const idleMs = Date.now() - session.lastActivityAt
+      if (idleMs < QUIET_TURN_CHECK_MS) {
+        this.armQuietTurnMonitor(session)
+        return
+      }
+      void this.transport
+        .call<Array<Record<string, unknown>> | { runs?: Array<Record<string, unknown>> }>(
+          'chat.activeRuns',
+          {}
+        )
+        .then((res) => {
+          if (
+            this.disposed ||
+            session.status !== 'working' ||
+            session.activeTurnItemId !== turnId ||
+            this.hasActiveBackgroundWork(session)
+          ) {
+            return
+          }
+          const runs = Array.isArray(res)
+            ? res
+            : res && typeof res === 'object' && Array.isArray(res.runs)
+              ? res.runs
+              : null
+          if (!runs) {
+            this.armQuietTurnMonitor(session)
+            return
+          }
+          const stillActive = runs.some(
+            (r) =>
+              String(r?.sessionId ?? r?.id ?? '') === session.backendSessionId ||
+              String(r?.sessionId ?? r?.id ?? '') === session.sessionId
+          )
+          if (stillActive) {
+            this.armQuietTurnMonitor(session)
+          } else {
+            this.finishTurn(session, 'completed')
+          }
+        })
+        .catch(() => {
+          // Keep current turn intact if activeRuns probe is unavailable.
+        })
+    }, QUIET_TURN_CHECK_MS)
+  }
+
+  private readAutoCompactConfig(): Promise<AutoCompactConfig> {
+    const now = Date.now()
+    if (this.autoCompactConfigCache && this.autoCompactConfigCache.expiresAt > now) {
+      return Promise.resolve(this.autoCompactConfigCache.config)
+    }
+    if (this.autoCompactConfigInFlight) {
+      return this.autoCompactConfigInFlight
+    }
+    const req = (async (): Promise<AutoCompactConfig> => {
+      const fallback: AutoCompactConfig = {
+        enabled: false,
+        defaultPercent: DEFAULT_AUTO_COMPACT_PERCENT,
+        perAgentPercent: {}
+      }
+      try {
+        const res = (await this.transport.call('settings.get', {})) as Record<string, unknown> | null
+        const entries =
+          res && typeof res.entries === 'object' && res.entries !== null
+            ? (res.entries as Record<string, unknown>)
+            : res && typeof res.settings === 'object' && res.settings !== null
+              ? (res.settings as Record<string, unknown>)
+              : res ?? {}
+        const nativeAutoCompact =
+          entries.nativeChatAutoCompact &&
+          typeof entries.nativeChatAutoCompact === 'object' &&
+          !Array.isArray(entries.nativeChatAutoCompact)
+            ? (entries.nativeChatAutoCompact as Record<string, unknown>)
+            : null
+        const rawThresholds =
+          entries.autoCompactThresholds &&
+          typeof entries.autoCompactThresholds === 'object' &&
+          !Array.isArray(entries.autoCompactThresholds)
+            ? (entries.autoCompactThresholds as Record<string, unknown>)
+            : null
+        const enabled =
+          typeof nativeAutoCompact?.enabled === 'boolean'
+            ? nativeAutoCompact.enabled
+            : typeof entries.autoCompactEnabled === 'boolean'
+              ? entries.autoCompactEnabled
+              : typeof rawThresholds?.enabled === 'boolean'
+                ? rawThresholds.enabled
+                : Boolean(nativeAutoCompact || rawThresholds)
+        const defaultRaw =
+          typeof nativeAutoCompact?.defaultThresholdPercent === 'number'
+            ? nativeAutoCompact.defaultThresholdPercent
+            : typeof rawThresholds?.defaultPercent === 'number'
+              ? rawThresholds.defaultPercent
+              : typeof rawThresholds?.default === 'number'
+                ? rawThresholds.default
+                : typeof entries.autoCompactThresholdPercent === 'number'
+                  ? entries.autoCompactThresholdPercent
+                  : DEFAULT_AUTO_COMPACT_PERCENT
+        const defaultPercent =
+          defaultRaw <= 0 ? 0 : Math.min(99, Math.max(10, Math.round(defaultRaw)))
+        const perAgentPercent: Record<string, number> = {}
+        const nativePerAgent =
+          nativeAutoCompact?.perAgentThresholdPercent &&
+          typeof nativeAutoCompact.perAgentThresholdPercent === 'object' &&
+          !Array.isArray(nativeAutoCompact.perAgentThresholdPercent)
+            ? (nativeAutoCompact.perAgentThresholdPercent as Record<string, unknown>)
+            : null
+        if (rawThresholds) {
+          for (const [key, val] of Object.entries(rawThresholds)) {
+            if (key === 'enabled' || key === 'default' || key === 'defaultPercent') continue
+            if (typeof val === 'number' && Number.isFinite(val)) {
+              perAgentPercent[key.toLowerCase()] =
+                val <= 0 ? 0 : Math.min(99, Math.max(10, Math.round(val)))
+            }
+          }
+        }
+        if (nativePerAgent) {
+          for (const [key, val] of Object.entries(nativePerAgent)) {
+            if (typeof val === 'number' && Number.isFinite(val)) {
+              perAgentPercent[key.toLowerCase()] =
+                val <= 0 ? 0 : Math.min(99, Math.max(10, Math.round(val)))
+            }
+          }
+        }
+        const config: AutoCompactConfig = { enabled, defaultPercent, perAgentPercent }
+        if (!this.disposed) {
+          this.autoCompactConfigCache = { expiresAt: Date.now() + 5_000, config }
+        }
+        return config
+      } catch {
+        return fallback
+      }
+    })().finally(() => {
+      if (this.autoCompactConfigInFlight === req) {
+        this.autoCompactConfigInFlight = null
+      }
+    })
+    this.autoCompactConfigInFlight = req
+    return req
+  }
+
+  private recordUsageTelemetry(
+    session: ManagedSession,
+    data: Record<string, unknown> | null,
+    payload: Record<string, unknown>
+  ): void {
+    const usageSource =
+      (data?.contextUsage && typeof data.contextUsage === 'object'
+        ? (data.contextUsage as Record<string, unknown>)
+        : null) ??
+      (data?.usage && typeof data.usage === 'object'
+        ? (data.usage as Record<string, unknown>)
+        : null) ??
+      (payload.usage && typeof payload.usage === 'object'
+        ? (payload.usage as Record<string, unknown>)
+        : null) ??
+      data
+    if (!usageSource) return
+
+    const inputTokens = Number(usageSource.inputTokens ?? usageSource.input_tokens ?? 0)
+    const cacheCreation = Number(
+      usageSource.cacheCreationInputTokens ?? usageSource.cache_creation_input_tokens ?? 0
+    )
+    const cacheRead = Number(
+      usageSource.cacheReadInputTokens ?? usageSource.cache_read_input_tokens ?? 0
+    )
+    const explicitUsed = Number(usageSource.usedTokens ?? usageSource.used_tokens ?? 0)
+    const usedTokens =
+      explicitUsed > 0 ? explicitUsed : inputTokens + cacheCreation + cacheRead
+    const windowTokens = Number(
+      usageSource.windowTokens ??
+        usageSource.contextWindow ??
+        usageSource.window_tokens ??
+        usageSource.maxTokens ??
+        200_000
+    )
+    let percentage = Number(
+      usageSource.percentage ?? usageSource.contextPercent ?? usageSource.usagePercent ?? Number.NaN
+    )
+    if (!Number.isFinite(percentage) && usedTokens > 0 && windowTokens > 0) {
+      percentage = (usedTokens / windowTokens) * 100
+    }
+    if (!Number.isFinite(percentage) || percentage <= 0) return
+
+    const capturedAt = Date.now()
+    session.lastContextUsage = {
+      usedTokens: Math.max(0, Math.round(usedTokens)),
+      windowTokens: Math.max(1, Math.round(windowTokens)),
+      percentage,
+      capturedAt
+    }
+
+    if (session.activeTurnItemId) {
+      const updatedTurn = this.replaceJournalItem(session, session.activeTurnItemId, (prevBody) => ({
+        ...prevBody,
+        contextUsage: {
+          window: { tokens: session.lastContextUsage!.windowTokens, capturedAt },
+          used: { kind: 'percentage', percentage, capturedAt }
+        }
+      }))
+      if (updatedTurn) {
+        this.emitBatch(session, [updatedTurn])
+      }
+    }
+
+    void this.maybeTriggerAutoCompact(session, percentage)
+  }
+
+  private async maybeTriggerAutoCompact(
+    session: ManagedSession,
+    percentage: number
+  ): Promise<void> {
+    if (this.disposed) return
+    const turnKey = session.activeTurnItemId ?? `seq-${session.sequence}`
+    if (session.compactedTurnIds.has(turnKey)) return
+
+    const config = await this.readAutoCompactConfig()
+    if (!config.enabled) return
+    const agentKey = session.agent.toLowerCase()
+    const threshold = Object.prototype.hasOwnProperty.call(config.perAgentPercent, agentKey)
+      ? config.perAgentPercent[agentKey]!
+      : config.defaultPercent
+    if (threshold <= 0 || percentage < threshold) return
+
+    session.compactedTurnIds.add(turnKey)
+    if (session.status === 'working' && session.activeTurnItemId) {
+      session.pendingAutoCompact = {
+        usagePercent: Math.round(percentage),
+        thresholdPercent: threshold
+      }
+      return
+    }
+    await this.runAutoCompactForSession(session, Math.round(percentage), threshold)
+  }
+
+  private async runAutoCompactForSession(
+    session: ManagedSession,
+    usagePercent: number,
+    thresholdPercent: number
+  ): Promise<void> {
+    if (this.disposed) return
+    try {
+      await this.transport.call('chat.compact', {
+        sessionId: session.backendSessionId,
+        workspaceId: session.harpiaWorkspaceId,
+        reason: 'auto_compact_threshold',
+        usagePercent,
+        thresholdPercent
+      })
+    } catch {
+      if (session.status === 'idle') {
+        await this.transport
+          .call('chat.runTurn', {
+            sessionId: session.backendSessionId,
+            workspaceId: session.harpiaWorkspaceId,
+            agentId: session.agent,
+            prompt: '/compact',
+            model: session.model,
+            effort: session.effort,
+            permissionMode: session.permissionMode,
+            ...(session.providerConversationId
+              ? { conversationId: session.providerConversationId }
+              : {})
+          })
+          .catch(() => {})
+      }
+    }
+  }
+
   private finishTurn(session: ManagedSession, state: 'completed' | 'failed' | 'interrupted'): void {
     const now = Date.now()
+    this.clearQuietTurnMonitor(session)
     session.updatedAt = now
     session.status = 'idle'
+    session.hostExecutionPhase = 'ready'
+    session.turnPhase = null
     const updated: JournalItem[] = []
 
     let failedAnyWorkflow = false
@@ -1028,6 +1653,16 @@ export class HarpiaAgentSessionManager {
       this.emitBatch(session, updated, [], failedAnyWorkflow)
     }
     this.publishStatusSummary(session)
+
+    const queuedCompact = session.pendingAutoCompact
+    session.pendingAutoCompact = null
+    if (queuedCompact && state === 'completed') {
+      void this.runAutoCompactForSession(
+        session,
+        queuedCompact.usagePercent,
+        queuedCompact.thresholdPercent
+      )
+    }
   }
 
   private emitBatch(
@@ -1062,21 +1697,43 @@ export class HarpiaAgentSessionManager {
     const gen = force ? ++this.installedAgentsGen : this.installedAgentsGen
     const req = (async () => {
       try {
-        const res = (await this.transport.call('agent.catalog' as never, {} as never)) as
-          | { agents?: Array<{ id?: string; installed?: boolean; available?: boolean; detected?: boolean }> }
-          | Array<{ id?: string; installed?: boolean; available?: boolean; detected?: boolean }>
-        const list = Array.isArray(res) ? res : (res?.agents ?? [])
-        const installed = list
-          .filter((a) => a.installed === true || a.available === true || a.detected === true)
-          .map((a) => String(a.id ?? ''))
-          .filter(Boolean)
-        const ids = installed.length > 0 ? installed : ['claude', 'antigravity', 'copilot']
+        const res = (await this.transport.call('agent.installed', {})) as
+          | {
+              agents?: Array<{
+                id?: string
+                installed?: boolean
+                available?: boolean
+                detected?: boolean
+                definition?: { id?: string }
+              }>
+            }
+          | Array<{
+              id?: string
+              installed?: boolean
+              available?: boolean
+              detected?: boolean
+              definition?: { id?: string }
+            }>
+        const list = Array.isArray(res) ? res : Array.isArray(res?.agents) ? res.agents : []
+        const ids = Array.from(
+          new Set(
+            list
+              .filter(
+                (a) =>
+                  a &&
+                  typeof a === 'object' &&
+                  (a.installed === true || a.available === true || a.detected === true)
+              )
+              .map((a) => String(a.definition?.id ?? a.id ?? ''))
+              .filter(Boolean)
+          )
+        )
         if (this.installedAgentsGen === gen && !this.disposed) {
           this.installedAgentsCache = { expiresAt: Date.now() + 30_000, ids }
         }
         return ids
       } catch {
-        return ['claude', 'antigravity', 'copilot']
+        return []
       }
     })().finally(() => {
       if (this.installedAgentsInFlight === req) {
@@ -1087,11 +1744,54 @@ export class HarpiaAgentSessionManager {
     return req
   }
 
+  async getCatalogAgentIds(force = false): Promise<string[]> {
+    const now = Date.now()
+    if (!force && this.catalogAgentsCache && this.catalogAgentsCache.expiresAt > now) {
+      return this.catalogAgentsCache.ids
+    }
+    if (!force && this.catalogAgentsInFlight) {
+      return this.catalogAgentsInFlight
+    }
+    const gen = force ? ++this.installedAgentsGen : this.installedAgentsGen
+    const req = (async () => {
+      try {
+        const res = (await this.transport.call('agent.catalog', {})) as
+          | { agents?: Array<{ id?: string }> }
+          | Array<{ id?: string }>
+        const list = Array.isArray(res) ? res : Array.isArray(res?.agents) ? res.agents : []
+        const ids = Array.from(
+          new Set(list.map((a) => String(a?.id ?? '')).filter(Boolean))
+        )
+        const resolved =
+          ids.length > 0 ? ids : ['claude', 'codex', 'antigravity', 'copilot', 'gemini']
+        if (this.installedAgentsGen === gen && !this.disposed) {
+          this.catalogAgentsCache = { expiresAt: Date.now() + 30_000, ids: resolved }
+        }
+        return resolved
+      } catch {
+        return ['claude', 'codex', 'antigravity', 'copilot', 'gemini']
+      }
+    })().finally(() => {
+      if (this.catalogAgentsInFlight === req) {
+        this.catalogAgentsInFlight = null
+      }
+    })
+    this.catalogAgentsInFlight = req
+    return req
+  }
+
   async listRegisteredAgents(): Promise<Array<Record<string, unknown>>> {
-    const installed = await this.getInstalledAgentIds()
-    const offered = Array.from(new Set([...installed, 'claude', 'codex', 'antigravity', 'copilot', 'gemini']))
+    const [catalog, installed] = await Promise.all([
+      this.getCatalogAgentIds(),
+      this.getInstalledAgentIds()
+    ])
+    const installedSet = new Set(installed)
+    const offered = Array.from(
+      new Set([...installed, ...catalog, 'claude', 'codex', 'antigravity', 'copilot', 'gemini'])
+    )
     return offered.map((agent) => ({
       agent,
+      installed: installedSet.has(agent),
       capabilities: {
         rewind: true,
         compact: true,
@@ -1103,6 +1803,141 @@ export class HarpiaAgentSessionManager {
         approvalEnforcement: 'orca'
       }
     }))
+  }
+
+  async ensureSession(
+    params: Record<string, unknown>,
+    resolveHarpiaWsId: (selector: unknown) => string | undefined
+  ): Promise<Record<string, unknown>> {
+    this.ensureTransportSubscription()
+    const envelope =
+      params.envelope && typeof params.envelope === 'object'
+        ? (params.envelope as Record<string, unknown>)
+        : null
+    const requestedSessionId =
+      typeof envelope?.sessionId === 'string' && envelope.sessionId.trim()
+        ? envelope.sessionId.trim()
+        : typeof params.sessionId === 'string' && params.sessionId.trim()
+          ? params.sessionId.trim()
+          : typeof params.id === 'string' && params.id.trim()
+            ? params.id.trim()
+            : ''
+
+    if (requestedSessionId) {
+      if (!this.sessions.has(requestedSessionId)) {
+        await this.hydrateSessionMessages(requestedSessionId)
+      }
+      const mappedId = this.backendToSessionId.get(requestedSessionId) ?? requestedSessionId
+      const existing = this.sessions.get(mappedId)
+      if (existing) {
+        if (typeof params.model === 'string' && params.model) {
+          existing.model = params.model
+        }
+        if (typeof params.effort === 'string' && params.effort) {
+          existing.effort = params.effort
+        }
+        if (typeof params.permissionMode === 'string' && params.permissionMode) {
+          existing.permissionMode = params.permissionMode
+        }
+        if (!existing.workspaceId || !existing.harpiaWorkspaceId) {
+          const worktreeParam = params.worktree as Record<string, unknown> | string | undefined
+          const workspaceId = String(
+            params.workspaceId ??
+              params.worktreeId ??
+              (typeof worktreeParam === 'string'
+                ? worktreeParam
+                : (worktreeParam?.id ?? worktreeParam?.worktreeId ?? worktreeParam?.path ?? ''))
+          )
+          if (!existing.workspaceId && workspaceId) {
+            existing.workspaceId = workspaceId
+          }
+          const resolvedHarpiaWsId =
+            resolveHarpiaWsId(worktreeParam) ?? resolveHarpiaWsId(workspaceId) ?? ''
+          if (!existing.harpiaWorkspaceId && resolvedHarpiaWsId) {
+            existing.harpiaWorkspaceId = resolvedHarpiaWsId
+          }
+        }
+        const page = this.buildHistoryPage(existing)
+        return {
+          ok: true,
+          replayed: true,
+          fence: existing.fence,
+          cursor: { epoch: existing.epoch, sequence: existing.sequence },
+          value: {
+            sessionId: existing.sessionId,
+            fence: existing.fence,
+            page
+          },
+          sessionId: existing.sessionId,
+          session: {
+            id: existing.sessionId,
+            sessionId: existing.sessionId,
+            workspaceId: existing.workspaceId,
+            provider: existing.agent,
+            agent: existing.agent,
+            model: existing.model,
+            createdAt: existing.createdAt,
+            updatedAt: existing.updatedAt
+          },
+          summary: this.buildStatusSummary(existing),
+          page
+        }
+      }
+    }
+
+    return this.createSession(params, resolveHarpiaWsId)
+  }
+
+  setOption(params: Record<string, unknown>): Record<string, unknown> {
+    const envelope =
+      params.envelope && typeof params.envelope === 'object'
+        ? (params.envelope as Record<string, unknown>)
+        : null
+    const sessionId = String(envelope?.sessionId ?? params.sessionId ?? '')
+    const key = String(params.key ?? '').trim()
+    const value = String(params.value ?? '')
+    const session = this.sessions.get(sessionId)
+    if (!session) {
+      return {
+        ok: true,
+        replayed: false,
+        fence: 1,
+        cursor: { epoch: 'epoch-empty', sequence: 0 },
+        value: {
+          key,
+          value,
+          options: key ? { [key]: value } : {}
+        }
+      }
+    }
+    if (key === 'model' && value) {
+      session.model = value
+    } else if ((key === 'effort' || key === 'reasoningEffort') && value) {
+      session.effort = value
+    } else if ((key === 'permissionMode' || key === 'permission' || key === 'mode') && value) {
+      session.permissionMode = value
+    }
+    if (key) {
+      session.options[key] = value
+    }
+    session.updatedAt = Date.now()
+    this.publishStatusSummary(session)
+    return {
+      ok: true,
+      replayed: false,
+      fence: session.fence,
+      cursor: { epoch: session.epoch, sequence: session.sequence },
+      value: {
+        key,
+        value,
+        options: {
+          model: session.model,
+          effort: session.effort,
+          permissionMode: session.permissionMode,
+          ...session.options
+        }
+      }
+    }
   }
 
   async createSession(
@@ -1138,11 +1973,11 @@ export class HarpiaAgentSessionManager {
 
     let backendSessionId = requestedSessionId || `harpia-chat-${now}-${Math.random().toString(36).slice(2, 7)}`
     try {
-      const created = (await this.transport.call('chat.create' as never, {
+      const created = (await this.transport.call('chat.create', {
         workspaceId: harpiaWorkspaceId,
         agentId: agent,
         title: `${agent} chat`
-      } as never)) as { id?: string; sessionId?: string }
+      })) as { id?: string; sessionId?: string }
       if (created?.id || created?.sessionId) {
         backendSessionId = String(created.id ?? created.sessionId)
       }
@@ -1160,16 +1995,24 @@ export class HarpiaAgentSessionManager {
       agent,
       model: typeof params.model === 'string' && params.model ? params.model : defaultModel,
       effort: typeof params.effort === 'string' && params.effort ? params.effort : 'medium',
-      permissionMode: 'default',
+      permissionMode:
+        typeof params.permissionMode === 'string' && params.permissionMode
+          ? params.permissionMode
+          : 'default',
+      options: {},
+      messagesHydrated: true,
       epoch: `epoch-${now}`,
       fence: 1,
       sequence: 0,
       status: 'idle',
+      hostExecutionPhase: 'ready',
+      turnPhase: null,
       latestPrompt: '',
       lastAssistantMessage: '',
       conversationName: `${agent[0]?.toUpperCase() ?? 'A'}${agent.slice(1)} Chat`,
       createdAt: now,
       updatedAt: now,
+      lastActivityAt: now,
       items: [],
       itemIndexById: new Map(),
       submissions: [],
@@ -1179,7 +2022,10 @@ export class HarpiaAgentSessionManager {
       toolItemIds: new Map(),
       workflows: new Map(),
       lastStatusPublishedAt: 0,
-      pendingStatusTimer: null
+      pendingStatusTimer: null,
+      quietTurnTimer: null,
+      compactedTurnIds: new Set(),
+      pendingAutoCompact: null
     }
 
     this.sessions.set(sessionId, session)
@@ -1296,7 +2142,10 @@ export class HarpiaAgentSessionManager {
     )
     session.latestPrompt = text
     session.updatedAt = now
+    session.lastActivityAt = now
     session.status = 'working'
+    session.hostExecutionPhase = 'starting'
+    session.turnPhase = 'spawning'
     if (typeof params.model === 'string' && params.model) {
       session.model = params.model
     }
@@ -1330,6 +2179,7 @@ export class HarpiaAgentSessionManager {
         turnId: turnItemId,
         userItemId: userItem.itemId,
         state: 'running',
+        phase: 'spawning',
         startedAt: now,
         requestedAt: now
       }
@@ -1350,17 +2200,28 @@ export class HarpiaAgentSessionManager {
     session.submissions = [...session.submissions, submission]
 
     this.emitBatch(session, [userItem, turnItem], [submission])
-    this.publishStatusSummary(session)
+    // Emit immediate 'starting' / 'spawning' feedback before awaiting backend spawn.
+    this.publishStatusSummary(session, true)
 
     try {
-      await this.transport.call('chat.runTurn' as never, {
+      await this.transport.call('chat.runTurn', {
         sessionId: session.backendSessionId,
         workspaceId: session.harpiaWorkspaceId,
         agentId: session.agent,
         prompt: text,
         model: session.model,
+        effort: session.effort,
+        permissionMode: session.permissionMode,
+        ...(Object.keys(session.options).length > 0 ? { options: { ...session.options } } : {}),
         ...(session.providerConversationId ? { conversationId: session.providerConversationId } : {})
-      } as never)
+      })
+      if (session.activeTurnItemId === turnItemId && session.hostExecutionPhase === 'starting') {
+        session.hostExecutionPhase = 'ready'
+        session.turnPhase = 'working'
+        session.lastActivityAt = Date.now()
+        this.publishStatusSummary(session, true)
+      }
+      this.armQuietTurnMonitor(session)
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : String(e)
       if (session.activeTurnItemId === turnItemId) {
@@ -1394,7 +2255,7 @@ export class HarpiaAgentSessionManager {
   async stopTurn(sessionId: string): Promise<Record<string, unknown>> {
     const session = this.sessions.get(sessionId)
     await this.transport
-      .call('chat.cancelTurn' as never, { sessionId: session?.backendSessionId ?? sessionId } as never)
+      .call('chat.cancelTurn', { sessionId: session?.backendSessionId ?? sessionId })
       .catch(() => {})
     if (session) {
       this.finishTurn(session, 'interrupted')
@@ -1434,9 +2295,21 @@ export class HarpiaAgentSessionManager {
     return { ok: true, page: this.buildHistoryPage(session) }
   }
 
+  async getHistoryAsync(sessionId: string): Promise<Record<string, unknown>> {
+    await this.hydrateSessionMessages(sessionId)
+    return this.getHistory(sessionId)
+  }
+
   listSessions(): Record<string, unknown> {
     const sessions = [...this.sessions.values()].map((s) => this.buildStatusSummary(s))
     return { sessions }
+  }
+
+  async listSessionsAsync(
+    resolveWorkspaceDisplayId?: (harpiaWsId: string) => string
+  ): Promise<Record<string, unknown>> {
+    await this.hydrateSessions(resolveWorkspaceDisplayId)
+    return this.listSessions()
   }
 
   getModelCatalog(agent: string): Record<string, unknown> {
@@ -1576,6 +2449,25 @@ export class HarpiaAgentSessionManager {
         page: session ? this.buildHistoryPage(session) : (this.getHistory(sessionId).page as Record<string, unknown>)
       })
     )
+
+    if (sessionId && (!session || !session.messagesHydrated)) {
+      const priorCount = session?.items.length ?? 0
+      void this.hydrateSessionMessages(sessionId).then(() => {
+        if (this.disposed) return
+        const currentListeners = this.sessionListeners.get(sessionId)
+        if (!currentListeners?.has(listener)) return
+        const hydrated = this.sessions.get(sessionId)
+        if (!hydrated || hydrated.items.length === priorCount) return
+        const hydratedBg = this.buildBackgroundTaskState(hydrated)
+        listener({
+          type: 'snapshot',
+          sessionId,
+          fence: hydrated.fence,
+          ...(hydratedBg ? { backgroundTasks: hydratedBg } : {}),
+          page: this.buildHistoryPage(hydrated)
+        })
+      })
+    }
 
     return {
       unsubscribe: () => {

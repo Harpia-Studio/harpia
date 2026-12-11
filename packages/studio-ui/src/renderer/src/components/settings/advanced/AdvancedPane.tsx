@@ -18,6 +18,7 @@ import { matchesSettingsSearch } from '../search/settings-search'
 import { useAppStore } from '../../../store/index'
 import { OrcaUninstallSection } from './uninstall/OrcaUninstallSection'
 import { DeleteAccountSection } from './account-deletion/DeleteAccountSection'
+import { HARPIA_MVP_FEATURES } from '../redesign/harpia-mvp-features'
 
 type AdvancedPaneProps = {
   settings: GlobalSettings
@@ -28,7 +29,10 @@ export function AdvancedPane({ settings, updateSettings }: AdvancedPaneProps): R
   const t = useTranslate()
   const searchQuery = useAppStore((s) => s.settingsSearchQuery)
   const authStatus = useAppStore((s) => s.orcaProfileAuthStatus)
-  const showAccountDeletion = !isWebClientLocation() && isOrcaAccountSelfDeleteAvailable(authStatus)
+  const showAccountDeletion =
+    HARPIA_MVP_FEATURES.orcaAccount &&
+    !isWebClientLocation() &&
+    isOrcaAccountSelfDeleteAvailable(authStatus)
   useOrcaProfileAuthStatusRefresh()
   const mountedRef = useMountedRef()
   const http1CompatibilityInitialRef = useRef(Boolean(settings.electronHttp1CompatibilityMode))

@@ -15,8 +15,9 @@ use tokio::sync::broadcast;
 
 use crate::process_inspect::{
     descendant_pids, discover_listening_ports_with_priority, inspect_process,
+    terminate_process_tree,
 };
-use crate::shell::ensure_shell_integration_script;
+use crate::shell::{ensure_shell_integration_script, ensure_zsh_zdotdir, normalize_shell_name};
 use crate::vt::{ScrollbackHistory, TerminalMetadataScanner};
 use crate::wire::{CONTROL_WRITE_HEADROOM_BYTES, CONTROL_WRITE_MAX_LEN, MAX_PENDING_WRITE_BYTES};
 
@@ -25,6 +26,10 @@ const MAX_RETAINED_EXITED_SESSIONS: usize = 32;
 pub const FIRST_PTY_CHANNEL_ID: u32 = 100;
 const DEFAULT_SCROLLBACK_BYTES: usize = 2 * 1024 * 1024;
 const BROADCAST_CAPACITY: usize = 512;
+const EXIT_BROADCAST_CAPACITY: usize = 256;
+const REAP_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
+
+type ExitCallback = Arc<dyn Fn(&PtyExitEvent) + Send + Sync>;
 
 #[derive(Debug, Error)]
 pub enum PtyError {
@@ -60,6 +65,16 @@ pub enum PtyStreamEvent {
     },
 }
 
+/// Dedicated exit notification delivered over a separate exit channel and exit callbacks
+/// so high-volume PTY output can never lag or drop a terminal exit event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PtyExitEvent {
+    pub id: String,
+    pub pty_id: u32,
+    pub workspace_id: Option<String>,
+    pub exit_code: Option<i32>,
+}
+
 struct WriteQueueItem {
     data: Vec<u8>,
     expected_fg_pgid: Option<i32>,
@@ -88,6 +103,7 @@ struct PtySessionHandle {
     workspace_id: Option<String>,
     shell: String,
     pid: Option<u32>,
+    start_time_ticks: Option<u64>,
     created_at_ms: u64,
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Option<Box<dyn portable_pty::ChildKiller + Send + Sync>>>,
@@ -96,18 +112,42 @@ struct PtySessionHandle {
     disposed: Arc<AtomicBool>,
 }
 
-impl Drop for PtySessionHandle {
-    fn drop(&mut self) {
+impl PtySessionHandle {
+    fn terminate_and_reap(&self, wait_for_reap: Duration) {
         self.disposed.store(true, Ordering::Relaxed);
         if let Ok(mut wq) = self.write_queue.0.lock() {
             wq.closed = true;
             self.write_queue.1.notify_all();
         }
-        if let Ok(mut killer) = self.killer.lock()
-            && let Some(mut k) = killer.take()
-        {
-            let _ = k.kill();
+        let was_alive = self.state.0.lock().map(|st| st.alive).unwrap_or(true);
+        let mut killer_box = self.killer.lock().ok().and_then(|mut k| k.take());
+        if was_alive {
+            if let Some(pid) = self.pid {
+                terminate_process_tree(pid, self.start_time_ticks, killer_box.as_mut());
+            } else if let Some(ref mut k) = killer_box {
+                let _ = k.kill();
+            }
+            if !wait_for_reap.is_zero() {
+                let deadline = Instant::now() + wait_for_reap;
+                if let Ok(mut st) = self.state.0.lock() {
+                    while st.alive {
+                        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                            break;
+                        };
+                        match self.state.1.wait_timeout(st, rem) {
+                            Ok((next, _)) => st = next,
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+impl Drop for PtySessionHandle {
+    fn drop(&mut self) {
+        self.terminate_and_reap(Duration::from_millis(250));
     }
 }
 
@@ -134,6 +174,8 @@ pub struct PtyManager {
     max_terminals: usize,
     data_dir: PathBuf,
     stream_tx: broadcast::Sender<PtyStreamEvent>,
+    exit_tx: broadcast::Sender<PtyExitEvent>,
+    exit_callbacks: Arc<Mutex<Vec<ExitCallback>>>,
 }
 
 struct SpawnSlotGuard(Arc<AtomicU32>);
@@ -146,6 +188,7 @@ impl Drop for SpawnSlotGuard {
 impl PtyManager {
     pub fn new(data_dir: PathBuf) -> Self {
         let (stream_tx, _) = broadcast::channel(BROADCAST_CAPACITY);
+        let (exit_tx, _) = broadcast::channel(EXIT_BROADCAST_CAPACITY);
         Self {
             sessions: Mutex::new(HashMap::new()),
             pty_id_index: Mutex::new(HashMap::new()),
@@ -155,6 +198,8 @@ impl PtyManager {
             max_terminals: DEFAULT_MAX_TERMINALS,
             data_dir,
             stream_tx,
+            exit_tx,
+            exit_callbacks: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -165,6 +210,27 @@ impl PtyManager {
 
     pub fn subscribe(&self) -> broadcast::Receiver<PtyStreamEvent> {
         self.stream_tx.subscribe()
+    }
+
+    /// Subscribes to a dedicated broadcast channel carrying only terminal exit events,
+    /// isolated from high-volume PTY output chunks.
+    pub fn subscribe_exits(&self) -> broadcast::Receiver<PtyExitEvent> {
+        self.exit_tx.subscribe()
+    }
+
+    /// Registers a callback invoked whenever any managed PTY child exits.
+    pub fn on_exit(&self, callback: impl Fn(&PtyExitEvent) + Send + Sync + 'static) {
+        if let Ok(mut list) = self.exit_callbacks.lock() {
+            list.push(Arc::new(callback));
+        }
+    }
+
+    /// Returns the captured exit code for a retained terminal session (`None` while still alive
+    /// or if the OS did not report an exit status).
+    pub fn exit_code(&self, id: &str) -> Result<Option<i32>, PtyError> {
+        let handle = self.get_handle(id)?;
+        let st = handle.state.0.lock().map_err(|_| PtyError::LockPoisoned)?;
+        Ok(st.exit_code)
     }
 
     pub fn spawn(&self, params: CreateTerminalParams) -> Result<TerminalSessionInfo, PtyError> {
@@ -295,19 +361,36 @@ impl PtyManager {
         }
 
         if params.inject_shell_integration.unwrap_or(false) {
-            let base = shell_basename(&shell);
-            if let Ok(script_path) = ensure_shell_integration_script(&self.data_dir, &base) {
+            let kind = normalize_shell_name(&shell);
+            if let Ok(script_path) = ensure_shell_integration_script(&self.data_dir, &kind) {
                 cmd.env("HARPIA_SHELL_INTEGRATION", &script_path);
                 if params.args.is_none() {
-                    match base.as_str() {
+                    match kind.as_str() {
+                        "zsh" => {
+                            if let Ok(zdotdir) = ensure_zsh_zdotdir(&self.data_dir) {
+                                if let Some(orig) = extra_env.get("ZDOTDIR") {
+                                    cmd.env("HARPIA_ORIG_ZDOTDIR", orig);
+                                } else {
+                                    cmd.env_remove("HARPIA_ORIG_ZDOTDIR");
+                                }
+                                cmd.env("HARPIA_ZDOTDIR", &zdotdir);
+                                cmd.env("ZDOTDIR", &zdotdir);
+                            }
+                        }
                         "bash" => {
-                            cmd.env("BASH_ENV", &script_path);
+                            cmd.arg("--rcfile");
+                            cmd.arg(&script_path);
                         }
                         "fish" => {
                             cmd.arg("-C");
                             cmd.arg("source $HARPIA_SHELL_INTEGRATION");
                         }
                         "pwsh" | "powershell" => {
+                            #[cfg(windows)]
+                            {
+                                cmd.arg("-ExecutionPolicy");
+                                cmd.arg("Bypass");
+                            }
                             cmd.arg("-NoExit");
                             cmd.arg("-File");
                             cmd.arg(&script_path);
@@ -342,20 +425,19 @@ impl PtyManager {
         };
 
         let pid = child.process_id();
+        let start_time_ticks = pid.and_then(|p| inspect_process(p).start_time_ticks);
         let mut killer = child.clone_killer();
         let mut reader = match pair.try_clone_reader() {
             Ok(r) => r,
             Err(err) => {
-                let _ = killer.kill();
-                let _ = child.wait();
+                kill_and_reap_child(pid, start_time_ticks, Some(&mut killer), &mut child);
                 return Err(PtyError::SpawnFailed(err.to_string()));
             }
         };
         let mut writer = match pair.take_writer() {
             Ok(w) => w,
             Err(err) => {
-                let _ = killer.kill();
-                let _ = child.wait();
+                kill_and_reap_child(pid, start_time_ticks, Some(&mut killer), &mut child);
                 return Err(PtyError::SpawnFailed(err.to_string()));
             }
         };
@@ -386,6 +468,7 @@ impl PtyManager {
             Condvar::new(),
         ));
         let disposed = Arc::new(AtomicBool::new(false));
+        let workspace_id_for_waiter = params.workspace_id.clone();
 
         let handle = Arc::new(PtySessionHandle {
             id: id.clone(),
@@ -393,6 +476,7 @@ impl PtyManager {
             workspace_id: params.workspace_id,
             shell,
             pid,
+            start_time_ticks,
             created_at_ms: now_ms(),
             master: Mutex::new(pair),
             killer: Mutex::new(Some(killer)),
@@ -401,17 +485,7 @@ impl PtyManager {
             disposed: Arc::clone(&disposed),
         });
 
-        // Register in maps BEFORE spawning reader/waiter threads so early stream events
-        // always resolve `lookup_id_by_pty_id`. Roll back completely on any thread spawn error.
-        self.sessions
-            .lock()
-            .map_err(|_| PtyError::LockPoisoned)?
-            .insert(id.clone(), Arc::clone(&handle));
-        self.pty_id_index
-            .lock()
-            .map_err(|_| PtyError::LockPoisoned)?
-            .insert(pty_id, id.clone());
-
+        let child_slot = Arc::new(Mutex::new(Some(child)));
         let rollback = || {
             if let Ok(mut m) = self.sessions.lock() {
                 m.remove(&id);
@@ -424,16 +498,36 @@ impl PtyManager {
                 wq.closed = true;
                 handle.write_queue.1.notify_all();
             }
-            if let Ok(mut k) = handle.killer.lock()
-                && let Some(mut killer_box) = k.take()
+            let mut killer_box = handle.killer.lock().ok().and_then(|mut k| k.take());
+            if let Ok(mut slot) = child_slot.lock()
+                && let Some(mut c) = slot.take()
             {
-                let _ = killer_box.kill();
+                kill_and_reap_child(pid, start_time_ticks, killer_box.as_mut(), &mut c);
+            } else if let Some(p) = pid {
+                terminate_process_tree(p, start_time_ticks, killer_box.as_mut());
+            } else if let Some(ref mut k) = killer_box {
+                let _ = k.kill();
             }
             if let Ok(mut st) = handle.state.0.lock() {
                 st.alive = false;
                 st.history.remove_disk_log();
             }
         };
+
+        // Register in maps BEFORE spawning reader/waiter threads so early stream events
+        // always resolve `lookup_id_by_pty_id`. Roll back completely on any error.
+        if let Ok(mut m) = self.sessions.lock() {
+            m.insert(id.clone(), Arc::clone(&handle));
+        } else {
+            rollback();
+            return Err(PtyError::LockPoisoned);
+        }
+        if let Ok(mut idx) = self.pty_id_index.lock() {
+            idx.insert(pty_id, id.clone());
+        } else {
+            rollback();
+            return Err(PtyError::LockPoisoned);
+        }
 
         // Dedicated writer thread draining bounded 16 MiB write queue.
         let wq_thread = Arc::clone(&write_queue);
@@ -529,13 +623,19 @@ impl PtyManager {
             })?;
 
         // Dedicated waiter thread observing child exit and closing the write queue.
+        let child_waiter = Arc::clone(&child_slot);
         let state_waiter = Arc::clone(&state);
         let wq_waiter = Arc::clone(&write_queue);
         let tx_waiter = self.stream_tx.clone();
+        let exit_tx_waiter = self.exit_tx.clone();
+        let callbacks_waiter = Arc::clone(&self.exit_callbacks);
         let id_waiter = id.clone();
         std::thread::Builder::new()
             .name(format!("pty-wait-{pty_id}"))
             .spawn(move || {
+                let Some(mut child) = child_waiter.lock().ok().and_then(|mut g| g.take()) else {
+                    return;
+                };
                 let exit_code = match child.wait() {
                     Ok(status) => Some(i32::try_from(status.exit_code()).unwrap_or(1)),
                     Err(_) => None,
@@ -551,10 +651,24 @@ impl PtyManager {
                     cvar.notify_all();
                 }
                 let _ = tx_waiter.send(PtyStreamEvent::Exit {
-                    id: id_waiter,
+                    id: id_waiter.clone(),
                     pty_id,
                     exit_code,
                 });
+                let exit_event = PtyExitEvent {
+                    id: id_waiter,
+                    pty_id,
+                    workspace_id: workspace_id_for_waiter,
+                    exit_code,
+                };
+                let _ = exit_tx_waiter.send(exit_event.clone());
+                let cbs: Vec<ExitCallback> = callbacks_waiter
+                    .lock()
+                    .map(|list| list.clone())
+                    .unwrap_or_default();
+                for cb in cbs {
+                    cb(&exit_event);
+                }
             })
             .map_err(|e| {
                 rollback();
@@ -645,10 +759,10 @@ impl PtyManager {
             return Err(PtyError::InvalidDimensions { cols, rows });
         }
         let handle = self.get_handle(id)?;
-        handle
-            .master
-            .lock()
-            .map_err(|_| PtyError::LockPoisoned)?
+        // Hold `master` across both the OS ioctl resize and state dimension update so
+        // concurrent resize calls cannot leave PTY size and stored dimensions out of sync.
+        let master = handle.master.lock().map_err(|_| PtyError::LockPoisoned)?;
+        master
             .resize(PtySize {
                 rows,
                 cols,
@@ -656,10 +770,9 @@ impl PtyManager {
                 pixel_height: 0,
             })
             .map_err(|err| PtyError::SpawnFailed(err.to_string()))?;
-        if let Ok(mut st) = handle.state.0.lock() {
-            st.cols = cols;
-            st.rows = rows;
-        }
+        let mut st = handle.state.0.lock().map_err(|_| PtyError::LockPoisoned)?;
+        st.cols = cols;
+        st.rows = rows;
         Ok(())
     }
 
@@ -752,16 +865,7 @@ impl PtyManager {
         if let Ok(mut idx) = self.pty_id_index.lock() {
             idx.remove(&handle.pty_id);
         }
-        handle.disposed.store(true, Ordering::Relaxed);
-        if let Ok(mut wq) = handle.write_queue.0.lock() {
-            wq.closed = true;
-            handle.write_queue.1.notify_all();
-        }
-        if let Ok(mut killer) = handle.killer.lock()
-            && let Some(mut k) = killer.take()
-        {
-            let _ = k.kill();
-        }
+        handle.terminate_and_reap(REAP_WAIT_TIMEOUT);
         if let Ok(mut st) = handle.state.0.lock() {
             st.history.remove_disk_log();
         }
@@ -905,12 +1009,45 @@ fn default_shell() -> String {
     }
 }
 
+fn kill_and_reap_child(
+    pid: Option<u32>,
+    start_time_ticks: Option<u64>,
+    killer: Option<&mut Box<dyn portable_pty::ChildKiller + Send + Sync>>,
+    child: &mut Box<dyn portable_pty::Child + Send + Sync>,
+) {
+    if let Some(p) = pid {
+        terminate_process_tree(p, start_time_ticks, killer);
+    } else if let Some(k) = killer {
+        let _ = k.kill();
+    }
+    reap_child_bounded(child, REAP_WAIT_TIMEOUT);
+}
+
+fn reap_child_bounded(child: &mut Box<dyn portable_pty::Child + Send + Sync>, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) => {
+                let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                    let _ = child.kill();
+                    let _ = child.try_wait();
+                    return;
+                };
+                std::thread::sleep(rem.min(Duration::from_millis(10)));
+            }
+        }
+    }
+}
+
 fn shell_basename(shell: &str) -> String {
-    std::path::Path::new(shell)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("sh")
-        .to_owned()
+    let trimmed = shell.trim();
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    if base.is_empty() {
+        "sh".to_owned()
+    } else {
+        base.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -985,6 +1122,345 @@ mod tests {
         );
         let exit_wait = mgr.wait(&sess.id, None, true, Duration::from_secs(5));
         assert!(exit_wait.is_ok_and(|w| w.exited));
+
+        assert!(mgr.kill(&sess.id).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_terminates_descendant_process_tree() {
+        let dir = std::env::temp_dir().join(format!("harpia-pty-tree-{}", uuid::Uuid::new_v4()));
+        let mgr = PtyManager::new(dir.clone()).with_max_terminals(4);
+
+        let created = mgr.spawn(CreateTerminalParams {
+            workspace_id: Some("ws-tree".to_owned()),
+            cwd: None,
+            shell: Some("/bin/sh".to_owned()),
+            args: None,
+            title: Some("tree-test".to_owned()),
+            cols: Some(80),
+            rows: Some(24),
+            inject_shell_integration: Some(false),
+        });
+        assert!(created.is_ok(), "spawn failed: {created:?}");
+        let Ok(sess) = created else { return };
+
+        // Spawn a subshell holding a background grandchild `sleep 60` so we verify
+        // both direct children and grandchildren are killed when the PTY session closes.
+        // Split the token across printf args so PTY local echo never matches the wait pattern.
+        let cmd = "sh -c 'sleep 60 & printf \"%s=%s\\n\" HARPIA_GC_PID \"$!\"; wait' &\n";
+        assert!(mgr.write(&sess.id, cmd.as_bytes(), None).is_ok());
+
+        let waited = mgr.wait(
+            &sess.id,
+            Some("HARPIA_GC_PID="),
+            false,
+            Duration::from_secs(5),
+        );
+        assert!(waited.is_ok());
+        let grandchild_pid = waited.ok().and_then(|w| {
+            w.tail
+                .lines()
+                .filter_map(|line| line.split_once("HARPIA_GC_PID="))
+                .filter_map(|(_, rest)| {
+                    rest.trim()
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect::<String>()
+                        .parse::<u32>()
+                        .ok()
+                })
+                .next()
+        });
+        assert!(
+            grandchild_pid.is_some(),
+            "expected grandchild PID to be reported"
+        );
+        let Some(gc_pid) = grandchild_pid else { return };
+        assert!(
+            crate::process_inspect::is_process_alive(gc_pid),
+            "grandchild {gc_pid} should be alive before kill"
+        );
+
+        assert!(mgr.kill(&sess.id).is_ok_and(|killed| killed));
+
+        // Give the kernel a short window to finish process teardown after SIGKILL.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while crate::process_inspect::is_process_alive(gc_pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let alive_after_kill = crate::process_inspect::is_process_alive(gc_pid);
+        if alive_after_kill {
+            // Defensive cleanup in case of test failure.
+            let _ = std::process::Command::new("kill")
+                .args(["-s", "KILL", "--", &gc_pid.to_string()])
+                .status();
+        }
+        assert!(
+            !alive_after_kill,
+            "grandchild {gc_pid} must not survive PtyManager::kill"
+        );
+        if let Some(root_pid) = sess.pid {
+            assert!(
+                !crate::process_inspect::is_process_alive(root_pid),
+                "shell {root_pid} must not survive PtyManager::kill"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_resize_keeps_master_and_stored_dimensions_atomic() {
+        let dir = std::env::temp_dir().join(format!("harpia-pty-resize-{}", uuid::Uuid::new_v4()));
+        let mgr = Arc::new(PtyManager::new(dir.clone()).with_max_terminals(4));
+        let shell = if cfg!(windows) {
+            "cmd.exe".to_owned()
+        } else {
+            "/bin/sh".to_owned()
+        };
+        let created = mgr.spawn(CreateTerminalParams {
+            workspace_id: None,
+            cwd: None,
+            shell: Some(shell),
+            args: None,
+            title: Some("resize-race".to_owned()),
+            cols: Some(80),
+            rows: Some(24),
+            inject_shell_integration: Some(false),
+        });
+        assert!(created.is_ok(), "spawn failed: {created:?}");
+        let Ok(sess) = created else { return };
+
+        let mut threads = Vec::new();
+        for t in 0..8u16 {
+            let mgr_clone = Arc::clone(&mgr);
+            let id_clone = sess.id.clone();
+            threads.push(std::thread::spawn(move || {
+                for step in 0..25u16 {
+                    let cols = 60 + (t * 7 + step) % 80;
+                    let rows = 20 + (t * 5 + step) % 40;
+                    let res = mgr_clone.resize(&id_clone, cols, rows);
+                    assert!(res.is_ok(), "concurrent resize failed: {res:?}");
+                }
+            }));
+        }
+        for handle in threads {
+            assert!(handle.join().is_ok());
+        }
+
+        let info = mgr.get(&sess.id);
+        assert!(info.is_ok());
+        let master_size = mgr
+            .get_handle(&sess.id)
+            .ok()
+            .and_then(|h| h.master.lock().ok().and_then(|m| m.get_size().ok()));
+        if let (Ok(info), Some(actual)) = (info, master_size) {
+            assert_eq!(
+                (info.cols, info.rows),
+                (actual.cols, actual.rows),
+                "stored dimensions must match OS PTY master size after concurrent resizes"
+            );
+        } else {
+            assert!(master_size.is_some(), "expected OS PTY master size");
+        }
+
+        assert!(mgr.kill(&sess.id).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn non_zero_exit_code_propagates_to_wait_lookup_stream_and_callbacks() {
+        let dir = std::env::temp_dir().join(format!("harpia-pty-exit-{}", uuid::Uuid::new_v4()));
+        let mgr = PtyManager::new(dir.clone()).with_max_terminals(4);
+        let mut stream_rx = mgr.subscribe();
+        let mut exit_rx = mgr.subscribe_exits();
+
+        let callback_events: Arc<Mutex<Vec<PtyExitEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let cb_capture = Arc::clone(&callback_events);
+        mgr.on_exit(move |evt| {
+            if let Ok(mut list) = cb_capture.lock() {
+                list.push(evt.clone());
+            }
+        });
+
+        let (shell, args) = if cfg!(windows) {
+            (
+                "cmd.exe".to_owned(),
+                Some(vec!["/C".to_owned(), "exit 42".to_owned()]),
+            )
+        } else {
+            (
+                "/bin/sh".to_owned(),
+                Some(vec!["-c".to_owned(), "exit 42".to_owned()]),
+            )
+        };
+
+        let created = mgr.spawn(CreateTerminalParams {
+            workspace_id: Some("ws-exit".to_owned()),
+            cwd: None,
+            shell: Some(shell),
+            args,
+            title: Some("exit-42".to_owned()),
+            cols: Some(80),
+            rows: Some(24),
+            inject_shell_integration: Some(false),
+        });
+        assert!(created.is_ok(), "spawn failed: {created:?}");
+        let Ok(sess) = created else { return };
+
+        let waited = mgr.wait(&sess.id, None, true, Duration::from_secs(5));
+        assert!(waited.is_ok());
+        if let Ok(w) = waited {
+            assert!(w.exited);
+            assert_eq!(w.exit_code, Some(42));
+        }
+
+        assert_eq!(mgr.exit_code(&sess.id).ok().flatten(), Some(42));
+        assert_eq!(mgr.get(&sess.id).ok().and_then(|s| s.exit_code), Some(42));
+
+        // Verify dedicated exit broadcast channel delivered the event.
+        let mut saw_exit_channel = false;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            match exit_rx.try_recv() {
+                Ok(evt) if evt.id == sess.id => {
+                    assert_eq!(evt.pty_id, sess.pty_id);
+                    assert_eq!(evt.workspace_id.as_deref(), Some("ws-exit"));
+                    assert_eq!(evt.exit_code, Some(42));
+                    saw_exit_channel = true;
+                    break;
+                }
+                Ok(_) => continue,
+                Err(broadcast::error::TryRecvError::Empty) => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+        assert!(
+            saw_exit_channel,
+            "expected PtyExitEvent on subscribe_exits()"
+        );
+
+        // Verify legacy PtyStreamEvent::Exit also carried exit_code = Some(42).
+        let mut saw_stream_exit = false;
+        while let Ok(evt) = stream_rx.try_recv() {
+            if let PtyStreamEvent::Exit { id, exit_code, .. } = evt
+                && id == sess.id
+            {
+                assert_eq!(exit_code, Some(42));
+                saw_stream_exit = true;
+                break;
+            }
+        }
+        assert!(
+            saw_stream_exit,
+            "expected PtyStreamEvent::Exit on subscribe()"
+        );
+
+        // Verify synchronous on_exit callback fired with exit_code = Some(42).
+        let cb_deadline = Instant::now() + Duration::from_secs(2);
+        let mut saw_callback = false;
+        while Instant::now() < cb_deadline {
+            if let Ok(list) = callback_events.lock()
+                && let Some(evt) = list.iter().find(|e| e.id == sess.id)
+            {
+                assert_eq!(evt.exit_code, Some(42));
+                saw_callback = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saw_callback, "expected on_exit callback to fire");
+
+        assert!(mgr.kill(&sess.id).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn interactive_bash_shell_integration_loads_bashrc_and_emits_osc() {
+        let bash_path = ["/usr/bin/bash", "/bin/bash"]
+            .into_iter()
+            .find(|p| std::path::Path::new(p).is_file());
+        let Some(bash) = bash_path else {
+            return;
+        };
+
+        let dir = std::env::temp_dir().join(format!("harpia-pty-bash-{}", uuid::Uuid::new_v4()));
+        let fake_home = dir.join("home");
+        let subdir = dir.join("subdir");
+        let _ = std::fs::create_dir_all(&fake_home);
+        let _ = std::fs::create_dir_all(&subdir);
+        let _ = std::fs::write(
+            fake_home.join(".bashrc"),
+            "export HARPIA_BASHRC_MARKER=loaded_ok\n",
+        );
+
+        let mgr = PtyManager::new(dir.clone()).with_max_terminals(4);
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("HOME".to_owned(), fake_home.to_string_lossy().into_owned());
+        let created = mgr.spawn_with_env(
+            CreateTerminalParams {
+                workspace_id: None,
+                cwd: Some(dir.to_string_lossy().into_owned()),
+                shell: Some(bash.to_owned()),
+                args: None,
+                title: Some("bash-int".to_owned()),
+                cols: Some(80),
+                rows: Some(24),
+                inject_shell_integration: Some(true),
+            },
+            &env,
+        );
+        assert!(created.is_ok(), "spawn failed: {created:?}");
+        let Ok(sess) = created else { return };
+
+        // Wait for interactive prompt readiness via OSC 133/777.
+        let ready_deadline = Instant::now() + Duration::from_secs(5);
+        let mut prompt_ready = false;
+        while Instant::now() < ready_deadline {
+            if mgr.get(&sess.id).is_ok_and(|s| s.prompt_ready) {
+                prompt_ready = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            prompt_ready,
+            "interactive bash should emit OSC 133/777 prompt_ready"
+        );
+
+        // Verify user's ~/.bashrc was sourced and OSC 7 updates cwd after cd.
+        let check_cmd = format!(
+            "cd \"{}\" && echo MARKER=$HARPIA_BASHRC_MARKER\n",
+            subdir.to_string_lossy()
+        );
+        assert!(mgr.write(&sess.id, check_cmd.as_bytes(), None).is_ok());
+        let waited = mgr.wait(
+            &sess.id,
+            Some("MARKER=loaded_ok"),
+            false,
+            Duration::from_secs(5),
+        );
+        assert!(waited.is_ok_and(|w| w.matched));
+
+        let cwd_deadline = Instant::now() + Duration::from_secs(2);
+        let expected_cwd = subdir.to_string_lossy().into_owned();
+        let mut cwd_updated = false;
+        while Instant::now() < cwd_deadline {
+            if mgr.get(&sess.id).is_ok_and(|s| s.cwd == expected_cwd) {
+                cwd_updated = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            cwd_updated,
+            "expected OSC 7 to update cwd to {expected_cwd}"
+        );
 
         assert!(mgr.kill(&sess.id).is_ok());
         let _ = std::fs::remove_dir_all(&dir);

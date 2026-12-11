@@ -1,6 +1,8 @@
+mod os_bridge;
+
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -9,8 +11,8 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use harpia_core::telemetry::TelemetryTracingLayer;
 use harpia_core::{HarpiaRuntime, resolve_instance_dir};
 use harpia_protocol::{
-    AppChannel, BinaryFrame, BinaryOpcode, ControlEndpointFile, RpcRequest, RpcResponse,
-    TelemetryDomain, TelemetrySource,
+    AppChannel, BinaryFrame, BinaryOpcode, ControlEndpointFile, EditorDirtyStateParams, PushEvent,
+    RpcRequest, RpcResponse, TelemetryDomain, TelemetrySource,
 };
 use harpia_pty::{FIRST_PTY_CHANNEL_ID, PtyStreamEvent};
 use harpia_server::{start_agent_control_server, write_control_endpoint_file};
@@ -55,6 +57,44 @@ impl SplashController {
 struct DesktopState {
     runtime: Arc<HarpiaRuntime>,
     splash: Arc<SplashController>,
+    dirty_editors: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    dirty_close_prompted: Arc<AtomicBool>,
+    force_quit: Arc<AtomicBool>,
+    cleaned_up: Arc<AtomicBool>,
+}
+
+fn cleanup_desktop_runtime(runtime: &HarpiaRuntime, cleaned_up: &AtomicBool) {
+    if cleaned_up.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    if let Ok(sessions) = runtime.pty().list() {
+        for session in sessions {
+            let _ = runtime.pty().kill(&session.id);
+        }
+    }
+
+    let control_path = runtime.instance_dir().join("control.json");
+    if control_path.exists() {
+        let owned_by_self = std::fs::read(&control_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<ControlEndpointFile>(&bytes).ok())
+            .is_none_or(|info| info.pid == std::process::id());
+        if owned_by_self {
+            let _ = std::fs::remove_file(&control_path);
+        }
+    }
+}
+
+fn collect_dirty_editor_files(dirty_editors: &Mutex<HashMap<String, Vec<String>>>) -> Vec<String> {
+    let Ok(guard) = dirty_editors.lock() else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for paths in guard.values() {
+        files.extend(paths.iter().cloned());
+    }
+    files
 }
 
 async fn reveal_main_and_close_splash(
@@ -113,6 +153,11 @@ async fn harpia_rpc(
     request: RpcRequest,
 ) -> Result<RpcResponse, String> {
     let method = request.method.clone();
+    let dirty_update = if method == "editor.setDirty" {
+        serde_json::from_value::<EditorDirtyStateParams>(request.params.clone()).ok()
+    } else {
+        None
+    };
     let track_ipc = !method.starts_with("telemetry.");
     let started_at = Instant::now();
     let runtime = Arc::clone(&state.runtime);
@@ -124,6 +169,19 @@ async fn harpia_rpc(
             .await
             .map_err(|err| format!("rpc task failed: {err}"))
     };
+
+    if let Some(params) = dirty_update
+        && res.as_ref().is_ok_and(|resp| resp.error.is_none())
+    {
+        if let Ok(mut guard) = state.dirty_editors.lock() {
+            if params.dirty_paths.is_empty() {
+                guard.remove(&params.workspace_id);
+            } else {
+                guard.insert(params.workspace_id, params.dirty_paths);
+            }
+        }
+        state.dirty_close_prompted.store(false, Ordering::Release);
+    }
 
     if track_ipc {
         let duration_ms = started_at.elapsed().as_secs_f64() * 1000.0;
@@ -269,6 +327,80 @@ async fn harpia_app_ready(
     Ok(())
 }
 
+#[tauri::command]
+async fn harpia_pick_folder(default_path: Option<String>) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || os_bridge::pick_folder(default_path))
+        .await
+        .map_err(|err| format!("pick folder task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn harpia_pick_file(
+    default_path: Option<String>,
+    multiple: Option<bool>,
+    extensions: Option<Vec<String>>,
+) -> Result<Option<Vec<String>>, String> {
+    tokio::task::spawn_blocking(move || os_bridge::pick_file(default_path, multiple, extensions))
+        .await
+        .map_err(|err| format!("pick file task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn harpia_open_in_file_manager(path: String) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || os_bridge::open_in_file_manager(path))
+        .await
+        .map_err(|err| format!("open in file manager task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn harpia_open_in_external_editor(
+    path: String,
+    editor: Option<String>,
+) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || os_bridge::open_in_external_editor(path, editor))
+        .await
+        .map_err(|err| format!("open in external editor task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn harpia_open_path(path: String) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || os_bridge::open_path(path))
+        .await
+        .map_err(|err| format!("open path task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn harpia_open_url(url: String) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || os_bridge::open_url(url))
+        .await
+        .map_err(|err| format!("open url task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn harpia_send_notification(
+    title: String,
+    body: String,
+) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || os_bridge::send_notification(title, body))
+        .await
+        .map_err(|err| format!("send notification task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn harpia_clipboard_read_image() -> Result<Option<serde_json::Value>, String> {
+    tokio::task::spawn_blocking(os_bridge::clipboard_read_image)
+        .await
+        .map_err(|err| format!("clipboard read image task failed: {err}"))?
+}
+
+#[tauri::command]
+fn harpia_app_quit(app: tauri::AppHandle, state: State<'_, DesktopState>) -> Result<(), String> {
+    state.force_quit.store(true, Ordering::Release);
+    cleanup_desktop_runtime(&state.runtime, &state.cleaned_up);
+    app.exit(0);
+    Ok(())
+}
+
 pub fn run() {
     let startup_started = Instant::now();
     let splash = Arc::new(SplashController::with_start(startup_started));
@@ -316,16 +448,70 @@ pub fn run() {
         .await;
     });
 
+    let dirty_editors = Arc::new(Mutex::new(HashMap::<String, Vec<String>>::new()));
+    let dirty_close_prompted = Arc::new(AtomicBool::new(false));
+    let force_quit = Arc::new(AtomicBool::new(false));
+    let cleaned_up = Arc::new(AtomicBool::new(false));
+
+    let window_runtime = Arc::clone(&runtime);
+    let window_dirty_editors = Arc::clone(&dirty_editors);
+    let window_dirty_prompted = Arc::clone(&dirty_close_prompted);
+    let window_force_quit = Arc::clone(&force_quit);
+    let window_cleaned_up = Arc::clone(&cleaned_up);
+
     let setup_runtime = Arc::clone(&runtime);
+    let setup_dirty_editors = Arc::clone(&dirty_editors);
+    let setup_dirty_prompted = Arc::clone(&dirty_close_prompted);
+    let setup_force_quit = Arc::clone(&force_quit);
+    let setup_cleaned_up = Arc::clone(&cleaned_up);
+
+    let exit_runtime = Arc::clone(&runtime);
+    let exit_cleaned_up = Arc::clone(&cleaned_up);
+
     let app = tauri::Builder::default()
-        .on_window_event(move |window, event| {
-            // Closing the splash manually before main appears exits instead of stranding hidden main.
-            if window.label() == "splash"
-                && matches!(event, WindowEvent::CloseRequested { .. })
-                && !splash_for_window_event.is_revealed()
-            {
-                window.app_handle().exit(0);
+        .on_window_event(move |window, event| match event {
+            WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) => {
+                let string_paths: Vec<String> = paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                let _ = window.emit(
+                    "harpia:os-file-drop",
+                    serde_json::json!({
+                        "paths": string_paths,
+                        "x": position.x,
+                        "y": position.y,
+                    }),
+                );
             }
+            WindowEvent::CloseRequested { api, .. } => {
+                // Closing the splash manually before main appears exits instead of stranding hidden main.
+                if window.label() == "splash" && !splash_for_window_event.is_revealed() {
+                    cleanup_desktop_runtime(&window_runtime, &window_cleaned_up);
+                    window.app_handle().exit(0);
+                    return;
+                }
+                if window.label() == "main" {
+                    if !window_force_quit.load(Ordering::Acquire) {
+                        let dirty_files = collect_dirty_editor_files(&window_dirty_editors);
+                        if !dirty_files.is_empty()
+                            && !window_dirty_prompted.swap(true, Ordering::AcqRel)
+                        {
+                            api.prevent_close();
+                            let _ = window.emit(
+                                "harpia:close-requested-dirty",
+                                serde_json::json!({
+                                    "dirtyCount": dirty_files.len(),
+                                    "dirtyFiles": dirty_files,
+                                }),
+                            );
+                            return;
+                        }
+                    }
+                    cleanup_desktop_runtime(&window_runtime, &window_cleaned_up);
+                }
+            }
+            _ => {}
         })
         .setup(move |app| {
             let runtime = setup_runtime;
@@ -366,7 +552,15 @@ pub fn run() {
                         Ok(evt) => {
                             let _ = event_handle.emit("harpia://event", &evt);
                         }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                            let evt = PushEvent {
+                                topic: "resync.required".to_owned(),
+                                seq: 0,
+                                timestamp_ms: harpia_core::storage::now_ms(),
+                                payload: serde_json::json!({ "skipped": skipped }),
+                            };
+                            let _ = event_handle.emit("harpia://event", &evt);
+                        }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
                 }
@@ -454,10 +648,16 @@ pub fn run() {
             app.manage(DesktopState {
                 runtime,
                 splash: Arc::clone(&splash_for_setup),
+                dirty_editors: setup_dirty_editors,
+                dirty_close_prompted: setup_dirty_prompted,
+                force_quit: setup_force_quit,
+                cleaned_up: setup_cleaned_up,
             });
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title(&window_title);
+                #[cfg(not(target_os = "macos"))]
+                let _ = window.set_decorations(false);
                 // Baseline logical 100% renders at 1.1x physical scale (matching previous 110% comfort scale).
                 let _ = window.set_zoom(1.1);
                 let icon_window = window.clone();
@@ -506,12 +706,26 @@ pub fn run() {
             harpia_window_start_dragging,
             harpia_window_set_zoom,
             harpia_splash_stage,
-            harpia_app_ready
+            harpia_app_ready,
+            harpia_pick_folder,
+            harpia_pick_file,
+            harpia_open_in_file_manager,
+            harpia_open_in_external_editor,
+            harpia_open_path,
+            harpia_open_url,
+            harpia_send_notification,
+            harpia_clipboard_read_image,
+            harpia_app_quit
         ])
         .build(context);
 
     match app {
-        Ok(instance) => instance.run(|_, _| {}),
+        Ok(instance) => instance.run(move |_, event| match event {
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+                cleanup_desktop_runtime(&exit_runtime, &exit_cleaned_up);
+            }
+            _ => {}
+        }),
         Err(err) => {
             eprintln!("failed to launch Harpia Desktop: {err}");
             std::process::exit(1);

@@ -6,11 +6,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use harpia_protocol::{
     ProjectKind, ProjectRecord, WorkspaceKind, WorkspaceMemberRecord, WorkspaceRecord,
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use thiserror::Error;
 
 pub const SCHEMA_VERSION: i32 = 2;
+pub const MIN_DELETED_RETENTION: usize = 10;
 pub const DEFAULT_DELETED_RETENTION: usize = 50;
+pub const MAX_DELETED_RETENTION: usize = 100;
+
+pub fn clamp_deleted_retention(max_keep: usize) -> usize {
+    max_keep.clamp(MIN_DELETED_RETENTION, MAX_DELETED_RETENTION)
+}
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -47,6 +53,166 @@ pub fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
+}
+
+#[derive(Debug)]
+pub(crate) enum SecondarySqliteError {
+    FutureSchema(u32),
+    Sqlite(rusqlite::Error),
+}
+
+enum SecondaryOpenAttemptError {
+    FutureSchema(u32),
+    Corrupt(String),
+    Sqlite(rusqlite::Error),
+}
+
+fn is_sqlite_corruption(err: &rusqlite::Error) -> bool {
+    matches!(
+        err.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
+}
+
+fn quarantine_secondary_sqlite(db_path: &Path) -> std::io::Result<PathBuf> {
+    let ts = now_ms();
+    let mut dest_os = db_path.as_os_str().to_os_string();
+    dest_os.push(format!(".corrupt-{ts}"));
+    let mut dest = PathBuf::from(dest_os);
+    if dest.exists() {
+        let mut alt = db_path.as_os_str().to_os_string();
+        alt.push(format!(".corrupt-{ts}-{}", uuid::Uuid::new_v4().simple()));
+        dest = PathBuf::from(alt);
+    }
+    fs::rename(db_path, &dest)?;
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar_os = db_path.as_os_str().to_os_string();
+        sidecar_os.push(suffix);
+        let sidecar = PathBuf::from(sidecar_os);
+        if sidecar.exists() {
+            let mut q_sidecar_os = dest.as_os_str().to_os_string();
+            q_sidecar_os.push(suffix);
+            let _ = fs::rename(&sidecar, PathBuf::from(q_sidecar_os));
+        }
+    }
+    Ok(dest)
+}
+
+fn try_open_secondary_sqlite(
+    path: &Path,
+    max_schema_version: u32,
+) -> Result<(Connection, u32), SecondaryOpenAttemptError> {
+    let existed = path.exists();
+    let map_err = |err: rusqlite::Error| {
+        if is_sqlite_corruption(&err) {
+            SecondaryOpenAttemptError::Corrupt(err.to_string())
+        } else {
+            SecondaryOpenAttemptError::Sqlite(err)
+        }
+    };
+
+    // Always open read-write so unclean WAL files recover instead of failing with
+    // SQLITE_READONLY_RECOVERY on a read-only preflight handle.
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
+    let conn = Connection::open_with_flags(path, flags).map_err(map_err)?;
+    conn.busy_timeout(Duration::from_secs(5)).map_err(map_err)?;
+
+    let uv_raw: i32 = conn
+        .query_row("PRAGMA user_version;", [], |r| r.get(0))
+        .map_err(map_err)?;
+    let uv = u32::try_from(uv_raw).unwrap_or(0);
+    if uv > max_schema_version {
+        return Err(SecondaryOpenAttemptError::FutureSchema(uv));
+    }
+
+    if existed {
+        let check: String = conn
+            .query_row("PRAGMA quick_check(1);", [], |r| r.get(0))
+            .map_err(map_err)?;
+        if !check.eq_ignore_ascii_case("ok") {
+            return Err(SecondaryOpenAttemptError::Corrupt(check));
+        }
+    }
+
+    conn.execute_batch(
+        "
+        PRAGMA busy_timeout = 5000;
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA foreign_keys = ON;
+        ",
+    )
+    .map_err(map_err)?;
+
+    Ok((conn, uv))
+}
+
+/// Opens a secondary SQLite store read-write with WAL recovery, busy timeout, schema version
+/// guard (evaluated before enabling WAL), and atomic quarantine + recreation on corruption.
+pub(crate) fn open_secondary_sqlite_checked(
+    path: &Path,
+    max_schema_version: u32,
+) -> Result<(Connection, u32), SecondarySqliteError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = fs::create_dir_all(parent);
+    }
+
+    match try_open_secondary_sqlite(path, max_schema_version) {
+        Ok(pair) => Ok(pair),
+        Err(SecondaryOpenAttemptError::FutureSchema(v)) => {
+            Err(SecondarySqliteError::FutureSchema(v))
+        }
+        Err(SecondaryOpenAttemptError::Sqlite(err)) => Err(SecondarySqliteError::Sqlite(err)),
+        Err(SecondaryOpenAttemptError::Corrupt(_)) if path.exists() => {
+            quarantine_secondary_sqlite(path).map_err(|io_err| {
+                SecondarySqliteError::Sqlite(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
+                    Some(format!(
+                        "failed to quarantine corrupt sqlite db '{}': {io_err}",
+                        path.display()
+                    )),
+                ))
+            })?;
+            match try_open_secondary_sqlite(path, max_schema_version) {
+                Ok(pair) => Ok(pair),
+                Err(SecondaryOpenAttemptError::FutureSchema(v)) => {
+                    Err(SecondarySqliteError::FutureSchema(v))
+                }
+                Err(SecondaryOpenAttemptError::Sqlite(err)) => {
+                    Err(SecondarySqliteError::Sqlite(err))
+                }
+                Err(SecondaryOpenAttemptError::Corrupt(msg)) => Err(SecondarySqliteError::Sqlite(
+                    rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                        Some(msg),
+                    ),
+                )),
+            }
+        }
+        Err(SecondaryOpenAttemptError::Corrupt(msg)) => Err(SecondarySqliteError::Sqlite(
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                Some(msg),
+            ),
+        )),
+    }
+}
+
+/// Opens a secondary SQLite store with safe WAL recovery, 5s busy timeout, and corrupt-DB
+/// quarantine + clean recreation.
+#[allow(dead_code)]
+pub(crate) fn open_secondary_sqlite(path: &Path) -> rusqlite::Result<Connection> {
+    open_secondary_sqlite_checked(path, u32::MAX)
+        .map(|(conn, _)| conn)
+        .map_err(|err| match err {
+            SecondarySqliteError::Sqlite(e) => e,
+            SecondarySqliteError::FutureSchema(v) => rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+                Some(format!("unsupported future schema version: {v}")),
+            ),
+        })
 }
 
 fn project_kind_to_str(kind: ProjectKind) -> &'static str {
@@ -971,6 +1137,25 @@ impl ProfileStorage {
         Ok(deleted.into_iter().skip(retention_limit).collect())
     }
 
+    pub fn list_deleted_workspaces_oldest_beyond(
+        &self,
+        max_keep: usize,
+    ) -> Result<Vec<WorkspaceRecord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let offset = i64::try_from(max_keep).unwrap_or(i64::MAX);
+        let mut stmt = conn.prepare(
+            "SELECT id, project_id, parent_workspace_id, name, display_name, display_name_pinned,
+                    path, branch, base_ref, kind, emoji, is_pinned, is_sleeping, sort_order,
+                    is_archived, deleted_at_ms, created_at_ms, updated_at_ms
+             FROM workspaces
+             WHERE is_archived = 1
+             ORDER BY COALESCE(deleted_at_ms, 0) DESC, updated_at_ms DESC, rowid DESC
+             LIMIT -1 OFFSET ?1",
+        )?;
+        let rows = stmt.query_map(params![offset], Self::map_workspace_row)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     pub fn delete_archived_workspace_row(&self, id: &str) -> Result<bool, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let changed = conn.execute(
@@ -1591,6 +1776,83 @@ mod tests {
                 val.and_then(|v| v.get("w").and_then(|n| n.as_i64())),
                 Some(320)
             );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_secondary_sqlite_quarantines_corrupt_db_and_reopens_cleanly() {
+        let dir = std::env::temp_dir().join(format!("harpia-sec-corrupt-{}", uuid::Uuid::new_v4()));
+        assert!(fs::create_dir_all(&dir).is_ok());
+        let db_path = dir.join("secondary.db");
+        let wal_path = dir.join("secondary.db-wal");
+        let shm_path = dir.join("secondary.db-shm");
+
+        assert!(fs::write(&db_path, b"not a valid sqlite database payload").is_ok());
+        assert!(fs::write(&wal_path, b"stale wal bytes").is_ok());
+        assert!(fs::write(&shm_path, b"stale shm bytes").is_ok());
+
+        let opened = open_secondary_sqlite(&db_path);
+        assert!(
+            opened.is_ok(),
+            "corrupt secondary DB must quarantine and reopen"
+        );
+        if let Ok(conn) = opened {
+            let mode: String = conn
+                .query_row("PRAGMA journal_mode;", [], |r| r.get(0))
+                .unwrap_or_default();
+            assert_eq!(mode.to_ascii_lowercase(), "wal");
+            let busy: i64 = conn
+                .query_row("PRAGMA busy_timeout;", [], |r| r.get(0))
+                .unwrap_or(0);
+            assert_eq!(busy, 5000);
+            assert!(
+                conn.execute_batch(
+                    "CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);"
+                )
+                .is_ok()
+            );
+        }
+
+        let entries: Vec<String> = fs::read_dir(&dir)
+            .ok()
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            entries
+                .iter()
+                .any(|n| n.starts_with("secondary.db.corrupt-")
+                    && !n.ends_with("-wal")
+                    && !n.ends_with("-shm")),
+            "expected quarantined corrupt db file in {entries:?}"
+        );
+
+        // Verify sidecar quarantine helper atomically moves main DB + -wal + -shm sidecars.
+        let sidecar_db = dir.join("with-sidecars.db");
+        let sidecar_wal = dir.join("with-sidecars.db-wal");
+        let sidecar_shm = dir.join("with-sidecars.db-shm");
+        assert!(fs::write(&sidecar_db, b"corrupt main").is_ok());
+        assert!(fs::write(&sidecar_wal, b"corrupt wal").is_ok());
+        assert!(fs::write(&sidecar_shm, b"corrupt shm").is_ok());
+
+        let q_res = quarantine_secondary_sqlite(&sidecar_db);
+        assert!(q_res.is_ok());
+        if let Ok(q_path) = q_res {
+            assert!(q_path.exists());
+            let mut q_wal = q_path.as_os_str().to_os_string();
+            q_wal.push("-wal");
+            let mut q_shm = q_path.as_os_str().to_os_string();
+            q_shm.push("-shm");
+            assert!(PathBuf::from(q_wal).exists());
+            assert!(PathBuf::from(q_shm).exists());
+            assert!(!sidecar_db.exists());
+            assert!(!sidecar_wal.exists());
+            assert!(!sidecar_shm.exists());
         }
 
         let _ = fs::remove_dir_all(&dir);

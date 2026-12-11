@@ -79,12 +79,12 @@ function antigravityDriftNotes(state: AntigravityAccountState | null): {
   const unread = state.currentAccount?.unread === true
   const moved =
     !unread && state.selectedAccountId !== null && state.activeAccountId !== state.selectedAccountId
+  const accounts = Array.isArray(state.accounts) ? state.accounts : []
   const launchesUse =
     moved &&
     state.restoresSelectionAtLaunch === true &&
     state.activeAccountId !== null &&
-    Array.isArray(state.accounts) &&
-    state.accounts.some((account) => account.id === state.selectedAccountId)
+    accounts.some((account) => account.id === state.selectedAccountId)
       ? state.selectedAccountId
       : null
   const changed = moved && (!state.currentAccount || state.activeAccountId === null)
@@ -253,21 +253,21 @@ function AntigravitySwitcherForOwner({
       ? listedState.selectedAccountId
       : streamSelectedId
 
-  const sourceAccounts =
-    listedState && Array.isArray(listedState.accounts)
-      ? listedState.accounts.map((account) => {
-          const cached = cachedById.get(account.id)
-          return {
-            id: account.id,
-            email: account.email,
-            displayName: cached ? cached.displayName : account.displayName
-          }
-        })
-      : streamAccounts.map((account) => ({
-          id: account.accountId,
+  const listedAccounts = listedState && Array.isArray(listedState.accounts) ? listedState.accounts : null
+  const sourceAccounts = listedAccounts
+    ? listedAccounts.map((account) => {
+        const cached = cachedById.get(account.id)
+        return {
+          id: account.id,
           email: account.email,
-          displayName: account.displayName
-        }))
+          displayName: cached ? cached.displayName : account.displayName
+        }
+      })
+    : streamAccounts.map((account) => ({
+        id: account.accountId,
+        email: account.email,
+        displayName: account.displayName
+      }))
 
   const savedLabel = t('accounts.antigravity.saved', 'Saved Google account')
   const rows: AntigravitySwitcherRow[] = sourceAccounts.map((account) => {

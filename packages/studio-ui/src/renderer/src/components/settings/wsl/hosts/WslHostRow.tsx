@@ -37,6 +37,7 @@ import {
   wslHostUpdateAnywayRequest
 } from './wsl-host-deferred-update-action'
 import { WslHostDeferredUpdateButton } from './WslHostDeferredUpdateButton'
+import { HARPIA_MVP_FEATURES } from '../../redesign/harpia-mvp-features'
 
 export function getWslHostRowStatus(
   status: WslHostStatus | undefined,
@@ -117,9 +118,10 @@ export function WslHostRow({
   const connectDisabled =
     unavailableLabel !== null || connectingId !== null || status?.state === 'connecting'
   const distro = environment.orcadDeployment.distro
-  const moveLine = unavailableLabel
-    ? null
-    : wslMoveOrchestratorLine(wslMoveOrchestratorRecordFor(moveRecords, distro), t)
+  const moveLine =
+    !HARPIA_MVP_FEATURES.wslMove || unavailableLabel
+      ? null
+      : wslMoveOrchestratorLine(wslMoveOrchestratorRecordFor(moveRecords, distro), t)
   const extraFooter =
     confirmingForceId === environment.id &&
     deferred?.forceable &&
@@ -237,7 +239,7 @@ export function WslHostRow({
               {t('auto.components.settings.wslHosts.connect', 'Connect')}
             </DropdownMenuItem>
           ) : null}
-          {unavailableLabel || !acceptsNewWork ? null : (
+          {!HARPIA_MVP_FEATURES.wslMove || unavailableLabel || !acceptsNewWork ? null : (
             <DropdownMenuItem
               onSelect={() => openWslMoveDialogFor(environment.orcadDeployment.distro)}
             >

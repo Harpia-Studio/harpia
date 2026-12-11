@@ -221,6 +221,41 @@ export function notifyWebKeybindingListeners(snapshot: KeybindingFileSnapshot): 
   }
 }
 
+const BROWSER_LOCAL_STORAGE_PATH = 'Browser local storage'
+
+export function isRealKeybindingsDiskPath(path: string): boolean {
+  const trimmed = path.trim()
+  if (!trimmed || trimmed === BROWSER_LOCAL_STORAGE_PATH) {
+    return false
+  }
+  return trimmed.startsWith('/') || trimmed.startsWith('~') || /^[A-Za-z]:[\\/]/.test(trimmed)
+}
+
+export type KeybindingFileActionResult = KeybindingFileSnapshot & {
+  ok?: boolean
+  unsupported?: boolean
+}
+
+export async function openWebKeybindingFile(
+  snapshot: KeybindingFileSnapshot = getWebKeybindingSnapshot()
+): Promise<KeybindingFileActionResult> {
+  if (isRealKeybindingsDiskPath(snapshot.path) && window.api?.shell?.openPath) {
+    await window.api.shell.openPath(snapshot.path, 'local')
+    return { ...snapshot, ok: true }
+  }
+  return { ...snapshot, ok: false, unsupported: true }
+}
+
+export async function revealWebKeybindingFile(
+  snapshot: KeybindingFileSnapshot = getWebKeybindingSnapshot()
+): Promise<KeybindingFileActionResult> {
+  if (isRealKeybindingsDiskPath(snapshot.path) && window.api?.shell?.openInFileManager) {
+    await window.api.shell.openInFileManager(snapshot.path, 'local')
+    return { ...snapshot, ok: true }
+  }
+  return { ...snapshot, ok: false, unsupported: true }
+}
+
 export function createWebKeybindingsApi(): WebKeybindingsApi {
   try {
     migrateWebSearchKeybindings()
@@ -236,8 +271,8 @@ export function createWebKeybindingsApi(): WebKeybindingsApi {
       notifyWebKeybindingListeners(snapshot)
       return Promise.resolve(snapshot)
     },
-    openFile: () => Promise.resolve(getWebKeybindingSnapshot()),
-    revealFile: () => Promise.resolve(getWebKeybindingSnapshot()),
+    openFile: () => openWebKeybindingFile(),
+    revealFile: () => revealWebKeybindingFile(),
     onChanged: (callback) => {
       webKeybindingListeners.add(callback)
       const onStorage = (event: StorageEvent): void => {

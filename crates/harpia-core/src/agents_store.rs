@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::agents_catalog::find_agent_definition;
 use crate::fs_guard::{resolve_authorized_path, validate_unc_host};
 use crate::git::GitEngine;
+use crate::storage::{SecondarySqliteError, open_secondary_sqlite_checked};
 use crate::workspaces::SafetyHoldProvider;
 
 pub const DEFAULT_ACCOUNT_COOLDOWN_MS: u64 = 5 * 60 * 60 * 1000;
@@ -135,30 +136,15 @@ impl AgentJournalStore {
     pub fn open(instance_dir: &Path) -> Result<Self, AgentStoreError> {
         fs::create_dir_all(instance_dir)?;
         let db_path = instance_dir.join("agents-journal.db");
-        let existed_before_open = db_path.exists();
-        if existed_before_open {
-            let ro =
-                Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let version: i32 = ro.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if version > AGENT_JOURNAL_SCHEMA_VERSION {
-                return Err(AgentStoreError::FutureSchemaVersion(version));
-            }
-            let check: String = ro.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
-            if !check.eq_ignore_ascii_case("ok") {
-                return Err(AgentStoreError::CorruptDatabase(check));
-            }
-        }
-        let mut conn = Connection::open(&db_path)?;
-        conn.pragma_update(None, "busy_timeout", 5000)?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-
-        let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > AGENT_JOURNAL_SCHEMA_VERSION {
-            return Err(AgentStoreError::FutureSchemaVersion(version));
-        }
-
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        let max_version = u32::try_from(AGENT_JOURNAL_SCHEMA_VERSION).unwrap_or(1);
+        let (mut conn, uv) =
+            open_secondary_sqlite_checked(&db_path, max_version).map_err(|err| match err {
+                SecondarySqliteError::FutureSchema(v) => {
+                    AgentStoreError::FutureSchemaVersion(i32::try_from(v).unwrap_or(i32::MAX))
+                }
+                SecondarySqliteError::Sqlite(e) => AgentStoreError::Sqlite(e),
+            })?;
+        let version = i32::try_from(uv).unwrap_or(i32::MAX);
 
         if version < AGENT_JOURNAL_SCHEMA_VERSION {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -606,6 +592,63 @@ impl AgentJournalStore {
             agent_id,
             account_id: clean_account_id,
             title,
+            status: ChatSessionStatus::Idle,
+            runtime_fence: 1,
+            context_epoch: 1,
+            token_estimate: 0,
+            created_at_ms: now,
+            updated_at_ms: now,
+        })
+    }
+
+    pub fn ensure_session(
+        &self,
+        session_id: &str,
+        workspace_id: &str,
+        agent_id: &str,
+        title: Option<&str>,
+    ) -> Result<ChatSessionRecord, AgentStoreError> {
+        let sid = session_id.trim();
+        let ws_id = workspace_id.trim();
+        let clean_agent = agent_id.trim().to_ascii_lowercase();
+        if sid.is_empty() || ws_id.is_empty() || clean_agent.is_empty() {
+            return Err(AgentStoreError::InvalidArg(
+                "session_id, workspace_id, and agent_id are required".to_owned(),
+            ));
+        }
+        let now = now_ms();
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(existing) = tx
+            .query_row(
+                "SELECT id, workspace_id, agent_id, account_id, title, status, runtime_fence, context_epoch, token_estimate, created_at_ms, updated_at_ms
+                 FROM chat_sessions WHERE id = ?1",
+                params![sid],
+                row_to_session,
+            )
+            .optional()?
+        {
+            tx.commit()?;
+            return Ok(existing);
+        }
+        let clean_title = title
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("New Chat")
+            .to_owned();
+        tx.execute(
+            "INSERT INTO chat_sessions
+             (id, workspace_id, agent_id, account_id, title, status, runtime_fence, context_epoch, token_estimate, created_at_ms, updated_at_ms)
+             VALUES (?1, ?2, ?3, NULL, ?4, 'idle', 1, 1, 0, ?5, ?5)",
+            params![sid, ws_id, &clean_agent, &clean_title, u64_to_i64(now)],
+        )?;
+        tx.commit()?;
+        Ok(ChatSessionRecord {
+            id: sid.to_owned(),
+            workspace_id: ws_id.to_owned(),
+            agent_id: clean_agent,
+            account_id: None,
+            title: clean_title,
             status: ChatSessionStatus::Idle,
             runtime_fence: 1,
             context_epoch: 1,

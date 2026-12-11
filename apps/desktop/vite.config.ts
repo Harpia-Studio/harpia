@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { basename, resolve } from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -33,12 +34,28 @@ const devMeta = {
   port,
 };
 
-const studioRendererSrc = resolve(__dirname, "../../packages/studio-ui/src/renderer/src");
-const nodeCryptoShim = resolve(__dirname, "../../packages/studio-ui/src/bridge/node-crypto-shim.ts");
-const xtermLigaturesUmd = resolve(
-  __dirname,
-  "../../packages/studio-ui/node_modules/@xterm/addon-ligatures/lib/addon-ligatures.js"
-);
+const studioUiRoot = resolve(__dirname, "../../packages/studio-ui");
+const studioRendererSrc = resolve(studioUiRoot, "src/renderer/src");
+const nodeCryptoShim = resolve(studioUiRoot, "src/bridge/node-crypto-shim.ts");
+const nodeRequire = createRequire(import.meta.url);
+
+function resolveXtermLigaturesUmd(): string {
+  try {
+    return nodeRequire.resolve("@xterm/addon-ligatures/lib/addon-ligatures.js", {
+      paths: [studioUiRoot, repoRootDir],
+    });
+  } catch {
+    try {
+      return nodeRequire.resolve("@xterm/addon-ligatures", {
+        paths: [studioUiRoot, repoRootDir],
+      });
+    } catch {
+      return resolve(studioUiRoot, "node_modules/@xterm/addon-ligatures/lib/addon-ligatures.js");
+    }
+  }
+}
+
+const xtermLigaturesUmd = resolveXtermLigaturesUmd();
 
 type RollupChunkMeta = {
   getModuleIds: () => IterableIterator<string>;
@@ -49,6 +66,15 @@ type RollupChunkMeta = {
 };
 
 let staticEntryModules: Set<string> | null = null;
+
+function resetStaticEntryCachePlugin(): Plugin {
+  return {
+    name: "harpia-reset-static-entry-cache",
+    buildStart() {
+      staticEntryModules = null;
+    },
+  };
+}
 
 /** Computes the exact set of modules reachable via static imports from any entry in O(V+E). */
 function getStaticEntryModules(meta: RollupChunkMeta): Set<string> {
@@ -109,13 +135,12 @@ function studioManualChunks(id: string, meta: RollupChunkMeta): string | undefin
   if (normalized.endsWith("/i18n/en-runtime-required.json") || normalized.endsWith("/protected-copy-keys.json")) {
     return "i18n-data";
   }
-  // Leave internal app modules to Rollup's cycle-safe chunking so cross-module
-  // imports never hit ESM TDZ ("Cannot access X before initialization") at boot.
+  // Keep internal studio-ui modules under Rollup's cycle-free chunker to prevent circular TDZ boot crashes.
   return undefined;
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [resetStaticEntryCachePlugin(), react(), tailwindcss()],
   clearScreen: false,
   define: {
     __HARPIA_CHANNEL__: JSON.stringify(buildChannel),
@@ -164,7 +189,7 @@ export default defineConfig({
     emptyOutDir: true,
     cssCodeSplit: true,
     assetsInlineLimit: 0,
-    chunkSizeWarningLimit: 4000,
+    chunkSizeWarningLimit: 1000,
     target: "es2022",
     rollupOptions: {
       input: {

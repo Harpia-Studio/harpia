@@ -258,6 +258,7 @@ export default function TeamCollabPanel(): React.JSX.Element {
   const loadMessages = useTeamCollabStore((s) => s.loadMessages)
   const openArtifactViewer = useTeamCollabStore((s) => s.openArtifactViewer)
   const hubConnection = useHarpiaHubStore((s) => s.connection)
+  const isHubConnected = Boolean(hubConnection)
   const hubConnectionState = useHarpiaHubStore((s) => s.connectionState)
   const pqStatus = useHarpiaHubStore((s) => s.pqStatus)
   const onlineUserIds = useHarpiaHubStore((s) => s.onlineUserIds)
@@ -331,7 +332,7 @@ export default function TeamCollabPanel(): React.JSX.Element {
 
   const handleAddMember = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
-    if (!newMemberName.trim()) return
+    if (isHubConnected || !newMemberName.trim()) return
     try {
       const created = await upsertMember({
         id: null,
@@ -617,21 +618,33 @@ export default function TeamCollabPanel(): React.JSX.Element {
                   )
                 })}
               </div>
-              <form onSubmit={(e) => void handleAddMember(e)} className="mt-2 flex gap-1">
-                <input
-                  type="text"
-                  value={newMemberName}
-                  onChange={(e) => setNewMemberName(e.target.value)}
-                  placeholder="Add teammate (e.g. Kermit)"
-                  className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-[11px] focus:border-[#D9531E] focus:outline-none"
-                />
+              {isHubConnected ? (
                 <button
-                  type="submit"
-                  className="rounded bg-[#D9531E] px-2 py-1 text-[11px] font-medium text-white"
+                  type="button"
+                  onClick={handleOpenHubSettings}
+                  title="Manage members in Harpia Hub settings"
+                  className="mt-2 inline-flex items-center gap-1 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                 >
-                  Add
+                  <Settings className="size-3" />
+                  <span>Manage members in Harpia Hub settings</span>
                 </button>
-              </form>
+              ) : (
+                <form onSubmit={(e) => void handleAddMember(e)} className="mt-2 flex gap-1">
+                  <input
+                    type="text"
+                    value={newMemberName}
+                    onChange={(e) => setNewMemberName(e.target.value)}
+                    placeholder="Add teammate"
+                    className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-[11px] focus:border-[#D9531E] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded bg-[#D9531E] px-2 py-1 text-[11px] font-medium text-white"
+                  >
+                    Add
+                  </button>
+                </form>
+              )}
             </div>
           ) : null}
 
@@ -1070,9 +1083,17 @@ export default function TeamCollabPanel(): React.JSX.Element {
                   {!m.isSelf ? (
                     <button
                       type="button"
+                      disabled={isHubConnected}
+                      title={isHubConnected ? 'Manage members in Harpia Hub settings' : `Remove ${m.name}`}
                       aria-label={`Remove ${m.name}`}
-                      onClick={() => void deleteMember(m.id)}
-                      className="p-1 text-muted-foreground hover:text-destructive"
+                      onClick={() => {
+                        if (isHubConnected) return
+                        void deleteMember(m.id)
+                      }}
+                      className={cn(
+                        'p-1 text-muted-foreground',
+                        isHubConnected ? 'cursor-not-allowed opacity-40' : 'hover:text-destructive'
+                      )}
                     >
                       <Trash2 className="size-3" />
                     </button>
@@ -1080,31 +1101,47 @@ export default function TeamCollabPanel(): React.JSX.Element {
                 </div>
               ))}
             </div>
-            <form onSubmit={(e) => void handleAddMember(e)} className="mt-2.5 space-y-1.5">
-              <input
-                type="text"
-                value={newMemberName}
-                onChange={(e) => setNewMemberName(e.target.value)}
-                placeholder="Teammate name (e.g. Kermit)"
-                className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs focus:border-[#D9531E] focus:outline-none"
-              />
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={newMemberRole}
-                  onChange={(e) => setNewMemberRole(e.target.value)}
-                  placeholder="Role (e.g. Co-founder)"
-                  className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs focus:border-[#D9531E] focus:outline-none"
-                />
+            {isHubConnected ? (
+              <div
+                title="Manage members in Harpia Hub settings"
+                className="mt-2.5 flex items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-2 py-1.5 text-[11px] text-muted-foreground"
+              >
+                <span>Manage members in Harpia Hub settings</span>
                 <button
-                  type="submit"
-                  disabled={!newMemberName.trim()}
-                  className="rounded-md bg-[#D9531E] px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-45"
+                  type="button"
+                  onClick={handleOpenHubSettings}
+                  className="shrink-0 font-medium text-[#F97316] underline-offset-2 hover:underline"
                 >
-                  Add
+                  Open
                 </button>
               </div>
-            </form>
+            ) : (
+              <form onSubmit={(e) => void handleAddMember(e)} className="mt-2.5 space-y-1.5">
+                <input
+                  type="text"
+                  value={newMemberName}
+                  onChange={(e) => setNewMemberName(e.target.value)}
+                  placeholder="Teammate name"
+                  className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs focus:border-[#D9531E] focus:outline-none"
+                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newMemberRole}
+                    onChange={(e) => setNewMemberRole(e.target.value)}
+                    placeholder="Role (e.g. Engineer)"
+                    className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs focus:border-[#D9531E] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newMemberName.trim()}
+                    className="rounded-md bg-[#D9531E] px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-45"
+                  >
+                    Add
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         ) : null}
 
@@ -1169,13 +1206,20 @@ export default function TeamCollabPanel(): React.JSX.Element {
                 {members.filter((m) => !m.isSelf).length === 0 ? (
                   <button
                     type="button"
+                    title={isHubConnected ? 'Manage members in Harpia Hub settings' : undefined}
                     onClick={() => {
+                      if (isHubConnected) {
+                        handleOpenHubSettings()
+                        return
+                      }
                       setShowNewTopic(false)
                       setShowRoster(true)
                     }}
                     className="text-[11px] text-[#F97316] underline-offset-2 hover:underline"
                   >
-                    + Add your first teammate (e.g. Kermit)
+                    {isHubConnected
+                      ? 'Manage members in Harpia Hub settings'
+                      : '+ Add your first teammate'}
                   </button>
                 ) : null}
               </div>

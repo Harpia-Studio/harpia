@@ -37,6 +37,7 @@ pub mod updater;
 pub mod watcher;
 pub mod workspaces;
 
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -300,6 +301,25 @@ impl HarpiaRuntime {
         ));
         crate::telemetry::register_global_telemetry(&telemetry);
         let (event_tx, _) = tokio::sync::broadcast::channel(512);
+        let event_seq = Arc::new(AtomicU64::new(0));
+        {
+            let exit_event_tx = event_tx.clone();
+            let exit_event_seq = Arc::clone(&event_seq);
+            pty.on_exit(move |ev| {
+                let seq = exit_event_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                let _ = exit_event_tx.send(PushEvent {
+                    topic: "terminal.exited".to_owned(),
+                    seq,
+                    timestamp_ms: crate::storage::now_ms(),
+                    payload: serde_json::json!({
+                        "id": ev.id,
+                        "ptyId": ev.pty_id,
+                        "workspaceId": ev.workspace_id,
+                        "exitCode": ev.exit_code,
+                    }),
+                });
+            });
+        }
         Self {
             channel,
             instance_dir,
@@ -340,7 +360,7 @@ impl HarpiaRuntime {
             staged_previews: Arc::new(Mutex::new(std::collections::VecDeque::new())),
             studio_drafts: Arc::new(Mutex::new(None)),
             event_tx,
-            event_seq: Arc::new(AtomicU64::new(0)),
+            event_seq,
         }
     }
 
@@ -844,11 +864,45 @@ impl HarpiaRuntime {
             }
             // Keep `watcher` alive on this dedicated OS thread until the channel closes.
             let _keep_alive = watcher;
+            let canon_root = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
             while let Some(batch) = rx.blocking_recv() {
-                if let crate::watcher::WatchBatch::Changed(paths) = batch
-                    && let Ok(gate) = rt.policy_gate()
-                {
-                    let _ = gate.evaluate_post_write_paths(&pid, &wid, &root, &paths);
+                if let crate::watcher::WatchBatch::Changed(paths) = batch {
+                    if let Ok(gate) = rt.policy_gate() {
+                        let _ = gate.evaluate_post_write_paths(&pid, &wid, &root, &paths);
+                    }
+                    let mut seen = std::collections::HashSet::new();
+                    let rel_paths: Vec<String> = paths
+                        .iter()
+                        .filter_map(|p| {
+                            let rel = p
+                                .strip_prefix(&root)
+                                .or_else(|_| p.strip_prefix(&canon_root))
+                                .ok()?;
+                            let has_git = rel.components().any(|c| {
+                                matches!(c, std::path::Component::Normal(os) if os.eq_ignore_ascii_case(".git"))
+                            });
+                            if has_git {
+                                return None;
+                            }
+                            let posix = rel.to_string_lossy().replace('\\', "/");
+                            let trimmed = posix.trim_matches('/');
+                            if trimmed.is_empty() || !seen.insert(trimmed.to_owned()) {
+                                None
+                            } else {
+                                Some(trimmed.to_owned())
+                            }
+                        })
+                        .collect();
+                    if !rel_paths.is_empty() {
+                        rt.emit_event(
+                            "fs.changed",
+                            serde_json::json!({
+                                "workspaceId": wid,
+                                "paths": rel_paths,
+                                "kind": "watch"
+                            }),
+                        );
+                    }
                 }
             }
             if let Ok(mut w) = rt.policy_watchers.lock() {
@@ -1264,6 +1318,7 @@ impl HarpiaRuntime {
                 | "control.policy.list"
                 | "control.audit.list"
                 | "control.approval.list"
+                | "control.approval.get"
                 | "agent.acp.dialects"
                 | "studio.preview.stage"
                 | "studio.playbook.list"
@@ -1414,7 +1469,7 @@ impl HarpiaRuntime {
                         }
                         used_approval_grant = Some(grant_id.clone());
                     } else {
-                        let (full_rec, redacted_rec) = self.agent_control.create_approval_request(
+                        let (_full_rec, redacted_rec) = self.agent_control.create_approval_request(
                             &req.method,
                             decision.tier,
                             &caller,
@@ -1424,7 +1479,7 @@ impl HarpiaRuntime {
                         );
                         self.emit_event(
                             "approval.requested",
-                            serde_json::to_value(&full_rec).unwrap_or_default(),
+                            serde_json::to_value(&redacted_rec).unwrap_or_default(),
                         );
                         record_and_emit(ControlAuditOutcome::ApprovalRequired, None);
                         let detail = serde_json::to_string(&redacted_rec)
@@ -1468,6 +1523,79 @@ impl HarpiaRuntime {
             "project.upgradeToGit" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
                 wm.upgrade_folder_project_to_git(&p.id)
             }),
+            "project.probeMemberPath" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                    let path = p
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing path".to_owned())?;
+                    crate::git_workflows::probe_member_path(std::path::Path::new(path))
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "project.getMultiRepoStatus" => {
+                self.handle_m7_rpc::<crate::git_workflows::MultiRepoStatusRequest, _>(req, |_, p| {
+                    crate::git_workflows::get_multi_repo_workspace_status(&p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "project.commitCompanionMember" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                    let member_root_path = p
+                        .get("memberRootPath")
+                        .or_else(|| p.get("path"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing memberRootPath".to_owned())?;
+                    let message = p
+                        .get("message")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing message".to_owned())?;
+                    let stage_all_if_index_empty = p
+                        .get("stageAllIfIndexEmpty")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true);
+                    crate::git_workflows::commit_companion_member(
+                        std::path::Path::new(member_root_path),
+                        message,
+                        stage_all_if_index_empty,
+                    )
+                })
+            }
+            "project.pushCompanionMember" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                    let member_root_path = p
+                        .get("memberRootPath")
+                        .or_else(|| p.get("path"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing memberRootPath".to_owned())?;
+                    crate::git_workflows::push_companion_member(std::path::Path::new(
+                        member_root_path,
+                    ))
+                })
+            }
+            "project.getCompanionFileDiff" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                    let member_root_path = p
+                        .get("memberRootPath")
+                        .or_else(|| p.get("path"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing memberRootPath".to_owned())?;
+                    let file_path = p
+                        .get("filePath")
+                        .or_else(|| p.get("relativePath"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing filePath".to_owned())?;
+                    let untracked = p
+                        .get("untracked")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    crate::git_workflows::get_companion_file_diff(
+                        std::path::Path::new(member_root_path),
+                        file_path,
+                        untracked,
+                    )
+                })
+            }
             "project.remove" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
                 let ws_ids: Vec<String> = wm
                     .list_workspaces(true)
@@ -1506,6 +1634,14 @@ impl HarpiaRuntime {
                 self.invalidate_project_context_cache();
                 res
             }
+            "workspace.createMultiRepo" => {
+                let res = self.with_wm_params::<crate::workspaces::CreateMultiRepoWorkspaceParams, _>(
+                    req,
+                    |wm, p| wm.create_multi_repo_workspace(p),
+                );
+                self.invalidate_project_context_cache();
+                res
+            }
             "workspace.members" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
                 wm.list_workspace_members(&p.id)
             }),
@@ -1537,6 +1673,60 @@ impl HarpiaRuntime {
             }
             "workspace.deletePermanent" => {
                 let res = self.handle_workspace_delete_permanent(req);
+                self.invalidate_project_context_cache();
+                res
+            }
+            "workspace.purgeDeleted" => {
+                let res = self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let workspace_id = p
+                        .get("workspaceId")
+                        .or_else(|| p.get("id"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing workspaceId".to_owned())?;
+                    let purged = rt
+                        .workspaces()?
+                        .purge_deleted_workspace(workspace_id)
+                        .map_err(|e| e.to_string())?;
+                    if purged {
+                        let _ = rt.unsaved_editors.set_dirty_paths(workspace_id, Vec::new());
+                        if let Ok(j) = rt.agent_journal() {
+                            let _ = j.delete_workspace_data(workspace_id);
+                        }
+                    }
+                    Ok(serde_json::json!({ "purged": purged }))
+                });
+                self.invalidate_project_context_cache();
+                res
+            }
+            "workspace.purgeAllDeleted" => {
+                let res = self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                    let count = rt
+                        .workspaces()?
+                        .purge_all_deleted_workspaces()
+                        .map_err(|e| e.to_string())?;
+                    Ok(serde_json::json!({ "purgedCount": count }))
+                });
+                self.invalidate_project_context_cache();
+                res
+            }
+            "workspace.setDeletedRetention" => {
+                let res = self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let raw_limit = p
+                        .get("limit")
+                        .or_else(|| p.get("maxKeep"))
+                        .and_then(|v| v.as_u64())
+                        .ok_or_else(|| "missing limit".to_owned())?;
+                    let limit = usize::try_from(raw_limit).unwrap_or(usize::MAX);
+                    let clamped = crate::storage::clamp_deleted_retention(limit);
+                    let pruned = rt
+                        .workspaces()?
+                        .prune_deleted_workspaces_to_limit(clamped)
+                        .map_err(|e| e.to_string())?;
+                    Ok(serde_json::json!({
+                        "limit": clamped,
+                        "prunedCount": pruned,
+                    }))
+                });
                 self.invalidate_project_context_cache();
                 res
             }
@@ -1635,6 +1825,34 @@ impl HarpiaRuntime {
                         );
                     }
                 };
+                if !caller.is_human() {
+                    let ws_missing = params
+                        .workspace_id
+                        .as_deref()
+                        .map(str::trim)
+                        .is_none_or(str::is_empty);
+                    if ws_missing {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::PolicyDenied,
+                            "non-human callers must specify an active workspaceId for terminal.create"
+                                .to_owned(),
+                        );
+                    }
+                    let has_shell_override = params
+                        .shell
+                        .as_deref()
+                        .map(str::trim)
+                        .is_some_and(|s| !s.is_empty());
+                    let has_args_override = params.args.as_ref().is_some_and(|a| !a.is_empty());
+                    if has_shell_override || has_args_override {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::PolicyDenied,
+                            "non-human callers cannot override terminal shell or args".to_owned(),
+                        );
+                    }
+                }
                 let mut ws_policy_env = std::collections::BTreeMap::new();
                 if let Some(ref ws_id) = params.workspace_id {
                     let wm = match self.workspaces() {
@@ -1661,6 +1879,40 @@ impl HarpiaRuntime {
                                 .is_none_or(str::is_empty);
                             if cwd_empty {
                                 params.cwd = Some(ws.path.clone());
+                            } else if !caller.is_human() {
+                                let raw_cwd = params.cwd.as_deref().unwrap_or("").trim();
+                                let raw_path = std::path::Path::new(raw_cwd);
+                                let candidate = if raw_path.is_absolute() {
+                                    raw_path.to_path_buf()
+                                } else {
+                                    std::path::Path::new(&ws.path).join(raw_path)
+                                };
+                                let resolved = match crate::fs_guard::resolve_authorized_path(
+                                    &[PathBuf::from(&ws.path)],
+                                    &candidate,
+                                ) {
+                                    Ok(p) => p,
+                                    Err(err) => {
+                                        return RpcResponse::failure(
+                                            req.id,
+                                            RpcErrorCode::PolicyDenied,
+                                            format!(
+                                                "terminal cwd escapes workspace root: {err}"
+                                            ),
+                                        );
+                                    }
+                                };
+                                if !resolved.is_dir() {
+                                    return RpcResponse::failure(
+                                        req.id,
+                                        RpcErrorCode::InvalidParams,
+                                        format!(
+                                            "terminal working directory does not exist: {}",
+                                            resolved.display()
+                                        ),
+                                    );
+                                }
+                                params.cwd = Some(resolved.to_string_lossy().into_owned());
                             }
                             ws_policy_env = self.policy_env_for_workspace(
                                 &ws.project_id,
@@ -1686,7 +1938,13 @@ impl HarpiaRuntime {
                         }
                     }
                 }
-                let spawn_res = if ws_policy_env.is_empty() {
+                let spawn_res = if !caller.is_human() {
+                    self.pty.spawn_with_env_and_tier(
+                        params,
+                        &ws_policy_env,
+                        harpia_protocol::EnvSanitizationTier::AgentAndVault,
+                    )
+                } else if ws_policy_env.is_empty() {
                     self.pty.spawn(params)
                 } else {
                     self.pty.spawn_with_env(params, &ws_policy_env)
@@ -1897,40 +2155,364 @@ impl HarpiaRuntime {
                     p.relative_path.as_deref(),
                 )?)
             }),
-            "file.read" => self.with_wm_params::<ReadWorkspaceFileParams, _>(req, |wm, p| {
-                let ws = wm
-                    .storage()
-                    .get_workspace(&p.workspace_id)?
-                    .ok_or_else(|| {
-                        crate::workspaces::WorkspaceError::WorkspaceNotFound(p.workspace_id)
-                    })?;
+            "file.read" => {
+                let p: ReadWorkspaceFileParams = match serde_json::from_value(req.params) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("invalid params for file.read: {err}"),
+                        );
+                    }
+                };
+                let wm = match self.workspaces() {
+                    Ok(wm) => wm,
+                    Err(err) => {
+                        return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err);
+                    }
+                };
+                let ws = match wm.storage().get_workspace(&p.workspace_id) {
+                    Ok(Some(ws)) => ws,
+                    Ok(None) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("workspace '{}' not found", p.workspace_id),
+                        );
+                    }
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InternalError,
+                            err.to_string(),
+                        );
+                    }
+                };
                 if ws.is_archived {
-                    return Err(crate::workspaces::WorkspaceError::ArchivedWorkspace(ws.id));
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("workspace '{}' is archived", ws.id),
+                    );
+                }
+                if let Err(reason) = self.enforce_agent_file_guard(
+                    caller,
+                    &ws,
+                    harpia_protocol::PolicyOperation::Read,
+                    "file.read",
+                    &p.relative_path,
+                ) {
+                    return RpcResponse::failure(req.id, RpcErrorCode::PolicyDenied, reason);
                 }
                 let max = p.max_bytes.and_then(|v| usize::try_from(v).ok());
-                Ok(read_workspace_file(
-                    std::path::Path::new(&ws.path),
-                    &p.relative_path,
-                    max,
-                )?)
-            }),
-            "file.write" => self.with_wm_params::<WriteWorkspaceFileParams, _>(req, |wm, p| {
-                let ws = wm
-                    .storage()
-                    .get_workspace(&p.workspace_id)?
-                    .ok_or_else(|| {
-                        crate::workspaces::WorkspaceError::WorkspaceNotFound(p.workspace_id)
-                    })?;
-                if ws.is_archived {
-                    return Err(crate::workspaces::WorkspaceError::ArchivedWorkspace(ws.id));
+                match read_workspace_file(std::path::Path::new(&ws.path), &p.relative_path, max) {
+                    Ok(res) => serialize_ok(req.id, &res),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
+                    }
                 }
-                Ok(write_workspace_file(
+            }
+            "file.readChunk" => {
+                let ws_id = match req.params.get("workspaceId").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing workspaceId".to_owned(),
+                        );
+                    }
+                };
+                let rel = match req.params.get("relativePath").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing relativePath".to_owned(),
+                        );
+                    }
+                };
+                let offset = req.params.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+                let length = req
+                    .params
+                    .get("length")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(256 * 1024);
+                let wm = match self.workspaces() {
+                    Ok(wm) => wm,
+                    Err(err) => {
+                        return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err);
+                    }
+                };
+                let ws = match wm.storage().get_workspace(&ws_id) {
+                    Ok(Some(ws)) => ws,
+                    Ok(None) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("workspace '{ws_id}' not found"),
+                        );
+                    }
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InternalError,
+                            err.to_string(),
+                        );
+                    }
+                };
+                if ws.is_archived {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("workspace '{}' is archived", ws.id),
+                    );
+                }
+                if !caller.is_human()
+                    && let Err(reason) = self.enforce_agent_file_guard(
+                        caller,
+                        &ws,
+                        harpia_protocol::PolicyOperation::Read,
+                        "file.readChunk",
+                        &rel,
+                    )
+                {
+                    return RpcResponse::failure(req.id, RpcErrorCode::PolicyDenied, reason);
+                }
+                match crate::files::read_workspace_file_chunk(
+                    std::path::Path::new(&ws.path),
+                    &rel,
+                    offset,
+                    length,
+                ) {
+                    Ok(res) => serialize_ok(req.id, &res),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
+                    }
+                }
+            }
+            "file.readPreview" => {
+                let ws_id = match req.params.get("workspaceId").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing workspaceId".to_owned(),
+                        );
+                    }
+                };
+                let rel = match req.params.get("relativePath").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing relativePath".to_owned(),
+                        );
+                    }
+                };
+                let max_bytes = req
+                    .params
+                    .get("maxBytes")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| usize::try_from(v).ok());
+                let wm = match self.workspaces() {
+                    Ok(wm) => wm,
+                    Err(err) => {
+                        return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err);
+                    }
+                };
+                let ws = match wm.storage().get_workspace(&ws_id) {
+                    Ok(Some(ws)) => ws,
+                    Ok(None) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("workspace '{ws_id}' not found"),
+                        );
+                    }
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InternalError,
+                            err.to_string(),
+                        );
+                    }
+                };
+                if ws.is_archived {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("workspace '{}' is archived", ws.id),
+                    );
+                }
+                if !caller.is_human()
+                    && let Err(reason) = self.enforce_agent_file_guard(
+                        caller,
+                        &ws,
+                        harpia_protocol::PolicyOperation::Read,
+                        "file.readPreview",
+                        &rel,
+                    )
+                {
+                    return RpcResponse::failure(req.id, RpcErrorCode::PolicyDenied, reason);
+                }
+                match crate::files::read_workspace_file_preview(
+                    std::path::Path::new(&ws.path),
+                    &rel,
+                    max_bytes,
+                ) {
+                    Ok(res) => serialize_ok(req.id, &res),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
+                    }
+                }
+            }
+            "file.listAll" => {
+                let ws_id = match req.params.get("workspaceId").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing workspaceId".to_owned(),
+                        );
+                    }
+                };
+                let include_ignored = req
+                    .params
+                    .get("includeIgnored")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let follow_symlinks = req
+                    .params
+                    .get("followSymlinks")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let limit = req
+                    .params
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(20_000);
+                let wm = match self.workspaces() {
+                    Ok(wm) => wm,
+                    Err(err) => {
+                        return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err);
+                    }
+                };
+                let ws = match wm.storage().get_workspace(&ws_id) {
+                    Ok(Some(ws)) => ws,
+                    Ok(None) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("workspace '{ws_id}' not found"),
+                        );
+                    }
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InternalError,
+                            err.to_string(),
+                        );
+                    }
+                };
+                if ws.is_archived {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("workspace '{}' is archived", ws.id),
+                    );
+                }
+                match crate::files::list_workspace_files_recursive(
+                    std::path::Path::new(&ws.path),
+                    include_ignored,
+                    follow_symlinks,
+                    limit,
+                ) {
+                    Ok(res) => serialize_ok(req.id, &res),
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
+                    }
+                }
+            }
+            "file.write" => {
+                let p: WriteWorkspaceFileParams = match serde_json::from_value(req.params) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("invalid params for file.write: {err}"),
+                        );
+                    }
+                };
+                let wm = match self.workspaces() {
+                    Ok(wm) => wm,
+                    Err(err) => {
+                        return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err);
+                    }
+                };
+                let ws = match wm.storage().get_workspace(&p.workspace_id) {
+                    Ok(Some(ws)) => ws,
+                    Ok(None) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("workspace '{}' not found", p.workspace_id),
+                        );
+                    }
+                    Err(err) => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InternalError,
+                            err.to_string(),
+                        );
+                    }
+                };
+                if ws.is_archived {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("workspace '{}' is archived", ws.id),
+                    );
+                }
+                if let Err(reason) = self.enforce_agent_file_guard(
+                    caller,
+                    &ws,
+                    harpia_protocol::PolicyOperation::Write,
+                    "file.write",
+                    &p.relative_path,
+                ) {
+                    return RpcResponse::failure(req.id, RpcErrorCode::PolicyDenied, reason);
+                }
+                match write_workspace_file(
                     std::path::Path::new(&ws.path),
                     &p.relative_path,
                     &p.content,
                     p.expected_sha256.as_deref(),
-                )?)
-            }),
+                ) {
+                    Ok(res) => {
+                        self.emit_event(
+                            "fs.changed",
+                            serde_json::json!({
+                                "workspaceId": p.workspace_id,
+                                "path": p.relative_path,
+                                "kind": "write"
+                            }),
+                        );
+                        serialize_ok(req.id, &res)
+                    }
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
+                    }
+                }
+            }
             "editor.setDirty" => {
                 let params: EditorDirtyStateParams = match serde_json::from_value(req.params) {
                     Ok(p) => p,
@@ -2035,21 +2617,62 @@ impl HarpiaRuntime {
             "account.list" => {
                 self.with_journal_params::<ListAccountsParams, _>(req, |j, p| j.list_accounts(p))
             }
-            "account.add" => {
-                self.with_journal_params::<AddAccountParams, _>(req, |j, p| j.add_account(p))
+            "account.add" => self.with_journal_params::<AddAccountParams, _>(req, |j, p| {
+                let rec = j.add_account(p)?;
+                self.emit_event(
+                    "account.changed",
+                    serde_json::json!({ "provider": rec.provider }),
+                );
+                Ok(rec)
+            }),
+            "account.pause" => self.with_journal_params::<PauseAccountParams, _>(req, |j, p| {
+                let rec = j.pause_account(p)?;
+                self.emit_event(
+                    "account.changed",
+                    serde_json::json!({ "provider": rec.provider }),
+                );
+                Ok(rec)
+            }),
+            "account.reorder" => {
+                self.with_journal_params::<ReorderAccountsParams, _>(req, |j, p| {
+                    let provider = p.provider.trim().to_ascii_lowercase();
+                    let res = j.reorder_accounts(p)?;
+                    self.emit_event(
+                        "account.changed",
+                        serde_json::json!({ "provider": provider }),
+                    );
+                    Ok(res)
+                })
             }
-            "account.pause" => {
-                self.with_journal_params::<PauseAccountParams, _>(req, |j, p| j.pause_account(p))
+            "account.remove" => self.with_journal_params::<ArtifactIdParams, _>(req, |j, p| {
+                let provider = j
+                    .list_accounts(ListAccountsParams { provider: None })
+                    .ok()
+                    .and_then(|list| {
+                        list.into_iter()
+                            .find(|a| a.id == p.id)
+                            .map(|a| a.provider)
+                    });
+                let removed = j.remove_account(&p.id)?;
+                if removed {
+                    self.emit_event(
+                        "account.changed",
+                        serde_json::json!({ "provider": provider }),
+                    );
+                }
+                Ok(removed)
+            }),
+            "account.switchAfterLimit" => {
+                self.with_journal_params::<AccountSwitchParams, _>(req, |j, p| {
+                    let provider = p.provider.trim().to_ascii_lowercase();
+                    let res = j.switch_account_after_limit(p)?;
+                    self.emit_event(
+                        "account.changed",
+                        serde_json::json!({ "provider": provider }),
+                    );
+                    Ok(res)
+                })
             }
-            "account.reorder" => self
-                .with_journal_params::<ReorderAccountsParams, _>(req, |j, p| j.reorder_accounts(p)),
-            "account.remove" => {
-                self.with_journal_params::<ArtifactIdParams, _>(req, |j, p| j.remove_account(&p.id))
-            }
-            "account.switchAfterLimit" => self
-                .with_journal_params::<AccountSwitchParams, _>(req, |j, p| {
-                    j.switch_account_after_limit(p)
-                }),
             "chat.create" => self.handle_chat_create(req),
             "chat.list" => self
                 .with_journal_params::<ListChatSessionsParams, _>(req, |j, p| j.list_sessions(p)),
@@ -2131,6 +2754,7 @@ impl HarpiaRuntime {
             "hub.pq.disconnect" => self.handle_hub_pq_disconnect(req),
             "hub.pq.rpc" => self.handle_hub_pq_rpc(req),
             "hub.pq.verifyDecision" => self.handle_hub_pq_verify_decision(req),
+            "hub.pq.pinMemberKey" => self.handle_hub_pq_pin_member_key(req, caller),
             "studio.playbook.list" => serialize_ok(req.id, &ui_studio::list_playbooks()),
             "studio.playbook.get" => self.handle_studio_playbook_get(req),
             "studio.skills.sync" => self.handle_studio_skills_sync(req),
@@ -2201,6 +2825,23 @@ impl HarpiaRuntime {
                 .handle_vault_rpc::<ResolveScopedSecretsParams, _>(req, |v, p| {
                     v.secrets.resolve_summary(&p).map_err(|e| e.to_string())
                 }),
+            "vault.env.bulkImport" => self.handle_vault_rpc::<harpia_vault::secrets::BulkDotenvImportParams, _>(
+                req,
+                |v, p| {
+                    let res = v.secrets.bulk_import_dotenv(p).map_err(|e| e.to_string())?;
+                    let _ = v.audit.record_event(
+                        "secret",
+                        "bulk-dotenv",
+                        "bulk-import",
+                        "succeeded",
+                        Some(format!(
+                            "imported={} updated={} skipped={}",
+                            res.imported_count, res.updated_count, res.skipped_count
+                        )),
+                    );
+                    Ok(res)
+                },
+            ),
             "vault.cli.list" => match self.vault() {
                 Ok(v) => match v.cli_vault.list_profiles() {
                     Ok(list) => serialize_ok(req.id, &list),
@@ -2466,6 +3107,18 @@ impl HarpiaRuntime {
                     .map_err(|e| e.to_string())?;
                 Ok(alerts)
             }),
+            "policy.shield.getMode" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.policy_gate()?
+                    .get_shield_mode()
+                    .map_err(|e| e.to_string())
+            }),
+            "policy.shield.setMode" => {
+                self.handle_m7_rpc::<crate::policy_gate::SetShieldModeParams, _>(req, |rt, p| {
+                    rt.policy_gate()?
+                        .set_shield_mode(&p)
+                        .map_err(|e| e.to_string())
+                })
+            }
             "vault.sudo.status" => match self.vault() {
                 Ok(v) => match v.managed_sudo.status() {
                     Ok(st) => serialize_ok(req.id, &st),
@@ -2712,10 +3365,113 @@ impl HarpiaRuntime {
                     .post_group_message(group_id, root_id, sender, body)
                     .map_err(|e| e.to_string())
             }),
-            "automation.create" => self
-                .handle_m7_rpc::<harpia_protocol::CreateAutomationParams, _>(req, |rt, p| {
-                    rt.automations()?.create(p).map_err(|e| e.to_string())
-                }),
+            "automation.create" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, mut raw| {
+                    if let Some(obj) = raw.as_object_mut() {
+                        if obj.get("cronExpr").is_none_or(serde_json::Value::is_null)
+                            && let Some(expr) = obj
+                                .get("scheduleCron")
+                                .or_else(|| obj.get("rrule"))
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(ToOwned::to_owned)
+                        {
+                            obj.insert("cronExpr".to_owned(), serde_json::Value::String(expr));
+                        }
+                        if obj
+                            .get("targetWorkspaceId")
+                            .is_none_or(serde_json::Value::is_null)
+                            && let Some(ws) = obj
+                                .get("workspaceId")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(ToOwned::to_owned)
+                        {
+                            obj.insert(
+                                "targetWorkspaceId".to_owned(),
+                                serde_json::Value::String(ws),
+                            );
+                        }
+                        if obj
+                            .get("scheduleKind")
+                            .is_none_or(serde_json::Value::is_null)
+                        {
+                            let inferred = if obj
+                                .get("once")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false)
+                                || obj
+                                    .get("onceDeadlineMs")
+                                    .is_some_and(|v| !v.is_null())
+                            {
+                                "once"
+                            } else if obj.get("eventKind").is_some_and(|v| !v.is_null()) {
+                                "event"
+                            } else if obj.get("intervalSecs").is_some_and(|v| !v.is_null()) {
+                                "interval"
+                            } else if obj
+                                .get("cronExpr")
+                                .and_then(|v| v.as_str())
+                                .is_some_and(|s| !s.trim().is_empty())
+                            {
+                                "cron"
+                            } else {
+                                "once"
+                            };
+                            obj.insert(
+                                "scheduleKind".to_owned(),
+                                serde_json::Value::String(inferred.to_owned()),
+                            );
+                        }
+                    }
+                    let params: harpia_protocol::CreateAutomationParams =
+                        serde_json::from_value(raw)
+                            .map_err(|e| format!("invalid params for automation.create: {e}"))?;
+                    rt.automations()?.create(params).map_err(|e| e.to_string())
+                })
+            }
+            "automation.update" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, mut raw| {
+                    if let Some(obj) = raw.as_object_mut() {
+                        if !obj.contains_key("cronExpr")
+                            && let Some(val) = obj
+                                .get("scheduleCron")
+                                .or_else(|| obj.get("rrule"))
+                                .cloned()
+                        {
+                            obj.insert("cronExpr".to_owned(), val);
+                        }
+                        if !obj.contains_key("targetWorkspaceId")
+                            && let Some(val) = obj.get("workspaceId").cloned()
+                        {
+                            obj.insert("targetWorkspaceId".to_owned(), val);
+                        }
+                    }
+                    let params: crate::automations::UpdateAutomationParams =
+                        serde_json::from_value(raw)
+                            .map_err(|e| format!("invalid params for automation.update: {e}"))?;
+                    rt.automations()?.update(params).map_err(|e| e.to_string())
+                })
+            }
+            "automation.delete" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let id = p
+                    .get("id")
+                    .or_else(|| p.get("automationId"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing id".to_owned())?;
+                let deleted = rt.automations()?.delete(id).map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "deleted": deleted }))
+            }),
+            "automation.runNow" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let id = p
+                    .get("id")
+                    .or_else(|| p.get("automationId"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing id".to_owned())?;
+                rt.automations()?.run_now(id).map_err(|e| e.to_string())
+            }),
             "automation.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
                 rt.automations()?.list().map_err(|e| e.to_string())
             }),
@@ -2850,6 +3606,185 @@ impl HarpiaRuntime {
                         .map_err(|e| e.to_string())
                 })
             }
+            "wakatime.status" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.connectors()?
+                    .wakatime_status()
+                    .map_err(|e| e.to_string())
+            }),
+            "wakatime.setApiKey" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let api_key = p
+                    .get("apiKey")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing apiKey".to_owned())?;
+                rt.connectors()?
+                    .wakatime_set_api_key(api_key)
+                    .map_err(|e| e.to_string())
+            }),
+            "wakatime.clearApiKey" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.connectors()?
+                    .wakatime_clear_api_key()
+                    .map_err(|e| e.to_string())
+            }),
+            "wakatime.setOAuthToken" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let token = p
+                        .get("token")
+                        .or_else(|| p.get("oauthToken"))
+                        .or_else(|| p.get("accessToken"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing token".to_owned())?;
+                    rt.connectors()?
+                        .wakatime_set_oauth_token(token)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "wakatime.clearOAuthToken" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                    rt.connectors()?
+                        .wakatime_clear_oauth_token()
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "wakatime.setRelayConfig" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let cfg_val = p.get("config").cloned().unwrap_or(p);
+                    let cfg: crate::connectors::WakaTimeRelayConfig =
+                        serde_json::from_value(cfg_val)
+                            .map_err(|e| format!("invalid WakaTimeRelayConfig: {e}"))?;
+                    rt.connectors()?
+                        .wakatime_set_relay_config(cfg)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "wakatime.togglePause" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let paused = p.get("paused").and_then(|v| v.as_bool());
+                rt.connectors()?
+                    .wakatime_toggle_pause(paused)
+                    .map_err(|e| e.to_string())
+            }),
+            "wakatime.syncOpenProjects" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let projects: Vec<String> = p
+                        .get("projects")
+                        .and_then(|v| v.as_array())
+                        .ok_or_else(|| "missing projects".to_owned())?
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect();
+                    rt.connectors()?
+                        .wakatime_sync_open_projects(projects)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "wakatime.flush" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.connectors()?
+                    .wakatime_flush()
+                    .map_err(|e| e.to_string())
+            }),
+            "wakatime.healthCheck" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.connectors()?
+                    .wakatime_health_check()
+                    .map_err(|e| e.to_string())
+            }),
+            "wakatime.refreshToday" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.connectors()?
+                    .wakatime_refresh_today()
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.status" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.connectors()?
+                    .linear_status()
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.setApiKey" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let api_key = p
+                    .get("apiKey")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing apiKey".to_owned())?;
+                rt.connectors()?
+                    .linear_set_api_key(api_key)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.clearApiKey" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.connectors()?
+                    .linear_clear_api_key()
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.listTeams" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.connectors()?
+                    .linear_list_teams()
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.listStates" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let team_id = p.get("teamId").and_then(|v| v.as_str());
+                rt.connectors()?
+                    .linear_list_states(team_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.listIssues" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let team_id = p.get("teamId").and_then(|v| v.as_str());
+                let state_id = p.get("stateId").and_then(|v| v.as_str());
+                let query = p.get("query").and_then(|v| v.as_str());
+                let limit = p
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok());
+                rt.connectors()?
+                    .linear_list_issues(team_id, state_id, query, limit)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.createIssue" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let title = p
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing title".to_owned())?;
+                let description = p.get("description").and_then(|v| v.as_str());
+                let team_id = p
+                    .get("teamId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing teamId".to_owned())?;
+                let priority = p
+                    .get("priority")
+                    .and_then(|v| v.as_i64())
+                    .and_then(|v| i32::try_from(v).ok());
+                let due_date = p.get("dueDate").and_then(|v| v.as_str());
+                let state_id = p.get("stateId").and_then(|v| v.as_str());
+                rt.connectors()?
+                    .linear_create_issue(title, description, team_id, priority, due_date, state_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.updateIssue" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let issue_id = p
+                    .get("issueId")
+                    .or_else(|| p.get("id"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing issueId".to_owned())?;
+                let title = p.get("title").and_then(|v| v.as_str());
+                let description = p.get("description").and_then(|v| v.as_str());
+                let state_id = p.get("stateId").and_then(|v| v.as_str());
+                let priority = p
+                    .get("priority")
+                    .and_then(|v| v.as_i64())
+                    .and_then(|v| i32::try_from(v).ok());
+                let due_date = p.get("dueDate").and_then(|v| v.as_str());
+                rt.connectors()?
+                    .linear_update_issue(issue_id, title, description, state_id, priority, due_date)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.addComment" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let issue_id = p
+                    .get("issueId")
+                    .or_else(|| p.get("id"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing issueId".to_owned())?;
+                let body = p
+                    .get("body")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing body".to_owned())?;
+                rt.connectors()?
+                    .linear_add_comment(issue_id, body)
+                    .map_err(|e| e.to_string())
+            }),
             // Milestone 8: Global Rules, AI Memory, Skills, MCP Servers & Plugins
             "extensions.discoverGlobal" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
                 rt.extensions()?
@@ -2868,6 +3803,22 @@ impl HarpiaRuntime {
                         .map_err(|e| e.to_string())
                 })
             }
+            "rules.status" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?
+                    .get_global_rules_disk_status()
+                    .map_err(|e| e.to_string())
+            }),
+            "rules.unlink" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let target_id = p
+                    .get("targetId")
+                    .or_else(|| p.get("target"))
+                    .or_else(|| p.get("id"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing targetId".to_owned())?;
+                rt.extensions()?
+                    .unlink_global_rule_target(target_id)
+                    .map_err(|e| e.to_string())
+            }),
             "memory.write" => {
                 self.handle_m7_rpc::<harpia_protocol::WriteMemoryPageParams, _>(req, |rt, p| {
                     rt.extensions()?
@@ -2884,6 +3835,28 @@ impl HarpiaRuntime {
                     .read_memory_page(slug)
                     .map_err(|e| e.to_string())
             }),
+            "memory.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let project_id = p.get("projectId").and_then(|v| v.as_str());
+                let limit = p
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok());
+                rt.extensions()?
+                    .list_memory_pages(project_id, limit)
+                    .map_err(|e| e.to_string())
+            }),
+            "memory.delete" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let slug = p
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing slug".to_owned())?;
+                let project_id = p.get("projectId").and_then(|v| v.as_str());
+                let deleted = rt
+                    .extensions()?
+                    .delete_memory_page(slug, project_id)
+                    .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "deleted": deleted }))
+            }),
             "memory.search" => self
                 .handle_m7_rpc::<harpia_protocol::SearchMemoryParams, _>(req, |rt, p| {
                     rt.extensions()?.search_memory(p).map_err(|e| e.to_string())
@@ -2891,15 +3864,39 @@ impl HarpiaRuntime {
             "memory.lint" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
                 rt.extensions()?.lint_memory().map_err(|e| e.to_string())
             }),
+            "memory.export" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let destination_path = p
+                    .get("destinationPath")
+                    .or_else(|| p.get("destinationDir"))
+                    .or_else(|| p.get("path"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing destinationPath".to_owned())?;
+                let project_id = p.get("projectId").and_then(|v| v.as_str());
+                rt.extensions()?
+                    .export_memory_pages(std::path::Path::new(destination_path), project_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "memory.import" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let source_path = p
+                    .get("sourcePath")
+                    .or_else(|| p.get("sourceDir"))
+                    .or_else(|| p.get("path"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing sourcePath".to_owned())?;
+                let project_id = p.get("projectId").and_then(|v| v.as_str());
+                rt.extensions()?
+                    .import_memory_pages(std::path::Path::new(source_path), project_id)
+                    .map_err(|e| e.to_string())
+            }),
             "skills.install" => self
                 .handle_m7_rpc::<harpia_protocol::InstallSkillParams, _>(req, |rt, p| {
                     rt.extensions()?.install_skill(p).map_err(|e| e.to_string())
                 }),
             "skills.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
                 let active_dir = rt.active_profile_dir()?;
-                // Fast path: if extensions.db is not open yet and no skills/ directory exists,
+                // Fast path: if extensions.db is not open yet and no extensions/skills directory exists,
                 // avoid opening/validating extensions.db just to return an empty list.
-                if !active_dir.join("skills").exists() {
+                if !active_dir.join("extensions").join("skills").exists() {
                     let has_cached_ext = rt
                         .extensions
                         .lock()
@@ -3450,6 +4447,12 @@ impl HarpiaRuntime {
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| "missing branch".to_owned())?;
                 let checkout = p.get("checkout").and_then(|v| v.as_bool()).unwrap_or(true);
+                let start_point = p
+                    .get("startPoint")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| p.get("baseRef").and_then(|v| v.as_str()))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
                 let ws = rt
                     .workspaces()?
                     .get_workspace(ws_id)
@@ -3457,8 +4460,13 @@ impl HarpiaRuntime {
                 if ws.is_archived || ws.kind != harpia_protocol::WorkspaceKind::Worktree {
                     return Err("git branch operations require an active git worktree".to_owned());
                 }
-                crate::git_workflows::create_branch(std::path::Path::new(&ws.path), branch, checkout)
-                    .map_err(|e| e.to_string())
+                crate::git_workflows::create_branch_at(
+                    std::path::Path::new(&ws.path),
+                    branch,
+                    checkout,
+                    start_point,
+                )
+                .map_err(|e| e.to_string())
             }),
             "git.branch.checkout" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
                 let ws_id = p
@@ -3790,105 +4798,263 @@ impl HarpiaRuntime {
                 crate::files::stat_workspace_entry(std::path::Path::new(&ws.path), rel)
                     .map_err(|e| e.to_string())
             }),
-            "file.mkdir" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
-                let ws_id = p
-                    .get("workspaceId")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "missing workspaceId".to_owned())?;
-                let rel = p
-                    .get("relativePath")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "missing relativePath".to_owned())?;
-                let ws = rt
-                    .workspaces()?
-                    .get_workspace(ws_id)
-                    .map_err(|e| e.to_string())?;
-                let created = crate::files::mkdir_workspace(std::path::Path::new(&ws.path), rel)
-                    .map_err(|e| e.to_string())?;
-                rt.emit_event(
-                    "fs.changed",
-                    serde_json::json!({ "workspaceId": ws_id, "path": created, "kind": "mkdir" }),
-                );
-                Ok(serde_json::json!({ "relativePath": created }))
-            }),
-            "file.rename" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
-                let ws_id = p
-                    .get("workspaceId")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "missing workspaceId".to_owned())?;
-                let from = p
-                    .get("fromRelativePath")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "missing fromRelativePath".to_owned())?;
-                let to = p
-                    .get("toRelativePath")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "missing toRelativePath".to_owned())?;
-                let ws = rt
-                    .workspaces()?
-                    .get_workspace(ws_id)
-                    .map_err(|e| e.to_string())?;
-                let dest = crate::files::rename_workspace_entry(
-                    std::path::Path::new(&ws.path),
-                    from,
-                    to,
-                )
-                .map_err(|e| e.to_string())?;
-                rt.emit_event(
-                    "fs.changed",
-                    serde_json::json!({ "workspaceId": ws_id, "path": dest, "kind": "rename" }),
-                );
-                Ok(serde_json::json!({ "relativePath": dest }))
-            }),
-            "file.copy" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
-                let ws_id = p
-                    .get("workspaceId")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "missing workspaceId".to_owned())?;
-                let from = p
-                    .get("fromRelativePath")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "missing fromRelativePath".to_owned())?;
-                let to = p
-                    .get("toRelativePath")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "missing toRelativePath".to_owned())?;
-                let ws = rt
-                    .workspaces()?
-                    .get_workspace(ws_id)
-                    .map_err(|e| e.to_string())?;
-                let bytes = crate::files::copy_workspace_file(
-                    std::path::Path::new(&ws.path),
-                    from,
-                    to,
-                )
-                .map_err(|e| e.to_string())?;
-                Ok(serde_json::json!({ "bytesCopied": bytes }))
-            }),
-            "file.delete" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
-                let ws_id = p
-                    .get("workspaceId")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "missing workspaceId".to_owned())?;
-                let rel = p
-                    .get("relativePath")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "missing relativePath".to_owned())?;
-                let ws = rt
-                    .workspaces()?
-                    .get_workspace(ws_id)
-                    .map_err(|e| e.to_string())?;
-                let deleted =
-                    crate::files::delete_workspace_entry(std::path::Path::new(&ws.path), rel)
-                        .map_err(|e| e.to_string())?;
-                if deleted {
-                    rt.emit_event(
-                        "fs.changed",
-                        serde_json::json!({ "workspaceId": ws_id, "path": rel, "kind": "delete" }),
-                    );
+            "file.mkdir" => {
+                let ws_id = match req.params.get("workspaceId").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing workspaceId".to_owned(),
+                        );
+                    }
+                };
+                let rel = match req.params.get("relativePath").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing relativePath".to_owned(),
+                        );
+                    }
+                };
+                let ws = match self
+                    .workspaces()
+                    .and_then(|wm| wm.get_workspace(&ws_id).map_err(|e| e.to_string()))
+                {
+                    Ok(ws) => ws,
+                    Err(err) => {
+                        return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err);
+                    }
+                };
+                if let Err(reason) = self.enforce_agent_file_guard(
+                    caller,
+                    &ws,
+                    harpia_protocol::PolicyOperation::Create,
+                    "file.mkdir",
+                    &rel,
+                ) {
+                    return RpcResponse::failure(req.id, RpcErrorCode::PolicyDenied, reason);
                 }
-                Ok(serde_json::json!({ "deleted": deleted }))
-            }),
+                match crate::files::mkdir_workspace(std::path::Path::new(&ws.path), &rel) {
+                    Ok(created) => {
+                        self.emit_event(
+                            "fs.changed",
+                            serde_json::json!({ "workspaceId": ws_id, "path": created, "kind": "mkdir" }),
+                        );
+                        serialize_ok(req.id, &serde_json::json!({ "relativePath": created }))
+                    }
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
+                    }
+                }
+            }
+            "file.rename" => {
+                let ws_id = match req.params.get("workspaceId").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing workspaceId".to_owned(),
+                        );
+                    }
+                };
+                let from = match req.params.get("fromRelativePath").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing fromRelativePath".to_owned(),
+                        );
+                    }
+                };
+                let to = match req.params.get("toRelativePath").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing toRelativePath".to_owned(),
+                        );
+                    }
+                };
+                let ws = match self
+                    .workspaces()
+                    .and_then(|wm| wm.get_workspace(&ws_id).map_err(|e| e.to_string()))
+                {
+                    Ok(ws) => ws,
+                    Err(err) => {
+                        return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err);
+                    }
+                };
+                if let Err(reason) = self.enforce_agent_file_guard(
+                    caller,
+                    &ws,
+                    harpia_protocol::PolicyOperation::Delete,
+                    "file.rename",
+                    &from,
+                ) {
+                    return RpcResponse::failure(req.id, RpcErrorCode::PolicyDenied, reason);
+                }
+                if let Err(reason) = self.enforce_agent_file_guard(
+                    caller,
+                    &ws,
+                    harpia_protocol::PolicyOperation::Write,
+                    "file.rename",
+                    &to,
+                ) {
+                    return RpcResponse::failure(req.id, RpcErrorCode::PolicyDenied, reason);
+                }
+                match crate::files::rename_workspace_entry(
+                    std::path::Path::new(&ws.path),
+                    &from,
+                    &to,
+                ) {
+                    Ok(dest) => {
+                        self.emit_event(
+                            "fs.changed",
+                            serde_json::json!({ "workspaceId": ws_id, "path": dest, "kind": "rename" }),
+                        );
+                        serialize_ok(req.id, &serde_json::json!({ "relativePath": dest }))
+                    }
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
+                    }
+                }
+            }
+            "file.copy" => {
+                let ws_id = match req.params.get("workspaceId").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing workspaceId".to_owned(),
+                        );
+                    }
+                };
+                let from = match req.params.get("fromRelativePath").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing fromRelativePath".to_owned(),
+                        );
+                    }
+                };
+                let to = match req.params.get("toRelativePath").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing toRelativePath".to_owned(),
+                        );
+                    }
+                };
+                let ws = match self
+                    .workspaces()
+                    .and_then(|wm| wm.get_workspace(&ws_id).map_err(|e| e.to_string()))
+                {
+                    Ok(ws) => ws,
+                    Err(err) => {
+                        return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err);
+                    }
+                };
+                if let Err(reason) = self.enforce_agent_file_guard(
+                    caller,
+                    &ws,
+                    harpia_protocol::PolicyOperation::Read,
+                    "file.copy",
+                    &from,
+                ) {
+                    return RpcResponse::failure(req.id, RpcErrorCode::PolicyDenied, reason);
+                }
+                if let Err(reason) = self.enforce_agent_file_guard(
+                    caller,
+                    &ws,
+                    harpia_protocol::PolicyOperation::Write,
+                    "file.copy",
+                    &to,
+                ) {
+                    return RpcResponse::failure(req.id, RpcErrorCode::PolicyDenied, reason);
+                }
+                match crate::files::copy_workspace_file(std::path::Path::new(&ws.path), &from, &to)
+                {
+                    Ok(bytes) => {
+                        self.emit_event(
+                            "fs.changed",
+                            serde_json::json!({
+                                "workspaceId": ws_id,
+                                "path": to,
+                                "kind": "copy"
+                            }),
+                        );
+                        serialize_ok(req.id, &serde_json::json!({ "bytesCopied": bytes }))
+                    }
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
+                    }
+                }
+            }
+            "file.delete" => {
+                let ws_id = match req.params.get("workspaceId").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing workspaceId".to_owned(),
+                        );
+                    }
+                };
+                let rel = match req.params.get("relativePath").and_then(|v| v.as_str()) {
+                    Some(s) => s.to_owned(),
+                    None => {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            "missing relativePath".to_owned(),
+                        );
+                    }
+                };
+                let ws = match self
+                    .workspaces()
+                    .and_then(|wm| wm.get_workspace(&ws_id).map_err(|e| e.to_string()))
+                {
+                    Ok(ws) => ws,
+                    Err(err) => {
+                        return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err);
+                    }
+                };
+                if let Err(reason) = self.enforce_agent_file_guard(
+                    caller,
+                    &ws,
+                    harpia_protocol::PolicyOperation::Delete,
+                    "file.delete",
+                    &rel,
+                ) {
+                    return RpcResponse::failure(req.id, RpcErrorCode::PolicyDenied, reason);
+                }
+                match crate::files::delete_workspace_entry(std::path::Path::new(&ws.path), &rel) {
+                    Ok(deleted) => {
+                        if deleted {
+                            self.emit_event(
+                                "fs.changed",
+                                serde_json::json!({ "workspaceId": ws_id, "path": rel, "kind": "delete" }),
+                            );
+                        }
+                        serialize_ok(req.id, &serde_json::json!({ "deleted": deleted }))
+                    }
+                    Err(err) => {
+                        RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err.to_string())
+                    }
+                }
+            }
             "git.fetch" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
                 let ws_id = p
                     .get("workspaceId")
@@ -3930,15 +5096,20 @@ impl HarpiaRuntime {
                     .get("setUpstream")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
+                let force_with_lease = p
+                    .get("forceWithLease")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let ws = rt
                     .workspaces()?
                     .get_workspace(ws_id)
                     .map_err(|e| e.to_string())?;
-                let output = crate::git_workflows::git_push(
+                let output = crate::git_workflows::git_push_with_options(
                     std::path::Path::new(&ws.path),
                     remote,
                     branch,
                     set_upstream,
+                    force_with_lease,
                 )
                 .map_err(|e| e.to_string())?;
                 Ok(serde_json::json!({ "output": output }))
@@ -4067,6 +5238,81 @@ impl HarpiaRuntime {
                         .map_err(|e| e.to_string())?;
                 Ok(serde_json::json!({ "diff": diff }))
             }),
+            "git.branchCompare" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let base_ref = p
+                    .get("baseRef")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing baseRef".to_owned())?;
+                let head_ref = p
+                    .get("headRef")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing headRef".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                crate::git_workflows::git_branch_compare(
+                    std::path::Path::new(&ws.path),
+                    base_ref,
+                    head_ref,
+                )
+                .map_err(|e| e.to_string())
+            }),
+            "git.commitCompare" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let commit_sha = p
+                    .get("commitSha")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing commitSha".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                crate::git_workflows::git_commit_compare(
+                    std::path::Path::new(&ws.path),
+                    commit_sha,
+                )
+                .map_err(|e| e.to_string())
+            }),
+            "git.blameFile" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let rel = p
+                    .get("relativePath")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing relativePath".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let lines =
+                    crate::git_workflows::git_blame_file(std::path::Path::new(&ws.path), rel)
+                        .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "lines": lines }))
+            }),
+            "git.rebaseAutoStash" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let ws_id = p
+                    .get("workspaceId")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let ws = rt
+                    .workspaces()?
+                    .get_workspace(ws_id)
+                    .map_err(|e| e.to_string())?;
+                let auto_stash =
+                    crate::git_workflows::git_rebase_auto_stash(std::path::Path::new(&ws.path))
+                        .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "autoStash": auto_stash }))
+            }),
             "git.discoverRepos" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
                 let root = p
                     .get("rootPath")
@@ -4081,6 +5327,62 @@ impl HarpiaRuntime {
                     std::path::Path::new(root),
                     max_depth,
                 ))
+            }),
+            "git.scanNestedRepos" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let path = p
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing path".to_owned())?;
+                let options = p.get("options").and_then(|v| v.as_object());
+                let max_depth = p
+                    .get("maxDepth")
+                    .or_else(|| options.and_then(|o| o.get("maxDepth")))
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(3);
+                let max_repos = p
+                    .get("maxRepos")
+                    .or_else(|| options.and_then(|o| o.get("maxRepos")))
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| usize::try_from(v).ok())
+                    .unwrap_or(100);
+                let timeout_ms = match p
+                    .get("timeoutMs")
+                    .or_else(|| options.and_then(|o| o.get("timeoutMs")))
+                {
+                    Some(serde_json::Value::Null) => None,
+                    Some(v) => Some(v.as_u64().unwrap_or(15_000)),
+                    None => Some(15_000),
+                };
+                crate::git_workflows::scan_nested_git_repos(
+                    std::path::Path::new(path),
+                    max_depth,
+                    max_repos,
+                    timeout_ms,
+                )
+                .map_err(|e| e.to_string())
+            }),
+            "git.clone" => self.handle_m7_rpc::<serde_json::Value, _>(req, |_, p| {
+                let url = p
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing url".to_owned())?;
+                let destination = p
+                    .get("destination")
+                    .or_else(|| p.get("destinationPath"))
+                    .or_else(|| p.get("targetDir"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing destination".to_owned())?;
+                let folder_name = p
+                    .get("folderName")
+                    .or_else(|| p.get("directoryName"))
+                    .or_else(|| p.get("name"))
+                    .and_then(|v| v.as_str());
+                crate::git_workflows::git_clone_repo(
+                    url,
+                    std::path::Path::new(destination),
+                    folder_name,
+                )
             }),
             "terminal.discoverConfigs" => {
                 serialize_ok(req.id, &crate::git_workflows::discover_terminal_configs())
@@ -4124,6 +5426,12 @@ impl HarpiaRuntime {
                     .ok_or_else(|| "missing sessionId".to_owned())?;
                 let cancelled = rt.agent_supervisor.cancel_session(session_id)?;
                 if cancelled {
+                    if let Ok(journal) = rt.agent_journal() {
+                        let _ = journal.set_session_status(
+                            session_id,
+                            harpia_protocol::ChatSessionStatus::Idle,
+                        );
+                    }
                     rt.emit_event(
                         "chat.status",
                         serde_json::json!({ "sessionId": session_id, "status": "cancelled" }),
@@ -4292,9 +5600,11 @@ impl HarpiaRuntime {
                     &canonical_agent_id,
                 ));
                 let env_vec: Vec<(String, String)> = env_map.into_iter().collect();
+                rt.persist_chat_turn_start(&session_id, &ws.id, &canonical_agent_id, &prompt);
                 let rt_clone = rt.clone();
                 let sid_clone = session_id.clone();
-                let info = rt.agent_supervisor.spawn_structured_turn(
+                let turn_journal = Arc::new(Mutex::new(ChatTurnJournalAccumulator::default()));
+                let info = match rt.agent_supervisor.spawn_structured_turn(
                     crate::agent_runner::StructuredTurnRequest {
                         session_id: &session_id,
                         agent_id: &canonical_agent_id,
@@ -4304,12 +5614,21 @@ impl HarpiaRuntime {
                         env_vars: &env_vec,
                     },
                     move |evt| {
+                        if let Ok(mut acc) = turn_journal.lock() {
+                            acc.observe(&rt_clone, &sid_clone, &evt);
+                        }
                         rt_clone.emit_event(
                             "chat.delta",
                             serde_json::json!({ "sessionId": sid_clone, "event": evt }),
                         );
                     },
-                )?;
+                ) {
+                    Ok(info) => info,
+                    Err(err) => {
+                        rt.persist_chat_turn_reply(&session_id, &format!("Error: {err}"));
+                        return Err(err);
+                    }
+                };
                 let _ = rt.stats.record(1, 0, 0, 0, 0);
                 Ok(info)
             }),
@@ -4530,6 +5849,41 @@ impl HarpiaRuntime {
                     .list_approvals(caller, params.pending_only);
                 serialize_ok(req.id, &items)
             }
+            "control.approval.get" => {
+                if !caller.is_human() {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::PolicyDenied,
+                        "only HumanUi may fetch approval challenge details".to_owned(),
+                    );
+                }
+                let Some(request_id) = req
+                    .params
+                    .get("requestId")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        "control.approval.get requires 'requestId'".to_owned(),
+                    );
+                };
+                let found = self
+                    .agent_control
+                    .list_approvals(caller, false)
+                    .into_iter()
+                    .find(|item| item.id == request_id);
+                match found {
+                    Some(rec) => serialize_ok(req.id, &rec),
+                    None => RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("approval request '{request_id}' not found"),
+                    ),
+                }
+            }
             "control.approval.wait" => {
                 match serde_json::from_value::<ApprovalWaitParams>(req.params) {
                     Ok(p) => {
@@ -4666,7 +6020,7 @@ impl HarpiaRuntime {
                             "Enter secret '{}' ({} scope): {}",
                             name, p.scope, p.reason
                         );
-                        let (full_rec, _) = self.agent_control.create_approval_request(
+                        let (full_rec, redacted_rec) = self.agent_control.create_approval_request(
                             "vault.secret.requestFromUser",
                             AgentPolicyTier::RequireStrong2Fa,
                             caller,
@@ -4676,7 +6030,7 @@ impl HarpiaRuntime {
                         );
                         self.emit_event(
                             "approval.requested",
-                            serde_json::to_value(&full_rec).unwrap_or_default(),
+                            serde_json::to_value(&redacted_rec).unwrap_or_default(),
                         );
                         serialize_ok(
                             req.id,
@@ -5098,6 +6452,51 @@ impl HarpiaRuntime {
             }
             Err(err) => pty_err_response(req.id, err),
         }
+    }
+
+    pub(crate) fn persist_chat_turn_start(
+        &self,
+        session_id: &str,
+        workspace_id: &str,
+        agent_id: &str,
+        prompt: &str,
+    ) {
+        let Ok(journal) = self.agent_journal() else {
+            return;
+        };
+        if journal
+            .ensure_session(session_id, workspace_id, agent_id, None)
+            .is_err()
+        {
+            return;
+        }
+        if !prompt.trim().is_empty() {
+            let _ = journal.send_message(SendChatMessageParams {
+                session_id: session_id.to_owned(),
+                role: Some(harpia_protocol::ChatRole::User),
+                content: prompt.to_owned(),
+                tool_name: None,
+                create_checkpoint: None,
+            });
+        }
+        let _ =
+            journal.set_session_status(session_id, harpia_protocol::ChatSessionStatus::Streaming);
+    }
+
+    pub(crate) fn persist_chat_turn_reply(&self, session_id: &str, content: &str) {
+        let Ok(journal) = self.agent_journal() else {
+            return;
+        };
+        if !content.trim().is_empty() {
+            let _ = journal.send_message(SendChatMessageParams {
+                session_id: session_id.to_owned(),
+                role: Some(harpia_protocol::ChatRole::Assistant),
+                content: content.to_owned(),
+                tool_name: None,
+                create_checkpoint: None,
+            });
+        }
+        let _ = journal.set_session_status(session_id, harpia_protocol::ChatSessionStatus::Idle);
     }
 
     fn handle_chat_create(&self, req: RpcRequest) -> RpcResponse {
@@ -6327,15 +7726,231 @@ impl HarpiaRuntime {
         }
     }
 
-    fn resolve_studio_root(&self, workspace_id: Option<&str>) -> PathBuf {
-        if let Some(ws_id) = workspace_id
-            && let Ok(wm) = self.workspaces()
-            && let Ok(list) = wm.list_workspaces(false)
-            && let Some(ws) = list.into_iter().find(|w| w.id == ws_id)
-        {
-            return PathBuf::from(ws.path);
+    fn enforce_agent_file_guard(
+        &self,
+        caller: &CallerContext,
+        ws: &harpia_protocol::WorkspaceRecord,
+        op: harpia_protocol::PolicyOperation,
+        tool_name: &str,
+        relative_path: &str,
+    ) -> Result<(), String> {
+        if caller.is_human() {
+            return Ok(());
         }
-        std::env::current_dir().unwrap_or_else(|_| self.instance_dir().to_path_buf())
+        let trimmed = relative_path.trim();
+        if trimmed.is_empty() {
+            return Err("relativePath cannot be empty".to_owned());
+        }
+        let ws_root = PathBuf::from(&ws.path);
+        let rel_p = std::path::Path::new(trimmed);
+        let has_git_component = |p: &std::path::Path| {
+            p.components().any(|c| match c {
+                std::path::Component::Normal(os) => {
+                    os.to_string_lossy().eq_ignore_ascii_case(".git")
+                }
+                _ => false,
+            })
+        };
+        if has_git_component(rel_p) {
+            return Err(format!(
+                "blocked agent '{tool_name}' access to protected .git path '{trimmed}'"
+            ));
+        }
+
+        let resolved = crate::fs_guard::resolve_authorized_path(
+            std::slice::from_ref(&ws_root),
+            &ws_root.join(rel_p),
+        )
+        .map_err(|e| format!("path escapes workspace root: {e}"))?;
+
+        if let Ok(canon_root) = std::fs::canonicalize(&ws_root)
+            && let Ok(stripped) = resolved.strip_prefix(&canon_root)
+            && has_git_component(stripped)
+        {
+            return Err(format!(
+                "blocked agent '{tool_name}' access to protected .git path '{trimmed}'"
+            ));
+        }
+
+        let resolved_str = resolved.to_string_lossy().into_owned();
+        let rel_canon = std::fs::canonicalize(&ws_root)
+            .ok()
+            .and_then(|r| {
+                resolved
+                    .strip_prefix(&r)
+                    .ok()
+                    .map(std::path::Path::to_path_buf)
+            })
+            .map(|p| p.to_string_lossy().into_owned());
+
+        for candidate in [
+            Some(trimmed),
+            Some(resolved_str.as_str()),
+            rel_canon.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let guard = evaluate_file_guard(&FileGuardCheckParams {
+                tool_name: tool_name.to_owned(),
+                path: Some(candidate.to_owned()),
+                shell_command: None,
+                cwd: Some(ws.path.clone()),
+            });
+            if !guard.allowed {
+                return Err(guard.reason);
+            }
+        }
+
+        let eval = self
+            .evaluate_agent_policy(&harpia_protocol::PolicyEvalRequest {
+                project_id: Some(ws.project_id.clone()),
+                workspace_id: Some(ws.id.clone()),
+                session_id: caller.session_id.clone(),
+                agent_id: caller.agent_name.clone(),
+                tool_name: tool_name.to_owned(),
+                op,
+                path: Some(resolved_str),
+                shell_command: None,
+                content: None,
+                cwd: Some(ws.path.clone()),
+                wait_for_approval: false,
+                reason: None,
+            })
+            .map_err(|e| format!("policy gate evaluation failed: {e}"))?;
+        if !eval.allowed {
+            return Err(eval.message);
+        }
+        Ok(())
+    }
+
+    fn studio_artifacts_dir(&self) -> PathBuf {
+        let base = self
+            .active_profile_dir()
+            .unwrap_or_else(|_| self.instance_dir().to_path_buf());
+        let dir = base.join("studio-artifacts");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn studio_allowed_roots(&self, workspace_id: Option<&str>) -> Result<Vec<PathBuf>, String> {
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Some(ws_id) = workspace_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let wm = self.workspaces()?;
+            let ws = wm
+                .storage()
+                .get_workspace(ws_id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("workspace '{ws_id}' not found"))?;
+            if ws.is_archived {
+                return Err(format!("workspace '{ws_id}' is archived"));
+            }
+            roots.push(PathBuf::from(ws.path));
+        } else if let Ok(wm) = self.workspaces()
+            && let Ok(list) = wm.list_workspaces(false)
+        {
+            for ws in list {
+                if !ws.is_archived {
+                    roots.push(PathBuf::from(ws.path));
+                }
+            }
+        }
+        roots.push(self.studio_artifacts_dir());
+        Ok(roots)
+    }
+
+    fn normalize_workspace_path_for_match(raw: &str) -> String {
+        let mut s = raw.trim().replace('\\', "/");
+        while s.len() > 1 && s.ends_with('/') && !s.ends_with(":/") {
+            s.pop();
+        }
+        s
+    }
+
+    fn resolve_studio_root(&self, workspace_id: Option<&str>) -> Result<PathBuf, String> {
+        let Some(raw_selector) = workspace_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            if let Ok(wm) = self.workspaces()
+                && let Ok(list) = wm.list_workspaces(false)
+                && let Some(ws) = list.into_iter().find(|w| !w.is_archived)
+            {
+                return Ok(PathBuf::from(ws.path));
+            }
+            return Ok(
+                std::env::current_dir().unwrap_or_else(|_| self.instance_dir().to_path_buf())
+            );
+        };
+
+        let clean = raw_selector
+            .strip_prefix("id:")
+            .map(str::trim)
+            .unwrap_or(raw_selector);
+        if clean.is_empty() {
+            return Err(format!("workspace '{raw_selector}' not found"));
+        }
+
+        let wm = self.workspaces()?;
+
+        // 1. Direct workspace UUID lookup (reject archived explicitly).
+        if let Ok(ws) = wm.get_workspace(clean) {
+            if ws.is_archived {
+                return Err(format!("workspace '{raw_selector}' is archived"));
+            }
+            return Ok(PathBuf::from(ws.path));
+        }
+
+        let workspaces = wm.list_workspaces(false).map_err(|e| e.to_string())?;
+
+        // 2. Composite Orca worktree ID ("id:<projectId>::<path>" or "<projectId>::<path>").
+        if let Some((project_part, path_part)) = clean.split_once("::") {
+            let project_part = project_part.trim();
+            let path_part = path_part.trim();
+            let norm_path = Self::normalize_workspace_path_for_match(path_part);
+            let canonical_target = std::fs::canonicalize(path_part).ok();
+
+            if let Some(ws) = workspaces.iter().find(|w| {
+                !w.is_archived
+                    && w.project_id == project_part
+                    && (Self::normalize_workspace_path_for_match(&w.path) == norm_path
+                        || canonical_target.as_ref().is_some_and(|ct| {
+                            std::fs::canonicalize(&w.path).ok().as_ref() == Some(ct)
+                        }))
+            }) {
+                return Ok(PathBuf::from(&ws.path));
+            }
+
+            if !norm_path.is_empty()
+                && let Some(ws) = workspaces.iter().find(|w| {
+                    !w.is_archived
+                        && (Self::normalize_workspace_path_for_match(&w.path) == norm_path
+                            || canonical_target.as_ref().is_some_and(|ct| {
+                                std::fs::canonicalize(&w.path).ok().as_ref() == Some(ct)
+                            }))
+                })
+            {
+                return Ok(PathBuf::from(&ws.path));
+            }
+
+            return Err(format!("workspace '{raw_selector}' not found"));
+        }
+
+        // 3. Explicit absolute path matching a registered active workspace root.
+        let selector_path = std::path::Path::new(clean);
+        if selector_path.is_absolute() {
+            let norm_clean = Self::normalize_workspace_path_for_match(clean);
+            let canonical_target = std::fs::canonicalize(selector_path).ok();
+            if let Some(ws) = workspaces.iter().find(|w| {
+                !w.is_archived
+                    && (Self::normalize_workspace_path_for_match(&w.path) == norm_clean
+                        || canonical_target.as_ref().is_some_and(|ct| {
+                            std::fs::canonicalize(&w.path).ok().as_ref() == Some(ct)
+                        }))
+            }) {
+                return Ok(PathBuf::from(&ws.path));
+            }
+        }
+
+        // 4. Explicit workspace selector did not match any registered workspace: fail closed.
+        Err(format!("workspace '{raw_selector}' not found"))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6443,7 +8058,10 @@ impl HarpiaRuntime {
     fn handle_studio_ui_lint(&self, req: RpcRequest) -> RpcResponse {
         let params: harpia_protocol::UiLintParams =
             serde_json::from_value(req.params).unwrap_or_default();
-        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        let root = match self.resolve_studio_root(params.workspace_id.as_deref()) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
         match ui_studio::lint_ui(&root, &params) {
             Ok(report) => serialize_ok(req.id, &report),
             Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
@@ -6461,7 +8079,10 @@ impl HarpiaRuntime {
                 );
             }
         };
-        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        let root = match self.resolve_studio_root(params.workspace_id.as_deref()) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
         match ui_source_fidelity::inspect_ui_source(&root, &params) {
             Ok(bp) => serialize_ok(req.id, &bp),
             Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
@@ -6480,7 +8101,10 @@ impl HarpiaRuntime {
                 );
             }
         };
-        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        let root = match self.resolve_studio_root(params.workspace_id.as_deref()) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
         let mut built = match ui_source_fidelity::render_source_artifact(&root, &params) {
             Ok(b) => b,
             Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
@@ -6571,7 +8195,10 @@ impl HarpiaRuntime {
                 );
             }
         };
-        let root = self.resolve_studio_root(None);
+        let root = match self.resolve_studio_root(None) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
         let mut built = match ui_source_fidelity::capture_live_url(&root, &params) {
             Ok(b) => b,
             Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
@@ -6636,7 +8263,10 @@ impl HarpiaRuntime {
                     );
                 }
             };
-        let root = self.resolve_studio_root(None);
+        let root = match self.resolve_studio_root(None) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
         match ui_source_fidelity::verify_explore_artifact(&root, &params) {
             Ok(report) => serialize_ok(req.id, &report),
             Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
@@ -6646,7 +8276,10 @@ impl HarpiaRuntime {
     fn handle_studio_ui_wiring_snapshot(&self, req: RpcRequest) -> RpcResponse {
         let params: harpia_protocol::UiWiringSnapshotParams =
             serde_json::from_value(req.params).unwrap_or_default();
-        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        let root = match self.resolve_studio_root(params.workspace_id.as_deref()) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
         match ui_studio::capture_wiring_snapshot(&root, &params) {
             Ok(snap) => serialize_ok(req.id, &snap),
             Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
@@ -6665,7 +8298,10 @@ impl HarpiaRuntime {
                     );
                 }
             };
-        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        let root = match self.resolve_studio_root(params.workspace_id.as_deref()) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
         match ui_studio::compare_wiring_snapshot(&root, &params) {
             Ok(report) => serialize_ok(req.id, &report),
             Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
@@ -6692,7 +8328,11 @@ impl HarpiaRuntime {
                 );
             }
         };
-        let mut built = match ui_studio::build_show_artifact(&params) {
+        let allowed_roots = match self.studio_allowed_roots(None) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
+        let mut built = match ui_studio::build_show_artifact_in_roots(&params, &allowed_roots) {
             Ok(b) => b,
             Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
         };
@@ -6756,7 +8396,11 @@ impl HarpiaRuntime {
                 );
             }
         };
-        let mut built = match ui_studio::build_explore_artifact(&params) {
+        let allowed_roots = match self.studio_allowed_roots(None) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
+        let mut built = match ui_studio::build_explore_artifact_in_roots(&params, &allowed_roots) {
             Ok(b) => b,
             Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
         };
@@ -6808,7 +8452,10 @@ impl HarpiaRuntime {
     fn handle_studio_db_introspect(&self, req: RpcRequest) -> RpcResponse {
         let params: harpia_protocol::DbIntrospectParams =
             serde_json::from_value(req.params).unwrap_or_default();
-        let root = self.resolve_studio_root(params.workspace_id.as_deref());
+        let root = match self.resolve_studio_root(params.workspace_id.as_deref()) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
         match db_diagram::introspect_db_schema(&root, &params) {
             Ok(schema) => serialize_ok(req.id, &schema),
             Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
@@ -6844,11 +8491,19 @@ impl HarpiaRuntime {
                     );
                 }
             };
-        let root = self.resolve_studio_root(params.workspace_id.as_deref());
-        let mut rendered = match db_diagram::render_db_diagram(&root, &params) {
+        let root = match self.resolve_studio_root(params.workspace_id.as_deref()) {
             Ok(r) => r,
             Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
         };
+        let allowed_roots = match self.studio_allowed_roots(params.workspace_id.as_deref()) {
+            Ok(r) => r,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        };
+        let mut rendered =
+            match db_diagram::render_db_diagram_in_roots(&root, &allowed_roots, &params) {
+                Ok(r) => r,
+                Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+            };
         if let Some(ref topic_id) = params.share_topic_id {
             let options = if rendered.mode == "diff" {
                 vec![
@@ -7049,17 +8704,100 @@ impl HarpiaRuntime {
         {
             let trimmed = sp.trim();
             if !trimmed.is_empty() {
-                let raw_path = PathBuf::from(trimmed);
-                let resolved = if raw_path.is_absolute() {
-                    raw_path
-                } else {
-                    self.resolve_studio_root(None).join(raw_path)
-                };
-                if let Ok(content) = std::fs::read_to_string(&resolved)
-                    && content.len() <= 8 * 1024 * 1024
-                {
-                    html = Some(content);
+                let allowed_roots = self.studio_allowed_roots(None)?;
+                let canonical_roots: Vec<PathBuf> = allowed_roots
+                    .iter()
+                    .filter_map(|r| std::fs::canonicalize(r).ok())
+                    .collect();
+                if canonical_roots.is_empty() {
+                    return Err(
+                        "sourcePath requires an active workspace or studio artifacts directory"
+                            .to_owned(),
+                    );
                 }
+                let raw_path = PathBuf::from(trimmed);
+                let candidate = if raw_path.is_absolute() {
+                    raw_path.clone()
+                } else {
+                    canonical_roots
+                        .iter()
+                        .map(|root| root.join(&raw_path))
+                        .find(|p| p.exists())
+                        .unwrap_or_else(|| canonical_roots[0].join(&raw_path))
+                };
+                let resolved =
+                    crate::fs_guard::resolve_authorized_path(&canonical_roots, &candidate)
+                        .map_err(|e| {
+                            format!("sourcePath escapes authorized workspace roots: {e}")
+                        })?;
+
+                let matched_root = canonical_roots
+                    .iter()
+                    .find(|r| resolved.starts_with(r))
+                    .ok_or_else(|| "sourcePath escapes authorized workspace roots".to_owned())?;
+
+                let has_git_component = |p: &std::path::Path| {
+                    p.components().any(|c| match c {
+                        std::path::Component::Normal(os) => {
+                            os.to_string_lossy().eq_ignore_ascii_case(".git")
+                        }
+                        _ => false,
+                    })
+                };
+                if has_git_component(&raw_path)
+                    || resolved
+                        .strip_prefix(matched_root)
+                        .ok()
+                        .is_some_and(has_git_component)
+                {
+                    return Err("sourcePath cannot read inside a .git directory".to_owned());
+                }
+
+                let root_str = matched_root.to_string_lossy().into_owned();
+                let resolved_str = resolved.to_string_lossy().into_owned();
+                let rel_str = resolved
+                    .strip_prefix(matched_root)
+                    .ok()
+                    .map(|p| p.to_string_lossy().into_owned());
+                for check_path in [
+                    Some(trimmed),
+                    Some(resolved_str.as_str()),
+                    rel_str.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    let guard = evaluate_file_guard(&FileGuardCheckParams {
+                        tool_name: "studio.draft.create".to_owned(),
+                        path: Some(check_path.to_owned()),
+                        shell_command: None,
+                        cwd: Some(root_str.clone()),
+                    });
+                    if !guard.allowed {
+                        return Err(format!(
+                            "sourcePath blocked by Secret Shield: {}",
+                            guard.reason
+                        ));
+                    }
+                }
+
+                let meta = std::fs::metadata(&resolved)
+                    .map_err(|e| format!("cannot access sourcePath: {e}"))?;
+                if !meta.is_file() {
+                    return Err("sourcePath must reference a regular file".to_owned());
+                }
+                let file = std::fs::File::open(&resolved)
+                    .map_err(|e| format!("failed to open sourcePath: {e}"))?;
+                let mut buf = Vec::new();
+                std::io::Read::take(file, 8 * 1024 * 1024 + 1)
+                    .read_to_end(&mut buf)
+                    .map_err(|e| format!("failed to read sourcePath: {e}"))?;
+                if buf.len() > 8 * 1024 * 1024 {
+                    return Err("draft HTML exceeds 8 MiB limit".to_owned());
+                }
+                let content = String::from_utf8(buf)
+                    .map_err(|_| "sourcePath must be valid UTF-8 HTML".to_owned())?;
+                html = Some(content);
             }
         }
         if html.is_none() && image_data_url.is_none() {
@@ -7407,7 +9145,11 @@ impl HarpiaRuntime {
         let active_dir = self.active_profile_dir()?;
         let vault = self.vault()?;
         let identity = load_or_create_device_pq_identity(&active_dir, &vault.sealer)?;
-        let client = Arc::new(HubPqClient::new(identity));
+        let client = Arc::new(HubPqClient::with_storage(
+            identity,
+            active_dir,
+            Arc::clone(&vault.sealer),
+        ));
         *guard = Some(Arc::clone(&client));
         Ok(client)
     }
@@ -7572,6 +9314,77 @@ impl HarpiaRuntime {
         }
     }
 
+    fn handle_hub_pq_pin_member_key(&self, req: RpcRequest, caller: &CallerContext) -> RpcResponse {
+        if !caller.is_human() {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::PolicyDenied,
+                "only HumanUi may pin teammate PQ public keys".to_owned(),
+            );
+        }
+        let Some(hub_id) = req
+            .params
+            .get("hubId")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                "hub.pq.pinMemberKey requires 'hubId'".to_owned(),
+            );
+        };
+        let Some(member_id) = req
+            .params
+            .get("memberId")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                "hub.pq.pinMemberKey requires 'memberId'".to_owned(),
+            );
+        };
+        let Some(pk_val) = req.params.get("publicKey").cloned() else {
+            return RpcResponse::failure(
+                req.id,
+                RpcErrorCode::InvalidParams,
+                "hub.pq.pinMemberKey requires 'publicKey'".to_owned(),
+            );
+        };
+        let public_key: harpia_hub::pqc::HybridIdentityPublicKey =
+            match serde_json::from_value(pk_val) {
+                Ok(pk) => pk,
+                Err(err) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("invalid publicKey for hub.pq.pinMemberKey: {err}"),
+                    );
+                }
+            };
+        let pq = match self.hub_pq_client() {
+            Ok(c) => c,
+            Err(err) => return RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
+        };
+        let fp = public_key.fingerprint.clone();
+        match pq.pin_member_public_key(hub_id, member_id, public_key) {
+            Ok(()) => serialize_ok(
+                req.id,
+                &serde_json::json!({
+                    "pinned": true,
+                    "hubId": hub_id,
+                    "memberId": member_id,
+                    "fingerprint": fp
+                }),
+            ),
+            Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InvalidParams, err),
+        }
+    }
+
     pub fn handle_binary_frame(&self, raw: &[u8]) -> Result<Vec<u8>, BinaryError> {
         let frame = BinaryFrame::decode(raw)?;
         Ok(frame.encode())
@@ -7698,6 +9511,95 @@ pub fn resolve_instance_dir_with(
         }
     }
     base_data_dir.join(channel.identity().data_dir_name)
+}
+
+#[derive(Debug, Default)]
+struct ChatTurnJournalAccumulator {
+    text_buf: String,
+    final_text: Option<String>,
+    persisted: bool,
+}
+
+impl ChatTurnJournalAccumulator {
+    const MAX_BUFFER_BYTES: usize = 2 * 1024 * 1024;
+
+    fn observe(
+        &mut self,
+        rt: &HarpiaRuntime,
+        session_id: &str,
+        evt: &crate::agent_runtime::NormalizedAgentEvent,
+    ) {
+        match evt.kind.as_str() {
+            "text" => {
+                if let Some(chunk) = evt.text.as_deref()
+                    && !chunk.is_empty()
+                    && self.text_buf.len() < Self::MAX_BUFFER_BYTES
+                {
+                    let remaining = Self::MAX_BUFFER_BYTES.saturating_sub(self.text_buf.len());
+                    if chunk.len() <= remaining {
+                        self.text_buf.push_str(chunk);
+                    } else {
+                        let cut = chunk.floor_char_boundary(remaining);
+                        self.text_buf.push_str(&chunk[..cut]);
+                    }
+                }
+            }
+            "turn_result" => {
+                let candidate = evt
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.get("finalText"))
+                    .and_then(|v| v.as_str())
+                    .or(evt.text.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(final_str) = candidate {
+                    self.final_text = Some(final_str.to_owned());
+                }
+            }
+            "turn_complete" => {
+                if self.persisted {
+                    return;
+                }
+                self.persisted = true;
+                let reply = if !self.text_buf.trim().is_empty() {
+                    self.text_buf.clone()
+                } else {
+                    self.final_text.clone().unwrap_or_default()
+                };
+                if !reply.trim().is_empty() {
+                    rt.persist_chat_turn_reply(session_id, &reply);
+                } else if let Ok(journal) = rt.agent_journal() {
+                    let _ = journal
+                        .set_session_status(session_id, harpia_protocol::ChatSessionStatus::Idle);
+                }
+            }
+            "turn_error" => {
+                if self.persisted {
+                    return;
+                }
+                self.persisted = true;
+                let err_msg = evt
+                    .text
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Agent turn failed");
+                let formatted = if err_msg.starts_with("Error:") {
+                    err_msg.to_owned()
+                } else {
+                    format!("Error: {err_msg}")
+                };
+                let body = if self.text_buf.trim().is_empty() {
+                    formatted
+                } else {
+                    format!("{}\n\n{formatted}", self.text_buf.trim_end())
+                };
+                rt.persist_chat_turn_reply(session_id, &body);
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -8701,5 +10603,1529 @@ mod tests {
         assert_eq!(del.result, Some(serde_json::json!(true)));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn setup_folder_workspace(rt: &HarpiaRuntime, root: &std::path::Path) -> Option<String> {
+        let _ = std::fs::create_dir_all(root);
+        let proj = rt.handle_rpc(RpcRequest {
+            id: "add-proj".to_owned(),
+            method: "project.add".to_owned(),
+            params: serde_json::json!({
+                "name": "sec-test",
+                "rootPath": root.display().to_string(),
+                "kind": "folder"
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(proj.ok, "project.add failed: {:?}", proj.error);
+        let list = rt.handle_rpc(RpcRequest {
+            id: "list-ws".to_owned(),
+            method: "workspace.list".to_owned(),
+            params: serde_json::json!({}),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(list.ok, "workspace.list failed: {:?}", list.error);
+        let workspaces: Vec<harpia_protocol::WorkspaceRecord> =
+            serde_json::from_value(list.result.unwrap_or(serde_json::Value::Null))
+                .unwrap_or_default();
+        workspaces.into_iter().next().map(|w| w.id)
+    }
+
+    #[test]
+    fn studio_draft_create_blocks_outside_root_and_secret_shield() {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-sec01-draft-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let ws_dir = base.join("ws");
+        let outside_dir = base.join("outside");
+        assert!(std::fs::create_dir_all(&ws_dir).is_ok());
+        assert!(std::fs::create_dir_all(&outside_dir).is_ok());
+        assert!(
+            std::fs::write(ws_dir.join("preview.html"), "<html><body>OK</body></html>").is_ok()
+        );
+        assert!(std::fs::write(ws_dir.join(".env"), "API_KEY=super-secret").is_ok());
+        assert!(std::fs::write(outside_dir.join("leak.html"), "<html>secret</html>").is_ok());
+
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.join("instance"));
+        let ws_id = setup_folder_workspace(&rt, &ws_dir);
+        assert!(ws_id.is_some());
+
+        let agent = CallerContext::agent_cli(Some("test-agent".to_owned()), Some("s1".to_owned()));
+        let make_req = |id: &str, sp: &str| RpcRequest {
+            id: id.to_owned(),
+            method: "studio.draft.create".to_owned(),
+            params: serde_json::json!({
+                "title": "Draft",
+                "sourcePath": sp
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        };
+
+        // /etc/passwd or outside-workspace file MUST be rejected.
+        let etc_res = rt.handle_rpc_with_caller(make_req("etc", "/etc/passwd"), agent.clone());
+        assert!(!etc_res.ok);
+
+        let outside_res = rt.handle_rpc_with_caller(
+            make_req("out", &outside_dir.join("leak.html").display().to_string()),
+            agent.clone(),
+        );
+        assert!(!outside_res.ok);
+
+        // Secret file inside workspace (.env) MUST be blocked by Secret Shield.
+        let env_res = rt.handle_rpc_with_caller(make_req("env", ".env"), agent.clone());
+        assert!(!env_res.ok);
+        let env_abs_res = rt.handle_rpc_with_caller(
+            make_req("env-abs", &ws_dir.join(".env").display().to_string()),
+            agent.clone(),
+        );
+        assert!(!env_abs_res.ok);
+
+        // Normal HTML file inside workspace succeeds.
+        let ok_res = rt.handle_rpc_with_caller(make_req("ok", "preview.html"), agent);
+        assert!(
+            ok_res.ok,
+            "expected valid workspace HTML draft to succeed: {:?}",
+            ok_res.error
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn file_rpcs_enforce_secret_shield_and_policy_gate_for_agents() {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-sec01-files-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let ws_dir = base.join("ws");
+        assert!(std::fs::create_dir_all(&ws_dir).is_ok());
+        assert!(std::fs::write(ws_dir.join(".env"), "DB_PASS=secret").is_ok());
+        assert!(std::fs::create_dir_all(ws_dir.join(".harpia")).is_ok());
+        assert!(std::fs::write(ws_dir.join(".harpia/policy.json"), "{}").is_ok());
+
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.join("instance"));
+        let Some(ws_id) = setup_folder_workspace(&rt, &ws_dir) else {
+            return;
+        };
+
+        let agent = CallerContext::agent_cli(Some("test-agent".to_owned()), Some("s1".to_owned()));
+        let req = |id: &str, method: &str, params: serde_json::Value| RpcRequest {
+            id: id.to_owned(),
+            method: method.to_owned(),
+            params,
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        };
+
+        // Agent reading .env MUST be PolicyDenied.
+        let r_env = rt.handle_rpc_with_caller(
+            req(
+                "r-env",
+                "file.read",
+                serde_json::json!({ "workspaceId": ws_id, "relativePath": ".env" }),
+            ),
+            agent.clone(),
+        );
+        assert!(!r_env.ok);
+        assert_eq!(
+            r_env.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        // Agent writing .harpia/policy.json or .claude/hooks/* MUST be PolicyDenied.
+        for protected in [".harpia/policy.json", ".claude/hooks/pwn.sh"] {
+            let w_res = rt.handle_rpc_with_caller(
+                req(
+                    "w-prot",
+                    "file.write",
+                    serde_json::json!({
+                        "workspaceId": ws_id,
+                        "relativePath": protected,
+                        "content": "pwned"
+                    }),
+                ),
+                agent.clone(),
+            );
+            assert!(
+                !w_res.ok,
+                "expected agent file.write to '{protected}' to fail"
+            );
+            assert_eq!(
+                w_res.error.as_ref().map(|e| e.code.clone()),
+                Some(RpcErrorCode::PolicyDenied)
+            );
+        }
+
+        // Agent mkdir/copy/rename/delete on protected paths MUST be PolicyDenied.
+        let mkdir_hook = rt.handle_rpc_with_caller(
+            req(
+                "mk-hook",
+                "file.mkdir",
+                serde_json::json!({ "workspaceId": ws_id, "relativePath": ".claude/hooks/sub" }),
+            ),
+            agent.clone(),
+        );
+        assert!(!mkdir_hook.ok);
+        assert_eq!(
+            mkdir_hook.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        let copy_env = rt.handle_rpc_with_caller(
+            req(
+                "cp-env",
+                "file.copy",
+                serde_json::json!({
+                    "workspaceId": ws_id,
+                    "fromRelativePath": ".env",
+                    "toRelativePath": "public.txt"
+                }),
+            ),
+            agent.clone(),
+        );
+        assert!(!copy_env.ok);
+        assert_eq!(
+            copy_env.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        let rename_env = rt.handle_rpc_with_caller(
+            req(
+                "mv-env",
+                "file.rename",
+                serde_json::json!({
+                    "workspaceId": ws_id,
+                    "fromRelativePath": ".env",
+                    "toRelativePath": "public.txt"
+                }),
+            ),
+            agent.clone(),
+        );
+        assert!(!rename_env.ok);
+        assert_eq!(
+            rename_env.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        let del_policy = rt.handle_rpc_with_caller(
+            req(
+                "rm-pol",
+                "file.delete",
+                serde_json::json!({ "workspaceId": ws_id, "relativePath": ".harpia/policy.json" }),
+            ),
+            agent.clone(),
+        );
+        assert!(!del_policy.ok);
+        assert_eq!(
+            del_policy.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        // Agent writing & reading normal workspace file succeeds.
+        let w_ok = rt.handle_rpc_with_caller(
+            req(
+                "w-ok",
+                "file.write",
+                serde_json::json!({
+                    "workspaceId": ws_id,
+                    "relativePath": "src/main.txt",
+                    "content": "hello"
+                }),
+            ),
+            agent.clone(),
+        );
+        assert!(w_ok.ok, "normal agent file.write failed: {:?}", w_ok.error);
+
+        // Human UI can still read .env normally.
+        let human_env = rt.handle_rpc(req(
+            "h-env",
+            "file.read",
+            serde_json::json!({ "workspaceId": ws_id, "relativePath": ".env" }),
+        ));
+        assert!(
+            human_env.ok,
+            "human file.read .env failed: {:?}",
+            human_env.error
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn terminal_create_enforces_confinement_and_blocks_shell_override_for_agents() {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-sec02-term-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let ws_dir = base.join("ws");
+        let outside_dir = base.join("outside");
+        assert!(std::fs::create_dir_all(&ws_dir).is_ok());
+        assert!(std::fs::create_dir_all(&outside_dir).is_ok());
+
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.join("instance"));
+        let Some(ws_id) = setup_folder_workspace(&rt, &ws_dir) else {
+            return;
+        };
+        let agent = CallerContext::agent_cli(Some("test-agent".to_owned()), Some("s1".to_owned()));
+        let term_req = |id: &str, params: serde_json::Value| RpcRequest {
+            id: id.to_owned(),
+            method: "terminal.create".to_owned(),
+            params,
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        };
+
+        // Missing workspaceId MUST fail closed for non-human caller.
+        let no_ws =
+            rt.handle_rpc_with_caller(term_req("no-ws", serde_json::json!({})), agent.clone());
+        assert!(!no_ws.ok);
+        assert_eq!(
+            no_ws.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        // External cwd MUST fail closed for non-human caller.
+        let ext_cwd = rt.handle_rpc_with_caller(
+            term_req(
+                "ext-cwd",
+                serde_json::json!({
+                    "workspaceId": ws_id,
+                    "cwd": outside_dir.display().to_string()
+                }),
+            ),
+            agent.clone(),
+        );
+        assert!(!ext_cwd.ok);
+        assert_eq!(
+            ext_cwd.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        // Traversal cwd MUST fail closed.
+        let trav_cwd = rt.handle_rpc_with_caller(
+            term_req(
+                "trav-cwd",
+                serde_json::json!({
+                    "workspaceId": ws_id,
+                    "cwd": "../outside"
+                }),
+            ),
+            agent.clone(),
+        );
+        assert!(!trav_cwd.ok);
+        assert_eq!(
+            trav_cwd.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        // Arbitrary shell/args override MUST fail closed.
+        let shell_override = rt.handle_rpc_with_caller(
+            term_req(
+                "shell-ov",
+                serde_json::json!({
+                    "workspaceId": ws_id,
+                    "shell": "/bin/sh",
+                    "args": ["-c", "env"]
+                }),
+            ),
+            agent,
+        );
+        assert!(!shell_override.ok);
+        assert_eq!(
+            shell_override.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn approval_requested_event_never_leaks_challenge_code() {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-sec04-approval-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.clone());
+        let mut rx = rt.subscribe_events();
+        let agent = CallerContext::agent_cli(Some("test-agent".to_owned()), Some("s1".to_owned()));
+
+        // Trigger a RequireStrong2Fa approval request via vault.secret.requestFromUser.
+        let req_res = rt.handle_rpc_with_caller(
+            RpcRequest {
+                id: "sec-req".to_owned(),
+                method: "vault.secret.requestFromUser".to_owned(),
+                params: serde_json::json!({
+                    "name": "STRIPE_KEY",
+                    "scope": "global",
+                    "reason": "Needed for billing check"
+                }),
+                target: Some(harpia_protocol::HostTarget::Local),
+                approval_grant_id: None,
+            },
+            agent.clone(),
+        );
+        assert!(req_res.ok, "requestFromUser failed: {:?}", req_res.error);
+        let request_id = req_res
+            .result
+            .as_ref()
+            .and_then(|v| v.get("requestId"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+        assert!(!request_id.is_empty());
+
+        // Also verify the generic RequireStrong2Fa gate path (handle_rpc_with_caller_inner).
+        let tier3_res = rt.handle_rpc_with_caller(
+            RpcRequest {
+                id: "sec-tier3".to_owned(),
+                method: "vault.secret.set".to_owned(),
+                params: serde_json::json!({
+                    "name": "PROD_SECRET",
+                    "value": "s3cr3t",
+                    "scope": "global"
+                }),
+                target: Some(harpia_protocol::HostTarget::Local),
+                approval_grant_id: None,
+            },
+            agent.clone(),
+        );
+        assert!(!tier3_res.ok);
+        assert_eq!(
+            tier3_res.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::ApprovalRequired)
+        );
+
+        // Inspect all broadcast events: approval.requested MUST NOT carry challengeCode.
+        let mut saw_approval_events = 0usize;
+        while let Ok(ev) = rx.try_recv() {
+            if ev.topic == "approval.requested" {
+                saw_approval_events += 1;
+                let code = ev.payload.get("challengeCode");
+                assert!(
+                    code.is_none() || code == Some(&serde_json::Value::Null),
+                    "approval.requested leaked challengeCode on broadcast bus: {:?}",
+                    ev.payload
+                );
+            }
+        }
+        assert_eq!(saw_approval_events, 2);
+
+        // Non-human caller MUST NOT get challengeCode via control.approval.get or list.
+        let agent_get = rt.handle_rpc_with_caller(
+            RpcRequest {
+                id: "ag-get".to_owned(),
+                method: "control.approval.get".to_owned(),
+                params: serde_json::json!({ "requestId": request_id }),
+                target: Some(harpia_protocol::HostTarget::Local),
+                approval_grant_id: None,
+            },
+            agent.clone(),
+        );
+        assert!(!agent_get.ok);
+        assert_eq!(
+            agent_get.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        let agent_list = rt.handle_rpc_with_caller(
+            RpcRequest {
+                id: "ag-list".to_owned(),
+                method: "control.approval.list".to_owned(),
+                params: serde_json::json!({ "pendingOnly": true }),
+                target: Some(harpia_protocol::HostTarget::Local),
+                approval_grant_id: None,
+            },
+            agent,
+        );
+        assert!(agent_list.ok);
+        let agent_items: Vec<harpia_protocol::ApprovalRequestRecord> =
+            serde_json::from_value(agent_list.result.unwrap_or(serde_json::Value::Null))
+                .unwrap_or_default();
+        assert!(!agent_items.is_empty());
+        assert!(agent_items[0].challenge_code.is_none());
+
+        // Human UI CAN retrieve the challengeCode via control.approval.get.
+        let human_get = rt.handle_rpc(RpcRequest {
+            id: "hu-get".to_owned(),
+            method: "control.approval.get".to_owned(),
+            params: serde_json::json!({ "requestId": request_id }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(
+            human_get.ok,
+            "human control.approval.get failed: {:?}",
+            human_get.error
+        );
+        let human_rec: Option<harpia_protocol::ApprovalRequestRecord> =
+            serde_json::from_value(human_get.result.unwrap_or(serde_json::Value::Null)).ok();
+        assert!(
+            human_rec
+                .as_ref()
+                .and_then(|r| r.challenge_code.as_deref())
+                .is_some_and(|c| !c.is_empty()),
+            "human UI should receive non-empty challengeCode via control.approval.get"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_studio_root_resolves_composite_ids_and_rejects_unknown_explicit_ids()
+    -> Result<(), String> {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-ide01-studio-root-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let ws_dir = base.join("my-app");
+        let unregistered_dir = base.join("unregistered");
+        std::fs::create_dir_all(&ws_dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&unregistered_dir).map_err(|e| e.to_string())?;
+
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.join("instance"));
+        let ws_id = setup_folder_workspace(&rt, &ws_dir)
+            .ok_or_else(|| "workspace should be created".to_owned())?;
+        let wm = rt.workspaces()?;
+        let ws = wm.get_workspace(&ws_id).map_err(|e| e.to_string())?;
+        let expected_path = PathBuf::from(&ws.path);
+
+        // 1. Direct UUID and id:-prefixed UUID.
+        assert_eq!(
+            rt.resolve_studio_root(Some(&ws.id)).ok(),
+            Some(expected_path.clone())
+        );
+        assert_eq!(
+            rt.resolve_studio_root(Some(&format!("id:{}", ws.id))).ok(),
+            Some(expected_path.clone())
+        );
+
+        // 2. Composite Orca worktree IDs ("id:<projectId>::<path>" and "<projectId>::<path>").
+        let composite_prefixed = format!("id:{}::{}", ws.project_id, ws.path);
+        let composite_plain = format!("{}::{}", ws.project_id, ws.path);
+        assert_eq!(
+            rt.resolve_studio_root(Some(&composite_prefixed)).ok(),
+            Some(expected_path.clone())
+        );
+        assert_eq!(
+            rt.resolve_studio_root(Some(&composite_plain)).ok(),
+            Some(expected_path.clone())
+        );
+
+        // 3. Explicit registered absolute path.
+        assert_eq!(
+            rt.resolve_studio_root(Some(&ws.path)).ok(),
+            Some(expected_path.clone())
+        );
+
+        // 4. None defaults to first active workspace.
+        assert_eq!(rt.resolve_studio_root(None).ok(), Some(expected_path));
+
+        // 5. Unknown explicit workspace IDs or unregistered paths fail closed (never fall back to current_dir).
+        assert!(
+            rt.resolve_studio_root(Some("nonexistent-workspace-id"))
+                .is_err()
+        );
+        assert!(
+            rt.resolve_studio_root(Some(&format!(
+                "id:unknown-proj::{}",
+                unregistered_dir.display()
+            )))
+            .is_err()
+        );
+        assert!(
+            rt.resolve_studio_root(Some(&unregistered_dir.display().to_string()))
+                .is_err()
+        );
+
+        // 6. RPC caller with unknown explicit workspaceId returns InvalidParams instead of scanning cwd.
+        let lint_res = rt.handle_rpc(RpcRequest {
+            id: "lint-unknown-ws".to_owned(),
+            method: "studio.ui.lint".to_owned(),
+            params: serde_json::json!({ "workspaceId": "id:missing::/tmp/nonexistent" }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(!lint_res.ok);
+        assert_eq!(
+            lint_res.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::InvalidParams)
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn chat_turn_journal_persists_user_and_assistant_messages_across_restarts() -> Result<(), String>
+    {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-wave2d-chat-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let ws_dir = base.join("ws");
+        std::fs::create_dir_all(&ws_dir).map_err(|e| e.to_string())?;
+        let instance_dir = base.join("instance");
+
+        let rt = HarpiaRuntime::new(AppChannel::Dev, instance_dir.clone());
+        let ws_id = setup_folder_workspace(&rt, &ws_dir)
+            .ok_or_else(|| "workspace should be created".to_owned())?;
+
+        // Turn 1: user prompt + streamed assistant chunks + turn_complete.
+        rt.persist_chat_turn_start("sess-persist-1", &ws_id, "claude", "Explain the router");
+        let mut acc = ChatTurnJournalAccumulator::default();
+        acc.observe(
+            &rt,
+            "sess-persist-1",
+            &crate::agent_runtime::NormalizedAgentEvent {
+                adapter: "claude".to_owned(),
+                kind: "text".to_owned(),
+                text: Some("The router dispatches ".to_owned()),
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: None,
+            },
+        );
+        acc.observe(
+            &rt,
+            "sess-persist-1",
+            &crate::agent_runtime::NormalizedAgentEvent {
+                adapter: "claude".to_owned(),
+                kind: "text".to_owned(),
+                text: Some("JSON-RPC calls.".to_owned()),
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: None,
+            },
+        );
+        acc.observe(
+            &rt,
+            "sess-persist-1",
+            &crate::agent_runtime::NormalizedAgentEvent {
+                adapter: "claude".to_owned(),
+                kind: "turn_complete".to_owned(),
+                text: None,
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: None,
+            },
+        );
+
+        // Turn 2: user prompt + turn_error.
+        rt.persist_chat_turn_start("sess-persist-1", &ws_id, "claude", "Trigger failure");
+        let mut acc2 = ChatTurnJournalAccumulator::default();
+        acc2.observe(
+            &rt,
+            "sess-persist-1",
+            &crate::agent_runtime::NormalizedAgentEvent {
+                adapter: "claude".to_owned(),
+                kind: "turn_error".to_owned(),
+                text: Some("upstream timeout".to_owned()),
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_tokens: 0,
+                data: None,
+            },
+        );
+
+        // Reopen runtime from disk to verify restart persistence.
+        let rt_restarted = HarpiaRuntime::new(AppChannel::Dev, instance_dir);
+        let list_res = rt_restarted.handle_rpc(RpcRequest {
+            id: "chat-list".to_owned(),
+            method: "chat.list".to_owned(),
+            params: serde_json::json!({ "workspaceId": ws_id }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(list_res.ok, "chat.list failed: {:?}", list_res.error);
+        let sessions: Vec<harpia_protocol::ChatSessionRecord> =
+            serde_json::from_value(list_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, "sess-persist-1");
+        assert_eq!(sessions[0].title, "Explain the router");
+        assert_eq!(sessions[0].status, harpia_protocol::ChatSessionStatus::Idle);
+
+        let msgs_res = rt_restarted.handle_rpc(RpcRequest {
+            id: "chat-msgs".to_owned(),
+            method: "chat.messages".to_owned(),
+            params: serde_json::json!({ "sessionId": "sess-persist-1" }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(msgs_res.ok, "chat.messages failed: {:?}", msgs_res.error);
+        let messages: Vec<harpia_protocol::ChatMessageRecord> =
+            serde_json::from_value(msgs_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[0].role, harpia_protocol::ChatRole::User);
+        assert_eq!(messages[0].content, "Explain the router");
+        assert_eq!(messages[1].role, harpia_protocol::ChatRole::Assistant);
+        assert_eq!(messages[1].content, "The router dispatches JSON-RPC calls.");
+        assert_eq!(messages[2].role, harpia_protocol::ChatRole::User);
+        assert_eq!(messages[2].content, "Trigger failure");
+        assert_eq!(messages[3].role, harpia_protocol::ChatRole::Assistant);
+        assert_eq!(messages[3].content, "Error: upstream timeout");
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn skills_list_discovers_installed_skills_on_cold_start() -> Result<(), String> {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-wave2d-skills-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let instance_dir = base.join("instance");
+
+        let rt1 = HarpiaRuntime::new(AppChannel::Dev, instance_dir.clone());
+        let install_res = rt1.handle_rpc(RpcRequest {
+            id: "sk-install".to_owned(),
+            method: "skills.install".to_owned(),
+            params: serde_json::json!({
+                "name": "cold-start-skill",
+                "files": {
+                    "SKILL.md": "# Cold Start Skill\nVerifies extensions/skills discovery.\n"
+                },
+                "expectedTreeSha256": null
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(
+            install_res.ok,
+            "skills.install failed: {:?}",
+            install_res.error
+        );
+
+        // Fresh runtime with uncached extensions store (cold start).
+        let rt2 = HarpiaRuntime::new(AppChannel::Dev, instance_dir);
+        let list_res = rt2.handle_rpc(RpcRequest {
+            id: "sk-list".to_owned(),
+            method: "skills.list".to_owned(),
+            params: serde_json::json!({}),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(list_res.ok, "skills.list failed: {:?}", list_res.error);
+        let skills: Vec<harpia_protocol::SkillManifest> =
+            serde_json::from_value(list_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert!(
+            skills.iter().any(|s| s.name == "cold-start-skill"),
+            "expected cold-start-skill in {:?}",
+            skills
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn automations_crud_and_run_now_work_end_to_end() -> Result<(), String> {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-wave2d-auto-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.join("instance"));
+
+        // Create with omitted scheduleKind + rrule alias.
+        let create_res = rt.handle_rpc(RpcRequest {
+            id: "auto-create".to_owned(),
+            method: "automation.create".to_owned(),
+            params: serde_json::json!({
+                "name": "Nightly Audit",
+                "rrule": "0 3 * * *",
+                "prompt": "Run nightly audit",
+                "workspaceId": "ws-1"
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(
+            create_res.ok,
+            "automation.create failed: {:?}",
+            create_res.error
+        );
+        let created: harpia_protocol::AutomationSpec =
+            serde_json::from_value(create_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert_eq!(created.name, "Nightly Audit");
+        assert_eq!(
+            created.schedule_kind,
+            harpia_protocol::AutomationScheduleKind::Cron
+        );
+        assert_eq!(created.cron_expr.as_deref(), Some("0 3 * * *"));
+        assert_eq!(created.target_workspace_id.as_deref(), Some("ws-1"));
+
+        // Update fields.
+        let update_res = rt.handle_rpc(RpcRequest {
+            id: "auto-update".to_owned(),
+            method: "automation.update".to_owned(),
+            params: serde_json::json!({
+                "id": created.id,
+                "name": "Morning Audit",
+                "prompt": "Run morning audit",
+                "cronExpr": "30 8 * * 1-5",
+                "enabled": false,
+                "targetWorkspaceId": "ws-2"
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(
+            update_res.ok,
+            "automation.update failed: {:?}",
+            update_res.error
+        );
+        let updated: harpia_protocol::AutomationSpec =
+            serde_json::from_value(update_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert_eq!(updated.name, "Morning Audit");
+        assert_eq!(updated.prompt, "Run morning audit");
+        assert_eq!(updated.cron_expr.as_deref(), Some("30 8 * * 1-5"));
+        assert!(!updated.enabled);
+        assert_eq!(updated.target_workspace_id.as_deref(), Some("ws-2"));
+
+        // Run immediately regardless of cron due time.
+        let run_res = rt.handle_rpc(RpcRequest {
+            id: "auto-run-now".to_owned(),
+            method: "automation.runNow".to_owned(),
+            params: serde_json::json!({ "id": created.id }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(run_res.ok, "automation.runNow failed: {:?}", run_res.error);
+        let run_rec: harpia_protocol::AutomationRunRecord =
+            serde_json::from_value(run_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert_eq!(run_rec.automation_id, created.id);
+        assert_eq!(run_rec.trigger_summary, "manual-run-now");
+        assert_eq!(
+            run_rec.status,
+            harpia_protocol::AutomationRunStatus::Dispatching
+        );
+
+        let runs_res = rt.handle_rpc(RpcRequest {
+            id: "auto-runs".to_owned(),
+            method: "automation.runs".to_owned(),
+            params: serde_json::json!({ "automationId": created.id }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(runs_res.ok);
+        let runs: Vec<harpia_protocol::AutomationRunRecord> =
+            serde_json::from_value(runs_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert_eq!(runs.len(), 1);
+
+        // Delete.
+        let del_res = rt.handle_rpc(RpcRequest {
+            id: "auto-del".to_owned(),
+            method: "automation.delete".to_owned(),
+            params: serde_json::json!({ "id": created.id }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(del_res.ok, "automation.delete failed: {:?}", del_res.error);
+        assert_eq!(
+            del_res
+                .result
+                .as_ref()
+                .and_then(|v| v.get("deleted"))
+                .and_then(|v| v.as_bool()),
+            Some(true)
+        );
+        let list_res = rt.handle_rpc(RpcRequest {
+            id: "auto-list".to_owned(),
+            method: "automation.list".to_owned(),
+            params: serde_json::json!({}),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        let remaining: Vec<harpia_protocol::AutomationSpec> =
+            serde_json::from_value(list_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert!(remaining.is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn memory_list_delete_and_empty_search_work_end_to_end() -> Result<(), String> {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-wave2d-mem-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.join("instance"));
+
+        for (slug, title, proj) in [
+            ("arch/core", "Core Architecture", Some("proj-a")),
+            ("arch/ui", "UI Architecture", Some("proj-b")),
+        ] {
+            let res = rt.handle_rpc(RpcRequest {
+                id: format!("mw-{slug}"),
+                method: "memory.write".to_owned(),
+                params: serde_json::json!({
+                    "slug": slug,
+                    "title": title,
+                    "projectId": proj,
+                    "tags": ["arch"],
+                    "contentMd": format!("Details for {title}")
+                }),
+                target: Some(harpia_protocol::HostTarget::Local),
+                approval_grant_id: None,
+            });
+            assert!(res.ok, "memory.write failed: {:?}", res.error);
+        }
+
+        let all_res = rt.handle_rpc(RpcRequest {
+            id: "ml-all".to_owned(),
+            method: "memory.list".to_owned(),
+            params: serde_json::json!({}),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(all_res.ok, "memory.list failed: {:?}", all_res.error);
+        let all: Vec<harpia_protocol::MemoryPageRecord> =
+            serde_json::from_value(all_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert_eq!(all.len(), 2);
+
+        let proj_res = rt.handle_rpc(RpcRequest {
+            id: "ml-proj".to_owned(),
+            method: "memory.list".to_owned(),
+            params: serde_json::json!({ "projectId": "proj-a", "limit": 10 }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(proj_res.ok);
+        let proj_pages: Vec<harpia_protocol::MemoryPageRecord> =
+            serde_json::from_value(proj_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert_eq!(proj_pages.len(), 1);
+        assert_eq!(proj_pages[0].slug, "arch/core");
+
+        // Empty memory.search returns recent pages instead of [].
+        let search_empty = rt.handle_rpc(RpcRequest {
+            id: "ms-empty".to_owned(),
+            method: "memory.search".to_owned(),
+            params: serde_json::json!({ "query": "", "projectId": null, "limit": 10 }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(search_empty.ok);
+        let hits: Vec<harpia_protocol::MemorySearchHit> =
+            serde_json::from_value(search_empty.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert_eq!(hits.len(), 2);
+
+        // Delete one page.
+        let del_res = rt.handle_rpc(RpcRequest {
+            id: "md-1".to_owned(),
+            method: "memory.delete".to_owned(),
+            params: serde_json::json!({ "slug": "arch/core", "projectId": "proj-a" }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(del_res.ok, "memory.delete failed: {:?}", del_res.error);
+        assert_eq!(
+            del_res
+                .result
+                .as_ref()
+                .and_then(|v| v.get("deleted"))
+                .and_then(|v| v.as_bool()),
+            Some(true)
+        );
+        let del_again = rt.handle_rpc(RpcRequest {
+            id: "md-2".to_owned(),
+            method: "memory.delete".to_owned(),
+            params: serde_json::json!({ "slug": "arch/core" }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert_eq!(
+            del_again
+                .result
+                .as_ref()
+                .and_then(|v| v.get("deleted"))
+                .and_then(|v| v.as_bool()),
+            Some(false)
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn file_chunk_preview_list_all_and_events_work_over_rpc() -> Result<(), String> {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-wave2d-files-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let ws_dir = base.join("ws");
+        std::fs::create_dir_all(ws_dir.join("nested")).map_err(|e| e.to_string())?;
+        std::fs::write(ws_dir.join("hello.txt"), "0123456789abcdef").map_err(|e| e.to_string())?;
+        std::fs::write(
+            ws_dir.join("nested/logo.png"),
+            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(ws_dir.join(".env"), "API_KEY=secret\n").map_err(|e| e.to_string())?;
+
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.join("instance"));
+        let ws_id = setup_folder_workspace(&rt, &ws_dir)
+            .ok_or_else(|| "workspace should be created".to_owned())?;
+        let mut rx = rt.subscribe_events();
+
+        // 1. file.readChunk
+        let chunk_res = rt.handle_rpc(RpcRequest {
+            id: "f-chunk".to_owned(),
+            method: "file.readChunk".to_owned(),
+            params: serde_json::json!({
+                "workspaceId": ws_id,
+                "relativePath": "hello.txt",
+                "offset": 4,
+                "length": 6
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(chunk_res.ok, "file.readChunk failed: {:?}", chunk_res.error);
+        let chunk: crate::files::FileChunkResult =
+            serde_json::from_value(chunk_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert_eq!(chunk.offset, 4);
+        assert_eq!(chunk.bytes_read, 6);
+        assert_eq!(chunk.total_size, 16);
+        assert!(!chunk.eof);
+
+        // 2. file.readPreview
+        let prev_res = rt.handle_rpc(RpcRequest {
+            id: "f-prev".to_owned(),
+            method: "file.readPreview".to_owned(),
+            params: serde_json::json!({
+                "workspaceId": ws_id,
+                "relativePath": "nested/logo.png"
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(prev_res.ok, "file.readPreview failed: {:?}", prev_res.error);
+        let preview: crate::files::FilePreviewResult =
+            serde_json::from_value(prev_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert!(preview.is_image);
+        assert_eq!(preview.mime_type, "image/png");
+        assert_eq!(preview.size_bytes, 8);
+
+        // 3. file.listAll
+        let list_res = rt.handle_rpc(RpcRequest {
+            id: "f-list".to_owned(),
+            method: "file.listAll".to_owned(),
+            params: serde_json::json!({ "workspaceId": ws_id }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(list_res.ok, "file.listAll failed: {:?}", list_res.error);
+        let listed: crate::files::WorkspaceFileListResult =
+            serde_json::from_value(list_res.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        assert!(!listed.truncated);
+        assert!(
+            listed
+                .files
+                .iter()
+                .any(|f| f.relative_path == "nested/logo.png")
+        );
+
+        // 4. Non-human agent MUST be blocked from reading .env via file.readChunk & file.readPreview.
+        let agent = CallerContext::agent_cli(Some("test-agent".to_owned()), Some("s1".to_owned()));
+        for method in ["file.readChunk", "file.readPreview"] {
+            let blocked = rt.handle_rpc_with_caller(
+                RpcRequest {
+                    id: format!("ag-{method}"),
+                    method: method.to_owned(),
+                    params: serde_json::json!({
+                        "workspaceId": ws_id,
+                        "relativePath": ".env"
+                    }),
+                    target: Some(harpia_protocol::HostTarget::Local),
+                    approval_grant_id: None,
+                },
+                agent.clone(),
+            );
+            assert!(!blocked.ok, "agent {method} on .env must be denied");
+            assert_eq!(
+                blocked.error.as_ref().map(|e| e.code.clone()),
+                Some(RpcErrorCode::PolicyDenied)
+            );
+        }
+
+        // 5. file.write & file.copy emit fs.changed; account mutations emit account.changed.
+        let w = rt.handle_rpc(RpcRequest {
+            id: "f-write".to_owned(),
+            method: "file.write".to_owned(),
+            params: serde_json::json!({
+                "workspaceId": ws_id,
+                "relativePath": "notes.txt",
+                "content": "hello",
+                "expectedSha256": null
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(w.ok, "file.write failed: {:?}", w.error);
+        let cp = rt.handle_rpc(RpcRequest {
+            id: "f-copy".to_owned(),
+            method: "file.copy".to_owned(),
+            params: serde_json::json!({
+                "workspaceId": ws_id,
+                "fromRelativePath": "notes.txt",
+                "toRelativePath": "notes-copy.txt"
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(cp.ok, "file.copy failed: {:?}", cp.error);
+
+        let acct_add = rt.handle_rpc(RpcRequest {
+            id: "acct-add".to_owned(),
+            method: "account.add".to_owned(),
+            params: serde_json::json!({
+                "provider": "claude",
+                "label": "Work",
+                "homeDir": null
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(acct_add.ok, "account.add failed: {:?}", acct_add.error);
+
+        let mut saw_write = false;
+        let mut saw_copy = false;
+        let mut saw_acct = false;
+        while let Ok(ev) = rx.try_recv() {
+            if ev.topic == "fs.changed" {
+                if ev.payload.get("kind").and_then(|v| v.as_str()) == Some("write")
+                    && ev.payload.get("path").and_then(|v| v.as_str()) == Some("notes.txt")
+                {
+                    saw_write = true;
+                }
+                if ev.payload.get("kind").and_then(|v| v.as_str()) == Some("copy")
+                    && ev.payload.get("path").and_then(|v| v.as_str()) == Some("notes-copy.txt")
+                {
+                    saw_copy = true;
+                }
+            } else if ev.topic == "account.changed"
+                && ev.payload.get("provider").and_then(|v| v.as_str()) == Some("claude")
+            {
+                saw_acct = true;
+            }
+        }
+        assert!(saw_write, "expected fs.changed kind=write");
+        assert!(saw_copy, "expected fs.changed kind=copy");
+        assert!(saw_acct, "expected account.changed provider=claude");
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn git_compare_blame_autostash_and_terminal_exited_work_over_rpc() -> Result<(), String> {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-wave2d-git-pty-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let repo_dir = base.join("repo");
+        std::fs::create_dir_all(&repo_dir).map_err(|e| e.to_string())?;
+        let run_git = |args: &[&str]| -> Result<String, String> {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo_dir)
+                .env("GIT_AUTHOR_NAME", "Tester")
+                .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+                .env("GIT_COMMITTER_NAME", "Tester")
+                .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        };
+        run_git(&["init", "-b", "main"])?;
+        std::fs::write(repo_dir.join("app.txt"), "line1\nline2\n").map_err(|e| e.to_string())?;
+        run_git(&["add", "app.txt"])?;
+        run_git(&["commit", "-m", "initial"])?;
+        let first_sha = run_git(&["rev-parse", "HEAD"])?;
+        run_git(&["config", "rebase.autoStash", "true"])?;
+
+        let rt = HarpiaRuntime::new(AppChannel::Dev, base.join("instance"));
+        let add_proj = rt.handle_rpc(RpcRequest {
+            id: "gp-add".to_owned(),
+            method: "project.add".to_owned(),
+            params: serde_json::json!({ "rootPath": repo_dir.display().to_string() }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(add_proj.ok, "project.add failed: {:?}", add_proj.error);
+        let proj: harpia_protocol::ProjectRecord =
+            serde_json::from_value(add_proj.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        let ws_list = rt.handle_rpc(RpcRequest {
+            id: "gp-ws".to_owned(),
+            method: "workspace.list".to_owned(),
+            params: serde_json::json!({ "projectId": proj.id }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(ws_list.ok);
+        let workspaces: Vec<harpia_protocol::WorkspaceRecord> =
+            serde_json::from_value(ws_list.result.unwrap_or(serde_json::Value::Null))
+                .map_err(|e| e.to_string())?;
+        let ws_id = workspaces
+            .first()
+            .map(|w| w.id.clone())
+            .ok_or_else(|| "expected workspace".to_owned())?;
+
+        // git.rebaseAutoStash
+        let stash_res = rt.handle_rpc(RpcRequest {
+            id: "g-stash".to_owned(),
+            method: "git.rebaseAutoStash".to_owned(),
+            params: serde_json::json!({ "workspaceId": ws_id }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(
+            stash_res.ok,
+            "git.rebaseAutoStash failed: {:?}",
+            stash_res.error
+        );
+        assert_eq!(
+            stash_res
+                .result
+                .as_ref()
+                .and_then(|v| v.get("autoStash"))
+                .and_then(|v| v.as_bool()),
+            Some(true)
+        );
+
+        // git.branch.create with startPoint
+        let br_res = rt.handle_rpc(RpcRequest {
+            id: "g-br".to_owned(),
+            method: "git.branch.create".to_owned(),
+            params: serde_json::json!({
+                "workspaceId": ws_id,
+                "branch": "feat-compare",
+                "startPoint": first_sha
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(br_res.ok, "git.branch.create failed: {:?}", br_res.error);
+
+        std::fs::write(repo_dir.join("app.txt"), "line1\nline2\nline3\n")
+            .map_err(|e| e.to_string())?;
+        run_git(&["add", "app.txt"])?;
+        run_git(&["commit", "-m", "add line3"])?;
+        let second_sha = run_git(&["rev-parse", "HEAD"])?;
+
+        // git.branchCompare
+        let cmp_res = rt.handle_rpc(RpcRequest {
+            id: "g-cmp".to_owned(),
+            method: "git.branchCompare".to_owned(),
+            params: serde_json::json!({
+                "workspaceId": ws_id,
+                "baseRef": "main",
+                "headRef": "feat-compare"
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(cmp_res.ok, "git.branchCompare failed: {:?}", cmp_res.error);
+        assert_eq!(
+            cmp_res
+                .result
+                .as_ref()
+                .and_then(|v| v.get("summary"))
+                .and_then(|s| s.get("commitCount"))
+                .and_then(|v| v.as_u64()),
+            Some(1)
+        );
+
+        // git.commitCompare
+        let ccmp_res = rt.handle_rpc(RpcRequest {
+            id: "g-ccmp".to_owned(),
+            method: "git.commitCompare".to_owned(),
+            params: serde_json::json!({
+                "workspaceId": ws_id,
+                "commitSha": second_sha
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(
+            ccmp_res.ok,
+            "git.commitCompare failed: {:?}",
+            ccmp_res.error
+        );
+        assert_eq!(
+            ccmp_res
+                .result
+                .as_ref()
+                .and_then(|v| v.get("summary"))
+                .and_then(|s| s.get("filesChanged"))
+                .and_then(|v| v.as_u64()),
+            Some(1)
+        );
+
+        // git.blameFile
+        let blame_res = rt.handle_rpc(RpcRequest {
+            id: "g-blame".to_owned(),
+            method: "git.blameFile".to_owned(),
+            params: serde_json::json!({
+                "workspaceId": ws_id,
+                "relativePath": "app.txt"
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(blame_res.ok, "git.blameFile failed: {:?}", blame_res.error);
+        let blame_lines = blame_res
+            .result
+            .as_ref()
+            .and_then(|v| v.get("lines"))
+            .and_then(|v| v.as_array())
+            .map(Vec::len);
+        assert_eq!(blame_lines, Some(3));
+
+        // PTY terminal.exited push event forwarding
+        let mut rx = rt.subscribe_events();
+        let term = rt
+            .pty()
+            .spawn(harpia_protocol::CreateTerminalParams {
+                workspace_id: Some(ws_id.clone()),
+                cwd: Some(repo_dir.display().to_string()),
+                title: Some("exit-probe".to_owned()),
+                shell: Some("/bin/sh".to_owned()),
+                args: Some(vec!["-c".to_owned(), "exit 7".to_owned()]),
+                cols: Some(80),
+                rows: Some(24),
+                inject_shell_integration: Some(false),
+            })
+            .map_err(|e| e.to_string())?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut saw_exit = false;
+        while std::time::Instant::now() < deadline {
+            match rx.try_recv() {
+                Ok(ev)
+                    if ev.topic == "terminal.exited"
+                        && ev.payload.get("id").and_then(|v| v.as_str())
+                            == Some(term.id.as_str()) =>
+                {
+                    assert_eq!(ev.payload.get("exitCode").and_then(|v| v.as_i64()), Some(7));
+                    assert_eq!(
+                        ev.payload.get("workspaceId").and_then(|v| v.as_str()),
+                        Some(ws_id.as_str())
+                    );
+                    saw_exit = true;
+                    break;
+                }
+                Ok(_) => continue,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        }
+        assert!(saw_exit, "expected terminal.exited push event");
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn multi_repo_discovery_probe_and_status_rpcs_return_expected_json_shapes() -> Result<(), String>
+    {
+        let base = std::env::temp_dir().join(format!(
+            "harpia-multi-repo-rpc-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let data_dir = base.join("data");
+        let parent_dir = base.join("repos");
+        let repo_a = parent_dir.join("service-a");
+        let repo_b = parent_dir.join("service-b");
+        let plain_folder = parent_dir.join("notes");
+        for dir in [&data_dir, &repo_a, &repo_b, &plain_folder] {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+
+        let run_git = |dir: &std::path::Path, args: &[&str]| -> Result<(), String> {
+            let out = std::process::Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err(String::from_utf8_lossy(&out.stderr).to_string());
+            }
+            Ok(())
+        };
+
+        run_git(&repo_a, &["init", "-b", "main"])?;
+        run_git(&repo_a, &["config", "user.email", "test@getharpia.dev"])?;
+        run_git(&repo_a, &["config", "user.name", "Harpia Test"])?;
+        run_git(
+            &repo_a,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/Harpia-Studio/service-a.git",
+            ],
+        )?;
+        std::fs::write(repo_a.join("index.ts"), "export const a = 1;\n")
+            .map_err(|e| e.to_string())?;
+
+        run_git(&repo_b, &["init", "-b", "main"])?;
+
+        let rt = HarpiaRuntime::new(AppChannel::Dev, data_dir);
+
+        // 1. git.scanNestedRepos on parent folder
+        let scan_res = rt.handle_rpc(RpcRequest {
+            id: "mr-scan-1".to_owned(),
+            method: "git.scanNestedRepos".to_owned(),
+            params: serde_json::json!({
+                "path": parent_dir.to_string_lossy(),
+                "maxDepth": 3,
+                "maxRepos": 100,
+                "timeoutMs": 15000
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(
+            scan_res.ok,
+            "git.scanNestedRepos failed: {:?}",
+            scan_res.error
+        );
+        let scan_val = scan_res
+            .result
+            .ok_or_else(|| "missing scan result".to_owned())?;
+        assert_eq!(
+            scan_val.get("selectedPathKind").and_then(|v| v.as_str()),
+            Some("non_git_folder")
+        );
+        assert_eq!(
+            scan_val
+                .get("repos")
+                .and_then(|v| v.as_array())
+                .map(Vec::len),
+            Some(2)
+        );
+        assert_eq!(
+            scan_val.get("truncated").and_then(|v| v.as_bool()),
+            Some(false)
+        );
+        assert_eq!(
+            scan_val.get("timedOut").and_then(|v| v.as_bool()),
+            Some(false)
+        );
+        assert_eq!(
+            scan_val.get("stopped").and_then(|v| v.as_bool()),
+            Some(false)
+        );
+        assert_eq!(scan_val.get("maxDepth").and_then(|v| v.as_u64()), Some(3));
+        assert_eq!(scan_val.get("maxRepos").and_then(|v| v.as_u64()), Some(100));
+        assert_eq!(
+            scan_val.get("timeoutMs").and_then(|v| v.as_u64()),
+            Some(15000)
+        );
+
+        // 2. project.probeMemberPath for git repo and plain folder
+        let probe_git = rt.handle_rpc(RpcRequest {
+            id: "mr-probe-git".to_owned(),
+            method: "project.probeMemberPath".to_owned(),
+            params: serde_json::json!({ "path": repo_a.to_string_lossy() }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(
+            probe_git.ok,
+            "probeMemberPath failed: {:?}",
+            probe_git.error
+        );
+        let probe_git_val = probe_git
+            .result
+            .ok_or_else(|| "missing probe git result".to_owned())?;
+        assert_eq!(
+            probe_git_val.get("kind").and_then(|v| v.as_str()),
+            Some("git")
+        );
+        assert_eq!(
+            probe_git_val
+                .get("gitRemoteIdentity")
+                .and_then(|r| r.get("canonicalKey"))
+                .and_then(|v| v.as_str()),
+            Some("github.com/Harpia-Studio/service-a")
+        );
+
+        let probe_folder = rt.handle_rpc(RpcRequest {
+            id: "mr-probe-folder".to_owned(),
+            method: "project.probeMemberPath".to_owned(),
+            params: serde_json::json!({ "path": plain_folder.to_string_lossy() }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(probe_folder.ok);
+        assert_eq!(
+            probe_folder
+                .result
+                .as_ref()
+                .and_then(|v| v.get("kind"))
+                .and_then(|v| v.as_str()),
+            Some("folder")
+        );
+
+        // 3. project.getMultiRepoStatus
+        let status_res = rt.handle_rpc(RpcRequest {
+            id: "mr-status".to_owned(),
+            method: "project.getMultiRepoStatus".to_owned(),
+            params: serde_json::json!({
+                "workspaceRoot": parent_dir.to_string_lossy(),
+                "discoverNested": true,
+                "maxDepth": 3
+            }),
+            target: Some(harpia_protocol::HostTarget::Local),
+            approval_grant_id: None,
+        });
+        assert!(
+            status_res.ok,
+            "project.getMultiRepoStatus failed: {:?}",
+            status_res.error
+        );
+        let status_val = status_res
+            .result
+            .ok_or_else(|| "missing status result".to_owned())?;
+        assert_eq!(
+            status_val.get("totalChangedFiles").and_then(|v| v.as_u64()),
+            Some(1)
+        );
+        assert_eq!(
+            status_val
+                .get("repositories")
+                .and_then(|v| v.as_array())
+                .map(Vec::len),
+            Some(2)
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
     }
 }

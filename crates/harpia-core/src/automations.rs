@@ -3,14 +3,16 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
     AutomationEventKind, AutomationRunRecord, AutomationRunStatus, AutomationScheduleKind,
     AutomationSpec, CreateAutomationParams, TriggerAutomationEventParams,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use thiserror::Error;
+
+use crate::storage::{SecondarySqliteError, open_secondary_sqlite_checked};
 
 pub const AUTOMATIONS_SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_TICK_MS: u64 = 60_000;
@@ -237,6 +239,78 @@ pub fn cron_matches_at_ms(expr: &str, at_ms: u64) -> Result<bool, AutomationErro
         && dow_match)
 }
 
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAutomationParams {
+    pub id: String,
+    pub name: Option<String>,
+    pub prompt: Option<String>,
+    pub enabled: Option<bool>,
+    pub schedule_kind: Option<AutomationScheduleKind>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub cron_expr: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub interval_secs: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub once_deadline_ms: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub event_kind: Option<Option<AutomationEventKind>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub target_workspace_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub target_bot_id: Option<Option<String>>,
+}
+
+fn validate_schedule_fields(
+    schedule_kind: AutomationScheduleKind,
+    cron_expr: Option<&str>,
+    interval_secs: Option<u64>,
+    once_deadline_ms: Option<u64>,
+    event_kind: Option<AutomationEventKind>,
+) -> Result<(), AutomationError> {
+    match schedule_kind {
+        AutomationScheduleKind::Cron => {
+            let expr = cron_expr.ok_or_else(|| {
+                AutomationError::InvalidArg("cron schedule requires cron_expr".to_owned())
+            })?;
+            validate_cron_expr(expr)?;
+        }
+        AutomationScheduleKind::Interval => {
+            let secs = interval_secs.unwrap_or(0);
+            if secs < 30 || i64::try_from(secs).is_err() {
+                return Err(AutomationError::InvalidArg(
+                    "interval_secs must be between 30 and i64::MAX".to_owned(),
+                ));
+            }
+        }
+        AutomationScheduleKind::Event => {
+            if event_kind.is_none() {
+                return Err(AutomationError::InvalidArg(
+                    "event schedule requires event_kind".to_owned(),
+                ));
+            }
+        }
+        AutomationScheduleKind::Once => {
+            if let Some(dl) = once_deadline_ms
+                && i64::try_from(dl).is_err()
+            {
+                return Err(AutomationError::InvalidArg(
+                    "once_deadline_ms exceeds i64::MAX".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub struct AutomationStore {
     conn: Mutex<Connection>,
 }
@@ -246,22 +320,11 @@ impl AutomationStore {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        if db_path.exists() {
-            let ro = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let uv: u32 = ro.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
-            if uv > AUTOMATIONS_SCHEMA_VERSION {
-                return Err(AutomationError::FutureSchemaVersion(uv));
-            }
-            let check: String = ro.query_row("PRAGMA quick_check;", [], |r| r.get(0))?;
-            if check != "ok" {
-                return Err(AutomationError::CorruptDb(check));
-            }
-        }
-        let conn = Connection::open(&db_path)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let (conn, _uv) = open_secondary_sqlite_checked(&db_path, AUTOMATIONS_SCHEMA_VERSION)
+            .map_err(|err| match err {
+                SecondarySqliteError::FutureSchema(v) => AutomationError::FutureSchemaVersion(v),
+                SecondarySqliteError::Sqlite(e) => AutomationError::Db(e),
+            })?;
         conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS automations (
@@ -314,38 +377,13 @@ impl AutomationStore {
                 "automation prompt cannot be empty".to_owned(),
             ));
         }
-        match params.schedule_kind {
-            AutomationScheduleKind::Cron => {
-                let expr = params.cron_expr.as_deref().ok_or_else(|| {
-                    AutomationError::InvalidArg("cron schedule requires cron_expr".to_owned())
-                })?;
-                validate_cron_expr(expr)?;
-            }
-            AutomationScheduleKind::Interval => {
-                let secs = params.interval_secs.unwrap_or(0);
-                if secs < 30 || i64::try_from(secs).is_err() {
-                    return Err(AutomationError::InvalidArg(
-                        "interval_secs must be between 30 and i64::MAX".to_owned(),
-                    ));
-                }
-            }
-            AutomationScheduleKind::Event => {
-                if params.event_kind.is_none() {
-                    return Err(AutomationError::InvalidArg(
-                        "event schedule requires event_kind".to_owned(),
-                    ));
-                }
-            }
-            AutomationScheduleKind::Once => {
-                if let Some(dl) = params.once_deadline_ms
-                    && i64::try_from(dl).is_err()
-                {
-                    return Err(AutomationError::InvalidArg(
-                        "once_deadline_ms exceeds i64::MAX".to_owned(),
-                    ));
-                }
-            }
-        }
+        validate_schedule_fields(
+            params.schedule_kind,
+            params.cron_expr.as_deref(),
+            params.interval_secs,
+            params.once_deadline_ms,
+            params.event_kind,
+        )?;
 
         let now = now_ms();
         let spec = AutomationSpec {
@@ -397,6 +435,139 @@ impl AutomationStore {
             .lock()
             .map_err(|_| AutomationError::LockPoisoned)?;
         list_specs_unlocked(&conn)
+    }
+
+    pub fn update(
+        &self,
+        params: UpdateAutomationParams,
+    ) -> Result<AutomationSpec, AutomationError> {
+        let id = params.id.trim();
+        if id.is_empty() {
+            return Err(AutomationError::InvalidArg(
+                "automation id cannot be empty".to_owned(),
+            ));
+        }
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| AutomationError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut spec = get_spec_unlocked(&tx, id)?
+            .ok_or_else(|| AutomationError::NotFound(format!("automation '{id}'")))?;
+
+        if let Some(name) = params.name {
+            let trimmed = name.trim().to_owned();
+            if trimmed.is_empty() {
+                return Err(AutomationError::InvalidArg(
+                    "automation name cannot be empty".to_owned(),
+                ));
+            }
+            spec.name = trimmed;
+        }
+        if let Some(prompt) = params.prompt {
+            if prompt.trim().is_empty() {
+                return Err(AutomationError::InvalidArg(
+                    "automation prompt cannot be empty".to_owned(),
+                ));
+            }
+            spec.prompt = prompt;
+        }
+        if let Some(enabled) = params.enabled {
+            spec.enabled = enabled;
+        }
+        if let Some(schedule_kind) = params.schedule_kind {
+            spec.schedule_kind = schedule_kind;
+        }
+        if let Some(cron_expr) = params.cron_expr {
+            spec.cron_expr = cron_expr
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+        }
+        if let Some(interval_secs) = params.interval_secs {
+            spec.interval_secs = interval_secs;
+        }
+        if let Some(once_deadline_ms) = params.once_deadline_ms {
+            spec.once_deadline_ms = once_deadline_ms;
+        }
+        if let Some(event_kind) = params.event_kind {
+            spec.event_kind = event_kind;
+        }
+        if let Some(target_workspace_id) = params.target_workspace_id {
+            spec.target_workspace_id = target_workspace_id
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+        }
+        if let Some(target_bot_id) = params.target_bot_id {
+            spec.target_bot_id = target_bot_id
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+        }
+
+        validate_schedule_fields(
+            spec.schedule_kind,
+            spec.cron_expr.as_deref(),
+            spec.interval_secs,
+            spec.once_deadline_ms,
+            spec.event_kind,
+        )?;
+
+        tx.execute(
+            "UPDATE automations
+             SET name = ?1, enabled = ?2, schedule_kind = ?3, cron_expr = ?4, interval_secs = ?5,
+                 once_deadline_ms = ?6, event_kind = ?7, target_workspace_id = ?8,
+                 target_bot_id = ?9, prompt = ?10
+             WHERE id = ?11",
+            params![
+                spec.name,
+                if spec.enabled { 1 } else { 0 },
+                schedule_kind_to_str(spec.schedule_kind),
+                spec.cron_expr,
+                spec.interval_secs.and_then(|v| i64::try_from(v).ok()),
+                spec.once_deadline_ms.and_then(|v| i64::try_from(v).ok()),
+                spec.event_kind.map(event_kind_to_str),
+                spec.target_workspace_id,
+                spec.target_bot_id,
+                spec.prompt,
+                spec.id,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(spec)
+    }
+
+    pub fn delete(&self, id: &str) -> Result<bool, AutomationError> {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            return Err(AutomationError::InvalidArg(
+                "automation id cannot be empty".to_owned(),
+            ));
+        }
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AutomationError::LockPoisoned)?;
+        let changed = conn.execute("DELETE FROM automations WHERE id = ?1", params![trimmed])?;
+        Ok(changed > 0)
+    }
+
+    pub fn run_now(&self, id: &str) -> Result<AutomationRunRecord, AutomationError> {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            return Err(AutomationError::InvalidArg(
+                "automation id cannot be empty".to_owned(),
+            ));
+        }
+        let now = now_ms();
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| AutomationError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let spec = get_spec_unlocked(&tx, trimmed)?
+            .ok_or_else(|| AutomationError::NotFound(format!("automation '{trimmed}'")))?;
+        let rec = record_trigger_tx(&tx, &spec, "manual-run-now", now)?;
+        tx.commit()?;
+        Ok(rec)
     }
 
     /// Completes or fails a currently dispatching run, releasing its serialized SQLite lane.
@@ -554,37 +725,53 @@ impl AutomationStore {
     }
 }
 
+fn map_spec_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AutomationSpec> {
+    let ek_raw: Option<String> = r.get(7)?;
+    Ok(AutomationSpec {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        enabled: r.get::<_, i64>(2)? != 0,
+        schedule_kind: schedule_kind_from_str(&r.get::<_, String>(3)?),
+        cron_expr: r.get(4)?,
+        interval_secs: r
+            .get::<_, Option<i64>>(5)?
+            .and_then(|v| u64::try_from(v).ok()),
+        once_deadline_ms: r
+            .get::<_, Option<i64>>(6)?
+            .and_then(|v| u64::try_from(v).ok()),
+        event_kind: ek_raw.as_deref().and_then(event_kind_from_str),
+        filter_text_contains: r.get(8)?,
+        filter_from_owner_only: r.get::<_, i64>(9)? != 0,
+        target_workspace_id: r.get(10)?,
+        target_bot_id: r.get(11)?,
+        prompt: r.get(12)?,
+        last_run_at_ms: r
+            .get::<_, Option<i64>>(13)?
+            .and_then(|v| u64::try_from(v).ok()),
+        created_at_ms: u64::try_from(r.get::<_, i64>(14)?).unwrap_or(0),
+    })
+}
+
+fn get_spec_unlocked(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<AutomationSpec>, AutomationError> {
+    conn.query_row(
+        "SELECT id, name, enabled, schedule_kind, cron_expr, interval_secs, once_deadline_ms, event_kind, filter_text_contains, filter_from_owner_only, target_workspace_id, target_bot_id, prompt, last_run_at_ms, created_at_ms
+         FROM automations WHERE id = ?1",
+        params![id],
+        map_spec_row,
+    )
+    .optional()
+    .map_err(AutomationError::from)
+}
+
 fn list_specs_unlocked(conn: &Connection) -> Result<Vec<AutomationSpec>, AutomationError> {
     let mut stmt = conn.prepare(
         "SELECT id, name, enabled, schedule_kind, cron_expr, interval_secs, once_deadline_ms, event_kind, filter_text_contains, filter_from_owner_only, target_workspace_id, target_bot_id, prompt, last_run_at_ms, created_at_ms
          FROM automations ORDER BY created_at_ms DESC",
     )?;
-    let rows = stmt.query_map([], |r| {
-        let ek_raw: Option<String> = r.get(7)?;
-        Ok(AutomationSpec {
-            id: r.get(0)?,
-            name: r.get(1)?,
-            enabled: r.get::<_, i64>(2)? != 0,
-            schedule_kind: schedule_kind_from_str(&r.get::<_, String>(3)?),
-            cron_expr: r.get(4)?,
-            interval_secs: r
-                .get::<_, Option<i64>>(5)?
-                .and_then(|v| u64::try_from(v).ok()),
-            once_deadline_ms: r
-                .get::<_, Option<i64>>(6)?
-                .and_then(|v| u64::try_from(v).ok()),
-            event_kind: ek_raw.as_deref().and_then(event_kind_from_str),
-            filter_text_contains: r.get(8)?,
-            filter_from_owner_only: r.get::<_, i64>(9)? != 0,
-            target_workspace_id: r.get(10)?,
-            target_bot_id: r.get(11)?,
-            prompt: r.get(12)?,
-            last_run_at_ms: r
-                .get::<_, Option<i64>>(13)?
-                .and_then(|v| u64::try_from(v).ok()),
-            created_at_ms: u64::try_from(r.get::<_, i64>(14)?).unwrap_or(0),
-        })
-    })?;
+    let rows = stmt.query_map([], map_spec_row)?;
     let mut out = Vec::new();
     for row in rows {
         out.push(row?);

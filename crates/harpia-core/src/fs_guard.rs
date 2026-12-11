@@ -31,13 +31,25 @@ pub enum FsGuardError {
     },
 }
 
+const PATH_WRITE_LOCKS_EVICT_THRESHOLD: usize = 256;
+
 fn path_write_locks() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<()>>>> {
     static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
     LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn evict_idle_locks(map: &mut HashMap<PathBuf, Arc<Mutex<()>>>, threshold: usize) {
+    if map.len() >= threshold {
+        map.retain(|_, lock| Arc::strong_count(lock) > 1);
+        if map.capacity() > threshold.saturating_mul(4) {
+            map.shrink_to(threshold);
+        }
+    }
+}
+
 fn acquire_path_lock(path: &Path) -> Arc<Mutex<()>> {
     if let Ok(mut map) = path_write_locks().lock() {
+        evict_idle_locks(&mut map, PATH_WRITE_LOCKS_EVICT_THRESHOLD);
         Arc::clone(
             map.entry(path.to_path_buf())
                 .or_insert_with(|| Arc::new(Mutex::new(()))),
@@ -412,5 +424,39 @@ mod tests {
         assert!(path_dev_ino(&base).is_some());
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn path_write_locks_evicts_idle_entries_above_cap_while_keeping_active_locks() {
+        let prefix = format!("harpia-lock-evict-{}", uuid::Uuid::new_v4());
+        let active_path = PathBuf::from(format!("/tmp/{prefix}/active.txt"));
+        let active_lock = acquire_path_lock(&active_path);
+
+        for idx in 0..(PATH_WRITE_LOCKS_EVICT_THRESHOLD + 64) {
+            let idle_path = PathBuf::from(format!("/tmp/{prefix}/idle-{idx}.txt"));
+            let _idle_lock = acquire_path_lock(&idle_path);
+        }
+
+        let active_again = acquire_path_lock(&active_path);
+        assert!(Arc::ptr_eq(&active_lock, &active_again));
+
+        let map_guard = path_write_locks().lock();
+        assert!(map_guard.is_ok());
+        if let Ok(map) = map_guard {
+            let our_idle_count = map
+                .keys()
+                .filter(|p| {
+                    p.to_string_lossy().contains(&prefix) && p.as_path() != active_path.as_path()
+                })
+                .count();
+            assert!(
+                our_idle_count < PATH_WRITE_LOCKS_EVICT_THRESHOLD,
+                "expected idle lock entries to be evicted below threshold, found {our_idle_count}"
+            );
+            assert!(map.contains_key(&active_path));
+        }
+
+        drop(active_again);
+        drop(active_lock);
     }
 }

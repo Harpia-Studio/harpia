@@ -26,6 +26,19 @@ export interface TelemetryIngestItem {
   message: string
   durationMs?: number | null
   ok?: boolean | null
+  status?: string | null
+  attributes?: Record<string, unknown> | null
+}
+
+interface TelemetryWireIngestItem {
+  timestampMs?: number | null
+  level: TelemetryLevel
+  source: TelemetrySource
+  domain: TelemetryDomain
+  event: string
+  message: string
+  durationMs?: number | null
+  status?: string | null
   attributes?: Record<string, unknown> | null
 }
 
@@ -135,6 +148,7 @@ const FLUSH_INTERVAL_MS = 1500
 const FLUSH_BATCH_THRESHOLD = 30
 const MAX_LOCAL_RING_BUFFER = 500
 const MAX_PENDING_QUEUE = 500
+const MAX_CONSECUTIVE_FLUSH_FAILURES = 5
 const LONGTASK_THRESHOLD_MS = 50
 const SLOW_RESOURCE_THRESHOLD_MS = 150
 const LAYOUT_SHIFT_THRESHOLD = 0.05
@@ -191,6 +205,8 @@ class HarpiaTelemetryController {
   private observersInstalled = false
   private flushTimer: ReturnType<typeof setInterval> | null = null
   private flushing = false
+  private consecutiveFlushFailures = 0
+  private clearEpoch = 0
   private inConsoleInterceptor = false
   private nextLocalId = 1
   private readonly pendingBatch: TelemetryIngestItem[] = []
@@ -213,6 +229,14 @@ class HarpiaTelemetryController {
 
   recordLog(item: TelemetryIngestItem): void {
     const timestampMs = item.timestampMs ?? Date.now()
+    const status =
+      item.status !== undefined
+        ? item.status
+        : item.ok === false
+          ? 'error'
+          : item.ok === true
+            ? 'ok'
+            : null
     const normalized: TelemetryIngestItem = {
       timestampMs,
       level: item.level,
@@ -221,6 +245,7 @@ class HarpiaTelemetryController {
       message: truncateString(item.message),
       durationMs: item.durationMs ?? null,
       ok: item.ok ?? null,
+      status,
       attributes: item.attributes ?? null
     }
 
@@ -335,10 +360,42 @@ class HarpiaTelemetryController {
       return
     }
     const batch = this.pendingBatch.splice(0, FLUSH_BATCH_THRESHOLD * 2)
+    const wireItems: TelemetryWireIngestItem[] = batch.map((item) => ({
+      timestampMs: item.timestampMs ?? null,
+      level: item.level,
+      source: 'frontend',
+      domain: item.domain,
+      event: item.event,
+      message: item.message,
+      durationMs: item.durationMs ?? null,
+      status:
+        item.status !== undefined
+          ? item.status
+          : item.ok === false
+            ? 'error'
+            : item.ok === true
+              ? 'ok'
+              : null,
+      attributes: item.attributes ?? null
+    }))
     this.flushing = true
+    const flushEpoch = this.clearEpoch
     try {
-      await this.transport.call<TelemetryIngestResult>('telemetry.ingest', { items: batch })
+      await this.transport.call<TelemetryIngestResult>('telemetry.ingest', { items: wireItems })
+      this.consecutiveFlushFailures = 0
     } catch {
+      if (this.clearEpoch === flushEpoch) {
+        this.consecutiveFlushFailures += 1
+        if (this.consecutiveFlushFailures <= MAX_CONSECUTIVE_FLUSH_FAILURES) {
+          const merged = [...batch, ...this.pendingBatch]
+          this.pendingBatch.length = 0
+          if (merged.length > MAX_PENDING_QUEUE) {
+            this.pendingBatch.push(...merged.slice(merged.length - MAX_PENDING_QUEUE))
+          } else {
+            this.pendingBatch.push(...merged)
+          }
+        }
+      }
       // Backend may not be ready or telemetry RPC unavailable; never throw or log recursively.
     } finally {
       this.flushing = false
@@ -369,6 +426,8 @@ class HarpiaTelemetryController {
   }
 
   async clear(): Promise<TelemetryClearResult> {
+    this.clearEpoch += 1
+    this.consecutiveFlushFailures = 0
     this.localRingBuffer.length = 0
     this.pendingBatch.length = 0
     if (!this.transport) {
@@ -558,7 +617,7 @@ class HarpiaTelemetryController {
         for (const rawEntry of list.getEntries()) {
           const entry = rawEntry as PerformanceResourceTiming
           const isViteDevModule =
-            import.meta.env.DEV &&
+            Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV) &&
             (entry.name.includes('/@fs/') ||
               entry.name.includes('/node_modules/') ||
               /\.(ts|tsx|mjs)(\?|$)/.test(entry.name))

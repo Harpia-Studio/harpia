@@ -140,7 +140,10 @@ describe('HarpiaRuntimeClient full RPC coverage audit', () => {
         counts.set(method, (counts.get(method) ?? 0) + 1)
         if (method === 'system.info') return { os: 'linux', arch: 'x86_64', version: '0.1.0' }
         if (method === 'skills.list') return []
-        if (method === 'agent.catalog') return [{ id: 'claude', installed: true }]
+        if (method === 'agent.catalog') return [{ id: 'claude', name: 'Claude Code' }]
+        if (method === 'agent.installed') {
+          return [{ definition: { id: 'claude', name: 'Claude Code' }, installed: true, resolvedPath: '/usr/bin/claude' }]
+        }
         if (method === 'settings.get') return { entries: { theme: 'dark' } }
         if (method === 'project.list' || method === 'workspace.list') return []
         if (method === 'bot.list') return { bots: [] }
@@ -176,7 +179,7 @@ describe('HarpiaRuntimeClient full RPC coverage audit', () => {
 
     expect(counts.get('system.info')).toBe(1)
     expect(counts.get('skills.list')).toBe(1)
-    expect(counts.get('agent.catalog')).toBe(1)
+    expect(counts.get('agent.installed')).toBe(1)
     expect(counts.get('settings.get')).toBe(1)
     expect(counts.get('project.list')).toBe(1)
     expect(counts.get('workspace.list')).toBe(1)

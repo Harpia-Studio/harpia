@@ -46,6 +46,9 @@ pub const DEFAULT_HUB_PORT: u16 = 4270;
 pub const MAX_HUB_BODY_BYTES: usize = 12 * 1024 * 1024; // 12 MiB for HTML + media attachments
 const HANDSHAKE_TTL_MS: u64 = 5 * 60 * 1000;
 const MAX_PENDING_HANDSHAKES: usize = 256;
+const MAX_PQ_CHANNELS: usize = 512;
+const PQ_CHANNEL_IDLE_TTL_MS: u64 = 60 * 60 * 1000; // 1 hour idle TTL
+const PQ_CHANNEL_MAX_LIFETIME_MS: u64 = 24 * 60 * 60 * 1000; // 24 hour max lifetime
 
 #[derive(Debug, Error)]
 pub enum HubServerError {
@@ -130,14 +133,35 @@ impl PresenceTracker {
 }
 
 #[derive(Clone)]
+struct PqChannelEntry {
+    channel: Arc<Mutex<PqChannel>>,
+    created_at_ms: u64,
+    last_used_at_ms: u64,
+}
+
+impl PqChannelEntry {
+    fn is_expired(&self, now: u64) -> bool {
+        now.saturating_sub(self.last_used_at_ms) > PQ_CHANNEL_IDLE_TTL_MS
+            || now.saturating_sub(self.created_at_ms) > PQ_CHANNEL_MAX_LIFETIME_MS
+    }
+}
+
+#[derive(Clone)]
+struct HubBroadcastEvent {
+    event: PushEvent,
+    allowed_user_ids: Option<HashSet<String>>,
+}
+
+#[derive(Clone)]
 pub struct HubState {
     pub auth: Arc<HubAuthStore>,
     pub collab: Arc<CollabStore>,
     pub presence: Arc<PresenceTracker>,
     pub server_identity: Arc<HybridIdentityKeypair>,
     pq_handshakes: Arc<Mutex<HashMap<String, ServerPendingHandshake>>>,
-    pq_channels: Arc<Mutex<HashMap<String, Arc<Mutex<PqChannel>>>>>,
-    event_tx: broadcast::Sender<PushEvent>,
+    pq_channels: Arc<Mutex<HashMap<String, PqChannelEntry>>>,
+    max_pq_channels: usize,
+    event_tx: broadcast::Sender<HubBroadcastEvent>,
     event_seq: Arc<AtomicU64>,
     pub local_fallback_url: Arc<Mutex<Option<String>>>,
 }
@@ -175,16 +199,58 @@ impl HubState {
             server_identity,
             pq_handshakes: Arc::new(Mutex::new(HashMap::new())),
             pq_channels: Arc::new(Mutex::new(HashMap::new())),
+            max_pq_channels: MAX_PQ_CHANNELS,
             event_tx,
             event_seq: Arc::new(AtomicU64::new(0)),
             local_fallback_url: Arc::new(Mutex::new(None)),
         })
     }
 
+    fn insert_pq_channel(
+        &self,
+        channel_id: String,
+        channel: PqChannel,
+        now: u64,
+    ) -> Result<(), &'static str> {
+        let Ok(mut guard) = self.pq_channels.lock() else {
+            return Err("pq channel store unavailable");
+        };
+        guard.retain(|_, entry| !entry.is_expired(now));
+        if guard.len() >= self.max_pq_channels && !guard.contains_key(&channel_id) {
+            return Err("too many active PQ channels");
+        }
+        guard.insert(
+            channel_id,
+            PqChannelEntry {
+                channel: Arc::new(Mutex::new(channel)),
+                created_at_ms: now,
+                last_used_at_ms: now,
+            },
+        );
+        Ok(())
+    }
+
+    fn get_pq_channel(&self, channel_id: &str, now: u64) -> Option<Arc<Mutex<PqChannel>>> {
+        let mut guard = self.pq_channels.lock().ok()?;
+        if let Some(entry) = guard.get_mut(channel_id) {
+            if entry.is_expired(now) {
+                guard.remove(channel_id);
+                return None;
+            }
+            entry.last_used_at_ms = now;
+            return Some(Arc::clone(&entry.channel));
+        }
+        None
+    }
+
     pub fn active_pq_channels(&self) -> u32 {
+        let now = now_ms_u64();
         self.pq_channels
             .lock()
-            .map(|g| u32::try_from(g.len()).unwrap_or(u32::MAX))
+            .map(|mut g| {
+                g.retain(|_, entry| !entry.is_expired(now));
+                u32::try_from(g.len()).unwrap_or(u32::MAX)
+            })
             .unwrap_or(0)
     }
 
@@ -205,16 +271,38 @@ impl HubState {
     }
 
     pub fn emit_event(&self, topic: impl Into<String>, payload: serde_json::Value) {
+        self.emit_scoped_event(topic, payload, None);
+    }
+
+    fn emit_topic_event(
+        &self,
+        topic: impl Into<String>,
+        payload: serde_json::Value,
+        member_ids: &[String],
+    ) {
+        let allowed: HashSet<String> = member_ids.iter().cloned().collect();
+        self.emit_scoped_event(topic, payload, Some(allowed));
+    }
+
+    fn emit_scoped_event(
+        &self,
+        topic: impl Into<String>,
+        payload: serde_json::Value,
+        allowed_user_ids: Option<HashSet<String>>,
+    ) {
         let seq = self.event_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let timestamp_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
             .unwrap_or(0);
-        let _ = self.event_tx.send(PushEvent {
-            topic: topic.into(),
-            seq,
-            timestamp_ms,
-            payload,
+        let _ = self.event_tx.send(HubBroadcastEvent {
+            event: PushEvent {
+                topic: topic.into(),
+                seq,
+                timestamp_ms,
+                payload,
+            },
+            allowed_user_ids,
         });
     }
 
@@ -289,7 +377,12 @@ pub fn build_hub_router(state: HubState) -> Router {
         )
         .route("/api/hub/v1/ws", get(hub_ws_handler))
         .route("/hub/join/{token}", get(join_page_handler))
+        .route("/collab/review-client.js", get(review_script_handler))
         .route("/collab/review/{token}", get(review_page_handler))
+        .route(
+            "/collab/review/{token}/artifact",
+            get(review_artifact_handler),
+        )
         .route(
             "/api/collab/review/{token}/answer",
             post(review_answer_handler).layer(DefaultBodyLimit::max(1024 * 1024)),
@@ -559,8 +652,13 @@ async fn pq_finish_handler(
         }
     };
 
-    if let Ok(mut channels) = state.pq_channels.lock() {
-        channels.insert(complete.channel_id.clone(), Arc::new(Mutex::new(channel)));
+    if let Err(msg) = state.insert_pq_channel(complete.channel_id.clone(), channel, now) {
+        let status = if msg.contains("too many") {
+            StatusCode::TOO_MANY_REQUESTS
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        return (status, Json(serde_json::json!({ "error": msg }))).into_response();
     }
     Json(complete).into_response()
 }
@@ -694,11 +792,13 @@ async fn create_user_handler(
     State(state): State<HubState>,
     Json(params): Json<HubCreateUserParams>,
 ) -> Response {
-    if let Err(resp) = require_admin(&headers, &state) {
-        return resp;
-    }
+    let actor = match require_admin(&headers, &state) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let actor_role = actor.role;
     let res = tokio::task::spawn_blocking(move || {
-        let created = state.auth.create_user(params)?;
+        let created = state.auth.create_user(actor_role, params)?;
         state.sync_user_to_collab(&created);
         Ok::<_, HubAuthError>(created)
     })
@@ -730,12 +830,15 @@ async fn update_user_handler(
     State(state): State<HubState>,
     Json(payload): Json<PatchUserPayload>,
 ) -> Response {
-    if let Err(resp) = require_admin(&headers, &state) {
-        return resp;
-    }
+    let actor = match require_admin(&headers, &state) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let actor_role = actor.role;
     let online = state.presence.online_set();
     let res = tokio::task::spawn_blocking(move || {
         let updated = state.auth.update_user(
+            actor_role,
             HubUpdateUserParams {
                 id,
                 name: payload.name,
@@ -766,10 +869,11 @@ async fn delete_user_handler(
     Path(id): Path<String>,
     State(state): State<HubState>,
 ) -> Response {
-    if let Err(resp) = require_admin(&headers, &state) {
-        return resp;
-    }
-    match state.auth.delete_user(&id) {
+    let actor = match require_admin(&headers, &state) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match state.auth.delete_user(actor.role, &id) {
         Ok(deleted) => {
             if deleted {
                 let _ = state.collab.remove_hub_member(&id);
@@ -881,17 +985,7 @@ async fn collab_pq_rpc_handler(
         Ok(u) => u,
         Err(resp) => return resp,
     };
-    let channel = {
-        let Ok(guard) = state.pq_channels.lock() else {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": "pq channel store unavailable" })),
-            )
-                .into_response();
-        };
-        guard.get(&envelope.channel_id).cloned()
-    };
-    let Some(channel) = channel else {
+    let Some(channel) = state.get_pq_channel(&envelope.channel_id, now_ms_u64()) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "error": "unknown or expired PQ channel; re-handshake required" })),
@@ -975,6 +1069,34 @@ fn ok_json<T: serde::Serialize>(id: String, value: &T) -> RpcResponse {
     }
 }
 
+fn require_topic_access(
+    state: &HubState,
+    user: &HubUserRecord,
+    topic_id: &str,
+    req_id: &str,
+) -> Result<(), RpcResponse> {
+    match state.collab.is_topic_member(topic_id, &user.id) {
+        Ok(Some(true)) => Ok(()),
+        Ok(Some(false)) => Err(RpcResponse::failure(
+            req_id.to_owned(),
+            RpcErrorCode::PolicyDenied,
+            "not authorized to access this collaboration topic".to_owned(),
+        )),
+        Ok(None) => Err(RpcResponse::failure(
+            req_id.to_owned(),
+            RpcErrorCode::InvalidParams,
+            format!("collab topic '{topic_id}' not found"),
+        )),
+        Err(e) => Err(collab_err(req_id.to_owned(), e)),
+    }
+}
+
+fn emit_topic_annotation_event(state: &HubState, topic_id: &str, payload: serde_json::Value) {
+    if let Ok(Some(member_ids)) = state.collab.get_topic_member_ids(topic_id) {
+        state.emit_topic_event("collab.annotation.changed", payload, &member_ids);
+    }
+}
+
 fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcRequest) -> RpcResponse {
     match req.method.as_str() {
         "collab.member.list" => match state.collab.list_members() {
@@ -1004,7 +1126,13 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                 }
             };
             match state.collab.list_topics(params) {
-                Ok(list) => ok_json(req.id, &list),
+                Ok(list) => {
+                    let visible: Vec<_> = list
+                        .into_iter()
+                        .filter(|t| t.member_ids.iter().any(|m| m == &user.id))
+                        .collect();
+                    ok_json(req.id, &visible)
+                }
                 Err(e) => collab_err(req.id, e),
             }
         }
@@ -1026,7 +1154,7 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
             match state.collab.create_topic(params) {
                 Ok(topic) => {
                     if let Ok(v) = serde_json::to_value(&topic) {
-                        state.emit_event("collab.topic.changed", v);
+                        state.emit_topic_event("collab.topic.changed", v, &topic.member_ids);
                     }
                     ok_json(req.id, &topic)
                 }
@@ -1044,10 +1172,13 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            if let Err(denied) = require_topic_access(state, user, &params.id, &req.id) {
+                return denied;
+            }
             match state.collab.update_topic(params) {
                 Ok(topic) => {
                     if let Ok(v) = serde_json::to_value(&topic) {
-                        state.emit_event("collab.topic.changed", v);
+                        state.emit_topic_event("collab.topic.changed", v, &topic.member_ids);
                     }
                     ok_json(req.id, &topic)
                 }
@@ -1065,10 +1196,13 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            if let Err(denied) = require_topic_access(state, user, &params.id, &req.id) {
+                return denied;
+            }
             match state.collab.mark_topic_read(&params.id) {
                 Ok(topic) => {
                     if let Ok(v) = serde_json::to_value(&topic) {
-                        state.emit_event("collab.topic.changed", v);
+                        state.emit_topic_event("collab.topic.changed", v, &topic.member_ids);
                     }
                     ok_json(req.id, &topic)
                 }
@@ -1086,12 +1220,22 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            if let Err(denied) = require_topic_access(state, user, &params.id, &req.id) {
+                return denied;
+            }
+            let prev_members = state
+                .collab
+                .get_topic_member_ids(&params.id)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
             match state.collab.delete_topic(&params.id) {
                 Ok(deleted) => {
                     if deleted {
-                        state.emit_event(
+                        state.emit_topic_event(
                             "collab.topic.changed",
                             serde_json::json!({ "deletedId": params.id }),
+                            &prev_members,
                         );
                     }
                     ok_json(req.id, &deleted)
@@ -1110,6 +1254,9 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            if let Err(denied) = require_topic_access(state, user, &params.topic_id, &req.id) {
+                return denied;
+            }
             match state.collab.list_messages(params) {
                 Ok(list) => ok_json(req.id, &list),
                 Err(e) => collab_err(req.id, e),
@@ -1126,18 +1273,37 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
-            // Bind sender identity to the authenticated Hub user (prevents impersonation).
-            if params.sender_kind.unwrap_or(CollabSenderKind::Human) == CollabSenderKind::Human {
-                params.sender_member_id = Some(user.id.clone());
-                params.sender_name = Some(user.name.clone());
+            if let Err(denied) = require_topic_access(state, user, &params.topic_id, &req.id) {
+                return denied;
             }
+            if params.sender_kind == Some(CollabSenderKind::System) {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::PolicyDenied,
+                    "clients cannot send system messages".to_owned(),
+                );
+            }
+            if let Some(ref spoofed_id) = params.sender_member_id
+                && !spoofed_id.trim().is_empty()
+                && spoofed_id.trim() != user.id
+            {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::PolicyDenied,
+                    "cannot spoof another user's senderMemberId".to_owned(),
+                );
+            }
+            // Unconditionally derive sender identity from the authenticated Hub user
+            // across all client-allowed sender kinds (Human and Agent).
+            params.sender_member_id = Some(user.id.clone());
+            params.sender_name = Some(user.name.clone());
             match state.collab.send_message(params) {
                 Ok((msg, topic)) => {
                     if let Ok(v) = serde_json::to_value(&msg) {
-                        state.emit_event("collab.message.created", v);
+                        state.emit_topic_event("collab.message.created", v, &topic.member_ids);
                     }
                     if let Ok(v) = serde_json::to_value(&topic) {
-                        state.emit_event("collab.topic.changed", v);
+                        state.emit_topic_event("collab.topic.changed", v, &topic.member_ids);
                     }
                     ok_json(req.id, &msg)
                 }
@@ -1155,6 +1321,37 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            // Resolve target decision upfront and enforce topic membership authorization.
+            let target_decision = match (
+                params
+                    .decision_id
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty()),
+                params
+                    .share_token
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty()),
+            ) {
+                (Some(id), _) => state.collab.get_decision(id).ok().flatten(),
+                (None, Some(tok)) => state
+                    .collab
+                    .get_review_context_by_token(tok)
+                    .ok()
+                    .flatten()
+                    .map(|ctx| ctx.decision),
+                _ => None,
+            };
+            let Some(target) = target_decision else {
+                return RpcResponse::failure(
+                    req.id,
+                    RpcErrorCode::InvalidParams,
+                    "decision not found".to_owned(),
+                );
+            };
+            if let Err(denied) = require_topic_access(state, user, &target.topic_id, &req.id) {
+                return denied;
+            }
+
             // Bind responder identity to the authenticated Hub user.
             params.answered_by_member_id = Some(user.id.clone());
             params.answered_by_name = Some(user.name.clone());
@@ -1230,33 +1427,6 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     }
                 };
 
-                // Resolve target decision to build canonical signed payload.
-                let target_decision = match (
-                    params
-                        .decision_id
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty()),
-                    params
-                        .share_token
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty()),
-                ) {
-                    (Some(id), _) => state.collab.get_decision(id).ok().flatten(),
-                    (None, Some(tok)) => state
-                        .collab
-                        .get_review_context_by_token(tok)
-                        .ok()
-                        .flatten()
-                        .map(|ctx| ctx.decision),
-                    _ => None,
-                };
-                let Some(target) = target_decision else {
-                    return RpcResponse::failure(
-                        req.id,
-                        RpcErrorCode::InvalidParams,
-                        "decision not found for PQ signature verification".to_owned(),
-                    );
-                };
                 let hub_id = match state.auth.server_info(0) {
                     Ok(info) => info.hub_id,
                     Err(e) => {
@@ -1312,13 +1482,25 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
             ) {
                 Ok(outcome) => {
                     if let Ok(v) = serde_json::to_value(&outcome.reply_message) {
-                        state.emit_event("collab.message.created", v);
+                        state.emit_topic_event(
+                            "collab.message.created",
+                            v,
+                            &outcome.topic.member_ids,
+                        );
                     }
                     if let Ok(v) = serde_json::to_value(&outcome.topic) {
-                        state.emit_event("collab.topic.changed", v);
+                        state.emit_topic_event(
+                            "collab.topic.changed",
+                            v,
+                            &outcome.topic.member_ids,
+                        );
                     }
                     if let Ok(v) = serde_json::to_value(&outcome.event) {
-                        state.emit_event("collab.decision.answered", v);
+                        state.emit_topic_event(
+                            "collab.decision.answered",
+                            v,
+                            &outcome.topic.member_ids,
+                        );
                     }
                     ok_json(req.id, &outcome.decision)
                 }
@@ -1336,10 +1518,25 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            match state.collab.get_decision(&params.decision_id) {
+                Ok(Some(dec)) => {
+                    if let Err(denied) = require_topic_access(state, user, &dec.topic_id, &req.id) {
+                        return denied;
+                    }
+                }
+                Ok(None) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("decision '{}' not found", params.decision_id),
+                    );
+                }
+                Err(e) => return collab_err(req.id, e),
+            }
             match state.collab.cancel_decision(params) {
                 Ok((decision, topic)) => {
                     if let Ok(v) = serde_json::to_value(&topic) {
-                        state.emit_event("collab.topic.changed", v);
+                        state.emit_topic_event("collab.topic.changed", v, &topic.member_ids);
                     }
                     ok_json(req.id, &decision)
                 }
@@ -1361,8 +1558,30 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     }
                 }
             };
+            if let Some(ref tid) = params.topic_id
+                && let Err(denied) = require_topic_access(state, user, tid, &req.id)
+            {
+                return denied;
+            }
             match state.collab.list_decisions(params) {
-                Ok(list) => ok_json(req.id, &list),
+                Ok(list) => {
+                    let allowed_topics: HashSet<String> = state
+                        .collab
+                        .list_topics(ListCollabTopicsParams {
+                            workspace_id: None,
+                            include_archived: Some(true),
+                        })
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|t| t.member_ids.iter().any(|m| m == &user.id))
+                        .map(|t| t.id)
+                        .collect();
+                    let visible: Vec<_> = list
+                        .into_iter()
+                        .filter(|d| allowed_topics.contains(&d.topic_id))
+                        .collect();
+                    ok_json(req.id, &visible)
+                }
                 Err(e) => collab_err(req.id, e),
             }
         }
@@ -1377,6 +1596,21 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            match state.collab.get_decision(&params.decision_id) {
+                Ok(Some(dec)) => {
+                    if let Err(denied) = require_topic_access(state, user, &dec.topic_id, &req.id) {
+                        return denied;
+                    }
+                }
+                Ok(None) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("decision '{}' not found", params.decision_id),
+                    );
+                }
+                Err(e) => return collab_err(req.id, e),
+            }
             match state.collab.mark_decision_resumed(&params.decision_id) {
                 Ok(decision) => ok_json(req.id, &decision),
                 Err(e) => collab_err(req.id, e),
@@ -1393,6 +1627,9 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            if let Err(denied) = require_topic_access(state, user, &params.topic_id, &req.id) {
+                return denied;
+            }
             match state.collab.list_annotations(params) {
                 Ok(list) => ok_json(req.id, &list),
                 Err(e) => collab_err(req.id, e),
@@ -1410,13 +1647,16 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            if let Err(denied) = require_topic_access(state, user, &params.topic_id, &req.id) {
+                return denied;
+            }
             // Bind author strictly to the authenticated Hub session user.
             params.author_member_id = Some(user.id.clone());
             params.author_name = Some(user.name.clone());
             match state.collab.create_annotation(params) {
                 Ok(ann) => {
                     if let Ok(v) = serde_json::to_value(&ann) {
-                        state.emit_event("collab.annotation.changed", v);
+                        emit_topic_annotation_event(state, &ann.topic_id, v);
                     }
                     ok_json(req.id, &ann)
                 }
@@ -1435,10 +1675,23 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            let existing = match state.collab.get_annotation(&params.id) {
+                Ok(Some(a)) => a,
+                Ok(None) => {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::InvalidParams,
+                        format!("annotation '{}' not found", params.id),
+                    );
+                }
+                Err(e) => return collab_err(req.id, e),
+            };
+            if let Err(denied) = require_topic_access(state, user, &existing.topic_id, &req.id) {
+                return denied;
+            }
             // Only the original author or Owner/Admin may edit someone else's comment text.
             if params.comment.is_some()
                 && !matches!(user.role, HubUserRole::Owner | HubUserRole::Admin)
-                && let Ok(Some(existing)) = state.collab.get_annotation(&params.id)
                 && existing.author_member_id.as_deref() != Some(user.id.as_str())
             {
                 return RpcResponse::failure(
@@ -1453,7 +1706,7 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
             match state.collab.update_annotation(params) {
                 Ok(ann) => {
                     if let Ok(v) = serde_json::to_value(&ann) {
-                        state.emit_event("collab.annotation.changed", v);
+                        emit_topic_annotation_event(state, &ann.topic_id, v);
                     }
                     ok_json(req.id, &ann)
                 }
@@ -1471,8 +1724,15 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            let existing = match state.collab.get_annotation(&params.id) {
+                Ok(Some(a)) => a,
+                Ok(None) => return ok_json(req.id, &false),
+                Err(e) => return collab_err(req.id, e),
+            };
+            if let Err(denied) = require_topic_access(state, user, &existing.topic_id, &req.id) {
+                return denied;
+            }
             if !matches!(user.role, HubUserRole::Owner | HubUserRole::Admin)
-                && let Ok(Some(existing)) = state.collab.get_annotation(&params.id)
                 && existing.author_member_id.as_deref() != Some(user.id.as_str())
             {
                 return RpcResponse::failure(
@@ -1484,8 +1744,9 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
             match state.collab.delete_annotation(params) {
                 Ok(deleted) => {
                     if let Some(ref removed) = deleted {
-                        state.emit_event(
-                            "collab.annotation.changed",
+                        emit_topic_annotation_event(
+                            state,
+                            &removed.topic_id,
                             serde_json::json!({
                                 "deletedId": removed.id,
                                 "topicId": removed.topic_id,
@@ -1510,6 +1771,9 @@ fn dispatch_hub_collab_rpc(state: &HubState, user: &HubUserRecord, req: RpcReque
                     );
                 }
             };
+            if let Err(denied) = require_topic_access(state, user, &params.topic_id, &req.id) {
+                return denied;
+            }
             match state.collab.build_feedback_bundle(params) {
                 Ok(bundle) => ok_json(req.id, &bundle),
                 Err(e) => collab_err(req.id, e),
@@ -1594,11 +1858,7 @@ async fn handle_hub_ws(
     };
 
     let bound_pq_channel: Option<Arc<Mutex<PqChannel>>> = if let Some(ref cid) = pq_channel_id {
-        let found = state
-            .pq_channels
-            .lock()
-            .ok()
-            .and_then(|g| g.get(cid).cloned());
+        let found = state.get_pq_channel(cid, now_ms_u64());
         if found.is_none() {
             let _ = sender
                 .send(Message::Text(
@@ -1657,10 +1917,17 @@ async fn handle_hub_ws(
     let mut event_rx = state.event_tx.subscribe();
     let tx_events = tx.clone();
     let pq_for_events = bound_pq_channel.clone();
+    let ws_user_id = user.id.clone();
     let event_pump = tokio::spawn(async move {
         loop {
             match event_rx.recv().await {
-                Ok(evt) => {
+                Ok(broadcast_evt) => {
+                    if let Some(ref allowed) = broadcast_evt.allowed_user_ids
+                        && !allowed.contains(&ws_user_id)
+                    {
+                        continue;
+                    }
+                    let evt = broadcast_evt.event;
                     let wire_text = if let Some(ref ch_arc) = pq_for_events {
                         let Ok(plain_bytes) =
                             serde_json::to_vec(&serde_json::json!({ "event": evt }))
@@ -1882,6 +2149,148 @@ struct ReviewAnswerPayload {
     answered_by_name: Option<String>,
 }
 
+const HUB_REVIEW_PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self'; img-src 'self' https: http: data:; media-src 'self' https: http: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const HUB_REVIEW_ARTIFACT_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob: https: http:; font-src data:; media-src data: blob: https: http:; connect-src 'none'; form-action 'none'; frame-src blob: data:; frame-ancestors 'self'";
+
+const HUB_REVIEW_CLIENT_JS: &str = r#"(function() {
+  var dataEl = document.getElementById('ctx');
+  var ctx = JSON.parse((dataEl && dataEl.textContent) || '{}');
+  var d = ctx.decision || {};
+  var mount = document.getElementById('mount');
+  if (!mount) return;
+
+  function renderRecordedBanner(text) {
+    mount.textContent = '';
+    var done = document.createElement('div');
+    done.className = 'done';
+    done.textContent = 'Decision recorded: ' + text;
+    mount.appendChild(done);
+  }
+
+  if (d.status !== 'pending') {
+    renderRecordedBanner(String(d.selectedOptionLabel || d.customAnswer || d.status || ''));
+    return;
+  }
+
+  var chosen = null;
+  var wrap = document.createElement('div');
+  wrap.style.display = 'flex';
+  wrap.style.flexDirection = 'column';
+  wrap.style.gap = '8px';
+  (d.options || []).forEach(function(o) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'opt';
+    b.textContent = o.label;
+    b.addEventListener('click', function() {
+      chosen = o.id;
+      Array.prototype.forEach.call(wrap.children, function(c) { c.classList.remove('selected'); });
+      b.classList.add('selected');
+      var f = document.getElementById('artifactFrame');
+      if (f && f.contentWindow && o.variantIndex) {
+        f.contentWindow.postMessage({ type: 'harpia:select-variant', variant: o.variantIndex }, '*');
+      }
+    });
+    wrap.appendChild(b);
+  });
+  mount.appendChild(wrap);
+
+  var sel = document.createElement('select');
+  sel.style.marginTop = '10px';
+  (ctx.members || []).forEach(function(m) {
+    var op = document.createElement('option');
+    op.value = m.id;
+    op.textContent = m.name;
+    if ((d.assignedMemberIds || []).indexOf(m.id) !== -1) op.selected = true;
+    sel.appendChild(op);
+  });
+  mount.appendChild(sel);
+
+  var note = document.createElement('textarea');
+  note.placeholder = 'Optional note...';
+  note.style.marginTop = '10px';
+  mount.appendChild(note);
+
+  var btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn';
+  btn.style.marginTop = '10px';
+  btn.textContent = d.autoResumeAgent ? 'Confirm & Resume AI' : 'Confirm Decision';
+  btn.addEventListener('click', function() {
+    if (!chosen) return;
+    btn.disabled = true;
+    fetch('/api/collab/review/' + encodeURIComponent(d.shareToken) + '/answer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        selectedOptionId: chosen,
+        comment: note.value.trim() || null,
+        answeredByMemberId: sel.value || null
+      })
+    }).then(function(r) {
+      return r.json().then(function(j) { return { ok: r.ok, data: j }; });
+    }).then(function(res) {
+      if (!res.ok) throw new Error((res.data && res.data.error) || 'Failed');
+      renderRecordedBanner(String((res.data && (res.data.selectedOptionLabel || res.data.customAnswer)) || 'Saved'));
+    }).catch(function() {
+      btn.disabled = false;
+    });
+  });
+  mount.appendChild(btn);
+})();
+"#;
+
+async fn review_script_handler() -> Response {
+    (
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/javascript; charset=utf-8"),
+            ),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        HUB_REVIEW_CLIENT_JS,
+    )
+        .into_response()
+}
+
+async fn review_artifact_handler(
+    Path(token): Path<String>,
+    State(state): State<HubState>,
+) -> Response {
+    let ctx = match state.collab.get_review_context_by_token(&token) {
+        Ok(Some(c)) => c,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let Some(html_content) = ctx
+        .message
+        .attachments
+        .iter()
+        .find(|a| a.kind == CollabAttachmentKind::HtmlArtifact && a.content.is_some())
+        .and_then(|a| a.content.as_deref())
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut resp = Html(html_content.to_owned()).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(HUB_REVIEW_ARTIFACT_CSP),
+    );
+    resp.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
 async fn review_page_handler(Path(token): Path<String>, State(state): State<HubState>) -> Response {
     let ctx = match state.collab.get_review_context_by_token(&token) {
         Ok(Some(c)) => c,
@@ -1901,9 +2310,11 @@ async fn review_page_handler(Path(token): Path<String>, State(state): State<HubS
     let mut resp = Html(html).into_response();
     resp.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self' 'unsafe-inline' data: blob:; frame-src 'self' data: blob:; img-src 'self' https: http: data:; media-src 'self' https: http: data:; connect-src 'self'; base-uri 'none'; form-action 'self'",
-        ),
+        HeaderValue::from_static(HUB_REVIEW_PAGE_CSP),
+    );
+    resp.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
     );
     resp
 }
@@ -1927,13 +2338,13 @@ async fn review_answer_handler(
             pq_signer_public_key_json: None,
         })?;
         if let Ok(v) = serde_json::to_value(&outcome.reply_message) {
-            state.emit_event("collab.message.created", v);
+            state.emit_topic_event("collab.message.created", v, &outcome.topic.member_ids);
         }
         if let Ok(v) = serde_json::to_value(&outcome.topic) {
-            state.emit_event("collab.topic.changed", v);
+            state.emit_topic_event("collab.topic.changed", v, &outcome.topic.member_ids);
         }
         if let Ok(v) = serde_json::to_value(&outcome.event) {
-            state.emit_event("collab.decision.answered", v);
+            state.emit_topic_event("collab.decision.answered", v, &outcome.topic.member_ids);
         }
         Ok::<_, CollabStoreError>(outcome.decision)
     })
@@ -1969,24 +2380,36 @@ async fn review_answer_handler(
     }
 }
 
+fn percent_encode_path_segment(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
 fn render_review_html(ctx: &CollabReviewContext) -> Result<String, serde_json::Error> {
     let title = escape_html(&ctx.topic.title);
     let sender = escape_html(&ctx.message.sender_name);
     let body = escape_html(&ctx.message.body);
     let question = escape_html(&ctx.decision.question);
-    let primary_html = ctx
+    let has_primary_html = ctx
         .message
         .attachments
         .iter()
-        .find(|a| a.kind == CollabAttachmentKind::HtmlArtifact && a.content.is_some());
-    let iframe_block = match primary_html.and_then(|a| a.content.as_deref()) {
-        Some(html_content) => {
-            let escaped = escape_html(html_content);
-            format!(
-                r#"<div class="stage"><iframe id="artifactFrame" sandbox="allow-scripts" srcdoc="{escaped}" title="Interactive Artifact"></iframe></div>"#
-            )
-        }
-        None => String::new(),
+        .any(|a| a.kind == CollabAttachmentKind::HtmlArtifact && a.content.is_some());
+    let iframe_block = if has_primary_html {
+        let encoded_token = percent_encode_path_segment(&ctx.decision.share_token);
+        format!(
+            r#"<div class="stage"><iframe id="artifactFrame" sandbox="allow-scripts" src="/collab/review/{encoded_token}/artifact" title="Interactive Artifact"></iframe></div>"#
+        )
+    } else {
+        String::new()
     };
     let ctx_json = safe_json_for_script(ctx)?;
     Ok(format!(
@@ -2024,71 +2447,436 @@ fn render_review_html(ctx: &CollabReviewContext) -> Result<String, serde_json::E
     </aside>
   </main>
   <script id="ctx" type="application/json">{ctx_json}</script>
-  <script>
-  (function() {{
-    var ctx = JSON.parse(document.getElementById('ctx').textContent || '{{}}');
-    var d = ctx.decision;
-    var mount = document.getElementById('mount');
-    if (d.status !== 'pending') {{
-      mount.innerHTML = '<div class="done">Decision recorded: ' + (d.selectedOptionLabel || d.customAnswer || d.status) + '</div>';
-      return;
-    }}
-    var chosen = null;
-    var wrap = document.createElement('div');
-    wrap.style.display = 'flex';
-    wrap.style.flexDirection = 'column';
-    wrap.style.gap = '8px';
-    (d.options || []).forEach(function(o) {{
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'opt';
-      b.textContent = o.label;
-      b.onclick = function() {{
-        chosen = o.id;
-        Array.prototype.forEach.call(wrap.children, function(c) {{ c.classList.remove('selected'); }});
-        b.classList.add('selected');
-        var f = document.getElementById('artifactFrame');
-        if (f && f.contentWindow && o.variantIndex) f.contentWindow.postMessage({{ type: 'harpia:select-variant', variant: o.variantIndex }}, '*');
-      }};
-      wrap.appendChild(b);
-    }});
-    mount.appendChild(wrap);
-    var sel = document.createElement('select');
-    sel.style.marginTop = '10px';
-    (ctx.members || []).forEach(function(m) {{
-      var op = document.createElement('option');
-      op.value = m.id;
-      op.textContent = m.name;
-      if ((d.assignedMemberIds || []).indexOf(m.id) !== -1) op.selected = true;
-      sel.appendChild(op);
-    }});
-    mount.appendChild(sel);
-    var note = document.createElement('textarea');
-    note.placeholder = 'Optional note...';
-    note.style.marginTop = '10px';
-    mount.appendChild(note);
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn';
-    btn.style.marginTop = '10px';
-    btn.textContent = d.autoResumeAgent ? 'Confirm & Resume AI' : 'Confirm Decision';
-    btn.onclick = function() {{
-      if (!chosen) return;
-      btn.disabled = true;
-      fetch('/api/collab/review/' + encodeURIComponent(d.shareToken) + '/answer', {{
-        method: 'POST',
-        headers: {{ 'Content-Type': 'application/json' }},
-        body: JSON.stringify({{ selectedOptionId: chosen, comment: note.value.trim() || null, answeredByMemberId: sel.value || null }})
-      }}).then(function(r) {{ return r.json().then(function(j) {{ return {{ ok: r.ok, data: j }}; }}); }})
-      .then(function(res) {{
-        if (!res.ok) throw new Error(res.data && res.data.error || 'Failed');
-        mount.innerHTML = '<div class="done">Decision recorded: ' + (res.data.selectedOptionLabel || 'Saved') + '</div>';
-      }}).catch(function() {{ btn.disabled = false; }});
-    }};
-    mount.appendChild(btn);
-  }})();
-  </script>
+  <script src="/collab/review-client.js" defer></script>
 </body>
 </html>"##
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pqc::client_accept_handshake_offer;
+    use harpia_protocol::{
+        CollabDecisionOptionInput, CollabDecisionRequestInput, HubBootstrapParams,
+        HubCreateUserParams,
+    };
+    use uuid::Uuid;
+
+    fn make_test_hub_state() -> (HubState, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("harpia-hub-srv-test-{}", Uuid::new_v4()));
+        let state = match HubState::open(&dir, "Test Hub", None) {
+            Ok(s) => s,
+            Err(e) => unreachable!("HubState::open failed: {e}"),
+        };
+        (state, dir)
+    }
+
+    fn make_test_pq_channel(state: &HubState, now: u64) -> (String, PqChannel) {
+        let (offer, pending) =
+            server_create_handshake_offer("hub-test", &state.server_identity, now);
+        let (finish, _) = match client_accept_handshake_offer(&offer, None) {
+            Ok(pair) => pair,
+            Err(e) => unreachable!("client accept failed: {e}"),
+        };
+        let (complete, server_ch) = match server_complete_handshake(pending, &finish) {
+            Ok(pair) => pair,
+            Err(e) => unreachable!("server complete failed: {e}"),
+        };
+        (complete.channel_id, server_ch)
+    }
+
+    #[test]
+    fn review_html_escapes_xss_in_custom_answer_and_uses_no_inner_html() {
+        let (state, dir) = make_test_hub_state();
+        let Ok(owner) = state.auth.bootstrap_owner(HubBootstrapParams {
+            hub_name: None,
+            name: "Owner".to_owned(),
+            handle: "owner".to_owned(),
+            email: None,
+            password: "owner-password-123".to_owned(),
+            device_name: None,
+        }) else {
+            unreachable!("bootstrap failed");
+        };
+        state.sync_user_to_collab(&owner.user);
+
+        let Ok(topic) = state.collab.create_topic(CreateCollabTopicParams {
+            workspace_id: None,
+            title: "XSS Test <script>alert(0)</script>".to_owned(),
+            description: None,
+            member_ids: Some(vec![owner.user.id.clone()]),
+            linked_session_id: None,
+            auto_resume_agent: Some(false),
+        }) else {
+            unreachable!("create topic failed");
+        };
+        let Ok((msg, _)) = state.collab.send_message(SendCollabMessageParams {
+            topic_id: topic.id.clone(),
+            sender_kind: Some(CollabSenderKind::Human),
+            sender_member_id: Some(owner.user.id.clone()),
+            sender_name: Some(owner.user.name.clone()),
+            source_session_id: None,
+            body: "Review body".to_owned(),
+            attachments: None,
+            decision: Some(CollabDecisionRequestInput {
+                question: "Pick one".to_owned(),
+                options: vec![CollabDecisionOptionInput {
+                    id: Some("o1".to_owned()),
+                    label: "Option 1".to_owned(),
+                    description: None,
+                    variant_index: None,
+                }],
+                allow_custom_answer: Some(true),
+                assigned_member_ids: None,
+                linked_session_id: None,
+                auto_resume_agent: Some(false),
+            }),
+        }) else {
+            unreachable!("send message failed");
+        };
+        let Some(decision) = msg.decision else {
+            unreachable!("decision missing");
+        };
+
+        let xss_payload = r#"<img src=x onerror=alert(1)></script><script>alert(2)</script>"#;
+        let answered = state.collab.answer_decision(AnswerCollabDecisionParams {
+            decision_id: Some(decision.id.clone()),
+            share_token: None,
+            selected_option_id: None,
+            custom_answer: Some(xss_payload.to_owned()),
+            comment: None,
+            verdict: None,
+            answered_by_member_id: Some(owner.user.id.clone()),
+            answered_by_name: Some(owner.user.name.clone()),
+            pq_signature_json: None,
+            pq_signer_public_key_json: None,
+        });
+        assert!(answered.is_ok());
+
+        let Ok(Some(ctx)) = state
+            .collab
+            .get_review_context_by_token(&decision.share_token)
+        else {
+            unreachable!("review context missing");
+        };
+        let Ok(html) = render_review_html(&ctx) else {
+            unreachable!("render_review_html failed");
+        };
+
+        // Raw XSS payload must never appear unescaped in HTML.
+        assert!(!html.contains("<img src=x onerror=alert(1)>"));
+        assert!(!html.contains("<script>alert(2)</script>"));
+        assert!(!html.contains("<script>alert(0)</script>"));
+        // Escaped JSON representation is preserved safely inside the data block.
+        assert!(html.contains(r"\u003cimg src=x onerror=alert(1)\u003e"));
+        // Neither HTML nor client script may use innerHTML.
+        assert!(!html.contains("innerHTML"));
+        assert!(!HUB_REVIEW_CLIENT_JS.contains("innerHTML"));
+        assert!(HUB_REVIEW_CLIENT_JS.contains("done.textContent ="));
+        // Strict CSP disables inline scripts on the review page.
+        assert!(HUB_REVIEW_PAGE_CSP.contains("script-src 'self'"));
+        assert!(!HUB_REVIEW_PAGE_CSP.contains("script-src 'self' 'unsafe-inline'"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pq_channels_enforces_cap_and_evicts_expired_channels() {
+        let (mut state, dir) = make_test_hub_state();
+        state.max_pq_channels = 2;
+
+        let t0 = 1_000_000u64;
+        let (cid1, ch1) = make_test_pq_channel(&state, t0);
+        let (cid2, ch2) = make_test_pq_channel(&state, t0);
+        let (cid3, ch3) = make_test_pq_channel(&state, t0);
+
+        assert!(state.insert_pq_channel(cid1.clone(), ch1, t0).is_ok());
+        assert!(state.insert_pq_channel(cid2.clone(), ch2, t0).is_ok());
+        // Negative control: third channel at same timestamp must be rejected when cap is reached.
+        assert!(state.insert_pq_channel(cid3.clone(), ch3, t0).is_err());
+
+        // Advance past idle TTL: expired channels are evicted on lookup and on insert.
+        let t_expired = t0 + PQ_CHANNEL_IDLE_TTL_MS + 1;
+        assert!(state.get_pq_channel(&cid1, t_expired).is_none());
+        let (cid4, ch4) = make_test_pq_channel(&state, t_expired);
+        assert!(
+            state
+                .insert_pq_channel(cid4.clone(), ch4, t_expired)
+                .is_ok()
+        );
+        assert!(state.get_pq_channel(&cid4, t_expired + 10).is_some());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sender_spoofing_blocked_and_topic_membership_enforced() {
+        let (state, dir) = make_test_hub_state();
+        let Ok(owner) = state.auth.bootstrap_owner(HubBootstrapParams {
+            hub_name: None,
+            name: "Alice".to_owned(),
+            handle: "alice".to_owned(),
+            email: None,
+            password: "alice-password-123".to_owned(),
+            device_name: None,
+        }) else {
+            unreachable!("bootstrap failed");
+        };
+        state.sync_user_to_collab(&owner.user);
+
+        let Ok(bob) = state.auth.create_user(
+            HubUserRole::Owner,
+            HubCreateUserParams {
+                name: "Bob".to_owned(),
+                handle: Some("bob".to_owned()),
+                email: None,
+                role: Some(HubUserRole::Member),
+                password: "bob-password-123".to_owned(),
+            },
+        ) else {
+            unreachable!("create bob failed");
+        };
+        state.sync_user_to_collab(&bob);
+
+        let Ok(eve) = state.auth.create_user(
+            HubUserRole::Owner,
+            HubCreateUserParams {
+                name: "Eve".to_owned(),
+                handle: Some("eve".to_owned()),
+                email: None,
+                role: Some(HubUserRole::Member),
+                password: "eve-password-123".to_owned(),
+            },
+        ) else {
+            unreachable!("create eve failed");
+        };
+        state.sync_user_to_collab(&eve);
+
+        // Alice creates a private topic with Bob only (Eve is NOT a member).
+        let create_resp = dispatch_hub_collab_rpc(
+            &state,
+            &owner.user,
+            RpcRequest {
+                id: "t1".to_owned(),
+                method: "collab.topic.create".to_owned(),
+                params: serde_json::json!({
+                    "title": "Private Room",
+                    "memberIds": [bob.id]
+                }),
+                target: None,
+                approval_grant_id: None,
+            },
+        );
+        assert!(create_resp.ok);
+        let topic_id = create_resp
+            .result
+            .as_ref()
+            .and_then(|v| v.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+
+        // Negative control 1: Bob tries to spoof sender as System -> denied.
+        let sys_spoof = dispatch_hub_collab_rpc(
+            &state,
+            &bob,
+            RpcRequest {
+                id: "s1".to_owned(),
+                method: "collab.message.send".to_owned(),
+                params: serde_json::json!({
+                    "topicId": topic_id,
+                    "senderKind": "system",
+                    "body": "fake system alert"
+                }),
+                target: None,
+                approval_grant_id: None,
+            },
+        );
+        assert!(!sys_spoof.ok);
+        assert_eq!(
+            sys_spoof.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        // Negative control 2: Bob tries to spoof senderMemberId as Alice with senderKind=agent -> denied.
+        let id_spoof = dispatch_hub_collab_rpc(
+            &state,
+            &bob,
+            RpcRequest {
+                id: "s2".to_owned(),
+                method: "collab.message.send".to_owned(),
+                params: serde_json::json!({
+                    "topicId": topic_id,
+                    "senderKind": "agent",
+                    "senderMemberId": owner.user.id,
+                    "senderName": "Alice",
+                    "body": "impersonating alice"
+                }),
+                target: None,
+                approval_grant_id: None,
+            },
+        );
+        assert!(!id_spoof.ok);
+        assert_eq!(
+            id_spoof.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied)
+        );
+
+        // Negative control 3: Bob passes senderKind=agent with spoofed senderName only -> overwritten to Bob.
+        let name_spoof = dispatch_hub_collab_rpc(
+            &state,
+            &bob,
+            RpcRequest {
+                id: "s3".to_owned(),
+                method: "collab.message.send".to_owned(),
+                params: serde_json::json!({
+                    "topicId": topic_id,
+                    "senderKind": "agent",
+                    "senderName": "Alice",
+                    "body": "agent message",
+                    "decision": {
+                        "question": "Approve?",
+                        "options": [{ "id": "yes", "label": "Yes" }]
+                    }
+                }),
+                target: None,
+                approval_grant_id: None,
+            },
+        );
+        assert!(name_spoof.ok);
+        assert_eq!(
+            name_spoof
+                .result
+                .as_ref()
+                .and_then(|v| v.get("senderName"))
+                .and_then(|v| v.as_str()),
+            Some("Bob")
+        );
+        assert_eq!(
+            name_spoof
+                .result
+                .as_ref()
+                .and_then(|v| v.get("senderMemberId"))
+                .and_then(|v| v.as_str()),
+            Some(bob.id.as_str())
+        );
+        let decision_id = name_spoof
+            .result
+            .as_ref()
+            .and_then(|v| v.get("decision"))
+            .and_then(|d| d.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+
+        // Negative control 4: Eve (not a member) cannot see topic in topic.list or decision.list.
+        let eve_topics = dispatch_hub_collab_rpc(
+            &state,
+            &eve,
+            RpcRequest {
+                id: "e1".to_owned(),
+                method: "collab.topic.list".to_owned(),
+                params: serde_json::json!({}),
+                target: None,
+                approval_grant_id: None,
+            },
+        );
+        assert!(eve_topics.ok);
+        assert_eq!(
+            eve_topics
+                .result
+                .as_ref()
+                .and_then(|v| v.as_array())
+                .map(Vec::len),
+            Some(0)
+        );
+        let eve_decisions = dispatch_hub_collab_rpc(
+            &state,
+            &eve,
+            RpcRequest {
+                id: "e2".to_owned(),
+                method: "collab.decision.list".to_owned(),
+                params: serde_json::json!({}),
+                target: None,
+                approval_grant_id: None,
+            },
+        );
+        assert!(eve_decisions.ok);
+        assert_eq!(
+            eve_decisions
+                .result
+                .as_ref()
+                .and_then(|v| v.as_array())
+                .map(Vec::len),
+            Some(0)
+        );
+
+        // Negative control 5: Eve is denied on message.list, message.send, decision.cancel, decision.answer, decision.markResumed, topic.delete.
+        for (method, params) in [
+            (
+                "collab.message.list",
+                serde_json::json!({ "topicId": topic_id }),
+            ),
+            (
+                "collab.message.send",
+                serde_json::json!({ "topicId": topic_id, "body": "sneak in" }),
+            ),
+            (
+                "collab.decision.answer",
+                serde_json::json!({ "decisionId": decision_id, "selectedOptionId": "yes" }),
+            ),
+            (
+                "collab.decision.cancel",
+                serde_json::json!({ "decisionId": decision_id }),
+            ),
+            (
+                "collab.decision.markResumed",
+                serde_json::json!({ "decisionId": decision_id }),
+            ),
+            ("collab.topic.delete", serde_json::json!({ "id": topic_id })),
+        ] {
+            let resp = dispatch_hub_collab_rpc(
+                &state,
+                &eve,
+                RpcRequest {
+                    id: format!("deny-{method}"),
+                    method: method.to_owned(),
+                    params,
+                    target: None,
+                    approval_grant_id: None,
+                },
+            );
+            assert!(!resp.ok, "Eve must be denied on {method}");
+            assert_eq!(
+                resp.error.as_ref().map(|e| e.code.clone()),
+                Some(RpcErrorCode::PolicyDenied),
+                "expected PolicyDenied for {method}"
+            );
+        }
+
+        // Verify broadcast event scoping excludes Eve.
+        let mut rx = state.event_tx.subscribe();
+        let _ = dispatch_hub_collab_rpc(
+            &state,
+            &bob,
+            RpcRequest {
+                id: "b-msg".to_owned(),
+                method: "collab.message.send".to_owned(),
+                params: serde_json::json!({ "topicId": topic_id, "body": "secret to alice & bob" }),
+                target: None,
+                approval_grant_id: None,
+            },
+        );
+        if let Ok(evt) = rx.try_recv() {
+            let allowed = evt.allowed_user_ids.unwrap_or_default();
+            assert!(allowed.contains(&owner.user.id));
+            assert!(allowed.contains(&bob.id));
+            assert!(!allowed.contains(&eve.id));
+        } else {
+            unreachable!("expected scoped broadcast event");
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

@@ -6,7 +6,7 @@ export function getHarpiaHubPaneSearchEntries(): SettingsSearchEntry[] {
       id: 'harpia-hub-collab',
       title: 'Harpia Hub Collab',
       description: 'Team topics, interactive HTML artifact reviews, decision voting, and AI auto-resume.',
-      keywords: ['hub', 'collab', 'team', 'topics', 'artifact', 'decision', 'auto-resume', 'kermit']
+      keywords: ['hub', 'collab', 'team', 'topics', 'artifact', 'decision', 'auto-resume']
     },
     {
       id: 'harpia-hub-post-quantum',

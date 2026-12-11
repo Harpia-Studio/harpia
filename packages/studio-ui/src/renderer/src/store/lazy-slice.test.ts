@@ -104,6 +104,108 @@ describe('createLazyZustandSlice', () => {
     expect(subscribeReal).not.toHaveBeenCalled()
   })
 
+  it('keeps all action function references strictly identical across hydration while delegating to real implementations and merging mergeNonFunctionKeys', async () => {
+    type CacheSlice = {
+      count: number
+      cacheHandle: { kind: 'stub' | 'real' }
+      initCache: () => Promise<string>
+      bumpCount: (delta: number) => void
+      watchCount: (cb: (value: number) => void) => () => void
+      readCachedCount: () => number
+    }
+
+    const stubHandle = { kind: 'stub' as const }
+    const realHandle = { kind: 'real' as const }
+    const unsubReal = vi.fn()
+    const realInit = vi.fn(async () => 'ready')
+    const realRead = vi.fn((get: () => CacheSlice) => get().count * 10)
+
+    const store = createStore<CacheSlice>()(
+      createLazyZustandSlice<CacheSlice>({
+        initialState: { count: 7, cacheHandle: stubHandle },
+        mergeNonFunctionKeys: ['cacheHandle'],
+        load: (async () => {
+          return (set: any, get: any) => ({
+            count: 999,
+            cacheHandle: realHandle,
+            initCache: realInit,
+            bumpCount: (delta: number) => set((s: CacheSlice) => ({ count: s.count + delta })),
+            watchCount: (cb: (value: number) => void) => {
+              cb(get().count)
+              return unsubReal
+            },
+            readCachedCount: () => realRead(get)
+          })
+        }) as any,
+        asyncActions: ['initCache'],
+        syncVoidActions: ['bumpCount'],
+        subscribeActions: ['watchCount'],
+        syncOverrides: () => ({
+          readCachedCount: () => -1
+        })
+      }) as any
+    )
+
+    const before = store.getState()
+    expect(before.cacheHandle).toBe(stubHandle)
+    expect(before.readCachedCount()).toBe(-1)
+
+    const result = await before.initCache()
+    expect(result).toBe('ready')
+    expect(realInit).toHaveBeenCalledTimes(1)
+
+    const after = store.getState()
+    expect(after.initCache).toBe(before.initCache)
+    expect(after.bumpCount).toBe(before.bumpCount)
+    expect(after.watchCount).toBe(before.watchCount)
+    expect(after.readCachedCount).toBe(before.readCachedCount)
+
+    // mergeNonFunctionKeys still merges the real handle while preserving mutated/initial state.
+    expect(after.cacheHandle).toBe(realHandle)
+    expect(after.count).toBe(7)
+
+    // syncOverrides delegates to the real implementation once hydrated.
+    expect(after.readCachedCount()).toBe(70)
+    expect(realRead).toHaveBeenCalledTimes(1)
+
+    // Subsequent calls execute directly on the hydrated implementation.
+    after.bumpCount(3)
+    expect(store.getState().count).toBe(10)
+
+    const observed: number[] = []
+    const unsub = after.watchCount((v) => observed.push(v))
+    expect(observed).toEqual([10])
+    unsub()
+    expect(unsubReal).toHaveBeenCalledTimes(1)
+
+    expect(await after.initCache()).toBe('ready')
+    expect(realInit).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not publish a store update on hydration when no mergeNonFunctionKeys are configured', async () => {
+    type NoopSlice = {
+      ping: () => Promise<string>
+    }
+
+    const store = createStore<NoopSlice>()(
+      createLazyZustandSlice<NoopSlice>({
+        initialState: {},
+        load: (async () => () => ({
+          ping: async () => 'pong'
+        })) as any,
+        asyncActions: ['ping']
+      }) as any
+    )
+
+    const subscriber = vi.fn()
+    store.subscribe(subscriber)
+    const pingBefore = store.getState().ping
+
+    expect(await store.getState().ping()).toBe('pong')
+    expect(store.getState().ping).toBe(pingBefore)
+    expect(subscriber).not.toHaveBeenCalled()
+  })
+
   it('forwards LinearIssueRead lease lifecycle seamlessly across lazy chunk load', async () => {
     let listener: (() => void) | null = null
     let view: { kind: 'loading' | 'data'; data: string | null } = { kind: 'loading', data: null }
@@ -147,7 +249,10 @@ describe('createLazyPreloadNamespace', () => {
       }
     }))
 
-    const ns = createLazyPreloadNamespace(loader)
+    const ns = createLazyPreloadNamespace({
+      keys: ['ping', 'onEvent'],
+      load: loader
+    })
     expect(loader).not.toHaveBeenCalled()
 
     const unsub = ns.onEvent((ev: string) => fired.push(ev))

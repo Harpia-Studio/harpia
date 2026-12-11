@@ -173,27 +173,71 @@ export function SettingsQuickSetupPanel({
   useEffect(() => {
     if (!transport) return
     let cancelled = false
-    transport
-      .call<{ agents?: Array<{ id?: string; name?: string; installed?: boolean }> }>(
-        'agent.catalog',
-        {}
-      )
-      .then((res) => {
+    Promise.all([
+      transport
+        .call<
+          | { agents?: Array<{ id?: string; name?: string }> }
+          | Array<{ id?: string; name?: string }>
+        >('agent.catalog', {})
+        .catch(() => []),
+      transport
+        .call<
+          | {
+              agents?: Array<{
+                id?: string
+                name?: string
+                installed?: boolean
+                definition?: { id?: string; name?: string }
+              }>
+            }
+          | Array<{
+              id?: string
+              name?: string
+              installed?: boolean
+              definition?: { id?: string; name?: string }
+            }>
+        >('agent.installed', {})
+        .catch(() => [])
+    ])
+      .then(([catalogRes, installedRes]) => {
         if (cancelled) return
-        const items = (res?.agents ?? [])
-          .filter((a): a is { id: string; name?: string; installed?: boolean } =>
-            typeof a?.id === 'string'
-          )
-          .slice(0, 8)
-          .map((a) => ({
-            id: a.id,
-            name: a.name || a.id,
-            installed: a.installed !== false
-          }))
+        const catalogList = Array.isArray(catalogRes) ? catalogRes : (catalogRes?.agents ?? [])
+        const installedList = Array.isArray(installedRes)
+          ? installedRes
+          : (installedRes?.agents ?? [])
+        const installedById = new Map<string, { name?: string; installed: boolean }>()
+        for (const entry of installedList) {
+          const id = entry?.definition?.id ?? entry?.id
+          if (typeof id !== 'string' || !id) continue
+          installedById.set(id, {
+            name: entry?.definition?.name ?? entry?.name,
+            installed: entry?.installed === true
+          })
+        }
+        const merged: InstalledAgentSummary[] = []
+        const seen = new Set<string>()
+        for (const entry of catalogList) {
+          if (typeof entry?.id !== 'string' || !entry.id) continue
+          seen.add(entry.id)
+          const det = installedById.get(entry.id)
+          merged.push({
+            id: entry.id,
+            name: entry.name || det?.name || entry.id,
+            installed: det?.installed === true
+          })
+        }
+        for (const [id, det] of installedById.entries()) {
+          if (seen.has(id)) continue
+          merged.push({
+            id,
+            name: det.name || id,
+            installed: det.installed
+          })
+        }
+        const items = merged.slice(0, 8)
         quickSetupAgentsCache.set(transport, items)
         setInstalledAgents(items)
       })
-      .catch(() => {})
       .finally(() => {
         if (!cancelled) setAgentsLoaded(true)
       })

@@ -87,11 +87,15 @@ import type { OnboardingState } from '../../../../shared/onboarding/onboarding-s
 /** Hydrate settings/UI/catalog/session, reconnect and restore terminals before unlocking saves. Failure boots in degraded no-save mode to protect disk state. */
 export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingState) => void): void {
   const actions = useStartupActions()
-  // Keep callback identity from restarting boot. Sync in the preceding effect so discarded renders cannot publish a callback.
+  // Keep callback and action identities from restarting boot. Sync in preceding effects so discarded renders cannot publish updates.
   const onOnboardingLoadedRef = useRef(onOnboardingLoaded)
   useEffect(() => {
     onOnboardingLoadedRef.current = onOnboardingLoaded
   }, [onOnboardingLoaded])
+  const actionsRef = useRef(actions)
+  useEffect(() => {
+    actionsRef.current = actions
+  }, [actions])
 
   useEffect(() => installCodexDetachedPaneRestartExecutor(), [])
 
@@ -111,15 +115,15 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
       logRendererStartupDiagnostic('startup-chain-start')
       try {
         // Launch all independent startup IPC reads in parallel at t=0 to eliminate serial roundtrips.
-        void actions.fetchOrcaProfiles()
-        updateBootSplashStage(1, 'Connecting core...', 0.76)
+        void actionsRef.current.fetchOrcaProfiles()
+        updateBootSplashStage(3, 'Syncing workspace', 0.76)
         const settingsPromise = timeRendererStartupStep('fetch-settings', () =>
-          actions.fetchSettings({ deferOwnerWorktreeVisibilityDefaults: true })
+          actionsRef.current.fetchSettings({ deferOwnerWorktreeVisibilityDefaults: true })
         )
         const uiGetPromise = timeRendererStartupStep('ui-get', () => window.api.ui.get())
         uiGetPromise.catch(() => {})
         const keybindingsPromise = timeRendererStartupStep('fetch-keybindings', () =>
-          actions.fetchKeybindings()
+          actionsRef.current.fetchKeybindings()
         )
         keybindingsPromise.catch(() => {})
         const onboardingPromise = timeRendererStartupStep('onboarding-get', () =>
@@ -150,24 +154,24 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           hydratePersistedUIAfterStartupRead({
             persistedUI,
             cancelled,
-            hydratePersistedUI: actions.hydratePersistedUI
+            hydratePersistedUI: actionsRef.current.hydratePersistedUI
           })
         )
         finishBootSplash('Connecting core...')
         // Skip remote catalogs for first paint; saved runtimes may wait a full connect timeout.
         await timeRendererStartupStep('fetch-repos-local', () =>
-          actions.fetchReposForAllHosts({ remoteHosts: 'skip' })
+          actionsRef.current.fetchReposForAllHosts({ remoteHosts: 'skip' })
         )
         await timeRendererStartupStep('repo-catalog-settlement', () =>
-          actions.awaitLocalRepoCatalogSettlement()
+          actionsRef.current.awaitLocalRepoCatalogSettlement()
         )
         // Folder workspaces depend on projectGroups; preserve that order while session hydration overlaps.
         const localCatalogChain = (async () => {
           await timeRendererStartupStep('fetch-project-groups-local', () =>
-            actions.fetchProjectGroupsForAllHosts({ remoteHosts: 'skip' })
+            actionsRef.current.fetchProjectGroupsForAllHosts({ remoteHosts: 'skip' })
           )
           await timeRendererStartupStep('fetch-folder-workspaces-local', () =>
-            actions.fetchFolderWorkspacesForAllHosts({ remoteHosts: 'skip' })
+            actionsRef.current.fetchFolderWorkspacesForAllHosts({ remoteHosts: 'skip' })
           )
         })()
         const sessionReadPromise = Promise.all([
@@ -204,7 +208,9 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           )
           await timeRendererStartupStep('fetch-hydration-worktrees', () =>
             mapWithConcurrency(hydrationRepos, WORKTREE_REFRESH_CONCURRENCY, (repo) =>
-              actions.fetchWorktrees(repo.id, { executionHostId: getRepoExecutionHostId(repo) })
+              actionsRef.current.fetchWorktrees(repo.id, {
+                executionHostId: getRepoExecutionHostId(repo)
+              })
             )
           )
           return sessionRead
@@ -224,7 +230,7 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
         const sessionRead = sessionOutcome.value
         await keybindingsPromise
         await timeRendererStartupStep('repo-catalog-final-settlement', () =>
-          actions.awaitLocalRepoCatalogSettlement()
+          actionsRef.current.awaitLocalRepoCatalogSettlement()
         )
         if (!cancelled) {
           const sessionHydrationOptions = {
@@ -239,13 +245,13 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           }
           timeRendererStartupSyncStep('hydrate-session-stores', () => {
             // The read's host-ownership fields are named as the hydration options it feeds.
-            actions.hydrateWorkspaceSession(sessionRead.session, {
+            actionsRef.current.hydrateWorkspaceSession(sessionRead.session, {
               ...sessionRead,
               ...sessionHydrationOptions
             })
-            actions.hydrateTabsSession(sessionRead.session, sessionHydrationOptions)
-            actions.hydrateEditorSession(sessionRead.session, sessionHydrationOptions)
-            actions.hydrateBrowserSession(sessionRead.session, sessionHydrationOptions)
+            actionsRef.current.hydrateTabsSession(sessionRead.session, sessionHydrationOptions)
+            actionsRef.current.hydrateEditorSession(sessionRead.session, sessionHydrationOptions)
+            actionsRef.current.hydrateBrowserSession(sessionRead.session, sessionHydrationOptions)
             reconcileHydratedWorkspaceTabModels(
               sessionRead.session,
               useAppStore.getState().reconcileWorktreeTabModels
@@ -254,7 +260,10 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           restoreStructuredLaunchSurfaces()
           recoverStrandedEditorDrafts()
           // Discovery must not wait for terminal or SSH restoration.
-          const startupWorktreeRefresh = refreshStartupWorktrees(actions, () => cancelled)
+          const startupWorktreeRefresh = refreshStartupWorktrees(
+            actionsRef.current,
+            () => cancelled
+          )
           await timeRendererStartupStep('prepare-terminal-startup-restoration', () =>
             window.api.app.prepareTerminalStartupRestoration()
           )
@@ -263,15 +272,15 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           }
           // Prune after catalogs hydrate or valid visits disappear; seed missing active-workspace recency (docs/cmd-j-empty-query-ordering.md).
           timeRendererStartupSyncStep('visit-timestamp-prune', () => {
-            actions.pruneLastVisitedTimestamps()
-            actions.seedActiveWorktreeLastVisitedIfMissing()
+            actionsRef.current.pruneLastVisitedTimestamps()
+            actionsRef.current.seedActiveWorktreeLastVisitedIfMissing()
           })
           // Browser profiles can take a 15s runtime RPC and do not gate restoration. Start here without awaiting; the action handles its own failure.
           void timeRendererStartupStep('fetch-browser-session-profiles', () =>
-            actions.fetchBrowserSessionProfiles()
+            actionsRef.current.fetchBrowserSessionProfiles()
           ).catch(() => {})
           // Why: local and SSH tabs use this desktop's profiles even when Settings shows a paired server.
-          void actions.fetchBrowserSessionProfiles(LOCAL_EXECUTION_HOST_ID)
+          void actionsRef.current.fetchBrowserSessionProfiles(LOCAL_EXECUTION_HOST_ID)
           const onboardingState = await onboardingPromise
           if (!cancelled) {
             onOnboardingLoadedRef.current(onboardingState)
@@ -290,9 +299,10 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
               await restoreSshConnectionsForStartup({
                 connectionIds,
                 blockingConnectionIds,
-                setDeferredSshReconnectTargets: actions.setDeferredSshReconnectTargets,
-                removeDeferredSshReconnectTarget: actions.removeDeferredSshReconnectTarget,
-                publishSshConnectionState: actions.setSshConnectionState
+                setDeferredSshReconnectTargets: actionsRef.current.setDeferredSshReconnectTargets,
+                removeDeferredSshReconnectTarget:
+                  actionsRef.current.removeDeferredSshReconnectTarget,
+                publishSshConnectionState: actionsRef.current.setSshConnectionState
               })
             } catch (err) {
               console.warn('SSH startup reconnect failed:', err)
@@ -313,7 +323,7 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           )
           reconnectStarted = true
           await timeRendererStartupStep('reconnect-terminals', () =>
-            actions.reconnectPersistedTerminals(abortController.signal)
+            actionsRef.current.reconnectPersistedTerminals(abortController.signal)
           )
           await timeRendererStartupStep('recover-legacy-worker-terminals-post-reconnect', () =>
             window.api.app.recoverLegacyWorkerTerminalsForRendererStartup({ afterReconnect: true })
@@ -326,8 +336,8 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           }
           syncZoomCSSVar()
           // Unlock writes only after all hydration/dependent steps succeed; never save partially restored state (#1158).
-          actions.setHydrationSucceeded(true)
-          actions.setTerminalStartupRestorationReady(true)
+          actionsRef.current.setHydrationSucceeded(true)
+          actionsRef.current.setTerminalStartupRestorationReady(true)
           // Phase 2 post-paint background work: run on idle so newly revealed UI stays 60/120fps.
           const scheduleIdle = (work: () => void): void => {
             if (typeof window.requestIdleCallback === 'function') {
@@ -367,19 +377,19 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           uiHydrated,
           reconnectStarted,
           isCancelled: () => cancelled,
-          hydratePersistedUI: actions.hydratePersistedUI,
-          reconnectPersistedTerminals: actions.reconnectPersistedTerminals,
+          hydratePersistedUI: actionsRef.current.hydratePersistedUI,
+          reconnectPersistedTerminals: actionsRef.current.reconnectPersistedTerminals,
           abortSignal: abortController.signal
         })
       }
       if (!cancelled) {
         if (typeof window.requestIdleCallback === 'function') {
           window.requestIdleCallback(() => {
-            if (!cancelled) void actions.initGitHubCache()
+            if (!cancelled) void actionsRef.current.initGitHubCache()
           }, { timeout: 2_000 })
         } else {
           window.setTimeout(() => {
-            if (!cancelled) void actions.initGitHubCache()
+            if (!cancelled) void actionsRef.current.initGitHubCache()
           }, 200)
         }
       }
@@ -389,5 +399,5 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
       cancelled = true
       abortController.abort()
     }
-  }, [actions])
+  }, [])
 }

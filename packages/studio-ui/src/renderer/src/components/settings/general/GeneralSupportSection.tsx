@@ -6,7 +6,7 @@ import { Button } from '../../ui/button'
 import { useTranslate } from '@/i18n/use-translate'
 
 // Do not deep-link to /stargazers: GitHub 404s that page for users without repo write access.
-const ORCA_GITHUB_URL = 'https://github.com/stablyai/orca'
+const HARPIA_GITHUB_URL = 'https://github.com/Harpia-Studio/harpia'
 
 type SupportState =
   | 'loading'
@@ -44,7 +44,7 @@ export function GeneralSupportStarAction(): React.JSX.Element | null {
   const handleStarClick = async (): Promise<void> => {
     if (starState === 'web-fallback') {
       setStarState('opening-github')
-      await window.api.shell.openUrl(ORCA_GITHUB_URL)
+      await window.api.shell.openUrl(HARPIA_GITHUB_URL)
       if (mountedRef.current) {
         setStarState('web-fallback')
       }

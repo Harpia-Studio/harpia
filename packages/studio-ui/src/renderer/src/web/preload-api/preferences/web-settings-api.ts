@@ -42,6 +42,7 @@ export function createWebSettingsApi(): Pick<Partial<PreloadApi>, 'agentAwake'> 
         if (isPerfNoticeOff(stored, id) !== off) {
           const updates = { perfNoticesOff: withPerfNoticeOff(stored, id, off) }
           writeJson(SETTINGS_STORAGE_KEY, { ...stored, ...updates })
+          void syncRuntimeBackedSettings(updates).catch(() => {})
           for (const listener of settingsListeners) {
             listener(updates)
           }

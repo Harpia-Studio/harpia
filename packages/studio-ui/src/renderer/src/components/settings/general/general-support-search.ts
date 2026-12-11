@@ -16,5 +16,13 @@ export const getGeneralSupportSearchEntries = createLocalizedCatalog(() => [
       ...translateSearchKeyword('auto.components.settings.general.search.e6b01c8e30', 'feedback'),
       ...translateSearchKeyword('auto.components.settings.general.search.bdfb6dc21b', 'like')
     ]
+  },
+  {
+    title: translate('settings.general.licenses.title', 'Open Source Licenses'),
+    description: translate(
+      'settings.general.licenses.description',
+      'Third-party open-source licenses and copyright notices included in Harpia Studio.'
+    ),
+    keywords: ['license', 'licenses', 'open source', 'third-party', 'notice', 'legal', 'attributions']
   }
 ])

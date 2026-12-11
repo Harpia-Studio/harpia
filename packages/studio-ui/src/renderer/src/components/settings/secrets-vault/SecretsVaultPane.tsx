@@ -9,24 +9,89 @@ import { CliVaultPane } from '../cli-vault/CliVaultPane'
 import { AgentFileProtectionCard } from './AgentFileProtectionCard'
 import { AgentSecretShieldInfoDialog } from './AgentSecretShieldInfoDialog'
 import { SecretsEnvironmentManager } from './SecretsEnvironmentManager'
+import {
+  deriveShieldModeFromSandboxStatus,
+  getShieldMode,
+  setShieldMode,
+  type ShieldMode,
+  type ShieldModeStatus
+} from './shield-and-vault-rpc'
 
 export function SecretsVaultPane(): React.JSX.Element {
   const t = useTranslate()
   const [shield, setShield] = useState<AgentSecretSandboxStatus | null>(null)
+  const [shieldModeStatus, setShieldModeStatus] = useState<ShieldModeStatus | null>(null)
   const [savingShield, setSavingShield] = useState(false)
   const [shieldInfoOpen, setShieldInfoOpen] = useState(false)
 
   const reloadShield = useCallback(async () => {
-    if (!window.api?.cliVault?.getShieldStatus) {
-      return
+    const [sandboxResult, modeResult] = await Promise.allSettled([
+      window.api?.cliVault?.getShieldStatus ? window.api.cliVault.getShieldStatus() : Promise.resolve(null),
+      getShieldMode()
+    ])
+
+    const sandboxStatus =
+      sandboxResult.status === 'fulfilled' ? sandboxResult.value : null
+    if (sandboxStatus !== null) {
+      setShield(sandboxStatus)
     }
-    const status = await window.api.cliVault.getShieldStatus()
-    setShield(status)
+
+    if (modeResult.status === 'fulfilled') {
+      setShieldModeStatus(modeResult.value)
+    } else if (sandboxStatus !== null) {
+      setShieldModeStatus(deriveShieldModeFromSandboxStatus(sandboxStatus))
+    }
   }, [])
 
   useEffect(() => {
     void reloadShield()
   }, [reloadShield])
+
+  const handleSelectShieldMode = async (mode: ShieldMode): Promise<void> => {
+    if (savingShield) {
+      return
+    }
+    setSavingShield(true)
+    try {
+      const updatedMode = await setShieldMode(mode)
+      setShieldModeStatus(updatedMode)
+
+      if (window.api?.cliVault?.updateShieldConfig) {
+        const syncedSandbox = await window.api.cliVault.updateShieldConfig({
+          softScrubEnabled: updatedMode.softScrubEnabled,
+          enabled: updatedMode.hardOsEnabled
+        })
+        setShield(syncedSandbox)
+      }
+
+      if (updatedMode.mode === 'soft-scrub') {
+        toast.success(
+          t(
+            'settings.secretsVault.softScrubModeToast',
+            'Shield mode set to Soft + Scrub. Secrets are hidden from agent env and scrubbed from output.'
+          )
+        )
+      } else if (updatedMode.mode === 'hard-os') {
+        toast.success(
+          t(
+            'settings.secretsVault.shieldEnabledToast',
+            'Surgical Hard OS protection enabled for new agent sessions.'
+          )
+        )
+      } else {
+        toast.success(
+          t(
+            'settings.secretsVault.shieldRollbackToast',
+            'Agent shield disabled. Harpia-managed hooks removed while preserving user hooks.'
+          )
+        )
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSavingShield(false)
+    }
+  }
 
   const handleUpdateShieldConfig = async (
     patch: Partial<AgentSecretShieldConfig>
@@ -38,18 +103,8 @@ export function SecretsVaultPane(): React.JSX.Element {
     try {
       const updated = await window.api.cliVault.updateShieldConfig(patch)
       setShield(updated)
-      if (patch.enabled !== undefined) {
-        toast.success(
-          updated.enabled
-            ? t(
-                'settings.secretsVault.shieldEnabledToast',
-                'Hard OS surgical protection enabled for new agent sessions.'
-              )
-            : t(
-                'settings.secretsVault.shieldDisabledToast',
-                'Hard OS surgical protection disabled.'
-              )
-        )
+      if (patch.enabled !== undefined || patch.softScrubEnabled !== undefined) {
+        setShieldModeStatus(deriveShieldModeFromSandboxStatus(updated))
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
@@ -62,7 +117,9 @@ export function SecretsVaultPane(): React.JSX.Element {
     <div className="space-y-6">
       <AgentFileProtectionCard
         shield={shield}
+        shieldModeStatus={shieldModeStatus}
         saving={savingShield}
+        onSelectMode={handleSelectShieldMode}
         onUpdateConfig={handleUpdateShieldConfig}
         onOpenInfo={() => setShieldInfoOpen(true)}
       />

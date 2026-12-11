@@ -12,7 +12,7 @@ use harpia_protocol::{
     WorkspaceMemberParams, WorkspaceMemberRecord, WorkspaceRecord, WorkspaceSpaceItem,
     WorkspaceSpaceReport,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::fs_guard::{dir_size_bytes, path_dev_ino, rename_with_retry, validate_unc_host};
@@ -21,7 +21,7 @@ use crate::policy::{LoadedPolicy, PolicyError};
 use crate::search::{SearchError, SearchOptions, search_workspace as ripgrep_search};
 use crate::storage::{
     DEFAULT_DELETED_RETENTION, PendingRemovalRow, ProfileStorage, ProjectMetadataPatch,
-    StorageError, WorkspaceMetadataPatch, now_ms,
+    StorageError, WorkspaceMetadataPatch, clamp_deleted_retention, now_ms,
 };
 
 #[derive(Debug, Error)]
@@ -70,6 +70,34 @@ pub enum WorkspaceError {
     FileService(#[from] crate::files::FileServiceError),
     #[error("workspace '{0}' is archived; restore it before modifying or running git operations")]
     ArchivedWorkspace(String),
+    #[error("workspace '{0}' is not soft-deleted or archived")]
+    NotDeletedWorkspace(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateMultiRepoWorkspaceParams {
+    pub anchor_project_id: String,
+    pub name: String,
+    pub branch: Option<String>,
+    pub base_ref: Option<String>,
+    #[serde(default)]
+    pub member_project_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiRepoMemberFailure {
+    pub project_id: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiRepoWorkspaceCreatedResult {
+    pub anchor_workspace: WorkspaceRecord,
+    pub companion_workspaces: Vec<WorkspaceRecord>,
+    pub failed_members: Vec<MultiRepoMemberFailure>,
 }
 
 /// Pluggable fail-closed safety hold provider consulted by `WorkspaceManager::run_cleanup`.
@@ -733,6 +761,74 @@ impl WorkspaceManager {
         Ok((ws, records))
     }
 
+    pub fn create_multi_repo_workspace(
+        &self,
+        params: CreateMultiRepoWorkspaceParams,
+    ) -> Result<MultiRepoWorkspaceCreatedResult, WorkspaceError> {
+        let clean_name = params.name.trim().to_owned();
+        if clean_name.is_empty() {
+            return Err(WorkspaceError::EmptyName);
+        }
+        let clean_branch = params
+            .branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let clean_base_ref = params
+            .base_ref
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+
+        let anchor_workspace = self.create_workspace(CreateWorkspaceParams {
+            project_id: params.anchor_project_id.clone(),
+            name: clean_name.clone(),
+            branch: clean_branch.clone(),
+            base_ref: clean_base_ref.clone(),
+            parent_workspace_id: None,
+            emoji: None,
+            sparse_paths: None,
+            allow_hooks: Some(false),
+        })?;
+
+        let mut seen_projects = HashSet::new();
+        seen_projects.insert(params.anchor_project_id.trim().to_owned());
+
+        let mut companion_workspaces = Vec::new();
+        let mut failed_members = Vec::new();
+
+        for raw_member_id in params.member_project_ids {
+            let member_project_id = raw_member_id.trim().to_owned();
+            if member_project_id.is_empty() || !seen_projects.insert(member_project_id.clone()) {
+                continue;
+            }
+            match self.create_workspace(CreateWorkspaceParams {
+                project_id: member_project_id.clone(),
+                name: clean_name.clone(),
+                branch: clean_branch.clone(),
+                base_ref: clean_base_ref.clone(),
+                parent_workspace_id: Some(anchor_workspace.id.clone()),
+                emoji: None,
+                sparse_paths: None,
+                allow_hooks: Some(false),
+            }) {
+                Ok(ws) => companion_workspaces.push(ws),
+                Err(err) => failed_members.push(MultiRepoMemberFailure {
+                    project_id: member_project_id,
+                    error: err.to_string(),
+                }),
+            }
+        }
+
+        Ok(MultiRepoWorkspaceCreatedResult {
+            anchor_workspace,
+            companion_workspaces,
+            failed_members,
+        })
+    }
+
     pub fn list_workspace_members(
         &self,
         workspace_id: &str,
@@ -1052,6 +1148,128 @@ impl WorkspaceManager {
 
         let _ = self.storage.retire_name(&ws.name);
         Ok(self.storage.delete_workspace_row(workspace_id)?)
+    }
+
+    fn is_inside_managed_workspaces_root(&self, target: &Path) -> bool {
+        let managed_root = self.instance_dir.join("workspaces");
+        let Ok(root_meta) = std::fs::symlink_metadata(&managed_root) else {
+            return false;
+        };
+        if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+            return false;
+        }
+        let Ok(canon_root) = std::fs::canonicalize(&managed_root) else {
+            return false;
+        };
+        let Ok(target_meta) = std::fs::symlink_metadata(target) else {
+            return false;
+        };
+        if target_meta.file_type().is_symlink() {
+            return false;
+        }
+        let Ok(canon_target) = std::fs::canonicalize(target) else {
+            return false;
+        };
+        canon_target != canon_root && canon_target.starts_with(&canon_root)
+    }
+
+    pub fn purge_deleted_workspace(&self, workspace_id: &str) -> Result<bool, WorkspaceError> {
+        let ws = self
+            .storage
+            .get_workspace(workspace_id)?
+            .ok_or_else(|| WorkspaceError::WorkspaceNotFound(workspace_id.to_owned()))?;
+        if !ws.is_archived {
+            return Err(WorkspaceError::NotDeletedWorkspace(ws.id));
+        }
+        let project = self.storage.get_project(&ws.project_id)?;
+        if project
+            .as_ref()
+            .is_some_and(|proj| proj.root_path == ws.path)
+        {
+            return Err(WorkspaceError::CannotModifyRootWorkspace(ws.name));
+        }
+
+        let ws_path = PathBuf::from(&ws.path);
+        let active_paths: Vec<PathBuf> = self
+            .storage
+            .list_workspaces(false)?
+            .into_iter()
+            .map(|w| PathBuf::from(&w.path))
+            .collect();
+        let protects_nested = active_paths
+            .iter()
+            .any(|child| child != &ws_path && child.starts_with(&ws_path));
+
+        if !protects_nested && self.is_inside_managed_workspaces_root(&ws_path) {
+            match ws.kind {
+                WorkspaceKind::Worktree => {
+                    let removed_via_git = project.as_ref().is_some_and(|proj| {
+                        self.git
+                            .remove_worktree(
+                                Path::new(&proj.root_path),
+                                &ws_path,
+                                true,
+                                ws.branch.as_deref(),
+                            )
+                            .is_ok()
+                    });
+                    if !removed_via_git && self.is_inside_managed_workspaces_root(&ws_path) {
+                        self.trash_and_remove_dir(Some(&ws.id), &ws_path)?;
+                    }
+                }
+                WorkspaceKind::TaskFolder => {
+                    let members = self.storage.list_workspace_members(&ws.id)?;
+                    for member in members {
+                        let _ = self.detach_workspace_member(DetachMemberParams {
+                            workspace_id: ws.id.clone(),
+                            member_id: member.id.clone(),
+                            force: Some(true),
+                        });
+                        let _ = self.storage.delete_workspace_member(&member.id);
+                    }
+                    if self.is_inside_managed_workspaces_root(&ws_path) {
+                        self.trash_and_remove_dir(Some(&ws.id), &ws_path)?;
+                    }
+                }
+                WorkspaceKind::Folder => {
+                    self.trash_and_remove_dir(Some(&ws.id), &ws_path)?;
+                }
+            }
+        }
+
+        let _ = self.storage.retire_name(&ws.name);
+        Ok(self.storage.delete_archived_workspace_row(workspace_id)?)
+    }
+
+    pub fn purge_all_deleted_workspaces(&self) -> Result<usize, WorkspaceError> {
+        let mut deleted = self.storage.list_deleted_workspaces()?;
+        deleted.sort_by_key(|ws| std::cmp::Reverse(Path::new(&ws.path).components().count()));
+        let mut purged = 0usize;
+        for ws in deleted {
+            if matches!(self.purge_deleted_workspace(&ws.id), Ok(true)) {
+                purged = purged.saturating_add(1);
+            }
+        }
+        Ok(purged)
+    }
+
+    pub fn prune_deleted_workspaces_to_limit(
+        &self,
+        max_keep: usize,
+    ) -> Result<usize, WorkspaceError> {
+        let keep = clamp_deleted_retention(max_keep);
+        let mut overflow = self.storage.list_deleted_workspaces_oldest_beyond(keep)?;
+        overflow.sort_by_key(|ws| std::cmp::Reverse(Path::new(&ws.path).components().count()));
+        let mut pruned = 0usize;
+        for ws in overflow {
+            if self.is_workspace_held(&ws.id).unwrap_or(true) {
+                continue;
+            }
+            if matches!(self.purge_deleted_workspace(&ws.id), Ok(true)) {
+                pruned = pruned.saturating_add(1);
+            }
+        }
+        Ok(pruned)
     }
 
     /// Crash-safe same-volume trash rename with `dev:ino` identity pinning against TOCTOU.

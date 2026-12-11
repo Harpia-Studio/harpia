@@ -1,7 +1,8 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
@@ -277,9 +278,89 @@ struct PendingWaiter {
     signal: Arc<(Mutex<Option<ApprovalOutcome>>, Condvar)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShieldProtectionMode {
+    SoftScrub,
+    HardOs,
+    Disabled,
+}
+
+impl ShieldProtectionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SoftScrub => "soft-scrub",
+            Self::HardOs => "hard-os",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, PolicyGateError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "soft-scrub" | "softscrub" | "soft_scrub" => Ok(Self::SoftScrub),
+            "hard-os" | "hardos" | "hard_os" => Ok(Self::HardOs),
+            "disabled" | "off" => Ok(Self::Disabled),
+            other => Err(PolicyGateError::InvalidConfig(format!(
+                "unsupported shield protection mode '{other}' (expected 'soft-scrub', 'hard-os', or 'disabled')"
+            ))),
+        }
+    }
+
+    pub fn from_global_policy(policy: &GlobalAgentPolicy) -> Self {
+        if policy.os_sandbox_enforce_deny_paths {
+            Self::HardOs
+        } else if policy.secret_shield_enabled {
+            Self::SoftScrub
+        } else {
+            Self::Disabled
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShieldModeStatus {
+    pub mode: String,
+    pub soft_scrub_enabled: bool,
+    pub hard_os_enabled: bool,
+    pub hooks_installed: bool,
+    pub rollback_safe: bool,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetShieldModeParams {
+    pub mode: String,
+    #[serde(default)]
+    pub sync_hooks: Option<bool>,
+    #[serde(default)]
+    pub hooks_target_path: Option<String>,
+    #[serde(default)]
+    pub agent_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedHookRegistryEntry {
+    pub target_path: String,
+    pub agent_id: String,
+    pub hook_events: Vec<String>,
+    pub created_file: bool,
+    pub backup_path: Option<String>,
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedHookRegistry {
+    pub version: u32,
+    pub entries: Vec<ManagedHookRegistryEntry>,
+}
+
 pub type PolicyEventSink = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 
 pub struct AgentPolicyGate {
+    profile_dir: PathBuf,
     conn: Mutex<Connection>,
     global_cache: RwLock<Arc<GlobalAgentPolicy>>,
     project_cache: RwLock<HashMap<String, Arc<ProjectAgentPolicy>>>,
@@ -311,6 +392,11 @@ impl AgentPolicyGate {
                 json TEXT NOT NULL,
                 updated_at_ms INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS shield_mode_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                mode TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS project_policies (
                 project_id TEXT PRIMARY KEY,
                 json TEXT NOT NULL,
@@ -336,6 +422,7 @@ impl AgentPolicyGate {
         )?;
         let initial_global = load_global_policy_from_conn(&conn)?;
         Ok(Self {
+            profile_dir: profile_dir.to_path_buf(),
             conn: Mutex::new(conn),
             global_cache: RwLock::new(Arc::new(initial_global)),
             project_cache: RwLock::new(HashMap::new()),
@@ -345,6 +432,12 @@ impl AgentPolicyGate {
             event_sink: Mutex::new(None),
             recent_violations: Mutex::new(HashMap::new()),
         })
+    }
+
+    pub fn hooks_registry_path(&self) -> PathBuf {
+        self.profile_dir
+            .join("policy-hooks")
+            .join("hooks-registry.json")
     }
 
     pub fn set_event_sink(&self, sink: PolicyEventSink) {
@@ -379,6 +472,7 @@ impl AgentPolicyGate {
         policy.approval_timeout_secs = policy.approval_timeout_secs.clamp(15, 900);
         policy.updated_at_ms = now_ms();
         let json = serde_json::to_string(&policy)?;
+        let derived_mode = ShieldProtectionMode::from_global_policy(&policy);
         {
             let conn = self
                 .conn
@@ -389,11 +483,150 @@ impl AgentPolicyGate {
                  ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at_ms = excluded.updated_at_ms",
                 params![json, policy.updated_at_ms as i64],
             )?;
+            conn.execute(
+                "INSERT INTO shield_mode_state (id, mode, updated_at_ms) VALUES (1, ?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, updated_at_ms = excluded.updated_at_ms",
+                params![derived_mode.as_str(), policy.updated_at_ms as i64],
+            )?;
         }
         if let Ok(mut cache) = self.global_cache.write() {
             *cache = Arc::new(policy.clone());
         }
         Ok(policy)
+    }
+
+    pub fn get_shield_mode(&self) -> Result<ShieldModeStatus, PolicyGateError> {
+        let global = self.get_global_policy()?;
+        let stored_mode: Option<String> = {
+            let conn = self
+                .conn
+                .lock()
+                .map_err(|_| PolicyGateError::LockPoisoned)?;
+            conn.query_row(
+                "SELECT mode FROM shield_mode_state WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?
+        };
+        let mode = stored_mode
+            .as_deref()
+            .and_then(|raw| ShieldProtectionMode::parse(raw).ok())
+            .unwrap_or_else(|| ShieldProtectionMode::from_global_policy(&global));
+
+        let (soft_scrub_enabled, hard_os_enabled) = match mode {
+            ShieldProtectionMode::SoftScrub => (true, false),
+            ShieldProtectionMode::HardOs => (true, true),
+            ShieldProtectionMode::Disabled => (false, false),
+        };
+
+        let registry_path = self.hooks_registry_path();
+        let (hooks_installed, rollback_safe) = inspect_managed_hooks_state(
+            &registry_path,
+            &self
+                .profile_dir
+                .join("policy-hooks")
+                .join("claude-settings.json"),
+            mode,
+        );
+
+        Ok(ShieldModeStatus {
+            mode: mode.as_str().to_owned(),
+            soft_scrub_enabled,
+            hard_os_enabled,
+            hooks_installed,
+            rollback_safe,
+        })
+    }
+
+    pub fn set_shield_mode(
+        &self,
+        params: &SetShieldModeParams,
+    ) -> Result<ShieldModeStatus, PolicyGateError> {
+        let mode = ShieldProtectionMode::parse(&params.mode)?;
+        let mut policy = self.get_global_policy()?;
+        match mode {
+            ShieldProtectionMode::SoftScrub => {
+                policy.secret_shield_enabled = true;
+                policy.os_sandbox_enforce_deny_paths = false;
+                policy.auto_inject_hooks = true;
+            }
+            ShieldProtectionMode::HardOs => {
+                policy.secret_shield_enabled = true;
+                policy.os_sandbox_enforce_deny_paths = true;
+                policy.auto_inject_hooks = true;
+            }
+            ShieldProtectionMode::Disabled => {
+                policy.secret_shield_enabled = false;
+                policy.os_sandbox_enforce_deny_paths = false;
+                policy.auto_inject_hooks = false;
+            }
+        }
+        self.set_global_policy(policy)?;
+
+        let now = now_ms();
+        {
+            let conn = self
+                .conn
+                .lock()
+                .map_err(|_| PolicyGateError::LockPoisoned)?;
+            conn.execute(
+                "INSERT INTO shield_mode_state (id, mode, updated_at_ms) VALUES (1, ?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, updated_at_ms = excluded.updated_at_ms",
+                params![mode.as_str(), now as i64],
+            )?;
+        }
+
+        let registry_path = self.hooks_registry_path();
+        if mode == ShieldProtectionMode::Disabled {
+            let registry = load_managed_hook_registry(&registry_path).unwrap_or_default();
+            for entry in registry.entries {
+                let _ = rollback_harpia_hooks_safely(Path::new(&entry.target_path), &registry_path);
+            }
+            if let Some(ref custom_target) = params.hooks_target_path {
+                let trimmed = custom_target.trim();
+                if !trimmed.is_empty() {
+                    let _ = rollback_harpia_hooks_safely(Path::new(trimmed), &registry_path)?;
+                }
+            }
+            let runtime_claude_settings = self
+                .profile_dir
+                .join("policy-hooks")
+                .join("claude-settings.json");
+            if runtime_claude_settings.is_file() {
+                let _ = fs::remove_file(&runtime_claude_settings);
+            }
+        } else {
+            let agent_id = params
+                .agent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("claude");
+            if let Some(ref custom_target) = params.hooks_target_path {
+                let trimmed = custom_target.trim();
+                if !trimmed.is_empty() {
+                    let bin = resolve_harpia_hook_bin();
+                    let _ = merge_harpia_hooks_safely(
+                        Path::new(trimmed),
+                        agent_id,
+                        &bin,
+                        &registry_path,
+                    )?;
+                }
+            } else if params.sync_hooks.unwrap_or(false)
+                && let Some(default_target) = default_hook_target_path(agent_id)
+            {
+                let bin = resolve_harpia_hook_bin();
+                let _ = merge_harpia_hooks_safely(&default_target, agent_id, &bin, &registry_path)?;
+            }
+        }
+
+        let status = self.get_shield_mode()?;
+        if let Ok(payload) = serde_json::to_value(&status) {
+            self.emit("policy.shield.modeChanged", payload);
+        }
+        Ok(status)
     }
 
     fn get_project_policy_arc(
@@ -1818,26 +2051,33 @@ fn evaluate_policy_hits(
                 }
             }
             PolicyRuleKind::ShellVerb => {
-                if let Some(parsed) = parsed_shell.as_ref()
-                    && let Some(matched) =
-                        match_shell_verb_parsed(parsed, &rule.verbs, &rule.exempt_if)
-                {
-                    let allowed_by_explicit = rule.action == PolicyAction::Ask
-                        && shell_segment_matches_allow_rules(&matched, &explicit_allow_shell_rules);
-                    if !allowed_by_explicit {
-                        rule_matches.push(matched);
+                if let Some(parsed) = parsed_shell.as_ref() {
+                    for matched in match_shell_verb_parsed_all(parsed, &rule.verbs, &rule.exempt_if)
+                    {
+                        let allowed_by_explicit = rule.action == PolicyAction::Ask
+                            && shell_segment_matches_allow_rules(
+                                &matched,
+                                &explicit_allow_shell_rules,
+                            );
+                        if !allowed_by_explicit {
+                            rule_matches.push(matched);
+                        }
                     }
                 }
             }
             PolicyRuleKind::ShellRegex => {
                 if let Some(parsed) = parsed_shell.as_ref()
                     && let Some(pat) = rule.pattern.as_deref().filter(|s| !s.is_empty())
-                    && let Some(matched) = match_shell_regex_parsed(parsed, pat, &rule.exempt_if)
                 {
-                    let allowed_by_explicit = rule.action == PolicyAction::Ask
-                        && shell_segment_matches_allow_rules(&matched, &explicit_allow_shell_rules);
-                    if !allowed_by_explicit {
-                        rule_matches.push(matched);
+                    for matched in match_shell_regex_parsed_all(parsed, pat, &rule.exempt_if) {
+                        let allowed_by_explicit = rule.action == PolicyAction::Ask
+                            && shell_segment_matches_allow_rules(
+                                &matched,
+                                &explicit_allow_shell_rules,
+                            );
+                        if !allowed_by_explicit {
+                            rule_matches.push(matched);
+                        }
                     }
                 }
             }
@@ -3239,7 +3479,17 @@ impl ParsedShellCommand {
         let mut segments = Vec::with_capacity(raw_segments.len());
         let mut write_targets = Vec::new();
         for seg in raw_segments {
-            let tokens = shell_tokens(&seg);
+            let trimmed_group = seg
+                .trim()
+                .trim_start_matches(['(', '{'])
+                .trim_end_matches([')', '}'])
+                .trim();
+            let effective_seg = if trimmed_group.is_empty() {
+                seg.as_str()
+            } else {
+                trimmed_group
+            };
+            let tokens = shell_tokens(effective_seg);
             let clean: Vec<String> = tokens
                 .iter()
                 .map(|t| unquote_shell_word(t))
@@ -3351,90 +3601,113 @@ fn segment_is_exempt(segment: &str, exempt_if: &[String]) -> bool {
     exempt_if.iter().any(|pat| regex_is_match(pat, segment))
 }
 
-fn match_shell_verb_parsed(
+fn segment_matches_verb_spec(seg: &ParsedSegment, verbs: &[String], exempt_if: &[String]) -> bool {
+    let Some(ref prog) = seg.prog else {
+        return false;
+    };
+    if !exempt_if.is_empty() && segment_is_exempt(&seg.raw, exempt_if) {
+        return false;
+    }
+    for verb_spec in verbs {
+        let mut parts = verb_spec.split_whitespace();
+        let Some(first_part) = parts.next() else {
+            continue;
+        };
+        if !first_part.split('|').any(|p| p.eq_ignore_ascii_case(prog)) {
+            continue;
+        }
+        let mut matched_all = true;
+        for (offset, part) in parts.enumerate() {
+            let Some(actual) = seg.rest_words.get(offset) else {
+                matched_all = false;
+                break;
+            };
+            if !part.split('|').any(|a| a.eq_ignore_ascii_case(actual)) {
+                matched_all = false;
+                break;
+            }
+        }
+        if matched_all {
+            return true;
+        }
+    }
+    false
+}
+
+fn match_shell_verb_parsed_all(
     parsed: &ParsedShellCommand,
     verbs: &[String],
     exempt_if: &[String],
-) -> Option<String> {
+) -> Vec<String> {
+    let mut matches = Vec::new();
+    let mut seen = std::collections::HashSet::<String>::new();
     for seg in &parsed.segments {
-        let Some(ref prog) = seg.prog else {
-            continue;
-        };
-        if !exempt_if.is_empty() && segment_is_exempt(&seg.raw, exempt_if) {
-            continue;
-        }
-        for verb_spec in verbs {
-            let mut parts = verb_spec.split_whitespace();
-            let Some(first_part) = parts.next() else {
-                continue;
-            };
-            if !first_part.split('|').any(|p| p.eq_ignore_ascii_case(prog)) {
-                continue;
-            }
-            let mut matched_all = true;
-            for (offset, part) in parts.enumerate() {
-                let Some(actual) = seg.rest_words.get(offset) else {
-                    matched_all = false;
-                    break;
-                };
-                if !part.split('|').any(|a| a.eq_ignore_ascii_case(actual)) {
-                    matched_all = false;
-                    break;
-                }
-            }
-            if matched_all {
-                return Some(seg.raw.clone());
-            }
+        if segment_matches_verb_spec(seg, verbs, exempt_if) && seen.insert(seg.raw.clone()) {
+            matches.push(seg.raw.clone());
         }
     }
-    None
+    matches
 }
 
-fn match_shell_verb_rule(cmd: &str, verbs: &[String], exempt_if: &[String]) -> Option<String> {
-    let parsed = ParsedShellCommand::parse(cmd);
-    match_shell_verb_parsed(&parsed, verbs, exempt_if)
+fn segment_matches_regex_matcher(
+    seg: &ParsedSegment,
+    matcher: &RegexMatcher,
+    exempt_if: &[String],
+) -> bool {
+    if !exempt_if.is_empty() && segment_is_exempt(&seg.raw, exempt_if) {
+        return false;
+    }
+    if regex_matcher_is_match(matcher, &seg.raw)
+        || (seg.unquoted != seg.raw && regex_matcher_is_match(matcher, &seg.unquoted))
+    {
+        return true;
+    }
+    if let Some(ref norm_git) = seg.normalized_git
+        && (exempt_if.is_empty() || !segment_is_exempt(norm_git, exempt_if))
+        && regex_matcher_is_match(matcher, norm_git)
+    {
+        return true;
+    }
+    false
 }
 
-fn match_shell_regex_parsed(
+fn match_shell_regex_parsed_all(
     parsed: &ParsedShellCommand,
     pattern: &str,
     exempt_if: &[String],
-) -> Option<String> {
-    let matcher = compiled_regex(pattern)?;
-    // Check full pipelines first so pipe-spanning rules like `curl ... | bash` match intact.
+) -> Vec<String> {
+    let Some(matcher) = compiled_regex(pattern) else {
+        return Vec::new();
+    };
+    let mut matches = Vec::new();
+    let mut seen = std::collections::HashSet::<String>::new();
+
+    for seg in &parsed.segments {
+        if segment_matches_regex_matcher(seg, &matcher, exempt_if) && seen.insert(seg.raw.clone()) {
+            matches.push(seg.raw.clone());
+        }
+    }
+
+    // Check multi-stage pipelines so pipe-spanning rules like `curl ... | bash` match intact,
+    // while avoiding duplicate pipeline hits when an individual stage already matched.
     for pipe in &parsed.pipelines {
+        let stages = split_pipeline_into_segments(&pipe.raw);
+        if stages.len() <= 1 {
+            continue;
+        }
         if !exempt_if.is_empty() && segment_is_exempt(&pipe.raw, exempt_if) {
             continue;
         }
-        if regex_matcher_is_match(&matcher, &pipe.raw)
-            || (pipe.unquoted != pipe.raw && regex_matcher_is_match(&matcher, &pipe.unquoted))
+        if (regex_matcher_is_match(&matcher, &pipe.raw)
+            || (pipe.unquoted != pipe.raw && regex_matcher_is_match(&matcher, &pipe.unquoted)))
+            && !stages.iter().any(|s| seen.contains(s))
+            && seen.insert(pipe.raw.clone())
         {
-            return Some(pipe.raw.clone());
+            matches.push(pipe.raw.clone());
         }
     }
-    // Check individual unwrapped segments and git-flag-normalized segments (catches `git -C /repo reset --hard`).
-    for seg in &parsed.segments {
-        if !exempt_if.is_empty() && segment_is_exempt(&seg.raw, exempt_if) {
-            continue;
-        }
-        if regex_matcher_is_match(&matcher, &seg.raw)
-            || (seg.unquoted != seg.raw && regex_matcher_is_match(&matcher, &seg.unquoted))
-        {
-            return Some(seg.raw.clone());
-        }
-        if let Some(ref norm_git) = seg.normalized_git
-            && (exempt_if.is_empty() || !segment_is_exempt(norm_git, exempt_if))
-            && regex_matcher_is_match(&matcher, norm_git)
-        {
-            return Some(seg.raw.clone());
-        }
-    }
-    None
-}
 
-fn match_shell_regex_rule(cmd: &str, pattern: &str, exempt_if: &[String]) -> Option<String> {
-    let parsed = ParsedShellCommand::parse(cmd);
-    match_shell_regex_parsed(&parsed, pattern, exempt_if)
+    matches
 }
 
 fn validate_global_policy(policy: &GlobalAgentPolicy) -> Result<(), PolicyGateError> {
@@ -3902,15 +4175,120 @@ harpia policy request --op write --path SUMMARY.md --reason "Save architecture s
     }
 }
 
-/// Resolves the best `harpia` binary command for generated hook files.
-/// Uses the running executable when it is named `harpia` (or `harpia.exe`), otherwise `"harpia"`.
+/// Resolves the `harpia` CLI binary command for generated hook files.
+/// Never returns a GUI Desktop binary (`harpia-desktop`, `harpia-preview`, `Harpia`,
+/// or a macOS `.app/Contents/MacOS/Harpia*` executable).
 pub fn resolve_harpia_hook_bin() -> String {
-    if let Ok(exe) = std::env::current_exe()
+    let env_override = std::env::var("HARPIA_CLI_BIN").ok();
+    let current_exe = std::env::current_exe().ok();
+    let path_env = std::env::var_os("PATH");
+    resolve_harpia_hook_bin_with(
+        env_override.as_deref(),
+        current_exe.as_deref(),
+        path_env.as_deref(),
+    )
+}
+
+fn is_inside_macos_app_bundle(path: &Path) -> bool {
+    let norm = to_posix(path).to_ascii_lowercase();
+    norm.contains(".app/contents/macos/")
+}
+
+fn is_gui_binary_path(path: &Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let lower = stem.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "harpia-desktop" | "harpia-preview" | "harpia-dev" | "harpia-studio"
+    ) {
+        return true;
+    }
+    if stem == "Harpia" || stem.starts_with("Harpia ") || stem.starts_with("Harpia-") {
+        return true;
+    }
+    if is_inside_macos_app_bundle(path) && lower != "harpia-cli" && lower.starts_with("harpia") {
+        return true;
+    }
+    false
+}
+
+fn is_same_executable_path(a: &Path, b: &Path) -> bool {
+    if a == b || lexical_normalize(a) == lexical_normalize(b) {
+        return true;
+    }
+    if let (Ok(ca), Ok(cb)) = (fs::canonicalize(a), fs::canonicalize(b))
+        && ca == cb
+    {
+        return true;
+    }
+    false
+}
+
+fn cli_binary_candidate_names() -> &'static [&'static str] {
+    #[cfg(windows)]
+    {
+        &["harpia-cli.exe", "harpia.exe"]
+    }
+    #[cfg(not(windows))]
+    {
+        &["harpia-cli", "harpia"]
+    }
+}
+
+fn resolve_harpia_hook_bin_with(
+    env_override: Option<&str>,
+    current_exe: Option<&Path>,
+    path_env: Option<&std::ffi::OsStr>,
+) -> String {
+    if let Some(raw) = env_override.map(str::trim).filter(|s| !s.is_empty()) {
+        let cand = Path::new(raw);
+        if !is_gui_binary_path(cand) {
+            return raw.to_owned();
+        }
+    }
+
+    let current_is_gui =
+        current_exe.is_some_and(|exe| is_gui_binary_path(exe) || is_inside_macos_app_bundle(exe));
+
+    if let Some(exe) = current_exe
+        && let Some(parent) = exe.parent()
+    {
+        for name in cli_binary_candidate_names() {
+            let sibling = parent.join(name);
+            if sibling.is_file()
+                && !is_gui_binary_path(&sibling)
+                && !is_same_executable_path(&sibling, exe)
+            {
+                return sibling.display().to_string();
+            }
+        }
+    }
+
+    if let Some(exe) = current_exe
+        && !current_is_gui
         && let Some(stem) = exe.file_stem().and_then(|s| s.to_str())
-        && stem.eq_ignore_ascii_case("harpia")
+        && (stem == "harpia" || stem.eq_ignore_ascii_case("harpia-cli"))
     {
         return exe.display().to_string();
     }
+
+    if let Some(path_os) = path_env {
+        for dir in std::env::split_paths(path_os) {
+            for name in cli_binary_candidate_names() {
+                let cand = dir.join(name);
+                if cand.is_file()
+                    && !is_gui_binary_path(&cand)
+                    && !(current_is_gui
+                        && current_exe.is_some_and(|exe| is_same_executable_path(&cand, exe)))
+                {
+                    return cand.display().to_string();
+                }
+            }
+        }
+    }
+
     "harpia".to_owned()
 }
 
@@ -4194,16 +4572,466 @@ fn load_json_object_with_backup(
     Ok((obj, Some(bak.display().to_string())))
 }
 
+fn write_atomic_file_0600(path: &Path, bytes: &[u8]) -> Result<(), PolicyGateError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| PolicyGateError::CreateDir(parent.to_path_buf(), e))?;
+
+    let tmp = parent.join(format!(
+        ".harpia-hooks-tmp-{}-{}",
+        std::process::id(),
+        Uuid::new_v4().simple()
+    ));
+
+    let res = (|| -> std::io::Result<()> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+        }
+        fs::rename(&tmp, path)?;
+        #[cfg(unix)]
+        {
+            if let Ok(d) = fs::File::open(parent) {
+                let _ = d.sync_all();
+            }
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = res {
+        let _ = fs::remove_file(&tmp);
+        return Err(PolicyGateError::Io(path.to_path_buf(), err));
+    }
+    Ok(())
+}
+
 fn write_json_object(
     path: &Path,
     obj: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), PolicyGateError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| PolicyGateError::CreateDir(parent.to_path_buf(), e))?;
-    }
     let bytes = serde_json::to_vec_pretty(&serde_json::Value::Object(obj.clone()))?;
-    fs::write(path, bytes).map_err(|e| PolicyGateError::Io(path.to_path_buf(), e))
+    write_atomic_file_0600(path, &bytes)
+}
+
+fn default_hook_target_path(agent_id: &str) -> Option<PathBuf> {
+    let home = user_home_dir()?;
+    match agent_id.trim().to_ascii_lowercase().as_str() {
+        "cursor" => Some(home.join(".cursor/hooks.json")),
+        "gemini" => Some(home.join(".gemini/settings.json")),
+        _ => Some(home.join(".claude/settings.json")),
+    }
+}
+
+fn is_harpia_hook_command(cmd: &str) -> bool {
+    cmd.contains("policy hook --agent ")
+        || (cmd.contains("policy hook") && cmd.to_ascii_lowercase().contains("harpia"))
+}
+
+fn json_object_has_harpia_hook(root: &serde_json::Map<String, serde_json::Value>) -> bool {
+    let Some(hooks) = root.get("hooks").and_then(|v| v.as_object()) else {
+        return false;
+    };
+    for val in hooks.values() {
+        let Some(entries) = val.as_array() else {
+            continue;
+        };
+        for item in entries {
+            if let Some(cmd) = item.get("command").and_then(|v| v.as_str())
+                && is_harpia_hook_command(cmd)
+            {
+                return true;
+            }
+            if let Some(inner_hooks) = item.get("hooks").and_then(|v| v.as_array()) {
+                for inner in inner_hooks {
+                    if let Some(cmd) = inner.get("command").and_then(|v| v.as_str())
+                        && is_harpia_hook_command(cmd)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn load_managed_hook_registry(
+    registry_path: &Path,
+) -> Result<ManagedHookRegistry, PolicyGateError> {
+    if !registry_path.is_file() {
+        return Ok(ManagedHookRegistry {
+            version: 1,
+            entries: Vec::new(),
+        });
+    }
+    let raw = fs::read_to_string(registry_path)
+        .map_err(|e| PolicyGateError::Io(registry_path.to_path_buf(), e))?;
+    let mut parsed: ManagedHookRegistry = serde_json::from_str(&raw)?;
+    if parsed.version == 0 {
+        parsed.version = 1;
+    }
+    Ok(parsed)
+}
+
+fn save_managed_hook_registry(
+    registry_path: &Path,
+    registry: &ManagedHookRegistry,
+) -> Result<(), PolicyGateError> {
+    let bytes = serde_json::to_vec_pretty(registry)?;
+    write_atomic_file_0600(registry_path, &bytes)
+}
+
+fn inspect_managed_hooks_state(
+    registry_path: &Path,
+    runtime_claude_settings: &Path,
+    mode: ShieldProtectionMode,
+) -> (bool, bool) {
+    let registry = match load_managed_hook_registry(registry_path) {
+        Ok(reg) => reg,
+        Err(_) => return (false, false),
+    };
+
+    let mut installed = false;
+    let mut rollback_safe = true;
+
+    for entry in &registry.entries {
+        let path = Path::new(&entry.target_path);
+        if !path.is_file() {
+            continue;
+        }
+        match fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|val| val.as_object().cloned())
+        {
+            Some(obj) => {
+                if json_object_has_harpia_hook(&obj) {
+                    installed = true;
+                }
+            }
+            None => {
+                rollback_safe = false;
+            }
+        }
+    }
+
+    if !installed && mode != ShieldProtectionMode::Disabled && runtime_claude_settings.is_file() {
+        installed = true;
+    }
+
+    (installed, rollback_safe)
+}
+
+fn infer_hook_agent_kind(target_path: &Path, agent_id: &str) -> String {
+    let norm = agent_id.trim().to_ascii_lowercase();
+    if matches!(norm.as_str(), "claude" | "cursor" | "gemini") {
+        return norm;
+    }
+    let fname = target_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if fname == "hooks.json" {
+        "cursor".to_owned()
+    } else {
+        "claude".to_owned()
+    }
+}
+
+/// Non-destructively merges Harpia-managed policy hook entries into a `settings.json` or
+/// `hooks.json` file, preserving EVERY non-Harpia hook and setting intact, writing atomically
+/// with `0o600` permissions, and recording the target in `registry_path` for safe rollback.
+pub fn merge_harpia_hooks_safely(
+    target_path: &Path,
+    agent_id: &str,
+    harpia_bin: &str,
+    registry_path: &Path,
+) -> Result<PolicyHookInstallResult, PolicyGateError> {
+    let norm_agent = infer_hook_agent_kind(target_path, agent_id);
+    let quoted_bin = shell_quote_bin(harpia_bin);
+    let existed = target_path.is_file();
+    let (mut root, backup_path) = load_json_object_with_backup(target_path)?;
+
+    let mut hook_events = Vec::new();
+    let mut already_installed = false;
+
+    if norm_agent == "cursor" {
+        let cmd = format!("{quoted_bin} policy hook --agent cursor");
+        root.entry("version")
+            .or_insert_with(|| serde_json::json!(1));
+        let hooks = root
+            .entry("hooks")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+            .ok_or_else(|| {
+                PolicyGateError::InvalidConfig(format!(
+                    "'hooks' in '{}' is not a JSON object",
+                    target_path.display()
+                ))
+            })?;
+
+        let mut all_present = true;
+        for event in ["beforeShellExecution", "beforeFileWrite"] {
+            hook_events.push(event.to_owned());
+            let arr = hooks
+                .entry(event)
+                .or_insert_with(|| serde_json::json!([]))
+                .as_array_mut()
+                .ok_or_else(|| {
+                    PolicyGateError::InvalidConfig(format!(
+                        "'hooks.{event}' in '{}' is not an array",
+                        target_path.display()
+                    ))
+                })?;
+
+            let mut replaced = false;
+            for item in arr.iter_mut() {
+                if let Some(existing_cmd) = item.get("command").and_then(|v| v.as_str())
+                    && is_harpia_hook_command(existing_cmd)
+                {
+                    if existing_cmd != cmd
+                        && let Some(obj) = item.as_object_mut()
+                    {
+                        obj.insert("command".to_owned(), serde_json::json!(cmd));
+                        all_present = false;
+                    }
+                    replaced = true;
+                    break;
+                }
+            }
+            if !replaced {
+                arr.push(serde_json::json!({ "command": cmd }));
+                all_present = false;
+            }
+        }
+        already_installed = all_present;
+    } else {
+        let (hook_event, timeout_val) = if norm_agent == "gemini" {
+            ("BeforeTool", serde_json::json!(200_000))
+        } else {
+            ("PreToolUse", serde_json::json!(200))
+        };
+        hook_events.push(hook_event.to_owned());
+        let cmd = format!("{quoted_bin} policy hook --agent {norm_agent}");
+        let hooks = root
+            .entry("hooks")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+            .ok_or_else(|| {
+                PolicyGateError::InvalidConfig(format!(
+                    "'hooks' in '{}' is not a JSON object",
+                    target_path.display()
+                ))
+            })?;
+        let entries = hooks
+            .entry(hook_event)
+            .or_insert_with(|| serde_json::json!([]))
+            .as_array_mut()
+            .ok_or_else(|| {
+                PolicyGateError::InvalidConfig(format!(
+                    "'hooks.{hook_event}' in '{}' is not an array",
+                    target_path.display()
+                ))
+            })?;
+
+        let mut found_exact = false;
+        let mut updated_existing = false;
+        for item in entries.iter_mut() {
+            if let Some(inner_arr) = item.get_mut("hooks").and_then(|v| v.as_array_mut()) {
+                for inner in inner_arr.iter_mut() {
+                    if let Some(existing_cmd) = inner.get("command").and_then(|v| v.as_str())
+                        && is_harpia_hook_command(existing_cmd)
+                    {
+                        if existing_cmd == cmd {
+                            found_exact = true;
+                        } else if let Some(inner_obj) = inner.as_object_mut() {
+                            inner_obj.insert("command".to_owned(), serde_json::json!(cmd));
+                            inner_obj.insert("timeout".to_owned(), timeout_val.clone());
+                            updated_existing = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            if found_exact || updated_existing {
+                break;
+            }
+        }
+
+        if found_exact {
+            already_installed = true;
+        } else if !updated_existing {
+            entries.push(serde_json::json!({
+                "matcher": ".*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": cmd,
+                        "timeout": timeout_val
+                    }
+                ]
+            }));
+        }
+    }
+
+    if !already_installed {
+        write_json_object(target_path, &root)?;
+    }
+
+    let mut registry = load_managed_hook_registry(registry_path)?;
+    let target_key = target_path.display().to_string();
+    let now = now_ms();
+    if let Some(existing_entry) = registry
+        .entries
+        .iter_mut()
+        .find(|e| e.target_path == target_key)
+    {
+        existing_entry.agent_id = norm_agent.clone();
+        existing_entry.hook_events = hook_events;
+        existing_entry.updated_at_ms = now;
+        if existing_entry.backup_path.is_none() {
+            existing_entry.backup_path = backup_path.clone();
+        }
+    } else {
+        registry.entries.push(ManagedHookRegistryEntry {
+            target_path: target_key.clone(),
+            agent_id: norm_agent.clone(),
+            hook_events,
+            created_file: !existed,
+            backup_path: backup_path.clone(),
+            updated_at_ms: now,
+        });
+    }
+    save_managed_hook_registry(registry_path, &registry)?;
+
+    Ok(PolicyHookInstallResult {
+        agent_id: norm_agent,
+        target_path: target_key.clone(),
+        backup_path: if already_installed { None } else { backup_path },
+        already_installed,
+        message: if already_installed {
+            format!("Harpia policy hook is already installed in {target_key}")
+        } else {
+            format!("Safely merged Harpia policy hook into {target_key}")
+        },
+    })
+}
+
+/// Safely removes ONLY Harpia-managed hook entries from `target_path` while preserving all user
+/// hooks and settings intact, updating `registry_path` atomically (`0o600`).
+pub fn rollback_harpia_hooks_safely(
+    target_path: &Path,
+    registry_path: &Path,
+) -> Result<bool, PolicyGateError> {
+    let mut registry = load_managed_hook_registry(registry_path)?;
+    let target_key = target_path.display().to_string();
+    let reg_idx = registry
+        .entries
+        .iter()
+        .position(|e| e.target_path == target_key);
+    let created_file = reg_idx.is_some_and(|i| registry.entries[i].created_file);
+
+    let mut removed_any = false;
+
+    if target_path.is_file() {
+        let raw = fs::read_to_string(target_path)
+            .map_err(|e| PolicyGateError::Io(target_path.to_path_buf(), e))?;
+        let val: serde_json::Value = serde_json::from_str(&raw)?;
+        let mut root = val.as_object().cloned().ok_or_else(|| {
+            PolicyGateError::InvalidConfig(format!(
+                "'{}' is not a JSON object",
+                target_path.display()
+            ))
+        })?;
+
+        let mut remove_hooks_key = false;
+        if let Some(hooks_obj) = root.get_mut("hooks").and_then(|v| v.as_object_mut()) {
+            let mut empty_events_to_remove = Vec::new();
+            for (event_name, event_val) in hooks_obj.iter_mut() {
+                let Some(arr) = event_val.as_array_mut() else {
+                    continue;
+                };
+                let mut event_modified = false;
+                let mut kept = Vec::with_capacity(arr.len());
+                for mut item in arr.drain(..) {
+                    if let Some(cmd) = item.get("command").and_then(|v| v.as_str())
+                        && is_harpia_hook_command(cmd)
+                    {
+                        event_modified = true;
+                        removed_any = true;
+                        continue;
+                    }
+                    if let Some(inner_arr) = item.get_mut("hooks").and_then(|v| v.as_array_mut()) {
+                        let before_len = inner_arr.len();
+                        inner_arr.retain(|inner| {
+                            let is_harpia = inner
+                                .get("command")
+                                .and_then(|v| v.as_str())
+                                .is_some_and(is_harpia_hook_command);
+                            !is_harpia
+                        });
+                        if inner_arr.len() < before_len {
+                            event_modified = true;
+                            removed_any = true;
+                            if inner_arr.is_empty() {
+                                continue;
+                            }
+                        }
+                    }
+                    kept.push(item);
+                }
+                *arr = kept;
+                if event_modified && arr.is_empty() {
+                    empty_events_to_remove.push(event_name.clone());
+                }
+            }
+            for ev in empty_events_to_remove {
+                hooks_obj.remove(&ev);
+            }
+            if removed_any && hooks_obj.is_empty() {
+                remove_hooks_key = true;
+            }
+        }
+
+        if remove_hooks_key {
+            root.remove("hooks");
+        }
+
+        if removed_any {
+            let only_cursor_version = root.len() == 1
+                && root
+                    .get("version")
+                    .and_then(serde_json::Value::as_u64)
+                    .is_some();
+            if created_file && (root.is_empty() || only_cursor_version) {
+                let _ = fs::remove_file(target_path);
+            } else {
+                write_json_object(target_path, &root)?;
+            }
+        }
+    }
+
+    if let Some(idx) = reg_idx {
+        registry.entries.remove(idx);
+        save_managed_hook_registry(registry_path, &registry)?;
+    }
+
+    Ok(removed_any)
 }
 
 /// Resolves concrete existing filesystem paths that should be mounted read-only at the OS sandbox
@@ -4486,25 +5314,62 @@ fn build_permanent_allow_rule(
     }
 }
 
-fn shell_segment_matches_allow_rules(segment: &str, allow_rules: &[&PolicyRule]) -> bool {
-    if allow_rules.is_empty() {
-        return false;
-    }
+fn single_segment_matches_allow_rules(seg: &ParsedSegment, allow_rules: &[&PolicyRule]) -> bool {
     for rule in allow_rules {
         match rule.kind {
             PolicyRuleKind::ShellVerb => {
-                if match_shell_verb_rule(segment, &rule.verbs, &rule.exempt_if).is_some() {
+                if segment_matches_verb_spec(seg, &rule.verbs, &rule.exempt_if) {
                     return true;
                 }
             }
             PolicyRuleKind::ShellRegex => {
                 if let Some(pat) = rule.pattern.as_deref().filter(|s| !s.is_empty())
-                    && match_shell_regex_rule(segment, pat, &rule.exempt_if).is_some()
+                    && let Some(matcher) = compiled_regex(pat)
+                    && segment_matches_regex_matcher(seg, &matcher, &rule.exempt_if)
                 {
                     return true;
                 }
             }
             _ => {}
+        }
+    }
+    false
+}
+
+fn shell_segment_matches_allow_rules(segment: &str, allow_rules: &[&PolicyRule]) -> bool {
+    if allow_rules.is_empty() {
+        return false;
+    }
+    let parsed = ParsedShellCommand::parse(segment);
+    if parsed.segments.is_empty() {
+        return false;
+    }
+    // Every parsed segment (including subshells, compound chains, and piped stages) must be
+    // individually covered by an explicit Allow rule.
+    if parsed
+        .segments
+        .iter()
+        .all(|seg| single_segment_matches_allow_rules(seg, allow_rules))
+    {
+        return true;
+    }
+    // Allow an exact, anchored `^...$` ShellRegex rule for a single pure pipeline (no `;`, `&&`,
+    // `||`, newlines, or subshells) so "Always allow" on a specific pipe command still works.
+    if parsed.pipelines.len() == 1
+        && parsed.segments.len() > 1
+        && extract_subshells(segment).is_empty()
+    {
+        let trimmed = segment.trim();
+        for rule in allow_rules {
+            if rule.kind == PolicyRuleKind::ShellRegex
+                && let Some(pat) = rule.pattern.as_deref().map(str::trim)
+                && pat.starts_with('^')
+                && pat.ends_with('$')
+                && (rule.exempt_if.is_empty() || !segment_is_exempt(trimmed, &rule.exempt_if))
+                && regex_is_match(pat, trimmed)
+            {
+                return true;
+            }
         }
     }
     false
@@ -5351,6 +6216,264 @@ mod tests {
         assert!(write_elapsed < Duration::from_secs(2));
         assert!(bash_elapsed < Duration::from_secs(2));
         assert!(ask_elapsed < Duration::from_secs(2));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compound_shell_commands_are_not_bypassed_by_first_segment_allow_rule() {
+        let mut global = default_global_agent_policy();
+        global.custom_rules.push(PolicyRule {
+            id: "allow-git-status".to_owned(),
+            name: "Allow git status".to_owned(),
+            description: String::new(),
+            enabled: true,
+            critical: false,
+            action: PolicyAction::Allow,
+            kind: PolicyRuleKind::ShellVerb,
+            ops: vec![PolicyOperation::Exec],
+            paths: vec![],
+            exempt_paths: vec![],
+            verbs: vec!["git status".to_owned()],
+            pattern: None,
+            exempt_if: vec![],
+            tool_names: vec![],
+            message: String::new(),
+        });
+        global.custom_rules.push(PolicyRule {
+            id: "ask-git-or-rm".to_owned(),
+            name: "Ask on git or rm".to_owned(),
+            description: String::new(),
+            enabled: true,
+            critical: false,
+            action: PolicyAction::Ask,
+            kind: PolicyRuleKind::ShellVerb,
+            ops: vec![PolicyOperation::Exec],
+            paths: vec![],
+            exempt_paths: vec![],
+            verbs: vec!["git".to_owned(), "rm".to_owned()],
+            pattern: None,
+            exempt_if: vec![],
+            tool_names: vec![],
+            message: "Approval required for git or rm.".to_owned(),
+        });
+
+        // Standalone `git status` is allowed by the explicit Allow rule.
+        let benign = evaluate_policy_pure(
+            &global,
+            None,
+            &mk_req(PolicyOperation::Exec, None, Some("git status")),
+            None,
+        );
+        assert!(benign.allowed, "standalone git status should be allowed");
+
+        // Every compound operator / subshell chaining `rm -rf /tmp/foo` must still require Ask.
+        for cmd in [
+            "git status && rm -rf /tmp/foo",
+            "git status || rm -rf /tmp/foo",
+            "git status; rm -rf /tmp/foo",
+            "git status | rm -rf /tmp/foo",
+            "git status\nrm -rf /tmp/foo",
+            "git status $(rm -rf /tmp/foo)",
+            "git status `rm -rf /tmp/foo`",
+            "git status && (rm -rf /tmp/foo)",
+        ] {
+            let dec = evaluate_policy_pure(
+                &global,
+                None,
+                &mk_req(PolicyOperation::Exec, None, Some(cmd)),
+                None,
+            );
+            assert_eq!(
+                dec.decision,
+                PolicyDecisionKind::Ask,
+                "compound command `{cmd}` must NOT be allowed by first-segment allow rule"
+            );
+        }
+
+        // Unanchored ShellRegex Allow rule must also fail closed on piped/compound commands.
+        let mut regex_global = default_global_agent_policy();
+        regex_global.custom_rules.push(PolicyRule {
+            id: "allow-git-status-re".to_owned(),
+            name: "Allow git status regex".to_owned(),
+            description: String::new(),
+            enabled: true,
+            critical: false,
+            action: PolicyAction::Allow,
+            kind: PolicyRuleKind::ShellRegex,
+            ops: vec![PolicyOperation::Exec],
+            paths: vec![],
+            exempt_paths: vec![],
+            verbs: vec![],
+            pattern: Some(r"git\s+status".to_owned()),
+            exempt_if: vec![],
+            tool_names: vec![],
+            message: String::new(),
+        });
+        regex_global.custom_rules.push(PolicyRule {
+            id: "ask-rm-re".to_owned(),
+            name: "Ask on rm -rf".to_owned(),
+            description: String::new(),
+            enabled: true,
+            critical: false,
+            action: PolicyAction::Ask,
+            kind: PolicyRuleKind::ShellRegex,
+            ops: vec![PolicyOperation::Exec],
+            paths: vec![],
+            exempt_paths: vec![],
+            verbs: vec![],
+            pattern: Some(r"\brm\s+-rf\b".to_owned()),
+            exempt_if: vec![],
+            tool_names: vec![],
+            message: "Approval required for rm -rf.".to_owned(),
+        });
+        let piped = evaluate_policy_pure(
+            &regex_global,
+            None,
+            &mk_req(
+                PolicyOperation::Exec,
+                None,
+                Some("git status | rm -rf /tmp/foo"),
+            ),
+            None,
+        );
+        assert_eq!(piped.decision, PolicyDecisionKind::Ask);
+    }
+
+    #[test]
+    fn resolve_harpia_hook_bin_never_selects_desktop_gui_binary() {
+        let dir = std::env::temp_dir().join(format!("harpia-hook-bin-{}", Uuid::new_v4()));
+        let bin_dir = dir.join("bin");
+        let path_dir = dir.join("path");
+        let app_macos = dir.join("Harpia.app/Contents/MacOS");
+        assert!(fs::create_dir_all(&bin_dir).is_ok());
+        assert!(fs::create_dir_all(&path_dir).is_ok());
+        assert!(fs::create_dir_all(&app_macos).is_ok());
+
+        let desktop_exe = bin_dir.join("harpia-desktop");
+        assert!(fs::write(&desktop_exe, b"gui").is_ok());
+        let macos_gui = app_macos.join("Harpia");
+        assert!(fs::write(&macos_gui, b"gui").is_ok());
+        let macos_legacy_gui = app_macos.join("harpia");
+        assert!(fs::write(&macos_legacy_gui, b"gui").is_ok());
+
+        // Without sibling or PATH CLI, falls back to "harpia" and NEVER returns harpia-desktop or .app GUI.
+        assert_eq!(
+            resolve_harpia_hook_bin_with(None, Some(&desktop_exe), None),
+            "harpia"
+        );
+        assert_eq!(
+            resolve_harpia_hook_bin_with(None, Some(&macos_gui), None),
+            "harpia"
+        );
+        assert_eq!(
+            resolve_harpia_hook_bin_with(None, Some(&macos_legacy_gui), None),
+            "harpia"
+        );
+
+        // Rejects GUI binary even when passed via HARPIA_CLI_BIN env override.
+        assert_eq!(
+            resolve_harpia_hook_bin_with(
+                Some(&desktop_exe.display().to_string()),
+                Some(&desktop_exe),
+                None,
+            ),
+            "harpia"
+        );
+
+        // Prefers sibling CLI next to harpia-desktop when present.
+        let sibling_cli = bin_dir.join("harpia");
+        assert!(fs::write(&sibling_cli, b"cli").is_ok());
+        assert_eq!(
+            resolve_harpia_hook_bin_with(None, Some(&desktop_exe), None),
+            sibling_cli.display().to_string()
+        );
+
+        // Honors valid HARPIA_CLI_BIN override.
+        let custom_cli = path_dir.join("harpia-cli");
+        assert!(fs::write(&custom_cli, b"cli").is_ok());
+        assert_eq!(
+            resolve_harpia_hook_bin_with(
+                Some(&custom_cli.display().to_string()),
+                Some(&desktop_exe),
+                None,
+            ),
+            custom_cli.display().to_string()
+        );
+
+        // Inside a macOS .app bundle, an explicit `harpia-cli` sidecar is accepted.
+        let macos_sidecar = app_macos.join("harpia-cli");
+        assert!(fs::write(&macos_sidecar, b"cli").is_ok());
+        assert_eq!(
+            resolve_harpia_hook_bin_with(None, Some(&macos_gui), None),
+            macos_sidecar.display().to_string()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shield_mode_persists_syncs_flags_and_rolls_back_hooks_without_losing_user_hooks() {
+        let dir = std::env::temp_dir().join(format!("harpia-shield-mode-{}", Uuid::new_v4()));
+        let Ok(gate) = AgentPolicyGate::open(&dir) else {
+            return;
+        };
+        let settings_path = dir.join("claude-user-settings.json");
+        let initial_user_json = r#"{
+  "theme": "dark",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo user-guard"
+          }
+        ]
+      }
+    ]
+  }
+}"#;
+        assert!(fs::write(&settings_path, initial_user_json).is_ok());
+
+        let hard = gate.set_shield_mode(&SetShieldModeParams {
+            mode: "hard-os".to_owned(),
+            sync_hooks: Some(true),
+            hooks_target_path: Some(settings_path.display().to_string()),
+            agent_id: Some("claude".to_owned()),
+        });
+        assert!(hard.is_ok_and(|s| {
+            s.mode == "hard-os"
+                && s.soft_scrub_enabled
+                && s.hard_os_enabled
+                && s.hooks_installed
+                && s.rollback_safe
+        }));
+
+        let merged = fs::read_to_string(&settings_path).unwrap_or_default();
+        assert!(merged.contains("echo user-guard"));
+        assert!(merged.contains("policy hook --agent claude"));
+        assert!(merged.contains("\"theme\": \"dark\""));
+
+        let disabled = gate.set_shield_mode(&SetShieldModeParams {
+            mode: "disabled".to_owned(),
+            sync_hooks: None,
+            hooks_target_path: None,
+            agent_id: None,
+        });
+        assert!(disabled.is_ok_and(|s| {
+            s.mode == "disabled"
+                && !s.soft_scrub_enabled
+                && !s.hard_os_enabled
+                && !s.hooks_installed
+                && s.rollback_safe
+        }));
+
+        let rolled_back = fs::read_to_string(&settings_path).unwrap_or_default();
+        assert!(rolled_back.contains("echo user-guard"));
+        assert!(rolled_back.contains("\"theme\": \"dark\""));
+        assert!(!rolled_back.contains("policy hook --agent claude"));
 
         let _ = fs::remove_dir_all(&dir);
     }

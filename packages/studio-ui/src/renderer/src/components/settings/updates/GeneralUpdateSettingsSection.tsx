@@ -19,6 +19,7 @@ import { resolveAutomaticUpdateMode } from '../../../../../shared/updater/automa
 import { getBuiltInAppIconUrl } from '../appearance/app-icon-urls'
 import { UpdateStatusRow } from './UpdateStatusRow'
 import { getUpdateStatusRowModel } from './update-status-row-model'
+import { OpenSourceLicensesRow } from '../general/OpenSourceLicensesRow'
 
 export function GeneralUpdateSettingsSection({
   headerAction
@@ -160,6 +161,7 @@ export function GeneralUpdateSettingsSection({
       {showUpdateDelay ? <UpdateDelaySetting /> : null}
       {channelSwitcherRevealed ? <ReleaseChannelSection /> : null}
       <GeneralRemoteServerUpdates />
+      <OpenSourceLicensesRow />
     </SettingsGroup>
   )
 }

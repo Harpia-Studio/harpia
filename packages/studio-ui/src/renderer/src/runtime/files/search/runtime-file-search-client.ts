@@ -149,7 +149,7 @@ export async function listRuntimeFiles(
       }
     }
   }
-  return callRuntimeRpc<string[]>(
+  const listed = await callRuntimeRpc<string[] | { files: { relativePath: string }[] }>(
     target,
     'files.listAll',
     {
@@ -163,6 +163,10 @@ export async function listRuntimeFiles(
     },
     { timeoutMs: 15_000, ...(args.signal === undefined ? {} : { signal: args.signal }) }
   )
+  if (Array.isArray(listed)) {
+    return listed
+  }
+  return Array.isArray(listed?.files) ? listed.files.map((entry) => entry.relativePath) : []
 }
 
 export async function searchRuntimeFilePaths(

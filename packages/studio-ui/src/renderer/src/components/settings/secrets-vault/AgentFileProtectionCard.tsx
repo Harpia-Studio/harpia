@@ -4,9 +4,10 @@ import {
   ChevronRight,
   FolderLock,
   HelpCircle,
+  Lock,
   Plus,
-  ShieldAlert,
   ShieldCheck,
+  ShieldOff,
   Trash2
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -20,6 +21,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useTranslate } from '@/i18n/use-translate'
+import { cn } from '@/lib/class-names'
 import type { AgentSecretSandboxStatus } from '../../../../../shared/agent-secrets/agent-secret-sandbox'
 import {
   createDefaultAgentSecretShieldConfig,
@@ -28,10 +30,17 @@ import {
   type FileProtectionRule
 } from '../../../../../shared/agent-secrets/file-protection-rules'
 import { SettingsBadge } from '../form-controls/SettingsFormControls'
+import {
+  deriveShieldModeFromSandboxStatus,
+  type ShieldMode,
+  type ShieldModeStatus
+} from './shield-and-vault-rpc'
 
 type AgentFileProtectionCardProps = {
   shield: AgentSecretSandboxStatus | null
+  shieldModeStatus: ShieldModeStatus | null
   saving: boolean
+  onSelectMode: (mode: ShieldMode) => Promise<void>
   onUpdateConfig: (patch: Partial<AgentSecretShieldConfig>) => Promise<void>
   onOpenInfo: () => void
 }
@@ -42,14 +51,56 @@ const MODE_LABELS: Record<FileProtectionMode, string> = {
   allow: 'Allow'
 }
 
+type ShieldModeOption = {
+  mode: ShieldMode
+  titleKey: string
+  defaultTitle: string
+  badgeKey?: string
+  defaultBadge?: string
+  descKey: string
+  defaultDesc: string
+}
+
+const SHIELD_MODE_OPTIONS: readonly ShieldModeOption[] = [
+  {
+    mode: 'soft-scrub',
+    titleKey: 'settings.secretsVault.modeSoftScrubTitle',
+    defaultTitle: 'Soft + Scrub',
+    badgeKey: 'settings.secretsVault.recommendedBadge',
+    defaultBadge: 'Recommended',
+    descKey: 'settings.secretsVault.modeSoftScrubDesc',
+    defaultDesc:
+      'Shields .env & secrets from agent env and scrubs output with zero container overhead.'
+  },
+  {
+    mode: 'hard-os',
+    titleKey: 'settings.secretsVault.modeHardOsTitle',
+    defaultTitle: 'Surgical Hard OS',
+    descKey: 'settings.secretsVault.modeHardOsDesc',
+    defaultDesc:
+      'Adds OS-level sandbox isolation (Bubblewrap / Seatbelt / AppContainer) around agent execution.'
+  },
+  {
+    mode: 'disabled',
+    titleKey: 'settings.secretsVault.modeDisabledTitle',
+    defaultTitle: 'Disabled (Safe Rollback)',
+    descKey: 'settings.secretsVault.modeDisabledDesc',
+    defaultDesc: 'Removes only Harpia-managed hooks and safely preserves all user hooks.'
+  }
+]
+
 export function AgentFileProtectionCard({
   shield,
+  shieldModeStatus,
   saving,
+  onSelectMode,
   onUpdateConfig,
   onOpenInfo
 }: AgentFileProtectionCardProps): React.JSX.Element {
   const t = useTranslate()
   const config = shield?.config ?? createDefaultAgentSecretShieldConfig()
+  const effectiveStatus = shieldModeStatus ?? deriveShieldModeFromSandboxStatus(shield)
+  const activeMode = effectiveStatus.mode
   const controlsDisabled = saving || !shield?.config
   const [rulesOpen, setRulesOpen] = useState(true)
   const [homePathsOpen, setHomePathsOpen] = useState(false)
@@ -115,16 +166,34 @@ export function AgentFileProtectionCard({
     <div className="space-y-3 rounded-md border border-border/60 bg-card/50 px-3.5 py-3">
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2.5">
-          {config.softScrubEnabled || shield?.enabled ? (
+          {activeMode === 'hard-os' ? (
+            <Lock className="mt-0.5 size-4 shrink-0 text-[#D9531E]" />
+          ) : activeMode === 'soft-scrub' ? (
             <ShieldCheck className="mt-0.5 size-4 shrink-0 text-status-success" />
           ) : (
-            <ShieldAlert className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <ShieldOff className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           )}
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium">
                 {t('settings.cliVault.shieldTitle', 'Agent file & secret protection')}
               </span>
+              {activeMode === 'soft-scrub' ? (
+                <SettingsBadge tone="accent">
+                  {t('settings.secretsVault.softScrubActiveBadge', 'Soft + Scrub active')}
+                </SettingsBadge>
+              ) : activeMode === 'hard-os' ? (
+                <SettingsBadge
+                  tone="accent"
+                  className="border-[#D9531E]/50 bg-[#D9531E]/15 text-[#D9531E]"
+                >
+                  {t('settings.secretsVault.hardOsActiveBadge', 'Hard OS active')}
+                </SettingsBadge>
+              ) : (
+                <SettingsBadge tone="muted">
+                  {t('settings.secretsVault.disabledModeBadge', 'Disabled')}
+                </SettingsBadge>
+              )}
               <SettingsBadge tone="muted">
                 {shield === null
                   ? t('settings.cliVault.checking', 'Checking')
@@ -132,14 +201,14 @@ export function AgentFileProtectionCard({
                     ? shield.backend
                     : t('settings.cliVault.unavailableBadge', 'OS sandbox unavailable')}
               </SettingsBadge>
-              {config.softScrubEnabled ? (
-                <SettingsBadge tone="accent">
-                  {t('settings.secretsVault.softScrubBadge', 'Soft + Scrub on')}
+              {activeMode !== 'disabled' && effectiveStatus.hooksInstalled ? (
+                <SettingsBadge tone="muted">
+                  {t('settings.secretsVault.hooksInstalledBadge', 'Hooks installed')}
                 </SettingsBadge>
               ) : null}
-              {shield?.enabled ? (
-                <SettingsBadge tone="accent">
-                  {t('settings.secretsVault.hardShieldBadge', 'Hard OS on')}
+              {activeMode === 'disabled' && effectiveStatus.rollbackSafe ? (
+                <SettingsBadge tone="muted">
+                  {t('settings.secretsVault.rollbackSafeBadge', 'User hooks preserved')}
                 </SettingsBadge>
               ) : null}
               <Button
@@ -159,58 +228,89 @@ export function AgentFileProtectionCard({
             <p className="text-xs text-muted-foreground">
               {t(
                 'settings.secretsVault.hybridShieldSummary',
-                'Keep normal .env files in your repos while blocking AI agents from reading sensitive patterns. Choose Soft + Scrub (apps & tests keep working) or Hard OS (surgical kernel block).'
+                'Keep normal .env files in your repos while blocking AI agents from reading sensitive patterns. Choose Soft + Scrub (apps & tests keep working) or Surgical Hard OS.'
               )}
             </p>
           </div>
         </div>
       </div>
 
-      <div className="space-y-2 border-t border-border/50 pt-2.5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-0.5">
-            <div className="text-xs font-medium text-foreground">
-              {t('settings.secretsVault.softScrubTitle', 'Mode 1: Soft + Scrub (Harness guard)')}
-            </div>
-            <p className="text-2xs text-muted-foreground">
-              {t(
-                'settings.secretsVault.softScrubDesc',
-                'Blocks direct AI tool reads/greps on matched files and scrubs secret values from output. Backend, NestJS, tests, and dev scripts still read .env normally.'
-              )}
-            </p>
-          </div>
-          <Switch
-            checked={config.softScrubEnabled}
-            disabled={controlsDisabled}
-            onCheckedChange={(checked) => void onUpdateConfig({ softScrubEnabled: checked })}
-            aria-label={t('settings.secretsVault.softScrubToggleAria', 'Enable Soft + Scrub mode')}
-          />
+      <div className="space-y-2.5 border-t border-border/50 pt-2.5">
+        <div
+          role="radiogroup"
+          aria-label={t('settings.secretsVault.shieldModeGroupAria', 'Agent shield protection mode')}
+          className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+        >
+          {SHIELD_MODE_OPTIONS.map((option) => {
+            const isSelected = activeMode === option.mode
+            const isHardUnavailable =
+              option.mode === 'hard-os' && shield !== null && !shield.available
+            return (
+              <button
+                key={option.mode}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                disabled={saving}
+                onClick={() => {
+                  if (!isSelected && !saving) {
+                    void onSelectMode(option.mode)
+                  }
+                }}
+                className={cn(
+                  'flex flex-col items-start gap-1.5 rounded-md border p-2.5 text-left transition-colors',
+                  isSelected
+                    ? 'border-[#D9531E]/80 bg-[#D9531E]/10'
+                    : 'border-border/60 bg-background/60 hover:border-border hover:bg-card/80',
+                  saving ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+                )}
+              >
+                <div className="flex w-full items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={cn(
+                        'flex size-3.5 shrink-0 items-center justify-center rounded-full border',
+                        isSelected ? 'border-[#D9531E]' : 'border-muted-foreground/50'
+                      )}
+                    >
+                      {isSelected ? (
+                        <span className="size-2 rounded-full bg-[#D9531E]" />
+                      ) : null}
+                    </span>
+                    <span className="text-xs font-medium text-foreground">
+                      {t(option.titleKey, option.defaultTitle)}
+                    </span>
+                  </div>
+                  {option.badgeKey && option.defaultBadge ? (
+                    <SettingsBadge
+                      tone={isSelected ? 'accent' : 'muted'}
+                      className={
+                        isSelected
+                          ? 'border-[#D9531E]/40 bg-[#D9531E]/15 text-[#D9531E]'
+                          : undefined
+                      }
+                    >
+                      {t(option.badgeKey, option.defaultBadge)}
+                    </SettingsBadge>
+                  ) : null}
+                </div>
+                <p className="text-2xs leading-relaxed text-muted-foreground">
+                  {t(option.descKey, option.defaultDesc)}
+                </p>
+                {isHardUnavailable ? (
+                  <span className="text-3xs text-amber-400">
+                    {t(
+                      'settings.secretsVault.hardOsUnavailableHint',
+                      'OS sandbox backend unavailable on this host'
+                    )}
+                  </span>
+                ) : null}
+              </button>
+            )
+          })}
         </div>
 
-        <div className="flex items-start justify-between gap-3 pt-1">
-          <div className="min-w-0 space-y-0.5">
-            <div className="text-xs font-medium text-foreground">
-              {t('settings.secretsVault.hardModeTitle', 'Mode 2: Hard (OS surgical sandbox)')}
-            </div>
-            <p className="text-2xs text-muted-foreground">
-              {t(
-                'settings.secretsVault.hardModeDesc',
-                'Hides only Hard rules and selected $HOME paths at the OS level (bwrap / sandbox-exec). Leaves unrelated tools, Docker, and local processes untouched.'
-              )}
-            </p>
-          </div>
-          <Switch
-            checked={Boolean(shield?.enabled)}
-            disabled={!shield?.available || saving}
-            onCheckedChange={(checked) => void onUpdateConfig({ enabled: checked })}
-            aria-label={t(
-              'settings.secretsVault.shieldToggleAria',
-              'Enable Hard OS surgical sandbox'
-            )}
-          />
-        </div>
-
-        {shield?.backend === 'bubblewrap' && shield.enabled ? (
+        {shield?.backend === 'bubblewrap' && (activeMode === 'hard-os' || shield.enabled) ? (
           <div className="flex items-start justify-between gap-3 rounded border border-border/40 bg-muted/20 px-2.5 py-2">
             <div className="min-w-0 space-y-0.5">
               <div className="text-2xs font-medium text-foreground">

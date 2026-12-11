@@ -36,6 +36,7 @@ import { readIpcErrorDetail } from '@/runtime/errors/ipc-error'
 import { WslHostRow } from './WslHostRow'
 import { useWslHostConnectOnLaunch } from './use-wsl-host-connect-on-launch'
 import { WslHostsEnabledSetting } from './WslHostsEnabledSetting'
+import { HARPIA_MVP_FEATURES } from '../../redesign/harpia-mvp-features'
 
 /** Settings → Orca servers: the WSL hosts switch and the distros added as hosts (Windows). */
 export function WslHostsSection({
@@ -155,7 +156,9 @@ export function WslHostsSection({
           })}
         </div>
       ) : null}
-      {enabled && !serverFilesMissing ? <WslMoveUnfinishedNotice /> : null}
+      {HARPIA_MVP_FEATURES.wslMove && enabled && !serverFilesMissing ? (
+        <WslMoveUnfinishedNotice />
+      ) : null}
       <WslHostRestartAsWslHostDialog
         hostName={restarting?.name ?? null}
         onOpenChange={(open) => {

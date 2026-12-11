@@ -1,8 +1,14 @@
 #[cfg(target_os = "linux")]
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(unix)]
+use std::collections::HashSet;
 #[cfg(target_os = "linux")]
 use std::fs;
 use std::net::{Ipv4Addr, Ipv6Addr};
+#[cfg(any(unix, windows))]
+use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 use harpia_protocol::ListeningPortInfo;
 
@@ -61,11 +67,268 @@ pub fn descendant_pids(root_pid: u32) -> Vec<u32> {
         }
         out
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        let mut visited = HashSet::new();
+        let mut stack = vec![root_pid];
+        let mut out = Vec::new();
+        while let Some(pid) = stack.pop() {
+            let Ok(output) = Command::new("pgrep")
+                .args(["-P", &pid.to_string()])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+            else {
+                continue;
+            };
+            if !output.status.success() {
+                continue;
+            }
+            for tok in String::from_utf8_lossy(&output.stdout).split_whitespace() {
+                if let Ok(child_pid) = tok.parse::<u32>()
+                    && visited.insert(child_pid)
+                {
+                    out.push(child_pid);
+                    stack.push(child_pid);
+                }
+            }
+        }
+        out
+    }
+    #[cfg(not(unix))]
     {
         let _ = root_pid;
         Vec::new()
     }
+}
+
+/// Returns all own-UID processes belonging to the POSIX session led by `session_id`
+/// (excluding `session_id` itself). Catches background jobs in separate process groups and
+/// processes reparented to PID 1 whose intermediate parent already exited.
+#[cfg(unix)]
+pub(crate) fn session_pids(session_id: u32) -> Vec<u32> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let self_uid = fs::metadata("/proc/self").ok().map(|m| m.uid());
+        let Ok(entries) = fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for entry in entries.flatten() {
+            let fname = entry.file_name();
+            let Some(fname_str) = fname.to_str() else {
+                continue;
+            };
+            let Ok(pid) = fname_str.parse::<u32>() else {
+                continue;
+            };
+            if pid <= 1 || pid == session_id {
+                continue;
+            }
+            if let Some(uid) = self_uid
+                && let Ok(meta) = entry.metadata()
+                && meta.uid() != uid
+            {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(entry.path().join("stat")) else {
+                continue;
+            };
+            if parse_linux_proc_sid(&raw) == Some(session_id) {
+                out.push(pid);
+            }
+        }
+        out
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let Ok(output) = Command::new("pgrep")
+            .args(["-s", &session_id.to_string()])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !output.status.success() {
+            return Vec::new();
+        }
+        String::from_utf8_lossy(&output.stdout)
+            .split_whitespace()
+            .filter_map(|tok| tok.parse::<u32>().ok())
+            .filter(|&p| p > 1 && p != session_id)
+            .collect()
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn parse_linux_proc_sid(raw: &str) -> Option<u32> {
+    let close_paren = raw.rfind(')')?;
+    let after = raw.get(close_paren + 1..)?.trim();
+    // Fields after `)`: 0=state, 1=ppid, 2=pgrp, 3=session (field #6).
+    after.split_whitespace().nth(3)?.parse::<u32>().ok()
+}
+
+/// Returns `true` if any process in process group `pgid` is still alive.
+#[cfg(unix)]
+fn is_pgid_alive(pgid: u32) -> bool {
+    if pgid <= 1 {
+        return false;
+    }
+    Command::new("kill")
+        .args(["-0", "--", &format!("-{pgid}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Returns `true` if `pid` currently refers to a live (non-zombie, non-dead) OS process.
+#[cfg(unix)]
+pub(crate) fn is_process_alive(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(raw) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return false;
+        };
+        match parse_linux_proc_state(&raw) {
+            Some('Z' | 'X' | 'x') | None => false,
+            Some(_) => true,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Command::new("kill")
+            .args(["-0", "--", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn parse_linux_proc_state(raw: &str) -> Option<char> {
+    let close_paren = raw.rfind(')')?;
+    raw.get(close_paren + 1..)?.trim_start().chars().next()
+}
+
+#[cfg(unix)]
+fn collect_tree_targets(root_pid: u32, self_pid: u32) -> Vec<u32> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for p in descendant_pids(root_pid)
+        .into_iter()
+        .chain(session_pids(root_pid))
+    {
+        if p > 1 && p != self_pid && p != root_pid && seen.insert(p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Terminates a PTY shell process along with its process group, POSIX session members, and
+/// descendant tree. Uses safe OS utilities (`kill` on Unix, `taskkill /T /F` on Windows) without
+/// `unsafe` FFI, verifies Linux start-time identity before signaling to guard against PID reuse,
+/// and falls back to `portable_pty::ChildKiller`.
+pub(crate) fn terminate_process_tree(
+    root_pid: u32,
+    expected_start_time: Option<u64>,
+    killer: Option<&mut Box<dyn portable_pty::ChildKiller + Send + Sync>>,
+) {
+    #[cfg(target_os = "linux")]
+    if let Some(expected) = expected_start_time
+        && let Some(actual) = inspect_process(root_pid).start_time_ticks
+        && actual != expected
+    {
+        // PID was recycled by an unrelated process; do not signal it.
+        return;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = expected_start_time;
+
+    #[cfg(unix)]
+    {
+        let self_pid = std::process::id();
+        let mut targets = collect_tree_targets(root_pid, self_pid);
+
+        send_unix_tree_signal("TERM", root_pid, &targets);
+
+        let grace_deadline = Instant::now() + Duration::from_millis(150);
+        while Instant::now() < grace_deadline {
+            let root_alive = is_process_alive(root_pid);
+            let pgid_alive = is_pgid_alive(root_pid);
+            let any_target_alive = targets.iter().any(|&p| is_process_alive(p));
+            if !root_alive && !pgid_alive && !any_target_alive {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+
+        // Re-scan for any children forked or reparented during the SIGTERM grace window.
+        let mut seen: HashSet<u32> = targets.iter().copied().collect();
+        for p in collect_tree_targets(root_pid, self_pid) {
+            if seen.insert(p) {
+                targets.push(p);
+            }
+        }
+
+        let live_targets: Vec<u32> = targets
+            .into_iter()
+            .filter(|&p| is_process_alive(p))
+            .collect();
+        if is_process_alive(root_pid) || is_pgid_alive(root_pid) || !live_targets.is_empty() {
+            send_unix_tree_signal("KILL", root_pid, &live_targets);
+        }
+
+        if let Some(k) = killer {
+            let _ = k.kill();
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &root_pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if let Some(k) = killer {
+            let _ = k.kill();
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = root_pid;
+        if let Some(k) = killer {
+            let _ = k.kill();
+        }
+    }
+}
+
+#[cfg(unix)]
+fn send_unix_tree_signal(sig: &str, root_pid: u32, descendants: &[u32]) {
+    let mut cmd = Command::new("kill");
+    cmd.args(["-s", sig, "--"]);
+    if root_pid > 1 {
+        cmd.arg(format!("-{root_pid}"));
+        cmd.arg(root_pid.to_string());
+    }
+    for &pid in descendants {
+        cmd.arg(format!("-{pid}"));
+        cmd.arg(pid.to_string());
+    }
+    let _ = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// OS-native listening TCP port discovery (Linux `/proc/net/tcp` + `/proc/net/tcp6` + socket inode

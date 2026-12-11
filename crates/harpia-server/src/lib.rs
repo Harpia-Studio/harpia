@@ -36,7 +36,7 @@ pub const MAX_RPC_BODY_BYTES: usize = 1024 * 1024; // 1 MiB
 pub const MAX_WS_MESSAGE_BYTES: usize = 4 * 1024 * 1024; // 4 MiB
 pub const MAX_WS_FRAME_BYTES: usize = 1024 * 1024; // 1 MiB
 pub const MAX_CONCURRENT_WS_CONNECTIONS: usize = 64;
-pub const MAX_INFLIGHT_RPCS_PER_WS: usize = 16;
+pub const MAX_INFLIGHT_RPCS_PER_WS: usize = 128;
 pub const WS_TICKET_TTL: Duration = Duration::from_secs(15);
 const MAX_ACTIVE_WS_TICKETS: usize = 256;
 const RATE_LIMIT_PER_SEC: u64 = 250;
@@ -200,8 +200,15 @@ fn is_valid_loopback_authority(authority: &str) -> bool {
     }
 }
 
-/// Strictly validates a single `Origin` header value (`http(s)://<loopback>[:port]`).
+/// Strictly validates a single `Origin` header value (`http(s)://<loopback>[:port]`
+/// or an exact Tauri desktop webview origin).
 pub fn is_allowed_origin(origin: &str) -> bool {
+    if matches!(
+        origin,
+        "tauri://localhost" | "https://tauri.localhost" | "http://tauri.localhost"
+    ) {
+        return true;
+    }
     let rest = origin
         .strip_prefix("http://")
         .or_else(|| origin.strip_prefix("https://"));
@@ -234,7 +241,7 @@ fn check_host_header(headers: &HeaderMap) -> Result<(), Response> {
     }
 }
 
-fn check_origin_header(headers: &HeaderMap) -> Result<(), Response> {
+pub(crate) fn check_origin_header(headers: &HeaderMap) -> Result<(), Response> {
     let mut values = headers.get_all(header::ORIGIN).iter();
     let Some(first) = values.next() else {
         // Native CLI / non-browser clients omit Origin.
@@ -305,13 +312,17 @@ async fn host_guard_middleware(req: Request, next: Next) -> Response {
             ),
         );
     } else {
-        headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-        headers.insert(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static(
-                "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; frame-src 'self' data: blob: http://127.0.0.1:* http://localhost:*; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; connect-src 'self' https: http: wss: ws:",
-            ),
-        );
+        if !headers.contains_key(header::X_FRAME_OPTIONS) {
+            headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        }
+        if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+            headers.insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(
+                    "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; frame-src 'self' data: blob: http://127.0.0.1:* http://localhost:*; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https: http:; connect-src 'self' https: http: wss: ws:",
+                ),
+            );
+        }
         if is_api {
             headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         }
@@ -432,8 +443,16 @@ fn build_router_inner(
         .route("/ws", get(ws_handler))
         .route("/studio/preview/{token}", get(studio_preview_handler))
         .route(
+            "/collab/review-client.js",
+            get(collab_review::review_script_handler),
+        )
+        .route(
             "/collab/review/{token}",
             get(collab_review::review_page_handler),
+        )
+        .route(
+            "/collab/review/{token}/artifact",
+            get(collab_review::review_artifact_handler),
         )
         .route(
             "/api/collab/review/{token}",
@@ -891,7 +910,23 @@ async fn handle_ws_connection(
                         break;
                     }
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    let evt = harpia_protocol::PushEvent {
+                        topic: "resync.required".to_owned(),
+                        seq: 0,
+                        timestamp_ms: harpia_core::storage::now_ms(),
+                        payload: serde_json::json!({ "skipped": skipped }),
+                    };
+                    if let Ok(serialized) =
+                        serde_json::to_string(&serde_json::json!({ "event": evt }))
+                        && event_tx_pump
+                            .send(Message::Text(serialized.into()))
+                            .await
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }
@@ -936,8 +971,12 @@ async fn handle_ws_connection(
         match msg {
             Message::Text(text) => {
                 let Ok(rpc_permit) = Arc::clone(&rpc_concurrency).try_acquire_owned() else {
+                    let req_id = serde_json::from_str::<serde_json::Value>(&text)
+                        .ok()
+                        .and_then(|v| v.get("id")?.as_str().map(str::to_owned))
+                        .unwrap_or_else(|| "overloaded".to_owned());
                     let overloaded = RpcResponse::failure(
-                        "overloaded".to_owned(),
+                        req_id,
                         RpcErrorCode::InternalError,
                         "too many concurrent RPC requests on websocket".to_owned(),
                     );
@@ -1031,6 +1070,9 @@ mod tests {
         assert!(is_allowed_origin("https://localhost:5173"));
         assert!(is_allowed_origin("http://[::1]:4173"));
         assert!(is_allowed_origin("http://localhost"));
+        assert!(is_allowed_origin("tauri://localhost"));
+        assert!(is_allowed_origin("https://tauri.localhost"));
+        assert!(is_allowed_origin("http://tauri.localhost"));
         assert!(is_allowed_host("127.0.0.1:4173"));
         assert!(is_allowed_host("[::1]"));
 
@@ -1047,6 +1089,11 @@ mod tests {
             "http://localhost#frag",
             "https://evil.example",
             "http://127.0.0.1.evil.com",
+            "tauri://evil.com",
+            "tauri://localhost/evil",
+            "tauri://localhost:80@evil.com",
+            "http://tauri.localhost.evil.com",
+            "https://tauri.localhost/evil",
             "null",
         ] {
             assert!(!is_allowed_origin(bad), "expected origin rejected: {bad}");
@@ -1206,6 +1253,214 @@ mod tests {
 
             handle.abort();
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn collab_review_preserves_csp_enforces_origin_and_allows_tauri_origin() {
+        let dir =
+            std::env::temp_dir().join(format!("harpia-srv-review-sec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let rt = Arc::new(HarpiaRuntime::new(
+            harpia_protocol::AppChannel::Dev,
+            dir.clone(),
+        ));
+        let bind_addr: SocketAddr = ([127, 0, 0, 1], 0).into();
+        let started = start_server_with_security(
+            Arc::clone(&rt),
+            bind_addr,
+            None,
+            ServerSecurityConfig::default(),
+            std::future::pending(),
+        )
+        .await;
+        assert!(started.is_ok());
+        let Ok((addr, handle)) = started else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+
+        let client = reqwest::Client::new();
+        let base = format!("http://{addr}");
+
+        // 1. Default route CSP includes 'wasm-unsafe-eval' while keeping script-src 'self'.
+        let health_resp = client.get(format!("{base}/health")).send().await;
+        assert!(health_resp.is_ok());
+        if let Ok(resp) = health_resp {
+            let csp = resp
+                .headers()
+                .get("content-security-policy")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            assert!(
+                csp.contains("script-src 'self' 'wasm-unsafe-eval' blob:"),
+                "expected wasm-unsafe-eval in SPA CSP, got: {csp}"
+            );
+            assert!(!csp.contains("script-src 'self' 'unsafe-inline'"));
+        }
+
+        // 2. Tauri origin is accepted on /api/rpc.
+        let tauri_rpc = client
+            .post(format!("{base}/api/rpc"))
+            .header("Origin", "tauri://localhost")
+            .json(&RpcRequest {
+                id: "tauri-1".to_owned(),
+                method: "system.ping".to_owned(),
+                params: serde_json::json!({ "message": "from-tauri" }),
+                target: None,
+                approval_grant_id: None,
+            })
+            .send()
+            .await;
+        assert!(tauri_rpc.is_ok());
+        if let Ok(resp) = tauri_rpc {
+            assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        }
+
+        // 3. Create topic + decision with HTML artifact via collab store.
+        let share_token = {
+            let Ok(store) = rt.collab() else {
+                handle.abort();
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            };
+            let Ok(topic) = store.create_topic(harpia_protocol::CreateCollabTopicParams {
+                workspace_id: None,
+                title: "CSP Review Test".to_owned(),
+                description: None,
+                member_ids: None,
+                linked_session_id: None,
+                auto_resume_agent: Some(false),
+            }) else {
+                handle.abort();
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            };
+            let Ok((msg, _)) = store.send_message(harpia_protocol::SendCollabMessageParams {
+                topic_id: topic.id,
+                sender_kind: None,
+                sender_member_id: None,
+                sender_name: None,
+                source_session_id: None,
+                body: "Review me".to_owned(),
+                attachments: Some(vec![harpia_protocol::CollabAttachmentInput {
+                    kind: harpia_protocol::CollabAttachmentKind::HtmlArtifact,
+                    title: "demo.html".to_owned(),
+                    mime_type: Some("text/html".to_owned()),
+                    content: Some(
+                        "<html><body><script>window.__ok=1;</script></body></html>".to_owned(),
+                    ),
+                    url: None,
+                    artifact_id: None,
+                    source_path: None,
+                }]),
+                decision: Some(harpia_protocol::CollabDecisionRequestInput {
+                    question: "Ship?".to_owned(),
+                    options: vec![harpia_protocol::CollabDecisionOptionInput {
+                        id: Some("opt-1".to_owned()),
+                        label: "Yes".to_owned(),
+                        description: None,
+                        variant_index: None,
+                    }],
+                    allow_custom_answer: Some(true),
+                    assigned_member_ids: None,
+                    linked_session_id: None,
+                    auto_resume_agent: Some(false),
+                }),
+            }) else {
+                handle.abort();
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            };
+            msg.decision.map(|d| d.share_token).unwrap_or_default()
+        };
+        assert!(!share_token.is_empty());
+
+        // 4. GET /collab/review/{token} preserves its route-specific CSP (not clobbered by middleware).
+        let review_resp = client
+            .get(format!("{base}/collab/review/{share_token}"))
+            .send()
+            .await;
+        assert!(review_resp.is_ok());
+        if let Ok(resp) = review_resp {
+            assert_eq!(resp.status(), reqwest::StatusCode::OK);
+            let csp = resp
+                .headers()
+                .get("content-security-policy")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_owned();
+            assert_eq!(csp, collab_review::REVIEW_PAGE_CSP);
+            let html = resp.text().await.unwrap_or_default();
+            assert!(html.contains(r#"src="/collab/review-client.js""#));
+            assert!(!html.contains("innerHTML"));
+        }
+
+        // 5. External script endpoint serves safe DOM JS with no innerHTML.
+        let js_resp = client
+            .get(format!("{base}/collab/review-client.js"))
+            .send()
+            .await;
+        assert!(js_resp.is_ok());
+        if let Ok(resp) = js_resp {
+            assert_eq!(resp.status(), reqwest::StatusCode::OK);
+            let js = resp.text().await.unwrap_or_default();
+            assert!(!js.contains("innerHTML"));
+            assert!(js.contains("textContent"));
+        }
+
+        // 6. Artifact iframe route preserves isolated artifact CSP and SAMEORIGIN framing.
+        let art_resp = client
+            .get(format!("{base}/collab/review/{share_token}/artifact"))
+            .send()
+            .await;
+        assert!(art_resp.is_ok());
+        if let Ok(resp) = art_resp {
+            assert_eq!(resp.status(), reqwest::StatusCode::OK);
+            let csp = resp
+                .headers()
+                .get("content-security-policy")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            assert_eq!(csp, collab_review::REVIEW_ARTIFACT_CSP);
+            let xfo = resp
+                .headers()
+                .get("x-frame-options")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            assert_eq!(xfo, "SAMEORIGIN");
+        }
+
+        // 7. Negative control: POST /api/collab/review/{token}/answer rejects disallowed Origin with 403.
+        let evil_answer = client
+            .post(format!("{base}/api/collab/review/{share_token}/answer"))
+            .header("Origin", "https://evil.example")
+            .json(&serde_json::json!({
+                "selectedOptionId": "opt-1"
+            }))
+            .send()
+            .await;
+        assert!(evil_answer.is_ok());
+        if let Ok(resp) = evil_answer {
+            assert_eq!(resp.status(), reqwest::StatusCode::FORBIDDEN);
+        }
+
+        // 8. Positive: POST /api/collab/review/{token}/answer succeeds with allowed Tauri origin.
+        let ok_answer = client
+            .post(format!("{base}/api/collab/review/{share_token}/answer"))
+            .header("Origin", "tauri://localhost")
+            .json(&serde_json::json!({
+                "selectedOptionId": "opt-1"
+            }))
+            .send()
+            .await;
+        assert!(ok_answer.is_ok());
+        if let Ok(resp) = ok_answer {
+            assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        }
+
+        handle.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

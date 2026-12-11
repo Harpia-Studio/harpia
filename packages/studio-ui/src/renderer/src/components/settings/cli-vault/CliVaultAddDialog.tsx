@@ -263,7 +263,7 @@ export function CliVaultAddDialog({
               onChange={(e) => setAccountLabel(e.target.value)}
               placeholder={t(
                 'settings.cliVault.accountPlaceholder',
-                'BidChexProduction / joao@bidchex.com'
+                'Production / dev@example.com'
               )}
             />
           </div>

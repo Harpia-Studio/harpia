@@ -39,6 +39,7 @@ const LazyCapabilitySections = lazy(async () => {
       case 'linear':
         return mod.renderLinearSettingsSection(context, t)
       case 'api-keys':
+      case 'managed-sudo':
       case 'computer-use':
       case 'voice':
         return mod.renderDesktopCapabilitySettingsSections(context, t)
@@ -212,6 +213,7 @@ const SECTION_GROUP_BY_ID: Record<string, LazySectionGroupComponent> = {
   orchestration: LazyCapabilitySections,
   linear: LazyCapabilitySections,
   'api-keys': LazyCapabilitySections,
+  'managed-sudo': LazyCapabilitySections,
   'computer-use': LazyCapabilitySections,
   voice: LazyCapabilitySections,
   'orca-account': LazySetupWorkflowSections,
@@ -250,6 +252,13 @@ const SECTION_GROUP_BY_ID: Record<string, LazySectionGroupComponent> = {
   dev: LazyAdvancedSections,
   experimental: LazyAdvancedSections,
   plugins: LazyAdvancedSections
+}
+
+export const HANDLED_SETTINGS_DETAIL_SECTION_IDS: readonly string[] =
+  Object.keys(SECTION_GROUP_BY_ID)
+
+export function hasSettingsDetailSection(sectionId: string): boolean {
+  return resolveLazySectionGroup(sectionId) !== null
 }
 
 function resolveLazySectionGroup(sectionId: string): LazySectionGroupComponent | null {

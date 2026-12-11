@@ -20,6 +20,7 @@
     "brand:ascii": "node scripts/generate-brand.mjs --ascii",
     "typecheck": "pnpm -r --workspace-concurrency=1 --if-present typecheck",
     "test:ts": "pnpm -r --if-present test",
+    "test:e2e:interactive": "node scripts/e2e/interactive-prod-e2e.mjs",
     "test:rust": "cargo test --workspace",
     "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
     "license:check": "node scripts/check-licenses.mjs",

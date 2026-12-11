@@ -6,15 +6,17 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
     ApplyMemoryTidyParams, BotGroup, BotGroupMessage, BotItem, BotItemStatus, BotProfile,
     CreateBotItemParams, CreateBotParams, MemorySnapshotLine, MemoryTidyOp, MemoryTidyResult,
     UpdateBotItemParams,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use thiserror::Error;
+
+use crate::storage::{SecondarySqliteError, open_secondary_sqlite_checked};
 
 pub const BOTS_SCHEMA_VERSION: u32 = 1;
 pub const MEMORY_INDEX_LINE_CAP: usize = 300;
@@ -278,29 +280,12 @@ impl BotStore {
         let bots_root = instance_dir.join("bots");
         fs::create_dir_all(&bots_root)?;
         let db_path = instance_dir.join("bots.db");
-        let existed_before_open = db_path.exists();
-        if existed_before_open {
-            // Read-only preflight guarantees future-schema DBs never suffer WAL/SHM mutation
-            // and corrupt existing DBs are caught even when user_version == 0.
-            let ro = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let uv: u32 = ro.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
-            if uv > BOTS_SCHEMA_VERSION {
-                return Err(BotError::FutureSchemaVersion(uv));
-            }
-            let check: String = ro.query_row("PRAGMA quick_check(1);", [], |r| r.get(0))?;
-            if check != "ok" {
-                return Err(BotError::CorruptDb(check));
-            }
-        }
-        let conn = Connection::open(&db_path)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
-        let uv: u32 = conn.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
-        if uv > BOTS_SCHEMA_VERSION {
-            return Err(BotError::FutureSchemaVersion(uv));
-        }
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let (conn, uv) = open_secondary_sqlite_checked(&db_path, BOTS_SCHEMA_VERSION).map_err(
+            |err| match err {
+                SecondarySqliteError::FutureSchema(v) => BotError::FutureSchemaVersion(v),
+                SecondarySqliteError::Sqlite(e) => BotError::Db(e),
+            },
+        )?;
         if uv < BOTS_SCHEMA_VERSION {
             conn.execute_batch(
                 "
