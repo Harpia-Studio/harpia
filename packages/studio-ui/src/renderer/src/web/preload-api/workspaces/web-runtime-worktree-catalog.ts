@@ -1,10 +1,10 @@
 import { relativePathInsideRoot } from '../../../../../shared/file-access/cross-platform-path'
-import { toRuntimeExecutionHostId } from '../../../../../shared/execution-host/execution-host'
 import type { Repo } from '../../../../../shared/repository/repo-types'
 import type { DetectedWorktreeListResult, Worktree } from '../../../../../shared/worktree/types'
 import {
   callRuntimeEnvelope,
   callRuntimeResult,
+  resolveActiveEnvironmentExecutionHostId,
   withRuntimeWorktreeOwner
 } from '../../runtime/client/web-runtime-calls'
 import type {
@@ -55,7 +55,7 @@ export async function callRuntimeDetectedWorktrees(
   callEnvelope: WebRuntimeEnvelopeCaller = callRuntimeEnvelope
 ): Promise<DetectedWorktreeListResult> {
   assertActiveEnvironment(expectedEnvironmentId)
-  const hostId = toRuntimeExecutionHostId(expectedEnvironmentId)
+  const hostId = resolveActiveEnvironmentExecutionHostId(expectedEnvironmentId)
   const response = await callEnvelope<DetectedWorktreeListResult>(
     'worktree.detectedList',
     { repo: repoId, acceptRepoCatalogKind: true },

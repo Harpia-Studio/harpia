@@ -24,7 +24,6 @@ import type {
 import {
   normalizeExecutionHostId,
   normalizeExecutionHostScope,
-  toRuntimeExecutionHostId,
   type ExecutionHostId,
   type ExecutionHostScope
 } from '../../../../../shared/execution-host/execution-host'
@@ -32,7 +31,8 @@ import {
 import {
   assertEnvironmentPairing,
   callRuntimeEnvelope,
-  callRuntimeResult
+  callRuntimeResult,
+  resolveActiveEnvironmentExecutionHostId
 } from '../../runtime/client/web-runtime-calls'
 import {
   readRuntimeAiVaultDeleteSessionResponse,
@@ -63,7 +63,7 @@ export function createWebAiVaultApi(): NonNullable<Partial<PreloadApi>['aiVault'
       Promise.reject(new Error('Clearing Agent Session History is unavailable in the browser.')),
     listSessions: (args?: AiVaultListArgs) => {
       const environment = requireActiveEnvironment()
-      const executionHostId = toRuntimeExecutionHostId(environment.id)
+      const executionHostId = resolveActiveEnvironmentExecutionHostId(environment.id)
       const requestedScope = normalizeExecutionHostScope(
         args?.executionHostScope ?? executionHostId
       )
@@ -95,7 +95,7 @@ export function createWebAiVaultApi(): NonNullable<Partial<PreloadApi>['aiVault'
     },
     resolveSessionTitles: (args: AiVaultSessionTitlesArgs) => {
       const environment = requireActiveEnvironment()
-      const executionHostId = toRuntimeExecutionHostId(environment.id)
+      const executionHostId = resolveActiveEnvironmentExecutionHostId(environment.id)
       if (
         args.executionHostScope &&
         normalizeExecutionHostScope(args.executionHostScope) !== executionHostId
@@ -149,7 +149,7 @@ export function createWebAiVaultApi(): NonNullable<Partial<PreloadApi>['aiVault'
 
 // Malformed scopes must not become everything; all is a desktop merge and cannot address this browser’s runtime.
 function addressesOwnRuntime(executionHostScope: ExecutionHostScope | undefined): boolean {
-  const ownRuntimeId = toRuntimeExecutionHostId(requireActiveEnvironment().id)
+  const ownRuntimeId = resolveActiveEnvironmentExecutionHostId(requireActiveEnvironment().id)
   return (
     executionHostScope === undefined ||
     normalizeExecutionHostId(executionHostScope) === ownRuntimeId

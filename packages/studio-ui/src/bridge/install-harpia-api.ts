@@ -1483,7 +1483,27 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
     },
     runtimeEnvironments: patchNs('runtimeEnvironments', {
       wslHosts: undefined,
-      portForwards: undefined
+      portForwards: undefined,
+      ...(runtimeMode === 'desktop'
+        ? {
+            list: async () => {
+              const baseList = (
+                baseApi.runtimeEnvironments as { list?: () => Promise<Array<{ id?: string }>> } | undefined
+              )?.list
+              const rows = baseList ? await baseList() : []
+              return rows.filter((env) => env?.id !== HARPIA_LOCAL_ENV_ID)
+            },
+            getStatusSnapshots: async () => {
+              const baseGet = (
+                baseApi.runtimeEnvironments as
+                  | { getStatusSnapshots?: () => Promise<Array<{ environmentId?: string }>> }
+                  | undefined
+              )?.getStatusSnapshots
+              const rows = baseGet ? await baseGet() : []
+              return rows.filter((snap) => snap?.environmentId !== HARPIA_LOCAL_ENV_ID)
+            }
+          }
+        : {})
     })
   }
   const mergedApi = {

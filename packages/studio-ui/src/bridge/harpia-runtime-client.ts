@@ -4681,21 +4681,11 @@ export class HarpiaRuntimeClient {
     if (method === 'session.tabs.subscribeAll') {
       this.ensureSessionTabsHydrated()
       const allSnapshots = this.buildAllWorktreeTabsSnapshots()
-      const worktreesRecord = Object.fromEntries(
-        allSnapshots.map((snap) => [String(snap.worktree ?? ''), snap])
-      )
       callbacks.onResponse(
         ok({
-          type: 'snapshot',
-          worktree: '',
-          tabs: Array.from(this.openTabs.values()),
-          version: this.tabSnapshotVersion,
-          worktrees: worktreesRecord,
+          type: 'snapshots',
           snapshots: allSnapshots,
           authoritative: true,
-          activeGroupId: null,
-          activeTabId: null,
-          activeTabType: null,
           publicationEpoch: 'harpia-epoch-1',
           snapshotVersion: this.tabSnapshotVersion
         })
@@ -5558,15 +5548,9 @@ export class HarpiaRuntimeClient {
 
     if (this.sessionTabListeners.size > 0) {
       const allEvent = {
-        type: 'updated',
-        worktree: worktreeId ?? '',
-        tabs: Array.from(this.openTabs.values()),
-        version: this.tabSnapshotVersion,
+        type: 'snapshots',
         snapshots: this.buildAllWorktreeTabsSnapshots(),
         authoritative: true,
-        activeGroupId: null,
-        activeTabId: null,
-        activeTabType: null,
         publicationEpoch: 'harpia-epoch-1',
         snapshotVersion: this.tabSnapshotVersion
       }

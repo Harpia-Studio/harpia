@@ -437,7 +437,7 @@ impl WorkspaceManager {
                 WorkspaceKind::Folder
             },
             emoji: None,
-            is_pinned: true,
+            is_pinned: false,
             is_sleeping: false,
             sort_order: 0,
             is_archived: false,
@@ -2112,6 +2112,17 @@ mod tests {
         assert!(proj.is_ok());
         let Ok(proj) = proj else { return };
         assert_eq!(proj.kind, ProjectKind::Folder);
+
+        // Newly added project Root workspaces must start unpinned (matching Orca UX).
+        let initial_workspaces = wm.list_workspaces(true);
+        assert!(initial_workspaces.is_ok());
+        if let Ok(rows) = initial_workspaces {
+            let root = rows
+                .iter()
+                .find(|w| w.project_id == proj.id && w.display_name.as_deref() == Some("Root"));
+            assert!(root.is_some());
+            assert!(root.is_some_and(|w| !w.is_pinned));
+        }
 
         // Live folder -> git upgrade preserves project & root workspace IDs
         init_git_repo(&folder_proj_dir);

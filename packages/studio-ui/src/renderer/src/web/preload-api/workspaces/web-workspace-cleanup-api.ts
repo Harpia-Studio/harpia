@@ -11,13 +11,13 @@ import {
   type WorkspaceCleanupScanResult
 } from '../../../../../shared/workspace-cleanup/workspace-cleanup'
 import { applyWorkspaceCleanupDismissArgs } from '../../../../../shared/workspace-cleanup/workspace-cleanup-ui-state'
-import { toRuntimeExecutionHostId } from '../../../../../shared/execution-host/execution-host'
 import { hasRuntimeRpcErrorCode } from '../../../../../shared/remote-runtime/rpc/runtime-rpc-error-code'
 import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
 import { unwrapRuntimeRpcResult } from '../../../runtime/rpc/calls/runtime-rpc-result'
 import {
   callEnvironmentEnvelope,
-  callRuntimeResultWithOwner
+  callRuntimeResultWithOwner,
+  resolveActiveEnvironmentExecutionHostId
 } from '../../runtime/client/web-runtime-calls'
 import {
   getClientForEnvironment,
@@ -136,7 +136,7 @@ function scanPairedHost(
       )
     )
   }
-  const hostId = toRuntimeExecutionHostId(environment.id)
+  const hostId = resolveActiveEnvironmentExecutionHostId(environment.id)
   const scanId = args?.scanId ?? createNonSecureContextUuid()
   const rpcParams = buildScanRpcParams(args)
   activeScansById.get(scanId)?.cancel()

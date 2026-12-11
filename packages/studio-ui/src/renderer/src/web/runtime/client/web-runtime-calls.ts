@@ -5,6 +5,7 @@ import {
 import type { PreloadApi } from '../../../../../preload/api-types'
 import type { WebRuntimeSubscribeOptions } from './web-runtime-subscription-contract'
 import {
+  LOCAL_EXECUTION_HOST_ID,
   parseExecutionHostId,
   toRuntimeExecutionHostId
 } from '../../../../../shared/execution-host/execution-host'
@@ -202,6 +203,14 @@ export async function callRuntimeResult<TResult>(
   return unwrapRuntimeRpcResult(await callRuntimeEnvelope<TResult>(method, params, timeoutMs))
 }
 
+export function resolveActiveEnvironmentExecutionHostId(environmentId: string): ExecutionHostId {
+  const isLocalDesktop =
+    environmentId === 'harpia-local' &&
+    typeof window !== 'undefined' &&
+    (window as unknown as { __ORCA_WEB_CLIENT__?: boolean }).__ORCA_WEB_CLIENT__ === false
+  return isLocalDesktop ? LOCAL_EXECUTION_HOST_ID : toRuntimeExecutionHostId(environmentId)
+}
+
 export async function callRuntimeResultWithOwner<TResult>(
   method: string,
   params?: unknown,
@@ -209,7 +218,11 @@ export async function callRuntimeResultWithOwner<TResult>(
 ): Promise<{ result: TResult; hostId: ExecutionHostId; environmentId: string }> {
   const environmentId = requireActiveEnvironment().id
   const result = await callRuntimeResult<TResult>(method, params, timeoutMs)
-  return { result, hostId: toRuntimeExecutionHostId(environmentId), environmentId }
+  return {
+    result,
+    hostId: resolveActiveEnvironmentExecutionHostId(environmentId),
+    environmentId
+  }
 }
 
 export function withRuntimeRepoOwner(repo: Repo, hostId: ExecutionHostId): Repo {

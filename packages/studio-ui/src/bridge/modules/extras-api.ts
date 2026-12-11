@@ -288,6 +288,36 @@ function detectDesktopPlatform(): NodeJS.Platform {
 // Unified RPC dispatcher for Wave 4 Block 3
 // ---------------------------------------------------------------------------
 
+const hooksCheckCache = new Map<string, { at: number; value: unknown }>()
+const hooksCheckInFlight = new Map<string, Promise<unknown>>()
+const HOOKS_CHECK_TTL_MS = 10_000
+
+async function cachedHooksCheck(
+  transport: HarpiaTransport,
+  p: Record<string, unknown>
+): Promise<unknown> {
+  const cacheKey = String(p.repoPath ?? p.path ?? p.repo ?? p.repoId ?? p.workspaceId ?? '')
+  const now = Date.now()
+  const cached = hooksCheckCache.get(cacheKey)
+  if (cached && now - cached.at < HOOKS_CHECK_TTL_MS) {
+    return cached.value
+  }
+  const existing = hooksCheckInFlight.get(cacheKey)
+  if (existing) {
+    return existing
+  }
+  const pending = (async () => {
+    const repoPath = await resolveRepoPath(transport, p)
+    const res = await transport.call<unknown>('extras.hooks.check', { ...p, repoPath })
+    hooksCheckCache.set(cacheKey, { at: Date.now(), value: res })
+    return res
+  })().finally(() => {
+    hooksCheckInFlight.delete(cacheKey)
+  })
+  hooksCheckInFlight.set(cacheKey, pending)
+  return pending
+}
+
 export async function handleExtrasRpc(
   method: string,
   params: unknown,
@@ -596,8 +626,7 @@ export async function handleExtrasRpc(
     case 'hooks.check':
     case 'repo.hooksCheck': {
       try {
-        const repoPath = await resolveRepoPath(transport, p)
-        const res = await transport.call<unknown>('extras.hooks.check', { ...p, repoPath })
+        const res = await cachedHooksCheck(transport, p)
         return ok(res)
       } catch (e) {
         return err('hooks_check_failed', errorMessage(e))

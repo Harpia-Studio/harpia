@@ -104,10 +104,10 @@ pub fn resolve_linux_dbus_session_bus() -> Option<String> {
     if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
         let rt_path = Path::new(&runtime_dir);
         if rt_path.is_absolute() {
-            let bus = rt_path.join("bus");
             #[cfg(unix)]
             {
                 use std::os::unix::fs::FileTypeExt;
+                let bus = rt_path.join("bus");
                 if let Ok(meta) = std::fs::symlink_metadata(&bus)
                     && meta.file_type().is_socket()
                 {

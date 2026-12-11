@@ -4401,6 +4401,10 @@ export class HarpiaAgentSessionManager {
       case 'agentSession.list':
       case 'agentSession.listStatus':
         return this.listSessionsAsync(helpers.resolveWorkspaceDisplayId)
+      case 'agentSession.hold':
+        return { ok: true, held: true }
+      case 'agentSession.release':
+        return { ok: true, released: true }
       case 'agentSession.modelCatalog':
       case 'agentSession.listModels':
         return this.discoverModelsAsync(

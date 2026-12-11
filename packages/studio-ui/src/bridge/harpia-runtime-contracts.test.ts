@@ -667,7 +667,7 @@ describe('HarpiaRuntimeClient Zod schema contracts', () => {
       ['accounts.antigravityLoginSubscribe', {}, z.object({ loginRevision: z.number() })],
       ['wakatime.subscribeStatus', {}, z.object({ type: z.literal('ready'), snapshot: z.unknown().nullable() })],
       ['session.tabs.subscribe', { worktreeId: 'ws-1' }, z.object({ type: z.literal('snapshot'), tabs: z.array(z.unknown()) }).passthrough()],
-      ['session.tabs.subscribeAll', {}, z.object({ type: z.literal('snapshot'), worktrees: z.record(z.string(), z.unknown()) }).passthrough()],
+      ['session.tabs.subscribeAll', {}, z.object({ type: z.literal('snapshots'), snapshots: z.array(z.unknown()), authoritative: z.boolean() }).passthrough()],
       ['orchestration.workerApprovalsSubscribe', {}, z.object({ type: z.literal('snapshot'), approvals: z.array(z.unknown()) })],
       ['orchestration.workerDockSubscribe', {}, z.object({ type: z.literal('snapshot'), workers: z.array(z.unknown()) })],
       ['managedRuntime.subscribe', { agent: 'claude' }, z.object({ type: z.literal('snapshot'), state: z.string() })],

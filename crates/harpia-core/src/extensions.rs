@@ -692,6 +692,9 @@ fn link_or_copy_rule_target(
         ensure_contained_no_symlinks(dest_root, parent)?;
     }
 
+    #[cfg(not(unix))]
+    let _ = canonical_path;
+
     #[cfg(unix)]
     {
         let file_name = dest

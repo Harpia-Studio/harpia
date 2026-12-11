@@ -335,15 +335,28 @@ async function verifyCommandPaletteGoldenPaths(page, engineName) {
     { label: 'harpia-cli', query: 'Settings: Harpia CLI', expectPattern: /Harpia CLI|CLI/i }
   ]
 
+  const commandPaletteShortcut = await page.evaluate(() =>
+    /mac/i.test(`${navigator.platform || ''} ${navigator.userAgent || ''}`)
+      ? 'Meta+Shift+P'
+      : 'Control+Shift+P'
+  )
+
   for (const target of targets) {
     await page.evaluate(() => {
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur()
       }
     })
-    await page.keyboard.press('Control+Shift+P')
+    await page.keyboard.press(commandPaletteShortcut)
     const dialog = page.locator('[role="dialog"][aria-label="Command Palette"]')
-    await dialog.waitFor({ state: 'visible', timeout: 8_000 })
+    try {
+      await dialog.waitFor({ state: 'visible', timeout: 3_000 })
+    } catch {
+      const fallbackShortcut =
+        commandPaletteShortcut === 'Meta+Shift+P' ? 'Control+Shift+P' : 'Meta+Shift+P'
+      await page.keyboard.press(fallbackShortcut)
+      await dialog.waitFor({ state: 'visible', timeout: 6_000 })
+    }
 
     const input = dialog.locator('input[aria-label="Type a command"]')
     await input.fill(target.query)

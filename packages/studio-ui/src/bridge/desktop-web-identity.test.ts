@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HarpiaTransport } from '@harpia/protocol'
 import { installHarpiaStudioApi, resolveHarpiaRuntimeMode } from './install-harpia-api'
+import { resolveActiveEnvironmentExecutionHostId } from '../renderer/src/web/runtime/client/web-runtime-calls'
 import { handleTauriTitlebarMouseDown, shouldStartTauriWindowDrag } from './StudioAppRoot'
 import { getAppWindowChrome, isWebRuntimeClient } from '../renderer/src/app-shell/chrome/app-window-chrome'
 import {
@@ -76,7 +77,7 @@ describe('P-DESK-01: desktop vs web runtime identity and window chrome', () => {
     expect(resolveHarpiaRuntimeMode(createStubTransport('tauri'))).toBe('web')
   })
 
-  it('installHarpiaStudioApi keeps __ORCA_WEB_CLIENT__ false in Tauri desktop mode', () => {
+  it('installHarpiaStudioApi keeps __ORCA_WEB_CLIENT__ false in Tauri desktop mode', async () => {
     const fakeWindow: Record<string, unknown> = {
       location: { origin: 'tauri://localhost', pathname: '/' },
       localStorage: createMemoryStorage(),
@@ -90,6 +91,18 @@ describe('P-DESK-01: desktop vs web runtime identity and window chrome', () => {
     expect(fakeWindow.__HARPIA_RUNTIME_MODE__).toBe('desktop')
     expect(fakeWindow.__ORCA_WEB_CLIENT__).toBe(false)
     expect(isWebRuntimeClient()).toBe(false)
+    expect(resolveActiveEnvironmentExecutionHostId('harpia-local')).toBe('local')
+
+    const api = fakeWindow.api as {
+      runtimeEnvironments: {
+        list: () => Promise<Array<{ id?: string }>>
+        getStatusSnapshots: () => Promise<Array<{ environmentId?: string }>>
+      }
+    }
+    const envs = await api.runtimeEnvironments.list()
+    expect(envs.some((env) => env.id === 'harpia-local')).toBe(false)
+    const snaps = await api.runtimeEnvironments.getStatusSnapshots()
+    expect(snaps.some((snap) => snap.environmentId === 'harpia-local')).toBe(false)
   })
 
   it('installHarpiaStudioApi sets __ORCA_WEB_CLIENT__ true in web browser mode', () => {
@@ -105,6 +118,7 @@ describe('P-DESK-01: desktop vs web runtime identity and window chrome', () => {
     expect(fakeWindow.__HARPIA_RUNTIME_MODE__).toBe('web')
     expect(fakeWindow.__ORCA_WEB_CLIENT__).toBe(true)
     expect(isWebRuntimeClient()).toBe(true)
+    expect(resolveActiveEnvironmentExecutionHostId('harpia-local')).toBe('runtime:harpia-local')
   })
 
   it('computes consistent chrome metrics for desktop vs web across macOS, Linux, and Windows', () => {
