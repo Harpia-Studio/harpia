@@ -23,7 +23,12 @@ fn cli_info_json_and_channel_isolation_work_end_to_end() {
         .output();
     assert!(info_out.is_ok());
     if let Ok(out) = info_out {
-        assert!(out.status.success());
+        assert!(
+            out.status.success(),
+            "harpia info --json failed: status={:?}, stderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
         let parsed = serde_json::from_slice::<serde_json::Value>(&out.stdout);
         assert!(parsed.is_ok());
         if let Ok(json) = parsed {

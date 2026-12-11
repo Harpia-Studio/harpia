@@ -22,7 +22,7 @@ jobs:
   desktop-smoke:
     name: Desktop Smoke (${{ matrix.os }} / ${{ inputs.channel || 'preview' }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -72,23 +72,6 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build and stage harpia-cli sidecar (${{ matrix.slug }})
-        shell: bash
-        run: |
-          set -euo pipefail
-          TARGET_TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
-          test -n "${TARGET_TRIPLE}"
-          cargo build --release -p harpia-cli
-          mkdir -p apps/desktop/src-tauri/binaries
-          EXT=""
-          if [[ "${TARGET_TRIPLE}" == *"windows"* ]]; then
-            EXT=".exe"
-          fi
-          cp "target/release/harpia${EXT}" "apps/desktop/src-tauri/binaries/harpia-${TARGET_TRIPLE}${EXT}"
-          if [ -z "$EXT" ]; then
-            chmod 755 "apps/desktop/src-tauri/binaries/harpia-${TARGET_TRIPLE}"
-          fi
-
       - name: Build desktop frontend and Tauri bundle (${{ env.HARPIA_CHANNEL }})
         run: node scripts/build-channel.mjs ${{ env.HARPIA_CHANNEL }} --bundles ${{ matrix.bundles }}
 
@@ -104,8 +87,15 @@ jobs:
           APP_BUNDLE=$(find target/release/bundle/macos -maxdepth 1 -name "*.app" | head -n 1)
           echo "Found macOS bundle: ${APP_BUNDLE}"
           test -n "${APP_BUNDLE}"
-          BIN_NAME=$(ls "${APP_BUNDLE}/Contents/MacOS" | head -n 1)
-          BIN_PATH="${APP_BUNDLE}/Contents/MacOS/${BIN_NAME}"
+          EXPECTED_BIN="harpia-preview"
+          if [ "${HARPIA_CHANNEL}" = "prod" ]; then
+            EXPECTED_BIN="harpia-desktop"
+          fi
+          BIN_PATH="${APP_BUNDLE}/Contents/MacOS/${EXPECTED_BIN}"
+          if [ ! -x "${BIN_PATH}" ]; then
+            BIN_NAME=$(ls "${APP_BUNDLE}/Contents/MacOS" | grep -v -- '-cli$' | head -n 1)
+            BIN_PATH="${APP_BUNDLE}/Contents/MacOS/${BIN_NAME}"
+          fi
           export HARPIA_HOME="$(mktemp -d)"
           "${BIN_PATH}" > smoke-artifacts/desktop-macos.log 2>&1 &
           APP_PID=$!

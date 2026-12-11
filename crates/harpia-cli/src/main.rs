@@ -650,13 +650,32 @@ fn main() -> ExitCode {
     if let Some(code) = crate::commands::try_fast_policy_hook_main() {
         return code;
     }
-    match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(rt) => rt.block_on(async_main()),
+    // Windows defaults the main thread to a 1 MiB stack, which can overflow in unoptimized debug
+    // builds when `async_main` + full RPC dispatch frames live on the main thread. Spawn an
+    // explicit 16 MiB stack thread (and 8 MiB Tokio worker stacks) so CLI behavior is uniform
+    // across Windows, macOS, and Linux.
+    const MAIN_STACK_BYTES: usize = 16 * 1024 * 1024;
+    const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
+    let handle = std::thread::Builder::new()
+        .name("harpia-cli-main".to_owned())
+        .stack_size(MAIN_STACK_BYTES)
+        .spawn(|| {
+            match tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .thread_stack_size(WORKER_STACK_BYTES)
+                .build()
+            {
+                Ok(rt) => rt.block_on(async_main()),
+                Err(err) => {
+                    eprintln!("failed to initialize async runtime: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        });
+    match handle {
+        Ok(join) => join.join().unwrap_or(ExitCode::FAILURE),
         Err(err) => {
-            eprintln!("failed to initialize async runtime: {err}");
+            eprintln!("failed to spawn harpia-cli main thread: {err}");
             ExitCode::FAILURE
         }
     }
