@@ -21,7 +21,7 @@ impl AppChannel {
     }
 
     pub fn from_identifier(identifier: &str) -> Option<Self> {
-        if identifier == "dev.getharpia.app" {
+        if identifier == "dev.getharpia.studio" || identifier == "dev.getharpia.app" {
             Some(Self::Prod)
         } else if identifier == "dev.getharpia.preview" {
             Some(Self::Preview)
@@ -63,7 +63,7 @@ impl AppChannel {
         match self {
             Self::Prod => ChannelIdentity {
                 channel: Self::Prod,
-                identifier: "dev.getharpia.app".to_owned(),
+                identifier: "dev.getharpia.studio".to_owned(),
                 product_name: "Harpia".to_owned(),
                 binary_name: "harpia".to_owned(),
                 data_dir_name: "harpia".to_owned(),
@@ -135,6 +135,10 @@ mod tests {
 
     #[test]
     fn from_identifier_maps_dynamic_dev_worktrees() {
+        assert_eq!(
+            AppChannel::from_identifier("dev.getharpia.studio"),
+            Some(AppChannel::Prod)
+        );
         assert_eq!(
             AppChannel::from_identifier("dev.getharpia.app"),
             Some(AppChannel::Prod)

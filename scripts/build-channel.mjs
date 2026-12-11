@@ -111,12 +111,13 @@ function buildAndStageCliSidecar(env) {
 
   const binariesDir = path.join(tauriDir, "binaries");
   fs.mkdirSync(binariesDir, { recursive: true });
-  const stagedCliPath = path.join(binariesDir, `harpia-${targetTriple}${binExt}`);
+  const sidecarBaseName = channel === "preview" ? "harpia-preview-cli" : "harpia";
+  const stagedCliPath = path.join(binariesDir, `${sidecarBaseName}-${targetTriple}${binExt}`);
   fs.copyFileSync(builtCliPath, stagedCliPath);
   if (!isWin) {
     fs.chmodSync(stagedCliPath, 0o755);
   }
-  console.log(`[harpia-build] Staged harpia-cli sidecar -> ${stagedCliPath}`);
+  console.log(`[harpia-build] Staged ${sidecarBaseName} sidecar -> ${stagedCliPath}`);
 }
 
 const env = {

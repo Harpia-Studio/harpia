@@ -15,36 +15,41 @@ fn ensure_sidecar_for_build() {
     };
     let manifest_dir =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_owned()));
-    let sidecar = manifest_dir
-        .join("binaries")
-        .join(format!("harpia-{target}{ext}"));
+    let sidecar_names = ["harpia", "harpia-preview-cli"];
+    let built = find_built_cli_in_target(ext);
 
-    if sidecar.is_file() {
-        return;
-    }
+    for base_name in sidecar_names {
+        let sidecar = manifest_dir
+            .join("binaries")
+            .join(format!("{base_name}-{target}{ext}"));
 
-    if std::env::var("HARPIA_REQUIRE_SIDECAR").as_deref() == Ok("1") {
-        // Release/channel builds must fail closed if the real sidecar was not staged.
-        return;
-    }
+        if sidecar.is_file() {
+            continue;
+        }
 
-    if let Some(parent) = sidecar.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
+        if std::env::var("HARPIA_REQUIRE_SIDECAR").as_deref() == Ok("1") {
+            // Release/channel builds must fail closed if the real sidecar was not staged.
+            continue;
+        }
 
-    // Reuse an already compiled harpia CLI binary in the same Cargo target profile if present.
-    if let Some(built) = find_built_cli_in_target(ext)
-        && fs::copy(&built, &sidecar).is_ok()
-    {
-        return;
-    }
+        if let Some(parent) = sidecar.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
 
-    // Fall back to a dev/test placeholder so cargo check/clippy/test succeed without pre-staging.
-    if fs::write(&sidecar, PLACEHOLDER_MARKER).is_ok() {
-        #[cfg(unix)]
+        // Reuse an already compiled harpia CLI binary in the same Cargo target profile if present.
+        if let Some(ref built_path) = built
+            && fs::copy(built_path, &sidecar).is_ok()
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&sidecar, fs::Permissions::from_mode(0o755));
+            continue;
+        }
+
+        // Fall back to a dev/test placeholder so cargo check/clippy/test succeed without pre-staging.
+        if fs::write(&sidecar, PLACEHOLDER_MARKER).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&sidecar, fs::Permissions::from_mode(0o755));
+            }
         }
     }
 }

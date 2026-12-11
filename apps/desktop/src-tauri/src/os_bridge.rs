@@ -1058,19 +1058,38 @@ fn is_usable_cli_binary(path: &Path) -> bool {
 }
 
 pub fn find_bundled_cli(resource_dir: Option<&Path>) -> Option<PathBuf> {
-    let bin_name = cli_binary_name();
+    let primary = cli_binary_name();
+    let preview_name = if cfg!(target_os = "windows") {
+        "harpia-preview-cli.exe"
+    } else {
+        "harpia-preview-cli"
+    };
+    let exe_is_preview = std::env::current_exe()
+        .ok()
+        .and_then(|p| {
+            p.file_stem()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        })
+        .is_some_and(|stem| stem.contains("preview"));
+    let names = if exe_is_preview {
+        [preview_name, primary]
+    } else {
+        [primary, preview_name]
+    };
+
     let mut candidates = Vec::new();
+    for bin_name in names {
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(exe_dir) = exe.parent()
+        {
+            candidates.push(exe_dir.join(bin_name));
+            candidates.push(exe_dir.join("binaries").join(bin_name));
+        }
 
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(exe_dir) = exe.parent()
-    {
-        candidates.push(exe_dir.join(bin_name));
-        candidates.push(exe_dir.join("binaries").join(bin_name));
-    }
-
-    if let Some(res_dir) = resource_dir {
-        candidates.push(res_dir.join(bin_name));
-        candidates.push(res_dir.join("binaries").join(bin_name));
+        if let Some(res_dir) = resource_dir {
+            candidates.push(res_dir.join(bin_name));
+            candidates.push(res_dir.join("binaries").join(bin_name));
+        }
     }
 
     for candidate in candidates {

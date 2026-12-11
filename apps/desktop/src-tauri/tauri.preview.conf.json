@@ -3,6 +3,7 @@
   "mainBinaryName": "harpia-preview",
   "identifier": "dev.getharpia.preview",
   "bundle": {
+    "externalBin": ["binaries/harpia-preview-cli"],
     "resources": ["LICENSE.txt", "NOTICE.txt", "THIRD_PARTY_LICENSES.txt"],
     "icon": [
       "icons/preview/32x32.png",

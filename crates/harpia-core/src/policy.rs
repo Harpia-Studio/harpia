@@ -208,6 +208,7 @@ fn default_os_policy_paths() -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         vec![
+            PathBuf::from("/Library/Managed Preferences/dev.getharpia.studio.json"),
             PathBuf::from("/Library/Managed Preferences/dev.getharpia.app.json"),
             PathBuf::from("/Library/Application Support/Harpia/policy.json"),
         ]

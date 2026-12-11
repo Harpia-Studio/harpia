@@ -1,7 +1,7 @@
 {
   "productName": "Harpia",
   "mainBinaryName": "harpia-desktop",
-  "identifier": "dev.getharpia.app",
+  "identifier": "dev.getharpia.studio",
   "bundle": {
     "resources": ["LICENSE.txt", "NOTICE.txt", "THIRD_PARTY_LICENSES.txt"],
     "icon": [
