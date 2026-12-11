@@ -348,3 +348,211 @@ fn ui_bridge_reports_state_and_acknowledges_dispatched_commands() {
     assert!(res.dispatched);
     assert!(res.acknowledged);
 }
+
+#[test]
+fn every_accounts_and_github_modular_rpc_is_classified_in_policy_table() {
+    let policy_set: HashSet<&str> = STATIC_RPC_POLICY_TABLE.iter().map(|(m, _, _)| *m).collect();
+    let mut missing = Vec::new();
+
+    for (label, src, prefix) in [
+        (
+            "accounts_bridge",
+            include_str!("../src/accounts_bridge.rs"),
+            "\"accounts.bridge.",
+        ),
+        (
+            "github_cli",
+            include_str!("../src/github_cli.rs"),
+            "\"github.cli.",
+        ),
+    ] {
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with(prefix) && trimmed.contains("=>") {
+                for part in trimmed.split('|') {
+                    let p = part.trim();
+                    if let Some(rest) = p.strip_prefix('"')
+                        && let Some(end) = rest.find('"')
+                    {
+                        let method = &rest[..end];
+                        if (method.starts_with("accounts.bridge.")
+                            || method.starts_with("github.cli."))
+                            && !policy_set.contains(method)
+                        {
+                            missing.push(format!("{label}:{method}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        missing.is_empty(),
+        "Every accounts.bridge.* and github.cli.* RPC must be classified in STATIC_RPC_POLICY_TABLE. Missing: {missing:?}"
+    );
+}
+
+#[test]
+fn wave5_wired_rpcs_and_modular_dispatchers_enforce_security_and_route_end_to_end() {
+    let rt = temp_runtime("wave5-wiring");
+    let human = CallerContext::human_ui();
+    let agent = CallerContext::agent_mcp(Some("claude-code".into()), Some("sess-w5".into()));
+
+    // 1. Vault & Shield RPCs: HumanUi succeeds, Agent is HardDenied on sensitive ops.
+    let sandbox =
+        rt.handle_rpc_with_caller(make_req("vault.sandbox.status", json!({})), agent.clone());
+    assert!(sandbox.ok, "vault.sandbox.status failed: {sandbox:?}");
+    let sandbox_val = sandbox.result.unwrap();
+    assert!(sandbox_val.get("platform").is_some());
+    assert!(sandbox_val.get("homePathOptions").is_some());
+
+    let shield_get = rt.handle_rpc_with_caller(
+        make_req("policy.shield.getConfig", json!({})),
+        agent.clone(),
+    );
+    assert!(
+        shield_get.ok,
+        "policy.shield.getConfig failed: {shield_get:?}"
+    );
+
+    let shield_upd_denied = rt.handle_rpc_with_caller(
+        make_req("policy.shield.updateConfig", json!({ "isolatePid": true })),
+        agent.clone(),
+    );
+    assert!(!shield_upd_denied.ok);
+    assert_eq!(
+        shield_upd_denied.error.as_ref().map(|e| e.code.clone()),
+        Some(RpcErrorCode::PolicyDenied)
+    );
+
+    let shield_upd_human = rt.handle_rpc_with_caller(
+        make_req("policy.shield.updateConfig", json!({ "isolatePid": true })),
+        human.clone(),
+    );
+    assert!(
+        shield_upd_human.ok,
+        "HumanUi policy.shield.updateConfig failed: {shield_upd_human:?}"
+    );
+
+    // API key add/list/update/reveal/delete
+    let added = rt.handle_rpc_with_caller(
+        make_req(
+            "vault.apikey.add",
+            json!({
+                "name": "stripe-w5",
+                "envVar": "STRIPE_W5_KEY",
+                "secretValue": "sk_test_w5_secret_123456",
+                "allowedHosts": ["api.stripe.com"],
+                "service": "stripe"
+            }),
+        ),
+        human.clone(),
+    );
+    assert!(added.ok, "vault.apikey.add failed: {added:?}");
+    let key_id = added.result.unwrap()["id"].as_str().unwrap().to_owned();
+
+    let reveal_denied = rt.handle_rpc_with_caller(
+        make_req("vault.apikey.reveal", json!({ "idOrName": &key_id })),
+        agent.clone(),
+    );
+    assert!(!reveal_denied.ok);
+    assert_eq!(
+        reveal_denied.error.as_ref().map(|e| e.code.clone()),
+        Some(RpcErrorCode::PolicyDenied)
+    );
+
+    let revealed = rt.handle_rpc_with_caller(
+        make_req("vault.apikey.reveal", json!({ "idOrName": &key_id })),
+        human.clone(),
+    );
+    assert!(
+        revealed.ok,
+        "HumanUi vault.apikey.reveal failed: {revealed:?}"
+    );
+    assert_eq!(
+        revealed.result.unwrap()["value"],
+        json!("sk_test_w5_secret_123456")
+    );
+
+    let updated = rt.handle_rpc_with_caller(
+        make_req(
+            "vault.apikey.update",
+            json!({ "idOrName": &key_id, "description": "updated desc" }),
+        ),
+        human.clone(),
+    );
+    assert!(updated.ok, "vault.apikey.update failed: {updated:?}");
+    assert_eq!(
+        updated.result.unwrap()["description"],
+        json!("updated desc")
+    );
+
+    let deleted = rt.handle_rpc_with_caller(
+        make_req("vault.apikey.delete", json!({ "id": &key_id })),
+        human.clone(),
+    );
+    assert!(deleted.ok, "vault.apikey.delete failed: {deleted:?}");
+
+    // 2. Memory config & skills previewDelete
+    let mem_cfg =
+        rt.handle_rpc_with_caller(make_req("memory.config.get", json!({})), agent.clone());
+    assert!(mem_cfg.ok, "memory.config.get failed: {mem_cfg:?}");
+    let mem_upd = rt.handle_rpc_with_caller(
+        make_req("memory.config.update", json!({ "maxPages": 250 })),
+        agent.clone(),
+    );
+    assert!(mem_upd.ok, "memory.config.update failed: {mem_upd:?}");
+    assert_eq!(mem_upd.result.unwrap()["maxPages"], json!(250));
+
+    let skill_prev = rt.handle_rpc_with_caller(
+        make_req(
+            "skills.previewDelete",
+            json!({ "idOrName": "nonexistent-skill" }),
+        ),
+        agent.clone(),
+    );
+    assert!(skill_prev.ok, "skills.previewDelete failed: {skill_prev:?}");
+    assert_eq!(skill_prev.result.unwrap()["canDelete"], json!(false));
+
+    // 3. Modular dispatchers route cleanly through HarpiaRuntime::handle_rpc_with_caller
+    for (method, params) in [
+        ("accounts.bridge.snapshot", json!({})),
+        ("chat.discoverModels", json!({})),
+        ("aiVault.searchStatus", json!({})),
+        ("orchestration.activity", json!({})),
+        ("plugins.ext.listMarketplaces", json!({})),
+        ("browser.cdp.status", json!({})),
+        ("ssh.ext.getState", json!({})),
+        ("jira.ext.status", json!({})),
+        ("speech.ext.getCatalog", json!({})),
+        (
+            "files.ext.formatText",
+            json!({ "content": "{\"a\":1}", "language": "json" }),
+        ),
+    ] {
+        let resp = rt.handle_rpc_with_caller(make_req(method, params), agent.clone());
+        assert!(resp.ok, "modular RPC '{method}' failed: {resp:?}");
+    }
+
+    // 4. Sensitive modular RPCs are HardDenied for AI agents.
+    for denied_method in [
+        "accounts.bridge.saveProviderCredential",
+        "jira.ext.connect",
+        "gitlab.ext.connect",
+        "bitbucket.ext.connect",
+        "ssh.ext.submitCredential",
+        "extras.hooks.runApprovedSetup",
+        "browser.cdp.getCookies",
+        "speech.ext.saveOpenAiApiKey",
+        "google.ext.client.import",
+    ] {
+        let resp = rt.handle_rpc_with_caller(make_req(denied_method, json!({})), agent.clone());
+        assert!(!resp.ok, "'{denied_method}' must fail for agent");
+        assert_eq!(
+            resp.error.as_ref().map(|e| e.code.clone()),
+            Some(RpcErrorCode::PolicyDenied),
+            "'{denied_method}' must return PolicyDenied"
+        );
+    }
+}

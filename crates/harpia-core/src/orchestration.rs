@@ -13,19 +13,136 @@ use harpia_protocol::{
     SendMailParams, TaskStatus, WorkerDispatch, WorkerDoneParams,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::storage::{SecondarySqliteError, open_secondary_sqlite_checked};
 use crate::workspaces::SafetyHoldProvider;
 
-pub const ORCHESTRATION_SCHEMA_VERSION: u32 = 1;
+pub const ORCHESTRATION_SCHEMA_VERSION: u32 = 2;
 pub const MAX_WORKER_DEPTH: u32 = 3;
 pub const MAX_BASE_DRIFT_COMMITS: u32 = 20;
 pub const CIRCUIT_BREAKER_FAILURES: u32 = 3;
 pub const RATE_MAX_MESSAGES_PER_PAIR: usize = 6;
 pub const RATE_WINDOW_MS: u64 = 120_000;
 const GRANT_TTL_MS: u64 = 120_000;
+const WORKER_AUTO_CLOSE_GRACE_MS: u64 = 120_000;
+
+pub const ORCHESTRATION_BRIDGE_RPC_METHODS: &[&str] = &[
+    "orchestration.sessionWorkers",
+    "orchestration.sessionAddress",
+    "orchestration.partyLocation",
+    "orchestration.workerDockRead",
+    "orchestration.workerDockStop",
+    "orchestration.workerDockAcknowledge",
+    "orchestration.workerStop",
+    "orchestration.workerKeepOpen",
+    "orchestration.workerAutoClose",
+    "orchestration.dispatchShow",
+    "orchestration.workerApprovals",
+    "orchestration.approvalAnswer",
+    "orchestration.activity",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionWorkerRecord {
+    pub id: String,
+    pub dispatch_id: String,
+    pub task_id: String,
+    pub run_id: String,
+    pub title: String,
+    pub name: String,
+    pub source: String,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub state: String,
+    pub dock_state: String,
+    pub activity: String,
+    pub liveness: String,
+    pub host: String,
+    pub worktree_id: Option<String>,
+    pub address: Option<String>,
+    pub pane_key: Option<String>,
+    pub chat_session_id: Option<String>,
+    pub summary: Option<String>,
+    pub pending_question: bool,
+    pub started_at: u64,
+    pub changed_at: u64,
+    pub settled_at: Option<u64>,
+    pub stoppable: bool,
+    pub acknowledged: bool,
+    pub keep_open: bool,
+    pub auto_close: bool,
+    pub auto_close_at_ms: Option<u64>,
+    pub settlement: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerApprovalItem {
+    pub approval_id: String,
+    pub gate_id: String,
+    pub run_id: String,
+    pub task_id: Option<String>,
+    pub dispatch_id: Option<String>,
+    pub worker_handle: String,
+    pub workspace_id: String,
+    pub task_title: Option<String>,
+    pub question: String,
+    pub options: Vec<String>,
+    pub status: String,
+    pub created_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerDockSnapshotRecord {
+    pub revision: u64,
+    pub expired: bool,
+    pub anchor: Option<String>,
+    pub workers: Vec<SessionWorkerRecord>,
+    pub pending_approvals: Vec<WorkerApprovalItem>,
+    pub runs: Vec<OrchestrationRun>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopWorkerResult {
+    pub ok: bool,
+    pub stopped: bool,
+    pub dispatch_id: String,
+    pub state: String,
+    pub already_settled: bool,
+    pub process_action: String,
+    pub task: OrchestrationTask,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerDockStateRecord {
+    pub ok: bool,
+    pub target_id: String,
+    pub acknowledged: bool,
+    pub acknowledged_at_ms: Option<u64>,
+    pub keep_open: bool,
+    pub auto_close: bool,
+    pub auto_close_at_ms: Option<u64>,
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchDetailRecord {
+    pub ok: bool,
+    pub dispatch: WorkerDispatch,
+    pub task: OrchestrationTask,
+    pub run: OrchestrationRun,
+    pub mail: Vec<MailboxMessage>,
+    pub gates: Vec<DecisionGate>,
+    pub dock_state: WorkerDockStateRecord,
+}
 
 #[derive(Debug, Error)]
 pub enum OrchestrationError {
@@ -510,6 +627,15 @@ impl OrchestrationStore {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 pair_key TEXT NOT NULL,
                 sent_at_ms INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS worker_dock_state (
+                target_id TEXT PRIMARY KEY,
+                acknowledged INTEGER NOT NULL DEFAULT 0,
+                acknowledged_at_ms INTEGER,
+                keep_open INTEGER NOT NULL DEFAULT 0,
+                auto_close INTEGER NOT NULL DEFAULT 1,
+                auto_close_at_ms INTEGER,
+                updated_at_ms INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_tasks_run ON tasks(run_id, status);
             CREATE INDEX IF NOT EXISTS idx_dispatches_ws ON worker_dispatches(workspace_id, state);
@@ -1384,6 +1510,1071 @@ impl OrchestrationStore {
         )?;
         Ok(active_dispatches.saturating_add(active_runs))
     }
+
+    pub fn list_all_tasks(&self) -> Result<Vec<OrchestrationTask>, OrchestrationError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| OrchestrationError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, run_id, title, spec, status, deps_json, failure_count, depth, assignee_handle, result, created_at_ms, updated_at_ms
+             FROM tasks ORDER BY updated_at_ms DESC",
+        )?;
+        let rows = stmt.query_map([], map_task_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_session_workers(
+        &self,
+        session_id_opt: Option<&str>,
+    ) -> Result<Vec<SessionWorkerRecord>, OrchestrationError> {
+        let filter = normalize_session_filter(session_id_opt);
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| OrchestrationError::LockPoisoned)?;
+
+        let mut pending_gate_tasks: HashSet<String> = HashSet::new();
+        {
+            let mut gstmt = conn.prepare(
+                "SELECT task_id FROM decision_gates WHERE status = 'pending' AND task_id IS NOT NULL",
+            )?;
+            let grows = gstmt.query_map([], |r| r.get::<_, String>(0))?;
+            for tid in grows.flatten() {
+                pending_gate_tasks.insert(tid);
+            }
+        }
+
+        let mut dock_states: HashMap<String, WorkerDockStateRecord> = HashMap::new();
+        {
+            let mut dstmt = conn.prepare(
+                "SELECT target_id, acknowledged, acknowledged_at_ms, keep_open, auto_close, auto_close_at_ms, updated_at_ms
+                 FROM worker_dock_state",
+            )?;
+            let drows = dstmt.query_map([], map_dock_state_row)?;
+            for st in drows.flatten() {
+                dock_states.insert(st.target_id.clone(), st);
+            }
+        }
+
+        let mut stmt = conn.prepare(
+            "SELECT wd.dispatch_id, wd.run_id, wd.task_id, wd.workspace_id, wd.assignee_handle,
+                    wd.state, wd.created_at_ms, wd.updated_at_ms,
+                    t.title, t.result, r.coordinator_handle, r.workspace_id
+             FROM worker_dispatches wd
+             INNER JOIN tasks t ON t.id = wd.task_id
+             INNER JOIN runs r ON r.id = wd.run_id
+             ORDER BY wd.updated_at_ms DESC
+             LIMIT 100",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                u64::try_from(r.get::<_, i64>(6)?).unwrap_or(0),
+                u64::try_from(r.get::<_, i64>(7)?).unwrap_or(0),
+                r.get::<_, String>(8)?,
+                r.get::<_, Option<String>>(9)?,
+                r.get::<_, String>(10)?,
+                r.get::<_, String>(11)?,
+            ))
+        })?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (
+                dispatch_id,
+                run_id,
+                task_id,
+                ws_id,
+                assignee_handle,
+                raw_state,
+                created_at_ms,
+                updated_at_ms,
+                title,
+                result,
+                coordinator_handle,
+                run_ws_id,
+            ) = row?;
+
+            if let Some(ref f) = filter {
+                let matches = f == &ws_id
+                    || f == &run_ws_id
+                    || f == &coordinator_handle
+                    || f == &run_id
+                    || f == &assignee_handle
+                    || f == &dispatch_id
+                    || f == &task_id;
+                if !matches {
+                    continue;
+                }
+            }
+
+            let pending_question = pending_gate_tasks.contains(&task_id);
+            let is_live = raw_state == "starting" || raw_state == "ready";
+            let state = map_dispatch_to_ui_state(&raw_state).to_owned();
+            let dock_state = map_dispatch_to_dock_state(&raw_state, pending_question).to_owned();
+            let activity = if pending_question {
+                "blocked"
+            } else if is_live {
+                "working"
+            } else {
+                "done"
+            }
+            .to_owned();
+            let liveness = if is_live { "live" } else { "exited" }.to_owned();
+            let settled_at = if is_live { None } else { Some(updated_at_ms) };
+            let settlement = if is_live {
+                None
+            } else {
+                Some(format!("{raw_state}:{updated_at_ms}"))
+            };
+
+            let state_rec = dock_states
+                .get(&dispatch_id)
+                .or_else(|| dock_states.get(&task_id));
+            let acknowledged = state_rec.is_some_and(|s| s.acknowledged);
+            let keep_open = state_rec.is_some_and(|s| s.keep_open);
+            let auto_close = state_rec.is_none_or(|s| s.auto_close);
+            let auto_close_at_ms = state_rec.and_then(|s| s.auto_close_at_ms);
+
+            let agent = infer_agent_from_handle(&assignee_handle);
+            let summary = result.map(|s| clip_summary(&s, 280));
+
+            out.push(SessionWorkerRecord {
+                id: dispatch_id.clone(),
+                dispatch_id,
+                task_id,
+                run_id,
+                title,
+                name: assignee_handle.clone(),
+                source: coordinator_handle,
+                agent,
+                model: None,
+                state,
+                dock_state,
+                activity,
+                liveness,
+                host: "local".to_owned(),
+                worktree_id: Some(ws_id),
+                address: Some(assignee_handle),
+                pane_key: None,
+                chat_session_id: None,
+                summary,
+                pending_question,
+                started_at: created_at_ms,
+                changed_at: updated_at_ms,
+                settled_at,
+                stoppable: is_live,
+                acknowledged,
+                keep_open,
+                auto_close,
+                auto_close_at_ms,
+                settlement,
+            });
+        }
+
+        Ok(out)
+    }
+
+    pub fn list_worker_approvals(
+        &self,
+        session_id_opt: Option<&str>,
+    ) -> Result<Vec<WorkerApprovalItem>, OrchestrationError> {
+        let filter = normalize_session_filter(session_id_opt);
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| OrchestrationError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT dg.id, dg.run_id, dg.task_id, dg.question, dg.options_json, dg.status, dg.created_at_ms,
+                    r.workspace_id, r.coordinator_handle, t.title, t.assignee_handle,
+                    (SELECT wd.dispatch_id FROM worker_dispatches wd
+                     WHERE wd.task_id = dg.task_id
+                     ORDER BY wd.updated_at_ms DESC LIMIT 1) AS latest_dispatch_id
+             FROM decision_gates dg
+             INNER JOIN runs r ON r.id = dg.run_id
+             LEFT JOIN tasks t ON t.id = dg.task_id
+             WHERE dg.status = 'pending'
+             ORDER BY dg.created_at_ms ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let opts_raw: String = r.get(4)?;
+            let options: Vec<String> = serde_json::from_str(&opts_raw).unwrap_or_default();
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, String>(3)?,
+                options,
+                r.get::<_, String>(5)?,
+                u64::try_from(r.get::<_, i64>(6)?).unwrap_or(0),
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, Option<String>>(9)?,
+                r.get::<_, Option<String>>(10)?,
+                r.get::<_, Option<String>>(11)?,
+            ))
+        })?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (
+                gate_id,
+                run_id,
+                task_id,
+                question,
+                options,
+                status,
+                created_at_ms,
+                workspace_id,
+                coordinator_handle,
+                task_title,
+                assignee_handle,
+                latest_dispatch_id,
+            ) = row?;
+
+            if let Some(ref f) = filter {
+                let matches = f == &workspace_id
+                    || f == &coordinator_handle
+                    || f == &run_id
+                    || task_id.as_deref() == Some(f.as_str())
+                    || assignee_handle.as_deref() == Some(f.as_str())
+                    || latest_dispatch_id.as_deref() == Some(f.as_str());
+                if !matches {
+                    continue;
+                }
+            }
+
+            let worker_handle = assignee_handle.unwrap_or(coordinator_handle);
+            out.push(WorkerApprovalItem {
+                approval_id: gate_id.clone(),
+                gate_id,
+                run_id,
+                task_id,
+                dispatch_id: latest_dispatch_id,
+                worker_handle,
+                workspace_id,
+                task_title,
+                question,
+                options,
+                status,
+                created_at_ms,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn read_worker_dock(
+        &self,
+        session_id_opt: Option<&str>,
+    ) -> Result<WorkerDockSnapshotRecord, OrchestrationError> {
+        let filter = normalize_session_filter(session_id_opt);
+        let workers = self.list_session_workers(session_id_opt)?;
+        let pending_approvals = self.list_worker_approvals(session_id_opt)?;
+        let all_runs = self.list_runs()?;
+        let runs: Vec<OrchestrationRun> = match filter {
+            Some(ref f) => all_runs
+                .into_iter()
+                .filter(|r| &r.id == f || &r.workspace_id == f || &r.coordinator_handle == f)
+                .collect(),
+            None => all_runs,
+        };
+        let max_worker_ts = workers.iter().map(|w| w.changed_at).max().unwrap_or(0);
+        let max_run_ts = runs.iter().map(|r| r.updated_at_ms).max().unwrap_or(0);
+        let max_gate_ts = pending_approvals
+            .iter()
+            .map(|a| a.created_at_ms)
+            .max()
+            .unwrap_or(0);
+        let revision = max_worker_ts.max(max_run_ts).max(max_gate_ts).max(1);
+        Ok(WorkerDockSnapshotRecord {
+            revision,
+            expired: false,
+            anchor: None,
+            workers,
+            pending_approvals,
+            runs,
+        })
+    }
+
+    pub fn stop_worker(
+        &self,
+        worker_or_task_id: &str,
+    ) -> Result<StopWorkerResult, OrchestrationError> {
+        let target = worker_or_task_id.trim();
+        if target.is_empty() {
+            return Err(OrchestrationError::InvalidArg(
+                "worker or task id cannot be empty".to_owned(),
+            ));
+        }
+        let now = now_ms();
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| OrchestrationError::LockPoisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let dispatch_match: Option<(String, String, String)> = tx
+            .query_row(
+                "SELECT dispatch_id, task_id, state FROM worker_dispatches
+                 WHERE dispatch_id = ?1 OR task_id = ?1 OR assignee_handle = ?1
+                 ORDER BY updated_at_ms DESC LIMIT 1",
+                params![target],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+
+        let (dispatch_id, task_id, already_settled) = if let Some((did, tid, prev_state)) =
+            dispatch_match
+        {
+            let was_active = prev_state == "starting" || prev_state == "ready";
+            if was_active {
+                tx.execute(
+                    "UPDATE worker_dispatches SET state = 'stopped', updated_at_ms = ?1 WHERE dispatch_id = ?2",
+                    params![i64::try_from(now).unwrap_or(0), did],
+                )?;
+            }
+            tx.execute(
+                "UPDATE tasks SET status = 'blocked', result = COALESCE(result, 'stopped by operator'), updated_at_ms = ?1
+                 WHERE id = ?2 AND status IN ('pending', 'ready', 'dispatched')",
+                params![i64::try_from(now).unwrap_or(0), tid],
+            )?;
+            (did, tid, !was_active)
+        } else {
+            let existing_task: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT id, status FROM tasks WHERE id = ?1",
+                    params![target],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((tid, status)) = existing_task else {
+                return Err(OrchestrationError::NotFound(format!(
+                    "worker or task '{target}'"
+                )));
+            };
+            let was_active = status == "pending" || status == "ready" || status == "dispatched";
+            if was_active {
+                tx.execute(
+                    "UPDATE tasks SET status = 'blocked', result = COALESCE(result, 'stopped by operator'), updated_at_ms = ?1
+                     WHERE id = ?2",
+                    params![i64::try_from(now).unwrap_or(0), tid],
+                )?;
+            }
+            (tid.clone(), tid, !was_active)
+        };
+
+        let task = tx.query_row(
+            "SELECT id, run_id, title, spec, status, deps_json, failure_count, depth, assignee_handle, result, created_at_ms, updated_at_ms
+             FROM tasks WHERE id = ?1",
+            params![task_id],
+            map_task_row,
+        )?;
+        tx.commit()?;
+
+        Ok(StopWorkerResult {
+            ok: true,
+            stopped: true,
+            dispatch_id,
+            state: "stopped".to_owned(),
+            already_settled,
+            process_action: if already_settled {
+                "already_settled".to_owned()
+            } else {
+                "stopped".to_owned()
+            },
+            task,
+        })
+    }
+
+    pub fn acknowledge_worker(
+        &self,
+        worker_or_task_id: &str,
+    ) -> Result<WorkerDockStateRecord, OrchestrationError> {
+        self.set_worker_acknowledged(worker_or_task_id, true)
+    }
+
+    pub fn set_worker_acknowledged(
+        &self,
+        worker_or_task_id: &str,
+        acknowledged: bool,
+    ) -> Result<WorkerDockStateRecord, OrchestrationError> {
+        let target = worker_or_task_id.trim();
+        if target.is_empty() {
+            return Err(OrchestrationError::InvalidArg(
+                "worker or task id cannot be empty".to_owned(),
+            ));
+        }
+        let now = now_ms();
+        let ack_int: i64 = if acknowledged { 1 } else { 0 };
+        let ack_at: Option<i64> = if acknowledged {
+            Some(i64::try_from(now).unwrap_or(0))
+        } else {
+            None
+        };
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| OrchestrationError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO worker_dock_state (target_id, acknowledged, acknowledged_at_ms, keep_open, auto_close, auto_close_at_ms, updated_at_ms)
+             VALUES (?1, ?2, ?3, 0, 1, NULL, ?4)
+             ON CONFLICT(target_id) DO UPDATE SET
+                acknowledged = excluded.acknowledged,
+                acknowledged_at_ms = excluded.acknowledged_at_ms,
+                updated_at_ms = excluded.updated_at_ms",
+            params![target, ack_int, ack_at, i64::try_from(now).unwrap_or(0)],
+        )?;
+        let rec = conn.query_row(
+            "SELECT target_id, acknowledged, acknowledged_at_ms, keep_open, auto_close, auto_close_at_ms, updated_at_ms
+             FROM worker_dock_state WHERE target_id = ?1",
+            params![target],
+            map_dock_state_row,
+        )?;
+        Ok(rec)
+    }
+
+    pub fn set_worker_keep_open(
+        &self,
+        worker_or_task_id: &str,
+        keep_open: bool,
+    ) -> Result<WorkerDockStateRecord, OrchestrationError> {
+        let target = worker_or_task_id.trim();
+        if target.is_empty() {
+            return Err(OrchestrationError::InvalidArg(
+                "worker or task id cannot be empty".to_owned(),
+            ));
+        }
+        let now = now_ms();
+        let keep_int: i64 = if keep_open { 1 } else { 0 };
+        let auto_int: i64 = if keep_open { 0 } else { 1 };
+        let auto_at: Option<i64> = if keep_open {
+            None
+        } else {
+            Some(i64::try_from(now.saturating_add(WORKER_AUTO_CLOSE_GRACE_MS)).unwrap_or(0))
+        };
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| OrchestrationError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO worker_dock_state (target_id, acknowledged, acknowledged_at_ms, keep_open, auto_close, auto_close_at_ms, updated_at_ms)
+             VALUES (?1, 0, NULL, ?2, ?3, ?4, ?5)
+             ON CONFLICT(target_id) DO UPDATE SET
+                keep_open = excluded.keep_open,
+                auto_close = excluded.auto_close,
+                auto_close_at_ms = excluded.auto_close_at_ms,
+                updated_at_ms = excluded.updated_at_ms",
+            params![
+                target,
+                keep_int,
+                auto_int,
+                auto_at,
+                i64::try_from(now).unwrap_or(0),
+            ],
+        )?;
+        let rec = conn.query_row(
+            "SELECT target_id, acknowledged, acknowledged_at_ms, keep_open, auto_close, auto_close_at_ms, updated_at_ms
+             FROM worker_dock_state WHERE target_id = ?1",
+            params![target],
+            map_dock_state_row,
+        )?;
+        Ok(rec)
+    }
+
+    pub fn set_worker_auto_close(
+        &self,
+        worker_or_task_id: &str,
+        auto_close: bool,
+    ) -> Result<WorkerDockStateRecord, OrchestrationError> {
+        self.set_worker_keep_open(worker_or_task_id, !auto_close)
+    }
+
+    pub fn get_worker_dock_state(
+        &self,
+        worker_or_task_id: &str,
+    ) -> Result<WorkerDockStateRecord, OrchestrationError> {
+        let target = worker_or_task_id.trim();
+        if target.is_empty() {
+            return Err(OrchestrationError::InvalidArg(
+                "worker or task id cannot be empty".to_owned(),
+            ));
+        }
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| OrchestrationError::LockPoisoned)?;
+        let existing = conn
+            .query_row(
+                "SELECT target_id, acknowledged, acknowledged_at_ms, keep_open, auto_close, auto_close_at_ms, updated_at_ms
+                 FROM worker_dock_state WHERE target_id = ?1",
+                params![target],
+                map_dock_state_row,
+            )
+            .optional()?;
+        Ok(existing.unwrap_or_else(|| WorkerDockStateRecord {
+            ok: true,
+            target_id: target.to_owned(),
+            acknowledged: false,
+            acknowledged_at_ms: None,
+            keep_open: false,
+            auto_close: true,
+            auto_close_at_ms: None,
+            updated_at_ms: 0,
+        }))
+    }
+
+    pub fn show_dispatch(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<DispatchDetailRecord, OrchestrationError> {
+        let target = dispatch_id.trim();
+        if target.is_empty() {
+            return Err(OrchestrationError::InvalidArg(
+                "dispatch_id cannot be empty".to_owned(),
+            ));
+        }
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| OrchestrationError::LockPoisoned)?;
+
+        let dispatch = conn
+            .query_row(
+                "SELECT dispatch_id, run_id, task_id, workspace_id, assignee_handle, state, depth, created_at_ms, updated_at_ms
+                 FROM worker_dispatches
+                 WHERE dispatch_id = ?1 OR task_id = ?1
+                 ORDER BY updated_at_ms DESC LIMIT 1",
+                params![target],
+                |r| {
+                    Ok(WorkerDispatch {
+                        dispatch_id: r.get(0)?,
+                        run_id: r.get(1)?,
+                        task_id: r.get(2)?,
+                        workspace_id: r.get(3)?,
+                        assignee_handle: r.get(4)?,
+                        state: dispatch_state_from_str(&r.get::<_, String>(5)?),
+                        depth: r.get(6)?,
+                        created_at_ms: u64::try_from(r.get::<_, i64>(7)?).unwrap_or(0),
+                        updated_at_ms: u64::try_from(r.get::<_, i64>(8)?).unwrap_or(0),
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| OrchestrationError::NotFound(format!("dispatch '{target}'")))?;
+
+        let task = conn.query_row(
+            "SELECT id, run_id, title, spec, status, deps_json, failure_count, depth, assignee_handle, result, created_at_ms, updated_at_ms
+             FROM tasks WHERE id = ?1",
+            params![dispatch.task_id],
+            map_task_row,
+        )?;
+
+        let run = conn.query_row(
+            "SELECT id, objective, workspace_id, coordinator_handle, phase, concurrency_cap, consumer_generation, created_at_ms, updated_at_ms
+             FROM runs WHERE id = ?1",
+            params![dispatch.run_id],
+            |r| {
+                Ok(OrchestrationRun {
+                    id: r.get(0)?,
+                    objective: r.get(1)?,
+                    workspace_id: r.get(2)?,
+                    coordinator_handle: r.get(3)?,
+                    phase: phase_from_str(&r.get::<_, String>(4)?),
+                    concurrency_cap: r.get(5)?,
+                    consumer_generation: u64::try_from(r.get::<_, i64>(6)?).unwrap_or(1),
+                    created_at_ms: u64::try_from(r.get::<_, i64>(7)?).unwrap_or(0),
+                    updated_at_ms: u64::try_from(r.get::<_, i64>(8)?).unwrap_or(0),
+                })
+            },
+        )?;
+
+        let mut mail = Vec::new();
+        {
+            let mut mstmt = conn.prepare(
+                "SELECT id, sequence, run_id, from_handle, to_handle, msg_type, priority, subject, body, sanitized, read, created_at_ms
+                 FROM messages
+                 WHERE run_id = ?1 AND (from_handle = ?2 OR to_handle = ?2)
+                 ORDER BY sequence ASC",
+            )?;
+            let mrows = mstmt.query_map(
+                params![dispatch.run_id, dispatch.assignee_handle],
+                map_message_row,
+            )?;
+            for m in mrows {
+                mail.push(m?);
+            }
+        }
+
+        let mut gates = Vec::new();
+        {
+            let mut gstmt = conn.prepare(
+                "SELECT id, run_id, task_id, question, options_json, status, resolution, created_at_ms, resolved_at_ms
+                 FROM decision_gates
+                 WHERE run_id = ?1 AND (task_id = ?2 OR task_id IS NULL)
+                 ORDER BY created_at_ms ASC",
+            )?;
+            let grows = gstmt.query_map(params![dispatch.run_id, dispatch.task_id], |r| {
+                let opts_raw: String = r.get(4)?;
+                Ok(DecisionGate {
+                    id: r.get(0)?,
+                    run_id: r.get(1)?,
+                    task_id: r.get(2)?,
+                    question: r.get(3)?,
+                    options: serde_json::from_str(&opts_raw).unwrap_or_default(),
+                    status: gate_status_from_str(&r.get::<_, String>(5)?),
+                    resolution: r.get(6)?,
+                    created_at_ms: u64::try_from(r.get::<_, i64>(7)?).unwrap_or(0),
+                    resolved_at_ms: r
+                        .get::<_, Option<i64>>(8)?
+                        .and_then(|v| u64::try_from(v).ok()),
+                })
+            })?;
+            for g in grows {
+                gates.push(g?);
+            }
+        }
+
+        let dock_state = conn
+            .query_row(
+                "SELECT target_id, acknowledged, acknowledged_at_ms, keep_open, auto_close, auto_close_at_ms, updated_at_ms
+                 FROM worker_dock_state WHERE target_id = ?1 OR target_id = ?2 LIMIT 1",
+                params![dispatch.dispatch_id, dispatch.task_id],
+                map_dock_state_row,
+            )
+            .optional()?
+            .unwrap_or_else(|| WorkerDockStateRecord {
+                ok: true,
+                target_id: dispatch.dispatch_id.clone(),
+                acknowledged: false,
+                acknowledged_at_ms: None,
+                keep_open: false,
+                auto_close: true,
+                auto_close_at_ms: None,
+                updated_at_ms: 0,
+            });
+
+        Ok(DispatchDetailRecord {
+            ok: true,
+            dispatch,
+            task,
+            run,
+            mail,
+            gates,
+            dock_state,
+        })
+    }
+
+    pub fn answer_worker_approval(
+        &self,
+        gate_or_approval_id: &str,
+        decision_or_resolution: &str,
+    ) -> Result<DecisionGate, OrchestrationError> {
+        let gate_id = gate_or_approval_id.trim();
+        let raw_choice = decision_or_resolution.trim();
+        if gate_id.is_empty() || raw_choice.is_empty() {
+            return Err(OrchestrationError::InvalidArg(
+                "gateId/approvalId and resolution/decision are required".to_owned(),
+            ));
+        }
+
+        let options: Vec<String> = {
+            let conn = self
+                .conn
+                .lock()
+                .map_err(|_| OrchestrationError::LockPoisoned)?;
+            let opts_raw: String = conn
+                .query_row(
+                    "SELECT options_json FROM decision_gates WHERE id = ?1",
+                    params![gate_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| {
+                    OrchestrationError::NotFound(format!("decision gate '{gate_id}'"))
+                })?;
+            serde_json::from_str(&opts_raw).unwrap_or_default()
+        };
+
+        let resolved_choice = if options.is_empty() || options.iter().any(|o| o == raw_choice) {
+            raw_choice.to_owned()
+        } else {
+            match raw_choice.to_ascii_lowercase().as_str() {
+                "allow" | "approve" | "yes" => options
+                    .iter()
+                    .find(|o| o.as_str() == "allow" || o.as_str() == "retry")
+                    .or_else(|| options.first())
+                    .cloned()
+                    .unwrap_or_else(|| raw_choice.to_owned()),
+                "deny" | "reject" | "no" => options
+                    .iter()
+                    .find(|o| {
+                        o.as_str() == "deny" || o.as_str() == "abort-run" || o.as_str() == "skip"
+                    })
+                    .or_else(|| options.last())
+                    .cloned()
+                    .unwrap_or_else(|| raw_choice.to_owned()),
+                _ => raw_choice.to_owned(),
+            }
+        };
+
+        self.resolve_gate(ResolveGateParams {
+            gate_id: gate_id.to_owned(),
+            resolution: resolved_choice,
+        })
+    }
+}
+
+fn dispatch_state_from_str(s: &str) -> DispatchState {
+    match s {
+        "starting" => DispatchState::Starting,
+        "ready" => DispatchState::Ready,
+        "succeeded" => DispatchState::Succeeded,
+        "failed" => DispatchState::Failed,
+        "stopping" => DispatchState::Stopping,
+        "stopped" => DispatchState::Stopped,
+        _ => DispatchState::Abandoned,
+    }
+}
+
+fn map_dispatch_to_ui_state(s: &str) -> &'static str {
+    match s {
+        "starting" | "ready" => "working",
+        "succeeded" => "completed",
+        "failed" => "failed",
+        _ => "stopped",
+    }
+}
+
+fn map_dispatch_to_dock_state(s: &str, pending_question: bool) -> &'static str {
+    if pending_question {
+        return "needs-you";
+    }
+    match s {
+        "starting" => "starting",
+        "ready" => "running",
+        "failed" => "failed",
+        "stopping" => "stopping",
+        _ => "idle",
+    }
+}
+
+fn infer_agent_from_handle(handle: &str) -> Option<String> {
+    let low = handle.to_ascii_lowercase();
+    if low.contains("claude") {
+        Some("claude".to_owned())
+    } else if low.contains("codex") {
+        Some("codex".to_owned())
+    } else if low.contains("gemini") {
+        Some("gemini".to_owned())
+    } else if low.contains("cursor") {
+        Some("cursor".to_owned())
+    } else {
+        None
+    }
+}
+
+fn normalize_session_filter(session_id_opt: Option<&str>) -> Option<String> {
+    let raw = session_id_opt?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let stripped = raw
+        .strip_prefix("orca_session_id:")
+        .or_else(|| raw.strip_prefix("harpia_session_id:"))
+        .unwrap_or(raw)
+        .trim();
+    if stripped.is_empty() {
+        None
+    } else {
+        Some(stripped.to_owned())
+    }
+}
+
+fn clip_summary(input: &str, max_chars: usize) -> String {
+    let trimmed = input.trim();
+    let mut out = String::new();
+    for (idx, ch) in trimmed.chars().enumerate() {
+        if idx >= max_chars {
+            out.push_str("...");
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn map_task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OrchestrationTask> {
+    let deps_raw: String = r.get(5)?;
+    let deps: Vec<String> = serde_json::from_str(&deps_raw).unwrap_or_default();
+    Ok(OrchestrationTask {
+        id: r.get(0)?,
+        run_id: r.get(1)?,
+        title: r.get(2)?,
+        spec: r.get(3)?,
+        status: task_status_from_str(&r.get::<_, String>(4)?),
+        deps,
+        failure_count: r.get(6)?,
+        depth: r.get(7)?,
+        assignee_handle: r.get(8)?,
+        result: r.get(9)?,
+        created_at_ms: u64::try_from(r.get::<_, i64>(10)?).unwrap_or(0),
+        updated_at_ms: u64::try_from(r.get::<_, i64>(11)?).unwrap_or(0),
+    })
+}
+
+fn map_dock_state_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorkerDockStateRecord> {
+    Ok(WorkerDockStateRecord {
+        ok: true,
+        target_id: r.get(0)?,
+        acknowledged: r.get::<_, i64>(1)? != 0,
+        acknowledged_at_ms: r
+            .get::<_, Option<i64>>(2)?
+            .and_then(|v| u64::try_from(v).ok()),
+        keep_open: r.get::<_, i64>(3)? != 0,
+        auto_close: r.get::<_, i64>(4)? != 0,
+        auto_close_at_ms: r
+            .get::<_, Option<i64>>(5)?
+            .and_then(|v| u64::try_from(v).ok()),
+        updated_at_ms: u64::try_from(r.get::<_, i64>(6)?).unwrap_or(0),
+    })
+}
+
+fn extract_str<'a>(params: &'a serde_json::Value, keys: &[&str]) -> Option<&'a str> {
+    for key in keys {
+        if let Some(s) = params.get(*key).and_then(|v| v.as_str()) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
+}
+
+/// Dispatches Worker Dock and UI bridge RPCs against `OrchestrationStore`.
+/// Returns `None` when `method` is not handled by this bridge dispatcher.
+pub fn dispatch_orchestration_bridge_rpc(
+    store: &OrchestrationStore,
+    method: &str,
+    params: serde_json::Value,
+) -> Option<Result<serde_json::Value, String>> {
+    let result: Result<serde_json::Value, OrchestrationError> = match method {
+        "orchestration.sessionWorkers" => (|| {
+            let session_id = extract_str(&params, &["sessionId", "party", "workspaceId", "runId"]);
+            let workers = store.list_session_workers(session_id)?;
+            Ok(serde_json::json!({
+                "workers": workers,
+                "workerNotices": true,
+            }))
+        })(),
+        "orchestration.sessionAddress" => {
+            let session_id =
+                extract_str(&params, &["sessionId", "party", "handle"]).unwrap_or("coordinator");
+            let stripped =
+                normalize_session_filter(Some(session_id)).unwrap_or_else(|| session_id.to_owned());
+            let address = format!("orca_session_id:{stripped}");
+            Ok(serde_json::json!({
+                "address": address,
+                "terminalHandle": serde_json::Value::Null,
+                "paneKey": serde_json::Value::Null,
+                "orcaSessionId": stripped,
+            }))
+        }
+        "orchestration.partyLocation" => (|| {
+            let party = extract_str(&params, &["party", "address", "sessionId", "handle"])
+                .unwrap_or("coordinator");
+            let workers = store.list_session_workers(Some(party))?;
+            if let Some(w) = workers.first() {
+                Ok(serde_json::json!({
+                    "found": true,
+                    "party": party,
+                    "host": w.host,
+                    "worktreeId": w.worktree_id,
+                    "dispatchId": w.dispatch_id,
+                    "taskId": w.task_id,
+                    "runId": w.run_id,
+                    "state": w.state,
+                }))
+            } else {
+                Ok(serde_json::json!({
+                    "found": false,
+                    "party": party,
+                    "host": "local",
+                }))
+            }
+        })(),
+        "orchestration.workerDockRead" => (|| {
+            let session_id = extract_str(&params, &["sessionId", "party", "workspaceId", "runId"]);
+            let snap = store.read_worker_dock(session_id)?;
+            Ok(serde_json::to_value(snap)?)
+        })(),
+        "orchestration.workerDockStop" | "orchestration.workerStop" => (|| {
+            let target = extract_str(
+                &params,
+                &["dispatchId", "dispatch", "workerId", "taskId", "id"],
+            )
+            .ok_or_else(|| {
+                OrchestrationError::InvalidArg(
+                    "missing dispatchId, dispatch, workerId, or taskId".to_owned(),
+                )
+            })?;
+            let res = store.stop_worker(target)?;
+            Ok(serde_json::to_value(res)?)
+        })(),
+        "orchestration.workerDockAcknowledge" => (|| {
+            let acknowledged = params
+                .get("acknowledged")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            if let Some(arr) = params.get("settlements").and_then(|v| v.as_array()) {
+                let mut updated = Vec::new();
+                for item in arr {
+                    if let Some(did) = extract_str(item, &["dispatchId", "taskId", "id"]) {
+                        let rec = store.set_worker_acknowledged(did, acknowledged)?;
+                        updated.push(rec);
+                    }
+                }
+                return Ok(serde_json::json!({
+                    "ok": true,
+                    "acknowledged": acknowledged,
+                    "updated": updated,
+                }));
+            }
+            let target = extract_str(
+                &params,
+                &["dispatchId", "dispatch", "workerId", "taskId", "id"],
+            )
+            .ok_or_else(|| {
+                OrchestrationError::InvalidArg(
+                    "missing dispatchId, settlements, workerId, or taskId".to_owned(),
+                )
+            })?;
+            let rec = store.set_worker_acknowledged(target, acknowledged)?;
+            Ok(serde_json::to_value(rec)?)
+        })(),
+        "orchestration.workerKeepOpen" => (|| {
+            let target = extract_str(
+                &params,
+                &[
+                    "dispatchId",
+                    "dispatch",
+                    "workerId",
+                    "taskId",
+                    "paneKey",
+                    "id",
+                ],
+            )
+            .ok_or_else(|| {
+                OrchestrationError::InvalidArg(
+                    "missing dispatchId, workerId, taskId, or paneKey".to_owned(),
+                )
+            })?;
+            let keep_open = params
+                .get("keepOpen")
+                .or_else(|| params.get("kept"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let rec = store.set_worker_keep_open(target, keep_open)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "targetId": rec.target_id,
+                "keepOpen": rec.keep_open,
+                "autoClose": {
+                    "kept": rec.keep_open,
+                    "closesAt": serde_json::Value::Null,
+                },
+                "state": rec,
+            }))
+        })(),
+        "orchestration.workerAutoClose" => (|| {
+            let target = extract_str(
+                &params,
+                &[
+                    "dispatchId",
+                    "dispatch",
+                    "workerId",
+                    "taskId",
+                    "paneKey",
+                    "id",
+                ],
+            )
+            .ok_or_else(|| {
+                OrchestrationError::InvalidArg(
+                    "missing dispatchId, workerId, taskId, or paneKey".to_owned(),
+                )
+            })?;
+            let rec = if let Some(enabled) = params
+                .get("autoClose")
+                .or_else(|| params.get("enabled"))
+                .and_then(|v| v.as_bool())
+            {
+                store.set_worker_auto_close(target, enabled)?
+            } else {
+                store.get_worker_dock_state(target)?
+            };
+            Ok(serde_json::json!({
+                "ok": true,
+                "targetId": rec.target_id,
+                "keepOpen": rec.keep_open,
+                "autoClose": {
+                    "kept": rec.keep_open,
+                    "closesAt": serde_json::Value::Null,
+                },
+                "state": rec,
+            }))
+        })(),
+        "orchestration.dispatchShow" => (|| {
+            let dispatch_id = extract_str(&params, &["dispatchId", "dispatch", "taskId", "id"])
+                .ok_or_else(|| {
+                    OrchestrationError::InvalidArg("missing dispatchId or taskId".to_owned())
+                })?;
+            let detail = store.show_dispatch(dispatch_id)?;
+            Ok(serde_json::to_value(detail)?)
+        })(),
+        "orchestration.workerApprovals" => (|| {
+            let session_id = extract_str(&params, &["sessionId", "party", "workspaceId", "runId"]);
+            let approvals = store.list_worker_approvals(session_id)?;
+            Ok(serde_json::json!({ "approvals": approvals }))
+        })(),
+        "orchestration.approvalAnswer" => (|| {
+            let gate_id =
+                extract_str(&params, &["gateId", "approvalId", "id"]).ok_or_else(|| {
+                    OrchestrationError::InvalidArg("missing gateId or approvalId".to_owned())
+                })?;
+            let choice = extract_str(&params, &["resolution", "decision"]).ok_or_else(|| {
+                OrchestrationError::InvalidArg("missing resolution or decision".to_owned())
+            })?;
+            let gate = store.answer_worker_approval(gate_id, choice)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "gate": gate,
+            }))
+        })(),
+        "orchestration.activity" => (|| {
+            let runs = store.list_runs()?;
+            let tasks = store.list_all_tasks()?;
+            let workers = store.list_session_workers(None)?;
+            let pending_approvals = store.list_worker_approvals(None)?;
+            Ok(serde_json::json!({
+                "runs": runs,
+                "tasks": tasks,
+                "workers": workers,
+                "pendingApprovals": pending_approvals,
+            }))
+        })(),
+        _ => return None,
+    };
+    Some(result.map_err(|e| e.to_string()))
 }
 
 fn map_message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MailboxMessage> {
@@ -1712,6 +2903,191 @@ mod tests {
                 .active_dispatch_count_for_workspace("ws-1")
                 .unwrap_or(99),
             0
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn worker_dock_bridge_lists_stops_acknowledges_keeps_open_shows_dispatch_and_approvals() {
+        let dir = std::env::temp_dir().join(format!("harpia-orch-dock-{}", uuid::Uuid::new_v4()));
+        let store_res = OrchestrationStore::open(dir.join("orchestration.db"));
+        assert!(store_res.is_ok());
+        let Ok(store) = store_res else { return };
+
+        let run_res = store.create_run(CreateRunParams {
+            objective: "Wave 3 Orchestration".to_owned(),
+            workspace_id: "ws-dock".to_owned(),
+            coordinator_handle: Some("coord-session-1".to_owned()),
+            concurrency_cap: Some(4),
+        });
+        assert!(run_res.is_ok());
+        let Ok(run) = run_res else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+
+        let t1_res = store.create_task(CreateTaskParams {
+            run_id: run.id.clone(),
+            title: "Audit API bridge".to_owned(),
+            spec: "Check endpoints".to_owned(),
+            deps: None,
+            depth: Some(0),
+        });
+        assert!(t1_res.is_ok());
+        let Ok(t1) = t1_res else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+
+        let t2_res = store.create_task(CreateTaskParams {
+            run_id: run.id.clone(),
+            title: "Run failing build".to_owned(),
+            spec: "Trigger circuit breaker".to_owned(),
+            deps: None,
+            depth: Some(0),
+        });
+        assert!(t2_res.is_ok());
+        let Ok(t2) = t2_res else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+
+        let d1_res = store.dispatch_task(DispatchTaskParams {
+            run_id: run.id.clone(),
+            task_id: t1.id.clone(),
+            workspace_id: "ws-dock".to_owned(),
+            assignee_handle: "claude-worker-1".to_owned(),
+            base_drift_commits: Some(0),
+        });
+        assert!(d1_res.is_ok());
+        let Ok(d1) = d1_res else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+
+        // List session workers filtered by coordinator session & unfiltered
+        let workers_filtered = store.list_session_workers(Some("orca_session_id:coord-session-1"));
+        assert!(workers_filtered.is_ok());
+        if let Ok(list) = workers_filtered {
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].dispatch_id, d1.dispatch_id);
+            assert_eq!(list[0].state, "working");
+            assert_eq!(list[0].agent.as_deref(), Some("claude"));
+            assert!(list[0].stoppable);
+        }
+
+        // Persist keep_open, auto_close, and acknowledge
+        let kept = store.set_worker_keep_open(&d1.dispatch_id, true);
+        assert!(kept.is_ok());
+        if let Ok(st) = kept {
+            assert!(st.keep_open);
+            assert!(!st.auto_close);
+        }
+        let auto_on = store.set_worker_auto_close(&d1.dispatch_id, true);
+        assert!(auto_on.is_ok());
+        if let Ok(st) = auto_on {
+            assert!(!st.keep_open);
+            assert!(st.auto_close);
+            assert!(st.auto_close_at_ms.is_some());
+        }
+        let acked = store.acknowledge_worker(&d1.dispatch_id);
+        assert!(acked.is_ok());
+        if let Ok(st) = acked {
+            assert!(st.acknowledged);
+            assert!(st.acknowledged_at_ms.is_some());
+        }
+
+        // Send peer mail and verify show_dispatch returns task + mail + gates + dock_state
+        let mail_res = store.send_peer_mail(SendMailParams {
+            run_id: run.id.clone(),
+            from_handle: "coord-session-1".to_owned(),
+            to_handle: "claude-worker-1".to_owned(),
+            from_workspace_id: "ws-dock".to_owned(),
+            to_workspace_id: "ws-dock".to_owned(),
+            sender_rank: PermissionRank::AcceptEdits,
+            target_rank: PermissionRank::AcceptEdits,
+            msg_type: MessageType::Status,
+            priority: Some(MessagePriority::Normal),
+            subject: "Check status".to_owned(),
+            body: "Report progress when ready".to_owned(),
+            approval_grant: None,
+        });
+        assert!(mail_res.is_ok());
+
+        let detail_res = store.show_dispatch(&d1.dispatch_id);
+        assert!(detail_res.is_ok());
+        if let Ok(detail) = detail_res {
+            assert_eq!(detail.task.id, t1.id);
+            assert_eq!(detail.mail.len(), 1);
+            assert!(detail.dock_state.acknowledged);
+        }
+
+        // Stop worker marks dispatch stopped & task blocked
+        let stopped = store.stop_worker(&d1.dispatch_id);
+        assert!(stopped.is_ok());
+        if let Ok(res) = stopped {
+            assert!(res.ok);
+            assert!(res.stopped);
+            assert!(!res.already_settled);
+            assert_eq!(res.task.status, TaskStatus::Blocked);
+        }
+        // Negative control: unknown worker id fails with NotFound
+        assert!(store.stop_worker("nonexistent-dispatch-id").is_err());
+
+        // Trigger circuit breaker on t2 to create a real pending approval gate
+        for _ in 0..CIRCUIT_BREAKER_FAILURES {
+            if let Ok(disp) = store.dispatch_task(DispatchTaskParams {
+                run_id: run.id.clone(),
+                task_id: t2.id.clone(),
+                workspace_id: "ws-dock".to_owned(),
+                assignee_handle: "codex-worker-2".to_owned(),
+                base_drift_commits: None,
+            }) {
+                let _ = store.report_worker_done(WorkerDoneParams {
+                    run_id: run.id.clone(),
+                    task_id: t2.id.clone(),
+                    dispatch_id: disp.dispatch_id,
+                    assignee_handle: "codex-worker-2".to_owned(),
+                    succeeded: false,
+                    subject: "Build failed".to_owned(),
+                    body: "test assertion failed".to_owned(),
+                });
+            }
+        }
+
+        // read_worker_dock & list_worker_approvals expose the real pending gate
+        let dock_res = store.read_worker_dock(Some("ws-dock"));
+        assert!(dock_res.is_ok());
+        let Ok(dock) = dock_res else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+        assert_eq!(dock.runs.len(), 1);
+        assert_eq!(dock.pending_approvals.len(), 1);
+        let gate_id = dock.pending_approvals[0].gate_id.clone();
+
+        // Dispatch bridge RPCs: approvalAnswer("allow") maps to "retry" and resolves the gate
+        let answer_rpc = dispatch_orchestration_bridge_rpc(
+            &store,
+            "orchestration.approvalAnswer",
+            serde_json::json!({ "approvalId": gate_id, "decision": "allow" }),
+        );
+        assert!(matches!(answer_rpc, Some(Ok(_))));
+        let remaining = store
+            .list_worker_approvals(Some("ws-dock"))
+            .unwrap_or_default();
+        assert!(remaining.is_empty());
+
+        let activity_rpc = dispatch_orchestration_bridge_rpc(
+            &store,
+            "orchestration.activity",
+            serde_json::json!({}),
+        );
+        assert!(matches!(activity_rpc, Some(Ok(_))));
+        assert!(
+            dispatch_orchestration_bridge_rpc(&store, "unknown.method", serde_json::json!({}))
+                .is_none()
         );
 
         let _ = std::fs::remove_dir_all(&dir);

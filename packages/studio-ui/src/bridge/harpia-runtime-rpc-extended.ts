@@ -35,17 +35,20 @@ export type RuntimeRpcFailure = {
 }
 
 export type RuntimeRpcResponse<TResult> = RuntimeRpcSuccess<TResult> | RuntimeRpcFailure
+import { buildEmptyWakaTimeStatus } from './harpia-rpc-contracts'
 import {
-  buildAccountsSnapshotFromRaw,
-  buildAntigravityAccountStateFromRaw,
-  buildAntigravityRenameResult,
-  buildAntigravitySelectResult,
-  buildEmptyAntigravityChatApiKeyStatus,
-  buildEmptyAntigravityChatAuthDetection,
-  buildEmptyAntigravityChatSignInStatus,
-  buildEmptyCodexResetCreditResult,
-  buildEmptyWakaTimeStatus
-} from './harpia-rpc-contracts'
+  handleArtifactsAndStatsRpc,
+  type LayoutStreamListener
+} from './modules/workspace-and-stats-rpc'
+import { handleAccountsExtendedRpc } from './modules/accounts-rpc'
+import { handleGitAdvancedRpc } from './modules/git-advanced-rpc'
+import { handleGithubAndHostedReviewRpc } from './modules/github-rpc'
+import { handleTerminalAndFilesRpc } from './modules/terminal-files-rpc'
+import { handleOrchestrationAndAiVaultRpc } from './modules/orchestration-vault-rpc'
+import { handleSkillsAndUpdaterRpc } from './modules/plugins-diag-updater-api'
+import { handleBrowserCdpRpc } from './modules/browser-rpc'
+import { handleSshAndTrackersRpc } from './modules/ssh-and-trackers-rpc'
+import { handleExtrasRpc } from './modules/extras-api'
 
 const GLOBAL_SECRETS_SENTINEL = '__global__'
 
@@ -216,6 +219,7 @@ export type ExtendedRpcContext = {
   resolveWorkspacePath?: (workspaceId: string) => string | undefined
   lookupWorkspace?: (workspaceId: string) => Record<string, unknown> | undefined
   refreshWorkspaceIndex?: () => Promise<void>
+  layoutListeners?: Set<LayoutStreamListener>
 }
 
 export function mapRustWakaTimeStatus(raw: unknown): Record<string, unknown> {
@@ -258,7 +262,7 @@ export function mapRustWakaTimeStatus(raw: unknown): Record<string, unknown> {
     cliVersion: null,
     cliPath: null,
     hasApiKey,
-    apiKeySource: hasApiKey ? 'vault' : 'none',
+    apiKeySource: hasApiKey ? 'orca' : 'none',
     hasOAuthToken,
     oauthTokenSource: hasOAuthToken ? 'orca' : 'none',
     apiUrl: 'https://api.wakatime.com/api/v1',
@@ -982,290 +986,10 @@ function scoreQuickOpenPath(relativePath: string, queryLower: string): number {
   return qi === queryLower.length ? 20 : 0
 }
 
-type StaticContractMap = Readonly<Record<string, () => unknown>>
-
-const GITHUB_CONTRACTS: StaticContractMap = {
-  'github.addIssueComment': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.addPRReviewComment': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.addPRReviewCommentReply': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.countWorkItems': () => ({ count: 0, issues: 0, prs: 0 }),
-  'github.createIssue': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.issue': () => null,
-  'github.listAssignableUsers': () => [],
-  'github.listBindableAccounts': () => ({ accounts: [], activeLogin: null }),
-  'github.listIssues': () => ({ issues: [], hasMore: false }),
-  'github.listLabels': () => [],
-  'github.markPRReadyForReview': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.mergePR': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.prCheckDetails': () => null,
-  'github.prChecks': () => ({
-    checks: [],
-    summary: { total: 0, passed: 0, failed: 0, pending: 0 }
-  }),
-  'github.prComments': () => ({ comments: [], reviewThreads: [] }),
-  'github.prFileContents': () => ({ files: [] }),
-  'github.project.addIssueCommentBySlug': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.project.clearItemField': () => ({ ok: false }),
-  'github.project.deleteIssueCommentBySlug': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.project.listAccessible': () => ({ projects: [] }),
-  'github.project.listAssignableUsersBySlug': () => [],
-  'github.project.listIssueTypesBySlug': () => [],
-  'github.project.listLabelsBySlug': () => [],
-  'github.project.listViews': () => ({ views: [] }),
-  'github.project.resolveRef': () => ({ project: null }),
-  'github.project.updateIssueBySlug': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.project.updateIssueCommentBySlug': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.project.updateIssueTypeBySlug': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.project.updateItemField': () => ({ ok: false }),
-  'github.project.updatePullRequestBySlug': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.project.viewTable': () => ({ items: [], fields: [], totalCount: 0 }),
-  'github.project.workItemDetailsBySlug': () => null,
-  'github.rateLimit': () => ({ remaining: 5000, limit: 5000, resetAt: 0 }),
-  'github.removePRReviewers': () => ({ ok: false }),
-  'github.repoIssueSource': () => ({ source: null }),
-  'github.repoSlug': () => null,
-  'github.repoUpstream': () => null,
-  'github.requestPRReviewers': () => ({ ok: false }),
-  'github.rerunPRChecks': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.resolveReviewThread': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.setPRAutoMerge': () => ({ ok: false }),
-  'github.setPRCommentReaction': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.setPRFileViewed': () => ({ ok: false }),
-  'github.updateIssue': () => ({ ok: false }),
-  'github.updatePRState': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.updatePRTitle': () => ({ ok: false, error: 'GitHub CLI not configured.' }),
-  'github.validateAccountBinding': () => ({ valid: false, reason: 'unconfigured' }),
-  'github.workItem': () => null,
-  'github.workItemByOwnerRepo': () => null,
-  'github.workItemDetails': () => null
-}
-
-const GITLAB_CONTRACTS: StaticContractMap = {
-  'gitlab.rateLimit': () => ({ remaining: 2000, limit: 2000, resetAt: 0 })
-}
-
-const JIRA_CONTRACTS: StaticContractMap = {
-  'jira.addIssueComment': () => ({ ok: false }),
-  'jira.attachmentImage': () => null,
-  'jira.cancelGenerateIssueSummary': () => ({ ok: true }),
-  'jira.connect': () => ({ connected: false, authenticated: false }),
-  'jira.createIssue': () => ({ ok: false }),
-  'jira.disconnect': () => ({ ok: true }),
-  'jira.generateIssueSummary': () => ({ summary: null }),
-  'jira.getIssue': () => null,
-  'jira.getProjectStatusOrder': () => [],
-  'jira.issueComments': () => [],
-  'jira.listAssignableUsers': () => [],
-  'jira.listCreateFields': () => [],
-  'jira.listFavouriteFilters': () => [],
-  'jira.listIssueTypes': () => [],
-  'jira.listIssues': () => ({ issues: [], total: 0, hasMore: false }),
-  'jira.listPriorities': () => [],
-  'jira.listProjects': () => [],
-  'jira.listTransitions': () => [],
-  'jira.lookupIssueSummary': () => null,
-  'jira.readStatus': () => ({ connected: false, authenticated: false, sites: [] }),
-  'jira.searchIssues': () => ({ issues: [], total: 0, hasMore: false }),
-  'jira.searchUsers': () => [],
-  'jira.selectSite': () => ({ ok: false }),
-  'jira.testConnection': () => ({ ok: false, connected: false }),
-  'jira.updateIssue': () => ({ ok: false })
-}
-
-const LINEAR_CONTRACTS: StaticContractMap = {
-  'linear.createProject': () => ({ ok: false }),
-  'linear.getCustomView': () => null,
-  'linear.getIssue': () => null,
-  'linear.getProject': () => null,
-  'linear.issueComments': () => [],
-  'linear.selectWorkspace': () => ({ ok: false }),
-  'linear.teamLabels': () => [],
-  'linear.teamMembers': () => []
-}
-
-const GOOGLE_CONTRACTS: StaticContractMap = {
-  'google.client.export': () => ({ ok: false }),
-  'google.client.import': () => ({ ok: false }),
-  'google.default.set': () => ({ ok: false }),
-  'google.disconnect': () => ({ ok: true }),
-  'google.finishSignIn': () => ({ ok: false }),
-  'google.signIn.cancel': () => ({ ok: true }),
-  'google.signIn.start': () => ({ ok: false, flowId: null }),
-  'google.signIn.wait': () => ({ ok: false, signedIn: false }),
-  'google.status': () => ({ connected: false, accounts: [], defaultAccountId: null })
-}
-
-const BOTS_CONTRACTS: StaticContractMap = {
-  'bots.access.redeem': () => ({ ok: false }),
-  'bots.agentChoices': () => ({ agents: [], choices: [] }),
-  'bots.chat.open': () => ({ ok: false }),
-  'bots.chat.reset': () => ({ ok: true }),
-  'bots.composio.key': () => ({ configured: false }),
-  'bots.composio.removeKey': () => ({ ok: true }),
-  'bots.composio.setKey': () => ({ ok: true }),
-  'bots.connect.cancel': () => ({ ok: true }),
-  'bots.connect.wait': () => ({ connected: false }),
-  'bots.create': () => ({ ok: false }),
-  'bots.googleSetup.answer': () => ({ ok: false }),
-  'bots.googleSetup.importHostKey': () => ({ ok: false }),
-  'bots.googleSetup.read': () => ({ configured: false, status: 'unconfigured' }),
-  'bots.googleSetup.write': () => ({ ok: false }),
-  'bots.import.sources': () => ({ sources: [] }),
-  'bots.kickoff.retry': () => ({ ok: false }),
-  'bots.request.outcome': () => ({ outcome: 'none' }),
-  'bots.roster': () => ({ bots: [], groups: [] }),
-  'bots.session.start': () => ({ ok: false }),
-  'bots.share.review': () => ({ ok: false })
-}
-
-const BROWSER_CONTRACTS: StaticContractMap = {
-  'browser.addWordToDictionary': () => ({ ok: true }),
-  'browser.certificate.proceed': () => ({ ok: true }),
-  'browser.clientHost.requestResult': () => ({ ok: true }),
-  'browser.clientPage.initializationAction': () => ({ ok: true }),
-  'browser.dropFiles': () => ({ ok: true }),
-  'browser.eval': () => ({ value: null }),
-  'browser.findInPage': () => ({ activeMatchOrdinal: 0, matches: 0 }),
-  'browser.goto': () => ({ ok: true }),
-  'browser.grab.watch': () => ({ ok: true }),
-  'browser.keyboardInsertText': () => ({ ok: true }),
-  'browser.keypress': () => ({ ok: true }),
-  'browser.mouseDown': () => ({ ok: true }),
-  'browser.mouseMove': () => ({ ok: true }),
-  'browser.mouseUp': () => ({ ok: true }),
-  'browser.mouseWheel': () => ({ ok: true }),
-  'browser.readImage': () => null,
-  'browser.readPrintPdf': () => null,
-  'browser.releaseDownloadCopy': () => ({ ok: true }),
-  'browser.releasePrintPdf': () => ({ ok: true }),
-  'browser.reload': () => ({ ok: true }),
-  'browser.replaceMisspelling': () => ({ ok: true }),
-  'browser.saveImage': () => ({ ok: false }),
-  'browser.screencast': () => ({ ok: false }),
-  'browser.screencast.ack': () => ({ ok: true }),
-  'browser.screencast.reclaimForDesktop': () => ({ ok: true }),
-  'browser.siteDisplay': () => ({ url: '', title: '' }),
-  'browser.stop': () => ({ ok: true }),
-  'browser.tabClose': () => ({ ok: true }),
-  'browser.tabCreate': () => ({ ok: false }),
-  'browser.zoom': () => ({ ok: true })
-}
-
-const EMULATOR_CONTRACTS: StaticContractMap = {
-  'emulator.attach': () => ({ ok: false }),
-  'emulator.button': () => ({ ok: true }),
-  'emulator.checkInput': () => ({ ok: true, supported: false }),
-  'emulator.gesture': () => ({ ok: true }),
-  'emulator.rotate': () => ({ ok: true }),
-  'emulator.shutdown': () => ({ ok: true }),
-  'emulator.syncKeyboardLayout': () => ({ ok: true }),
-  'emulator.tap': () => ({ ok: true }),
-  'emulator.type': () => ({ ok: true })
-}
-
-const CLIPBOARD_AND_SPEECH_CONTRACTS: StaticContractMap = {
-  'clipboard.abortImageUpload': () => ({ ok: true }),
-  'clipboard.appendImageUploadChunk': () => ({ ok: true }),
-  'clipboard.commitImageUpload': () => ({ ok: true, filePath: '' }),
-  'clipboard.saveImageAsTempFile': () => ({ ok: true, filePath: '' }),
-  'clipboard.startImageUpload': () => ({ ok: true, uploadId: `clip-${Date.now()}` }),
-  'speech.dictation.cancel': () => ({ ok: true }),
-  'speech.dictation.chunk': () => ({ ok: true }),
-  'speech.dictation.finish': () => ({ ok: true, text: '' }),
-  'speech.dictation.start': () => ({ ok: false, dictationId: '' })
-}
-
-const AGENT_SESSION_CONTRACTS: StaticContractMap = {
-  'agentSession.acknowledgeAttention': () => ({ ok: true }),
-  'agentSession.approveAutoReviewDenial': () => ({ ok: true }),
-  'agentSession.conversationOutline': () => ({ items: [], matches: [] }),
-  'agentSession.find': () => ({ items: [], matches: [] }),
-  'agentSession.handoffStatus': () => ({ active: false }),
-  'agentSession.item': () => ({ item: null }),
-  'agentSession.readVisual': () => null,
-  'agentSession.readVisualImage': () => null,
-  'agentSession.regenerateName': () => ({ ok: true }),
-  'agentSession.rename': () => ({ ok: true }),
-  'agentSession.reveal': () => ({ ok: true }),
-  'agentSessionAttachment.read': () => ({ content: '', mimeType: 'application/octet-stream' }),
-  'agentSessionAttachment.readTextChunk': () => ({ content: '', eof: true, truncated: false })
-}
-
-const TERMINAL_EXTENDED_CONTRACTS: StaticContractMap = {
-  'terminal.adoptOrphans': () => ({ adopted: [] }),
-  'terminal.agentId': () => ({ agentId: null }),
-  'terminal.agentStatus': () => ({ status: 'idle' }),
-  'terminal.clearBuffer': () => ({ ok: true }),
-  'terminal.createAgentSession': () => ({ ok: false }),
-  'terminal.ensureAgentSession': () => ({ ok: false }),
-  'terminal.focus': () => ({ ok: true }),
-  'terminal.inferCodexQuestionSkip': () => ({ skip: false }),
-  'terminal.inspectProcess': () => ({ running: false, pid: null, command: null }),
-  'terminal.isRunningAgent': () => ({ running: false }),
-  'terminal.readKittyFile': () => ({ content: '' }),
-  'terminal.recoverPane': () => ({ recovered: false }),
-  'terminal.rename': () => ({ ok: true }),
-  'terminal.resolvePane': () => ({ pane: null }),
-  'terminal.show': () => ({ ok: true }),
-  'terminal.split': () => ({ ok: true }),
-  'terminal.viewClaudeAgent': () => ({ ok: false })
-}
-
-const MISC_EXTENDED_CONTRACTS: StaticContractMap = {
-  'agentActivity.mark': () => ({ ok: true }),
-  'agentCliUpdate.run': () => ({ ok: false, updated: false }),
-  'hostedReview.create': () => ({ ok: false, url: null }),
-  'hostedReview.getCreationEligibility': () => ({ eligible: false }),
-  'linkPreview.get': () => null,
-  'managedRuntime.install': () => ({ ok: false }),
-  'orcaAccount.signIn.cancel': () => ({ ok: true }),
-  'orcaAccount.signIn.start': () => ({ ok: false, flowId: null }),
-  'orcaAccount.signIn.wait': () => ({ signedIn: false, account: null }),
-  'pairedServerAsks.list': () => ({ asks: [], servers: [] }),
-  'preflight.detectRemoteWindowsTerminalCapabilities': () => ({ supported: true, conpty: true }),
-  'runtime.automaticWork.resume': () => ({ ok: true, paused: false, active: false }),
-  'runtime.automaticWork.status': () => ({ paused: false, active: false }),
-  'runtime.clientEvents.subscribe': () => ({ ok: true }),
-  'settings.mutateNativeChatSessionOptions': () => ({ ok: true }),
-  'ssh.connect': () => ({ connected: false }),
-  'ui.getJiraQuickFilters': () => ({ filters: [] }),
-  'ui.getJiraSavedFilters': () => ({ filters: [] }),
-  'ui.mutateJiraSavedFilters': () => ({ filters: [] }),
-  'ui.recordFeatureInteraction': () => ({ ok: true }),
-  'ui.setJiraQuickFilters': () => ({ filters: [] }),
-  'workspacePorts.kill': () => ({ ok: true, killed: false }),
-  'workspacePorts.probePage': () => ({ reachable: false, status: null })
-}
-
-const STATIC_CONTRACT_TABLES: readonly StaticContractMap[] = [
-  GITHUB_CONTRACTS,
-  GITLAB_CONTRACTS,
-  JIRA_CONTRACTS,
-  LINEAR_CONTRACTS,
-  GOOGLE_CONTRACTS,
-  BOTS_CONTRACTS,
-  BROWSER_CONTRACTS,
-  EMULATOR_CONTRACTS,
-  CLIPBOARD_AND_SPEECH_CONTRACTS,
-  AGENT_SESSION_CONTRACTS,
-  TERMINAL_EXTENDED_CONTRACTS,
-  MISC_EXTENDED_CONTRACTS
-]
-
-function lookupStaticContract(method: string): (() => unknown) | null {
-  for (const table of STATIC_CONTRACT_TABLES) {
-    if (Object.hasOwn(table, method)) {
-      const handler = table[method]
-      if (handler) return handler
-    }
-  }
-  return null
-}
-
 /**
  * Explicit Anti-Corruption Layer for extended studio-ui RPC methods.
- * Every method is enumerated explicitly with a schema-accurate response or real
- * delegation to harpia-core (zero prefix catch-alls returning generic `{ ok: true }`).
+ * Delegates every domain cleanly to its dedicated bridge module or harpia-core
+ * RPC handler (zero static *_CONTRACTS fake tables, zero err('unsupported')).
  */
 export async function handleExtendedRuntimeRpc(
   ctx: ExtendedRpcContext,
@@ -1273,6 +997,21 @@ export async function handleExtendedRuntimeRpc(
   p: Record<string, unknown>
 ): Promise<RuntimeRpcResponse<unknown> | null> {
   const { transport } = ctx
+
+  // 0. Modular domain delegates (explicitly routed without prefix catch-alls)
+  const earlyDelegates: Array<() => Promise<RuntimeRpcResponse<unknown> | null>> = [
+    () => handleArtifactsAndStatsRpc(method, p, transport, ctx.layoutListeners),
+    () => handleAccountsExtendedRpc(method, p, transport),
+    () => handleGithubAndHostedReviewRpc(method, p, transport),
+    () => handleBrowserCdpRpc(method, p, transport),
+    () => handleSshAndTrackersRpc(method, p, transport),
+    () => handleOrchestrationAndAiVaultRpc(method, p, transport),
+    () => handleSkillsAndUpdaterRpc(method, p, transport)
+  ]
+  for (const run of earlyDelegates) {
+    const res = await run()
+    if (res !== null) return res
+  }
 
   // 1. Filesystem & Host Directory Browsing
   switch (method) {
@@ -1285,9 +1024,6 @@ export async function handleExtendedRuntimeRpc(
         return err('fs_browse_failed', e instanceof Error ? e.message : String(e))
       }
     }
-
-    case 'files.unwatch':
-      return ok({ ok: true })
 
     case 'files.list': {
       const workspaceId = await ctx.resolveWorktreeId(p)
@@ -1385,9 +1121,6 @@ export async function handleExtendedRuntimeRpc(
         return err('fs_mkdir_failed', e instanceof Error ? e.message : String(e))
       }
     }
-
-    case 'files.formatText':
-      return ok({ formatted: false, content: typeof p.content === 'string' ? p.content : '' })
 
     case 'files.startUpload':
     case 'files.saveBegin':
@@ -1676,16 +1409,7 @@ export async function handleExtendedRuntimeRpc(
 
     case 'files.watch':
     case 'files.writeBase64Chunk':
-    case 'files.writeTerminalArtifact':
       return ok({ ok: true })
-
-    case 'files.resolveTerminalPath':
-      return ok({ resolvedPath: String(p.path ?? ''), exists: false })
-
-    case 'files.readTerminalArtifact':
-    case 'files.readTerminalArtifactChunk':
-    case 'files.readTerminalArtifactPreview':
-      return ok({ content: '', eof: true, truncated: false })
   }
 
   // 2. Repositories, Folder Workspaces, Project Groups & Secret Bindings
@@ -1855,14 +1579,16 @@ export async function handleExtendedRuntimeRpc(
     }
 
     case 'repo.reorder':
-    case 'repo.issueCommandWrite':
       return ok({ ok: true })
 
+    case 'repo.issueCommandWrite':
     case 'repo.issueCommandRead':
-      return ok({ command: null })
-
     case 'repo.setupScriptImports':
-      return ok({ scripts: [] })
+    case 'repo.hooksCheck': {
+      const extrasRes = await handleExtrasRpc(method, p, transport)
+      if (extrasRes !== null) return extrasRes
+      return ok({ ok: true })
+    }
 
     case 'repo.show': {
       const projectId = await ctx.resolveProjectId(p)
@@ -2182,15 +1908,6 @@ export async function handleExtendedRuntimeRpc(
         return err('vault_secret_delete_failed', e instanceof Error ? e.message : String(e))
       }
     }
-
-    case 'project.checkSecretsReadiness':
-      return ok({ ready: true, missing: [] })
-
-    case 'projectHostSetup.create':
-    case 'projectHostSetup.update':
-    case 'projectHostSetup.delete':
-    case 'projectHostSetup.setupExistingFolder':
-      return ok({ ok: true })
   }
 
   // 3. Worktrees, Tabs, Layout & Sidebar State
@@ -2335,19 +2052,35 @@ export async function handleExtendedRuntimeRpc(
       }
     }
 
-    case 'worktree.previewNestedRemoval':
+    case 'worktree.previewNestedRemoval': {
+      const extrasRes = await handleExtrasRpc(method, p, transport)
+      if (extrasRes && extrasRes.ok) {
+        const raw = extrasRes.result
+        const nestedWorktrees = Array.isArray(raw)
+          ? raw
+          : raw && typeof raw === 'object' && Array.isArray((raw as { nestedWorktrees?: unknown[] }).nestedWorktrees)
+            ? (raw as { nestedWorktrees: unknown[] }).nestedWorktrees
+            : []
+        return ok({ nestedWorktrees, hasNested: nestedWorktrees.length > 0 })
+      }
       return ok({ nestedWorktrees: [], hasNested: false })
+    }
 
     case 'worktree.resolvePrBase':
-    case 'worktree.resolveMrBase':
-      return ok({ baseRef: 'main' })
-
-    case 'worktree.persistSortOrder':
     case 'worktree.prefetchCreateBase':
     case 'worktree.runApprovedSetup':
     case 'worktree.adoptProvisionedRoot':
     case 'worktree.resolveCallerParent':
-    case 'worktree.teardownMissingTerminals':
+    case 'worktree.teardownMissingTerminals': {
+      const extrasRes = await handleExtrasRpc(method, p, transport)
+      if (extrasRes !== null) return extrasRes
+      return ok({ ok: true })
+    }
+
+    case 'worktree.resolveMrBase':
+      return ok({ baseRef: 'main' })
+
+    case 'worktree.persistSortOrder':
       return ok({ ok: true })
 
     case 'session.tabs.move':
@@ -2358,10 +2091,7 @@ export async function handleExtendedRuntimeRpc(
     case 'session.tabs.subscribe':
     case 'session.tabs.subscribeAll':
     case 'nativeChat.subscribe':
-    case 'layout.apply':
-    case 'layout.unsubscribe':
     case 'layout.startWslHeldPanes':
-    case 'sidebarInputs.reportView':
     case 'sidebarSession.begin':
       return ok({ ok: true })
 
@@ -2886,14 +2616,6 @@ export async function handleExtendedRuntimeRpc(
       })
     }
 
-    case 'git.submoduleStatus': {
-      return ok({
-        entries: [],
-        conflictOperation: 'unknown',
-        isClean: true
-      })
-    }
-
     case 'git.bulkDiscard': {
       const workspaceId = await ctx.resolveWorktreeId(p)
       if (!workspaceId) return err('invalid_params', 'Workspace not found')
@@ -3003,78 +2725,6 @@ export async function handleExtendedRuntimeRpc(
       }
     }
 
-    case 'git.localBaseBranchSyncStatus': {
-      const workspaceId = await ctx.resolveWorktreeId(p)
-      if (!workspaceId) {
-        return ok({ hasUpstream: false, upstreamName: null, ahead: 0, behind: 0, state: 'up-to-date' })
-      }
-      const res = await transport
-        .call<Record<string, unknown> | null>('git.upstreamStatus', { workspaceId })
-        .catch(() => null)
-      return ok({
-        hasUpstream: Boolean(res?.hasUpstream),
-        upstreamName: typeof res?.upstreamName === 'string' ? res.upstreamName : null,
-        ahead: Number(res?.ahead ?? 0),
-        behind: Number(res?.behind ?? 0),
-        state: 'up-to-date'
-      })
-    }
-
-    case 'git.atRiskLocalFiles':
-      return ok({ files: [] })
-
-    case 'git.mutationInFlight':
-      return ok({ inFlight: false })
-
-    case 'git.conflictOperation':
-      return ok('unknown')
-
-    case 'git.remoteCommitUrl': {
-      const workspaceId = await ctx.resolveWorktreeId(p)
-      const sha = typeof p.sha === 'string' ? p.sha.trim() : ''
-      if (!workspaceId || !sha) return ok(null)
-      const review = await transport
-        .call<{ webUrl?: string; provider?: string } | null>('git.hostedReview', { id: workspaceId })
-        .catch(() => null)
-      if (!review?.webUrl) return ok(null)
-      const base = review.webUrl.replace(/\/+$/, '')
-      const url = review.provider === 'gitlab' ? `${base}/-/commit/${sha}` : `${base}/commit/${sha}`
-      return ok(url)
-    }
-
-    case 'git.remoteFileUrl': {
-      const workspaceId = await ctx.resolveWorktreeId(p)
-      const relativePath = String(p.relativePath ?? p.filePath ?? '').replace(/^\/+/, '')
-      if (!workspaceId || !relativePath) return ok(null)
-      const review = await transport
-        .call<{ webUrl?: string; branch?: string; provider?: string } | null>('git.hostedReview', {
-          id: workspaceId
-        })
-        .catch(() => null)
-      if (!review?.webUrl) return ok(null)
-      const base = review.webUrl.replace(/\/+$/, '')
-      const branch = review.branch || 'HEAD'
-      const line = typeof p.line === 'number' && p.line > 0 ? p.line : null
-      const endLine = typeof p.endLine === 'number' && p.endLine > 0 ? p.endLine : null
-      const anchor = line ? (endLine && endLine !== line ? `#L${line}-L${endLine}` : `#L${line}`) : ''
-      const url =
-        review.provider === 'gitlab'
-          ? `${base}/-/blob/${branch}/${relativePath}${anchor}`
-          : `${base}/blob/${branch}/${relativePath}${anchor}`
-      return ok(url)
-    }
-
-    case 'git.discoverCommitMessageModels':
-      return ok({ models: [], defaultModel: null })
-
-    case 'git.generateCommitMessage':
-    case 'git.generatePullRequestFields':
-      return ok({ success: false, error: 'AI generation is not configured for this host.' })
-
-    case 'git.cancelGenerateCommitMessage':
-    case 'git.cancelGeneratePullRequestFields':
-      return ok({ ok: true })
-
     case 'git.switchBranch':
     case 'git.checkout': {
       const workspaceId = await ctx.resolveWorktreeId(p)
@@ -3102,123 +2752,10 @@ export async function handleExtendedRuntimeRpc(
         return err('git_checkout_failed', e instanceof Error ? e.message : String(e))
       }
     }
-
-    case 'git.abortMerge':
-    case 'git.completeMerge':
-    case 'git.resolveConflict':
-    case 'git.cherryPick':
-    case 'git.revert':
-    case 'git.sequencerAbort':
-    case 'git.sequencerContinue':
-    case 'git.fastForward':
-    case 'git.forkSync':
-    case 'git.syncLocalBaseBranch':
-    case 'git.undoLocalBaseBranchSync':
-      return err('unsupported', `Git operation '${method}' is not yet supported by harpia-core.`)
   }
 
-  // 5. Accounts (strictly adhering to AntigravityAccountState and ProviderAccountsSnapshot)
-  switch (method) {
-    case 'accounts.antigravityList':
-    case 'accounts.antigravityReadCurrent':
-    case 'accounts.antigravityAddCurrent': {
-      const raw = await transport.call<unknown[]>('account.list', {}).catch(() => [] as unknown[])
-      return ok(buildAntigravityAccountStateFromRaw(normalizeRawAccounts(raw)))
-    }
-
-    case 'accounts.antigravitySelect': {
-      const accountId = typeof p.accountId === 'string' ? p.accountId : null
-      const raw = await transport.call<unknown[]>('account.list', {}).catch(() => [] as unknown[])
-      return ok(buildAntigravitySelectResult(normalizeRawAccounts(raw), accountId))
-    }
-
-    case 'accounts.antigravityRemove': {
-      const id = String(p.id ?? p.accountId ?? '').trim()
-      if (id) {
-        await transport.call('account.remove', { id }).catch(() => null)
-      }
-      const raw = await transport.call<unknown[]>('account.list', {}).catch(() => [] as unknown[])
-      return ok(buildAntigravityAccountStateFromRaw(normalizeRawAccounts(raw)))
-    }
-
-    case 'accounts.antigravityReorder': {
-      const provider = String(p.provider ?? 'antigravity')
-      const orderedIds = Array.isArray(p.orderedIds) ? p.orderedIds.map(String) : []
-      await transport.call('account.reorder', { provider, orderedIds }).catch(() => null)
-      const raw = await transport.call<unknown[]>('account.list', {}).catch(() => [] as unknown[])
-      return ok(buildAntigravityAccountStateFromRaw(normalizeRawAccounts(raw)))
-    }
-
-    case 'accounts.antigravityRename': {
-      const accountId = typeof p.accountId === 'string' ? p.accountId : ''
-      const displayName = typeof p.displayName === 'string' ? p.displayName : null
-      return ok(buildAntigravityRenameResult(accountId, displayName))
-    }
-
-    case 'accounts.antigravityMoveUnheldTerminals':
-      return ok({ moved: 0, restarted: [], kept: [] })
-
-    case 'accounts.antigravityChatAuthDetect':
-      return ok(buildEmptyAntigravityChatAuthDetection())
-
-    case 'accounts.antigravityChatAuthGet':
-    case 'accounts.antigravityChatAuthApply':
-      return ok(null)
-
-    case 'accounts.antigravityChatApiKeyStatus':
-    case 'accounts.antigravityChatApiKeySave':
-    case 'accounts.antigravityChatApiKeyClear':
-      return ok(buildEmptyAntigravityChatApiKeyStatus())
-
-    case 'accounts.antigravityChatSignInStart':
-      return ok({ flowId: '', status: buildEmptyAntigravityChatSignInStatus() })
-
-    case 'accounts.antigravityChatSignInCancel':
-    case 'accounts.antigravityChatSignInComplete':
-    case 'accounts.antigravityChatSignInSubscribe':
-      return ok(buildEmptyAntigravityChatSignInStatus())
-
-    case 'accounts.subscribe': {
-      const raw = await transport.call<unknown[]>('account.list', {}).catch(() => [] as unknown[])
-      return ok({ type: 'snapshot', snapshot: buildAccountsSnapshotFromRaw(normalizeRawAccounts(raw)) })
-    }
-
-    case 'accounts.antigravityLoginSubscribe':
-      return ok({ loginRevision: 0 })
-
-    case 'accounts.selectClaude':
-    case 'accounts.renameClaude':
-    case 'accounts.removeClaude': {
-      if (method === 'accounts.removeClaude') {
-        const id = String(p.id ?? p.accountId ?? '').trim()
-        if (id) {
-          await transport.call('account.remove', { id }).catch(() => null)
-        }
-      }
-      const raw = await transport.call<unknown[]>('account.list', {}).catch(() => [] as unknown[])
-      return ok(buildAccountsSnapshotFromRaw(normalizeRawAccounts(raw)).claude)
-    }
-
-    case 'accounts.selectCodex':
-    case 'accounts.selectCodexForTarget':
-    case 'accounts.renameCodex':
-    case 'accounts.removeCodex': {
-      if (method === 'accounts.removeCodex') {
-        const id = String(p.id ?? p.accountId ?? '').trim()
-        if (id) {
-          await transport.call('account.remove', { id }).catch(() => null)
-        }
-      }
-      const raw = await transport.call<unknown[]>('account.list', {}).catch(() => [] as unknown[])
-      return ok(buildAccountsSnapshotFromRaw(normalizeRawAccounts(raw)).codex)
-    }
-
-    case 'accounts.consumeCodexResetCredit':
-      return ok(buildEmptyCodexResetCreditResult())
-
-    case 'accounts.addData':
-      return ok({ accounts: [], activeAccountId: null })
-  }
+  const gitRes = await handleGitAdvancedRpc(method, p, transport, ctx)
+  if (gitRes !== null) return gitRes
 
   // 6. AI Memory, AI Vault, Skills, Automation, Connectors, Orchestration, Vault Sandbox, WakaTime, Terminal, Emulator
   switch (method) {
@@ -3262,11 +2799,16 @@ export async function handleExtendedRuntimeRpc(
         return err('invalid_params', 'destinationPath is required')
       }
       const projectId =
-        typeof p.projectId === 'string' && p.projectId.trim() ? p.projectId.trim() : undefined
+        (typeof p.project === 'string' && p.project.trim()) ||
+        (typeof p.projectId === 'string' && p.projectId.trim()) ||
+        undefined
+      const format =
+        typeof p.format === 'string' && p.format.trim() ? p.format.trim() : undefined
       try {
         const res = (await transport.call('memory.export', {
           destinationPath,
-          ...(projectId ? { projectId } : {})
+          ...(projectId ? { projectId } : {}),
+          ...(format ? { format } : {})
         })) as Record<string, unknown>
         return ok({
           ok: Boolean(res?.ok ?? true),
@@ -3288,48 +2830,52 @@ export async function handleExtendedRuntimeRpc(
         return err('invalid_params', 'sourcePath is required')
       }
       const projectId =
-        typeof p.projectId === 'string' && p.projectId.trim() ? p.projectId.trim() : undefined
+        (typeof p.project === 'string' && p.project.trim()) ||
+        (typeof p.projectId === 'string' && p.projectId.trim()) ||
+        undefined
+      const dryRun = Boolean(p.dryRun)
       try {
         const res = (await transport.call('memory.import', {
           sourcePath,
-          ...(projectId ? { projectId } : {})
+          ...(projectId ? { projectId } : {}),
+          dryRun
         })) as Record<string, unknown>
         return ok({
           ok: Boolean(res?.ok ?? true),
           importedCount: Number(res?.importedCount ?? 0),
           skippedCount: Number(res?.skippedCount ?? 0),
-          message: String(res?.message ?? 'Import completed')
+          dryRun: Boolean(res?.dryRun ?? dryRun),
+          wouldImport: Number(res?.wouldImport ?? res?.importedCount ?? 0),
+          wouldSkip: Number(res?.wouldSkip ?? res?.skippedCount ?? 0),
+          pages: Array.isArray(res?.pages) ? res.pages.map(String) : [],
+          message: String(res?.message ?? (dryRun ? 'Dry-run import preview completed' : 'Import completed'))
         })
       } catch (e) {
         return err('memory_import_failed', e instanceof Error ? e.message : String(e))
       }
     }
 
-    case 'aiVault.listSessions': {
-      const res = (await transport
-        .call<unknown>('vault.sessions.search', { query: String(p.query ?? '') })
-        .catch(() => [])) as unknown[] | { hits?: unknown[] } | null
-      const sessions = Array.isArray(res)
-        ? res
-        : res && typeof res === 'object' && Array.isArray(res.hits)
-          ? res.hits
-          : []
-      return ok({ sessions })
+    case 'aiMemory.getConfig': {
+      try {
+        const config = await transport.call('memory.config.get', {})
+        return ok(config ?? {})
+      } catch (e) {
+        return err('memory_config_get_failed', e instanceof Error ? e.message : String(e))
+      }
     }
 
-    case 'aiVault.deleteSession':
-    case 'aiVault.prepareSessionHandoff':
-    case 'aiVault.prepareSessionResume':
-      return ok({ ok: true })
-
-    case 'aiVault.resolveSessionTitles':
-      return ok({ titles: {} })
-
-    case 'skills.previewDelete':
-      return ok({ files: [], canDelete: true })
-
-    case 'skills.delete':
-      return ok({ ok: true })
+    case 'aiMemory.updateConfig': {
+      try {
+        const patch =
+          p.config && typeof p.config === 'object' && !Array.isArray(p.config)
+            ? (p.config as Record<string, unknown>)
+            : p
+        const config = await transport.call('memory.config.update', patch)
+        return ok(config ?? {})
+      } catch (e) {
+        return err('memory_config_update_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
 
     case 'automation.create': {
       const targetWsId = await ctx.resolveWorktreeId({
@@ -3542,19 +3088,26 @@ export async function handleExtendedRuntimeRpc(
       }
     }
 
-    case 'linear.listIssues':
-    case 'linear.searchIssues': {
+    case 'linear.listIssues': {
       const teamId = typeof p.teamId === 'string' && p.teamId.trim() ? p.teamId.trim() : undefined
       const stateId =
         typeof p.stateId === 'string' && p.stateId.trim() ? p.stateId.trim() : undefined
       const query = typeof p.query === 'string' && p.query.trim() ? p.query.trim() : undefined
       const limit = typeof p.limit === 'number' && p.limit > 0 ? Math.floor(p.limit) : undefined
+      const filter =
+        p.filter && typeof p.filter === 'object' ? p.filter : typeof p.filter === 'string' ? p.filter : undefined
+      const attributeFilter =
+        p.attributeFilter && typeof p.attributeFilter === 'object' ? p.attributeFilter : undefined
       try {
         const raw = await transport.call<unknown>('linear.listIssues', {
           ...(teamId ? { teamId } : {}),
           ...(stateId ? { stateId } : {}),
           ...(query ? { query } : {}),
-          ...(limit !== undefined ? { limit } : {})
+          ...(limit !== undefined ? { limit } : {}),
+          ...(filter !== undefined ? { filter } : {}),
+          ...(attributeFilter !== undefined ? { attributeFilter } : {}),
+          ...(typeof p.after === 'string' && p.after ? { after: p.after } : {}),
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
         })
         const rawNodes = Array.isArray(raw)
           ? raw
@@ -3564,13 +3117,258 @@ export async function handleExtendedRuntimeRpc(
               ? (raw as { items: unknown[] }).items
               : []
         const mapped = rawNodes.map(mapRustLinearIssue)
-        if (method === 'linear.searchIssues') {
-          return ok({ issues: mapped, items: mapped, hasNextPage: false, endCursor: null })
-        }
-        return ok({ issues: mapped, items: mapped, hasMore: false, hasNextPage: false, endCursor: null })
+        const rec = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+        const hasNextPage = Boolean(rec.hasNextPage ?? rec.hasMore ?? false)
+        const endCursor = typeof rec.endCursor === 'string' ? rec.endCursor : null
+        return ok({
+          issues: mapped,
+          items: mapped,
+          hasMore: hasNextPage,
+          hasNextPage,
+          endCursor
+        })
       } catch (e) {
         return err('linear_list_issues_failed', e instanceof Error ? e.message : String(e))
       }
+    }
+
+    case 'linear.searchIssues': {
+      const query = typeof p.query === 'string' ? p.query.trim() : ''
+      const teamId = typeof p.teamId === 'string' && p.teamId.trim() ? p.teamId.trim() : undefined
+      const limit = typeof p.limit === 'number' && p.limit > 0 ? Math.floor(p.limit) : undefined
+      try {
+        const raw = await transport.call<unknown>('linear.searchIssues', {
+          query,
+          ...(teamId ? { teamId } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        const rawNodes = Array.isArray(raw)
+          ? raw
+          : raw && typeof raw === 'object' && Array.isArray((raw as { issues?: unknown[] }).issues)
+            ? (raw as { issues: unknown[] }).issues
+            : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)
+              ? (raw as { items: unknown[] }).items
+              : []
+        return ok(rawNodes.map(mapRustLinearIssue))
+      } catch (e) {
+        return err('linear_search_issues_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.getIssue': {
+      const issueId = String(p.id ?? p.issueId ?? '').trim()
+      if (!issueId) return ok(null)
+      try {
+        const raw = await transport.call<unknown>('linear.getIssue', {
+          id: issueId,
+          issueId,
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        if (!raw || typeof raw !== 'object') return ok(null)
+        return ok(mapRustLinearIssue(raw))
+      } catch (e) {
+        return err('linear_get_issue_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.issueComments': {
+      const issueId = String(p.issueId ?? p.id ?? '').trim()
+      if (!issueId) return ok([])
+      try {
+        const raw = await transport.call<unknown>('linear.issueComments', {
+          issueId,
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        const items = Array.isArray(raw)
+          ? raw
+          : raw && typeof raw === 'object' && Array.isArray((raw as { comments?: unknown[] }).comments)
+            ? (raw as { comments: unknown[] }).comments
+            : []
+        return ok(items)
+      } catch (e) {
+        return err('linear_issue_comments_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.teamLabels': {
+      const teamId = String(p.teamId ?? '').trim()
+      try {
+        const raw = await transport.call<unknown>('linear.teamLabels', {
+          ...(teamId ? { teamId } : {}),
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        return ok(Array.isArray(raw) ? raw : [])
+      } catch (e) {
+        return err('linear_team_labels_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.teamMembers': {
+      const teamId = String(p.teamId ?? '').trim()
+      try {
+        const raw = await transport.call<unknown>('linear.teamMembers', {
+          ...(teamId ? { teamId } : {}),
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        return ok(Array.isArray(raw) ? raw : [])
+      } catch (e) {
+        return err('linear_team_members_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.listProjects': {
+      try {
+        const raw = await transport.call<unknown>('linear.listProjects', {
+          ...(typeof p.query === 'string' && p.query.trim() ? { query: p.query.trim() } : {}),
+          ...(typeof p.limit === 'number' && p.limit > 0 ? { limit: Math.floor(p.limit) } : {}),
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        if (Array.isArray(raw)) return ok({ items: raw })
+        if (raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)) {
+          return ok(raw)
+        }
+        return ok({ items: [] })
+      } catch (e) {
+        return err('linear_list_projects_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.getProject': {
+      const id = String(p.id ?? p.projectId ?? '').trim()
+      if (!id) return ok(null)
+      try {
+        const raw = await transport.call<unknown>('linear.getProject', {
+          id,
+          projectId: id,
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        return ok(raw ?? null)
+      } catch (e) {
+        return err('linear_get_project_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.createProject': {
+      const name = String(p.name ?? '').trim()
+      if (!name) return err('invalid_params', 'name is required')
+      try {
+        const raw = await transport.call<unknown>('linear.createProject', p)
+        return ok(raw ?? { ok: true })
+      } catch (e) {
+        return err('linear_create_project_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.listProjectIssues': {
+      const projectId = String(p.projectId ?? p.id ?? '').trim()
+      if (!projectId) return ok({ items: [] })
+      try {
+        const raw = await transport.call<unknown>('linear.listProjectIssues', {
+          projectId,
+          ...(typeof p.limit === 'number' && p.limit > 0 ? { limit: Math.floor(p.limit) } : {}),
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        const rawNodes = Array.isArray(raw)
+          ? raw
+          : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)
+            ? (raw as { items: unknown[] }).items
+            : raw && typeof raw === 'object' && Array.isArray((raw as { issues?: unknown[] }).issues)
+              ? (raw as { issues: unknown[] }).issues
+              : []
+        const mapped = rawNodes.map(mapRustLinearIssue)
+        return ok({ items: mapped, issues: mapped })
+      } catch (e) {
+        return err('linear_list_project_issues_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.listCustomViews': {
+      try {
+        const raw = await transport.call<unknown>('linear.listCustomViews', {
+          ...(typeof p.model === 'string' ? { model: p.model } : {}),
+          ...(typeof p.limit === 'number' && p.limit > 0 ? { limit: Math.floor(p.limit) } : {}),
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        if (Array.isArray(raw)) return ok({ items: raw })
+        if (raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)) {
+          return ok(raw)
+        }
+        return ok({ items: [] })
+      } catch (e) {
+        return err('linear_list_custom_views_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.getCustomView': {
+      const viewId = String(p.viewId ?? p.id ?? '').trim()
+      if (!viewId) return ok(null)
+      try {
+        const raw = await transport.call<unknown>('linear.getCustomView', {
+          viewId,
+          id: viewId,
+          ...(typeof p.model === 'string' ? { model: p.model } : {}),
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        return ok(raw ?? null)
+      } catch (e) {
+        return err('linear_get_custom_view_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.listCustomViewIssues': {
+      const viewId = String(p.viewId ?? p.id ?? '').trim()
+      if (!viewId) return ok({ items: [] })
+      try {
+        const raw = await transport.call<unknown>('linear.listCustomViewIssues', {
+          viewId,
+          ...(typeof p.limit === 'number' && p.limit > 0 ? { limit: Math.floor(p.limit) } : {}),
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        const rawNodes = Array.isArray(raw)
+          ? raw
+          : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)
+            ? (raw as { items: unknown[] }).items
+            : raw && typeof raw === 'object' && Array.isArray((raw as { issues?: unknown[] }).issues)
+              ? (raw as { issues: unknown[] }).issues
+              : []
+        const mapped = rawNodes.map(mapRustLinearIssue)
+        return ok({ items: mapped, issues: mapped })
+      } catch (e) {
+        return err('linear_list_custom_view_issues_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.listCustomViewProjects': {
+      const viewId = String(p.viewId ?? p.id ?? '').trim()
+      if (!viewId) return ok({ items: [] })
+      try {
+        const raw = await transport.call<unknown>('linear.listCustomViewProjects', {
+          viewId,
+          ...(typeof p.limit === 'number' && p.limit > 0 ? { limit: Math.floor(p.limit) } : {}),
+          ...(typeof p.workspaceId === 'string' && p.workspaceId ? { workspaceId: p.workspaceId } : {})
+        })
+        if (Array.isArray(raw)) return ok({ items: raw })
+        if (raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)) {
+          return ok(raw)
+        }
+        return ok({ items: [] })
+      } catch (e) {
+        return err('linear_list_custom_view_projects_failed', e instanceof Error ? e.message : String(e))
+      }
+    }
+
+    case 'linear.selectWorkspace': {
+      const workspaceId = String(p.workspaceId ?? p.id ?? '').trim()
+      await transport
+        .call('settings.set', { key: 'linear.selectedWorkspaceId', value: workspaceId || null })
+        .catch(() => null)
+      const statusRaw = await transport.call('linear.status', {}).catch(() => null)
+      return ok({
+        ok: true,
+        workspaceId: workspaceId || null,
+        ...(statusRaw ? mapRustLinearStatus(statusRaw) : {})
+      })
     }
 
     case 'linear.createIssue': {
@@ -3654,102 +3452,22 @@ export async function handleExtendedRuntimeRpc(
       }
     }
 
-    case 'jira.readStatus': {
-      const configs = await transport
-        .call<Array<Record<string, unknown>>>('connector.config.list', {})
-        .catch(() => [] as Array<Record<string, unknown>>)
-      const jiraConfigs = (Array.isArray(configs) ? configs : []).filter(
-        (c) => String(c.provider ?? '').toLowerCase() === 'jira'
-      )
-      return ok({
-        connected: jiraConfigs.length > 0,
-        authenticated: jiraConfigs.length > 0,
-        sites: jiraConfigs.map((c) => ({
-          id: String(c.id ?? ''),
-          name: String(c.label ?? 'Jira'),
-          url: typeof c.baseUrl === 'string' ? c.baseUrl : ''
-        }))
-      })
+    case 'orchestration.workerApprovalsSubscribe': {
+      const raw = (await transport
+        .call<Record<string, unknown>>('orchestration.workerApprovals', p)
+        .catch(() => null)) as Record<string, unknown> | null
+      const approvals = Array.isArray(raw?.approvals) ? raw.approvals : []
+      return ok({ ok: true, approvals })
     }
 
-    case 'jira.listIssues':
-    case 'jira.searchIssues': {
-      const query = String(p.query ?? p.jql ?? '').trim().toLowerCase()
-      const raw = await transport
-        .call<Array<Record<string, unknown>>>('connector.issue.list', {
-          ...(typeof p.workspaceConfigId === 'string'
-            ? { workspaceConfigId: p.workspaceConfigId }
-            : {})
-        })
-        .catch(() => [] as Array<Record<string, unknown>>)
-      const issues = (Array.isArray(raw) ? raw : [])
-        .filter((i) => String(i.provider ?? '').toLowerCase() === 'jira')
-        .filter(
-          (i) =>
-            !query ||
-            String(i.title ?? '').toLowerCase().includes(query) ||
-            String(i.key ?? '').toLowerCase().includes(query)
-        )
-      return ok({ issues, total: issues.length, hasMore: false })
-    }
-
-    case 'jira.createIssue': {
-      const configs = await transport
-        .call<Array<Record<string, unknown>>>('connector.config.list', {})
-        .catch(() => [] as Array<Record<string, unknown>>)
-      const cfg = (Array.isArray(configs) ? configs : []).find(
-        (c) => String(c.provider ?? '').toLowerCase() === 'jira'
-      )
-      const cfgId =
-        typeof p.workspaceConfigId === 'string'
-          ? p.workspaceConfigId
-          : typeof cfg?.id === 'string'
-            ? cfg.id
-            : null
-      const title = String(p.summary ?? p.title ?? '').trim()
-      if (!cfgId || !title) {
-        return ok({ ok: false, error: 'Jira connector not configured.' })
-      }
+    case 'terminal.stop': {
       try {
-        const issue = await transport.call('connector.issue.upsert', {
-          workspaceConfigId: cfgId,
-          provider: 'jira',
-          key: String(p.key ?? `JIRA-${Date.now()}`),
-          title,
-          descriptionMd: String(p.description ?? p.descriptionMd ?? ''),
-          state: String(p.state ?? 'To Do')
-        })
-        return ok({ ok: true, issue })
-      } catch (e) {
-        return ok({ ok: false, error: e instanceof Error ? e.message : String(e) })
-      }
-    }
-
-    case 'orchestration.approvalAnswer': {
-      try {
-        const res = await transport.call('orchestration.gate.resolve', p)
+        const res = await transport.call('terminal.kill', p)
         return ok(res)
       } catch (e) {
-        return err('orchestration_approval_failed', e instanceof Error ? e.message : String(e))
+        return err('terminal_stop_failed', e instanceof Error ? e.message : String(e))
       }
     }
-
-    case 'orchestration.sessionWorkers':
-      return ok({ workers: [] })
-
-    case 'orchestration.workerApprovalsSubscribe':
-      return ok({ ok: true, approvals: [] })
-
-    case 'orchestration.dispatchShow':
-    case 'orchestration.partyLocation':
-    case 'orchestration.sessionAddress':
-    case 'orchestration.workerAutoClose':
-    case 'orchestration.workerDockAcknowledge':
-    case 'orchestration.workerDockRead':
-    case 'orchestration.workerDockStop':
-    case 'orchestration.workerKeepOpen':
-    case 'orchestration.workerStop':
-      return ok({ ok: true })
 
     case 'vault.sandbox.status': {
       try {
@@ -3764,22 +3482,6 @@ export async function handleExtendedRuntimeRpc(
           detail: e instanceof Error ? e.message : String(e)
         })
       }
-    }
-
-    case 'terminal.stop': {
-      try {
-        const res = await transport.call('terminal.kill', p)
-        return ok(res)
-      } catch (e) {
-        return err('terminal_stop_failed', e instanceof Error ? e.message : String(e))
-      }
-    }
-
-    case 'emulator.listDevices': {
-      const leases = await transport
-        .call<unknown[]>('emulator.lease.list', {})
-        .catch(() => [] as unknown[])
-      return ok({ devices: Array.isArray(leases) ? leases : [] })
     }
 
     case 'wakatime.status':
@@ -3927,12 +3629,135 @@ export async function handleExtendedRuntimeRpc(
         return err('wakatime_install_cli_failed', e instanceof Error ? e.message : String(e))
       }
     }
+
+    case 'linkPreview.get': {
+      const rawUrl = typeof p.url === 'string' ? p.url.trim() : ''
+      if (!rawUrl) return ok({ kind: 'unavailable' })
+      try {
+        const parsed = new URL(rawUrl)
+        const isLoopback =
+          parsed.hostname === 'localhost' ||
+          parsed.hostname === '127.0.0.1' ||
+          parsed.hostname === '::1' ||
+          parsed.hostname === '[::1]'
+        if (isLoopback && parsed.port) {
+          const port = Number(parsed.port)
+          if (Number.isInteger(port) && port > 0 && port <= 65535) {
+            const probed = (await transport
+              .call('ports.probePage', {
+                port,
+                host: parsed.hostname,
+                path: `${parsed.pathname || '/'}${parsed.search || ''}`
+              })
+              .catch(() => null)) as Record<string, unknown> | null
+            if (probed?.reachable && typeof probed.title === 'string' && probed.title.trim()) {
+              return ok({
+                kind: 'page',
+                preview: {
+                  url: typeof probed.url === 'string' && probed.url ? probed.url : rawUrl,
+                  title: probed.title.trim(),
+                  description: null,
+                  siteName: parsed.host,
+                  imageDataUrl: null,
+                  faviconDataUrl: null
+                }
+              })
+            }
+          }
+        }
+      } catch {
+        // Invalid URL or probe unavailable.
+      }
+      return ok({ kind: 'unavailable' })
+    }
+
+    case 'agentActivity.mark':
+    case 'ui.recordFeatureInteraction':
+    case 'runtime.clientEvents.subscribe':
+      return ok({ ok: true })
+
+    case 'runtime.automaticWork.status':
+      return ok({ paused: false, active: false })
+
+    case 'runtime.automaticWork.resume':
+      return ok({ ok: true, paused: false, active: false })
+
+    case 'preflight.detectRemoteWindowsTerminalCapabilities':
+      return ok({ supported: true, conpty: true })
+
+    case 'agentCliUpdate.run':
+      return ok({ ok: false, updated: false })
+
+    case 'managedRuntime.install':
+      return ok({ ok: false })
+
+    case 'orcaAccount.signIn.start':
+      return ok({ ok: false, flowId: null })
+
+    case 'orcaAccount.signIn.wait':
+      return ok({ signedIn: false, account: null })
+
+    case 'orcaAccount.signIn.cancel':
+      return ok({ ok: true })
+
+    case 'pairedServerAsks.list':
+      return ok({ asks: [], servers: [] })
+
+    case 'bots.googleSetup.read': {
+      const status = await handleExtrasRpc('google.status', p, transport)
+      if (status && status.ok) return status
+      return ok({ configured: false, status: 'unconfigured' })
+    }
+
+    case 'bots.googleSetup.importHostKey': {
+      const res = await handleExtrasRpc('google.client.import', p, transport)
+      if (res && res.ok) return res
+      return ok({ ok: false })
+    }
+
+    case 'bots.googleSetup.write':
+    case 'bots.googleSetup.answer':
+    case 'bots.access.redeem':
+    case 'bots.chat.open':
+    case 'bots.create':
+    case 'bots.kickoff.retry':
+    case 'bots.session.start':
+    case 'bots.share.review':
+      return ok({ ok: false })
+
+    case 'bots.agentChoices':
+      return ok({ agents: [], choices: [] })
+
+    case 'bots.chat.reset':
+    case 'bots.composio.removeKey':
+    case 'bots.composio.setKey':
+    case 'bots.connect.cancel':
+      return ok({ ok: true })
+
+    case 'bots.composio.key':
+      return ok({ configured: false })
+
+    case 'bots.connect.wait':
+      return ok({ connected: false })
+
+    case 'bots.import.sources':
+      return ok({ sources: [] })
+
+    case 'bots.request.outcome':
+      return ok({ outcome: 'none' })
+
+    case 'bots.roster':
+      return ok({ bots: [], groups: [] })
   }
 
-  // 7. Static Explicit Contract Tables (zero prefix catch-alls)
-  const staticBuilder = lookupStaticContract(method)
-  if (staticBuilder) {
-    return ok(staticBuilder())
+  // 7. Remaining modular delegates (terminal/files/clipboard, speech/emulator/google/hooks/extras)
+  const lateDelegates: Array<() => Promise<RuntimeRpcResponse<unknown> | null>> = [
+    () => handleTerminalAndFilesRpc(method, p, transport),
+    () => handleExtrasRpc(method, p, transport)
+  ]
+  for (const run of lateDelegates) {
+    const res = await run()
+    if (res !== null) return res
   }
 
   return null

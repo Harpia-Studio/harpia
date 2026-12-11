@@ -25,7 +25,8 @@
     "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
     "license:check": "node scripts/check-licenses.mjs",
     "license:self-test": "node scripts/check-licenses.mjs --self-test",
-    "verify": "pnpm lint:rust && pnpm test:rust && pnpm typecheck && pnpm test:ts && pnpm build:web && pnpm build:desktop:frontend && pnpm license:check"
+    "check:mvp-surface": "node scripts/check-mvp-surface.mjs",
+    "verify": "pnpm lint:rust && pnpm test:rust && pnpm typecheck && pnpm test:ts && pnpm build:web && pnpm build:desktop:frontend && pnpm license:check && pnpm check:mvp-surface"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.0",

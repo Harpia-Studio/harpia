@@ -1,11 +1,6 @@
 import type {
-  AddApiKeyParams,
-  AddCliProfileParams,
   ApiKeyMeta,
-  AuditEntryRecord,
-  CliAccessPolicy,
   CliProfileMeta,
-  CliProvider,
   HarpiaTransport,
   ScopedSecretMeta,
   VaultStatusInfo
@@ -42,13 +37,28 @@ import {
   type OrcaProfileSummary
 } from '../shared/orca-profiles/orca-profiles'
 import { HarpiaRuntimeClient } from './harpia-runtime-client'
+import { createDesktopNativeChatApi } from './harpia-agent-sessions'
 import { mapScopedSecretMetaToBindingSummary } from './harpia-runtime-rpc-extended'
+import { createDesktopWorkspaceSpaceApi } from './modules/workspace-and-stats-rpc'
+import {
+  createDesktopApiKeysOverrides,
+  createDesktopCliApi,
+  createDesktopCliVaultOverrides
+} from './modules/desktop-cli-and-vault-api'
+import { createDesktopAccountsApis } from './modules/accounts-rpc'
+import { createDesktopGitOverrides } from './modules/git-advanced-rpc'
+import { createDesktopGithubApis } from './modules/github-rpc'
+import { createDesktopTerminalAndFsApis } from './modules/terminal-files-rpc'
+import { createDesktopAiVaultApi } from './modules/orchestration-vault-rpc'
+import {
+  createDesktopPluginsDiagUpdaterApis,
+  listSystemFonts
+} from './modules/plugins-diag-updater-api'
+import { createDesktopBrowserApi } from './modules/browser-rpc'
+import { createDesktopSshAndTrackersApis } from './modules/ssh-and-trackers-rpc'
+import { createDesktopExtrasApis } from './modules/extras-api'
 
 const HARPIA_LOCAL_ENV_ID = 'harpia-local'
-const HARPIA_UI_STATE_STORAGE_KEY = 'harpia.ui.state'
-const SHIELD_CONFIG_SETTINGS_KEY = 'vault.shield.config'
-const GLOBAL_ENV_VARS_SETTINGS_KEY = 'vault.global.envVars'
-const GLOBAL_DECLARATIONS_SETTINGS_KEY = 'vault.global.declarations'
 
 function mapRustProfileToSummary(raw: Record<string, unknown>): OrcaProfileSummary {
   const id = String(raw.id ?? DEFAULT_LOCAL_ORCA_PROFILE_ID)
@@ -69,27 +79,6 @@ function mapRustProfileToSummary(raw: Record<string, unknown>): OrcaProfileSumma
     createdAt,
     updatedAt: createdAt,
     lastOpenedAt: createdAt
-  }
-}
-
-function readSingleUiStateCache(): Record<string, unknown> {
-  try {
-    const raw = window.localStorage?.getItem(HARPIA_UI_STATE_STORAGE_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {}
-  } catch {
-    return {}
-  }
-}
-
-function writeSingleUiStateCache(state: Record<string, unknown>): void {
-  try {
-    window.localStorage?.setItem(HARPIA_UI_STATE_STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // Ignore storage quota errors.
   }
 }
 
@@ -241,17 +230,6 @@ export function normalizeShieldStatus(
   }
 }
 
-function classifyVaultErrorReason(err: unknown): 'invalid' | 'duplicate' | 'unavailable' {
-  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase()
-  if (msg.includes('duplicate') || msg.includes('already exists')) {
-    return 'duplicate'
-  }
-  if (msg.includes('invalid') || msg.includes('required') || msg.includes('empty') || msg.includes('forbidden')) {
-    return 'invalid'
-  }
-  return 'unavailable'
-}
-
 let installedTransport: HarpiaTransport | null = null
 let installedRuntimeClient: HarpiaRuntimeClient | null = null
 
@@ -381,7 +359,6 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
       document.documentElement.style.zoom = Math.abs(factor - 1) < 0.005 ? '' : String(factor)
     }
   }
-  const maximizeListeners = new Set<(maximized: boolean) => void>()
   const popoutListeners = new Set<(open: boolean) => void>()
   let popoutWindow: Window | null = null
   let popoutOpen = false
@@ -396,24 +373,28 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
       }
     }
   }
-  const readDesktopClipboardImage = async (): Promise<{
-    base64: string
-    mimeType: string
-  } | null> => {
-    const inv = tauriInvoke('harpia_clipboard_read_image')
-    if (!inv) return null
-    try {
-      const res = (await inv) as { base64?: string; mimeType?: string } | null
-      if (res && typeof res.base64 === 'string' && res.base64.length > 0) {
-        return {
-          base64: res.base64,
-          mimeType: typeof res.mimeType === 'string' && res.mimeType ? res.mimeType : 'image/png'
-        }
-      }
-    } catch {
-      // Ignore native clipboard read failure.
-    }
-    return null
+  const accountsApis = createDesktopAccountsApis(transport, harpiaClient)
+  const githubApis = createDesktopGithubApis(transport, harpiaClient)
+  const terminalFsApis = createDesktopTerminalAndFsApis(
+    transport,
+    harpiaClient,
+    baseApi,
+    tauriInvoke
+  )
+  const { listSystemFonts: _listFontsHelper, ...pluginsDiagNamespaces } =
+    createDesktopPluginsDiagUpdaterApis(
+      transport,
+      harpiaClient,
+      baseApi as unknown as Partial<PreloadApi>,
+      tauriInvoke
+    )
+  void _listFontsHelper
+  const sshTrackersApis = createDesktopSshAndTrackersApis(transport, harpiaClient)
+  const extrasApis = createDesktopExtrasApis(transport, harpiaClient, baseApi, tauriInvoke)
+  const resolveNotificationPlatform = (): 'darwin' | 'win32' | 'linux' => {
+    const plat = pluginsDiagNamespaces.platform.get().platform
+    if (plat === 'darwin' || plat === 'win32' || plat === 'linux') return plat
+    return 'linux'
   }
   const profileApi = {
     list: async () => {
@@ -481,122 +462,48 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
   }
 
   const patched: Record<string, unknown> = {
-    ui: patchNs('ui', {
-      get: async () => {
-        const res = await harpiaClient.call('ui.get', {})
-        const hostUi =
-          res.ok && res.result && typeof res.result === 'object'
-            ? ((res.result as { ui?: Record<string, unknown> }).ui ?? {})
-            : {}
-        const merged = {
-          ...readSingleUiStateCache(),
-          ...hostUi
-        }
-        writeSingleUiStateCache(merged)
-        return merged
-      },
-      set: async (updates: Record<string, unknown>) => {
-        const next = { ...readSingleUiStateCache(), ...(updates ?? {}) }
-        writeSingleUiStateCache(next)
-        await harpiaClient.call('ui.set', updates ?? {})
-      },
-      setWithAck: async (updates: Record<string, unknown>) => {
-        const next = { ...readSingleUiStateCache(), ...(updates ?? {}) }
-        writeSingleUiStateCache(next)
-        const res = await harpiaClient.call('ui.set', updates ?? {})
-        if (!res.ok) {
-          throw new Error(res.error?.message ?? 'Failed to persist UI state')
-        }
-      },
-      onStateChanged: (cb: (payload: Record<string, unknown>) => void) =>
-        harpiaClient.onUiStateChanged(cb),
-      clipboardHasImage: async () => {
-        const desktopImg = await readDesktopClipboardImage()
-        if (desktopImg) return true
-        const baseFn = (baseApi.ui as { clipboardHasImage?: () => Promise<boolean | null> })
-          ?.clipboardHasImage
-        return baseFn ? baseFn() : false
-      },
-      readClipboardImageThumbnail: async () => {
-        const desktopImg = await readDesktopClipboardImage()
-        if (desktopImg) {
-          return {
-            dataUrl: `data:${desktopImg.mimeType};base64,${desktopImg.base64}`,
-            width: 0,
-            height: 0
-          }
-        }
-        const baseFn = (baseApi.ui as { readClipboardImageThumbnail?: () => Promise<unknown> })
-          ?.readClipboardImageThumbnail
-        return baseFn ? baseFn() : null
-      },
-      setZoomLevel: (level: number) => {
-        applyHostZoomLevel(level)
-      },
-      minimize: () => {
-        void tauriInvoke('harpia_window_minimize')?.catch(() => {})
-      },
-      maximize: () => {
-        const res = tauriInvoke('harpia_window_toggle_maximize')
-        if (res) {
-          void res
-            .then((max) => {
-              const boolVal = Boolean(max)
-              for (const fn of maximizeListeners) fn(boolVal)
-            })
-            .catch(() => {})
-        }
-      },
-      requestClose: () => {
-        void tauriInvoke('harpia_window_close')?.catch(() => {})
-      },
-      isMaximized: async () => {
-        const res = tauriInvoke('harpia_window_is_maximized')
-        if (!res) return false
-        return Boolean(await res.catch(() => false))
-      },
-      onMaximizeChanged: (cb: (maximized: boolean) => void) => {
-        maximizeListeners.add(cb)
-        return () => {
-          maximizeListeners.delete(cb)
-        }
-      }
-    }),
-    clipboard: {
-      readImage: async () => {
-        const desktopImg = await readDesktopClipboardImage()
-        if (desktopImg) return desktopImg
-        if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.read === 'function') {
-          try {
-            const items = await navigator.clipboard.read()
-            for (const item of items) {
-              const imgType = item.types.find((t) => t.startsWith('image/'))
-              if (imgType) {
-                const blob = await item.getType(imgType)
-                const buf = new Uint8Array(await blob.arrayBuffer())
-                let bin = ''
-                for (let i = 0; i < buf.length; i += 1) {
-                  bin += String.fromCharCode(buf[i])
-                }
-                return { base64: btoa(bin), mimeType: imgType }
-              }
-            }
-          } catch {
-            // Browser clipboard permission unavailable.
-          }
-        }
-        return null
-      }
+    ...accountsApis,
+    ...githubApis,
+    ...terminalFsApis,
+    ...pluginsDiagNamespaces,
+    ...sshTrackersApis,
+    ...extrasApis,
+    workspaceSpace: createDesktopWorkspaceSpaceApi(transport),
+    cli: createDesktopCliApi(tauriInvoke),
+    cliVault: patchNs(
+      'cliVault',
+      createDesktopCliVaultOverrides(transport, baseApi) as unknown as Record<string, unknown>
+    ),
+    apiKeys: patchNs(
+      'apiKeys',
+      createDesktopApiKeysOverrides(transport) as unknown as Record<string, unknown>
+    ),
+    nativeChat: createDesktopNativeChatApi(transport, harpiaClient),
+    git: patchNs(
+      'git',
+      createDesktopGitOverrides(transport, harpiaClient) as unknown as Record<string, unknown>
+    ),
+    aiVault: createDesktopAiVaultApi(transport, harpiaClient),
+    browser: createDesktopBrowserApi(transport, harpiaClient),
+    app: {
+      ...pluginsDiagNamespaces.app,
+      getAppName: () => Promise.resolve('Harpia Studio')
     },
-    app: patchNs('app', {
-      getAppName: () => Promise.resolve('Harpia Studio'),
-      getVersion: () => Promise.resolve('0.1.0'),
-      quit: async () => {
-        const inv = tauriInvoke('harpia_app_quit')
-        if (inv) {
-          await inv
-        }
-      }
+    automations: patchNs('automations', {
+      listExternalManagerForOwner: async () => ({
+        manager: null,
+        error: null,
+        updatedAt: Date.now()
+      }),
+      runExternalActionForOwner: async () => {},
+      retainExternalScopes: async () => {},
+      snapshotWorkspaceName: async () => 0,
+      onChanged: (callback: (payload: Record<string, unknown>) => void) =>
+        harpiaClient.onClientEvent((topic, payload) => {
+          if (topic.startsWith('automation.') || topic.startsWith('automations.')) {
+            callback(payload)
+          }
+        })
     }),
     onboarding: patchNs('onboarding', {
       get: () => {
@@ -623,21 +530,6 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
       create: (args?: { id?: string; name?: string }) => profileApi.create(args),
       switch: (args: { id?: string; profileId?: string }) => profileApi.switchProfile(args)
     },
-    fs: patchNs('fs', {
-      onFsChanged: (
-        cb: (payload: {
-          worktreePath: string
-          events: Array<{
-            kind: 'create' | 'update' | 'delete' | 'rename' | 'overflow'
-            absolutePath: string
-          }>
-        }) => void
-      ) =>
-        harpiaClient.onFsChanged((rawPayload) => {
-          const mapped = harpiaClient.mapFsChangedPayload(rawPayload)
-          if (mapped) cb(mapped)
-        })
-    }),
     shell: patchNs('shell', {
       openPath: async (path: string) => {
         const inv = tauriInvoke('harpia_open_path', { path })
@@ -766,38 +658,6 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
         return basePick ? basePick() : []
       }
     }),
-    repos: patchNs('repos', {
-      pickFolder: async (args?: { defaultPath?: string }) => {
-        const inv = tauriInvoke('harpia_pick_folder', {
-          ...(args?.defaultPath ? { defaultPath: args.defaultPath } : {})
-        })
-        if (inv) {
-          const res = await inv
-          return typeof res === 'string' && res ? res : null
-        }
-        return null
-      },
-      pickFolders: async (args?: { defaultPath?: string }) => {
-        const inv = tauriInvoke('harpia_pick_folder', {
-          ...(args?.defaultPath ? { defaultPath: args.defaultPath } : {})
-        })
-        if (inv) {
-          const res = await inv
-          return typeof res === 'string' && res ? [res] : []
-        }
-        return []
-      },
-      pickDirectory: async (args?: { defaultPath?: string }) => {
-        const inv = tauriInvoke('harpia_pick_folder', {
-          ...(args?.defaultPath ? { defaultPath: args.defaultPath } : {})
-        })
-        if (inv) {
-          const res = await inv
-          return typeof res === 'string' && res ? res : null
-        }
-        return null
-      }
-    }),
     notifications: patchNs('notifications', {
       show: async (args: { title: string; body?: string }) => {
         const title = String(args?.title ?? 'Harpia Studio')
@@ -832,13 +692,14 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
         return { delivered: false, reason: 'not-supported' }
       },
       getPermissionStatus: async () => {
+        const platform = resolveNotificationPlatform()
         if (runtimeMode === 'desktop') {
-          return { supported: true, platform: 'linux' as const, requested: true }
+          return { supported: true, platform, requested: true }
         }
         const supported = typeof Notification !== 'undefined'
         return {
           supported,
-          platform: 'linux' as const,
+          platform,
           requested: supported && Notification.permission !== 'default'
         }
       }
@@ -1085,7 +946,14 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
       checkHooks: async (args: { groupId: string; background?: boolean }) =>
         harpiaClient.checkProjectGroupHooks(args)
     }),
-    worktrees: patchNs('worktrees', {
+    workspaceCleanup: {
+      ...extrasApis.workspaceCleanup,
+      beginRemovalSnapshotPruneBatch: undefined,
+      recordRemovalSnapshotPrune: undefined,
+      finishRemovalSnapshotPruneBatch: undefined
+    },
+    worktrees: {
+      ...extrasApis.worktrees,
       list: async ({ repoId }: { repoId: string }) => {
         const detected = await (
           baseApi.worktrees as { listDetected?: (a: { repoId: string }) => Promise<{ worktrees: unknown[] }> }
@@ -1128,7 +996,7 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
         }
         return res.result
       }
-    }),
+    },
     settings: (() => {
       let cachedExplicitSurface: boolean | null = null
       let cachedExplicitTheme: boolean | null = null
@@ -1216,6 +1084,7 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
           const result = res.result as { settings?: Record<string, unknown> }
           return result?.settings ?? result
         },
+        listFonts: () => listSystemFonts(tauriInvoke),
         onChanged: (listener: (updates: Record<string, unknown>) => void) => {
           const baseOnChanged = (
             baseApi.settings as { onChanged?: (fn: (u: Record<string, unknown>) => void) => () => void }
@@ -1233,333 +1102,6 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
             unsubPush()
           }
         }
-      })
-    })(),
-    skills: patchNs('skills', {
-      bundledPlan: async (request: Record<string, unknown> = {}) => {
-        const res = (await harpiaClient.call('skills.planBundledOrca', request)) as {
-          ok?: boolean
-          result?: unknown
-          error?: { message?: string }
-        }
-        if (res?.ok === false) {
-          throw new Error(res.error?.message ?? 'Failed to plan Harpia skills')
-        }
-        return res?.result
-      },
-      bundledExecute: async (payload: Record<string, unknown> = {}) => {
-        const res = (await harpiaClient.call('skills.executeBundledOrca', payload)) as {
-          ok?: boolean
-          result?: unknown
-          error?: { message?: string }
-        }
-        if (res?.ok === false) {
-          throw new Error(res.error?.message ?? 'Failed to install Harpia skills')
-        }
-        return res?.result
-      },
-      bundledAutoUpdate: async (request: Record<string, unknown> = {}) => {
-        const res = (await harpiaClient.call('skills.autoUpdateBundledOrca', request)) as {
-          ok?: boolean
-          result?: unknown
-        }
-        return res?.result ?? { updated: [] }
-      }
-    }),
-    cliVault: (() => {
-      const readSettingsEntries = async (): Promise<Record<string, unknown>> => {
-        const raw = await transport
-          .call<{ entries?: Record<string, unknown> } | Record<string, unknown>>('settings.get', {})
-          .catch(() => ({}))
-        if (raw && typeof raw === 'object' && 'entries' in raw && raw.entries && typeof raw.entries === 'object') {
-          return raw.entries as Record<string, unknown>
-        }
-        return (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-      }
-
-      const fetchShieldStatus = async (
-        overrideConfig?: Partial<NormalizedShieldConfig> | null
-      ): Promise<NormalizedShieldStatus> => {
-        try {
-          const [sandboxRes, settingsEntries] = await Promise.all([
-            transport.call<Record<string, unknown>>('vault.sandbox.status', {}),
-            overrideConfig ? Promise.resolve({}) : readSettingsEntries()
-          ])
-          const savedConfig =
-            overrideConfig ??
-            (settingsEntries[SHIELD_CONFIG_SETTINGS_KEY] &&
-            typeof settingsEntries[SHIELD_CONFIG_SETTINGS_KEY] === 'object'
-              ? (settingsEntries[SHIELD_CONFIG_SETTINGS_KEY] as Partial<NormalizedShieldConfig>)
-              : null)
-          return normalizeShieldStatus(sandboxRes, savedConfig)
-        } catch (err) {
-          return buildFailClosedShieldStatus(
-            err instanceof Error ? err.message : 'Unable to query OS sandbox status'
-          )
-        }
-      }
-
-      const addOrImportCliProfile = async (args: {
-        name: string
-        provider: CliProvider
-        executable?: string | null
-        accessMode?: CliAccessPolicy
-        dailyLimit?: number | null
-        customConfig?: { binary?: string }
-        envSecrets?: Record<string, string> | null
-      }) => {
-        try {
-          const params: AddCliProfileParams = {
-            name: String(args?.name ?? '').trim(),
-            provider: args.provider,
-            executable: args.customConfig?.binary?.trim() || args.executable?.trim() || null,
-            policy: args.accessMode ?? 'ask',
-            dailyLimit:
-              typeof args.dailyLimit === 'number' && Number.isFinite(args.dailyLimit)
-                ? args.dailyLimit
-                : null,
-            envSecrets: args.envSecrets ?? null
-          }
-          const saved = await transport.call<CliProfileMeta>('vault.cli.add', params)
-          return { ok: true as const, entry: mapCliProfileMetaToEntry(saved) }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err)
-          return { ok: false as const, reason: classifyVaultErrorReason(err), message }
-        }
-      }
-
-      const getGlobalSecrets = async () => {
-        const [secrets, settingsEntries] = await Promise.all([
-          transport.call<ScopedSecretMeta[]>('vault.secret.list', { projectId: null }),
-          readSettingsEntries()
-        ])
-        const globalMeta = (Array.isArray(secrets) ? secrets : []).filter(
-          (item) => item.scope === 'global'
-        )
-        const bindings = globalMeta.map(mapScopedSecretMetaToBindingSummary)
-        const rawEnvVars = settingsEntries[GLOBAL_ENV_VARS_SETTINGS_KEY]
-        const envVars: Record<string, string> =
-          rawEnvVars && typeof rawEnvVars === 'object' && !Array.isArray(rawEnvVars)
-            ? Object.fromEntries(
-                Object.entries(rawEnvVars as Record<string, unknown>).filter(
-                  (entry): entry is [string, string] => typeof entry[1] === 'string'
-                )
-              )
-            : {}
-        const rawDecls = settingsEntries[GLOBAL_DECLARATIONS_SETTINGS_KEY]
-        const storedDecls: ProjectSecretDeclaration[] = Array.isArray(rawDecls)
-          ? (rawDecls as ProjectSecretDeclaration[])
-          : []
-        const seenNames = new Set(storedDecls.map((d) => d.name))
-        const secretDeclarations: ProjectSecretDeclaration[] = [
-          ...storedDecls,
-          ...globalMeta
-            .filter((m) => !seenNames.has(m.name))
-            .map((m) => ({
-              name: m.name,
-              required: false,
-              agentExposure: m.exposure
-            }))
-        ]
-        return { envVars, secretDeclarations, bindings }
-      }
-
-      const setGlobalSecretBinding = async (args: { name: string; literalValue: string }) => {
-        const saved = await transport.call<ScopedSecretMeta>('vault.secret.set', {
-          name: args.name.trim(),
-          value: args.literalValue,
-          scope: 'global',
-          projectId: null,
-          folderScope: null,
-          stage: null,
-          exposure: 'sealed',
-          binding: 'host-vault',
-          externalRef: null
-        })
-        return mapScopedSecretMetaToBindingSummary(saved)
-      }
-
-      const deleteGlobalSecretBinding = async (args: { name: string }) => {
-        const list = await transport.call<ScopedSecretMeta[]>('vault.secret.list', {
-          projectId: null
-        })
-        const match = (Array.isArray(list) ? list : []).find(
-          (item) => item.scope === 'global' && item.name === args.name.trim()
-        )
-        if (!match) {
-          return false
-        }
-        const deleted = await transport.call<boolean>('vault.secret.delete', { id: match.id })
-        return Boolean(deleted)
-      }
-
-      return patchNs('cliVault', {
-        getStatus: async () => {
-          try {
-            const st = await transport.call<VaultStatusInfo>('vault.status', {})
-            return st?.encryptionAvailable
-              ? { available: true as const }
-              : {
-                  available: false as const,
-                  reason: st?.protectionGap ?? 'Encrypted vault sealing is unavailable.'
-                }
-          } catch (err) {
-            return {
-              available: false as const,
-              reason: err instanceof Error ? err.message : String(err)
-            }
-          }
-        },
-        listPendingApprovals: async () => {
-          const items = await transport
-            .call<Array<Record<string, unknown>>>('control.approval.list', { pendingOnly: true })
-            .catch(() => [] as Array<Record<string, unknown>>)
-          return Array.isArray(items) ? items : []
-        },
-        list: async () => {
-          try {
-            const res = await transport.call<
-              CliProfileMeta[] | { profiles?: CliProfileMeta[] }
-            >('vault.cli.list', {})
-            const raw = Array.isArray(res) ? res : (res?.profiles ?? [])
-            return { ok: true as const, value: raw.map(mapCliProfileMetaToEntry) }
-          } catch (err) {
-            return {
-              ok: false as const,
-              reason: 'unavailable' as const,
-              message: err instanceof Error ? err.message : String(err)
-            }
-          }
-        },
-        add: addOrImportCliProfile,
-        importFromHost: addOrImportCliProfile,
-        update: async (args: {
-          id: string
-          name: string
-          accessMode: CliAccessPolicy
-          dailyLimit: number | null
-          customConfig?: { binary?: string }
-        }) => {
-          try {
-            const list = await transport.call<CliProfileMeta[]>('vault.cli.list', {})
-            const existing = (Array.isArray(list) ? list : []).find((p) => p.id === args.id)
-            if (!existing) {
-              return { ok: false as const, reason: 'not-found' as const }
-            }
-            const params: AddCliProfileParams = {
-              name: args.name.trim() || existing.name,
-              provider: existing.provider,
-              executable: args.customConfig?.binary?.trim() || existing.executable || null,
-              policy: args.accessMode,
-              dailyLimit: args.dailyLimit === null ? 0 : args.dailyLimit,
-              envSecrets: null
-            }
-            const saved = await transport.call<CliProfileMeta>('vault.cli.add', params)
-            return { ok: true as const, entry: mapCliProfileMetaToEntry(saved) }
-          } catch (err) {
-            const message = err instanceof Error ? err.message : String(err)
-            return { ok: false as const, reason: classifyVaultErrorReason(err), message }
-          }
-        },
-        delete: async (args: { id: string }) => {
-          try {
-            const deleted = await transport.call<boolean>('vault.cli.delete', { id: args.id })
-            if (!deleted) {
-              return { ok: false as const, reason: 'not-found' as const }
-            }
-            return { ok: true as const, value: true as const }
-          } catch (err) {
-            return {
-              ok: false as const,
-              reason: 'unavailable' as const,
-              message: err instanceof Error ? err.message : String(err)
-            }
-          }
-        },
-        listAudit: async (args: { entryId?: string } = {}) => {
-          try {
-            const entries = await transport.call<AuditEntryRecord[]>('vault.audit.list', {
-              limit: 100
-            })
-            const list = Array.isArray(entries) ? entries : []
-            return list
-              .filter((e) => e.kind === 'cli' || e.kind === 'cli-vault')
-              .filter((e) => !args.entryId || e.subject === args.entryId)
-              .map((e) => ({
-                at: e.timestampMs,
-                entryId: args.entryId ?? null,
-                profileName: e.subject,
-                provider: 'custom' as const,
-                caller: { kind: 'cli' as const, label: e.action },
-                action: 'cli-run' as const,
-                approval: 'none' as const,
-                useId: e.useId,
-                result: e.detail ? `${e.status}: ${e.detail}` : e.status
-              }))
-          } catch {
-            return null
-          }
-        },
-        getShieldStatus: () => fetchShieldStatus(),
-        setShieldEnabled: async ({ enabled }: { enabled: boolean }) => {
-          const current = await fetchShieldStatus()
-          const nextConfig: NormalizedShieldConfig = {
-            ...current.config,
-            enabled: Boolean(enabled)
-          }
-          await transport.call('settings.set', {
-            key: SHIELD_CONFIG_SETTINGS_KEY,
-            value: nextConfig
-          })
-          return fetchShieldStatus(nextConfig)
-        },
-        updateShieldConfig: async (patch: Partial<NormalizedShieldConfig>) => {
-          const current = await fetchShieldStatus()
-          const nextConfig: NormalizedShieldConfig = {
-            enabled:
-              typeof patch?.enabled === 'boolean' ? patch.enabled : current.config.enabled,
-            softScrubEnabled:
-              typeof patch?.softScrubEnabled === 'boolean'
-                ? patch.softScrubEnabled
-                : current.config.softScrubEnabled,
-            isolatePid:
-              typeof patch?.isolatePid === 'boolean'
-                ? patch.isolatePid
-                : current.config.isolatePid,
-            disabledHomeSubpaths: Array.isArray(patch?.disabledHomeSubpaths)
-              ? patch.disabledHomeSubpaths.map(String)
-              : current.config.disabledHomeSubpaths,
-            fileRules: Array.isArray(patch?.fileRules)
-              ? patch.fileRules
-              : current.config.fileRules
-          }
-          await transport.call('settings.set', {
-            key: SHIELD_CONFIG_SETTINGS_KEY,
-            value: nextConfig
-          })
-          return fetchShieldStatus(nextConfig)
-        },
-        getGlobalSecrets,
-        saveGlobalEnvVars: async ({ envVars }: { envVars: Record<string, string> }) => {
-          await transport.call('settings.set', {
-            key: GLOBAL_ENV_VARS_SETTINGS_KEY,
-            value: envVars
-          })
-          return true
-        },
-        saveGlobalSecretDeclarations: async ({
-          declarations
-        }: {
-          declarations: ProjectSecretDeclaration[]
-        }) => {
-          await transport.call('settings.set', {
-            key: GLOBAL_DECLARATIONS_SETTINGS_KEY,
-            value: declarations
-          })
-          return true
-        },
-        setGlobalSecretBinding,
-        deleteGlobalSecretBinding
       })
     })(),
     globalSecrets: patchNs('globalSecrets', {
@@ -1596,195 +1138,6 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
         )
         if (!match) return false
         return Boolean(await transport.call<boolean>('vault.secret.delete', { id: match.id }))
-      }
-    }),
-    apiKeys: patchNs('apiKeys', {
-      getStatus: async () => {
-        try {
-          const st = await transport.call<VaultStatusInfo>('vault.status', {})
-          return st?.encryptionAvailable
-            ? { available: true as const }
-            : {
-                available: false as const,
-                reason: st?.protectionGap ?? 'Encrypted vault sealing is unavailable.'
-              }
-        } catch (err) {
-          return {
-            available: false as const,
-            reason: err instanceof Error ? err.message : String(err)
-          }
-        }
-      },
-      list: async () => {
-        try {
-          const res = await transport.call<ApiKeyMeta[] | { keys?: ApiKeyMeta[] }>(
-            'vault.apikey.list',
-            {}
-          )
-          const raw = Array.isArray(res) ? res : (res?.keys ?? [])
-          return { ok: true as const, value: raw.map((item) => mapApiKeyMetaToEntry(item)) }
-        } catch (err) {
-          return {
-            ok: false as const,
-            reason: 'unavailable' as const,
-            message: err instanceof Error ? err.message : String(err)
-          }
-        }
-      },
-      add: async (args: {
-        name: string
-        service?: string
-        value: string
-        allowedHosts: string[]
-        allowedMethods?: string[]
-        attach: ApiKeyAttach
-        envAllowed?: boolean
-        envName?: string
-        dailyLimit?: number | null
-      }) => {
-        try {
-          const params: AddApiKeyParams = {
-            name: args.name.trim(),
-            envVar: (args.envName?.trim() || args.name).trim(),
-            secretValue: args.value,
-            allowedHosts: Array.isArray(args.allowedHosts) ? args.allowedHosts : [],
-            allowedMethods:
-              Array.isArray(args.allowedMethods) && args.allowedMethods.length > 0
-                ? args.allowedMethods
-                : null,
-            attachMode: args.attach?.kind === 'query' ? 'query' : 'header',
-            attachName:
-              args.attach?.kind === 'query'
-                ? args.attach.param
-                : args.attach?.header || 'Authorization',
-            attachPrefix:
-              args.attach?.kind === 'header' ? (args.attach.prefix ?? null) : null,
-            dailyLimit:
-              typeof args.dailyLimit === 'number' && Number.isFinite(args.dailyLimit)
-                ? args.dailyLimit
-                : null
-          }
-          const saved = await transport.call<ApiKeyMeta>('vault.apikey.add', params)
-          return { ok: true as const, entry: mapApiKeyMetaToEntry(saved, args.service) }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err)
-          return { ok: false as const, reason: classifyVaultErrorReason(err), message }
-        }
-      },
-      update: async (args: {
-        id: string
-        name: string
-        service?: string
-        value?: string
-        allowedHosts: string[]
-        allowedMethods?: string[]
-        attach: ApiKeyAttach
-        envAllowed?: boolean
-        envName?: string
-        dailyLimit?: number | null
-      }) => {
-        if (!args.value || !args.value.trim()) {
-          return {
-            ok: false as const,
-            reason: 'invalid' as const,
-            message: 'Re-enter the API key value to update this sealed vault entry.'
-          }
-        }
-        try {
-          const params: AddApiKeyParams = {
-            name: args.name.trim(),
-            envVar: (args.envName?.trim() || args.name).trim(),
-            secretValue: args.value,
-            allowedHosts: Array.isArray(args.allowedHosts) ? args.allowedHosts : [],
-            allowedMethods:
-              Array.isArray(args.allowedMethods) && args.allowedMethods.length > 0
-                ? args.allowedMethods
-                : null,
-            attachMode: args.attach?.kind === 'query' ? 'query' : 'header',
-            attachName:
-              args.attach?.kind === 'query'
-                ? args.attach.param
-                : args.attach?.header || 'Authorization',
-            attachPrefix:
-              args.attach?.kind === 'header' ? (args.attach.prefix ?? null) : null,
-            dailyLimit:
-              typeof args.dailyLimit === 'number' && Number.isFinite(args.dailyLimit)
-                ? args.dailyLimit
-                : null
-          }
-          const saved = await transport.call<ApiKeyMeta>('vault.apikey.add', params)
-          if (args.id && saved.id !== args.id) {
-            await transport.call<boolean>('vault.apikey.delete', { id: args.id }).catch(() => false)
-          }
-          return { ok: true as const, entry: mapApiKeyMetaToEntry(saved, args.service) }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err)
-          return { ok: false as const, reason: classifyVaultErrorReason(err), message }
-        }
-      },
-      delete: async (args: { id: string }) => {
-        try {
-          const deleted = await transport.call<boolean>('vault.apikey.delete', { id: args.id })
-          return deleted
-            ? { ok: true as const }
-            : { ok: false as const, reason: 'not-found' as const }
-        } catch {
-          return { ok: false as const, reason: 'unavailable' as const }
-        }
-      },
-      reveal: async (args: { id: string }) => {
-        try {
-          const res = await transport.call<{ value?: string; note?: string }>(
-            'vault.apikey.reveal',
-            { id: args.id }
-          )
-          if (res && typeof res.value === 'string' && res.value.length > 0) {
-            return { ok: true as const, value: res.value, note: res.note ?? '' }
-          }
-          return { ok: false as const, reason: 'unavailable' as const }
-        } catch {
-          return { ok: false as const, reason: 'unavailable' as const }
-        }
-      },
-      copy: async (args: { id: string }) => {
-        try {
-          const res = await transport.call<{ value?: string }>('vault.apikey.reveal', {
-            id: args.id
-          })
-          if (!res || typeof res.value !== 'string' || !res.value.length) {
-            return { ok: false as const, reason: 'unavailable' as const }
-          }
-          if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(res.value)
-            return { ok: true as const }
-          }
-          return { ok: false as const, reason: 'unavailable' as const }
-        } catch {
-          return { ok: false as const, reason: 'unavailable' as const }
-        }
-      },
-      listAudit: async (args: { entryId?: string } = {}) => {
-        try {
-          const entries = await transport.call<AuditEntryRecord[]>('vault.audit.list', {
-            limit: 100
-          })
-          const list = Array.isArray(entries) ? entries : []
-          return list
-            .filter((e) => e.kind === 'api-key')
-            .filter((e) => !args.entryId || e.subject === args.entryId)
-            .map((e) => ({
-              at: e.timestampMs,
-              entryId: args.entryId ?? null,
-              keyName: e.subject,
-              caller: { kind: 'cli' as const, label: e.action },
-              action: 'key-http' as const,
-              approval: 'none' as const,
-              useId: e.useId,
-              result: e.detail ? `${e.status}: ${e.detail}` : e.status
-            }))
-        } catch {
-          return null
-        }
       }
     }),
     managedSudo: {
@@ -1928,6 +1281,75 @@ export function installHarpiaStudioApi(transport: HarpiaTransport): void {
         const res = await harpiaClient.call<Record<string, unknown>>('linear.addComment', args)
         if (!res.ok) {
           return { ok: false as const, error: res.error?.message ?? 'Failed to add Linear comment' }
+        }
+        return res.result
+      },
+      getIssue: async (args: { id: string; workspaceId?: string }) => {
+        const res = await harpiaClient.call<unknown>('linear.getIssue', args)
+        if (!res.ok) throw new Error(res.error?.message ?? 'Failed to fetch Linear issue')
+        return res.result ?? null
+      },
+      issueComments: async (args: { issueId: string; workspaceId?: string }) => {
+        const res = await harpiaClient.call<unknown[]>('linear.issueComments', args)
+        if (!res.ok) throw new Error(res.error?.message ?? 'Failed to fetch Linear issue comments')
+        return Array.isArray(res.result) ? res.result : []
+      },
+      teamLabels: async (args: { teamId: string; workspaceId?: string }) => {
+        const res = await harpiaClient.call<unknown[]>('linear.teamLabels', args)
+        if (!res.ok) throw new Error(res.error?.message ?? 'Failed to fetch Linear team labels')
+        return Array.isArray(res.result) ? res.result : []
+      },
+      teamMembers: async (args: { teamId: string; workspaceId?: string }) => {
+        const res = await harpiaClient.call<unknown[]>('linear.teamMembers', args)
+        if (!res.ok) throw new Error(res.error?.message ?? 'Failed to fetch Linear team members')
+        return Array.isArray(res.result) ? res.result : []
+      },
+      listProjects: async (args?: Record<string, unknown>) => {
+        const res = await harpiaClient.call<{ items?: unknown[] }>('linear.listProjects', args ?? {})
+        if (!res.ok) throw new Error(res.error?.message ?? 'Failed to list Linear projects')
+        return res.result ?? { items: [] }
+      },
+      getProject: async (args: Record<string, unknown>) => {
+        const res = await harpiaClient.call<unknown>('linear.getProject', args)
+        if (!res.ok) throw new Error(res.error?.message ?? 'Failed to fetch Linear project')
+        return res.result ?? null
+      },
+      createProject: async (args: Record<string, unknown>) => {
+        const res = await harpiaClient.call<Record<string, unknown>>('linear.createProject', args)
+        if (!res.ok) {
+          return { ok: false as const, error: res.error?.message ?? 'Failed to create Linear project' }
+        }
+        return res.result
+      },
+      listProjectIssues: async (args: Record<string, unknown>) => {
+        const res = await harpiaClient.call<{ items?: unknown[] }>('linear.listProjectIssues', args)
+        if (!res.ok) throw new Error(res.error?.message ?? 'Failed to list Linear project issues')
+        return res.result ?? { items: [] }
+      },
+      listCustomViews: async (args: Record<string, unknown>) => {
+        const res = await harpiaClient.call<{ items?: unknown[] }>('linear.listCustomViews', args)
+        if (!res.ok) throw new Error(res.error?.message ?? 'Failed to list Linear custom views')
+        return res.result ?? { items: [] }
+      },
+      getCustomView: async (args: Record<string, unknown>) => {
+        const res = await harpiaClient.call<unknown>('linear.getCustomView', args)
+        if (!res.ok) throw new Error(res.error?.message ?? 'Failed to fetch Linear custom view')
+        return res.result ?? null
+      },
+      listCustomViewIssues: async (args: Record<string, unknown>) => {
+        const res = await harpiaClient.call<{ items?: unknown[] }>('linear.listCustomViewIssues', args)
+        if (!res.ok) throw new Error(res.error?.message ?? 'Failed to list Linear custom view issues')
+        return res.result ?? { items: [] }
+      },
+      listCustomViewProjects: async (args: Record<string, unknown>) => {
+        const res = await harpiaClient.call<{ items?: unknown[] }>('linear.listCustomViewProjects', args)
+        if (!res.ok) throw new Error(res.error?.message ?? 'Failed to list Linear custom view projects')
+        return res.result ?? { items: [] }
+      },
+      selectWorkspace: async (args: { workspaceId?: string; id?: string }) => {
+        const res = await harpiaClient.call<Record<string, unknown>>('linear.selectWorkspace', args)
+        if (!res.ok) {
+          return { ok: false as const, error: res.error?.message ?? 'Failed to select Linear workspace' }
         }
         return res.result
       }

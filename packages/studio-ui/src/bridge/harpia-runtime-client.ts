@@ -29,6 +29,13 @@ import {
   writeFileWithDiskPrecondition,
   type RuntimeRpcResponse
 } from './harpia-runtime-rpc-extended'
+import {
+  subscribeLayoutStream,
+  type LayoutStreamListener
+} from './modules/workspace-and-stats-rpc'
+import { subscribeBrowserScreencast } from './modules/browser-rpc'
+import { subscribeOrchestrationStream } from './modules/orchestration-vault-rpc'
+import { handleAccountsExtendedRpc } from './modules/accounts-rpc'
 export { joinWorkspacePath }
 import type { FileWriteDiskPrecondition } from '../shared/file-write/file-write-disk-precondition'
 import {
@@ -393,6 +400,7 @@ export class HarpiaRuntimeClient {
     Set<(event: Record<string, unknown>) => void>
   >()
   private readonly wakatimeStatusListeners = new Set<(snapshot: Record<string, unknown>) => void>()
+  private readonly layoutListeners = new Set<LayoutStreamListener>()
   private refreshWorkspaceIndexPromise: Promise<{
     projects: RawProject[]
     workspaces: RawWorkspace[]
@@ -675,6 +683,7 @@ export class HarpiaRuntimeClient {
     this.sessionTabListeners.clear()
     this.sessionTabWorktreeListeners.clear()
     this.wakatimeStatusListeners.clear()
+    this.layoutListeners.clear()
     this.resetMultiRepoCatalogCache()
     this.agentSessions.dispose()
   }
@@ -3030,89 +3039,6 @@ export class HarpiaRuntimeClient {
           })
         }
 
-        case 'agentSession.agents': {
-          const agents = await this.agentSessions.listRegisteredAgents()
-          return ok({ agents })
-        }
-
-        case 'agentSession.create': {
-          const res = await this.agentSessions.createSession(p, (sel) =>
-            this.resolveWorkspaceId(sel)
-          )
-          return ok(res)
-        }
-
-        case 'agentSession.ensure': {
-          const res = await this.agentSessions.ensureSession(p, (sel) =>
-            this.resolveWorkspaceId(sel)
-          )
-          return ok(res)
-        }
-
-        case 'agentSession.setOption': {
-          const res = this.agentSessions.setOption(p)
-          return ok(res)
-        }
-
-        case 'agentSession.send': {
-          const res = await this.agentSessions.sendTurn(p)
-          return ok(res)
-        }
-
-        case 'agentSession.cancel':
-        case 'agentSession.stop': {
-          const env =
-            p.envelope && typeof p.envelope === 'object'
-              ? (p.envelope as Record<string, unknown>)
-              : null
-          const sid = String(env?.sessionId ?? p.sessionId ?? '')
-          const res = await this.agentSessions.stopTurn(sid)
-          return ok(res)
-        }
-
-        case 'agentSession.options': {
-          const catalog = this.agentSessions.getModelCatalog(String(p.agent ?? 'claude'))
-          return ok({
-            models: catalog.models,
-            defaultModel: catalog.defaultModel,
-            permissionModes: ['own', 'ask', 'accept-edits', 'auto', 'full-access'],
-            defaultPermissionMode: 'own'
-          })
-        }
-
-        case 'agentSession.currentRequests': {
-          return ok({ requests: [] })
-        }
-
-        case 'agentSession.history': {
-          const res = await this.agentSessions.getHistoryAsync(String(p.sessionId ?? ''))
-          return ok(res)
-        }
-
-        case 'agentSession.list':
-        case 'agentSession.listStatus': {
-          const res = await this.agentSessions.listSessionsAsync((harpiaWsId) => {
-            const ws = this.workspaceById.get(harpiaWsId)
-            return ws ? `${ws.projectId}::${ws.path}` : harpiaWsId
-          })
-          return ok(res)
-        }
-
-        case 'agentSession.modelCatalog':
-        case 'agentSession.listModels': {
-          return ok(this.agentSessions.getModelCatalog(String(p.agent ?? 'claude')))
-        }
-
-        case 'agentSession.commands': {
-          return ok({
-            commands: [
-              { name: 'compact', description: 'Compact conversation history' },
-              { name: 'clear', description: 'Start a fresh turn context' },
-              { name: 'review', description: 'Review current git changes' }
-            ]
-          })
-        }
-
         case 'git.status': {
           const wsId = this.resolveWorkspaceId(p.worktreePath ?? p.worktree ?? p.path ?? p.worktreeId)
           if (!wsId) {
@@ -3687,18 +3613,6 @@ export class HarpiaRuntimeClient {
           })
         }
 
-        case 'github.listWorkItems':
-          return ok({
-            items: [],
-            hasMore: false,
-            sources: {
-              issues: null,
-              prs: null,
-              originCandidate: null,
-              upstreamCandidate: null
-            }
-          })
-
         case 'skills.discover':
         case 'skills.list': {
           const rawSkills = await this.getSkillsListCached(opts?.force === true)
@@ -4020,27 +3934,31 @@ export class HarpiaRuntimeClient {
           const installed = new Set(this.readInstalledBundledSkills())
           const outcomes: Array<Record<string, unknown>> = []
           for (const name of requestedNames) {
+            let installedPath = `~/.harpia/skills/${name}`
+            let installError: string | null = null
             try {
-              await this.transport
-                .call('skills.install', {
-                  name,
-                  files: { 'SKILL.md': `# ${name}\n` },
-                  expectedTreeSha256: null
-                })
-                .catch(() => null)
-            } catch {
-              // Local bundled registration still succeeds in dev mode.
+              const res = (await this.transport.call('skills.installBuiltin', {
+                name
+              })) as { path?: string } | null
+              if (res && typeof res.path === 'string' && res.path.trim()) {
+                installedPath = res.path.trim()
+              }
+            } catch (e) {
+              installError = e instanceof Error ? e.message : String(e)
             }
-            installed.add(name)
+            if (!installError) {
+              installed.add(name)
+            }
             outcomes.push({
               name,
-              status: 'ran',
+              status: installError ? 'error' : 'ran',
+              ...(installError ? { error: installError } : {}),
               ops: [
                 {
-                  path: `~/.harpia/skills/${name}`,
+                  path: installedPath,
                   kind: 'write',
-                  status: 'done',
-                  contentApplied: true
+                  status: installError ? 'error' : 'done',
+                  contentApplied: !installError
                 }
               ]
             })
@@ -4055,10 +3973,6 @@ export class HarpiaRuntimeClient {
 
         case 'skills.autoUpdateBundledOrca': {
           return ok({ updated: [] })
-        }
-
-        case 'ssh.listRemovedTargetLabels': {
-          return ok({ labels: [] })
         }
 
         case 'projectHostSetup.list': {
@@ -4087,10 +4001,6 @@ export class HarpiaRuntimeClient {
           return ok({ marks: [] })
         }
 
-        case 'agentActivity.orchestration': {
-          return ok({ runs: [], tasks: [] })
-        }
-
         case 'globalRules.read': {
           const state = await this.buildGlobalRulesState()
           return ok(state)
@@ -4116,16 +4026,32 @@ export class HarpiaRuntimeClient {
                 .call<{ content?: string }>('rules.read', {})
                 .catch(() => ({ content: '' }))
             )
-          await this.transport.call('rules.sync', {
+          const conflictPolicy =
+            p.onConflict === 'refuse' ||
+            p.onConflict === 'import-and-replace' ||
+            p.onConflict === 'backup-and-replace'
+              ? p.onConflict
+              : 'refuse'
+          const syncRes = (await this.transport.call('rules.sync', {
             content: typeof statusNow?.content === 'string' ? statusNow.content : '',
             targets: targetId ? [targetId] : null,
-            conflictPolicy:
-              p.onConflict === 'import-and-replace'
-                ? 'import-and-replace'
-                : 'backup-and-replace'
-          })
+            conflictPolicy
+          })) as Record<string, unknown> | null
           const state = await this.buildGlobalRulesState()
-          return ok({ state })
+          const targetState = Array.isArray(state.targets)
+            ? (state.targets as Array<Record<string, unknown>>).find(
+                (t) => String(t.id ?? '').toLowerCase() === targetId.toLowerCase()
+              )
+            : undefined
+          const refusedConflict =
+            conflictPolicy === 'refuse' &&
+            (syncRes?.conflict === true ||
+              targetState?.status === 'conflict' ||
+              (Array.isArray(syncRes?.conflicts) && syncRes.conflicts.length > 0))
+          return ok({
+            state,
+            ...(refusedConflict ? { conflict: true, outcome: 'conflict' } : {})
+          })
         }
 
         case 'globalRules.unlink': {
@@ -4146,24 +4072,6 @@ export class HarpiaRuntimeClient {
 
         case 'mcpServers.sessions.stale': {
           return ok({ count: 0, restartable: 0, busy: 0, sessions: [] })
-        }
-
-        case 'emulator.availability': {
-          return ok({
-            available: false,
-            ios: { available: false, devices: [] },
-            android: { available: false, devices: [] },
-            reason: 'No local emulator SDK detected.'
-          })
-        }
-
-        case 'accounts.listData': {
-          return ok({ accounts: [], activeAccountId: null })
-        }
-
-        case 'accounts.selectData':
-        case 'accounts.removeData': {
-          return ok({ ok: true, accounts: [], activeAccountId: null })
         }
 
         case 'settings.mutateAgentLaunch': {
@@ -4272,14 +4180,6 @@ export class HarpiaRuntimeClient {
           return ok({ ...merged, settings: merged })
         }
 
-        case 'workspaceCleanup.codexHistoryDiskUsage': {
-          return ok({ totalBytes: 0, fileCount: 0, oldestMs: null })
-        }
-
-        case 'workspaceCleanup.releaseCodexHistoryDiskUsage': {
-          return ok({ freedBytes: 0, removedFiles: 0 })
-        }
-
         case 'workspaceCleanup.report':
         case 'workspaceCleanup.preview':
         case 'workspaceCleanup.getCachedScan':
@@ -4351,13 +4251,6 @@ export class HarpiaRuntimeClient {
             screenRecording,
             capabilities: caps
           })
-        }
-
-        case 'ssh.getState': {
-          const hosts = await this.transport
-            .call('remote.ssh.list', {})
-            .catch(() => [])
-          return ok({ hosts: Array.isArray(hosts) ? hosts : [], connections: [] })
         }
 
         case 'wakatime.status':
@@ -4549,6 +4442,11 @@ export class HarpiaRuntimeClient {
               ...(p.providerConfig as Record<string, unknown>)
             }
           }
+          const rustPatch =
+            p.config && typeof p.config === 'object' && !Array.isArray(p.config)
+              ? (p.config as Record<string, unknown>)
+              : p
+          await this.transport.call('memory.config.update', rustPatch).catch(() => null)
           return ok(await this.buildAiMemoryBootstrapSnapshot())
         }
 
@@ -4565,6 +4463,24 @@ export class HarpiaRuntimeClient {
         }
 
         default: {
+          if (
+            method.startsWith('agentSession.') ||
+            method.startsWith('agentSessionAttachment.')
+          ) {
+            const sessionRes = await this.agentSessions.handleRpc(method, p, {
+              resolveWorkspaceId: (sel) => this.resolveWorkspaceId(sel),
+              resolveWorkspaceDisplayId: (harpiaWsId) => {
+                const ws = this.workspaceById.get(harpiaWsId)
+                return ws ? `${ws.projectId}::${ws.path}` : harpiaWsId
+              },
+              resolveWorkspacePath: (harpiaWsId) => this.workspaceById.get(harpiaWsId)?.path
+            })
+            if (sessionRes !== null) {
+              this.invalidateCachesForMutation(method)
+              return ok(sessionRes)
+            }
+          }
+
           const extended = await handleExtendedRuntimeRpc(
             {
               transport: this.transport,
@@ -4580,6 +4496,7 @@ export class HarpiaRuntimeClient {
                 this.refreshWorkspaceIndexPromise = null
                 await this.refreshWorkspaceIndex(true)
               },
+              layoutListeners: this.layoutListeners,
               resolveProjectId: async (params) => {
                 const rawDirect =
                   (typeof params.projectId === 'string' && params.projectId) ||
@@ -4671,20 +4588,58 @@ export class HarpiaRuntimeClient {
     }
 
     if (method === 'accounts.subscribe') {
-      const initial = await this.call('accounts.list', {})
-      if (initial.ok) {
-        callbacks.onResponse(ok({ type: 'snapshot', snapshot: initial.result }))
+      const emitAccountsSnapshot = async (force = false): Promise<void> => {
+        const bridgeSub = await handleAccountsExtendedRpc(
+          'accounts.subscribe',
+          p,
+          this.transport
+        ).catch(() => null)
+        if (bridgeSub && bridgeSub.ok) {
+          callbacks.onResponse(bridgeSub)
+          return
+        }
+        const fallback = await this.call('accounts.list', {}, { force })
+        if (fallback.ok) {
+          callbacks.onResponse(ok({ type: 'snapshot', snapshot: fallback.result }))
+        }
       }
-      const unsub =
+      await emitAccountsSnapshot(false)
+      const unsubAccount =
         this.transport.subscribe?.('account.changed', () => {
           this.invalidateCache('accounts.list')
-          void this.call('accounts.list', {}, { force: true }).then((next) => {
-            if (next.ok) {
-              callbacks.onResponse(ok({ type: 'snapshot', snapshot: next.result }))
-            }
-          })
+          void emitAccountsSnapshot(true)
         }) ?? (() => {})
-      return { unsubscribe: unsub }
+      const unsubRateLimit =
+        this.transport.subscribe?.('ratelimit.updated', () => {
+          this.invalidateCache('accounts.list')
+          void emitAccountsSnapshot(true)
+        }) ?? (() => {})
+      return {
+        unsubscribe: () => {
+          unsubAccount()
+          unsubRateLimit()
+        }
+      }
+    }
+
+    if (method === 'layout.subscribe') {
+      const handle = await subscribeLayoutStream(
+        p,
+        this.transport,
+        this.layoutListeners,
+        (frame) => {
+          callbacks.onResponse(ok(frame))
+        }
+      )
+      return { unsubscribe: handle.unsubscribe }
+    }
+
+    if (method === 'browser.screencast') {
+      const handle = await subscribeBrowserScreencast(p, callbacks, this.transport)
+      return {
+        unsubscribe: handle.unsubscribe,
+        sendBinary: handle.sendBinary
+      }
     }
 
     if (method === 'accounts.antigravityChatSignInSubscribe') {
@@ -4750,13 +4705,18 @@ export class HarpiaRuntimeClient {
 
     if (method === 'session.tabs.subscribeAll') {
       this.ensureSessionTabsHydrated()
+      const allSnapshots = this.buildAllWorktreeTabsSnapshots()
+      const worktreesRecord = Object.fromEntries(
+        allSnapshots.map((snap) => [String(snap.worktree ?? ''), snap])
+      )
       callbacks.onResponse(
         ok({
           type: 'snapshot',
           worktree: '',
           tabs: Array.from(this.openTabs.values()),
           version: this.tabSnapshotVersion,
-          snapshots: this.buildAllWorktreeTabsSnapshots(),
+          worktrees: worktreesRecord,
+          snapshots: allSnapshots,
           authoritative: true,
           activeGroupId: null,
           activeTabId: null,
@@ -4776,13 +4736,36 @@ export class HarpiaRuntimeClient {
       }
     }
 
-    if (method === 'orchestration.workerApprovalsSubscribe') {
-      callbacks.onResponse(ok({ type: 'snapshot', approvals: [] }))
-      return { unsubscribe: () => {} }
-    }
-
-    if (method === 'orchestration.workerDockSubscribe') {
-      callbacks.onResponse(ok({ type: 'snapshot', workers: [] }))
+    if (
+      method === 'orchestration.workerApprovalsSubscribe' ||
+      method === 'orchestration.workerDockSubscribe'
+    ) {
+      let emitted = false
+      const sub = await subscribeOrchestrationStream(method, p, this.transport, {
+        onResponse: (resp) => {
+          emitted = true
+          callbacks.onResponse(resp)
+        },
+        onError: () => {
+          if (!emitted) {
+            emitted = true
+            callbacks.onResponse(
+              method === 'orchestration.workerApprovalsSubscribe'
+                ? ok({ type: 'snapshot', approvals: [] })
+                : ok({ type: 'snapshot', workers: [] })
+            )
+          }
+        },
+        onClose: callbacks.onClose
+      })
+      if (sub) {
+        return sub
+      }
+      callbacks.onResponse(
+        method === 'orchestration.workerApprovalsSubscribe'
+          ? ok({ type: 'snapshot', approvals: [] })
+          : ok({ type: 'snapshot', workers: [] })
+      )
       return { unsubscribe: () => {} }
     }
 
@@ -5354,11 +5337,19 @@ export class HarpiaRuntimeClient {
   ): GlobalRulesTargetStatus {
     const s = String(rawStatus ?? '').trim().toLowerCase()
     if (
+      s === 'conflict' ||
+      s === 'modified' ||
+      s === 'custom' ||
+      s === 'custom-symlink' ||
+      s === 'external-symlink'
+    ) {
+      return 'conflict'
+    }
+    if (
       s === 'linked' ||
       s === 'copied' ||
       s === 'stale-copy' ||
       s === 'unlinked' ||
-      s === 'conflict' ||
       s === 'error'
     ) {
       return s
@@ -6263,38 +6254,34 @@ export class HarpiaRuntimeClient {
       }
       if (anchorProjectId && repoIds.length > 1) {
         const companionIds = repoIds.filter((id) => id !== anchorProjectId)
-        try {
-          const multi = (await this.transport.call('workspace.createMultiRepo', {
-            anchorProjectId,
-            name: requestedName || `workspace-${Date.now()}`,
-            memberProjectIds: companionIds
-          })) as {
-            anchorWorkspace?: RawWorkspace
-            companionWorkspaces?: RawWorkspace[]
-          }
-          if (!folderPath && multi.anchorWorkspace?.path) {
-            folderPath = multi.anchorWorkspace.path
-          }
-          const allWs = [
-            ...(multi.anchorWorkspace ? [multi.anchorWorkspace] : []),
-            ...(Array.isArray(multi.companionWorkspaces) ? multi.companionWorkspaces : [])
-          ]
-          for (const ws of allWs) {
-            const rawProj = rawById.get(ws.projectId)
-            const displayName = String(rawProj?.displayName ?? rawProj?.name ?? ws.name)
-            taskFolderMembers.push({
-              memberId: `member_${ws.projectId}`,
-              displayName,
-              kind: 'git',
-              sourcePath: String(rawProj?.rootPath ?? rawProj?.path ?? ws.path),
-              checkoutPath: ws.path,
-              relativePath: basenameFromPath(ws.path) || displayName,
-              repoId: ws.projectId,
-              branch: ws.branch ?? undefined
-            })
-          }
-        } catch {
-          // Fall back to referencing the requested repos directly below.
+        const multi = (await this.transport.call('workspace.createMultiRepo', {
+          anchorProjectId,
+          name: requestedName || `workspace-${Date.now()}`,
+          memberProjectIds: companionIds
+        })) as {
+          anchorWorkspace?: RawWorkspace
+          companionWorkspaces?: RawWorkspace[]
+        }
+        if (!folderPath && multi.anchorWorkspace?.path) {
+          folderPath = multi.anchorWorkspace.path
+        }
+        const allWs = [
+          ...(multi.anchorWorkspace ? [multi.anchorWorkspace] : []),
+          ...(Array.isArray(multi.companionWorkspaces) ? multi.companionWorkspaces : [])
+        ]
+        for (const ws of allWs) {
+          const rawProj = rawById.get(ws.projectId)
+          const displayName = String(rawProj?.displayName ?? rawProj?.name ?? ws.name)
+          taskFolderMembers.push({
+            memberId: `member_${ws.projectId}`,
+            displayName,
+            kind: 'git',
+            sourcePath: String(rawProj?.rootPath ?? rawProj?.path ?? ws.path),
+            checkoutPath: ws.path,
+            relativePath: basenameFromPath(ws.path) || displayName,
+            repoId: ws.projectId,
+            branch: ws.branch ?? undefined
+          })
         }
       }
       if (taskFolderMembers.length === 0) {
@@ -6392,22 +6379,39 @@ export class HarpiaRuntimeClient {
     return { ...next }
   }
 
-  async deleteFolderWorkspace(args: { folderWorkspaceId: string }): Promise<{ deleted: boolean }> {
+  async deleteFolderWorkspace(args: {
+    folderWorkspaceId: string
+    softDelete?: boolean
+  }): Promise<{ deleted: boolean }> {
     const catalog = await this.ensureMultiRepoCatalogLoaded()
-    const before = catalog.folderWorkspaces.length
+    const target = catalog.folderWorkspaces.find((fw) => fw.id === args.folderWorkspaceId)
+    if (!target) {
+      return { deleted: false }
+    }
+    const memberWorktrees = (Array.isArray(target.taskFolderMembers) ? target.taskFolderMembers : [])
+      .filter((m) => m.checkoutPath && m.checkoutPath !== m.sourcePath)
+      .map((m) => ({
+        repoPath: m.sourcePath,
+        checkoutPath: m.checkoutPath
+      }))
+    await this.transport.call('workspace.deleteMultiRepo', {
+      workspaceId: target.projectId ?? target.id,
+      memberWorktrees,
+      softDelete: args.softDelete !== false
+    })
     catalog.folderWorkspaces = catalog.folderWorkspaces.filter(
       (fw) => fw.id !== args.folderWorkspaceId
     )
-    const deleted = catalog.folderWorkspaces.length < before
-    if (deleted) {
-      await this.persistMultiRepoCatalog()
-    }
-    return { deleted }
+    await this.persistMultiRepoCatalog()
+    this.invalidateWorkspaceIndex()
+    return { deleted: true }
   }
 
   async addRepoToFolderWorkspace(args: {
     folderWorkspaceId: string
     repoId: string
+    branch?: string
+    baseRef?: string
   }): Promise<{ member: RepoWorkspaceMember; warning?: string }> {
     const [catalog, { projects }] = await Promise.all([
       this.ensureMultiRepoCatalogLoaded(),
@@ -6424,31 +6428,59 @@ export class HarpiaRuntimeClient {
     const fw = catalog.folderWorkspaces[idx]!
     const repoPath = String(raw.rootPath ?? raw.path ?? '')
     const repoName = String(raw.displayName ?? raw.name ?? basenameFromPath(repoPath))
-    const existingMembers = Array.isArray(fw.taskFolderMembers) ? [...fw.taskFolderMembers] : []
-    if (!existingMembers.some((m) => m.repoId === args.repoId)) {
-      existingMembers.push({
-        memberId: `member_${args.repoId}`,
-        displayName: repoName,
-        kind: raw.kind === 'folder' ? 'folder' : 'git',
-        sourcePath: repoPath,
-        checkoutPath: repoPath,
-        relativePath: basenameFromPath(repoPath) || repoName,
-        repoId: args.repoId,
-        branch: raw.defaultBranch ?? 'main'
-      })
-      catalog.folderWorkspaces[idx] = {
-        ...fw,
-        taskFolderMembers: existingMembers,
-        updatedAt: Date.now()
-      }
-      await this.persistMultiRepoCatalog()
-    }
     const defaultBranch = raw.defaultBranch ?? 'main'
+    const existingMembers = Array.isArray(fw.taskFolderMembers) ? [...fw.taskFolderMembers] : []
+    const existingMember = existingMembers.find((m) => m.repoId === args.repoId)
+    if (existingMember) {
+      const existingBranch = existingMember.branch ?? defaultBranch
+      return {
+        member: {
+          repo: existingMember.displayName || repoName,
+          path: existingMember.checkoutPath || repoPath,
+          branch: existingBranch,
+          base: defaultBranch
+        }
+      }
+    }
+    const created = (await this.transport.call('workspace.addRepoWorktree', {
+      parentDir: fw.folderPath,
+      repoPath,
+      ...(typeof args.branch === 'string' && args.branch.trim() ? { branch: args.branch.trim() } : {}),
+      ...(typeof args.baseRef === 'string' && args.baseRef.trim() ? { baseRef: args.baseRef.trim() } : {})
+    })) as { checkoutPath?: string; branch?: string; repoPath?: string } | null
+    const checkoutPath =
+      typeof created?.checkoutPath === 'string' && created.checkoutPath.trim()
+        ? created.checkoutPath.trim()
+        : ''
+    if (!checkoutPath) {
+      throw new Error(`workspace.addRepoWorktree did not return a checkout path for ${repoName}`)
+    }
+    const branch =
+      typeof created?.branch === 'string' && created.branch.trim()
+        ? created.branch.trim()
+        : defaultBranch
+    existingMembers.push({
+      memberId: `member_${args.repoId}`,
+      displayName: repoName,
+      kind: raw.kind === 'folder' ? 'folder' : 'git',
+      sourcePath: repoPath,
+      checkoutPath,
+      relativePath: basenameFromPath(checkoutPath) || repoName,
+      repoId: args.repoId,
+      branch
+    })
+    catalog.folderWorkspaces[idx] = {
+      ...fw,
+      taskFolderMembers: existingMembers,
+      updatedAt: Date.now()
+    }
+    await this.persistMultiRepoCatalog()
+    this.invalidateWorkspaceIndex()
     return {
       member: {
         repo: repoName,
-        path: repoPath,
-        branch: defaultBranch,
+        path: checkoutPath,
+        branch,
         base: defaultBranch
       }
     }
@@ -6457,6 +6489,7 @@ export class HarpiaRuntimeClient {
   async removeRepoFromFolderWorkspace(args: {
     folderWorkspaceId: string
     repoId: string
+    force?: boolean
   }): Promise<{ member: RepoWorkspaceMember }> {
     const catalog = await this.ensureMultiRepoCatalogLoaded()
     const idx = catalog.folderWorkspaces.findIndex((fw) => fw.id === args.folderWorkspaceId)
@@ -6466,12 +6499,20 @@ export class HarpiaRuntimeClient {
     const fw = catalog.folderWorkspaces[idx]!
     const existingMembers = Array.isArray(fw.taskFolderMembers) ? fw.taskFolderMembers : []
     const removed = existingMembers.find((m) => m.repoId === args.repoId)
+    if (removed && removed.checkoutPath && removed.checkoutPath !== removed.sourcePath) {
+      await this.transport.call('workspace.removeRepoWorktree', {
+        repoPath: removed.sourcePath,
+        checkoutPath: removed.checkoutPath,
+        force: Boolean(args.force)
+      })
+    }
     catalog.folderWorkspaces[idx] = {
       ...fw,
       taskFolderMembers: existingMembers.filter((m) => m.repoId !== args.repoId),
       updatedAt: Date.now()
     }
     await this.persistMultiRepoCatalog()
+    this.invalidateWorkspaceIndex()
     const branch = removed?.branch ?? 'main'
     return {
       member: {

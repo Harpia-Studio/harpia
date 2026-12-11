@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -11,13 +11,14 @@ use std::time::Duration;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{Searcher, sinks::UTF8};
 use harpia_protocol::{
-    FileGuardCheckParams, GlobalAgentPolicy, PendingPolicyApproval, PolicyAction,
-    PolicyApprovalResolution, PolicyAuditEntry, PolicyDecisionKind, PolicyEvalDecision,
-    PolicyEvalRequest, PolicyGrantRecord, PolicyHookInstallResult, PolicyHookSnippet,
-    PolicyOperation, PolicyRule, PolicyRuleKind, PolicyViolationAlert, ProjectAgentPolicy,
-    RepoTrustGateSummary, RepoTrustStatus, ResolvePolicyApprovalParams,
+    FileGuardCheckParams, FileGuardDecision, FileProtectionMode, GlobalAgentPolicy,
+    PendingPolicyApproval, PolicyAction, PolicyApprovalResolution, PolicyAuditEntry,
+    PolicyDecisionKind, PolicyEvalDecision, PolicyEvalRequest, PolicyGrantRecord,
+    PolicyHookInstallResult, PolicyHookSnippet, PolicyOperation, PolicyRule, PolicyRuleKind,
+    PolicyViolationAlert, ProjectAgentPolicy, RepoTrustGateSummary, RepoTrustStatus,
+    ResolvePolicyApprovalParams,
 };
-use harpia_vault::shield::evaluate_file_guard;
+use harpia_vault::shield::{evaluate_file_guard, match_file_protection_in};
 use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 use uuid::Uuid;
@@ -357,12 +358,279 @@ pub struct ManagedHookRegistry {
     pub entries: Vec<ManagedHookRegistryEntry>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShieldFileRule {
+    pub id: String,
+    pub pattern: String,
+    /// Protection mode: "soft-scrub", "hard", or "allow".
+    pub mode: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub built_in: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShieldConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub soft_scrub_enabled: bool,
+    #[serde(default)]
+    pub isolate_pid: bool,
+    #[serde(default)]
+    pub disabled_home_subpaths: Vec<String>,
+    #[serde(default = "default_shield_file_rules")]
+    pub file_rules: Vec<ShieldFileRule>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShieldConfigPatch {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub soft_scrub_enabled: Option<bool>,
+    #[serde(default)]
+    pub isolate_pid: Option<bool>,
+    #[serde(default)]
+    pub disabled_home_subpaths: Option<Vec<String>>,
+    #[serde(default)]
+    pub file_rules: Option<Vec<ShieldFileRule>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeCredentialPathOption {
+    pub subpath: String,
+    pub abs_path: String,
+    pub is_file: bool,
+    pub exists: bool,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxStatus {
+    pub available: bool,
+    pub enabled: bool,
+    pub backend: String,
+    pub platform: String,
+    pub pid_isolation: bool,
+    pub hidden_paths: Vec<String>,
+    pub home_path_options: Vec<HomeCredentialPathOption>,
+    pub config: ShieldConfig,
+    pub detail: String,
+}
+
+const KNOWN_HOME_CREDENTIAL_SUBPATHS: &[&str] = &[
+    ".aws",
+    ".ssh",
+    ".gnupg",
+    ".config/gh",
+    ".config/gcloud",
+    ".kube",
+    ".docker",
+    ".npmrc",
+    ".netrc",
+    ".git-credentials",
+    ".sentryclirc",
+    ".twilio-cli",
+    ".config/stripe",
+    ".expo",
+    ".fly",
+    ".supabase",
+];
+
+const VAULT_INTERNAL_FILES: &[&str] = &[
+    "host-master.key",
+    "scoped-secrets.json",
+    "cli-profiles.json",
+    "sudo-rules.json",
+    "api-keys.json",
+    "sealed-audit.ndjson",
+];
+
+pub fn default_shield_file_rules() -> Vec<ShieldFileRule> {
+    let entries: &[(&str, &str, &str, &str)] = &[
+        (
+            "builtin-allow-env-example",
+            "**/.env.example",
+            "allow",
+            "Template env file (safe schema reference)",
+        ),
+        (
+            "builtin-allow-env-sample",
+            "**/.env.sample",
+            "allow",
+            "Sample env file (safe schema reference)",
+        ),
+        (
+            "builtin-allow-env-template",
+            "**/.env.template",
+            "allow",
+            "Template env file (safe schema reference)",
+        ),
+        (
+            "builtin-allow-env-dist",
+            "**/.env.dist",
+            "allow",
+            "Distribution template env file (safe schema reference)",
+        ),
+        (
+            "builtin-hard-env-prod",
+            "**/.env.prod*",
+            "hard",
+            "Production env files (.env.prod, .env.production*)",
+        ),
+        (
+            "builtin-hard-dot-secrets",
+            "**/.secrets*",
+            "hard",
+            "Hidden .secrets files",
+        ),
+        (
+            "builtin-hard-secret-json",
+            "**/*secret*.json",
+            "hard",
+            "Secret JSON files (without blocking source code)",
+        ),
+        (
+            "builtin-hard-secret-yaml",
+            "**/*secret*.y*ml",
+            "hard",
+            "Secret YAML files (without blocking source code)",
+        ),
+        (
+            "builtin-hard-credentials-json",
+            "**/*credential*.json",
+            "hard",
+            "Credential JSON files",
+        ),
+        (
+            "builtin-hard-service-account",
+            "**/service-account*.json",
+            "hard",
+            "Cloud service account credential JSON files",
+        ),
+        (
+            "builtin-hard-firebase-admin",
+            "**/firebase-adminsdk*.json",
+            "hard",
+            "Firebase Admin SDK key JSON files",
+        ),
+        (
+            "builtin-hard-private-keys",
+            "**/*.pem",
+            "hard",
+            "PEM private keys and certificates",
+        ),
+        (
+            "builtin-hard-key-files",
+            "**/*.key",
+            "hard",
+            "Private .key files",
+        ),
+        (
+            "builtin-hard-keystores",
+            "**/*.p12",
+            "hard",
+            "PKCS#12 certificate keystores",
+        ),
+        (
+            "builtin-hard-pfx",
+            "**/*.pfx",
+            "hard",
+            "PFX certificate bundles",
+        ),
+        (
+            "builtin-hard-ssh-rsa",
+            "**/id_rsa*",
+            "hard",
+            "SSH RSA private keys",
+        ),
+        (
+            "builtin-hard-ssh-ed25519",
+            "**/id_ed25519*",
+            "hard",
+            "SSH Ed25519 private keys",
+        ),
+        (
+            "builtin-hard-npmrc",
+            "**/.npmrc",
+            "hard",
+            "npm auth tokens (.npmrc)",
+        ),
+        (
+            "builtin-hard-tfstate",
+            "**/*.tfstate*",
+            "hard",
+            "Terraform/OpenTofu state files (contain plaintext secrets)",
+        ),
+        (
+            "builtin-soft-dotenv",
+            "**/.env",
+            "soft-scrub",
+            "Local .env (apps & tests still work; AI blocked + output scrubbed)",
+        ),
+        (
+            "builtin-soft-dotenv-ext",
+            "**/.env.*",
+            "soft-scrub",
+            "Local .env.* variants (apps & tests still work; AI blocked + output scrubbed)",
+        ),
+        (
+            "builtin-soft-dotenv-dash",
+            "**/.env-*",
+            "soft-scrub",
+            "Local .env-* variants (apps & tests still work; AI blocked + output scrubbed)",
+        ),
+    ];
+    entries
+        .iter()
+        .map(|(id, pattern, mode, desc)| ShieldFileRule {
+            id: (*id).to_owned(),
+            pattern: (*pattern).to_owned(),
+            mode: (*mode).to_owned(),
+            enabled: true,
+            built_in: true,
+            description: Some((*desc).to_owned()),
+        })
+        .collect()
+}
+
+pub fn default_shield_config() -> ShieldConfig {
+    ShieldConfig {
+        enabled: false,
+        soft_scrub_enabled: true,
+        isolate_pid: false,
+        disabled_home_subpaths: Vec::new(),
+        file_rules: default_shield_file_rules(),
+    }
+}
+
+fn default_shield_config_for_policy(policy: &GlobalAgentPolicy) -> ShieldConfig {
+    let mut cfg = default_shield_config();
+    cfg.enabled = policy.os_sandbox_enforce_deny_paths;
+    cfg.soft_scrub_enabled = policy.secret_shield_enabled;
+    cfg
+}
+
 pub type PolicyEventSink = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 
 pub struct AgentPolicyGate {
     profile_dir: PathBuf,
     conn: Mutex<Connection>,
     global_cache: RwLock<Arc<GlobalAgentPolicy>>,
+    shield_config_cache: RwLock<Arc<ShieldConfig>>,
     project_cache: RwLock<HashMap<String, Arc<ProjectAgentPolicy>>>,
     audit_insert_count: AtomicU64,
     grants: Mutex<Vec<PolicyGrantRecord>>,
@@ -397,6 +665,11 @@ impl AgentPolicyGate {
                 mode TEXT NOT NULL,
                 updated_at_ms INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS shield_config (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                json TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS project_policies (
                 project_id TEXT PRIMARY KEY,
                 json TEXT NOT NULL,
@@ -421,10 +694,12 @@ impl AgentPolicyGate {
             ",
         )?;
         let initial_global = load_global_policy_from_conn(&conn)?;
+        let initial_shield_config = load_shield_config_from_conn(&conn, &initial_global)?;
         Ok(Self {
             profile_dir: profile_dir.to_path_buf(),
             conn: Mutex::new(conn),
             global_cache: RwLock::new(Arc::new(initial_global)),
+            shield_config_cache: RwLock::new(Arc::new(initial_shield_config)),
             project_cache: RwLock::new(HashMap::new()),
             audit_insert_count: AtomicU64::new(0),
             grants: Mutex::new(Vec::new()),
@@ -576,6 +851,10 @@ impl AgentPolicyGate {
                 params![mode.as_str(), now as i64],
             )?;
         }
+        self.sync_shield_config_flags(
+            mode == ShieldProtectionMode::HardOs,
+            mode != ShieldProtectionMode::Disabled,
+        )?;
 
         let registry_path = self.hooks_registry_path();
         if mode == ShieldProtectionMode::Disabled {
@@ -597,28 +876,27 @@ impl AgentPolicyGate {
                 let _ = fs::remove_file(&runtime_claude_settings);
             }
         } else {
-            let agent_id = params
+            let explicit_agent_id = params
                 .agent_id
                 .as_deref()
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("claude");
+                .filter(|s| !s.is_empty());
             if let Some(ref custom_target) = params.hooks_target_path {
                 let trimmed = custom_target.trim();
                 if !trimmed.is_empty() {
+                    let target_path = Path::new(trimmed);
+                    let agent_id = explicit_agent_id
+                        .unwrap_or_else(|| infer_agent_id_from_hook_path(target_path));
                     let bin = resolve_harpia_hook_bin();
-                    let _ = merge_harpia_hooks_safely(
-                        Path::new(trimmed),
-                        agent_id,
-                        &bin,
-                        &registry_path,
-                    )?;
+                    let _ = merge_harpia_hooks_safely(target_path, agent_id, &bin, &registry_path)?;
                 }
-            } else if params.sync_hooks.unwrap_or(false)
-                && let Some(default_target) = default_hook_target_path(agent_id)
-            {
-                let bin = resolve_harpia_hook_bin();
-                let _ = merge_harpia_hooks_safely(&default_target, agent_id, &bin, &registry_path)?;
+            } else if params.sync_hooks.unwrap_or(false) {
+                let agent_id = explicit_agent_id.unwrap_or("claude");
+                if let Some(default_target) = default_hook_target_path(agent_id) {
+                    let bin = resolve_harpia_hook_bin();
+                    let _ =
+                        merge_harpia_hooks_safely(&default_target, agent_id, &bin, &registry_path)?;
+                }
             }
         }
 
@@ -627,6 +905,198 @@ impl AgentPolicyGate {
             self.emit("policy.shield.modeChanged", payload);
         }
         Ok(status)
+    }
+
+    fn get_shield_config_arc(&self) -> Result<Arc<ShieldConfig>, PolicyGateError> {
+        self.shield_config_cache
+            .read()
+            .map(|g| Arc::clone(&g))
+            .map_err(|_| PolicyGateError::LockPoisoned)
+    }
+
+    fn save_shield_config_internal(&self, config: &ShieldConfig) -> Result<(), PolicyGateError> {
+        let json = serde_json::to_string(config)?;
+        let now = now_ms();
+        {
+            let conn = self
+                .conn
+                .lock()
+                .map_err(|_| PolicyGateError::LockPoisoned)?;
+            conn.execute(
+                "INSERT INTO shield_config (id, json, updated_at_ms) VALUES (1, ?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at_ms = excluded.updated_at_ms",
+                params![json, now as i64],
+            )?;
+        }
+        if let Ok(mut cache) = self.shield_config_cache.write() {
+            *cache = Arc::new(config.clone());
+        }
+        Ok(())
+    }
+
+    fn sync_shield_config_flags(
+        &self,
+        hard_enabled: bool,
+        soft_scrub_enabled: bool,
+    ) -> Result<(), PolicyGateError> {
+        let mut cfg = self.get_shield_config()?;
+        if cfg.enabled == hard_enabled && cfg.soft_scrub_enabled == soft_scrub_enabled {
+            return Ok(());
+        }
+        cfg.enabled = hard_enabled;
+        cfg.soft_scrub_enabled = soft_scrub_enabled;
+        self.save_shield_config_internal(&cfg)
+    }
+
+    pub fn get_shield_config(&self) -> Result<ShieldConfig, PolicyGateError> {
+        Ok((*self.get_shield_config_arc()?).clone())
+    }
+
+    pub fn update_shield_config(
+        &self,
+        patch: ShieldConfigPatch,
+    ) -> Result<ShieldConfig, PolicyGateError> {
+        let mut next = self.get_shield_config()?;
+        let mut mode_flags_changed = false;
+
+        if let Some(enabled) = patch.enabled
+            && next.enabled != enabled
+        {
+            next.enabled = enabled;
+            mode_flags_changed = true;
+        }
+        if let Some(soft_scrub_enabled) = patch.soft_scrub_enabled
+            && next.soft_scrub_enabled != soft_scrub_enabled
+        {
+            next.soft_scrub_enabled = soft_scrub_enabled;
+            mode_flags_changed = true;
+        }
+        if let Some(isolate_pid) = patch.isolate_pid {
+            next.isolate_pid = isolate_pid;
+        }
+        if let Some(disabled_subpaths) = patch.disabled_home_subpaths {
+            next.disabled_home_subpaths = sanitize_home_subpaths(&disabled_subpaths)?;
+        }
+        if let Some(file_rules) = patch.file_rules {
+            next.file_rules = validate_shield_file_rules(file_rules)?;
+        }
+
+        self.save_shield_config_internal(&next)?;
+
+        if mode_flags_changed {
+            let mut global = self.get_global_policy()?;
+            global.os_sandbox_enforce_deny_paths = next.enabled;
+            global.secret_shield_enabled = next.enabled || next.soft_scrub_enabled;
+            self.set_global_policy(global)?;
+        }
+
+        Ok(next)
+    }
+
+    pub fn probe_sandbox_status(&self) -> SandboxStatus {
+        let config = self
+            .get_shield_config()
+            .unwrap_or_else(|_| default_shield_config());
+        let (available, backend) = probe_os_sandbox_backend();
+        let platform = match std::env::consts::OS {
+            "macos" => "darwin".to_owned(),
+            "windows" => "win32".to_owned(),
+            other => other.to_owned(),
+        };
+
+        let disabled_set: HashSet<&str> = config
+            .disabled_home_subpaths
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let mut home_path_options = Vec::with_capacity(KNOWN_HOME_CREDENTIAL_SUBPATHS.len());
+        let mut hidden_paths = Vec::new();
+
+        if let Some(home) = user_home_dir() {
+            for &subpath in KNOWN_HOME_CREDENTIAL_SUBPATHS {
+                let mut abs = home.clone();
+                for seg in subpath.split('/') {
+                    abs.push(seg);
+                }
+                let (exists, is_file) = match fs::metadata(&abs) {
+                    Ok(meta) => (meta.is_file() || meta.is_dir(), meta.is_file()),
+                    Err(_) => (
+                        false,
+                        matches!(
+                            subpath,
+                            ".npmrc" | ".netrc" | ".git-credentials" | ".sentryclirc"
+                        ),
+                    ),
+                };
+                let enabled = !disabled_set.contains(subpath);
+                let abs_str = abs.display().to_string();
+                if exists && enabled {
+                    hidden_paths.push(abs_str.clone());
+                }
+                home_path_options.push(HomeCredentialPathOption {
+                    subpath: subpath.to_owned(),
+                    abs_path: abs_str,
+                    is_file,
+                    exists,
+                    enabled,
+                });
+            }
+        }
+
+        let vault_dir = self.profile_dir.join("vault");
+        if vault_dir.exists() {
+            let vault_str = vault_dir.display().to_string();
+            if !hidden_paths.contains(&vault_str) {
+                hidden_paths.push(vault_str);
+            }
+        }
+        hidden_paths.sort();
+
+        let hard_rule_count = config
+            .file_rules
+            .iter()
+            .filter(|r| r.enabled && r.mode == "hard")
+            .count();
+        let soft_rule_count = config
+            .file_rules
+            .iter()
+            .filter(|r| r.enabled && r.mode == "soft-scrub")
+            .count();
+        let enabled = available && config.enabled;
+        let pid_isolation = available && backend == "bubblewrap" && config.isolate_pid;
+
+        let detail = if available {
+            format!(
+                "{backend} ready ({} hidden path(s), {hard_rule_count} hard rule(s), {soft_rule_count} soft+scrub rule(s){})",
+                hidden_paths.len(),
+                if pid_isolation { ", PID isolated" } else { "" }
+            )
+        } else {
+            format!(
+                "OS sandbox backend unavailable on {platform}; Soft + Scrub harness protection still works."
+            )
+        };
+
+        SandboxStatus {
+            available,
+            enabled,
+            backend,
+            platform,
+            pid_isolation,
+            hidden_paths,
+            home_path_options,
+            config,
+            detail,
+        }
+    }
+
+    /// Evaluates file or shell access against persisted `ShieldConfig::file_rules`
+    /// (`allow > hard > soft-scrub`) with vault internal fail-closed protection.
+    pub fn evaluate_file_access(&self, params: &FileGuardCheckParams) -> FileGuardDecision {
+        let cfg = self
+            .get_shield_config_arc()
+            .unwrap_or_else(|_| Arc::new(default_shield_config()));
+        evaluate_file_access_with_config(&cfg, params)
     }
 
     fn get_project_policy_arc(
@@ -1056,6 +1526,7 @@ impl AgentPolicyGate {
         project_name: Option<&str>,
     ) -> Result<PolicyEvalDecision, PolicyGateError> {
         let global = self.get_global_policy_arc()?;
+        let shield_cfg = self.get_shield_config_arc()?;
         let project = match req
             .project_id
             .as_deref()
@@ -1066,7 +1537,13 @@ impl AgentPolicyGate {
             None => None,
         };
 
-        let summary = evaluate_policy_hits(&global, project.as_deref(), req, repo_root);
+        let summary = evaluate_policy_hits_with_shield(
+            &global,
+            project.as_deref(),
+            Some(&shield_cfg),
+            req,
+            repo_root,
+        );
 
         let agent_id = req
             .agent_id
@@ -1437,6 +1914,7 @@ impl AgentPolicyGate {
         changed_paths: &[PathBuf],
     ) -> Result<Vec<PolicyViolationAlert>, PolicyGateError> {
         let global = self.get_global_policy_arc()?;
+        let shield_cfg = self.get_shield_config_arc()?;
         if !global.enabled || !global.post_write_monitor_enabled {
             return Ok(Vec::new());
         }
@@ -1476,7 +1954,13 @@ impl AgentPolicyGate {
                 wait_for_approval: false,
                 reason: None,
             };
-            let summary = evaluate_policy_hits(&global, Some(&project), &req, Some(repo_root));
+            let summary = evaluate_policy_hits_with_shield(
+                &global,
+                Some(&project),
+                Some(&shield_cfg),
+                &req,
+                Some(repo_root),
+            );
             let violation = if let Some(deny) = summary.first_deny {
                 Some((PolicyAction::Deny, deny))
             } else {
@@ -1733,10 +2217,11 @@ pub fn evaluate_standalone_readonly(
     );
 
     let db_path = profile_dir.join("policy-gate.sqlite");
-    let (global, project) = if db_path.is_file() {
+    let (global, project, shield_cfg) = if db_path.is_file() {
         let conn =
             Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let global = load_global_policy_from_conn(&conn)?;
+        let shield_cfg = load_shield_config_readonly_from_conn(&conn, &global);
         let project = if let Some(ref pid) = resolved_pid {
             let raw: Option<String> = conn
                 .query_row(
@@ -1752,17 +2237,25 @@ pub fn evaluate_standalone_readonly(
         } else {
             None
         };
-        (global, project)
+        (global, project, Some(shield_cfg))
     } else {
-        (default_global_agent_policy(), None)
+        (default_global_agent_policy(), None, None)
     };
 
-    Ok(evaluate_policy_pure(
+    let summary = evaluate_policy_hits_with_shield(
         &global,
         project.as_ref(),
+        shield_cfg.as_ref(),
         req,
         repo_root.as_deref(),
-    ))
+    );
+    if let Some(deny) = summary.first_deny {
+        return Ok(deny);
+    }
+    if let Some(ask) = summary.ask_hits.into_iter().next() {
+        return Ok(ask);
+    }
+    Ok(allow_decision())
 }
 
 fn load_global_policy_from_conn(conn: &Connection) -> Result<GlobalAgentPolicy, PolicyGateError> {
@@ -1783,6 +2276,464 @@ fn load_global_policy_from_conn(conn: &Connection) -> Result<GlobalAgentPolicy, 
             Ok(parsed)
         }
         None => Ok(default_global_agent_policy()),
+    }
+}
+
+fn load_shield_config_from_conn(
+    conn: &Connection,
+    global: &GlobalAgentPolicy,
+) -> Result<ShieldConfig, PolicyGateError> {
+    let raw: Option<String> = conn
+        .query_row("SELECT json FROM shield_config WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    match raw {
+        Some(text) => Ok(serde_json::from_str(&text)?),
+        None => Ok(default_shield_config_for_policy(global)),
+    }
+}
+
+fn load_shield_config_readonly_from_conn(
+    conn: &Connection,
+    global: &GlobalAgentPolicy,
+) -> ShieldConfig {
+    let raw: Option<String> = conn
+        .query_row("SELECT json FROM shield_config WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .optional()
+        .ok()
+        .flatten();
+    match raw {
+        Some(text) => {
+            serde_json::from_str(&text).unwrap_or_else(|_| default_shield_config_for_policy(global))
+        }
+        None => default_shield_config_for_policy(global),
+    }
+}
+
+fn sanitize_home_subpaths(raw: &[String]) -> Result<Vec<String>, PolicyGateError> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for item in raw {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.len() > 256
+            || trimmed.starts_with('/')
+            || trimmed.contains('\\')
+            || trimmed.chars().any(char::is_control)
+            || trimmed
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        {
+            return Err(PolicyGateError::InvalidConfig(format!(
+                "invalid relative home subpath '{trimmed}'"
+            )));
+        }
+        if seen.insert(trimmed.to_owned()) {
+            out.push(trimmed.to_owned());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+fn validate_shield_file_rules(
+    rules: Vec<ShieldFileRule>,
+) -> Result<Vec<ShieldFileRule>, PolicyGateError> {
+    let mut out = Vec::with_capacity(rules.len());
+    let mut seen_ids = HashSet::new();
+    for mut rule in rules {
+        rule.id = rule.id.trim().to_owned();
+        rule.pattern = rule.pattern.trim().to_owned();
+        rule.mode = rule.mode.trim().to_ascii_lowercase();
+        if rule.id.is_empty() {
+            return Err(PolicyGateError::InvalidConfig(
+                "shield file rule id cannot be empty".to_owned(),
+            ));
+        }
+        if rule.pattern.is_empty() {
+            return Err(PolicyGateError::InvalidConfig(format!(
+                "shield file rule '{}' pattern cannot be empty",
+                rule.id
+            )));
+        }
+        if !matches!(rule.mode.as_str(), "soft-scrub" | "hard" | "allow") {
+            return Err(PolicyGateError::InvalidConfig(format!(
+                "shield file rule '{}' has unsupported mode '{}' (expected 'soft-scrub', 'hard', or 'allow')",
+                rule.id, rule.mode
+            )));
+        }
+        if !seen_ids.insert(rule.id.clone()) {
+            return Err(PolicyGateError::InvalidConfig(format!(
+                "duplicate shield file rule id '{}'",
+                rule.id
+            )));
+        }
+        out.push(rule);
+    }
+    Ok(out)
+}
+
+fn probe_os_sandbox_backend() -> (bool, String) {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                let candidate = dir.join("bwrap");
+                if candidate.is_file() {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        if fs::metadata(&candidate)
+                            .map(|m| m.permissions().mode() & 0o111 != 0)
+                            .unwrap_or(false)
+                        {
+                            return (true, "bubblewrap".to_owned());
+                        }
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        return (true, "bubblewrap".to_owned());
+                    }
+                }
+            }
+        }
+        (false, "none".to_owned())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if Path::new("/usr/bin/sandbox-exec").is_file() {
+            (true, "seatbelt".to_owned())
+        } else {
+            (false, "none".to_owned())
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let sys_root = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let sys32 = sys_root.join("System32");
+        if sys32.join("userenv.dll").is_file() && sys32.join("advapi32.dll").is_file() {
+            (true, "appcontainer".to_owned())
+        } else {
+            (false, "none".to_owned())
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        (false, "none".to_owned())
+    }
+}
+
+fn normalize_shield_path_lexical(raw: &str) -> String {
+    let norm = raw.trim().replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in norm.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            parts.pop();
+            continue;
+        }
+        parts.push(seg);
+    }
+    parts.join("/").to_ascii_lowercase()
+}
+
+fn wildcard_segment_matches(pattern: &str, text: &str) -> bool {
+    let p = pattern.as_bytes();
+    let t = text.as_bytes();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == b'?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == b'*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn glob_segments_match(pat_segs: &[&str], path_segs: &[&str]) -> bool {
+    let (mut pi, mut si) = (0usize, 0usize);
+    let mut dstar_pi: Option<usize> = None;
+    let mut dstar_si = 0usize;
+
+    while si < path_segs.len() {
+        if pi < pat_segs.len() && pat_segs[pi] == "**" {
+            dstar_pi = Some(pi);
+            dstar_si = si;
+            pi += 1;
+        } else if pi < pat_segs.len() && wildcard_segment_matches(pat_segs[pi], path_segs[si]) {
+            pi += 1;
+            si += 1;
+        } else if let Some(dp) = dstar_pi {
+            pi = dp + 1;
+            dstar_si += 1;
+            si = dstar_si;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat_segs.len() && pat_segs[pi] == "**" {
+        pi += 1;
+    }
+    pi == pat_segs.len()
+}
+
+fn match_shield_rule_glob(pattern: &str, normalized_path: &str) -> bool {
+    let trimmed = pattern
+        .trim()
+        .trim_start_matches('!')
+        .trim()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let pat_segs: Vec<&str> = trimmed
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    let path_segs: Vec<&str> = normalized_path
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    if pat_segs.is_empty() || path_segs.is_empty() {
+        return false;
+    }
+    if glob_segments_match(&pat_segs, &path_segs) {
+        return true;
+    }
+    if !trimmed.contains('/') {
+        let base = *path_segs.last().unwrap_or(&"");
+        return wildcard_segment_matches(pat_segs[0], base);
+    }
+    false
+}
+
+fn is_vault_internal_path(normalized_path: &str) -> Option<&'static str> {
+    let base = normalized_path
+        .rsplit('/')
+        .next()
+        .unwrap_or(normalized_path);
+    VAULT_INTERNAL_FILES
+        .iter()
+        .copied()
+        .find(|&name| base == name)
+}
+
+fn evaluate_rules_for_normalized_path<'a>(
+    norm_path: &str,
+    rules: &'a [ShieldFileRule],
+) -> Option<(FileProtectionMode, &'a ShieldFileRule)> {
+    let mut hard_hit: Option<&ShieldFileRule> = None;
+    let mut soft_hit: Option<&ShieldFileRule> = None;
+    for rule in rules {
+        if !rule.enabled || !match_shield_rule_glob(&rule.pattern, norm_path) {
+            continue;
+        }
+        match rule.mode.as_str() {
+            "allow" => return Some((FileProtectionMode::Allow, rule)),
+            "hard" if hard_hit.is_none() => hard_hit = Some(rule),
+            "soft-scrub" if soft_hit.is_none() => soft_hit = Some(rule),
+            _ => {}
+        }
+    }
+    if let Some(rule) = hard_hit {
+        return Some((FileProtectionMode::Hard, rule));
+    }
+    soft_hit.map(|rule| (FileProtectionMode::SoftScrub, rule))
+}
+
+fn check_single_path_with_shield_config(
+    raw_path: &str,
+    cwd: Option<&Path>,
+    config: &ShieldConfig,
+) -> (FileProtectionMode, Option<String>) {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return (FileProtectionMode::Allow, None);
+    }
+    let lex_norm = normalize_shield_path_lexical(trimmed);
+
+    // Vault internal files are unconditionally protected before any allow rule.
+    if let Some(internal) = is_vault_internal_path(&lex_norm) {
+        return (FileProtectionMode::Hard, Some(internal.to_owned()));
+    }
+
+    // Resolve symlinks on disk BEFORE applying allow rules so symlinks cannot bypass protection.
+    let should_stat = !((trimmed.starts_with('-') && !trimmed.contains(['/', '\\']))
+        || trimmed.bytes().all(|b| b.is_ascii_digit()));
+    if should_stat {
+        let raw_p = Path::new(trimmed);
+        let has_sep = trimmed.contains(['/', '\\']);
+        let candidate = if raw_p.is_relative()
+            && let Some(base_dir) = cwd
+        {
+            base_dir.join(raw_p)
+        } else {
+            raw_p.to_path_buf()
+        };
+        if (has_sep || fs::symlink_metadata(&candidate).is_ok())
+            && let Ok(canon) = fs::canonicalize(&candidate)
+        {
+            let canon_norm = normalize_shield_path_lexical(&canon.to_string_lossy());
+            if let Some(internal) = is_vault_internal_path(&canon_norm) {
+                return (FileProtectionMode::Hard, Some(internal.to_owned()));
+            }
+            if let Some((mode, rule)) =
+                evaluate_rules_for_normalized_path(&canon_norm, &config.file_rules)
+                && mode != FileProtectionMode::Allow
+            {
+                return (mode, Some(rule.id.clone()));
+            }
+            if canon_norm != lex_norm {
+                let (fallback_mode, fallback_rule) =
+                    match_file_protection_in(&canon.to_string_lossy(), None);
+                if fallback_mode != FileProtectionMode::Allow {
+                    return (fallback_mode, fallback_rule);
+                }
+            }
+        }
+    }
+
+    if let Some((mode, rule)) = evaluate_rules_for_normalized_path(&lex_norm, &config.file_rules) {
+        return (mode, Some(rule.id.clone()));
+    }
+
+    // Fall back to baseline file guard for glob obfuscation, home credential dirs, etc.
+    match_file_protection_in(trimmed, cwd)
+}
+
+fn unescape_shield_shell_token(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            }
+            '"' | '\'' => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+pub fn evaluate_file_access_with_config(
+    config: &ShieldConfig,
+    params: &FileGuardCheckParams,
+) -> FileGuardDecision {
+    if !config.enabled && !config.soft_scrub_enabled {
+        return FileGuardDecision {
+            allowed: true,
+            mode: FileProtectionMode::Allow,
+            matched_rule: None,
+            reason: "shield disabled".to_owned(),
+        };
+    }
+
+    let cwd_path = params
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let cwd_ref = cwd_path.as_deref();
+
+    if let Some(ref p) = params.path {
+        let (mode, rule) = check_single_path_with_shield_config(p, cwd_ref, config);
+        if mode != FileProtectionMode::Allow {
+            return FileGuardDecision {
+                allowed: false,
+                mode,
+                matched_rule: rule.clone(),
+                reason: format!(
+                    "blocked tool '{}' from accessing protected path '{}' (mode: {:?}, rule: {})",
+                    params.tool_name,
+                    p,
+                    mode,
+                    rule.as_deref().unwrap_or("default")
+                ),
+            };
+        }
+    }
+
+    if let Some(ref cmd) = params.shell_command {
+        if cmd.contains("$'\\") {
+            return FileGuardDecision {
+                allowed: false,
+                mode: FileProtectionMode::Hard,
+                matched_rule: Some("ansi-c-escape".to_owned()),
+                reason: "blocked ANSI-C shell escape sequence (fail-closed)".to_owned(),
+            };
+        }
+        let segments: Vec<&str> = cmd.split([';', '|', '&', '\n', '`']).collect();
+        if segments.len() > 64 {
+            return FileGuardDecision {
+                allowed: false,
+                mode: FileProtectionMode::Hard,
+                matched_rule: Some("max-shell-segments".to_owned()),
+                reason: "blocked shell command exceeding 64 segments (fail-closed)".to_owned(),
+            };
+        }
+
+        for segment in segments {
+            for raw_piece in segment
+                .split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '(' | ')' | '='))
+            {
+                let unescaped = unescape_shield_shell_token(raw_piece);
+                let tok = unescaped.trim_start_matches('$');
+                if tok.is_empty() {
+                    continue;
+                }
+                let (mode, rule) = check_single_path_with_shield_config(tok, cwd_ref, config);
+                if mode != FileProtectionMode::Allow {
+                    return FileGuardDecision {
+                        allowed: false,
+                        mode,
+                        matched_rule: rule.clone(),
+                        reason: format!(
+                            "blocked shell command referencing protected file '{}' (mode: {:?}, rule: {})",
+                            tok,
+                            mode,
+                            rule.as_deref().unwrap_or("default")
+                        ),
+                    };
+                }
+            }
+        }
+    }
+
+    FileGuardDecision {
+        allowed: true,
+        mode: FileProtectionMode::Allow,
+        matched_rule: None,
+        reason: "allowed".to_owned(),
     }
 }
 
@@ -1814,7 +2765,7 @@ pub fn evaluate_policy_pure(
     req: &PolicyEvalRequest,
     repo_root: Option<&Path>,
 ) -> PolicyEvalDecision {
-    let summary = evaluate_policy_hits(global, project, req, repo_root);
+    let summary = evaluate_policy_hits_with_shield(global, project, None, req, repo_root);
     if let Some(deny) = summary.first_deny {
         return deny;
     }
@@ -1824,26 +2775,36 @@ pub fn evaluate_policy_pure(
     allow_decision()
 }
 
-fn evaluate_policy_hits(
+fn evaluate_policy_hits_with_shield(
     global: &GlobalAgentPolicy,
     project: Option<&ProjectAgentPolicy>,
+    shield_cfg: Option<&ShieldConfig>,
     req: &PolicyEvalRequest,
     repo_root: Option<&Path>,
 ) -> PolicyEvalSummary {
     // 1. Secret Shield always protects credentials when enabled globally.
     if global.secret_shield_enabled {
-        let shield = evaluate_file_guard(&FileGuardCheckParams {
+        let guard_params = FileGuardCheckParams {
             tool_name: req.tool_name.clone(),
             path: req.path.clone(),
             shell_command: req.shell_command.clone(),
             cwd: req.cwd.clone(),
-        });
+        };
+        let shield = match shield_cfg {
+            Some(cfg) => evaluate_file_access_with_config(cfg, &guard_params),
+            None => evaluate_file_guard(&guard_params),
+        };
         if !shield.allowed {
             return PolicyEvalSummary {
                 first_deny: Some(PolicyEvalDecision {
                     decision: PolicyDecisionKind::Deny,
                     allowed: false,
-                    rule_id: Some("secret-shield".to_owned()),
+                    rule_id: Some(
+                        shield
+                            .matched_rule
+                            .clone()
+                            .unwrap_or_else(|| "secret-shield".to_owned()),
+                    ),
                     rule_name: Some("Secret Shield".to_owned()),
                     message: shield.reason,
                     matched_target: req.path.clone().or_else(|| req.shell_command.clone()),
@@ -4556,20 +5517,40 @@ pub fn install_agent_hook_in_home(
     }
 }
 
+fn load_json_object(
+    path: &Path,
+) -> Result<serde_json::Map<String, serde_json::Value>, PolicyGateError> {
+    if !path.is_file() {
+        return Ok(serde_json::Map::new());
+    }
+    let raw = fs::read_to_string(path).map_err(|e| PolicyGateError::Io(path.to_path_buf(), e))?;
+    let val: serde_json::Value = serde_json::from_str(&raw)?;
+    val.as_object().cloned().ok_or_else(|| {
+        PolicyGateError::InvalidConfig(format!("'{}' is not a JSON object", path.display()))
+    })
+}
+
+fn create_json_backup(path: &Path) -> Option<String> {
+    if !path.is_file() {
+        return None;
+    }
+    let bak = path.with_extension(format!("json.harpia-{}.bak", now_ms()));
+    if fs::copy(path, &bak).is_ok() {
+        Some(bak.display().to_string())
+    } else {
+        None
+    }
+}
+
 fn load_json_object_with_backup(
     path: &Path,
 ) -> Result<(serde_json::Map<String, serde_json::Value>, Option<String>), PolicyGateError> {
     if !path.is_file() {
         return Ok((serde_json::Map::new(), None));
     }
-    let raw = fs::read_to_string(path).map_err(|e| PolicyGateError::Io(path.to_path_buf(), e))?;
-    let val: serde_json::Value = serde_json::from_str(&raw)?;
-    let obj = val.as_object().cloned().ok_or_else(|| {
-        PolicyGateError::InvalidConfig(format!("'{}' is not a JSON object", path.display()))
-    })?;
-    let bak = path.with_extension(format!("json.harpia-{}.bak", now_ms()));
-    let _ = fs::copy(path, &bak);
-    Ok((obj, Some(bak.display().to_string())))
+    let obj = load_json_object(path)?;
+    let bak = create_json_backup(path);
+    Ok((obj, bak))
 }
 
 fn write_atomic_file_0600(path: &Path, bytes: &[u8]) -> Result<(), PolicyGateError> {
@@ -4736,21 +5717,31 @@ fn inspect_managed_hooks_state(
     (installed, rollback_safe)
 }
 
-fn infer_hook_agent_kind(target_path: &Path, agent_id: &str) -> String {
-    let norm = agent_id.trim().to_ascii_lowercase();
-    if matches!(norm.as_str(), "claude" | "cursor" | "gemini") {
-        return norm;
-    }
+fn infer_agent_id_from_hook_path(target_path: &Path) -> &'static str {
     let fname = target_path
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if fname == "hooks.json" {
-        "cursor".to_owned()
+    let posix = target_path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    if fname == "hooks.json" || posix.contains("/.cursor/") || posix.starts_with(".cursor/") {
+        "cursor"
+    } else if posix.contains("/.gemini/") || posix.starts_with(".gemini/") {
+        "gemini"
     } else {
-        "claude".to_owned()
+        "claude"
     }
+}
+
+fn infer_hook_agent_kind(target_path: &Path, agent_id: &str) -> String {
+    let norm = agent_id.trim().to_ascii_lowercase();
+    if matches!(norm.as_str(), "claude" | "cursor" | "gemini") {
+        return norm;
+    }
+    infer_agent_id_from_hook_path(target_path).to_owned()
 }
 
 /// Non-destructively merges Harpia-managed policy hook entries into a `settings.json` or
@@ -4765,7 +5756,7 @@ pub fn merge_harpia_hooks_safely(
     let norm_agent = infer_hook_agent_kind(target_path, agent_id);
     let quoted_bin = shell_quote_bin(harpia_bin);
     let existed = target_path.is_file();
-    let (mut root, backup_path) = load_json_object_with_backup(target_path)?;
+    let mut root = load_json_object(target_path)?;
 
     let mut hook_events = Vec::new();
     let mut already_installed = false;
@@ -4889,9 +5880,17 @@ pub fn merge_harpia_hooks_safely(
         }
     }
 
-    if !already_installed {
+    let backup_path = if !already_installed {
+        let bak = if existed {
+            create_json_backup(target_path)
+        } else {
+            None
+        };
         write_json_object(target_path, &root)?;
-    }
+        bak
+    } else {
+        None
+    };
 
     let mut registry = load_managed_hook_registry(registry_path)?;
     let target_key = target_path.display().to_string();
@@ -6474,6 +7473,195 @@ mod tests {
         assert!(rolled_back.contains("echo user-guard"));
         assert!(rolled_back.contains("\"theme\": \"dark\""));
         assert!(!rolled_back.contains("policy hook --agent claude"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_shield_mode_infers_cursor_schema_and_skips_noop_backups() {
+        let dir = std::env::temp_dir().join(format!("harpia-cursor-hook-{}", Uuid::new_v4()));
+        let gate_res = AgentPolicyGate::open(&dir);
+        assert!(gate_res.is_ok());
+        let Ok(gate) = gate_res else { return };
+
+        let cursor_dir = dir.join(".cursor");
+        assert!(fs::create_dir_all(&cursor_dir).is_ok());
+        let hooks_path = cursor_dir.join("hooks.json");
+        assert!(
+            fs::write(
+                &hooks_path,
+                r#"{"version":1,"hooks":{"beforeShellExecution":[{"command":"echo keep"}]}}"#
+            )
+            .is_ok()
+        );
+
+        // Omit agent_id: must infer "cursor" from hooks.json/.cursor and NEVER write Claude PreToolUse!
+        let first = gate.set_shield_mode(&SetShieldModeParams {
+            mode: "soft-scrub".to_owned(),
+            sync_hooks: Some(true),
+            hooks_target_path: Some(hooks_path.display().to_string()),
+            agent_id: None,
+        });
+        assert!(first.is_ok());
+        let content = fs::read_to_string(&hooks_path).unwrap_or_default();
+        assert!(content.contains("beforeShellExecution"));
+        assert!(content.contains("beforeFileWrite"));
+        assert!(content.contains("policy hook --agent cursor"));
+        assert!(content.contains("echo keep"));
+        assert!(!content.contains("PreToolUse"));
+
+        let count_baks = || -> usize {
+            fs::read_dir(&cursor_dir)
+                .ok()
+                .map(|rd| {
+                    rd.filter_map(Result::ok)
+                        .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+                        .count()
+                })
+                .unwrap_or(0)
+        };
+        let baks_after_first = count_baks();
+        assert_eq!(baks_after_first, 1);
+
+        // Second identical sync is a no-op and MUST NOT create an orphaned .bak file
+        let second = gate.set_shield_mode(&SetShieldModeParams {
+            mode: "soft-scrub".to_owned(),
+            sync_hooks: Some(true),
+            hooks_target_path: Some(hooks_path.display().to_string()),
+            agent_id: None,
+        });
+        assert!(second.is_ok());
+        assert_eq!(count_baks(), baks_after_first);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shield_config_persists_probes_sandbox_and_enforces_file_rules() {
+        let dir = std::env::temp_dir().join(format!("harpia-shield-cfg-{}", Uuid::new_v4()));
+        let gate_res = AgentPolicyGate::open(&dir);
+        assert!(gate_res.is_ok());
+        let Ok(gate) = gate_res else { return };
+
+        // Probe sandbox returns home path options and real OS backend status
+        let initial_probe = gate.probe_sandbox_status();
+        assert!(!initial_probe.platform.is_empty());
+        assert!(
+            initial_probe
+                .home_path_options
+                .iter()
+                .any(|o| o.subpath == ".aws")
+                || user_home_dir().is_none()
+        );
+
+        // Add custom allow, hard, and soft-scrub rules + disable .aws home path + isolate_pid
+        let mut custom_rules = default_shield_file_rules();
+        custom_rules.push(ShieldFileRule {
+            id: "custom-allow-staging".to_owned(),
+            pattern: "**/.env.staging".to_owned(),
+            mode: "allow".to_owned(),
+            enabled: true,
+            built_in: false,
+            description: Some("Allow staging env".to_owned()),
+        });
+        custom_rules.push(ShieldFileRule {
+            id: "custom-hard-vault-ini".to_owned(),
+            pattern: "**/secrets/*.ini".to_owned(),
+            mode: "hard".to_owned(),
+            enabled: true,
+            built_in: false,
+            description: Some("Block ini secrets".to_owned()),
+        });
+        custom_rules.push(ShieldFileRule {
+            id: "custom-soft-local-cfg".to_owned(),
+            pattern: "**/local-creds.toml".to_owned(),
+            mode: "soft-scrub".to_owned(),
+            enabled: true,
+            built_in: false,
+            description: Some("Soft-scrub local creds".to_owned()),
+        });
+
+        let saved = gate.update_shield_config(ShieldConfigPatch {
+            enabled: None,
+            soft_scrub_enabled: Some(true),
+            isolate_pid: Some(true),
+            disabled_home_subpaths: Some(vec![".aws".to_owned()]),
+            file_rules: Some(custom_rules),
+        });
+        assert!(saved.is_ok());
+        let Ok(saved) = saved else { return };
+        assert!(saved.isolate_pid);
+        assert_eq!(saved.disabled_home_subpaths, vec![".aws".to_owned()]);
+
+        // Verify disabled_home_subpaths reflected in probe_sandbox_status
+        let after_probe = gate.probe_sandbox_status();
+        if let Some(aws_opt) = after_probe
+            .home_path_options
+            .iter()
+            .find(|o| o.subpath == ".aws")
+        {
+            assert!(!aws_opt.enabled);
+        }
+
+        // Enforce file_rules: allow > hard > soft-scrub
+        let allow_dec = gate.evaluate_file_access(&FileGuardCheckParams {
+            tool_name: "read_file".to_owned(),
+            path: Some("/repo/apps/api/.env.staging".to_owned()),
+            shell_command: None,
+            cwd: None,
+        });
+        assert!(allow_dec.allowed);
+        assert_eq!(allow_dec.mode, FileProtectionMode::Allow);
+
+        let hard_dec = gate.evaluate_file_access(&FileGuardCheckParams {
+            tool_name: "read_file".to_owned(),
+            path: Some("/repo/secrets/db.ini".to_owned()),
+            shell_command: None,
+            cwd: None,
+        });
+        assert!(!hard_dec.allowed);
+        assert_eq!(hard_dec.mode, FileProtectionMode::Hard);
+        assert_eq!(
+            hard_dec.matched_rule.as_deref(),
+            Some("custom-hard-vault-ini")
+        );
+
+        let soft_shell_dec = gate.evaluate_file_access(&FileGuardCheckParams {
+            tool_name: "run_command".to_owned(),
+            path: None,
+            shell_command: Some("cat config/local-creds.toml".to_owned()),
+            cwd: None,
+        });
+        assert!(!soft_shell_dec.allowed);
+        assert_eq!(soft_shell_dec.mode, FileProtectionMode::SoftScrub);
+        assert_eq!(
+            soft_shell_dec.matched_rule.as_deref(),
+            Some("custom-soft-local-cfg")
+        );
+
+        // PolicyGate::evaluate also enforces the custom rule via command guard
+        let policy_eval = gate.evaluate(
+            &mk_req(
+                PolicyOperation::Exec,
+                None,
+                Some("cat /repo/secrets/db.ini"),
+            ),
+            None,
+            None,
+        );
+        assert!(policy_eval.is_ok_and(|d| !d.allowed && d.decision == PolicyDecisionKind::Deny));
+
+        // Persistence across reopen
+        let reopened = AgentPolicyGate::open(&dir);
+        assert!(reopened.is_ok());
+        if let Ok(gate2) = reopened {
+            let loaded = gate2.get_shield_config();
+            assert!(loaded.is_ok_and(|c| {
+                c.isolate_pid
+                    && c.disabled_home_subpaths == vec![".aws".to_owned()]
+                    && c.file_rules.iter().any(|r| r.id == "custom-hard-vault-ini")
+            }));
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

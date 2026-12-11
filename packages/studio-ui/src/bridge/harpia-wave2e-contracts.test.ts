@@ -721,11 +721,12 @@ describe('Wave 2E: Git Source Control & Diff Viewer', () => {
       { workspaceId: 'ws-1', relativePath: 'b.ts' }
     ])
 
-    const unsupported = await mock.client.call('git.cherryPick', { worktree: 'ws-1', commitId: 'abc' })
-    expect(unsupported.ok).toBe(false)
-    if (!unsupported.ok) {
-      expect(unsupported.error.code).toBe('unsupported')
-    }
+    const cherryPickRes = await mock.client.call('git.cherryPick', {
+      worktree: 'ws-1',
+      commitId: 'abc'
+    })
+    expect(cherryPickRes.ok).toBe(true)
+    expect(mock.calls.some((c) => c.method === 'git.cherryPick')).toBe(true)
   })
 })
 

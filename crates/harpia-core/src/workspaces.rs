@@ -100,6 +100,49 @@ pub struct MultiRepoWorkspaceCreatedResult {
     pub failed_members: Vec<MultiRepoMemberFailure>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiRepoWorktreeCheckout {
+    pub checkout_path: String,
+    pub branch: String,
+    pub repo_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiRepoMemberWorktreeRef {
+    pub repo_path: String,
+    pub checkout_path: String,
+    pub branch: Option<String>,
+    pub force: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiRepoWorkspaceDeletedResult {
+    pub workspace_id: String,
+    pub soft_deleted: bool,
+    pub removed_paths: Vec<String>,
+    pub failed_members: Vec<MultiRepoMemberFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NestedWorktreeEntry {
+    pub path: String,
+    pub relative_path: String,
+    pub branch: Option<String>,
+    pub is_worktree: bool,
+    pub is_dirty: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NestedRemovalPreview {
+    pub has_nested: bool,
+    pub nested_worktrees: Vec<NestedWorktreeEntry>,
+}
+
 /// Pluggable fail-closed safety hold provider consulted by `WorkspaceManager::run_cleanup`.
 /// Terminal (M2), Editor (M3), Chat (M4), and Orchestration (M7) register holds here.
 pub trait SafetyHoldProvider: Send + Sync {
@@ -827,6 +870,372 @@ impl WorkspaceManager {
             companion_workspaces,
             failed_members,
         })
+    }
+
+    pub fn add_repo_worktree_to_multi_repo(
+        &self,
+        parent_dir: &Path,
+        repo_path: &Path,
+        branch: Option<&str>,
+        base_ref: Option<&str>,
+    ) -> Result<MultiRepoWorktreeCheckout, WorkspaceError> {
+        let parent_str = parent_dir.to_string_lossy();
+        let repo_str = repo_path.to_string_lossy();
+        validate_unc_host(parent_str.trim(), &[])?;
+        validate_unc_host(repo_str.trim(), &[])?;
+        if parent_str.trim().is_empty() {
+            return Err(WorkspaceError::InvalidPath(parent_str.into_owned()));
+        }
+        if !repo_path.is_dir() {
+            return Err(WorkspaceError::InvalidPath(repo_str.into_owned()));
+        }
+        let canonical_repo = std::fs::canonicalize(repo_path)?;
+        self.policy.enforce_project_root_allowed(&canonical_repo)?;
+
+        // Fail explicitly if the source directory is not a git repository instead of falling back to the source repo.
+        let repo_root = self.git.detect_repo_root(&canonical_repo).ok_or_else(|| {
+            WorkspaceError::NotAWorktree(canonical_repo.to_string_lossy().into_owned())
+        })?;
+        let canonical_repo_root = std::fs::canonicalize(&repo_root).unwrap_or(repo_root);
+
+        std::fs::create_dir_all(parent_dir)?;
+        let canonical_parent = std::fs::canonicalize(parent_dir)?;
+
+        let repo_dir_name = canonical_repo_root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("repo");
+        let base_slug = sanitize_slug(repo_dir_name);
+        let mut checkout_path = canonical_parent.join(&base_slug);
+        let mut suffix_idx = 2usize;
+        while std::fs::symlink_metadata(&checkout_path).is_ok() {
+            checkout_path = canonical_parent.join(format!("{base_slug}-{suffix_idx}"));
+            suffix_idx += 1;
+        }
+
+        let clean_branch = branch
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| {
+                let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+                format!("harpia/{base_slug}-{short}")
+            });
+        let clean_base_ref = base_ref.map(str::trim).filter(|s| !s.is_empty());
+
+        self.git.create_worktree(
+            &canonical_repo_root,
+            &checkout_path,
+            &clean_branch,
+            clean_base_ref,
+            None,
+        )?;
+
+        Ok(MultiRepoWorktreeCheckout {
+            checkout_path: checkout_path.to_string_lossy().into_owned(),
+            branch: clean_branch,
+            repo_path: canonical_repo_root.to_string_lossy().into_owned(),
+        })
+    }
+
+    pub fn remove_repo_worktree_from_multi_repo(
+        &self,
+        repo_path: &Path,
+        checkout_path: &Path,
+        force: bool,
+    ) -> Result<bool, WorkspaceError> {
+        let checkout_str = checkout_path.to_string_lossy();
+        if checkout_str.trim().is_empty() {
+            return Err(WorkspaceError::InvalidPath(checkout_str.into_owned()));
+        }
+        validate_unc_host(checkout_str.trim(), &[])?;
+
+        let repo_str = repo_path.to_string_lossy();
+        if !repo_str.trim().is_empty() {
+            validate_unc_host(repo_str.trim(), &[])?;
+        }
+
+        let checkout_meta = std::fs::symlink_metadata(checkout_path);
+        if checkout_meta.is_err() {
+            if repo_path.is_dir()
+                && let Some(repo_root) = self.git.detect_repo_root(repo_path)
+            {
+                let _ = self
+                    .git
+                    .remove_worktree(&repo_root, checkout_path, force, None);
+            }
+            return Ok(false);
+        }
+
+        if let Ok(canon_checkout) = std::fs::canonicalize(checkout_path)
+            && let Ok(canon_repo) = std::fs::canonicalize(repo_path)
+            && canon_checkout == canon_repo
+        {
+            return Err(WorkspaceError::CannotModifyRootWorkspace(
+                checkout_path.to_string_lossy().into_owned(),
+            ));
+        }
+
+        let is_symlink = checkout_meta
+            .as_ref()
+            .is_ok_and(|meta| meta.file_type().is_symlink());
+        if is_symlink {
+            remove_link_or_dir(checkout_path)?;
+            return Ok(true);
+        }
+
+        if !force
+            && checkout_path.is_dir()
+            && self.git.detect_repo_root(checkout_path).is_some()
+            && self.git.status(checkout_path)?.dirty
+        {
+            return Err(WorkspaceError::DirtyWorkspace(
+                checkout_path.to_string_lossy().into_owned(),
+            ));
+        }
+
+        if repo_path.is_dir()
+            && let Some(repo_root) = self.git.detect_repo_root(repo_path)
+        {
+            self.git
+                .remove_worktree(&repo_root, checkout_path, force, None)?;
+        }
+
+        if std::fs::symlink_metadata(checkout_path).is_ok() {
+            remove_link_or_dir(checkout_path)?;
+        }
+
+        Ok(true)
+    }
+
+    pub fn delete_multi_repo_workspace(
+        &self,
+        workspace_id: &str,
+        member_worktrees: &[MultiRepoMemberWorktreeRef],
+        soft_delete: bool,
+    ) -> Result<MultiRepoWorkspaceDeletedResult, WorkspaceError> {
+        let mut removed_paths = Vec::new();
+        let mut failed_members = Vec::new();
+
+        if soft_delete {
+            let mut archived_ids = HashSet::new();
+            let all_workspaces = self.storage.list_workspaces(false)?;
+
+            let mut target_ids: Vec<String> = Vec::new();
+            if self.storage.get_workspace(workspace_id)?.is_some() {
+                target_ids.push(workspace_id.to_owned());
+            }
+            for ws in &all_workspaces {
+                if ws.parent_workspace_id.as_deref() == Some(workspace_id) {
+                    target_ids.push(ws.id.clone());
+                }
+            }
+            let member_paths: HashSet<String> = member_worktrees
+                .iter()
+                .map(|m| m.checkout_path.trim().to_owned())
+                .filter(|p| !p.is_empty())
+                .collect();
+            for ws in &all_workspaces {
+                if member_paths.contains(ws.path.trim()) {
+                    target_ids.push(ws.id.clone());
+                }
+            }
+
+            for id in target_ids {
+                if !archived_ids.insert(id.clone()) {
+                    continue;
+                }
+                if let Err(err) = self.archive_workspace(&id) {
+                    failed_members.push(MultiRepoMemberFailure {
+                        project_id: id,
+                        error: err.to_string(),
+                    });
+                }
+            }
+
+            return Ok(MultiRepoWorkspaceDeletedResult {
+                workspace_id: workspace_id.to_owned(),
+                soft_deleted: true,
+                removed_paths,
+                failed_members,
+            });
+        }
+
+        // Pre-check all non-forced member worktrees for dirty state before mutating disk.
+        for member in member_worktrees {
+            let force = member.force.unwrap_or(false);
+            let checkout = Path::new(member.checkout_path.trim());
+            if !force
+                && checkout.is_dir()
+                && !std::fs::symlink_metadata(checkout).is_ok_and(|m| m.file_type().is_symlink())
+                && self.git.detect_repo_root(checkout).is_some()
+                && self.git.status(checkout)?.dirty
+            {
+                return Err(WorkspaceError::DirtyWorkspace(member.checkout_path.clone()));
+            }
+        }
+
+        for member in member_worktrees {
+            let repo = Path::new(member.repo_path.trim());
+            let checkout = Path::new(member.checkout_path.trim());
+            let force = member.force.unwrap_or(false);
+            match self.remove_repo_worktree_from_multi_repo(repo, checkout, force) {
+                Ok(removed) => {
+                    if removed {
+                        removed_paths.push(member.checkout_path.clone());
+                    }
+                }
+                Err(err) => {
+                    failed_members.push(MultiRepoMemberFailure {
+                        project_id: member.repo_path.clone(),
+                        error: err.to_string(),
+                    });
+                }
+            }
+        }
+
+        // Clean up companion workspace rows and the anchor workspace if stored.
+        let all_workspaces = self.storage.list_workspaces(true)?;
+        for ws in &all_workspaces {
+            if ws.parent_workspace_id.as_deref() == Some(workspace_id) {
+                match self.delete_workspace_permanent(&ws.id, true) {
+                    Ok(true) => {
+                        if !removed_paths.contains(&ws.path) {
+                            removed_paths.push(ws.path.clone());
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(err) => failed_members.push(MultiRepoMemberFailure {
+                        project_id: ws.project_id.clone(),
+                        error: err.to_string(),
+                    }),
+                }
+            }
+        }
+        if let Some(anchor) = self.storage.get_workspace(workspace_id)? {
+            match self.delete_workspace_permanent(&anchor.id, true) {
+                Ok(true) => {
+                    if !removed_paths.contains(&anchor.path) {
+                        removed_paths.push(anchor.path.clone());
+                    }
+                }
+                Ok(false) => {}
+                Err(err) => failed_members.push(MultiRepoMemberFailure {
+                    project_id: anchor.project_id,
+                    error: err.to_string(),
+                }),
+            }
+        }
+
+        Ok(MultiRepoWorkspaceDeletedResult {
+            workspace_id: workspace_id.to_owned(),
+            soft_deleted: false,
+            removed_paths,
+            failed_members,
+        })
+    }
+
+    pub fn preview_nested_removal(
+        &self,
+        worktree_path: &Path,
+    ) -> Result<NestedRemovalPreview, WorkspaceError> {
+        let raw_str = worktree_path.to_string_lossy();
+        if raw_str.trim().is_empty() {
+            return Err(WorkspaceError::InvalidPath(raw_str.into_owned()));
+        }
+        validate_unc_host(raw_str.trim(), &[])?;
+        if !worktree_path.is_dir() {
+            return Ok(NestedRemovalPreview {
+                has_nested: false,
+                nested_worktrees: Vec::new(),
+            });
+        }
+
+        let canonical_root = std::fs::canonicalize(worktree_path)?;
+        let mut nested = Vec::new();
+        self.scan_nested_worktrees_dir(&canonical_root, &canonical_root, 0, &mut nested);
+        nested.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+
+        Ok(NestedRemovalPreview {
+            has_nested: !nested.is_empty(),
+            nested_worktrees: nested,
+        })
+    }
+
+    fn scan_nested_worktrees_dir(
+        &self,
+        root: &Path,
+        current: &Path,
+        depth: usize,
+        out: &mut Vec<NestedWorktreeEntry>,
+    ) {
+        const MAX_NESTED_SCAN_DEPTH: usize = 6;
+        const SKIP_DIR_NAMES: &[&str] = &[
+            ".git",
+            "node_modules",
+            "target",
+            "dist",
+            "build",
+            ".next",
+            ".venv",
+            "venv",
+            "vendor",
+            ".cache",
+        ];
+
+        if depth >= MAX_NESTED_SCAN_DEPTH {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(current) else {
+            return;
+        };
+
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() || !file_type.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            if let Some(name_str) = name.to_str()
+                && SKIP_DIR_NAMES.contains(&name_str)
+            {
+                continue;
+            }
+
+            let child_path = entry.path();
+            let git_marker = child_path.join(".git");
+            if let Ok(marker_meta) = std::fs::symlink_metadata(&git_marker) {
+                let is_worktree = if marker_meta.is_file() {
+                    std::fs::read_to_string(&git_marker)
+                        .map(|raw| raw.trim_start().starts_with("gitdir:"))
+                        .unwrap_or(true)
+                } else {
+                    false
+                };
+                let branch = self.git.current_branch(&child_path).ok().flatten();
+                let is_dirty = self
+                    .git
+                    .status(&child_path)
+                    .map(|s| s.dirty)
+                    .unwrap_or(false);
+                let rel = child_path
+                    .strip_prefix(root)
+                    .unwrap_or(&child_path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push(NestedWorktreeEntry {
+                    path: child_path.to_string_lossy().into_owned(),
+                    relative_path: rel,
+                    branch,
+                    is_worktree,
+                    is_dirty,
+                });
+            }
+
+            self.scan_nested_worktrees_dir(root, &child_path, depth + 1, out);
+        }
     }
 
     pub fn list_workspace_members(
@@ -1851,6 +2260,121 @@ mod tests {
             });
             assert!(rep.is_ok_and(|r| r.removed_ids.is_empty() && r.held_ids.contains(&ws.id)));
         }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn multi_repo_disk_lifecycle_and_nested_removal_preview() {
+        let base = std::env::temp_dir().join(format!("harpia-mr-disk-{}", uuid::Uuid::new_v4()));
+        let instance_dir = base.join("instance");
+        let parent_dir = base.join("multi-ws");
+        let repo_a = base.join("repo-a");
+        let repo_b = base.join("repo-b");
+        let non_git_dir = base.join("plain-dir");
+        init_git_repo(&repo_a);
+        init_git_repo(&repo_b);
+        let _ = std::fs::create_dir_all(&non_git_dir);
+
+        let store = ProfileStorage::open(&instance_dir);
+        assert!(store.is_ok());
+        let Ok(store) = store else { return };
+        let wm = WorkspaceManager::try_new(Arc::new(store), instance_dir.clone());
+        assert!(wm.is_ok());
+        let Ok(wm) = wm else { return };
+
+        // Non-git directory must fail explicitly instead of silently falling back to the raw source dir.
+        let non_git_res = wm.add_repo_worktree_to_multi_repo(
+            &parent_dir,
+            &non_git_dir,
+            Some("feat/non-git"),
+            Some("main"),
+        );
+        assert!(matches!(non_git_res, Err(WorkspaceError::NotAWorktree(_))));
+
+        // Real coordinated git worktrees created inside parent_dir.
+        let wt_a = wm.add_repo_worktree_to_multi_repo(
+            &parent_dir,
+            &repo_a,
+            Some("feat/coordinated"),
+            Some("main"),
+        );
+        assert!(wt_a.is_ok());
+        let Ok(wt_a) = wt_a else { return };
+        assert_eq!(wt_a.branch, "feat/coordinated");
+        assert!(Path::new(&wt_a.checkout_path).is_dir());
+        assert!(Path::new(&wt_a.checkout_path).join(".git").is_file());
+
+        let wt_b = wm.add_repo_worktree_to_multi_repo(
+            &parent_dir,
+            &repo_b,
+            Some("feat/coordinated"),
+            Some("main"),
+        );
+        assert!(wt_b.is_ok());
+        let Ok(wt_b) = wt_b else { return };
+        assert!(Path::new(&wt_b.checkout_path).is_dir());
+
+        // preview_nested_removal finds both nested worktrees inside parent_dir.
+        let preview = wm.preview_nested_removal(&parent_dir);
+        assert!(preview.is_ok());
+        if let Ok(p) = preview {
+            assert!(p.has_nested);
+            assert_eq!(p.nested_worktrees.len(), 2);
+            assert!(p.nested_worktrees.iter().all(|e| e.is_worktree));
+        }
+
+        // Refuses to remove source repo root itself.
+        let root_refusal = wm.remove_repo_worktree_from_multi_repo(&repo_a, &repo_a, true);
+        assert!(matches!(
+            root_refusal,
+            Err(WorkspaceError::CannotModifyRootWorkspace(_))
+        ));
+
+        // Dirty worktree refuses non-force delete_multi_repo_workspace atomically.
+        let _ = std::fs::write(
+            Path::new(&wt_b.checkout_path).join("uncommitted.txt"),
+            "dirty",
+        );
+        let refs = vec![
+            MultiRepoMemberWorktreeRef {
+                repo_path: wt_a.repo_path.clone(),
+                checkout_path: wt_a.checkout_path.clone(),
+                branch: Some(wt_a.branch.clone()),
+                force: Some(false),
+            },
+            MultiRepoMemberWorktreeRef {
+                repo_path: wt_b.repo_path.clone(),
+                checkout_path: wt_b.checkout_path.clone(),
+                branch: Some(wt_b.branch.clone()),
+                force: Some(false),
+            },
+        ];
+        let dirty_err = wm.delete_multi_repo_workspace("multi-1", &refs, false);
+        assert!(matches!(dirty_err, Err(WorkspaceError::DirtyWorkspace(_))));
+        assert!(Path::new(&wt_a.checkout_path).is_dir());
+
+        // Forced permanent delete removes both worktrees cleanly.
+        let forced_refs: Vec<MultiRepoMemberWorktreeRef> = refs
+            .into_iter()
+            .map(|mut r| {
+                r.force = Some(true);
+                r
+            })
+            .collect();
+        let deleted = wm.delete_multi_repo_workspace("multi-1", &forced_refs, false);
+        assert!(deleted.is_ok());
+        if let Ok(res) = deleted {
+            assert!(!res.soft_deleted);
+            assert_eq!(res.removed_paths.len(), 2);
+            assert!(res.failed_members.is_empty());
+        }
+        assert!(!Path::new(&wt_a.checkout_path).exists());
+        assert!(!Path::new(&wt_b.checkout_path).exists());
+
+        // After cleanup, preview_nested_removal reports has_nested = false.
+        let clean_preview = wm.preview_nested_removal(&parent_dir);
+        assert!(clean_preview.is_ok_and(|p| !p.has_nested && p.nested_worktrees.is_empty()));
 
         let _ = std::fs::remove_dir_all(&base);
     }

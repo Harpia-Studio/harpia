@@ -111,6 +111,7 @@ export type GlobalRulesTargetStatus =
   | 'stale-copy'
   | 'unlinked'
   | 'conflict'
+  | 'missing'
   | 'error'
 
 export type GlobalRulesConflictResolution = 'refuse' | 'backup-and-replace' | 'import-and-replace'

@@ -14,8 +14,13 @@ use std::sync::Arc;
 use harpia_protocol::{PqcStatusInfo, PqcSuite, SubsystemStatus, VaultStatusInfo};
 
 use crate::api_keys::ApiKeyStore;
+pub use crate::api_keys::{AddApiKeyWithMetaParams, ApiKeyError, ApiKeyRecord, UpdateApiKeyParams};
 use crate::audit::SealedAuditLog;
 use crate::cli_vault::CliVaultStore;
+pub use crate::cli_vault::{
+    AddCliProfileWithScopeParams, CliProfileRecord, CliProfileResyncResult, CliVaultError,
+    UpdateCliProfileParams,
+};
 use crate::managed_sudo::ManagedSudoStore;
 use crate::pqc::HostPqcIdentity;
 use crate::sealing::{HostSecretStore, SealingError};

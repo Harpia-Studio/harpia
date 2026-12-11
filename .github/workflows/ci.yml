@@ -23,6 +23,7 @@ jobs:
       - run: pnpm test:ts
       - run: pnpm build:web
       - run: pnpm build:desktop:frontend
+      - run: pnpm check:mvp-surface
 
   rust:
     name: Rust (${{ matrix.os }})

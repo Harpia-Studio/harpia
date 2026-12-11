@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { useTranslate } from '@/i18n/use-translate'
+import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
+import { setWakaTimeHostStatusSnapshot } from '@/runtime/wakatime/wakatime-status-store'
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import type {
   WakaTimeBrowserTrackMode,
   WakaTimeRelayTargetMode,
-  WakaTimeSettings
+  WakaTimeSettings,
+  WakaTimeStatusSnapshot
 } from '../../../../../shared/wakatime/wakatime-types'
 import {
   SettingsRow,
@@ -14,6 +17,54 @@ import {
 } from '../form-controls/SettingsFormControls'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
 import { WakaTimeRelayProjectsRow } from './WakaTimeRelayProjectsRow'
+
+type WakaTimeApiWithRelay = NonNullable<typeof window.api.wakatime> & {
+  setRelayConfig?: (config: Record<string, unknown>) => Promise<WakaTimeStatusSnapshot | null>
+}
+
+function buildRelayConfigPayload(settings: WakaTimeSettings): Record<string, unknown> {
+  const primaryProjectWeights: Record<string, number> = {}
+  if (settings.relayTargetMode === 'selected') {
+    for (const name of settings.relayPrimaryProjects) {
+      const trimmed = name.trim()
+      if (trimmed) {
+        primaryProjectWeights[trimmed] = 8
+      }
+    }
+  }
+  return {
+    enabled: settings.relayModeEnabled,
+    intervalSeconds: Math.max(30, Math.min(3600, Math.round(settings.relayIntervalSeconds))),
+    organicRotation: true,
+    selectedProjects:
+      settings.relayTargetMode === 'selected' ? [...settings.relayProjects] : [],
+    primaryProjectWeights
+  }
+}
+
+async function syncWakaTimeRelayConfigForHost(
+  target: RuntimeClientTarget,
+  nextSettings: WakaTimeSettings
+): Promise<void> {
+  const config = buildRelayConfigPayload(nextSettings)
+  try {
+    const wakaApi = window.api.wakatime as WakaTimeApiWithRelay | undefined
+    const snapshot =
+      target.kind === 'local' && typeof wakaApi?.setRelayConfig === 'function'
+        ? await wakaApi.setRelayConfig(config)
+        : await callRuntimeRpc<WakaTimeStatusSnapshot | null>(
+            target,
+            'wakatime.setRelayConfig',
+            { config },
+            { timeoutMs: 15_000 }
+          )
+    if (snapshot) {
+      setWakaTimeHostStatusSnapshot(target, snapshot)
+    }
+  } catch (error) {
+    console.warn('Failed to sync WakaTime relay config to runtime:', error)
+  }
+}
 
 type WakaTimeTrackingGroupProps = {
   target: RuntimeClientTarget
@@ -47,6 +98,14 @@ export function WakaTimeTrackingGroup({
     }
   }, [waka.relayIntervalMaxSeconds])
 
+  const patchRelay = async (patch: Partial<WakaTimeSettings>): Promise<boolean> => {
+    const saved = await patchWakaTime(patch)
+    if (saved) {
+      void syncWakaTimeRelayConfigForHost(target, { ...waka, ...patch })
+    }
+    return saved
+  }
+
   const commitInterval = async (editedField: 'min' | 'max'): Promise<void> => {
     const minGenAtCommit = draftRef.current.minGen
     const maxGenAtCommit = draftRef.current.maxGen
@@ -75,7 +134,7 @@ export function WakaTimeTrackingGroup({
     draftRef.current.maxDirty = true
     const seq = ++commitSeqRef.current
     pendingRef.current = { min: nextMin, max: nextMax }
-    const saved = await patchWakaTime({
+    const saved = await patchRelay({
       relayIntervalSeconds: nextMin,
       relayIntervalMaxSeconds: nextMax
     })
@@ -185,7 +244,7 @@ export function WakaTimeTrackingGroup({
           'Periodically send heartbeats while Harpia is open for open projects or selected projects, regardless of input focus.'
         )}
         checked={waka.relayModeEnabled}
-        onChange={() => patchWakaTime({ relayModeEnabled: !waka.relayModeEnabled })}
+        onChange={() => patchRelay({ relayModeEnabled: !waka.relayModeEnabled })}
       />
       {waka.relayModeEnabled ? (
         <>
@@ -198,7 +257,7 @@ export function WakaTimeTrackingGroup({
             control={
               <SettingsSegmentedControl<WakaTimeRelayTargetMode>
                 value={waka.relayTargetMode}
-                onChange={(relayTargetMode) => patchWakaTime({ relayTargetMode })}
+                onChange={(relayTargetMode) => patchRelay({ relayTargetMode })}
                 options={[
                   {
                     value: 'open',
@@ -217,7 +276,7 @@ export function WakaTimeTrackingGroup({
               target={target}
               selectedProjects={waka.relayProjects}
               primaryProjects={waka.relayPrimaryProjects}
-              onUpdate={patchWakaTime}
+              onUpdate={(patch) => void patchRelay(patch)}
             />
           ) : null}
           <SettingsRow

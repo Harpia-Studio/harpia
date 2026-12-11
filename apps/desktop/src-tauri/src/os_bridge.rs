@@ -1,8 +1,50 @@
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn apply_no_window(_cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        _cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
+const DEV_SIDECAR_PLACEHOLDER_MARKER: &[u8] = b"HARPIA_DEV_SIDECAR_PLACEHOLDER";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    pub version: &'static str,
+    pub platform: &'static str,
+    pub arch: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliStatus {
+    pub state: &'static str,
+    pub installed_path: Option<String>,
+    pub bundled_path: Option<String>,
+    pub on_path: bool,
+    pub version: Option<String>,
+}
+
+pub fn app_info() -> AppInfo {
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        platform: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+    }
+}
 
 pub const ALLOWED_EDITORS: &[&str] = &[
     "code",
@@ -314,6 +356,7 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     [Console]::Out.Write($dlg.SelectedPath)
 }"#;
         let mut cmd = Command::new("powershell.exe");
+        apply_no_window(&mut cmd);
         cmd.args([
             "-NoProfile",
             "-NonInteractive",
@@ -503,6 +546,7 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     }
 }"#;
         let mut cmd = Command::new("powershell.exe");
+        apply_no_window(&mut cmd);
         cmd.args([
             "-NoProfile",
             "-NonInteractive",
@@ -640,7 +684,9 @@ pub fn open_in_external_editor(
     let spawn_result = match spawn_result {
         Ok(child) => Ok(child),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            Command::new(format!("{chosen}.cmd"))
+            let mut fallback = Command::new(format!("{chosen}.cmd"));
+            apply_no_window(&mut fallback);
+            fallback
                 .arg(&resolved)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -825,7 +871,9 @@ $n.Visible = $true
 $n.ShowBalloonTip(4000)
 Start-Sleep -Milliseconds 300
 $n.Dispose()"#;
-        match Command::new("powershell.exe")
+        let mut cmd = Command::new("powershell.exe");
+        apply_no_window(&mut cmd);
+        match cmd
             .args(["-NoProfile", "-NonInteractive", "-Command", PS_SCRIPT])
             .env("HARPIA_NOTIFY_TITLE", &clean_title)
             .env("HARPIA_NOTIFY_BODY", &clean_body)
@@ -947,7 +995,9 @@ if ($null -ne $img) {
     $ms.Dispose()
     $img.Dispose()
 }"#;
-        let Ok(output) = Command::new("powershell.exe")
+        let mut cmd = Command::new("powershell.exe");
+        apply_no_window(&mut cmd);
+        let Ok(output) = cmd
             .args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -975,6 +1025,822 @@ if ($null -ne $img) {
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         Ok(None)
+    }
+}
+
+fn cli_binary_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "harpia.exe"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "harpia"
+    }
+}
+
+fn is_usable_cli_binary(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() == 0 {
+        return false;
+    }
+    if meta.len() <= 512
+        && let Ok(bytes) = std::fs::read(path)
+        && bytes
+            .windows(DEV_SIDECAR_PLACEHOLDER_MARKER.len())
+            .any(|w| w == DEV_SIDECAR_PLACEHOLDER_MARKER)
+    {
+        return false;
+    }
+    true
+}
+
+pub fn find_bundled_cli(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    let bin_name = cli_binary_name();
+    let mut candidates = Vec::new();
+
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        candidates.push(exe_dir.join(bin_name));
+        candidates.push(exe_dir.join("binaries").join(bin_name));
+    }
+
+    if let Some(res_dir) = resource_dir {
+        candidates.push(res_dir.join(bin_name));
+        candidates.push(res_dir.join("binaries").join(bin_name));
+    }
+
+    for candidate in candidates {
+        if is_usable_cli_binary(&candidate) {
+            return Some(std::fs::canonicalize(&candidate).unwrap_or(candidate));
+        }
+    }
+    None
+}
+
+fn resolve_home_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("USERPROFILE").map(PathBuf::from)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var_os("HOME").map(PathBuf::from)
+    }
+}
+
+fn default_cli_install_candidates() -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut out = vec![PathBuf::from("/usr/local/bin/harpia")];
+        if let Some(home) = resolve_home_dir() {
+            out.push(home.join(".local").join("bin").join("harpia"));
+        }
+        out
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let mut out = Vec::new();
+        if let Some(home) = resolve_home_dir() {
+            out.push(home.join(".local").join("bin").join("harpia"));
+        }
+        out
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut out = Vec::new();
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            out.push(
+                PathBuf::from(local_app_data)
+                    .join("Harpia")
+                    .join("bin")
+                    .join("harpia.exe"),
+            );
+        } else if let Some(home) = resolve_home_dir() {
+            out.push(
+                home.join("AppData")
+                    .join("Local")
+                    .join("Harpia")
+                    .join("bin")
+                    .join("harpia.exe"),
+            );
+        }
+        out
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        Vec::new()
+    }
+}
+
+fn normalize_dir_for_compare(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
+fn is_dir_in_path_env(dir: &Path, path_env: Option<&std::ffi::OsStr>) -> bool {
+    let Some(raw) = path_env else {
+        return false;
+    };
+    let target = normalize_dir_for_compare(dir);
+    for entry in std::env::split_paths(raw) {
+        if entry.as_os_str().is_empty() {
+            continue;
+        }
+        let normalized = normalize_dir_for_compare(&entry);
+        #[cfg(target_os = "windows")]
+        {
+            if normalized
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&target.to_string_lossy())
+            {
+                return true;
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if normalized == target {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn files_equal(a: &Path, b: &Path) -> bool {
+    let (Ok(meta_a), Ok(meta_b)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+        return false;
+    };
+    if meta_a.len() != meta_b.len() {
+        return false;
+    }
+    let (Ok(mut file_a), Ok(mut file_b)) = (File::open(a), File::open(b)) else {
+        return false;
+    };
+    let mut buf_a = [0u8; 16 * 1024];
+    let mut buf_b = [0u8; 16 * 1024];
+    loop {
+        let Ok(n_a) = file_a.read(&mut buf_a) else {
+            return false;
+        };
+        let Ok(n_b) = file_b.read(&mut buf_b) else {
+            return false;
+        };
+        if n_a != n_b || buf_a[..n_a] != buf_b[..n_b] {
+            return false;
+        }
+        if n_a == 0 {
+            return true;
+        }
+    }
+}
+
+fn probe_cli_version_raw(bin: &Path) -> Option<String> {
+    let mut cmd = Command::new(bin);
+    apply_no_window(&mut cmd);
+    let output = cmd
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text.lines().next()?.trim();
+    if line.is_empty() {
+        None
+    } else {
+        Some(line.to_owned())
+    }
+}
+
+fn parse_cli_version_line(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("harpia ")
+        .or_else(|| trimmed.strip_prefix("Harpia "))
+    {
+        let ver = rest.split_whitespace().next().unwrap_or("").trim();
+        if !ver.is_empty() {
+            return Some(ver.to_owned());
+        }
+    }
+    Some(trimmed.to_owned())
+}
+
+fn is_harpia_managed_cli(install_path: &Path, bundled_path: Option<&Path>) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(install_path) else {
+        return false;
+    };
+    if meta.is_dir() {
+        return false;
+    }
+
+    if meta.file_type().is_symlink() {
+        let Ok(target) = std::fs::read_link(install_path) else {
+            return false;
+        };
+        if let Some(bundled) = bundled_path {
+            let resolved_target = if target.is_absolute() {
+                target.clone()
+            } else if let Some(parent) = install_path.parent() {
+                parent.join(&target)
+            } else {
+                target.clone()
+            };
+            let canon_target = std::fs::canonicalize(&resolved_target).unwrap_or(resolved_target);
+            let canon_bundled =
+                std::fs::canonicalize(bundled).unwrap_or_else(|_| bundled.to_path_buf());
+            if canon_target == canon_bundled {
+                return true;
+            }
+        }
+        let target_lower = target.to_string_lossy().to_ascii_lowercase();
+        let file_name_matches = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.to_ascii_lowercase().starts_with("harpia"));
+        return file_name_matches || target_lower.contains("harpia");
+    }
+
+    if meta.is_file() {
+        if let Some(bundled) = bundled_path
+            && files_equal(install_path, bundled)
+        {
+            return true;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let in_harpia_bin = install_path
+                .parent()
+                .and_then(|p| p.file_name())
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("bin"))
+                && install_path
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(|p| p.file_name())
+                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("Harpia"));
+            if in_harpia_bin {
+                return true;
+            }
+        }
+        if let Some(raw_ver) = probe_cli_version_raw(install_path)
+            && raw_ver.to_ascii_lowercase().starts_with("harpia ")
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn cli_status_with_paths(
+    bundled_path: Option<&Path>,
+    candidates: &[PathBuf],
+    path_env: Option<&std::ffi::OsStr>,
+) -> CliStatus {
+    let bundled_str = bundled_path.map(|p| p.to_string_lossy().into_owned());
+    let existing = candidates
+        .iter()
+        .find(|p| std::fs::symlink_metadata(p).is_ok());
+
+    let Some(installed) = existing else {
+        let on_path = candidates
+            .iter()
+            .filter_map(|p| p.parent())
+            .any(|dir| is_dir_in_path_env(dir, path_env));
+        return CliStatus {
+            state: "not_installed",
+            installed_path: None,
+            bundled_path: bundled_str,
+            on_path,
+            version: None,
+        };
+    };
+
+    let on_path = installed
+        .parent()
+        .is_some_and(|dir| is_dir_in_path_env(dir, path_env));
+
+    let Ok(meta) = std::fs::symlink_metadata(installed) else {
+        return CliStatus {
+            state: "not_installed",
+            installed_path: None,
+            bundled_path: bundled_str,
+            on_path,
+            version: None,
+        };
+    };
+
+    let state = if meta.file_type().is_symlink() {
+        if !installed.exists() {
+            "outdated"
+        } else if let Some(bundled) = bundled_path {
+            let canon_installed =
+                std::fs::canonicalize(installed).unwrap_or_else(|_| installed.to_path_buf());
+            let canon_bundled =
+                std::fs::canonicalize(bundled).unwrap_or_else(|_| bundled.to_path_buf());
+            if canon_installed == canon_bundled {
+                "installed"
+            } else {
+                "outdated"
+            }
+        } else {
+            "installed"
+        }
+    } else if meta.is_file() {
+        if let Some(bundled) = bundled_path {
+            if files_equal(installed, bundled) {
+                "installed"
+            } else {
+                "outdated"
+            }
+        } else {
+            "installed"
+        }
+    } else {
+        "outdated"
+    };
+
+    let version = if installed.is_file() {
+        probe_cli_version_raw(installed)
+            .as_deref()
+            .and_then(parse_cli_version_line)
+    } else {
+        None
+    };
+
+    CliStatus {
+        state,
+        installed_path: Some(installed.to_string_lossy().into_owned()),
+        bundled_path: bundled_str,
+        on_path,
+        version,
+    }
+}
+
+fn cli_install_with_paths(
+    bundled_path: Option<&Path>,
+    candidates: &[PathBuf],
+    path_env: Option<&std::ffi::OsStr>,
+) -> Result<CliStatus, String> {
+    let bundled = bundled_path.ok_or_else(|| {
+        "bundled harpia CLI binary was not found next to the application".to_owned()
+    })?;
+    if !is_usable_cli_binary(bundled) {
+        return Err(format!(
+            "bundled harpia CLI binary is unavailable at {}",
+            bundled.display()
+        ));
+    }
+    if candidates.is_empty() {
+        return Err(
+            "no supported CLI install directory could be resolved for this platform".to_owned(),
+        );
+    }
+
+    let mut last_perm_err: Option<String> = None;
+
+    for target in candidates {
+        if let Ok(meta) = std::fs::symlink_metadata(target) {
+            if meta.is_dir() {
+                return Err(format!(
+                    "refusing to overwrite directory at {}",
+                    target.display()
+                ));
+            }
+            if !is_harpia_managed_cli(target, Some(bundled)) {
+                return Err(format!(
+                    "refusing to overwrite existing non-Harpia file at {}",
+                    target.display()
+                ));
+            }
+        }
+
+        let Some(parent) = target.parent() else {
+            continue;
+        };
+        if let Err(err) = std::fs::create_dir_all(parent) {
+            if err.kind() == std::io::ErrorKind::PermissionDenied {
+                last_perm_err = Some(format!(
+                    "permission denied creating {}: {err}",
+                    parent.display()
+                ));
+                continue;
+            }
+            return Err(format!(
+                "failed to create CLI install directory {}: {err}",
+                parent.display()
+            ));
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            let _ = std::fs::set_permissions(bundled, std::fs::Permissions::from_mode(0o755));
+            let tmp = parent.join(format!(".harpia-cli-tmp-{}", uuid::Uuid::new_v4()));
+            if let Err(err) = symlink(bundled, &tmp) {
+                if err.kind() == std::io::ErrorKind::PermissionDenied {
+                    last_perm_err = Some(format!(
+                        "permission denied writing to {}: {err}",
+                        parent.display()
+                    ));
+                    continue;
+                }
+                return Err(format!(
+                    "failed to create symlink in {}: {err}",
+                    parent.display()
+                ));
+            }
+            if let Err(err) = std::fs::rename(&tmp, target) {
+                let _ = std::fs::remove_file(&tmp);
+                if err.kind() == std::io::ErrorKind::PermissionDenied {
+                    last_perm_err = Some(format!(
+                        "permission denied installing {}: {err}",
+                        target.display()
+                    ));
+                    continue;
+                }
+                return Err(format!(
+                    "failed to install CLI symlink at {}: {err}",
+                    target.display()
+                ));
+            }
+            return Ok(cli_status_with_paths(Some(bundled), candidates, path_env));
+        }
+
+        #[cfg(windows)]
+        {
+            let tmp = parent.join(format!(".harpia-cli-tmp-{}.exe", uuid::Uuid::new_v4()));
+            if let Err(err) = std::fs::copy(bundled, &tmp) {
+                if err.kind() == std::io::ErrorKind::PermissionDenied {
+                    last_perm_err = Some(format!(
+                        "permission denied writing to {}: {err}",
+                        parent.display()
+                    ));
+                    continue;
+                }
+                return Err(format!(
+                    "failed to copy CLI binary to {}: {err}",
+                    parent.display()
+                ));
+            }
+            if target.exists() {
+                let _ = std::fs::remove_file(target);
+            }
+            if let Err(err) = std::fs::rename(&tmp, target) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!(
+                    "failed to install CLI binary at {}: {err}",
+                    target.display()
+                ));
+            }
+            return Ok(cli_status_with_paths(Some(bundled), candidates, path_env));
+        }
+    }
+
+    Err(last_perm_err.unwrap_or_else(|| {
+        "failed to install harpia CLI into any candidate bin directory".to_owned()
+    }))
+}
+
+fn cli_remove_with_paths(
+    bundled_path: Option<&Path>,
+    candidates: &[PathBuf],
+    path_env: Option<&std::ffi::OsStr>,
+) -> Result<CliStatus, String> {
+    for target in candidates {
+        if std::fs::symlink_metadata(target).is_err() {
+            continue;
+        }
+        if !is_harpia_managed_cli(target, bundled_path) {
+            return Err(format!(
+                "refusing to remove non-Harpia file at {}",
+                target.display()
+            ));
+        }
+        std::fs::remove_file(target)
+            .map_err(|err| format!("failed to remove CLI at {}: {err}", target.display()))?;
+    }
+    Ok(cli_status_with_paths(bundled_path, candidates, path_env))
+}
+
+pub fn cli_status(resource_dir: Option<&Path>) -> Result<CliStatus, String> {
+    let bundled = find_bundled_cli(resource_dir);
+    let candidates = default_cli_install_candidates();
+    let path_env = std::env::var_os("PATH");
+    Ok(cli_status_with_paths(
+        bundled.as_deref(),
+        &candidates,
+        path_env.as_deref(),
+    ))
+}
+
+pub fn cli_install(resource_dir: Option<&Path>) -> Result<CliStatus, String> {
+    let bundled = find_bundled_cli(resource_dir);
+    let candidates = default_cli_install_candidates();
+    let path_env = std::env::var_os("PATH");
+    cli_install_with_paths(bundled.as_deref(), &candidates, path_env.as_deref())
+}
+
+pub fn cli_remove(resource_dir: Option<&Path>) -> Result<CliStatus, String> {
+    let bundled = find_bundled_cli(resource_dir);
+    let candidates = default_cli_install_candidates();
+    let path_env = std::env::var_os("PATH");
+    cli_remove_with_paths(bundled.as_deref(), &candidates, path_env.as_deref())
+}
+
+pub fn normalize_and_sort_fonts<I: IntoIterator<Item = String>>(families: I) -> Vec<String> {
+    let mut deduped: BTreeMap<String, String> = BTreeMap::new();
+    for raw in families {
+        let cleaned = raw
+            .replace("\\,", ",")
+            .replace("\\:", ":")
+            .trim()
+            .trim_matches('"')
+            .trim()
+            .to_owned();
+        if cleaned.is_empty() || cleaned.starts_with('.') {
+            continue;
+        }
+        let key = cleaned.to_ascii_lowercase();
+        deduped.entry(key).or_insert(cleaned);
+    }
+    deduped.into_values().collect()
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub fn parse_fc_list_output(stdout: &str) -> Vec<String> {
+    let mut families = Vec::new();
+    for line in stdout.lines() {
+        for part in line.split(',') {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() {
+                families.push(trimmed.to_owned());
+            }
+        }
+    }
+    normalize_and_sort_fonts(families)
+}
+
+fn read_u16_be(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice = bytes.get(offset..offset + 2)?;
+    Some(u16::from_be_bytes([slice[0], slice[1]]))
+}
+
+fn read_u32_be(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset + 4)?;
+    Some(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn parse_sfnt_name_table(file: &mut File, sfnt_offset: u64) -> Option<String> {
+    file.seek(SeekFrom::Start(sfnt_offset)).ok()?;
+    let mut hdr = [0u8; 12];
+    file.read_exact(&mut hdr).ok()?;
+    let num_tables = read_u16_be(&hdr, 4)? as usize;
+    if num_tables == 0 || num_tables > 256 {
+        return None;
+    }
+
+    let mut dir_buf = vec![0u8; num_tables * 16];
+    file.read_exact(&mut dir_buf).ok()?;
+
+    let mut name_table: Option<(u64, usize)> = None;
+    for i in 0..num_tables {
+        let rec = &dir_buf[i * 16..(i + 1) * 16];
+        if &rec[0..4] == b"name" {
+            let offset = read_u32_be(rec, 8)? as u64;
+            let length = read_u32_be(rec, 12)? as usize;
+            if (6..=512 * 1024).contains(&length) {
+                name_table = Some((offset, length));
+            }
+            break;
+        }
+    }
+    let (name_offset, name_len) = name_table?;
+
+    file.seek(SeekFrom::Start(name_offset)).ok()?;
+    let mut table = vec![0u8; name_len];
+    file.read_exact(&mut table).ok()?;
+
+    let count = read_u16_be(&table, 2)? as usize;
+    let string_storage = read_u16_be(&table, 4)? as usize;
+
+    let mut best: Option<(u8, String)> = None;
+    for i in 0..count {
+        let rec_off = 6 + i * 12;
+        if rec_off + 12 > table.len() {
+            break;
+        }
+        let platform_id = read_u16_be(&table, rec_off)?;
+        let encoding_id = read_u16_be(&table, rec_off + 2)?;
+        let language_id = read_u16_be(&table, rec_off + 4)?;
+        let name_id = read_u16_be(&table, rec_off + 6)?;
+        let len = read_u16_be(&table, rec_off + 8)? as usize;
+        let off = read_u16_be(&table, rec_off + 10)? as usize;
+
+        if name_id != 16 && name_id != 1 {
+            continue;
+        }
+        let start = string_storage.checked_add(off)?;
+        let end = start.checked_add(len)?;
+        let raw = table.get(start..end)?;
+
+        let decoded = if platform_id == 3 || platform_id == 0 {
+            if raw.len() % 2 != 0 {
+                continue;
+            }
+            let units: Vec<u16> = raw
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_be_bytes(*c))
+                .collect();
+            String::from_utf16(&units).ok()?
+        } else if platform_id == 1 && encoding_id == 0 {
+            raw.iter()
+                .filter(|b| b.is_ascii() && !b.is_ascii_control())
+                .map(|b| *b as char)
+                .collect()
+        } else {
+            continue;
+        };
+
+        let trimmed = decoded.trim().to_owned();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let is_english = (platform_id == 3 && language_id == 0x0409)
+            || (platform_id == 1 && language_id == 0)
+            || platform_id == 0;
+        let score = match (name_id == 16, is_english) {
+            (true, true) => 4,
+            (true, false) => 3,
+            (false, true) => 2,
+            (false, false) => 1,
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(best_score, _)| score > *best_score)
+        {
+            best = Some((score, trimmed));
+        }
+    }
+
+    best.map(|(_, s)| s)
+}
+
+fn extract_font_families_from_file(path: &Path) -> Vec<String> {
+    let mut families = Vec::new();
+    if let Ok(mut file) = File::open(path) {
+        let mut magic = [0u8; 12];
+        if file.read_exact(&mut magic).is_ok() {
+            if &magic[0..4] == b"ttcf" {
+                let num_fonts = read_u32_be(&magic, 8).unwrap_or(0).min(16) as usize;
+                let mut offsets_buf = vec![0u8; num_fonts * 4];
+                if file.read_exact(&mut offsets_buf).is_ok() {
+                    for i in 0..num_fonts {
+                        if let Some(off) = read_u32_be(&offsets_buf, i * 4)
+                            && let Some(name) = parse_sfnt_name_table(&mut file, off as u64)
+                        {
+                            families.push(name);
+                        }
+                    }
+                }
+            } else if matches!(
+                &magic[0..4],
+                b"\x00\x01\x00\x00" | b"OTTO" | b"true" | b"typ1"
+            ) && let Some(name) = parse_sfnt_name_table(&mut file, 0)
+            {
+                families.push(name);
+            }
+        }
+    }
+
+    if families.is_empty()
+        && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+    {
+        let fallback = clean_font_filename_stem(stem);
+        if !fallback.is_empty() {
+            families.push(fallback);
+        }
+    }
+    families
+}
+
+fn clean_font_filename_stem(stem: &str) -> String {
+    let base = stem.split('-').next().unwrap_or(stem).replace('_', " ");
+    base.trim().to_owned()
+}
+
+fn scan_font_dir_recursive(dir: &Path, depth: usize, out: &mut Vec<String>) {
+    if depth == 0 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            scan_font_dir_recursive(&path, depth - 1, out);
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "ttf" | "otf" | "ttc" | "otc" | "dfont"
+        ) {
+            out.extend(extract_font_families_from_file(&path));
+        }
+    }
+}
+
+fn scan_font_dirs(dirs: &[PathBuf]) -> Vec<String> {
+    let mut raw = Vec::new();
+    for dir in dirs {
+        if dir.is_dir() {
+            scan_font_dir_recursive(dir, 4, &mut raw);
+        }
+    }
+    normalize_and_sort_fonts(raw)
+}
+
+pub fn list_system_fonts() -> Result<Vec<String>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut cmd = Command::new("fc-list");
+        apply_no_window(&mut cmd);
+        if let Ok(output) = cmd
+            .args([":", "family"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            && output.status.success()
+        {
+            let parsed = parse_fc_list_output(&String::from_utf8_lossy(&output.stdout));
+            if !parsed.is_empty() {
+                return Ok(parsed);
+            }
+        }
+        let mut dirs = vec![
+            PathBuf::from("/usr/share/fonts"),
+            PathBuf::from("/usr/local/share/fonts"),
+        ];
+        if let Some(home) = resolve_home_dir() {
+            dirs.push(home.join(".local").join("share").join("fonts"));
+            dirs.push(home.join(".fonts"));
+        }
+        Ok(scan_font_dirs(&dirs))
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut dirs = vec![
+            PathBuf::from("/System/Library/Fonts"),
+            PathBuf::from("/Library/Fonts"),
+        ];
+        if let Some(home) = resolve_home_dir() {
+            dirs.push(home.join("Library").join("Fonts"));
+        }
+        Ok(scan_font_dirs(&dirs))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut dirs = Vec::new();
+        if let Some(windir) = std::env::var_os("WINDIR") {
+            dirs.push(PathBuf::from(windir).join("Fonts"));
+        } else {
+            dirs.push(PathBuf::from(r"C:\Windows\Fonts"));
+        }
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(
+                PathBuf::from(local_app_data)
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Fonts"),
+            );
+        }
+        Ok(scan_font_dirs(&dirs))
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        Ok(Vec::new())
     }
 }
 
@@ -1047,5 +1913,193 @@ mod tests {
             trim_trailing_slash("/Users/dev/project/\n"),
             "/Users/dev/project"
         );
+    }
+
+    #[test]
+    fn app_info_reports_cargo_version_and_target_metadata() {
+        let info = app_info();
+        assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(info.platform, std::env::consts::OS);
+        assert_eq!(info.arch, std::env::consts::ARCH);
+    }
+
+    #[test]
+    fn cli_version_parser_extracts_semver_token() {
+        assert_eq!(
+            parse_cli_version_line("harpia 0.1.0"),
+            Some("0.1.0".to_owned())
+        );
+        assert_eq!(
+            parse_cli_version_line("harpia 0.2.3-preview.1 (abc123)\n"),
+            Some("0.2.3-preview.1".to_owned())
+        );
+        assert_eq!(parse_cli_version_line("   "), None);
+    }
+
+    #[test]
+    fn dev_sidecar_placeholder_is_not_treated_as_usable_cli()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("harpia-placeholder-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let placeholder = dir.join("harpia");
+        std::fs::write(
+            &placeholder,
+            b"#!/bin/sh\n# HARPIA_DEV_SIDECAR_PLACEHOLDER\nexit 1\n",
+        )?;
+        assert!(!is_usable_cli_binary(&placeholder));
+
+        let real_bin = dir.join("harpia-real");
+        std::fs::write(&real_bin, b"#!/bin/sh\necho 'harpia 0.1.0'\n")?;
+        assert!(is_usable_cli_binary(&real_bin));
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_install_status_outdated_and_remove_lifecycle() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = std::env::temp_dir().join(format!("harpia-cli-test-{}", uuid::Uuid::new_v4()));
+        let bundle_dir = root.join("bundle");
+        let bin_dir = root.join("bin");
+        std::fs::create_dir_all(&bundle_dir)?;
+
+        let bundled = bundle_dir.join("harpia");
+        std::fs::write(&bundled, b"#!/bin/sh\necho 'harpia 0.9.1'\n")?;
+        std::fs::set_permissions(&bundled, std::fs::Permissions::from_mode(0o755))?;
+
+        let target = bin_dir.join("harpia");
+        let candidates = vec![target.clone()];
+        let path_env = std::ffi::OsString::from(bin_dir.as_os_str());
+
+        let initial = cli_status_with_paths(Some(&bundled), &candidates, Some(&path_env));
+        assert_eq!(initial.state, "not_installed");
+        assert!(initial.installed_path.is_none());
+        assert!(initial.bundled_path.is_some());
+
+        let installed = cli_install_with_paths(Some(&bundled), &candidates, Some(&path_env))?;
+        assert_eq!(installed.state, "installed");
+        assert_eq!(
+            installed.installed_path.as_deref(),
+            Some(target.to_string_lossy().as_ref())
+        );
+        assert!(installed.on_path);
+        assert_eq!(installed.version.as_deref(), Some("0.9.1"));
+
+        let off_path = cli_status_with_paths(
+            Some(&bundled),
+            &candidates,
+            Some(std::ffi::OsStr::new("/nowhere")),
+        );
+        assert!(!off_path.on_path);
+
+        // Pointing symlink to an older Harpia binary marks status as outdated.
+        let older_bundled = bundle_dir.join("harpia-old");
+        std::fs::write(&older_bundled, b"#!/bin/sh\necho 'harpia 0.8.0'\n")?;
+        std::fs::set_permissions(&older_bundled, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::remove_file(&target)?;
+        symlink(&older_bundled, &target)?;
+
+        let outdated = cli_status_with_paths(Some(&bundled), &candidates, Some(&path_env));
+        assert_eq!(outdated.state, "outdated");
+        assert_eq!(outdated.version.as_deref(), Some("0.8.0"));
+
+        // Re-install replaces outdated Harpia symlink cleanly.
+        let updated = cli_install_with_paths(Some(&bundled), &candidates, Some(&path_env))?;
+        assert_eq!(updated.state, "installed");
+        assert_eq!(updated.version.as_deref(), Some("0.9.1"));
+
+        // Remove cleans up Harpia-managed symlink.
+        let removed = cli_remove_with_paths(Some(&bundled), &candidates, Some(&path_env))?;
+        assert_eq!(removed.state, "not_installed");
+        assert!(removed.installed_path.is_none());
+        assert!(!target.exists());
+
+        // Negative control: refuse to overwrite or remove a non-Harpia file.
+        std::fs::write(&target, b"#!/bin/sh\necho 'unrelated tool 1.0'\n")?;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))?;
+        assert!(cli_install_with_paths(Some(&bundled), &candidates, Some(&path_env)).is_err());
+        assert!(cli_remove_with_paths(Some(&bundled), &candidates, Some(&path_env)).is_err());
+        assert!(target.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn parse_fc_list_output_deduplicates_sorts_and_filters_hidden_fonts() {
+        let sample = "\
+DejaVu Sans Mono,DejaVu Sans Mono Book
+JetBrains Mono
+.SF NS Mono
+jetbrains mono
+Fira Code, Fira Code Retina
+";
+        let fonts = parse_fc_list_output(sample);
+        assert_eq!(
+            fonts,
+            vec![
+                "DejaVu Sans Mono",
+                "DejaVu Sans Mono Book",
+                "Fira Code",
+                "Fira Code Retina",
+                "JetBrains Mono",
+            ]
+        );
+    }
+
+    #[test]
+    fn sfnt_name_table_parser_extracts_utf16_family_name() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = std::env::temp_dir().join(format!("harpia-font-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let font_path = dir.join("Synthetic-Regular.ttf");
+
+        // Build a minimal valid SFNT file containing only a `name` table with Windows UTF-16BE family "JetBrains Mono".
+        let family_utf16: Vec<u8> = "JetBrains Mono"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        let string_offset: u16 = 6 + 12; // name header (6) + 1 NameRecord (12)
+        let mut name_table = Vec::new();
+        name_table.extend_from_slice(&0u16.to_be_bytes()); // format 0
+        name_table.extend_from_slice(&1u16.to_be_bytes()); // count = 1
+        name_table.extend_from_slice(&string_offset.to_be_bytes());
+        name_table.extend_from_slice(&3u16.to_be_bytes()); // platformID = Windows
+        name_table.extend_from_slice(&1u16.to_be_bytes()); // encodingID = Unicode BMP
+        name_table.extend_from_slice(&0x0409u16.to_be_bytes()); // languageID = en-US
+        name_table.extend_from_slice(&1u16.to_be_bytes()); // nameID = Font Family
+        name_table.extend_from_slice(&(family_utf16.len() as u16).to_be_bytes());
+        name_table.extend_from_slice(&0u16.to_be_bytes()); // offset within string storage
+        name_table.extend_from_slice(&family_utf16);
+
+        let name_table_offset: u32 = 12 + 16; // offset table (12) + 1 table record (16)
+        let mut sfnt = Vec::new();
+        sfnt.extend_from_slice(b"\x00\x01\x00\x00"); // TrueType sfntVersion
+        sfnt.extend_from_slice(&1u16.to_be_bytes()); // numTables = 1
+        sfnt.extend_from_slice(&[0u8; 6]); // searchRange/entrySelector/rangeShift
+        sfnt.extend_from_slice(b"name");
+        sfnt.extend_from_slice(&0u32.to_be_bytes()); // checksum
+        sfnt.extend_from_slice(&name_table_offset.to_be_bytes());
+        sfnt.extend_from_slice(&(name_table.len() as u32).to_be_bytes());
+        sfnt.extend_from_slice(&name_table);
+
+        std::fs::write(&font_path, &sfnt)?;
+        let extracted = extract_font_families_from_file(&font_path);
+        assert_eq!(extracted, vec!["JetBrains Mono"]);
+
+        // Non-SFNT file falls back cleanly to cleaned filename stem.
+        let fallback_path = dir.join("Cascadia_Mono-Regular.otf");
+        std::fs::write(&fallback_path, b"not-sfnt")?;
+        assert_eq!(
+            extract_font_families_from_file(&fallback_path),
+            vec!["Cascadia Mono"]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

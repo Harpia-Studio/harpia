@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -7,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use harpia_protocol::{AddApiKeyParams, ApiKeyAttachMode, ApiKeyMeta};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::sealing::{
     HostSecretStore, SealingError, VaultDomain, check_regular_file_present, write_atomic_owner_only,
@@ -182,11 +184,236 @@ pub fn build_gateway_child_env(
     ]
 }
 
+fn default_scope_str() -> String {
+    "global".to_owned()
+}
+
+fn normalize_relative_folder_path(raw: Option<&str>) -> Result<Option<String>, ApiKeyError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.chars().any(char::is_control)
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || (trimmed.len() >= 2 && trimmed.as_bytes()[1] == b':')
+    {
+        return Err(ApiKeyError::InvalidArg(format!(
+            "folder_path must be a relative path without control characters: '{trimmed}'"
+        )));
+    }
+    let norm = trimmed.replace('\\', "/");
+    let mut parts = Vec::new();
+    for seg in norm.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(ApiKeyError::InvalidArg(format!(
+                "folder_path cannot contain parent traversal '..': '{trimmed}'"
+            )));
+        }
+        parts.push(seg);
+    }
+    if parts.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(parts.join("/")))
+    }
+}
+
+fn normalize_api_key_scope(
+    scope: Option<&str>,
+    project_id: Option<&str>,
+    folder_path: Option<&str>,
+) -> Result<(String, Option<String>, Option<String>), ApiKeyError> {
+    let scope_norm = scope
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(default_scope_str);
+    let clean_project = project_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let clean_folder = normalize_relative_folder_path(folder_path)?;
+
+    match scope_norm.as_str() {
+        "global" => Ok(("global".to_owned(), None, None)),
+        "project" => {
+            if clean_project.is_none() {
+                return Err(ApiKeyError::InvalidArg(
+                    "project_id is required when scope is 'project'".to_owned(),
+                ));
+            }
+            Ok(("project".to_owned(), clean_project, None))
+        }
+        "folder" => {
+            if clean_folder.is_none() {
+                return Err(ApiKeyError::InvalidArg(
+                    "folder_path is required when scope is 'folder'".to_owned(),
+                ));
+            }
+            Ok(("folder".to_owned(), clean_project, clean_folder))
+        }
+        other => Err(ApiKeyError::InvalidArg(format!(
+            "unsupported scope '{other}' (expected 'global', 'project', or 'folder')"
+        ))),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKeyRecord {
+    #[serde(flatten)]
+    pub meta: ApiKeyMeta,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub service: Option<String>,
+    #[serde(default = "default_scope_str")]
+    pub scope: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub folder_path: Option<String>,
+    #[serde(default)]
+    pub env_allowed: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddApiKeyWithMetaParams {
+    #[serde(flatten)]
+    pub base: AddApiKeyParams,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub service: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub folder_path: Option<String>,
+    #[serde(default)]
+    pub env_allowed: Option<bool>,
+}
+
+impl fmt::Debug for AddApiKeyWithMetaParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AddApiKeyWithMetaParams")
+            .field("base", &self.base)
+            .field("description", &self.description)
+            .field("service", &self.service)
+            .field("scope", &self.scope)
+            .field("project_id", &self.project_id)
+            .field("folder_path", &self.folder_path)
+            .field("env_allowed", &self.env_allowed)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateApiKeyParams {
+    pub id_or_name: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub env_var: Option<String>,
+    #[serde(default)]
+    pub new_secret: Option<String>,
+    #[serde(default)]
+    pub allowed_hosts: Option<Vec<String>>,
+    #[serde(default)]
+    pub allowed_methods: Option<Vec<String>>,
+    #[serde(default)]
+    pub attach_mode: Option<ApiKeyAttachMode>,
+    #[serde(default)]
+    pub attach_name: Option<String>,
+    #[serde(default)]
+    pub attach_prefix: Option<Option<String>>,
+    #[serde(default)]
+    pub daily_limit: Option<u32>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub service: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub folder_path: Option<String>,
+    #[serde(default)]
+    pub env_allowed: Option<bool>,
+}
+
+impl fmt::Debug for UpdateApiKeyParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpdateApiKeyParams")
+            .field("id_or_name", &self.id_or_name)
+            .field("name", &self.name)
+            .field("env_var", &self.env_var)
+            .field(
+                "new_secret",
+                &self.new_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("allowed_hosts", &self.allowed_hosts)
+            .field("allowed_methods", &self.allowed_methods)
+            .field("attach_mode", &self.attach_mode)
+            .field("attach_name", &self.attach_name)
+            .field("attach_prefix", &self.attach_prefix)
+            .field("daily_limit", &self.daily_limit)
+            .field("description", &self.description)
+            .field("service", &self.service)
+            .field("scope", &self.scope)
+            .field("project_id", &self.project_id)
+            .field("folder_path", &self.folder_path)
+            .field("env_allowed", &self.env_allowed)
+            .finish()
+    }
+}
+
+impl Drop for UpdateApiKeyParams {
+    fn drop(&mut self) {
+        if let Some(ref mut secret) = self.new_secret {
+            secret.zeroize();
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredApiKey {
     meta: ApiKeyMeta,
     sealed_value: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    service: Option<String>,
+    #[serde(default = "default_scope_str")]
+    scope: String,
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    folder_path: Option<String>,
+    #[serde(default)]
+    env_allowed: bool,
+}
+
+impl StoredApiKey {
+    fn to_record(&self) -> ApiKeyRecord {
+        ApiKeyRecord {
+            meta: self.meta.clone(),
+            description: self.description.clone(),
+            service: self.service.clone(),
+            scope: self.scope.clone(),
+            project_id: self.project_id.clone(),
+            folder_path: self.folder_path.clone(),
+            env_allowed: self.env_allowed,
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -246,8 +473,24 @@ impl ApiKeyStore {
     }
 
     pub fn add_key(&self, params: AddApiKeyParams) -> Result<ApiKeyMeta, ApiKeyError> {
-        let name = params.name.trim().to_owned();
-        let env_var = params.env_var.trim().to_owned();
+        let record = self.add_key_with_metadata(AddApiKeyWithMetaParams {
+            base: params,
+            description: None,
+            service: None,
+            scope: None,
+            project_id: None,
+            folder_path: None,
+            env_allowed: None,
+        })?;
+        Ok(record.meta)
+    }
+
+    pub fn add_key_with_metadata(
+        &self,
+        params: AddApiKeyWithMetaParams,
+    ) -> Result<ApiKeyRecord, ApiKeyError> {
+        let name = params.base.name.trim().to_owned();
+        let env_var = params.base.env_var.trim().to_owned();
         if name.is_empty()
             || env_var.is_empty()
             || !env_var
@@ -258,21 +501,22 @@ impl ApiKeyStore {
                 "name and valid ASCII env_var are required".to_owned(),
             ));
         }
-        if params.secret_value.trim().is_empty() {
+        if params.base.secret_value.trim().is_empty() {
             return Err(ApiKeyError::InvalidArg(
                 "secret_value cannot be empty".to_owned(),
             ));
         }
-        if params.allowed_hosts.is_empty() {
+        if params.base.allowed_hosts.is_empty() {
             return Err(ApiKeyError::InvalidArg(
                 "at least one allowed_host is required".to_owned(),
             ));
         }
-        let mut allowed_hosts = Vec::with_capacity(params.allowed_hosts.len());
-        for h in &params.allowed_hosts {
+        let mut allowed_hosts = Vec::with_capacity(params.base.allowed_hosts.len());
+        for h in &params.base.allowed_hosts {
             allowed_hosts.push(validate_allowed_host(h)?);
         }
         let raw_methods = params
+            .base
             .allowed_methods
             .clone()
             .unwrap_or_else(|| vec!["GET".to_owned(), "POST".to_owned()]);
@@ -292,12 +536,16 @@ impl ApiKeyStore {
             ));
         }
 
-        let attach_mode = params.attach_mode.unwrap_or(ApiKeyAttachMode::Header);
+        let attach_mode = params.base.attach_mode.unwrap_or(ApiKeyAttachMode::Header);
         let attach_name = validate_http_token(
-            params.attach_name.as_deref().unwrap_or("Authorization"),
+            params
+                .base
+                .attach_name
+                .as_deref()
+                .unwrap_or("Authorization"),
             "attach_name",
         )?;
-        let attach_prefix = match params.attach_prefix.as_deref() {
+        let attach_prefix = match params.base.attach_prefix.as_deref() {
             Some(p) => {
                 if p.chars().any(|c| c == '\r' || c == '\n' || c.is_control()) {
                     return Err(ApiKeyError::InvalidArg(
@@ -313,7 +561,7 @@ impl ApiKeyStore {
             }
             None => None,
         };
-        let daily_limit = params.daily_limit.unwrap_or(500);
+        let daily_limit = params.base.daily_limit.unwrap_or(500);
         let now = now_ms();
 
         let _guard = self.lock.lock().map_err(|_| ApiKeyError::LockPoisoned)?;
@@ -326,9 +574,54 @@ impl ApiKeyStore {
             .map(|i| file.keys[i].meta.id.clone())
             .unwrap_or_else(|| format!("key-{}", uuid::Uuid::new_v4().simple()));
 
+        let (scope, project_id, folder_path) = if params.scope.is_some()
+            || params.project_id.is_some()
+            || params.folder_path.is_some()
+        {
+            normalize_api_key_scope(
+                params.scope.as_deref(),
+                params.project_id.as_deref(),
+                params.folder_path.as_deref(),
+            )?
+        } else if let Some(idx) = existing_idx {
+            (
+                file.keys[idx].scope.clone(),
+                file.keys[idx].project_id.clone(),
+                file.keys[idx].folder_path.clone(),
+            )
+        } else {
+            (default_scope_str(), None, None)
+        };
+
+        let description = match params.description.as_deref() {
+            Some(d) => {
+                let t = d.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t.to_owned())
+                }
+            }
+            None => existing_idx.and_then(|i| file.keys[i].description.clone()),
+        };
+        let service = match params.service.as_deref() {
+            Some(s) => {
+                let t = s.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t.to_owned())
+                }
+            }
+            None => existing_idx.and_then(|i| file.keys[i].service.clone()),
+        };
+        let env_allowed = params
+            .env_allowed
+            .unwrap_or_else(|| existing_idx.is_some_and(|i| file.keys[i].env_allowed));
+
         let aad = format!("api-key:{id}:{env_var}");
         let sealed_value = self.sealer.seal_in_domain(
-            params.secret_value.as_bytes(),
+            params.base.secret_value.as_bytes(),
             &aad,
             VaultDomain::ApiKeys,
             self.sealer.default_cipher(),
@@ -347,16 +640,261 @@ impl ApiKeyStore {
             updated_at_ms: now,
         };
         let stored = StoredApiKey {
-            meta: meta.clone(),
+            meta,
             sealed_value,
+            description,
+            service,
+            scope,
+            project_id,
+            folder_path,
+            env_allowed,
         };
+        let record = stored.to_record();
         if let Some(idx) = existing_idx {
             file.keys[idx] = stored;
         } else {
             file.keys.push(stored);
         }
         self.save_unlocked(&file)?;
-        Ok(meta)
+        Ok(record)
+    }
+
+    /// Decrypts and returns a sealed API key value wrapped in `Zeroizing<String>`.
+    /// Intended strictly for authenticated human UI RPCs; agent callers must be denied upstream.
+    pub fn reveal_key(&self, id_or_name: &str) -> Result<Zeroizing<String>, ApiKeyError> {
+        let target = id_or_name.trim();
+        if target.is_empty() {
+            return Err(ApiKeyError::NotFound(target.to_owned()));
+        }
+        let _guard = self.lock.lock().map_err(|_| ApiKeyError::LockPoisoned)?;
+        let file = self.load_unlocked()?;
+        let stored = file
+            .keys
+            .iter()
+            .find(|k| k.meta.id == target || k.meta.name.eq_ignore_ascii_case(target))
+            .ok_or_else(|| ApiKeyError::NotFound(target.to_owned()))?;
+
+        let aad = format!("api-key:{}:{}", stored.meta.id, stored.meta.env_var);
+        let plaintext = self
+            .sealer
+            .unseal_in_domain(&stored.sealed_value, &aad, VaultDomain::ApiKeys)
+            .or_else(|_| self.sealer.unseal(&stored.sealed_value, &aad))?;
+        let utf8 = std::str::from_utf8(&plaintext).map_err(|_| {
+            ApiKeyError::InvalidArg(format!(
+                "sealed api key '{}' is not valid UTF-8",
+                stored.meta.name
+            ))
+        })?;
+        Ok(Zeroizing::new(utf8.to_owned()))
+    }
+
+    /// Updates an existing API key's metadata and optionally rotates its sealed secret.
+    /// Metadata-only edits (`new_secret: None`) preserve the existing sealed secret value.
+    pub fn update_key(&self, params: UpdateApiKeyParams) -> Result<ApiKeyRecord, ApiKeyError> {
+        let target = params.id_or_name.trim();
+        if target.is_empty() {
+            return Err(ApiKeyError::InvalidArg(
+                "id_or_name cannot be empty".to_owned(),
+            ));
+        }
+
+        let _guard = self.lock.lock().map_err(|_| ApiKeyError::LockPoisoned)?;
+        let mut file = self.load_unlocked()?;
+        let idx = file
+            .keys
+            .iter()
+            .position(|k| k.meta.id == target || k.meta.name.eq_ignore_ascii_case(target))
+            .ok_or_else(|| ApiKeyError::NotFound(target.to_owned()))?;
+
+        let key_id = file.keys[idx].meta.id.clone();
+        let old_env_var = file.keys[idx].meta.env_var.clone();
+
+        let next_name = match params.name.as_deref() {
+            Some(raw) => {
+                let clean = raw.trim();
+                if clean.is_empty() {
+                    return Err(ApiKeyError::InvalidArg("name cannot be empty".to_owned()));
+                }
+                let duplicate = file
+                    .keys
+                    .iter()
+                    .enumerate()
+                    .any(|(i, k)| i != idx && k.meta.name.eq_ignore_ascii_case(clean));
+                if duplicate {
+                    return Err(ApiKeyError::InvalidArg(format!(
+                        "duplicate API key name '{clean}'"
+                    )));
+                }
+                clean.to_owned()
+            }
+            None => file.keys[idx].meta.name.clone(),
+        };
+
+        let next_env_var = match params.env_var.as_deref() {
+            Some(raw) => {
+                let clean = raw.trim();
+                if clean.is_empty() || !clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    return Err(ApiKeyError::InvalidArg(format!(
+                        "invalid ASCII env_var '{raw}'"
+                    )));
+                }
+                clean.to_owned()
+            }
+            None => old_env_var.clone(),
+        };
+
+        let next_allowed_hosts = match params.allowed_hosts.as_ref() {
+            Some(hosts) => {
+                if hosts.is_empty() {
+                    return Err(ApiKeyError::InvalidArg(
+                        "at least one allowed_host is required".to_owned(),
+                    ));
+                }
+                let mut validated = Vec::with_capacity(hosts.len());
+                for h in hosts {
+                    validated.push(validate_allowed_host(h)?);
+                }
+                validated
+            }
+            None => file.keys[idx].meta.allowed_hosts.clone(),
+        };
+
+        let next_allowed_methods = match params.allowed_methods.as_ref() {
+            Some(methods) => {
+                let mut validated = Vec::with_capacity(methods.len());
+                for m in methods {
+                    let clean = m.trim().to_ascii_uppercase();
+                    if clean.is_empty() || !clean.bytes().all(|b| b.is_ascii_uppercase()) {
+                        return Err(ApiKeyError::InvalidArg(format!(
+                            "invalid HTTP method '{m}'"
+                        )));
+                    }
+                    validated.push(clean);
+                }
+                if validated.is_empty() {
+                    return Err(ApiKeyError::InvalidArg(
+                        "allowed_methods cannot be empty".to_owned(),
+                    ));
+                }
+                validated
+            }
+            None => file.keys[idx].meta.allowed_methods.clone(),
+        };
+
+        let next_attach_mode = params
+            .attach_mode
+            .unwrap_or(file.keys[idx].meta.attach_mode);
+        let next_attach_name = match params.attach_name.as_deref() {
+            Some(raw) => validate_http_token(raw, "attach_name")?,
+            None => file.keys[idx].meta.attach_name.clone(),
+        };
+        let next_attach_prefix = match params.attach_prefix.as_ref() {
+            Some(Some(p)) => {
+                if p.chars().any(|c| c == '\r' || c == '\n' || c.is_control()) {
+                    return Err(ApiKeyError::InvalidArg(
+                        "attach_prefix cannot contain control/CRLF characters".to_owned(),
+                    ));
+                }
+                Some(p.clone())
+            }
+            Some(None) => None,
+            None => file.keys[idx].meta.attach_prefix.clone(),
+        };
+
+        let (next_scope, next_project_id, next_folder_path) = if params.scope.is_some()
+            || params.project_id.is_some()
+            || params.folder_path.is_some()
+        {
+            let eff_scope = params.scope.as_deref().unwrap_or(&file.keys[idx].scope);
+            let eff_project = if params.project_id.is_some() {
+                params.project_id.as_deref()
+            } else {
+                file.keys[idx].project_id.as_deref()
+            };
+            let eff_folder = if params.folder_path.is_some() {
+                params.folder_path.as_deref()
+            } else {
+                file.keys[idx].folder_path.as_deref()
+            };
+            normalize_api_key_scope(Some(eff_scope), eff_project, eff_folder)?
+        } else {
+            (
+                file.keys[idx].scope.clone(),
+                file.keys[idx].project_id.clone(),
+                file.keys[idx].folder_path.clone(),
+            )
+        };
+
+        // Re-seal if a replacement secret was supplied OR if env_var changed (AAD binds env_var).
+        let replacement_secret = params
+            .new_secret
+            .as_deref()
+            .filter(|s| !s.trim().is_empty());
+        let next_sealed_value = if let Some(secret) = replacement_secret {
+            let new_aad = format!("api-key:{key_id}:{next_env_var}");
+            self.sealer.seal_in_domain(
+                secret.as_bytes(),
+                &new_aad,
+                VaultDomain::ApiKeys,
+                self.sealer.default_cipher(),
+            )?
+        } else if next_env_var != old_env_var {
+            let old_aad = format!("api-key:{key_id}:{old_env_var}");
+            let pt = self
+                .sealer
+                .unseal_in_domain(&file.keys[idx].sealed_value, &old_aad, VaultDomain::ApiKeys)
+                .or_else(|_| self.sealer.unseal(&file.keys[idx].sealed_value, &old_aad))?;
+            let new_aad = format!("api-key:{key_id}:{next_env_var}");
+            self.sealer.seal_in_domain(
+                &pt,
+                &new_aad,
+                VaultDomain::ApiKeys,
+                self.sealer.default_cipher(),
+            )?
+        } else {
+            file.keys[idx].sealed_value.clone()
+        };
+
+        let entry = &mut file.keys[idx];
+        entry.meta.name = next_name;
+        entry.meta.env_var = next_env_var;
+        entry.meta.allowed_hosts = next_allowed_hosts;
+        entry.meta.allowed_methods = next_allowed_methods;
+        entry.meta.attach_mode = next_attach_mode;
+        entry.meta.attach_name = next_attach_name;
+        entry.meta.attach_prefix = next_attach_prefix;
+        if let Some(limit) = params.daily_limit {
+            entry.meta.daily_limit = limit;
+        }
+        entry.meta.updated_at_ms = now_ms();
+        entry.sealed_value = next_sealed_value;
+        if let Some(ref desc) = params.description {
+            let trimmed = desc.trim();
+            entry.description = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            };
+        }
+        if let Some(ref svc) = params.service {
+            let trimmed = svc.trim();
+            entry.service = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            };
+        }
+        entry.scope = next_scope;
+        entry.project_id = next_project_id;
+        entry.folder_path = next_folder_path;
+        if let Some(env_allowed) = params.env_allowed {
+            entry.env_allowed = env_allowed;
+        }
+
+        let record = entry.to_record();
+        self.save_unlocked(&file)?;
+        Ok(record)
     }
 
     pub fn list_keys(&self) -> Result<Vec<ApiKeyMeta>, ApiKeyError> {
@@ -365,11 +903,33 @@ impl ApiKeyStore {
         Ok(file.keys.into_iter().map(|k| k.meta).collect())
     }
 
+    pub fn list_key_records(&self) -> Result<Vec<ApiKeyRecord>, ApiKeyError> {
+        let _guard = self.lock.lock().map_err(|_| ApiKeyError::LockPoisoned)?;
+        let file = self.load_unlocked()?;
+        Ok(file.keys.iter().map(StoredApiKey::to_record).collect())
+    }
+
+    pub fn get_key_record(&self, id_or_name: &str) -> Result<ApiKeyRecord, ApiKeyError> {
+        let target = id_or_name.trim();
+        let _guard = self.lock.lock().map_err(|_| ApiKeyError::LockPoisoned)?;
+        let file = self.load_unlocked()?;
+        file.keys
+            .iter()
+            .find(|k| k.meta.id == target || k.meta.name.eq_ignore_ascii_case(target))
+            .map(StoredApiKey::to_record)
+            .ok_or_else(|| ApiKeyError::NotFound(target.to_owned()))
+    }
+
     pub fn delete_key(&self, id: &str) -> Result<bool, ApiKeyError> {
+        let target = id.trim();
+        if target.is_empty() {
+            return Ok(false);
+        }
         let _guard = self.lock.lock().map_err(|_| ApiKeyError::LockPoisoned)?;
         let mut file = self.load_unlocked()?;
         let before = file.keys.len();
-        file.keys.retain(|k| k.meta.id != id);
+        file.keys
+            .retain(|k| k.meta.id != target && !k.meta.name.eq_ignore_ascii_case(target));
         let removed = file.keys.len() < before;
         if removed {
             self.save_unlocked(&file)?;
@@ -474,6 +1034,162 @@ mod tests {
         );
         assert!(store.delete_key(&meta.id).is_ok_and(|d| d));
         assert!(store.list_keys().is_ok_and(|k| k.is_empty()));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn api_key_reveal_and_metadata_update_preserve_secret_and_rebind_aad() {
+        let dir = std::env::temp_dir().join(format!("harpia-apikey-upd-{}", uuid::Uuid::new_v4()));
+        let sealer_res = HostSecretStore::open(&dir);
+        assert!(sealer_res.is_ok());
+        let Ok(sealer) = sealer_res else { return };
+        let store = ApiKeyStore::new(&dir, Arc::new(sealer));
+
+        let added = store.add_key_with_metadata(AddApiKeyWithMetaParams {
+            base: AddApiKeyParams {
+                name: "stripe-key".to_owned(),
+                env_var: "STRIPE_API_KEY".to_owned(),
+                secret_value: "sk_live_original_secret_value".to_owned(),
+                allowed_hosts: vec!["api.stripe.com".to_owned()],
+                allowed_methods: Some(vec!["GET".to_owned(), "POST".to_owned()]),
+                attach_mode: None,
+                attach_name: None,
+                attach_prefix: None,
+                daily_limit: Some(200),
+            },
+            description: Some("Billing gateway".to_owned()),
+            service: Some("Stripe".to_owned()),
+            scope: Some("project".to_owned()),
+            project_id: Some("proj-billing".to_owned()),
+            folder_path: None,
+            env_allowed: Some(true),
+        });
+        assert!(added.is_ok());
+        let Ok(rec) = added else { return };
+        assert_eq!(rec.scope, "project");
+        assert_eq!(rec.project_id.as_deref(), Some("proj-billing"));
+
+        // Reveal by ID and by name returns exact decrypted secret
+        assert_eq!(
+            store
+                .reveal_key(&rec.meta.id)
+                .ok()
+                .as_deref()
+                .map(String::as_str),
+            Some("sk_live_original_secret_value")
+        );
+        assert_eq!(
+            store
+                .reveal_key("STRIPE-KEY")
+                .ok()
+                .as_deref()
+                .map(String::as_str),
+            Some("sk_live_original_secret_value")
+        );
+
+        // Metadata-only update (changing name, env_var, hosts, limit, description, scope) WITHOUT new_secret
+        let updated = store.update_key(UpdateApiKeyParams {
+            id_or_name: rec.meta.id.clone(),
+            name: Some("stripe-prod".to_owned()),
+            env_var: Some("STRIPE_PROD_KEY".to_owned()),
+            new_secret: None,
+            allowed_hosts: Some(vec![
+                "api.stripe.com".to_owned(),
+                "files.stripe.com".to_owned(),
+            ]),
+            allowed_methods: None,
+            attach_mode: None,
+            attach_name: None,
+            attach_prefix: None,
+            daily_limit: Some(500),
+            description: Some("Production billing".to_owned()),
+            service: None,
+            scope: Some("folder".to_owned()),
+            project_id: Some("proj-billing".to_owned()),
+            folder_path: Some("services/payments".to_owned()),
+            env_allowed: None,
+        });
+        assert!(updated.is_ok());
+        let Ok(updated) = updated else { return };
+        assert_eq!(updated.meta.id, rec.meta.id);
+        assert_eq!(updated.meta.name, "stripe-prod");
+        assert_eq!(updated.meta.env_var, "STRIPE_PROD_KEY");
+        assert_eq!(updated.meta.daily_limit, 500);
+        assert_eq!(updated.description.as_deref(), Some("Production billing"));
+        assert_eq!(updated.scope, "folder");
+        assert_eq!(updated.folder_path.as_deref(), Some("services/payments"));
+
+        // Original secret is STILL intact after metadata-only edit + env_var AAD rebinding!
+        assert_eq!(
+            store
+                .reveal_key(&updated.meta.id)
+                .ok()
+                .as_deref()
+                .map(String::as_str),
+            Some("sk_live_original_secret_value")
+        );
+
+        // Secret rotation with new_secret works cleanly
+        let rotated = store.update_key(UpdateApiKeyParams {
+            id_or_name: updated.meta.id.clone(),
+            name: None,
+            env_var: None,
+            new_secret: Some("sk_live_rotated_999999".to_owned()),
+            allowed_hosts: None,
+            allowed_methods: None,
+            attach_mode: None,
+            attach_name: None,
+            attach_prefix: None,
+            daily_limit: None,
+            description: None,
+            service: None,
+            scope: None,
+            project_id: None,
+            folder_path: None,
+            env_allowed: None,
+        });
+        assert!(rotated.is_ok());
+        assert_eq!(
+            store
+                .reveal_key(&updated.meta.id)
+                .ok()
+                .as_deref()
+                .map(String::as_str),
+            Some("sk_live_rotated_999999")
+        );
+
+        // Plaintext must never appear on disk
+        let raw = fs::read_to_string(dir.join("api-keys.json")).unwrap_or_default();
+        assert!(!raw.contains("sk_live_original_secret_value"));
+        assert!(!raw.contains("sk_live_rotated_999999"));
+
+        // Negative controls: traversal in folder_path and unknown key
+        assert!(matches!(
+            store.update_key(UpdateApiKeyParams {
+                id_or_name: updated.meta.id.clone(),
+                name: None,
+                env_var: None,
+                new_secret: None,
+                allowed_hosts: None,
+                allowed_methods: None,
+                attach_mode: None,
+                attach_name: None,
+                attach_prefix: None,
+                daily_limit: None,
+                description: None,
+                service: None,
+                scope: Some("folder".to_owned()),
+                project_id: None,
+                folder_path: Some("../bad".to_owned()),
+                env_allowed: None,
+            }),
+            Err(ApiKeyError::InvalidArg(_))
+        ));
+        assert!(matches!(
+            store.reveal_key("nonexistent"),
+            Err(ApiKeyError::NotFound(_))
+        ));
 
         let _ = fs::remove_dir_all(&dir);
     }

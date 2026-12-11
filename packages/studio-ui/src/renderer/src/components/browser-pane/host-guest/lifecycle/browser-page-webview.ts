@@ -5,6 +5,29 @@ import { registerPersistentWebview, webviewRegistry } from '../webview-registry'
 import { replacePersistentWebview } from '../browser-webview-disposal'
 import { handleGuestWindowCloseMessage } from './browser-page-window-close'
 
+export function isTauriDesktopBrowserHost(): boolean {
+  if (typeof window === 'undefined') {
+    return false
+  }
+  if ('__TAURI_INTERNALS__' in window) {
+    return true
+  }
+  const win = window as {
+    api?: { browser?: { readClientHostId?: () => string | null } }
+    process?: { versions?: { electron?: string } }
+  }
+  if (win.api?.browser?.readClientHostId?.() === 'harpia-desktop-cdp') {
+    return true
+  }
+  if (typeof document !== 'undefined' && !win.process?.versions?.electron) {
+    const probe = document.createElement('webview') as Partial<Electron.WebviewTag>
+    if (typeof probe.getWebContentsId !== 'function' && typeof probe.loadURL !== 'function') {
+      return true
+    }
+  }
+  return false
+}
+
 export function setBrowserPageWebviewInputLock(
   webview: Electron.WebviewTag,
   inputLocked: boolean
@@ -25,6 +48,11 @@ export function ensureBrowserPageWebview({
   webviewPartition: string
   resolveContainer: () => HTMLDivElement | null
 }): { container: HTMLDivElement; created: boolean; webview: Electron.WebviewTag } | null {
+  // Tauri Desktop and non-Electron runtimes have no Electron <webview> guest host;
+  // pages route through the interactive CDP screencast viewer instead.
+  if (isTauriDesktopBrowserHost()) {
+    return null
+  }
   let webview = webviewRegistry.get(browserTabId)
   let created = false
   let activeContainer = container

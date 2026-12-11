@@ -394,6 +394,42 @@ async fn harpia_clipboard_read_image() -> Result<Option<serde_json::Value>, Stri
 }
 
 #[tauri::command]
+fn harpia_app_info() -> os_bridge::AppInfo {
+    os_bridge::app_info()
+}
+
+#[tauri::command]
+async fn harpia_cli_status(app: tauri::AppHandle) -> Result<os_bridge::CliStatus, String> {
+    let resource_dir = app.path().resource_dir().ok();
+    tokio::task::spawn_blocking(move || os_bridge::cli_status(resource_dir.as_deref()))
+        .await
+        .map_err(|err| format!("cli status task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn harpia_cli_install(app: tauri::AppHandle) -> Result<os_bridge::CliStatus, String> {
+    let resource_dir = app.path().resource_dir().ok();
+    tokio::task::spawn_blocking(move || os_bridge::cli_install(resource_dir.as_deref()))
+        .await
+        .map_err(|err| format!("cli install task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn harpia_cli_remove(app: tauri::AppHandle) -> Result<os_bridge::CliStatus, String> {
+    let resource_dir = app.path().resource_dir().ok();
+    tokio::task::spawn_blocking(move || os_bridge::cli_remove(resource_dir.as_deref()))
+        .await
+        .map_err(|err| format!("cli remove task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn harpia_list_system_fonts() -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(os_bridge::list_system_fonts)
+        .await
+        .map_err(|err| format!("list system fonts task failed: {err}"))?
+}
+
+#[tauri::command]
 fn harpia_app_quit(app: tauri::AppHandle, state: State<'_, DesktopState>) -> Result<(), String> {
     state.force_quit.store(true, Ordering::Release);
     cleanup_desktop_runtime(&state.runtime, &state.cleaned_up);
@@ -715,6 +751,11 @@ pub fn run() {
             harpia_open_url,
             harpia_send_notification,
             harpia_clipboard_read_image,
+            harpia_app_info,
+            harpia_cli_status,
+            harpia_cli_install,
+            harpia_cli_remove,
+            harpia_list_system_fonts,
             harpia_app_quit
         ])
         .build(context);

@@ -1,5 +1,6 @@
 import type { AgentSecretSandboxStatus } from '../../../../../shared/agent-secrets/agent-secret-sandbox'
-import { PROJECT_ENV_NAME_RE } from '../repository/project/parse-dotenv-block'
+
+const POSIX_ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 export type ShieldMode = 'soft-scrub' | 'hard-os' | 'disabled'
 
@@ -121,7 +122,11 @@ export async function getShieldMode(): Promise<ShieldModeStatus> {
 }
 
 export async function setShieldMode(mode: ShieldMode): Promise<ShieldModeStatus> {
-  return callRuntimeRpc('policy.shield.setMode', { mode }, parseShieldModeStatus)
+  return callRuntimeRpc(
+    'policy.shield.setMode',
+    { mode, syncHooks: mode !== 'disabled' },
+    parseShieldModeStatus
+  )
 }
 
 export async function bulkImportEnvToVault(
@@ -147,29 +152,31 @@ export async function bulkImportEnvToVault(
 }
 
 /**
- * Extracts only valid variable names from pasted .env content for safe preview.
- * Secret values are intentionally discarded and never returned.
+ * Extracts only valid POSIX variable names from pasted .env content for safe preview,
+ * aligned with Rust `parse_dotenv_bulk_entries` (UTF-8 BOM strip, flexible `export` whitespace,
+ * and case-preserving POSIX names). Secret values are intentionally discarded.
  */
-export function extractDotenvVariableNames(raw: string): {
+export function parseDotenvPreview(raw: string): {
   names: string[]
   skippedCount: number
 } {
+  const input = raw.startsWith('\uFEFF') ? raw.slice(1) : raw
   const seen = new Set<string>()
   let skippedCount = 0
 
-  for (const rawLine of raw.split(/\r?\n/)) {
+  for (const rawLine of input.split(/\r?\n/)) {
     const line = rawLine.trim()
     if (!line || line.startsWith('#')) {
       continue
     }
-    const stripped = line.startsWith('export ') ? line.slice('export '.length).trim() : line
+    const stripped = /^export\s+/.test(line) ? line.replace(/^export\s+/, '') : line
     const eqIndex = stripped.indexOf('=')
     if (eqIndex <= 0) {
       skippedCount += 1
       continue
     }
-    const key = stripped.slice(0, eqIndex).trim().toUpperCase()
-    if (!PROJECT_ENV_NAME_RE.test(key)) {
+    const key = stripped.slice(0, eqIndex).trim()
+    if (!POSIX_ENV_NAME_RE.test(key)) {
       skippedCount += 1
       continue
     }
@@ -181,3 +188,5 @@ export function extractDotenvVariableNames(raw: string): {
     skippedCount
   }
 }
+
+export const extractDotenvVariableNames = parseDotenvPreview

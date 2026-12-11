@@ -1,11 +1,15 @@
+pub mod accounts_bridge;
 pub mod agent_control;
 pub mod agent_runner;
 pub mod agent_runtime;
 pub mod agents_catalog;
 pub mod agents_store;
+pub mod ai_vault;
 pub mod ai_vault_search;
 pub mod automations;
 pub mod bots;
+pub mod browser_bridge;
+pub mod chat_advanced;
 pub mod collab;
 pub mod connectors;
 pub mod db_diagram;
@@ -17,23 +21,29 @@ pub mod fs_guard;
 pub mod git;
 pub mod git_scheduler;
 pub mod git_workflows;
+pub mod github_cli;
 pub mod hub_manager;
+pub mod issue_trackers;
 pub mod orchestration;
 pub mod os_bridges;
+pub mod plugins_diagnostics;
 pub mod policy;
 pub mod policy_gate;
 pub mod profiles;
 pub mod remote;
 pub mod runtime_loops;
 pub mod search;
+pub mod ssh_hosts;
 pub mod ssh_wsl;
 pub mod stats;
 pub mod storage;
 pub mod telemetry;
+pub mod terminal_extended;
 pub mod ui_icons;
 pub mod ui_source_fidelity;
 pub mod ui_studio;
 pub mod updater;
+pub mod voice_emulator_extras;
 pub mod watcher;
 pub mod workspaces;
 
@@ -45,10 +55,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use harpia_cdp::AutomationUiManager;
 use harpia_protocol::{
-    AccountSwitchParams, AddAccountParams, AddApiKeyParams, AddCliProfileParams, AddProjectParams,
-    AgentPolicyTier, AnswerCollabDecisionParams, AppChannel, ApprovalListParams,
-    ApprovalResolveParams, ApprovalWaitParams, ApprovalWaitResult, ArtifactIdParams, BinaryError,
-    BinaryFrame, CallerContext, CancelCollabDecisionParams, ChatSearchParams, ChatSessionIdParams,
+    AccountSwitchParams, AddAccountParams, AddProjectParams, AgentPolicyTier,
+    AnswerCollabDecisionParams, AppChannel, ApprovalListParams, ApprovalResolveParams,
+    ApprovalWaitParams, ApprovalWaitResult, ArtifactIdParams, BinaryError, BinaryFrame,
+    CallerContext, CancelCollabDecisionParams, ChatSearchParams, ChatSessionIdParams,
     CleanupRunParams, CliClassifyParams, CliRunParams, CollabDecisionAnsweredEvent,
     CollabFeedbackBundleParams, CollabTopicIdParams, ControlAuditListParams, ControlAuditOutcome,
     CreateArtifactParams, CreateChatSessionParams, CreateCheckpointParams,
@@ -130,6 +140,24 @@ type CachedExtensionsStore = Option<(PathBuf, Arc<ExtensionsStore>)>;
 type CachedRemoteStore = Option<(PathBuf, Arc<RemoteStore>)>;
 type CachedPolicyGate = Option<(PathBuf, Arc<AgentPolicyGate>)>;
 type CachedCollabStore = Option<(PathBuf, Arc<CollabStore>)>;
+type CachedAccountsBridge = Option<(PathBuf, Arc<crate::accounts_bridge::AccountsBridgeStore>)>;
+type CachedAiVault = Option<(PathBuf, Arc<crate::ai_vault::AiVaultStore>)>;
+type CachedBrowserBridge = Option<(PathBuf, Arc<crate::browser_bridge::BrowserCdpBridge>)>;
+type CachedChatAdvanced = Option<(PathBuf, Arc<crate::chat_advanced::ChatAdvancedManager>)>;
+type CachedIssueTrackers = Option<(PathBuf, Arc<crate::issue_trackers::IssueTrackersManager>)>;
+type CachedPluginsDiagnostics = Option<(
+    PathBuf,
+    Arc<crate::plugins_diagnostics::PluginsDiagnosticsUpdaterManager>,
+)>;
+type CachedSshHosts = Option<(PathBuf, Arc<crate::ssh_hosts::SshHostsManager>)>;
+type CachedTerminalExtended = Option<(
+    PathBuf,
+    Arc<crate::terminal_extended::TerminalExtendedManager>,
+)>;
+type CachedVoiceEmulatorExtras = Option<(
+    PathBuf,
+    Arc<crate::voice_emulator_extras::VoiceEmulatorExtrasManager>,
+)>;
 
 struct TerminalSafetyHold {
     pty: Arc<PtyManager>,
@@ -258,6 +286,16 @@ pub struct HarpiaRuntime {
     policy_watchers: Arc<Mutex<std::collections::HashSet<String>>>,
     project_context_cache: Arc<std::sync::RwLock<Option<Arc<CachedProjectContextIndex>>>>,
     collab: Arc<Mutex<CachedCollabStore>>,
+    accounts_bridge: Arc<Mutex<CachedAccountsBridge>>,
+    ai_vault: Arc<Mutex<CachedAiVault>>,
+    browser_bridge: Arc<Mutex<CachedBrowserBridge>>,
+    chat_advanced: Arc<Mutex<CachedChatAdvanced>>,
+    issue_trackers: Arc<Mutex<CachedIssueTrackers>>,
+    plugins_diagnostics: Arc<Mutex<CachedPluginsDiagnostics>>,
+    ssh_hosts: Arc<Mutex<CachedSshHosts>>,
+    terminal_extended: Arc<Mutex<CachedTerminalExtended>>,
+    voice_emulator_extras: Arc<Mutex<CachedVoiceEmulatorExtras>>,
+    wakatime_relay_handle: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     automation_ui: Arc<AutomationUiManager>,
     diagnostics: Arc<DiagnosticsEngine>,
     telemetry: Arc<crate::telemetry::TelemetryEngine>,
@@ -344,6 +382,16 @@ impl HarpiaRuntime {
             policy_watchers: Arc::new(Mutex::new(std::collections::HashSet::new())),
             project_context_cache: Arc::new(std::sync::RwLock::new(None)),
             collab: Arc::new(Mutex::new(None)),
+            accounts_bridge: Arc::new(Mutex::new(None)),
+            ai_vault: Arc::new(Mutex::new(None)),
+            browser_bridge: Arc::new(Mutex::new(None)),
+            chat_advanced: Arc::new(Mutex::new(None)),
+            issue_trackers: Arc::new(Mutex::new(None)),
+            plugins_diagnostics: Arc::new(Mutex::new(None)),
+            ssh_hosts: Arc::new(Mutex::new(None)),
+            terminal_extended: Arc::new(Mutex::new(None)),
+            voice_emulator_extras: Arc::new(Mutex::new(None)),
+            wakatime_relay_handle: Arc::new(Mutex::new(None)),
             automation_ui: Arc::new(AutomationUiManager::new()),
             diagnostics: Arc::new(DiagnosticsEngine::new()),
             telemetry,
@@ -1089,6 +1137,17 @@ impl HarpiaRuntime {
             ConnectorStore::open(active_dir.join("connectors.db")).map_err(|e| e.to_string())?,
         );
         *guard = Some((active_dir, Arc::clone(&store)));
+        drop(guard);
+        if tokio::runtime::Handle::try_current().is_ok()
+            && let Ok(mut relay_guard) = self.wakatime_relay_handle.lock()
+        {
+            if let Some(prev) = relay_guard.take() {
+                prev.abort();
+            }
+            *relay_guard = Some(crate::connectors::spawn_wakatime_relay_scheduler(
+                Arc::clone(&store),
+            ));
+        }
         Ok(store)
     }
 
@@ -1139,6 +1198,232 @@ impl HarpiaRuntime {
         let store = Arc::new(CollabStore::open(&active_dir).map_err(|e| e.to_string())?);
         *guard = Some((active_dir, Arc::clone(&store)));
         Ok(store)
+    }
+
+    pub fn accounts_bridge(
+        &self,
+    ) -> Result<Arc<crate::accounts_bridge::AccountsBridgeStore>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .accounts_bridge
+            .lock()
+            .map_err(|_| "accounts bridge lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let store = Arc::new(crate::accounts_bridge::AccountsBridgeStore::open(
+            &active_dir,
+        )?);
+        *guard = Some((active_dir, Arc::clone(&store)));
+        Ok(store)
+    }
+
+    pub fn ai_vault(&self) -> Result<Arc<crate::ai_vault::AiVaultStore>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .ai_vault
+            .lock()
+            .map_err(|_| "ai vault lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let store = Arc::new(
+            crate::ai_vault::AiVaultStore::open(active_dir.clone()).map_err(|e| e.to_string())?,
+        );
+        *guard = Some((active_dir, Arc::clone(&store)));
+        Ok(store)
+    }
+
+    pub fn browser_bridge(&self) -> Result<Arc<crate::browser_bridge::BrowserCdpBridge>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .browser_bridge
+            .lock()
+            .map_err(|_| "browser bridge lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let bridge = Arc::new(crate::browser_bridge::BrowserCdpBridge::new(
+            active_dir.clone(),
+        ));
+        *guard = Some((active_dir, Arc::clone(&bridge)));
+        Ok(bridge)
+    }
+
+    pub fn chat_advanced(&self) -> Result<Arc<crate::chat_advanced::ChatAdvancedManager>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .chat_advanced
+            .lock()
+            .map_err(|_| "chat advanced lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let mgr = Arc::new(
+            crate::chat_advanced::ChatAdvancedManager::new(&active_dir)
+                .map_err(|e| e.to_string())?,
+        );
+        *guard = Some((active_dir, Arc::clone(&mgr)));
+        Ok(mgr)
+    }
+
+    pub fn issue_trackers(
+        &self,
+    ) -> Result<Arc<crate::issue_trackers::IssueTrackersManager>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .issue_trackers
+            .lock()
+            .map_err(|_| "issue trackers lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let mgr = Arc::new(crate::issue_trackers::IssueTrackersManager::open(
+            &active_dir,
+        )?);
+        *guard = Some((active_dir, Arc::clone(&mgr)));
+        Ok(mgr)
+    }
+
+    pub fn plugins_diagnostics(
+        &self,
+    ) -> Result<Arc<crate::plugins_diagnostics::PluginsDiagnosticsUpdaterManager>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .plugins_diagnostics
+            .lock()
+            .map_err(|_| "plugins diagnostics lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let mgr = Arc::new(
+            crate::plugins_diagnostics::PluginsDiagnosticsUpdaterManager::new(&active_dir),
+        );
+        *guard = Some((active_dir, Arc::clone(&mgr)));
+        Ok(mgr)
+    }
+
+    pub fn ssh_hosts(&self) -> Result<Arc<crate::ssh_hosts::SshHostsManager>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .ssh_hosts
+            .lock()
+            .map_err(|_| "ssh hosts lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let mgr = Arc::new(crate::ssh_hosts::SshHostsManager::open(&active_dir)?);
+        *guard = Some((active_dir, Arc::clone(&mgr)));
+        Ok(mgr)
+    }
+
+    pub fn terminal_extended(
+        &self,
+    ) -> Result<Arc<crate::terminal_extended::TerminalExtendedManager>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .terminal_extended
+            .lock()
+            .map_err(|_| "terminal extended lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let mgr = Arc::new(crate::terminal_extended::TerminalExtendedManager::new(
+            &active_dir,
+        ));
+        *guard = Some((active_dir, Arc::clone(&mgr)));
+        Ok(mgr)
+    }
+
+    pub fn voice_emulator_extras(
+        &self,
+    ) -> Result<Arc<crate::voice_emulator_extras::VoiceEmulatorExtrasManager>, String> {
+        let active_dir = self.active_profile_dir()?;
+        let mut guard = self
+            .voice_emulator_extras
+            .lock()
+            .map_err(|_| "voice emulator extras lock poisoned".to_owned())?;
+        if let Some((cached_dir, existing)) = guard.as_ref()
+            && *cached_dir == active_dir
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let mgr =
+            Arc::new(crate::voice_emulator_extras::VoiceEmulatorExtrasManager::open(&active_dir)?);
+        *guard = Some((active_dir, Arc::clone(&mgr)));
+        Ok(mgr)
+    }
+
+    fn run_async_rpc<F, T>(fut: F) -> Result<T, String>
+    where
+        F: std::future::Future<Output = T> + Send,
+        T: Send,
+    {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+                Ok(tokio::task::block_in_place(|| handle.block_on(fut)))
+            } else {
+                std::thread::scope(|s| {
+                    s.spawn(|| {
+                        let rt = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .map_err(|e| format!("failed to build async helper runtime: {e}"))?;
+                        Ok(rt.block_on(fut))
+                    })
+                    .join()
+                    .map_err(|_| "async RPC helper thread panicked".to_owned())?
+                })
+            }
+        } else {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| format!("failed to build async helper runtime: {e}"))?;
+            Ok(rt.block_on(fut))
+        }
+    }
+
+    fn resolve_git_repo_path(&self, p: &serde_json::Value) -> Result<PathBuf, String> {
+        if let Some(ws_id) = p
+            .get("workspaceId")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let ws = self
+                .workspaces()?
+                .get_workspace(ws_id)
+                .map_err(|e| e.to_string())?;
+            return Ok(PathBuf::from(ws.path));
+        }
+        if let Some(raw_path) = p
+            .get("repoPath")
+            .or_else(|| p.get("worktreePath"))
+            .or_else(|| p.get("path"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(PathBuf::from(raw_path));
+        }
+        Err("missing workspaceId or repoPath".to_owned())
     }
 
     /// Resolves a collaboration decision and emits live push events (used by RPC and HTTP review routes).
@@ -1641,6 +1926,110 @@ impl HarpiaRuntime {
                 );
                 self.invalidate_project_context_cache();
                 res
+            }
+            "workspace.addRepoWorktree" => {
+                let res = self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let parent_dir = p
+                        .get("parentDir")
+                        .or_else(|| p.get("parentPath"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing parentDir".to_owned())?;
+                    let repo_path = p
+                        .get("repoPath")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing repoPath".to_owned())?;
+                    let branch = p.get("branch").and_then(|v| v.as_str());
+                    let base_ref = p.get("baseRef").and_then(|v| v.as_str());
+                    rt.workspaces()?
+                        .add_repo_worktree_to_multi_repo(
+                            std::path::Path::new(parent_dir),
+                            std::path::Path::new(repo_path),
+                            branch,
+                            base_ref,
+                        )
+                        .map_err(|e| e.to_string())
+                });
+                self.invalidate_project_context_cache();
+                res
+            }
+            "workspace.removeRepoWorktree" => {
+                let res = self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let repo_path = p
+                        .get("repoPath")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let checkout_path = p
+                        .get("checkoutPath")
+                        .or_else(|| p.get("worktreePath"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing checkoutPath".to_owned())?;
+                    let force = p.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let removed = rt
+                        .workspaces()?
+                        .remove_repo_worktree_from_multi_repo(
+                            std::path::Path::new(repo_path),
+                            std::path::Path::new(checkout_path),
+                            force,
+                        )
+                        .map_err(|e| e.to_string())?;
+                    Ok(serde_json::json!({ "removed": removed }))
+                });
+                self.invalidate_project_context_cache();
+                res
+            }
+            "workspace.deleteMultiRepo" => {
+                let res = self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let workspace_id = p
+                        .get("workspaceId")
+                        .or_else(|| p.get("id"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing workspaceId".to_owned())?;
+                    let member_worktrees: Vec<crate::workspaces::MultiRepoMemberWorktreeRef> =
+                        match p.get("memberWorktrees") {
+                            Some(v) if !v.is_null() => serde_json::from_value(v.clone())
+                                .map_err(|e| format!("invalid memberWorktrees: {e}"))?,
+                            _ => Vec::new(),
+                        };
+                    let soft_delete = p
+                        .get("softDelete")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    rt.workspaces()?
+                        .delete_multi_repo_workspace(workspace_id, &member_worktrees, soft_delete)
+                        .map_err(|e| e.to_string())
+                });
+                self.invalidate_project_context_cache();
+                res
+            }
+            "workspace.previewNestedRemoval" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let path = if let Some(raw) = p
+                        .get("worktreePath")
+                        .or_else(|| p.get("path"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        PathBuf::from(raw)
+                    } else if let Some(ws_id) = p
+                        .get("workspaceId")
+                        .or_else(|| p.get("id"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let ws = rt
+                            .workspaces()?
+                            .get_workspace(ws_id)
+                            .map_err(|e| e.to_string())?;
+                        PathBuf::from(ws.path)
+                    } else {
+                        return Err("missing worktreePath or workspaceId".to_owned());
+                    };
+                    rt.workspaces()?
+                        .preview_nested_removal(&path)
+                        .map_err(|e| e.to_string())
+                })
             }
             "workspace.members" => self.with_wm_params::<WorkspaceIdParams, _>(req, |wm, p| {
                 wm.list_workspace_members(&p.id)
@@ -2843,7 +3232,7 @@ impl HarpiaRuntime {
                 },
             ),
             "vault.cli.list" => match self.vault() {
-                Ok(v) => match v.cli_vault.list_profiles() {
+                Ok(v) => match v.cli_vault.list_profile_records() {
                     Ok(list) => serialize_ok(req.id, &list),
                     Err(err) => {
                         RpcResponse::failure(req.id, RpcErrorCode::InternalError, err.to_string())
@@ -2851,8 +3240,54 @@ impl HarpiaRuntime {
                 },
                 Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
             },
-            "vault.cli.add" => self.handle_vault_rpc::<AddCliProfileParams, _>(req, |v, p| {
-                v.cli_vault.add_profile(p).map_err(|e| e.to_string())
+            "vault.cli.add" => self
+                .handle_vault_rpc::<harpia_vault::cli_vault::AddCliProfileWithScopeParams, _>(
+                    req,
+                    |v, p| {
+                        v.cli_vault
+                            .add_profile_with_scope(p)
+                            .map_err(|e| e.to_string())
+                    },
+                ),
+            "vault.cli.update" => self.handle_vault_rpc::<serde_json::Value, _>(req, |v, mut p| {
+                if let Some(obj) = p.as_object_mut()
+                    && !obj.contains_key("idOrName")
+                    && let Some(fallback) = obj
+                        .get("id")
+                        .or_else(|| obj.get("name"))
+                        .and_then(|val| val.as_str())
+                        .map(ToOwned::to_owned)
+                {
+                    obj.insert("idOrName".to_owned(), serde_json::Value::String(fallback));
+                }
+                let parsed: harpia_vault::cli_vault::UpdateCliProfileParams =
+                    serde_json::from_value(p)
+                        .map_err(|e| format!("invalid params for vault.cli.update: {e}"))?;
+                v.cli_vault.update_profile(parsed).map_err(|e| e.to_string())
+            }),
+            "vault.cli.delete" => self.handle_vault_rpc::<serde_json::Value, _>(req, |v, p| {
+                let id_or_name = p
+                    .get("idOrName")
+                    .or_else(|| p.get("id"))
+                    .or_else(|| p.get("name"))
+                    .and_then(|val| val.as_str())
+                    .ok_or_else(|| "missing idOrName".to_owned())?;
+                let deleted = v
+                    .cli_vault
+                    .delete_profile(id_or_name)
+                    .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "deleted": deleted }))
+            }),
+            "vault.cli.resync" => self.handle_vault_rpc::<serde_json::Value, _>(req, |v, p| {
+                let id_or_name = p
+                    .get("idOrName")
+                    .or_else(|| p.get("id"))
+                    .or_else(|| p.get("name"))
+                    .and_then(|val| val.as_str())
+                    .ok_or_else(|| "missing idOrName".to_owned())?;
+                v.cli_vault
+                    .resync_from_host(id_or_name)
+                    .map_err(|e| e.to_string())
             }),
             "vault.cli.classify" => match serde_json::from_value::<CliClassifyParams>(req.params) {
                 Ok(p) => serialize_ok(
@@ -2883,7 +3318,7 @@ impl HarpiaRuntime {
                 v.cli_vault.run_profile(p).map_err(|e| e.to_string())
             }),
             "vault.apikey.list" => match self.vault() {
-                Ok(v) => match v.api_keys.list_keys() {
+                Ok(v) => match v.api_keys.list_key_records() {
                     Ok(list) => serialize_ok(req.id, &list),
                     Err(err) => {
                         RpcResponse::failure(req.id, RpcErrorCode::InternalError, err.to_string())
@@ -2891,36 +3326,78 @@ impl HarpiaRuntime {
                 },
                 Err(err) => RpcResponse::failure(req.id, RpcErrorCode::InternalError, err),
             },
-            "vault.apikey.add" => self.handle_vault_rpc::<AddApiKeyParams, _>(req, |v, p| {
-                let name = p.name.clone();
-                let res = v.api_keys.add_key(p).map_err(|e| e.to_string())?;
-                let _ = v.audit.record_event("api-key", &name, "add", "succeeded", None);
-                Ok(res)
-            }),
+            "vault.apikey.add" => self
+                .handle_vault_rpc::<harpia_vault::api_keys::AddApiKeyWithMetaParams, _>(
+                    req,
+                    |v, p| {
+                        let name = p.base.name.clone();
+                        let res = v
+                            .api_keys
+                            .add_key_with_metadata(p)
+                            .map_err(|e| e.to_string())?;
+                        let _ = v
+                            .audit
+                            .record_event("api-key", &name, "add", "succeeded", None);
+                        Ok(res)
+                    },
+                ),
+            "vault.apikey.update" => {
+                self.handle_vault_rpc::<serde_json::Value, _>(req, |v, mut p| {
+                    if let Some(obj) = p.as_object_mut()
+                        && !obj.contains_key("idOrName")
+                        && let Some(fallback) = obj
+                            .get("id")
+                            .or_else(|| obj.get("name"))
+                            .and_then(|val| val.as_str())
+                            .map(ToOwned::to_owned)
+                    {
+                        obj.insert("idOrName".to_owned(), serde_json::Value::String(fallback));
+                    }
+                    let parsed: harpia_vault::api_keys::UpdateApiKeyParams =
+                        serde_json::from_value(p)
+                            .map_err(|e| format!("invalid params for vault.apikey.update: {e}"))?;
+                    let target = parsed.id_or_name.clone();
+                    let res = v.api_keys.update_key(parsed).map_err(|e| e.to_string())?;
+                    let _ = v
+                        .audit
+                        .record_event("api-key", &target, "update", "succeeded", None);
+                    Ok(res)
+                })
+            }
+            "vault.apikey.reveal" => {
+                if !caller.is_human() {
+                    return RpcResponse::failure(
+                        req.id,
+                        RpcErrorCode::PolicyDenied,
+                        "only HumanUi may reveal API key values".to_owned(),
+                    );
+                }
+                self.handle_vault_rpc::<serde_json::Value, _>(req, |v, p| {
+                    let id_or_name = p
+                        .get("idOrName")
+                        .or_else(|| p.get("id"))
+                        .or_else(|| p.get("name"))
+                        .and_then(|val| val.as_str())
+                        .ok_or_else(|| "missing idOrName".to_owned())?;
+                    let revealed = v
+                        .api_keys
+                        .reveal_key(id_or_name)
+                        .map_err(|e| e.to_string())?;
+                    let _ = v
+                        .audit
+                        .record_event("api-key", id_or_name, "reveal", "succeeded", None);
+                    Ok(serde_json::json!({ "value": revealed.as_str() }))
+                })
+            }
             "vault.apikey.delete" => self.handle_vault_rpc::<DeleteApiKeyParams, _>(req, |v, p| {
                 let id = p.id.clone();
                 let res = v.api_keys.delete_key(&id).map_err(|e| e.to_string())?;
                 let _ = v.audit.record_event("api-key", &id, "delete", "succeeded", None);
                 Ok(res)
             }),
-            "vault.sandbox.status" => {
-                let backend = if cfg!(target_os = "macos") {
-                    "seatbelt"
-                } else if cfg!(target_os = "linux") {
-                    "bubblewrap"
-                } else {
-                    "appcontainer"
-                };
-                RpcResponse::success(
-                    req.id,
-                    serde_json::json!({
-                        "enabled": true,
-                        "available": true,
-                        "platform": std::env::consts::OS,
-                        "backend": backend,
-                    }),
-                )
-            }
+            "vault.sandbox.status" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                Ok(rt.policy_gate()?.probe_sandbox_status())
+            }),
             "vault.shield.check" => {
                 match serde_json::from_value::<FileGuardCheckParams>(req.params) {
                     Ok(p) => serialize_ok(req.id, &evaluate_file_guard(&p)),
@@ -3116,6 +3593,20 @@ impl HarpiaRuntime {
                 self.handle_m7_rpc::<crate::policy_gate::SetShieldModeParams, _>(req, |rt, p| {
                     rt.policy_gate()?
                         .set_shield_mode(&p)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "policy.shield.getConfig" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                    rt.policy_gate()?
+                        .get_shield_config()
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "policy.shield.updateConfig" => {
+                self.handle_m7_rpc::<crate::policy_gate::ShieldConfigPatch, _>(req, |rt, p| {
+                    rt.policy_gate()?
+                        .update_shield_config(p)
                         .map_err(|e| e.to_string())
                 })
             }
@@ -3725,14 +4216,196 @@ impl HarpiaRuntime {
                 let team_id = p.get("teamId").and_then(|v| v.as_str());
                 let state_id = p.get("stateId").and_then(|v| v.as_str());
                 let query = p.get("query").and_then(|v| v.as_str());
+                let filter_preset = p.get("filterPreset").and_then(|v| v.as_str());
+                let attribute_filter: Option<crate::connectors::LinearAttributeFilter> =
+                    match p.get("attributeFilter") {
+                        Some(v) if !v.is_null() => Some(
+                            serde_json::from_value(v.clone())
+                                .map_err(|e| format!("invalid attributeFilter: {e}"))?,
+                        ),
+                        _ => None,
+                    };
                 let limit = p
                     .get("limit")
                     .and_then(|v| v.as_u64())
                     .and_then(|v| u32::try_from(v).ok());
                 rt.connectors()?
-                    .linear_list_issues(team_id, state_id, query, limit)
+                    .linear_list_issues_filtered(
+                        team_id,
+                        state_id,
+                        query,
+                        filter_preset,
+                        attribute_filter.as_ref(),
+                        limit,
+                    )
                     .map_err(|e| e.to_string())
             }),
+            "linear.searchIssues" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let query = p
+                    .get("query")
+                    .or_else(|| p.get("term"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let filter_preset = p.get("filterPreset").and_then(|v| v.as_str());
+                let attribute_filter: Option<crate::connectors::LinearAttributeFilter> =
+                    match p.get("attributeFilter") {
+                        Some(v) if !v.is_null() => Some(
+                            serde_json::from_value(v.clone())
+                                .map_err(|e| format!("invalid attributeFilter: {e}"))?,
+                        ),
+                        _ => None,
+                    };
+                let limit = p
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok());
+                rt.connectors()?
+                    .linear_search_issues(query, filter_preset, attribute_filter.as_ref(), limit)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.getIssue" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let issue_id = p
+                    .get("issueId")
+                    .or_else(|| p.get("id"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing issueId".to_owned())?;
+                rt.connectors()?
+                    .linear_get_issue(issue_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.issueComments" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let issue_id = p
+                    .get("issueId")
+                    .or_else(|| p.get("id"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing issueId".to_owned())?;
+                rt.connectors()?
+                    .linear_issue_comments(issue_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.teamLabels" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let team_id = p
+                    .get("teamId")
+                    .or_else(|| p.get("id"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing teamId".to_owned())?;
+                rt.connectors()?
+                    .linear_team_labels(team_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.teamMembers" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let team_id = p
+                    .get("teamId")
+                    .or_else(|| p.get("id"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing teamId".to_owned())?;
+                rt.connectors()?
+                    .linear_team_members(team_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.listProjects" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let team_id = p.get("teamId").and_then(|v| v.as_str());
+                rt.connectors()?
+                    .linear_list_projects(team_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.getProject" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let project_id = p
+                    .get("projectId")
+                    .or_else(|| p.get("id"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing projectId".to_owned())?;
+                rt.connectors()?
+                    .linear_get_project(project_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.createProject" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let name = p
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing name".to_owned())?;
+                let team_ids: Vec<String> = if let Some(arr) =
+                    p.get("teamIds").and_then(|v| v.as_array())
+                {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(ToOwned::to_owned))
+                        .collect()
+                } else if let Some(tid) = p.get("teamId").and_then(|v| v.as_str()) {
+                    vec![tid.to_owned()]
+                } else {
+                    Vec::new()
+                };
+                let description = p.get("description").and_then(|v| v.as_str());
+                rt.connectors()?
+                    .linear_create_project(name, &team_ids, description)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.listProjectIssues" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let project_id = p
+                        .get("projectId")
+                        .or_else(|| p.get("id"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing projectId".to_owned())?;
+                    let limit = p
+                        .get("limit")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|v| u32::try_from(v).ok());
+                    rt.connectors()?
+                        .linear_list_project_issues(project_id, limit)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "linear.listCustomViews" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.connectors()?
+                    .linear_list_custom_views()
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.getCustomView" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let view_id = p
+                    .get("viewId")
+                    .or_else(|| p.get("customViewId"))
+                    .or_else(|| p.get("id"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing viewId".to_owned())?;
+                rt.connectors()?
+                    .linear_get_custom_view(view_id)
+                    .map_err(|e| e.to_string())
+            }),
+            "linear.listCustomViewIssues" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let view_id = p
+                        .get("viewId")
+                        .or_else(|| p.get("customViewId"))
+                        .or_else(|| p.get("id"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing viewId".to_owned())?;
+                    let limit = p
+                        .get("limit")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|v| u32::try_from(v).ok());
+                    rt.connectors()?
+                        .linear_list_custom_view_issues(view_id, limit)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "linear.listCustomViewProjects" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let view_id = p
+                        .get("viewId")
+                        .or_else(|| p.get("customViewId"))
+                        .or_else(|| p.get("id"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing viewId".to_owned())?;
+                    let limit = p
+                        .get("limit")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|v| u32::try_from(v).ok());
+                    rt.connectors()?
+                        .linear_list_custom_view_projects(view_id, limit)
+                        .map_err(|e| e.to_string())
+                })
+            }
             "linear.createIssue" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
                 let title = p
                     .get("title")
@@ -3871,9 +4544,17 @@ impl HarpiaRuntime {
                     .or_else(|| p.get("path"))
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| "missing destinationPath".to_owned())?;
-                let project_id = p.get("projectId").and_then(|v| v.as_str());
+                let project_id = p
+                    .get("projectId")
+                    .or_else(|| p.get("project"))
+                    .and_then(|v| v.as_str());
+                let format = p.get("format").and_then(|v| v.as_str());
                 rt.extensions()?
-                    .export_memory_pages(std::path::Path::new(destination_path), project_id)
+                    .export_memory_pages_with_options(
+                        std::path::Path::new(destination_path),
+                        project_id,
+                        format,
+                    )
                     .map_err(|e| e.to_string())
             }),
             "memory.import" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
@@ -3883,15 +4564,69 @@ impl HarpiaRuntime {
                     .or_else(|| p.get("path"))
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| "missing sourcePath".to_owned())?;
-                let project_id = p.get("projectId").and_then(|v| v.as_str());
+                let project_id = p
+                    .get("projectId")
+                    .or_else(|| p.get("project"))
+                    .and_then(|v| v.as_str());
+                let dry_run = p
+                    .get("dryRun")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 rt.extensions()?
-                    .import_memory_pages(std::path::Path::new(source_path), project_id)
+                    .import_memory_pages_with_options(
+                        std::path::Path::new(source_path),
+                        project_id,
+                        dry_run,
+                    )
+                    .map_err(|e| e.to_string())
+            }),
+            "memory.config.get" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
+                rt.extensions()?
+                    .get_memory_config()
+                    .map_err(|e| e.to_string())
+            }),
+            "memory.config.update" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                rt.extensions()?
+                    .update_memory_config(p)
                     .map_err(|e| e.to_string())
             }),
             "skills.install" => self
                 .handle_m7_rpc::<harpia_protocol::InstallSkillParams, _>(req, |rt, p| {
                     rt.extensions()?.install_skill(p).map_err(|e| e.to_string())
                 }),
+            "skills.installBuiltin" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let name = p
+                    .get("name")
+                    .or_else(|| p.get("skillName"))
+                    .or_else(|| p.get("id"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing name".to_owned())?;
+                rt.extensions()?
+                    .install_builtin_skill(name)
+                    .map_err(|e| e.to_string())
+            }),
+            "skills.previewDelete" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let id_or_name = p
+                    .get("idOrName")
+                    .or_else(|| p.get("id"))
+                    .or_else(|| p.get("name"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing idOrName".to_owned())?;
+                rt.extensions()?
+                    .preview_delete_skill(id_or_name)
+                    .map_err(|e| e.to_string())
+            }),
+            "skills.delete" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let id_or_name = p
+                    .get("idOrName")
+                    .or_else(|| p.get("id"))
+                    .or_else(|| p.get("name"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing idOrName".to_owned())?;
+                rt.extensions()?
+                    .delete_skill(id_or_name)
+                    .map_err(|e| e.to_string())
+            }),
             "skills.list" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, _| {
                 let active_dir = rt.active_profile_dir()?;
                 // Fast path: if extensions.db is not open yet and no extensions/skills directory exists,
@@ -5221,23 +5956,223 @@ impl HarpiaRuntime {
                     .map_err(|e| e.to_string())
             }),
             "git.commitDiff" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
-                let ws_id = p
-                    .get("workspaceId")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "missing workspaceId".to_owned())?;
+                let repo_path = rt.resolve_git_repo_path(&p)?;
                 let sha = p
                     .get("commitSha")
+                    .or_else(|| p.get("sha"))
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| "missing commitSha".to_owned())?;
-                let ws = rt
-                    .workspaces()?
-                    .get_workspace(ws_id)
+                let res = crate::git_workflows::commit_diff(&repo_path, sha)
                     .map_err(|e| e.to_string())?;
-                let diff =
-                    crate::git_workflows::git_commit_diff(std::path::Path::new(&ws.path), sha)
-                        .map_err(|e| e.to_string())?;
-                Ok(serde_json::json!({ "diff": diff }))
+                let mut val = serde_json::to_value(&res).map_err(|e| e.to_string())?;
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("diff".to_owned(), serde_json::Value::String(res.patch));
+                }
+                Ok(val)
             }),
+            "git.abortMerge" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                let output =
+                    crate::git_workflows::abort_merge(&repo_path).map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "output": output }))
+            }),
+            "git.completeMerge" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                let message = p.get("message").and_then(|v| v.as_str());
+                crate::git_workflows::complete_merge(&repo_path, message).map_err(|e| e.to_string())
+            }),
+            "git.resolveConflict" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                let file_path = p
+                    .get("filePath")
+                    .or_else(|| p.get("relativePath"))
+                    .or_else(|| p.get("path"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing filePath".to_owned())?;
+                let resolution = p
+                    .get("resolution")
+                    .or_else(|| p.get("strategy"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing resolution".to_owned())?;
+                let content = p.get("content").and_then(|v| v.as_str());
+                crate::git_workflows::resolve_conflict(&repo_path, file_path, resolution, content)
+                    .map_err(|e| e.to_string())
+            }),
+            "git.cherryPick" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                let sha = p
+                    .get("commitSha")
+                    .or_else(|| p.get("sha"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing commitSha".to_owned())?;
+                let no_commit = p
+                    .get("noCommit")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                crate::git_workflows::cherry_pick(&repo_path, sha, no_commit)
+                    .map_err(|e| e.to_string())
+            }),
+            "git.revert" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                let sha = p
+                    .get("commitSha")
+                    .or_else(|| p.get("sha"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing commitSha".to_owned())?;
+                let no_commit = p
+                    .get("noCommit")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                crate::git_workflows::revert_commit(&repo_path, sha, no_commit)
+                    .map_err(|e| e.to_string())
+            }),
+            "git.sequencerAbort" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                crate::git_workflows::sequencer_abort(&repo_path).map_err(|e| e.to_string())
+            }),
+            "git.sequencerContinue" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                crate::git_workflows::sequencer_continue(&repo_path).map_err(|e| e.to_string())
+            }),
+            "git.fastForward" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                let target_ref = p
+                    .get("targetRef")
+                    .or_else(|| p.get("ref"))
+                    .or_else(|| p.get("branch"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                crate::git_workflows::fast_forward(&repo_path, target_ref)
+                    .map_err(|e| e.to_string())
+            }),
+            "git.forkSync" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                let upstream_remote = p
+                    .get("upstreamRemote")
+                    .or_else(|| p.get("remote"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("upstream");
+                let branch = p.get("branch").and_then(|v| v.as_str()).unwrap_or("");
+                crate::git_workflows::fork_sync(&repo_path, upstream_remote, branch)
+                    .map_err(|e| e.to_string())
+            }),
+            "git.syncLocalBaseBranch" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let repo_path = rt.resolve_git_repo_path(&p)?;
+                    let base_branch = p
+                        .get("baseBranch")
+                        .or_else(|| p.get("branch"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing baseBranch".to_owned())?;
+                    let remote = p.get("remote").and_then(|v| v.as_str());
+                    crate::git_workflows::sync_local_base_branch(&repo_path, base_branch, remote)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "git.undoLocalBaseBranchSync" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let repo_path = rt.resolve_git_repo_path(&p)?;
+                    let base_branch = p
+                        .get("baseBranch")
+                        .or_else(|| p.get("branch"))
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "missing baseBranch".to_owned())?;
+                    crate::git_workflows::undo_local_base_branch_sync(&repo_path, base_branch)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "git.localBaseBranchSyncStatus" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let repo_path = rt.resolve_git_repo_path(&p)?;
+                    let base_branch = p
+                        .get("baseBranch")
+                        .or_else(|| p.get("branch"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    crate::git_workflows::local_base_branch_sync_status(&repo_path, base_branch)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "git.conflictOperation" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                let op = crate::git_workflows::conflict_operation(&repo_path)
+                    .map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({ "operation": op }))
+            }),
+            "git.branchDiff" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                let base_ref = p
+                    .get("baseRef")
+                    .or_else(|| p.get("base"))
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing baseRef".to_owned())?;
+                let head_ref = p
+                    .get("headRef")
+                    .or_else(|| p.get("head"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("HEAD");
+                crate::git_workflows::branch_diff(&repo_path, base_ref, head_ref)
+                    .map_err(|e| e.to_string())
+            }),
+            "git.localBranches" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                crate::git_workflows::local_branches(&repo_path).map_err(|e| e.to_string())
+            }),
+            "git.atRiskLocalFiles" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                crate::git_workflows::at_risk_local_files(&repo_path).map_err(|e| e.to_string())
+            }),
+            "git.remoteUrls" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                let repo_path = rt.resolve_git_repo_path(&p)?;
+                let sha_or_path = p
+                    .get("shaOrPath")
+                    .or_else(|| p.get("filePath"))
+                    .or_else(|| p.get("relativePath"))
+                    .or_else(|| p.get("sha"))
+                    .or_else(|| p.get("commitSha"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("HEAD");
+                let line = p
+                    .get("line")
+                    .or_else(|| p.get("startLine"))
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok());
+                let end_line = p
+                    .get("endLine")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok());
+                crate::git_workflows::remote_urls_with_range(
+                    &repo_path,
+                    sha_or_path,
+                    line,
+                    end_line,
+                )
+                .map_err(|e| e.to_string())
+            }),
+            "git.generateCommitMessage" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let repo_path = rt.resolve_git_repo_path(&p)?;
+                    let staged_only = p
+                        .get("stagedOnly")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    crate::git_workflows::generate_commit_message(&repo_path, staged_only)
+                        .map_err(|e| e.to_string())
+                })
+            }
+            "git.generatePullRequestFields" => {
+                self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
+                    let repo_path = rt.resolve_git_repo_path(&p)?;
+                    let base_branch = p
+                        .get("baseBranch")
+                        .or_else(|| p.get("baseRef"))
+                        .or_else(|| p.get("base"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    crate::git_workflows::generate_pull_request_fields(&repo_path, base_branch)
+                        .map_err(|e| e.to_string())
+                })
+            }
             "git.branchCompare" => self.handle_m7_rpc::<serde_json::Value, _>(req, |rt, p| {
                 let ws_id = p
                     .get("workspaceId")
@@ -6144,12 +7079,218 @@ impl HarpiaRuntime {
                     format!("invalid params: {err}"),
                 ),
             },
+            method if Self::is_modular_rpc_prefix(method) => self.dispatch_modular_rpc(req),
             other => RpcResponse::failure(
                 req.id,
                 RpcErrorCode::MethodNotFound,
                 format!("unknown RPC method '{other}'"),
             ),
         }
+    }
+
+    fn is_modular_rpc_prefix(method: &str) -> bool {
+        method.starts_with("accounts.bridge.")
+            || method.starts_with("chat.")
+            || method.starts_with("github.cli.")
+            || method.starts_with("ports.")
+            || method.starts_with("terminal.ext.")
+            || method.starts_with("files.ext.")
+            || method.starts_with("clipboard.")
+            || method.starts_with("aiVault.")
+            || method.starts_with("orchestration.")
+            || method.starts_with("plugins.ext.")
+            || method.starts_with("crashReports.")
+            || method.starts_with("diagnostics.ext.")
+            || method.starts_with("updater.ext.")
+            || method.starts_with("browser.cdp.")
+            || method.starts_with("ssh.ext.")
+            || method.starts_with("jira.ext.")
+            || method.starts_with("gitlab.ext.")
+            || method.starts_with("bitbucket.ext.")
+            || method.starts_with("speech.ext.")
+            || method.starts_with("emulator.ext.")
+            || method.starts_with("google.ext.")
+            || method.starts_with("notebook.ext.")
+            || method.starts_with("extras.")
+    }
+
+    fn dispatch_modular_rpc(&self, req: RpcRequest) -> RpcResponse {
+        let RpcRequest {
+            id, method, params, ..
+        } = req;
+        let finish = |res: Option<Result<serde_json::Value, String>>| -> RpcResponse {
+            match res {
+                Some(Ok(val)) => RpcResponse::success(id.clone(), val),
+                Some(Err(err)) => {
+                    RpcResponse::failure(id.clone(), RpcErrorCode::InternalError, err)
+                }
+                None => RpcResponse::failure(
+                    id.clone(),
+                    RpcErrorCode::MethodNotFound,
+                    format!("unknown RPC method '{method}'"),
+                ),
+            }
+        };
+
+        if method.starts_with("accounts.bridge.") {
+            let store = match self.accounts_bridge() {
+                Ok(s) => s,
+                Err(e) => return RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+            let rate_limits_json = serde_json::to_value(self.agent_supervisor.list_rate_limits())
+                .unwrap_or_else(|_| serde_json::json!([]));
+            return match Self::run_async_rpc(store.dispatch_accounts_rpc(
+                &method,
+                params,
+                rate_limits_json,
+            )) {
+                Ok(opt) => finish(opt),
+                Err(e) => RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+        }
+
+        if method.starts_with("chat.") {
+            let mgr = match self.chat_advanced() {
+                Ok(m) => m,
+                Err(e) => return RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+            return finish(crate::chat_advanced::dispatch_chat_advanced_rpc(
+                &mgr, &method, params,
+            ));
+        }
+
+        if method.starts_with("github.cli.") {
+            return match Self::run_async_rpc(crate::github_cli::dispatch_github_rpc(
+                &method, params,
+            )) {
+                Ok(opt) => finish(opt),
+                Err(e) => RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+        }
+
+        if method.starts_with("ports.")
+            || method.starts_with("terminal.ext.")
+            || method.starts_with("files.ext.")
+            || method.starts_with("clipboard.")
+        {
+            let mgr = match self.terminal_extended() {
+                Ok(m) => m,
+                Err(e) => return RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+            return match Self::run_async_rpc(
+                crate::terminal_extended::dispatch_terminal_extended_rpc(&mgr, &method, params),
+            ) {
+                Ok(opt) => finish(opt),
+                Err(e) => RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+        }
+
+        if method.starts_with("aiVault.") {
+            let store = match self.ai_vault() {
+                Ok(s) => s,
+                Err(e) => return RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+            return finish(crate::ai_vault::dispatch_ai_vault_rpc(
+                &store, &method, params,
+            ));
+        }
+
+        if method.starts_with("orchestration.") {
+            let store = match self.orchestration() {
+                Ok(s) => s,
+                Err(e) => return RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+            return finish(crate::orchestration::dispatch_orchestration_bridge_rpc(
+                &store, &method, params,
+            ));
+        }
+
+        if method.starts_with("plugins.ext.")
+            || method.starts_with("crashReports.")
+            || method.starts_with("diagnostics.ext.")
+            || method.starts_with("updater.ext.")
+        {
+            let mgr = match self.plugins_diagnostics() {
+                Ok(m) => m,
+                Err(e) => return RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+            return match Self::run_async_rpc(
+                crate::plugins_diagnostics::dispatch_plugins_diag_updater_rpc(
+                    &mgr, &method, params,
+                ),
+            ) {
+                Ok(opt) => finish(opt),
+                Err(e) => RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+        }
+
+        if method.starts_with("browser.cdp.") {
+            let bridge = match self.browser_bridge() {
+                Ok(b) => b,
+                Err(e) => return RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+            return match Self::run_async_rpc(crate::browser_bridge::dispatch_browser_cdp_rpc(
+                &bridge, &method, params,
+            )) {
+                Ok(opt) => finish(opt),
+                Err(e) => RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+        }
+
+        if method.starts_with("ssh.ext.") {
+            let mgr = match self.ssh_hosts() {
+                Ok(m) => m,
+                Err(e) => return RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+            return match Self::run_async_rpc(crate::ssh_hosts::dispatch_ssh_hosts_rpc(
+                &mgr, &method, params,
+            )) {
+                Ok(opt) => finish(opt),
+                Err(e) => RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+        }
+
+        if method.starts_with("jira.ext.")
+            || method.starts_with("gitlab.ext.")
+            || method.starts_with("bitbucket.ext.")
+        {
+            let mgr = match self.issue_trackers() {
+                Ok(m) => m,
+                Err(e) => return RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+            return match Self::run_async_rpc(crate::issue_trackers::dispatch_issue_trackers_rpc(
+                &mgr, &method, params,
+            )) {
+                Ok(opt) => finish(opt),
+                Err(e) => RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+        }
+
+        if method.starts_with("speech.ext.")
+            || method.starts_with("emulator.ext.")
+            || method.starts_with("google.ext.")
+            || method.starts_with("notebook.ext.")
+            || method.starts_with("extras.")
+        {
+            let mgr = match self.voice_emulator_extras() {
+                Ok(m) => m,
+                Err(e) => return RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+            return match Self::run_async_rpc(
+                crate::voice_emulator_extras::dispatch_voice_emulator_extras_rpc(
+                    &mgr, &method, params,
+                ),
+            ) {
+                Ok(opt) => finish(opt),
+                Err(e) => RpcResponse::failure(id, RpcErrorCode::InternalError, e),
+            };
+        }
+
+        RpcResponse::failure(
+            id,
+            RpcErrorCode::MethodNotFound,
+            format!("unknown RPC method '{method}'"),
+        )
     }
 
     fn with_wm<T, F>(&self, id: String, op: F) -> RpcResponse

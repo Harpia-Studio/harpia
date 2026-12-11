@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,7 +13,7 @@ use harpia_protocol::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::audit::{AuditError, SealedAuditLog};
 use crate::sealing::{
@@ -544,11 +545,321 @@ pub fn classify_cli_command(
     }
 }
 
+fn default_scope_str() -> String {
+    "global".to_owned()
+}
+
+fn normalize_relative_folder_path(raw: Option<&str>) -> Result<Option<String>, CliVaultError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.chars().any(char::is_control)
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || (trimmed.len() >= 2 && trimmed.as_bytes()[1] == b':')
+    {
+        return Err(CliVaultError::InvalidArg(format!(
+            "folder_path must be a relative path without control characters: '{trimmed}'"
+        )));
+    }
+    let norm = trimmed.replace('\\', "/");
+    let mut parts = Vec::new();
+    for seg in norm.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(CliVaultError::InvalidArg(format!(
+                "folder_path cannot contain parent traversal '..': '{trimmed}'"
+            )));
+        }
+        parts.push(seg);
+    }
+    if parts.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(parts.join("/")))
+    }
+}
+
+fn normalize_cli_scope(
+    scope: Option<&str>,
+    project_id: Option<&str>,
+    folder_path: Option<&str>,
+) -> Result<(String, Option<String>, Option<String>), CliVaultError> {
+    let scope_norm = scope
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(default_scope_str);
+    let clean_project = project_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let clean_folder = normalize_relative_folder_path(folder_path)?;
+
+    match scope_norm.as_str() {
+        "global" => Ok(("global".to_owned(), None, None)),
+        "project" => {
+            if clean_project.is_none() {
+                return Err(CliVaultError::InvalidArg(
+                    "project_id is required when scope is 'project'".to_owned(),
+                ));
+            }
+            Ok(("project".to_owned(), clean_project, None))
+        }
+        "folder" => {
+            if clean_folder.is_none() {
+                return Err(CliVaultError::InvalidArg(
+                    "folder_path is required when scope is 'folder'".to_owned(),
+                ));
+            }
+            Ok(("folder".to_owned(), clean_project, clean_folder))
+        }
+        other => Err(CliVaultError::InvalidArg(format!(
+            "unsupported scope '{other}' (expected 'global', 'project', or 'folder')"
+        ))),
+    }
+}
+
+fn validate_default_args(args: &[String]) -> Result<Vec<String>, CliVaultError> {
+    let mut out = Vec::with_capacity(args.len());
+    for arg in args {
+        let trimmed = arg.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().any(char::is_control) {
+            return Err(CliVaultError::InvalidArg(
+                "default_args cannot contain control characters".to_owned(),
+            ));
+        }
+        out.push(trimmed.to_owned());
+    }
+    Ok(out)
+}
+
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+}
+
+fn find_executable_in_path(executable: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    #[cfg(windows)]
+    let candidates = [
+        executable.to_owned(),
+        format!("{executable}.exe"),
+        format!("{executable}.cmd"),
+        format!("{executable}.bat"),
+    ];
+    #[cfg(not(windows))]
+    let candidates = [executable.to_owned()];
+
+    for dir in std::env::split_paths(&path_var) {
+        for cand in &candidates {
+            let full = dir.join(cand);
+            if full.is_file() {
+                return Some(full);
+            }
+        }
+    }
+    None
+}
+
+fn provider_host_credential_subpaths(provider: CliProvider) -> &'static [&'static str] {
+    match provider {
+        CliProvider::Aws => &[".aws/credentials", ".aws/config"],
+        CliProvider::Gh => &[".config/gh/hosts.yml"],
+        CliProvider::Gcloud => &[
+            ".config/gcloud/credentials.db",
+            ".config/gcloud/configurations",
+        ],
+        CliProvider::Sentry => &[".sentryclirc"],
+        CliProvider::Twilio => &[".twilio-cli"],
+        CliProvider::Stripe => &[".config/stripe/config.toml"],
+        CliProvider::Eas => &[".expo/state.json"],
+        CliProvider::Vercel => &[
+            ".local/share/com.vercel.cli/auth.json",
+            ".config/vercel/auth.json",
+        ],
+        CliProvider::Fly => &[".fly/config.yml"],
+        CliProvider::Supabase => &[".supabase/access-token"],
+        CliProvider::Kubectl => &[".kube/config"],
+        CliProvider::Docker => &[".docker/config.json"],
+        CliProvider::Custom => &[],
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliProfileRecord {
+    #[serde(flatten)]
+    pub meta: CliProfileMeta,
+    #[serde(default = "default_scope_str")]
+    pub scope: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub folder_path: Option<String>,
+    #[serde(default)]
+    pub account_label: Option<String>,
+    #[serde(default)]
+    pub default_args: Vec<String>,
+    #[serde(default)]
+    pub host_files: Vec<String>,
+    #[serde(default)]
+    pub last_synced_at_ms: Option<u64>,
+    #[serde(default)]
+    pub host_auth_ready: Option<bool>,
+    #[serde(default)]
+    pub host_auth_detail: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddCliProfileWithScopeParams {
+    #[serde(flatten)]
+    pub base: AddCliProfileParams,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub folder_path: Option<String>,
+    #[serde(default)]
+    pub account_label: Option<String>,
+    #[serde(default)]
+    pub default_args: Option<Vec<String>>,
+}
+
+impl fmt::Debug for AddCliProfileWithScopeParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AddCliProfileWithScopeParams")
+            .field("base", &self.base)
+            .field("scope", &self.scope)
+            .field("project_id", &self.project_id)
+            .field("folder_path", &self.folder_path)
+            .field("account_label", &self.account_label)
+            .field("default_args", &self.default_args)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCliProfileParams {
+    pub id_or_name: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub executable: Option<String>,
+    #[serde(default)]
+    pub policy: Option<CliAccessPolicy>,
+    #[serde(default)]
+    pub daily_limit: Option<u32>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub folder_path: Option<String>,
+    #[serde(default)]
+    pub account_label: Option<String>,
+    #[serde(default)]
+    pub default_args: Option<Vec<String>>,
+    #[serde(default)]
+    pub merge_env_secrets: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub remove_env_keys: Option<Vec<String>>,
+}
+
+impl fmt::Debug for UpdateCliProfileParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted_keys: Option<Vec<&str>> = self
+            .merge_env_secrets
+            .as_ref()
+            .map(|m| m.keys().map(String::as_str).collect());
+        f.debug_struct("UpdateCliProfileParams")
+            .field("id_or_name", &self.id_or_name)
+            .field("name", &self.name)
+            .field("executable", &self.executable)
+            .field("policy", &self.policy)
+            .field("daily_limit", &self.daily_limit)
+            .field("scope", &self.scope)
+            .field("project_id", &self.project_id)
+            .field("folder_path", &self.folder_path)
+            .field("account_label", &self.account_label)
+            .field("default_args", &self.default_args)
+            .field("merge_env_secret_keys", &redacted_keys)
+            .field("remove_env_keys", &self.remove_env_keys)
+            .finish()
+    }
+}
+
+impl Drop for UpdateCliProfileParams {
+    fn drop(&mut self) {
+        if let Some(ref mut map) = self.merge_env_secrets {
+            for v in map.values_mut() {
+                v.zeroize();
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliProfileResyncResult {
+    pub profile: CliProfileRecord,
+    pub executable_found: bool,
+    pub executable_path: Option<String>,
+    pub discovered_files: Vec<String>,
+    pub auth_ready: bool,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredCliProfile {
     meta: CliProfileMeta,
     sealed_env: BTreeMap<String, String>,
+    #[serde(default = "default_scope_str")]
+    scope: String,
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    folder_path: Option<String>,
+    #[serde(default)]
+    account_label: Option<String>,
+    #[serde(default)]
+    default_args: Vec<String>,
+    #[serde(default)]
+    host_files: Vec<String>,
+    #[serde(default)]
+    last_synced_at_ms: Option<u64>,
+    #[serde(default)]
+    host_auth_ready: Option<bool>,
+    #[serde(default)]
+    host_auth_detail: Option<String>,
+}
+
+impl StoredCliProfile {
+    fn to_record(&self) -> CliProfileRecord {
+        CliProfileRecord {
+            meta: self.meta.clone(),
+            scope: self.scope.clone(),
+            project_id: self.project_id.clone(),
+            folder_path: self.folder_path.clone(),
+            account_label: self.account_label.clone(),
+            default_args: self.default_args.clone(),
+            host_files: self.host_files.clone(),
+            last_synced_at_ms: self.last_synced_at_ms,
+            host_auth_ready: self.host_auth_ready,
+            host_auth_detail: self.host_auth_detail.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -694,15 +1005,35 @@ impl CliVaultStore {
         &self,
         params: AddCliProfileParams,
     ) -> Result<CliProfileMeta, CliVaultError> {
-        let name = params.name.trim().to_owned();
+        let record = self.add_profile_with_scope(AddCliProfileWithScopeParams {
+            base: params,
+            scope: None,
+            project_id: None,
+            folder_path: None,
+            account_label: None,
+            default_args: None,
+        })?;
+        Ok(record.meta)
+    }
+
+    pub fn add_profile_with_scope(
+        &self,
+        params: AddCliProfileWithScopeParams,
+    ) -> Result<CliProfileRecord, CliVaultError> {
+        let name = params.base.name.trim().to_owned();
         if name.is_empty() {
             return Err(CliVaultError::InvalidArg(
                 "profile name cannot be empty".to_owned(),
             ));
         }
-        let executable = validate_executable(params.provider, params.executable.as_deref())?;
-        let policy = params.policy.unwrap_or(CliAccessPolicy::Ask);
-        let daily_limit = params.daily_limit.unwrap_or(100);
+        let executable =
+            validate_executable(params.base.provider, params.base.executable.as_deref())?;
+        let policy = params.base.policy.unwrap_or(CliAccessPolicy::Ask);
+        let daily_limit = params.base.daily_limit.unwrap_or(100);
+        let validated_default_args = match params.default_args.as_deref() {
+            Some(args) => Some(validate_default_args(args)?),
+            None => None,
+        };
         let now = now_ms();
 
         let _guard = self.lock.lock().map_err(|_| CliVaultError::LockPoisoned)?;
@@ -715,8 +1046,57 @@ impl CliVaultStore {
             .map(|i| file.profiles[i].meta.id.clone())
             .unwrap_or_else(|| format!("cli-{}", uuid::Uuid::new_v4().simple()));
 
+        let (scope, project_id, folder_path) = if params.scope.is_some()
+            || params.project_id.is_some()
+            || params.folder_path.is_some()
+        {
+            normalize_cli_scope(
+                params.scope.as_deref(),
+                params.project_id.as_deref(),
+                params.folder_path.as_deref(),
+            )?
+        } else if let Some(idx) = existing_idx {
+            (
+                file.profiles[idx].scope.clone(),
+                file.profiles[idx].project_id.clone(),
+                file.profiles[idx].folder_path.clone(),
+            )
+        } else {
+            (default_scope_str(), None, None)
+        };
+
+        let account_label = match params.account_label.as_deref() {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_owned())
+                }
+            }
+            None => existing_idx.and_then(|i| file.profiles[i].account_label.clone()),
+        };
+        let default_args = validated_default_args.unwrap_or_else(|| {
+            existing_idx
+                .map(|i| file.profiles[i].default_args.clone())
+                .unwrap_or_default()
+        });
+        let (host_files, file_count, last_synced_at_ms, host_auth_ready, host_auth_detail) =
+            existing_idx
+                .map(|i| {
+                    let prev = &file.profiles[i];
+                    (
+                        prev.host_files.clone(),
+                        prev.meta.file_count,
+                        prev.last_synced_at_ms,
+                        prev.host_auth_ready,
+                        prev.host_auth_detail.clone(),
+                    )
+                })
+                .unwrap_or_else(|| (Vec::new(), 0, None, None, None));
+
         // Preserve existing sealed_env when updating metadata with env_secrets: None.
-        let (sealed_env, env_keys) = match params.env_secrets.as_ref() {
+        let (sealed_env, env_keys) = match params.base.env_secrets.as_ref() {
             Some(env_map) => {
                 let mut sealed = BTreeMap::new();
                 let mut keys = Vec::new();
@@ -750,31 +1130,321 @@ impl CliVaultStore {
         let meta = CliProfileMeta {
             id,
             name,
-            provider: params.provider,
+            provider: params.base.provider,
             executable,
             policy,
             daily_limit,
-            file_count: 0,
+            file_count,
             env_keys,
             updated_at_ms: now,
         };
         let stored = StoredCliProfile {
-            meta: meta.clone(),
+            meta,
             sealed_env,
+            scope,
+            project_id,
+            folder_path,
+            account_label,
+            default_args,
+            host_files,
+            last_synced_at_ms,
+            host_auth_ready,
+            host_auth_detail,
         };
+        let record = stored.to_record();
         if let Some(idx) = existing_idx {
             file.profiles[idx] = stored;
         } else {
             file.profiles.push(stored);
         }
         self.save_unlocked(&file)?;
-        Ok(meta)
+        Ok(record)
+    }
+
+    pub fn update_profile(
+        &self,
+        params: UpdateCliProfileParams,
+    ) -> Result<CliProfileRecord, CliVaultError> {
+        let target = params.id_or_name.trim();
+        if target.is_empty() {
+            return Err(CliVaultError::InvalidArg(
+                "id_or_name cannot be empty".to_owned(),
+            ));
+        }
+
+        let _guard = self.lock.lock().map_err(|_| CliVaultError::LockPoisoned)?;
+        let mut file = self.load_unlocked()?;
+        let idx = file
+            .profiles
+            .iter()
+            .position(|p| p.meta.id == target || p.meta.name.eq_ignore_ascii_case(target))
+            .ok_or_else(|| CliVaultError::NotFound(target.to_owned()))?;
+
+        let provider = file.profiles[idx].meta.provider;
+        let profile_id = file.profiles[idx].meta.id.clone();
+
+        let next_name = match params.name.as_deref() {
+            Some(raw) => {
+                let clean = raw.trim();
+                if clean.is_empty() {
+                    return Err(CliVaultError::InvalidArg(
+                        "profile name cannot be empty".to_owned(),
+                    ));
+                }
+                let duplicate = file
+                    .profiles
+                    .iter()
+                    .enumerate()
+                    .any(|(i, p)| i != idx && p.meta.name.eq_ignore_ascii_case(clean));
+                if duplicate {
+                    return Err(CliVaultError::InvalidArg(format!(
+                        "duplicate CLI profile name '{clean}'"
+                    )));
+                }
+                clean.to_owned()
+            }
+            None => file.profiles[idx].meta.name.clone(),
+        };
+
+        let next_executable = match params.executable.as_deref() {
+            Some(exe) => validate_executable(provider, Some(exe))?,
+            None => file.profiles[idx].meta.executable.clone(),
+        };
+
+        let (next_scope, next_project_id, next_folder_path) = if params.scope.is_some()
+            || params.project_id.is_some()
+            || params.folder_path.is_some()
+        {
+            let eff_scope = params.scope.as_deref().unwrap_or(&file.profiles[idx].scope);
+            let eff_project = if params.project_id.is_some() {
+                params.project_id.as_deref()
+            } else {
+                file.profiles[idx].project_id.as_deref()
+            };
+            let eff_folder = if params.folder_path.is_some() {
+                params.folder_path.as_deref()
+            } else {
+                file.profiles[idx].folder_path.as_deref()
+            };
+            normalize_cli_scope(Some(eff_scope), eff_project, eff_folder)?
+        } else {
+            (
+                file.profiles[idx].scope.clone(),
+                file.profiles[idx].project_id.clone(),
+                file.profiles[idx].folder_path.clone(),
+            )
+        };
+
+        let next_default_args = match params.default_args.as_deref() {
+            Some(args) => validate_default_args(args)?,
+            None => file.profiles[idx].default_args.clone(),
+        };
+
+        let mut next_sealed_env = file.profiles[idx].sealed_env.clone();
+        if let Some(ref remove_keys) = params.remove_env_keys {
+            for k in remove_keys {
+                next_sealed_env.remove(k.trim());
+            }
+        }
+        if let Some(ref env_map) = params.merge_env_secrets {
+            for (k, v) in env_map {
+                let clean_k = validate_env_key(k)?;
+                let aad = format!("cli-vault-env:{profile_id}:{clean_k}");
+                let sealed_val = self.sealer.seal_in_domain(
+                    v.as_bytes(),
+                    &aad,
+                    VaultDomain::CliEnv,
+                    self.sealer.default_cipher(),
+                )?;
+                next_sealed_env.insert(clean_k, sealed_val);
+            }
+        }
+        let next_env_keys: Vec<String> = next_sealed_env.keys().cloned().collect();
+
+        let entry = &mut file.profiles[idx];
+        entry.meta.name = next_name.clone();
+        entry.meta.executable = next_executable;
+        if let Some(policy) = params.policy {
+            entry.meta.policy = policy;
+        }
+        if let Some(daily_limit) = params.daily_limit {
+            entry.meta.daily_limit = daily_limit;
+        }
+        entry.meta.env_keys = next_env_keys;
+        entry.meta.updated_at_ms = now_ms();
+        entry.sealed_env = next_sealed_env;
+        entry.scope = next_scope;
+        entry.project_id = next_project_id;
+        entry.folder_path = next_folder_path;
+        if let Some(ref label) = params.account_label {
+            let trimmed = label.trim();
+            entry.account_label = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            };
+        }
+        entry.default_args = next_default_args;
+
+        let record = entry.to_record();
+        self.save_unlocked(&file)?;
+        let _ = self
+            .audit
+            .record_event("cli-vault", &next_name, "update", "succeeded", None);
+        Ok(record)
+    }
+
+    pub fn delete_profile(&self, id_or_name: &str) -> Result<bool, CliVaultError> {
+        let target = id_or_name.trim();
+        if target.is_empty() {
+            return Ok(false);
+        }
+        let _guard = self.lock.lock().map_err(|_| CliVaultError::LockPoisoned)?;
+        let mut file = self.load_unlocked()?;
+        let Some(idx) = file
+            .profiles
+            .iter()
+            .position(|p| p.meta.id == target || p.meta.name.eq_ignore_ascii_case(target))
+        else {
+            return Ok(false);
+        };
+        let removed = file.profiles.remove(idx);
+        file.daily_usage.remove(&removed.meta.id);
+        self.save_unlocked(&file)?;
+        let _ =
+            self.audit
+                .record_event("cli-vault", &removed.meta.name, "delete", "succeeded", None);
+        Ok(true)
+    }
+
+    pub fn resync_from_host(
+        &self,
+        id_or_name: &str,
+    ) -> Result<CliProfileResyncResult, CliVaultError> {
+        let target = id_or_name.trim();
+        if target.is_empty() {
+            return Err(CliVaultError::InvalidArg(
+                "id_or_name cannot be empty".to_owned(),
+            ));
+        }
+
+        let (provider, executable, has_sealed_env) = {
+            let _guard = self.lock.lock().map_err(|_| CliVaultError::LockPoisoned)?;
+            let file = self.load_unlocked()?;
+            let found = file
+                .profiles
+                .iter()
+                .find(|p| p.meta.id == target || p.meta.name.eq_ignore_ascii_case(target))
+                .ok_or_else(|| CliVaultError::NotFound(target.to_owned()))?;
+            (
+                found.meta.provider,
+                found.meta.executable.clone(),
+                !found.sealed_env.is_empty(),
+            )
+        };
+
+        let exe_path = find_executable_in_path(&executable);
+        let executable_found = exe_path.is_some();
+        let executable_path = exe_path.map(|p| p.display().to_string());
+
+        let mut discovered_files = Vec::new();
+        if let Some(home) = user_home_dir() {
+            for rel in provider_host_credential_subpaths(provider) {
+                let candidate = home.join(rel);
+                if candidate.exists() {
+                    discovered_files.push((*rel).to_owned());
+                }
+            }
+        }
+        discovered_files.sort();
+
+        let auth_ready = executable_found && (!discovered_files.is_empty() || has_sealed_env);
+        let detail = if !executable_found {
+            format!("executable '{executable}' not found in PATH")
+        } else if !discovered_files.is_empty() && has_sealed_env {
+            format!(
+                "'{executable}' found; {} host credential path(s) discovered and sealed env configured",
+                discovered_files.len()
+            )
+        } else if !discovered_files.is_empty() {
+            format!(
+                "'{executable}' found; {} host credential path(s) discovered",
+                discovered_files.len()
+            )
+        } else if has_sealed_env {
+            format!("'{executable}' found; authenticated via sealed profile env vars")
+        } else {
+            format!(
+                "'{executable}' found, but no host credential files or sealed env vars detected"
+            )
+        };
+
+        let _guard = self.lock.lock().map_err(|_| CliVaultError::LockPoisoned)?;
+        let mut file = self.load_unlocked()?;
+        let entry = file
+            .profiles
+            .iter_mut()
+            .find(|p| p.meta.id == target || p.meta.name.eq_ignore_ascii_case(target))
+            .ok_or_else(|| CliVaultError::NotFound(target.to_owned()))?;
+
+        let now = now_ms();
+        entry.host_files = discovered_files.clone();
+        entry.meta.file_count = u32::try_from(discovered_files.len()).unwrap_or(u32::MAX);
+        entry.last_synced_at_ms = Some(now);
+        entry.host_auth_ready = Some(auth_ready);
+        entry.host_auth_detail = Some(detail.clone());
+        entry.meta.updated_at_ms = now;
+
+        let profile_name = entry.meta.name.clone();
+        let record = entry.to_record();
+        self.save_unlocked(&file)?;
+        let _ = self.audit.record_event(
+            "cli-vault",
+            &profile_name,
+            "resync",
+            if auth_ready {
+                "succeeded"
+            } else {
+                "incomplete"
+            },
+            Some(detail.clone()),
+        );
+
+        Ok(CliProfileResyncResult {
+            profile: record,
+            executable_found,
+            executable_path,
+            discovered_files,
+            auth_ready,
+            detail,
+        })
     }
 
     pub fn list_profiles(&self) -> Result<Vec<CliProfileMeta>, CliVaultError> {
         let _guard = self.lock.lock().map_err(|_| CliVaultError::LockPoisoned)?;
         let file = self.load_unlocked()?;
         Ok(file.profiles.into_iter().map(|p| p.meta).collect())
+    }
+
+    pub fn list_profile_records(&self) -> Result<Vec<CliProfileRecord>, CliVaultError> {
+        let _guard = self.lock.lock().map_err(|_| CliVaultError::LockPoisoned)?;
+        let file = self.load_unlocked()?;
+        Ok(file
+            .profiles
+            .iter()
+            .map(StoredCliProfile::to_record)
+            .collect())
+    }
+
+    pub fn get_profile_record(&self, id_or_name: &str) -> Result<CliProfileRecord, CliVaultError> {
+        let target = id_or_name.trim();
+        let _guard = self.lock.lock().map_err(|_| CliVaultError::LockPoisoned)?;
+        let file = self.load_unlocked()?;
+        file.profiles
+            .iter()
+            .find(|p| p.meta.id == target || p.meta.name.eq_ignore_ascii_case(target))
+            .map(StoredCliProfile::to_record)
+            .ok_or_else(|| CliVaultError::NotFound(target.to_owned()))
     }
 
     /// Executes a sealed CLI profile with policy enforcement, server-minted grant verification,
@@ -1247,6 +1917,149 @@ mod tests {
             }),
             Err(CliVaultError::Denied(_))
         ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_vault_update_rename_scope_resync_delete_and_legacy_compat() {
+        let dir = std::env::temp_dir().join(format!("harpia-cliv-crud-{}", uuid::Uuid::new_v4()));
+        let sealer_res = HostSecretStore::open(&dir);
+        assert!(sealer_res.is_ok());
+        let Ok(sealer) = sealer_res else { return };
+        let sealer = Arc::new(sealer);
+        let audit = Arc::new(SealedAuditLog::new(&dir, Arc::clone(&sealer)));
+        let store = CliVaultStore::new(&dir, sealer, audit);
+
+        let mut env_secrets = BTreeMap::new();
+        env_secrets.insert(
+            "GH_TOKEN".to_owned(),
+            "ghp_initial_secret_123456".to_owned(),
+        );
+        let added = store.add_profile_with_scope(AddCliProfileWithScopeParams {
+            base: AddCliProfileParams {
+                name: "gh-work".to_owned(),
+                provider: CliProvider::Gh,
+                executable: None,
+                policy: Some(CliAccessPolicy::AllowReadonly),
+                daily_limit: Some(50),
+                env_secrets: Some(env_secrets),
+            },
+            scope: Some("project".to_owned()),
+            project_id: Some("proj-1".to_owned()),
+            folder_path: None,
+            account_label: Some("Work".to_owned()),
+            default_args: Some(vec!["--repo".to_owned(), "org/app".to_owned()]),
+        });
+        assert!(added.is_ok());
+        let Ok(rec) = added else { return };
+        assert_eq!(rec.scope, "project");
+        assert_eq!(rec.project_id.as_deref(), Some("proj-1"));
+        assert_eq!(rec.meta.env_keys, vec!["GH_TOKEN".to_owned()]);
+
+        // Rename + change to folder scope + merge another env var without losing GH_TOKEN
+        let mut merge = BTreeMap::new();
+        merge.insert(
+            "GH_ENTERPRISE_TOKEN".to_owned(),
+            "ghp_extra_7890".to_owned(),
+        );
+        let updated = store.update_profile(UpdateCliProfileParams {
+            id_or_name: rec.meta.id.clone(),
+            name: Some("gh-work-renamed".to_owned()),
+            executable: None,
+            policy: Some(CliAccessPolicy::Ask),
+            daily_limit: Some(25),
+            scope: Some("folder".to_owned()),
+            project_id: Some("proj-1".to_owned()),
+            folder_path: Some("./apps/api/".to_owned()),
+            account_label: Some("API Team".to_owned()),
+            default_args: None,
+            merge_env_secrets: Some(merge),
+            remove_env_keys: None,
+        });
+        assert!(updated.is_ok());
+        let Ok(updated) = updated else { return };
+        assert_eq!(updated.meta.id, rec.meta.id);
+        assert_eq!(updated.meta.name, "gh-work-renamed");
+        assert_eq!(updated.meta.policy, CliAccessPolicy::Ask);
+        assert_eq!(updated.meta.daily_limit, 25);
+        assert_eq!(updated.scope, "folder");
+        assert_eq!(updated.folder_path.as_deref(), Some("apps/api"));
+        assert_eq!(
+            updated.meta.env_keys,
+            vec!["GH_ENTERPRISE_TOKEN".to_owned(), "GH_TOKEN".to_owned()]
+        );
+
+        // Plaintext secret must never appear on disk
+        let raw = fs::read_to_string(dir.join("cli-profiles.json")).unwrap_or_default();
+        assert!(!raw.contains("ghp_initial_secret_123456"));
+        assert!(!raw.contains("ghp_extra_7890"));
+
+        // Reject traversal in folder_path
+        assert!(matches!(
+            store.update_profile(UpdateCliProfileParams {
+                id_or_name: updated.meta.id.clone(),
+                name: None,
+                executable: None,
+                policy: None,
+                daily_limit: None,
+                scope: Some("folder".to_owned()),
+                project_id: Some("proj-1".to_owned()),
+                folder_path: Some("../escape".to_owned()),
+                account_label: None,
+                default_args: None,
+                merge_env_secrets: None,
+                remove_env_keys: None,
+            }),
+            Err(CliVaultError::InvalidArg(_))
+        ));
+
+        // Resync updates host metadata cleanly
+        let resynced = store.resync_from_host(&updated.meta.id);
+        assert!(resynced.is_ok());
+        if let Ok(res) = resynced {
+            assert!(res.profile.last_synced_at_ms.is_some());
+            assert!(!res.detail.is_empty());
+        }
+
+        // Delete removes profile cleanly
+        assert!(store.delete_profile("gh-work-renamed").is_ok_and(|ok| ok));
+        assert!(store.delete_profile("gh-work-renamed").is_ok_and(|ok| !ok));
+        assert!(store.list_profile_records().is_ok_and(|v| v.is_empty()));
+
+        // Legacy file without new optional fields deserializes cleanly with defaults
+        let legacy_json = serde_json::json!({
+            "version": 1,
+            "profiles": [{
+                "meta": {
+                    "id": "cli-legacy1",
+                    "name": "legacy-aws",
+                    "provider": "aws",
+                    "executable": "aws",
+                    "policy": "ask",
+                    "dailyLimit": 100,
+                    "fileCount": 0,
+                    "envKeys": [],
+                    "updatedAtMs": 1234
+                },
+                "sealed_env": {}
+            }],
+            "daily_usage": {}
+        });
+        assert!(
+            fs::write(
+                dir.join("cli-profiles.json"),
+                serde_json::to_vec_pretty(&legacy_json).unwrap_or_default()
+            )
+            .is_ok()
+        );
+        let loaded = store.list_profile_records();
+        assert!(loaded.is_ok());
+        if let Ok(list) = loaded {
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].scope, "global");
+            assert_eq!(list[0].meta.name, "legacy-aws");
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

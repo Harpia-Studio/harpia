@@ -1,7 +1,11 @@
 import type { Project, ProjectConfig } from '../../../../../shared/project/project-types'
-import { scopedSecretBindingKey } from '../../../../../shared/project/secrets/secret-scope-matching'
+import {
+  normalizeSecretPathScope,
+  scopedSecretBindingKey
+} from '../../../../../shared/project/secrets/secret-scope-matching'
 import type { SecretsBulkAction, SecretScopeRow } from './SecretsScopeGroupCard'
 import { runSerializedScope } from './global-secrets-mutations'
+import { parseScopedBindingName } from './ProjectSecretsAccordionCard'
 
 export {
   applyGlobalBulkAction,
@@ -29,18 +33,25 @@ export async function toggleProjectSecretRow(
 ): Promise<void> {
   await saveProjectConfig(project, async (cfg) => {
     const decls = [...(cfg.secretDeclarations ?? [])]
+    const targetScope = normalizeSecretPathScope(pathScope) ?? ''
     if (row.kind === 'secret') {
+      const existingIdx = decls.findIndex(
+        (d) => d.name === row.name && (normalizeSecretPathScope(d.pathScope) ?? '') === targetScope
+      )
+      const nextExposure: 'direct' | 'sealed' = row.sealed ? 'direct' : 'sealed'
+      if (existingIdx >= 0) {
+        decls[existingIdx] = { ...decls[existingIdx]!, agentExposure: nextExposure }
+      } else {
+        decls.push({
+          name: row.name,
+          required: false,
+          agentExposure: nextExposure,
+          ...(targetScope ? { pathScope: targetScope } : {})
+        })
+      }
       return {
         ...cfg,
-        secretDeclarations: decls.map((d) =>
-          d.name === row.name && (d.pathScope ?? '') === (pathScope ?? '')
-            ? {
-                ...d,
-                agentExposure:
-                  d.agentExposure === 'sealed' ? ('direct' as const) : ('sealed' as const)
-              }
-            : d
-        )
+        secretDeclarations: decls
       }
     }
     await window.api.projects.setSecretBinding({
@@ -144,11 +155,22 @@ export async function applyProjectBulkAction(
         }
       }
     } else if (action === 'shield') {
-      decls = decls.map((d) =>
-        secretNames.has(d.name) && (d.pathScope ?? '') === (pathScope ?? '')
-          ? { ...d, agentExposure: 'sealed' as const }
-          : d
-      )
+      const targetScope = normalizeSecretPathScope(pathScope) ?? ''
+      for (const name of secretNames) {
+        const idx = decls.findIndex(
+          (d) => d.name === name && (normalizeSecretPathScope(d.pathScope) ?? '') === targetScope
+        )
+        if (idx >= 0) {
+          decls[idx] = { ...decls[idx]!, agentExposure: 'sealed' as const }
+        } else {
+          decls.push({
+            name,
+            required: false,
+            agentExposure: 'sealed' as const,
+            ...(targetScope ? { pathScope: targetScope } : {})
+          })
+        }
+      }
       for (const r of envSelected) {
         await window.api.projects.setSecretBinding({
           projectId: project.id,
@@ -172,11 +194,22 @@ export async function applyProjectBulkAction(
         }
       }
     } else if (action === 'allow-agent') {
-      decls = decls.map((d) =>
-        secretNames.has(d.name) && (d.pathScope ?? '') === (pathScope ?? '')
-          ? { ...d, agentExposure: 'direct' as const }
-          : d
-      )
+      const targetScope = normalizeSecretPathScope(pathScope) ?? ''
+      for (const name of secretNames) {
+        const idx = decls.findIndex(
+          (d) => d.name === name && (normalizeSecretPathScope(d.pathScope) ?? '') === targetScope
+        )
+        if (idx >= 0) {
+          decls[idx] = { ...decls[idx]!, agentExposure: 'direct' as const }
+        } else {
+          decls.push({
+            name,
+            required: false,
+            agentExposure: 'direct' as const,
+            ...(targetScope ? { pathScope: targetScope } : {})
+          })
+        }
+      }
     }
 
     if (pathScope && folderVars) {
@@ -195,18 +228,34 @@ export async function deleteAllProjectScopeSecrets(
   project: Project,
   pathScope: string | undefined
 ): Promise<void> {
+  const targetScope = normalizeSecretPathScope(pathScope) ?? ''
   await saveProjectConfig(project, async (cfg) => {
+    const bindingNamesToDelete = new Set<string>()
     const targetDecls = (cfg.secretDeclarations ?? []).filter(
-      (d) => (d.pathScope ?? '') === (pathScope ?? '')
+      (d) => (normalizeSecretPathScope(d.pathScope) ?? '') === targetScope
     )
     for (const d of targetDecls) {
+      bindingNamesToDelete.add(scopedSecretBindingKey(d.name, pathScope))
+    }
+    if (window.api?.projects?.listSecretBindings) {
+      const liveBindings = await window.api.projects
+        .listSecretBindings({ projectId: project.id })
+        .catch(() => [])
+      for (const binding of Array.isArray(liveBindings) ? liveBindings : []) {
+        const parsed = parseScopedBindingName(binding.name)
+        if ((parsed.pathScope ?? '') === targetScope) {
+          bindingNamesToDelete.add(binding.name)
+        }
+      }
+    }
+    for (const bindingName of bindingNamesToDelete) {
       await window.api.projects.deleteSecretBinding({
         projectId: project.id,
-        name: scopedSecretBindingKey(d.name, pathScope)
+        name: bindingName
       })
     }
     const remainingDecls = (cfg.secretDeclarations ?? []).filter(
-      (d) => (d.pathScope ?? '') !== (pathScope ?? '')
+      (d) => (normalizeSecretPathScope(d.pathScope) ?? '') !== targetScope
     )
     if (pathScope) {
       const nextScoped = { ...cfg.scopedEnvVars }

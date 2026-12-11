@@ -1,0 +1,32 @@
+{
+  "description": "Explicit exclusions for genuinely non-Harpia Orca-cloud/Electron-only surfaces that are hidden behind HARPIA_MVP_FEATURES.",
+  "excludedRuntimeRpcs": [
+    "orcaAccount.status",
+    "pairedServerAsks.servers",
+    "bots.create",
+    "bots.request.outcome",
+    "bots.roster",
+    "managedRuntime.subscribe",
+    "layout.startWslHeldPanes",
+    "preflight.detectRemoteWindowsTerminalCapabilities",
+    "agentCliUpdate.check",
+    "agentCliUpdate.subscribe",
+    "agentCliUpdate.run"
+  ],
+  "excludedWindowApiNamespaces": [
+    "ephemeralVm",
+    "mobile",
+    "starNag",
+    "orcaUninstall",
+    "sharedBotHosts",
+    "botChanges",
+    "wslMove",
+    "wslDriveProject",
+    "wslDriveUnc",
+    "e2e",
+    "browserPasswords"
+  ],
+  "excludedPhantomTransportCalls": [
+    "status.get"
+  ]
+}

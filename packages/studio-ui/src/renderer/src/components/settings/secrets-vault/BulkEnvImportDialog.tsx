@@ -36,15 +36,21 @@ import { normalizeSecretPathScope } from '../../../../../shared/project/secrets/
 import { SettingsBadge } from '../form-controls/SettingsFormControls'
 import {
   bulkImportEnvToVault,
-  extractDotenvVariableNames,
+  parseDotenvPreview,
   type VaultEnvBulkImportScope
 } from './shield-and-vault-rpc'
+
+export type BulkEnvImportCompletedMeta = {
+  scope: VaultEnvBulkImportScope
+  projectId?: string
+  folderScope?: string
+}
 
 type BulkEnvImportDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   projects: readonly Project[]
-  onImported: () => Promise<void>
+  onImported: (meta?: BulkEnvImportCompletedMeta) => Promise<void>
 }
 
 function isBulkImportScope(value: string): value is VaultEnvBulkImportScope {
@@ -90,7 +96,7 @@ export function BulkEnvImportDialog({
     [selectedProject]
   )
 
-  const preview = useMemo(() => extractDotenvVariableNames(rawText), [rawText])
+  const preview = useMemo(() => parseDotenvPreview(rawText), [rawText])
   const canSubmit = !busy && (Boolean(selectedFilePath) || preview.names.length > 0)
 
   const resetSensitiveState = (): void => {
@@ -205,7 +211,11 @@ export function BulkEnvImportDialog({
         )
       )
 
-      await onImported()
+      await onImported({
+        scope,
+        ...(scope !== 'global' && effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+        ...(scope === 'folder' && normalizedFolder ? { folderScope: normalizedFolder } : {})
+      })
 
       if (result.errors.length > 0) {
         setImportErrors(result.errors)

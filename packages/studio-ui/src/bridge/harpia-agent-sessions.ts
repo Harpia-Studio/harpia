@@ -1,5 +1,42 @@
 import type { HarpiaTransport } from '@harpia/protocol'
+import type { PreloadApi } from '../preload/api-types'
+import type {
+  NativeChatReadSessionOptions,
+  NativeChatReadSessionResult,
+  NativeChatSubscribeArgs,
+  NativeChatSubscriptionFrame
+} from '../preload/api/native-chat/native-chat-api'
+import type { AgentType } from '../shared/agent-status/contracts/agent-status-types'
+import type { NativeChatMessage } from '../shared/native-chat/native-chat-types'
+import type { NativeChatVisualTheme } from '../shared/native-chat/visuals/native-chat-visual-shell'
 import type { RuntimeRpcResponse } from './harpia-runtime-rpc-extended'
+
+export const DESKTOP_API_NAMESPACES = ['nativeChat'] as const
+
+export interface NormalizedTurnAttachment {
+  kind: 'image' | 'file'
+  path?: string
+  url?: string
+  name?: string
+  mimeType?: string
+  alt?: string
+}
+
+interface QueuedDraftEntry {
+  messageId: string
+  position: number
+  text: string
+  blocks: Array<Record<string, unknown>>
+  attachments: NormalizedTurnAttachment[]
+  state: 'waiting' | 'returned'
+  createdAt: number
+}
+
+export interface AgentSessionRpcHelpers {
+  resolveWorkspaceId?: (selector: unknown) => string | undefined
+  resolveWorkspaceDisplayId?: (harpiaWsId: string) => string
+  resolveWorkspacePath?: (harpiaWsId: string) => string | undefined
+}
 
 interface JournalItem {
   itemId: string
@@ -40,12 +77,22 @@ interface ManagedSession {
   latestPrompt: string
   lastAssistantMessage: string
   conversationName: string
+  conversationNameSource?: 'user'
+  namingError?: { message: string; failedAt: number; output?: string }
+  forkedFrom?: { sessionId: string; title?: string; atSequence?: number } | null
+  closed?: boolean
   createdAt: number
   updatedAt: number
   lastActivityAt: number
+  lastRevealedAt?: number
+  acknowledgedSequence: number
   items: JournalItem[]
   itemIndexById: Map<string, number>
   submissions: Array<Record<string, unknown>>
+  queuedMessages: QueuedDraftEntry[]
+  queuePaused: boolean
+  pendingRequests: Map<string, Record<string, unknown>>
+  threadGoal?: { objective: string; status: 'active' | 'paused' } | null
   activeAssistantItemId: string | null
   activeTurnItemId: string | null
   activeAssistantText: string
@@ -74,6 +121,157 @@ const DEFAULT_AUTO_COMPACT_PERCENT = 80
 const QUIET_TURN_CHECK_MS = 45_000
 
 type FrameListener = (event: Record<string, unknown>) => void
+
+function extractSessionIdFromParams(params: Record<string, unknown>): string {
+  const envelope =
+    params.envelope && typeof params.envelope === 'object'
+      ? (params.envelope as Record<string, unknown>)
+      : null
+  const raw =
+    envelope?.sessionId ?? params.sessionId ?? params.threadId ?? params.id ?? ''
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+function isLikelyImagePath(pathOrName: string, mimeType?: string): boolean {
+  if (mimeType && mimeType.toLowerCase().startsWith('image/')) return true
+  return /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif|tiff?)$/i.test(pathOrName)
+}
+
+function detectImageMimeFromPath(pathOrName: string): string {
+  const lower = pathOrName.toLowerCase()
+  if (lower.endsWith('.png')) return 'image/png'
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
+  if (lower.endsWith('.gif')) return 'image/gif'
+  if (lower.endsWith('.webp')) return 'image/webp'
+  if (lower.endsWith('.svg')) return 'image/svg+xml'
+  if (lower.endsWith('.bmp')) return 'image/bmp'
+  if (lower.endsWith('.avif')) return 'image/avif'
+  return 'image/png'
+}
+
+function extractAttachmentsFromTurnParams(
+  params: Record<string, unknown>,
+  bodyObj: Record<string, unknown> | null
+): NormalizedTurnAttachment[] {
+  const out: NormalizedTurnAttachment[] = []
+  const seen = new Set<string>()
+  const pushUnique = (entry: NormalizedTurnAttachment): void => {
+    const key = `${entry.kind}:${entry.path ?? ''}:${entry.url ?? ''}`
+    if ((!entry.path && !entry.url) || seen.has(key)) return
+    seen.add(key)
+    out.push(entry)
+  }
+
+  const pushRawItem = (raw: unknown, forceKind?: 'image' | 'file'): void => {
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim()
+      if (!trimmed) return
+      const isUrl = /^https?:\/\/|^data:image\//i.test(trimmed)
+      const kind = forceKind ?? (isLikelyImagePath(trimmed) || isUrl ? 'image' : 'file')
+      pushUnique({
+        kind,
+        ...(isUrl ? { url: trimmed } : { path: trimmed }),
+        ...(kind === 'image' && !isUrl ? { mimeType: detectImageMimeFromPath(trimmed) } : {})
+      })
+      return
+    }
+    if (!raw || typeof raw !== 'object') return
+    const rec = raw as Record<string, unknown>
+    const pathVal =
+      typeof rec.path === 'string' && rec.path.trim()
+        ? rec.path.trim()
+        : typeof rec.filePath === 'string' && rec.filePath.trim()
+          ? rec.filePath.trim()
+          : undefined
+    const urlVal =
+      typeof rec.url === 'string' && rec.url.trim()
+        ? rec.url.trim()
+        : typeof rec.dataUrl === 'string' && rec.dataUrl.trim()
+          ? rec.dataUrl.trim()
+          : undefined
+    const nameVal = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : undefined
+    const mimeVal =
+      typeof rec.mimeType === 'string' && rec.mimeType.trim() ? rec.mimeType.trim() : undefined
+    const altVal = typeof rec.alt === 'string' && rec.alt.trim() ? rec.alt.trim() : undefined
+    const kind =
+      forceKind ??
+      (rec.type === 'image-ref' ||
+      rec.type === 'image' ||
+      rec.kind === 'image' ||
+      isLikelyImagePath(pathVal ?? nameVal ?? '', mimeVal)
+        ? 'image'
+        : 'file')
+    pushUnique({
+      kind,
+      ...(pathVal ? { path: pathVal } : {}),
+      ...(urlVal ? { url: urlVal } : {}),
+      ...(nameVal ? { name: nameVal } : {}),
+      ...(mimeVal ? { mimeType: mimeVal } : kind === 'image' && pathVal ? { mimeType: detectImageMimeFromPath(pathVal) } : {}),
+      ...(altVal ? { alt: altVal } : {})
+    })
+  }
+
+  const blocks = Array.isArray(bodyObj?.blocks) ? bodyObj.blocks : []
+  for (const b of blocks) {
+    if (!b || typeof b !== 'object') continue
+    const rec = b as Record<string, unknown>
+    if (rec.type === 'image-ref' || rec.type === 'image') {
+      pushRawItem(rec, 'image')
+    } else if (rec.type === 'file' || rec.type === 'attachment' || rec.type === 'file-ref') {
+      pushRawItem(rec, 'file')
+    }
+  }
+
+  for (const list of [params.attachments, bodyObj?.attachments]) {
+    if (Array.isArray(list)) {
+      for (const item of list) pushRawItem(item)
+    }
+  }
+  for (const list of [params.images, bodyObj?.images]) {
+    if (Array.isArray(list)) {
+      for (const item of list) pushRawItem(item, 'image')
+    }
+  }
+  for (const list of [params.filePaths, bodyObj?.filePaths]) {
+    if (Array.isArray(list)) {
+      for (const item of list) pushRawItem(item)
+    }
+  }
+  return out
+}
+
+function deriveConversationTitleFromPrompt(prompt: string, fallbackAgent: string): string {
+  const cleaned = prompt
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^[#>*\-\s]+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) {
+    return `${fallbackAgent[0]?.toUpperCase() ?? 'A'}${fallbackAgent.slice(1)} Chat`
+  }
+  const firstSentence = cleaned.split(/(?<=[.!?])\s+/)[0] ?? cleaned
+  const base = firstSentence.length >= 12 ? firstSentence : cleaned
+  if (base.length <= 64) return base
+  const cut = base.slice(0, 61)
+  const lastSpace = cut.lastIndexOf(' ')
+  return `${(lastSpace > 24 ? cut.slice(0, lastSpace) : cut).trimEnd()}...`
+}
+
+function computeHexRevision(content: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x01000193
+  for (let i = 0; i < content.length; i += 1) {
+    const code = content.charCodeAt(i)
+    h1 ^= code
+    h1 = Math.imul(h1, 0x01000193)
+    h2 ^= (code + i) & 0xffff
+    h2 = Math.imul(h2, 0x27d4eb2d)
+  }
+  const p1 = (h1 >>> 0).toString(16).padStart(8, '0')
+  const p2 = (h2 >>> 0).toString(16).padStart(8, '0')
+  return `${p1}${p2}`
+}
 
 function extractTextFromBody(raw: unknown): string {
   if (typeof raw === 'string') return raw
@@ -120,6 +318,12 @@ export class HarpiaAgentSessionManager {
   private readonly hydrateMessagesInFlight = new Map<string, Promise<void>>()
   private autoCompactConfigCache: { expiresAt: number; config: AutoCompactConfig } | null = null
   private autoCompactConfigInFlight: Promise<AutoCompactConfig> | null = null
+  private discoveredModelsCache: {
+    expiresAt: number
+    byProvider: Map<string, Record<string, unknown>>
+    providers: Array<Record<string, unknown>>
+  } | null = null
+  private discoveredModelsInFlight: Promise<void> | null = null
 
   constructor(transport: HarpiaTransport) {
     this.transport = transport
@@ -133,6 +337,8 @@ export class HarpiaAgentSessionManager {
     this.catalogAgentsInFlight = null
     this.autoCompactConfigCache = null
     this.autoCompactConfigInFlight = null
+    this.discoveredModelsCache = null
+    this.discoveredModelsInFlight = null
   }
 
   dispose(): void {
@@ -223,9 +429,13 @@ export class HarpiaAgentSessionManager {
             createdAt,
             updatedAt,
             lastActivityAt: updatedAt,
+            acknowledgedSequence: 0,
             items: [],
             itemIndexById: new Map(),
             submissions: [],
+            queuedMessages: [],
+            queuePaused: false,
+            pendingRequests: new Map(),
             activeAssistantItemId: null,
             activeTurnItemId: null,
             activeAssistantText: '',
@@ -306,9 +516,13 @@ export class HarpiaAgentSessionManager {
             createdAt: now,
             updatedAt: now,
             lastActivityAt: now,
+            acknowledgedSequence: 0,
             items: [],
             itemIndexById: new Map(),
             submissions: [],
+            queuedMessages: [],
+            queuePaused: false,
+            pendingRequests: new Map(),
             activeAssistantItemId: null,
             activeTurnItemId: null,
             activeAssistantText: '',
@@ -666,10 +880,28 @@ export class HarpiaAgentSessionManager {
       permissionMode: session.permissionMode,
       lastAssistantMessage: session.lastAssistantMessage || undefined,
       conversationName: session.conversationName,
+      ...(session.conversationNameSource ? { conversationNameSource: session.conversationNameSource } : {}),
+      ...(session.forkedFrom !== undefined ? { forkedFrom: session.forkedFrom } : {}),
+      ...(session.namingError
+        ? { namingError: { message: session.namingError.message, failedAt: session.namingError.failedAt } }
+        : {}),
       updatedAt: session.updatedAt,
       ...(session.lastContextUsage ? { contextUsage: session.lastContextUsage } : {}),
       ...(runningTasks.length > 0 ? { backgroundTasks: runningTasks } : {})
     }
+  }
+
+  private formatQueuedMessagesForWire(session: ManagedSession): Array<Record<string, unknown>> {
+    return session.queuedMessages.map((q, idx) => ({
+      messageId: q.messageId,
+      position: idx,
+      state: q.state,
+      body: {
+        kind: 'message',
+        role: 'user',
+        blocks: q.blocks.length > 0 ? q.blocks : [{ type: 'text', text: q.text }]
+      }
+    }))
   }
 
   private buildHistoryPage(session: ManagedSession): Record<string, unknown> {
@@ -690,6 +922,8 @@ export class HarpiaAgentSessionManager {
       items: [...session.items],
       removedItemIds: [],
       submissions: session.submissions,
+      queuedMessages: this.formatQueuedMessagesForWire(session),
+      queuePause: session.queuePaused ? { reason: 'stopped' } : null,
       window: { oldest, newest, nextCursor },
       liveCursor: nextCursor,
       hasOlder: false,
@@ -2013,9 +2247,13 @@ export class HarpiaAgentSessionManager {
       createdAt: now,
       updatedAt: now,
       lastActivityAt: now,
+      acknowledgedSequence: 0,
       items: [],
       itemIndexById: new Map(),
       submissions: [],
+      queuedMessages: [],
+      queuePaused: false,
+      pendingRequests: new Map(),
       activeAssistantItemId: null,
       activeTurnItemId: null,
       activeAssistantText: '',
@@ -2044,8 +2282,12 @@ export class HarpiaAgentSessionManager {
       extractTextFromBody(firstMsgBody) ||
       extractTextFromBody(firstMsgObj) ||
       extractTextFromBody(params.message)
+    const initialAttachments = extractAttachmentsFromTurnParams(
+      firstMsgObj ?? params,
+      firstMsgBody
+    )
     let firstMessageSubmission: Record<string, unknown> | undefined
-    if (initialMessage.trim()) {
+    if (initialMessage.trim() || initialAttachments.length > 0) {
       const clientMessageId =
         typeof firstMsgObj?.clientMessageId === 'string' && firstMsgObj.clientMessageId
           ? firstMsgObj.clientMessageId
@@ -2053,6 +2295,8 @@ export class HarpiaAgentSessionManager {
       await this.sendTurn({
         sessionId,
         text: initialMessage,
+        ...(firstMsgBody ? { body: firstMsgBody } : {}),
+        ...(initialAttachments.length > 0 ? { attachments: initialAttachments } : {}),
         clientMessageId,
         model: session.model
       })
@@ -2108,7 +2352,9 @@ export class HarpiaAgentSessionManager {
       extractTextFromBody(params.prompt) ||
       extractTextFromBody(params.message)
     ).trim()
-    if (!text) {
+    const attachments = extractAttachmentsFromTurnParams(params, bodyObj)
+
+    if (!text && attachments.length === 0) {
       const emptyNow = Date.now()
       const emptySubmission = {
         clientMessageId: String(params.clientMessageId ?? envelope?.clientOperationId ?? `msg-empty-${emptyNow}`),
@@ -2130,6 +2376,15 @@ export class HarpiaAgentSessionManager {
       }
     }
 
+    if (params.delivery === 'queue-if-active' && session.status === 'working') {
+      return this.queuedMessageEnqueue({
+        sessionId: session.sessionId,
+        text,
+        body: bodyObj ?? undefined,
+        attachments
+      })
+    }
+
     if (session.activeTurnItemId) {
       this.finishTurn(session, 'interrupted')
     }
@@ -2140,7 +2395,24 @@ export class HarpiaAgentSessionManager {
         bodyObj?.clientMessageId ??
         `msg-user-${now}`
     )
-    session.latestPrompt = text
+    const filePaths = attachments
+      .map((a) => a.path)
+      .filter((p): p is string => typeof p === 'string' && p.length > 0)
+    const images = attachments
+      .filter((a) => a.kind === 'image')
+      .map((a) => ({
+        ...(a.path ? { path: a.path } : {}),
+        ...(a.url ? { url: a.url } : {}),
+        ...(a.mimeType ? { mimeType: a.mimeType } : {}),
+        ...(a.alt ? { alt: a.alt } : {})
+      }))
+    const effectivePrompt =
+      text ||
+      (filePaths.length > 0
+        ? `Inspect attached file(s): ${filePaths.join(', ')}`
+        : 'Inspect attached image(s).')
+
+    session.latestPrompt = effectivePrompt
     session.updatedAt = now
     session.lastActivityAt = now
     session.status = 'working'
@@ -2148,6 +2420,27 @@ export class HarpiaAgentSessionManager {
     session.turnPhase = 'spawning'
     if (typeof params.model === 'string' && params.model) {
       session.model = params.model
+    }
+
+    const userBlocks: Array<Record<string, unknown>> = []
+    if (text) {
+      userBlocks.push({ type: 'text', text })
+    }
+    for (const att of attachments) {
+      if (att.kind === 'image') {
+        userBlocks.push({
+          type: 'image-ref',
+          ...(att.path ? { path: att.path } : {}),
+          ...(att.url ? { url: att.url } : {}),
+          ...(att.alt ? { alt: att.alt } : {})
+        })
+      } else if (att.path) {
+        userBlocks.push({
+          type: 'file',
+          path: att.path,
+          ...(att.name ? { name: att.name } : {})
+        })
+      }
     }
 
     session.sequence += 1
@@ -2159,7 +2452,7 @@ export class HarpiaAgentSessionManager {
       body: {
         kind: 'message',
         role: 'user',
-        blocks: [{ type: 'text', text }]
+        blocks: userBlocks.length > 0 ? userBlocks : [{ type: 'text', text: effectivePrompt }]
       }
     }
     this.pushJournalItem(session, userItem)
@@ -2208,10 +2501,13 @@ export class HarpiaAgentSessionManager {
         sessionId: session.backendSessionId,
         workspaceId: session.harpiaWorkspaceId,
         agentId: session.agent,
-        prompt: text,
+        prompt: effectivePrompt,
         model: session.model,
         effort: session.effort,
         permissionMode: session.permissionMode,
+        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(filePaths.length > 0 ? { filePaths } : {}),
+        ...(images.length > 0 ? { images } : {}),
         ...(Object.keys(session.options).length > 0 ? { options: { ...session.options } } : {}),
         ...(session.providerConversationId ? { conversationId: session.providerConversationId } : {})
       })
@@ -2301,7 +2597,9 @@ export class HarpiaAgentSessionManager {
   }
 
   listSessions(): Record<string, unknown> {
-    const sessions = [...this.sessions.values()].map((s) => this.buildStatusSummary(s))
+    const sessions = [...this.sessions.values()]
+      .filter((s) => !s.closed)
+      .map((s) => this.buildStatusSummary(s))
     return { sessions }
   }
 
@@ -2312,14 +2610,15 @@ export class HarpiaAgentSessionManager {
     return this.listSessions()
   }
 
-  getModelCatalog(agent: string): Record<string, unknown> {
+  private getFallbackModelCatalog(agent: string): Record<string, unknown> {
     const fetchedAt = Date.now()
+    const normalized = agent.trim().toLowerCase() === 'agy' ? 'antigravity' : agent.trim().toLowerCase()
     const standardEfforts = [
       { value: 'low', label: 'Low' },
       { value: 'medium', label: 'Medium' },
       { value: 'high', label: 'High' }
     ]
-    if (agent === 'codex') {
+    if (normalized === 'codex') {
       return {
         origin: 'probe',
         fetchedAt,
@@ -2331,7 +2630,7 @@ export class HarpiaAgentSessionManager {
         discovered: true
       }
     }
-    if (agent === 'copilot') {
+    if (normalized === 'copilot') {
       return {
         origin: 'probe',
         fetchedAt,
@@ -2343,7 +2642,7 @@ export class HarpiaAgentSessionManager {
         discovered: true
       }
     }
-    if (agent === 'gemini') {
+    if (normalized === 'gemini') {
       return {
         origin: 'probe',
         fetchedAt,
@@ -2374,7 +2673,38 @@ export class HarpiaAgentSessionManager {
         discovered: true
       }
     }
-    if (agent === 'antigravity') {
+    if (normalized === 'opencode') {
+      return {
+        origin: 'probe',
+        fetchedAt,
+        models: [
+          {
+            id: 'anthropic/claude-sonnet-4-5',
+            label: 'Claude Sonnet 4.5',
+            isDefault: true,
+            efforts: standardEfforts,
+            defaultEffort: 'medium'
+          },
+          {
+            id: 'openai/gpt-5.4',
+            label: 'GPT-5.4',
+            isDefault: false,
+            efforts: standardEfforts,
+            defaultEffort: 'medium'
+          },
+          {
+            id: 'google/gemini-2.5-pro',
+            label: 'Gemini 2.5 Pro',
+            isDefault: false,
+            efforts: standardEfforts,
+            defaultEffort: 'medium'
+          }
+        ],
+        defaultModel: 'anthropic/claude-sonnet-4-5',
+        discovered: true
+      }
+    }
+    if (normalized === 'antigravity') {
       return {
         origin: 'probe',
         fetchedAt,
@@ -2422,6 +2752,1762 @@ export class HarpiaAgentSessionManager {
       ],
       defaultModel: 'claude-sonnet-4-5',
       discovered: true
+    }
+  }
+
+  getModelCatalog(agent: string): Record<string, unknown> {
+    const normalized = agent.trim().toLowerCase() === 'agy' ? 'antigravity' : agent.trim().toLowerCase()
+    const cached =
+      this.discoveredModelsCache && this.discoveredModelsCache.expiresAt > Date.now()
+        ? this.discoveredModelsCache.byProvider.get(normalized)
+        : undefined
+    if (cached) return cached
+    return this.getFallbackModelCatalog(normalized)
+  }
+
+  async discoverModelsAsync(agent?: string, force = false): Promise<Record<string, unknown>> {
+    const now = Date.now()
+    if (force || !this.discoveredModelsCache || this.discoveredModelsCache.expiresAt <= now) {
+      if (!this.discoveredModelsInFlight || force) {
+        const req = (async () => {
+          try {
+            const raw = (await this.transport.call('chat.discoverModels', {
+              ...(agent ? { provider: agent } : {})
+            })) as {
+              fetchedAt?: number
+              providers?: Array<Record<string, unknown>>
+            } | null
+            if (raw && Array.isArray(raw.providers) && raw.providers.length > 0) {
+              const fetchedAt = Number(raw.fetchedAt ?? Date.now())
+              const byProvider = new Map<string, Record<string, unknown>>()
+              for (const entry of raw.providers) {
+                const prov = String(entry.provider ?? '').toLowerCase()
+                if (!prov || !Array.isArray(entry.models)) continue
+                byProvider.set(prov, {
+                  origin: 'probe',
+                  fetchedAt,
+                  models: entry.models,
+                  defaultModel: String(entry.defaultModel ?? ''),
+                  installed: entry.installed === true,
+                  resolvedPath: typeof entry.resolvedPath === 'string' ? entry.resolvedPath : null,
+                  discovered: true
+                })
+              }
+              if (!this.disposed && byProvider.size > 0) {
+                this.discoveredModelsCache = {
+                  expiresAt: Date.now() + 30_000,
+                  byProvider,
+                  providers: raw.providers
+                }
+              }
+            }
+          } catch {
+            // Fall back cleanly to curated provider catalog when chat.discoverModels is unavailable.
+          }
+        })().finally(() => {
+          if (this.discoveredModelsInFlight === req) {
+            this.discoveredModelsInFlight = null
+          }
+        })
+        this.discoveredModelsInFlight = req
+      }
+      await this.discoveredModelsInFlight
+    }
+    const target = agent ? agent : 'claude'
+    const catalog = this.getModelCatalog(target)
+    return {
+      ...catalog,
+      ...(this.discoveredModelsCache ? { providers: this.discoveredModelsCache.providers } : {})
+    }
+  }
+
+  private collectMessagesForBackend(session: ManagedSession): Array<Record<string, unknown>> {
+    const out: Array<Record<string, unknown>> = []
+    for (const item of session.items) {
+      const kind = String(item.body.kind ?? '')
+      if (kind === 'message') {
+        const role = String(item.body.role ?? 'assistant')
+        const content = extractTextFromBody(item.body)
+        out.push({
+          id: item.itemId,
+          itemId: item.itemId,
+          sequence: item.sequence,
+          role,
+          kind: 'message',
+          content,
+          timestamp: item.observedAt
+        })
+      } else if (kind === 'tool-call') {
+        const toolName = String(item.body.name ?? 'tool')
+        out.push({
+          id: item.itemId,
+          itemId: item.itemId,
+          sequence: item.sequence,
+          role: 'tool',
+          kind: 'tool-call',
+          toolName,
+          content: '',
+          timestamp: item.observedAt
+        })
+      }
+    }
+    return out
+  }
+
+  private publishResetFrame(session: ManagedSession, resetReason: string): void {
+    const bgState = this.buildBackgroundTaskState(session)
+    this.publishSessionFrame(session.sessionId, {
+      type: 'reset',
+      sessionId: session.sessionId,
+      reset: resetReason,
+      fence: session.fence,
+      ...(bgState ? { backgroundTasks: bgState } : {}),
+      queuedMessages: this.formatQueuedMessagesForWire(session),
+      page: this.buildHistoryPage(session)
+    })
+  }
+
+  async compactSession(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    await this.hydrateSessionMessages(sessionId)
+    const session = this.sessions.get(sessionId)
+    const instructions =
+      typeof params.instructions === 'string' && params.instructions.trim()
+        ? params.instructions.trim()
+        : undefined
+    const messages = session ? this.collectMessagesForBackend(session) : []
+    const backendId = session?.backendSessionId ?? sessionId
+
+    const rustResult = (await this.transport.call('chat.compact', {
+      threadId: backendId,
+      sessionId: backendId,
+      ...(session?.harpiaWorkspaceId ? { workspaceId: session.harpiaWorkspaceId } : {}),
+      messages,
+      ...(instructions ? { instructions } : {})
+    })) as Record<string, unknown>
+
+    if (session) {
+      const now = Date.now()
+      const epochNum = Number(rustResult?.epoch ?? 0)
+      session.epoch = epochNum > 0 ? `epoch-${epochNum}-${now}` : `epoch-${now}`
+      session.fence += 1
+      const summaryText =
+        typeof rustResult?.summaryMessage === 'string' && rustResult.summaryMessage
+          ? rustResult.summaryMessage
+          : 'Conversation history compacted.'
+      const keepRecent = Math.min(
+        Number(rustResult?.keptRecentCount ?? 2),
+        session.items.length
+      )
+      const keptTail = keepRecent > 0 ? session.items.slice(-keepRecent) : []
+      session.items = []
+      session.itemIndexById.clear()
+      session.sequence += 1
+      const summaryItem: JournalItem = {
+        itemId: `compact-${session.sequence}`,
+        sequence: session.sequence,
+        revision: 1,
+        observedAt: now,
+        body: {
+          kind: 'message',
+          role: 'system',
+          state: 'completed',
+          completedAt: now,
+          blocks: [
+            {
+              type: 'text',
+              text: summaryText,
+              compaction: {
+                tokensBefore: Number(rustResult?.originalTokens ?? 0),
+                tokensAfter: Number(rustResult?.compactedTokens ?? 0)
+              }
+            }
+          ]
+        }
+      }
+      this.pushJournalItem(session, summaryItem)
+      for (const tailItem of keptTail) {
+        this.pushJournalItem(session, tailItem)
+      }
+      session.updatedAt = now
+      session.lastActivityAt = now
+      this.publishResetFrame(session, 'compacted')
+      this.publishStatusSummary(session, true)
+    }
+
+    return {
+      ok: true,
+      replayed: false,
+      fence: session?.fence ?? 1,
+      cursor: session
+        ? { epoch: session.epoch, sequence: session.sequence }
+        : { epoch: 'epoch-empty', sequence: 0 },
+      value: {
+        compacted: true,
+        ...rustResult
+      },
+      ...rustResult
+    }
+  }
+
+  async conversationCommand(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const rawCommand = String(params.command ?? '').trim().replace(/^\//, '').toLowerCase()
+    if (rawCommand === 'compact') {
+      return this.compactSession(params)
+    }
+    if (rawCommand === 'clear') {
+      const session = this.sessions.get(sessionId)
+      const backendId = session?.backendSessionId ?? sessionId
+      await this.transport
+        .call('chat.compact', {
+          threadId: backendId,
+          sessionId: backendId,
+          messages: [],
+          instructions: 'clear_context'
+        })
+        .catch(() => {})
+      if (session) {
+        if (session.activeTurnItemId) {
+          await this.stopTurn(session.sessionId)
+        }
+        const now = Date.now()
+        session.epoch = `epoch-clear-${now}`
+        session.fence += 1
+        session.items = []
+        session.itemIndexById.clear()
+        session.submissions = []
+        session.toolItemIds.clear()
+        session.providerConversationId = undefined
+        session.latestPrompt = ''
+        session.lastAssistantMessage = ''
+        session.updatedAt = now
+        session.lastActivityAt = now
+        this.publishResetFrame(session, 'cleared')
+        this.publishStatusSummary(session, true)
+      }
+      return {
+        ok: true,
+        replayed: false,
+        fence: session?.fence ?? 1,
+        cursor: session
+          ? { epoch: session.epoch, sequence: session.sequence }
+          : { epoch: 'epoch-empty', sequence: 0 },
+        value: { cleared: true, command: 'clear' }
+      }
+    }
+    if (rawCommand === 'review') {
+      const instructions =
+        typeof params.instructions === 'string' && params.instructions.trim()
+          ? params.instructions.trim()
+          : 'Review the current uncommitted git changes for correctness, edge cases, and security issues.'
+      return this.sendTurn({
+        sessionId,
+        text: `/review ${instructions}`.trim(),
+        envelope: params.envelope
+      })
+    }
+    throw new Error(`Unsupported conversation command: ${rawCommand || '(empty)'}`)
+  }
+
+  async rewindCheckpoint(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const itemId = typeof params.itemId === 'string' ? params.itemId.trim() : ''
+    const session = this.sessions.get(sessionId)
+    const backendId = session?.backendSessionId ?? sessionId
+    const raw = (await this.transport.call('chat.checkpointList', {
+      sessionId: backendId
+    })) as Array<Record<string, unknown>> | { checkpoints?: Array<Record<string, unknown>> } | null
+    const checkpoints = Array.isArray(raw)
+      ? raw
+      : Array.isArray(raw?.checkpoints)
+        ? raw.checkpoints
+        : []
+    let targetSeq: number | null = null
+    if (session && itemId) {
+      const idx = session.itemIndexById.get(itemId)
+      if (idx !== undefined && session.items[idx]) {
+        targetSeq = session.items[idx].sequence
+      }
+    }
+    const matched =
+      (targetSeq !== null
+        ? checkpoints.find((c) => Number(c.messageSeq ?? c.message_seq ?? 0) <= targetSeq)
+        : undefined) ?? checkpoints[0] ?? null
+    return {
+      ok: true,
+      sessionId,
+      itemId: itemId || null,
+      available: matched !== null,
+      checkpoint: matched,
+      checkpoints
+    }
+  }
+
+  async rewindSession(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const itemId = typeof params.itemId === 'string' ? params.itemId.trim() : ''
+    const checkpointIdParam =
+      typeof params.checkpointId === 'string' && params.checkpointId.trim()
+        ? params.checkpointId.trim()
+        : ''
+    const restoreFiles = params.restoreFiles !== false
+    await this.hydrateSessionMessages(sessionId)
+    const session = this.sessions.get(sessionId)
+    const backendId = session?.backendSessionId ?? sessionId
+
+    let restoredCheckpoint: Record<string, unknown> | null = null
+    if (restoreFiles) {
+      let checkpointId = checkpointIdParam
+      if (!checkpointId) {
+        const listed = await this.rewindCheckpoint({ sessionId, itemId }).catch(() => null)
+        const ckpt =
+          listed && typeof listed.checkpoint === 'object' && listed.checkpoint !== null
+            ? (listed.checkpoint as Record<string, unknown>)
+            : null
+        if (typeof ckpt?.id === 'string' && ckpt.id) {
+          checkpointId = ckpt.id
+        }
+      }
+      if (checkpointId) {
+        const restored = (await this.transport.call('chat.checkpointRestore', {
+          checkpointId
+        })) as Record<string, unknown>
+        restoredCheckpoint = restored
+      }
+    }
+
+    if (session) {
+      if (session.activeTurnItemId) {
+        await this.stopTurn(session.sessionId)
+      }
+      const now = Date.now()
+      if (itemId) {
+        const idx = session.items.findIndex((i) => i.itemId === itemId)
+        if (idx >= 0) {
+          session.items = session.items.slice(0, idx)
+          session.itemIndexById.clear()
+          session.items.forEach((it, i) => session.itemIndexById.set(it.itemId, i))
+        }
+      }
+      session.epoch = `epoch-rewind-${now}`
+      session.fence += 1
+      session.updatedAt = now
+      session.lastActivityAt = now
+      this.publishResetFrame(session, 'rewound')
+      this.publishStatusSummary(session, true)
+    }
+
+    return {
+      ok: true,
+      replayed: false,
+      fence: session?.fence ?? 1,
+      cursor: session
+        ? { epoch: session.epoch, sequence: session.sequence }
+        : { epoch: 'epoch-empty', sequence: 0 },
+      value: {
+        rewound: true,
+        sessionId,
+        backendSessionId: backendId,
+        itemId: itemId || null,
+        restoredCheckpoint,
+        page: session ? this.buildHistoryPage(session) : undefined
+      }
+    }
+  }
+
+  async forkSession(
+    params: Record<string, unknown>,
+    resolveWorkspaceDisplayId?: (harpiaWsId: string) => string
+  ): Promise<Record<string, unknown>> {
+    const sourceSessionId = extractSessionIdFromParams(params)
+    await this.hydrateSessionMessages(sourceSessionId)
+    const source = this.sessions.get(sourceSessionId)
+    const backendSourceId = source?.backendSessionId ?? sourceSessionId
+    const rawMode = String(params.mode ?? 'tip').toLowerCase()
+    const mode =
+      rawMode === 'checkpoint' || rawMode === 'portable' || rawMode === 'tip' ? rawMode : 'tip'
+    const upToSeq =
+      typeof params.upToSeq === 'number' && Number.isFinite(params.upToSeq)
+        ? Math.max(0, Math.floor(params.upToSeq))
+        : null
+    const title =
+      typeof params.title === 'string' && params.title.trim() ? params.title.trim() : null
+
+    const forked = (await this.transport.call('chat.fork', {
+      sessionId: backendSourceId,
+      mode,
+      upToSeq,
+      title
+    })) as Record<string, unknown>
+
+    const now = Date.now()
+    const newId = String(forked?.id ?? forked?.sessionId ?? `chat-fork-${now}`)
+    const agent = String(forked?.agentId ?? source?.agent ?? 'claude')
+    const harpiaWorkspaceId = String(forked?.workspaceId ?? source?.harpiaWorkspaceId ?? '')
+    const workspaceId =
+      resolveWorkspaceDisplayId?.(harpiaWorkspaceId) || source?.workspaceId || harpiaWorkspaceId
+    const clonedItems = source
+      ? source.items
+          .filter((item) => upToSeq === null || item.sequence <= upToSeq)
+          .map((item) => ({ ...item, body: { ...item.body } }))
+      : []
+    const itemIndexById = new Map<string, number>()
+    clonedItems.forEach((it, idx) => itemIndexById.set(it.itemId, idx))
+
+    const forkedSession: ManagedSession = {
+      sessionId: newId,
+      backendSessionId: newId,
+      workspaceId,
+      harpiaWorkspaceId,
+      agent,
+      model: source?.model ?? String(this.getModelCatalog(agent).defaultModel ?? 'claude-sonnet-4-5'),
+      effort: source?.effort ?? 'medium',
+      permissionMode: source?.permissionMode ?? 'default',
+      options: source ? { ...source.options } : {},
+      messagesHydrated: true,
+      epoch: `epoch-${now}`,
+      fence: 1,
+      sequence: clonedItems.length > 0 ? clonedItems[clonedItems.length - 1]!.sequence : 0,
+      status: 'idle',
+      hostExecutionPhase: 'ready',
+      turnPhase: null,
+      latestPrompt: source?.latestPrompt ?? '',
+      lastAssistantMessage: source?.lastAssistantMessage ?? '',
+      conversationName:
+        String(forked?.title ?? title ?? `${source?.conversationName ?? 'Chat'} (fork)`),
+      forkedFrom: {
+        sessionId: sourceSessionId,
+        ...(source?.conversationName ? { title: source.conversationName } : {}),
+        ...(upToSeq !== null ? { atSequence: upToSeq } : {})
+      },
+      createdAt: now,
+      updatedAt: now,
+      lastActivityAt: now,
+      acknowledgedSequence: 0,
+      items: clonedItems,
+      itemIndexById,
+      submissions: [],
+      queuedMessages: [],
+      queuePaused: false,
+      pendingRequests: new Map(),
+      activeAssistantItemId: null,
+      activeTurnItemId: null,
+      activeAssistantText: '',
+      toolItemIds: new Map(),
+      workflows: new Map(),
+      lastStatusPublishedAt: 0,
+      pendingStatusTimer: null,
+      quietTurnTimer: null,
+      compactedTurnIds: new Set(),
+      pendingAutoCompact: null
+    }
+    this.sessions.set(newId, forkedSession)
+    this.backendToSessionId.set(newId, newId)
+    this.publishStatusSummary(forkedSession, true)
+
+    const page = this.buildHistoryPage(forkedSession)
+    return {
+      ok: true,
+      replayed: false,
+      fence: forkedSession.fence,
+      cursor: { epoch: forkedSession.epoch, sequence: forkedSession.sequence },
+      value: { sessionId: newId, fence: forkedSession.fence, page },
+      sessionId: newId,
+      session: {
+        id: newId,
+        sessionId: newId,
+        workspaceId,
+        provider: agent,
+        agent,
+        model: forkedSession.model,
+        title: forkedSession.conversationName,
+        createdAt: now,
+        updatedAt: now
+      },
+      summary: this.buildStatusSummary(forkedSession),
+      page
+    }
+  }
+
+  async closeSession(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    const backendId = session?.backendSessionId ?? sessionId
+    if (session?.activeTurnItemId) {
+      await this.stopTurn(session.sessionId)
+    }
+    const rustRes = (await this.transport
+      .call('chat.close', { threadId: backendId, sessionId: backendId })
+      .catch(() => ({ ok: true, state: 'closed' }))) as Record<string, unknown>
+    if (session) {
+      session.closed = true
+      session.status = 'idle'
+      session.updatedAt = Date.now()
+      this.publishStatusSummary(session, true)
+    }
+    return {
+      ok: true,
+      closed: true,
+      sessionId,
+      ...rustRes
+    }
+  }
+
+  async deleteSession(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    const backendId = session?.backendSessionId ?? sessionId
+    if (session?.activeTurnItemId) {
+      await this.stopTurn(session.sessionId)
+    }
+    const rustRes = (await this.transport
+      .call('chat.delete', { threadId: backendId, sessionId: backendId })
+      .catch(() => ({ ok: true, state: 'deleted' }))) as Record<string, unknown>
+
+    if (session) {
+      if (session.pendingStatusTimer !== null) {
+        clearTimeout(session.pendingStatusTimer)
+        session.pendingStatusTimer = null
+      }
+      this.clearQuietTurnMonitor(session)
+      this.sessions.delete(session.sessionId)
+      this.backendToSessionId.delete(session.backendSessionId)
+      this.publishSessionFrame(session.sessionId, { type: 'end' })
+      this.sessionListeners.delete(session.sessionId)
+      for (const fn of this.statusListeners) {
+        fn({ type: 'removed', sessionIds: [session.sessionId] })
+      }
+    }
+
+    return {
+      ok: true,
+      outcome: 'deleted',
+      deleted: true,
+      sessionId,
+      ...rustRes
+    }
+  }
+
+  async renameSession(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const rawName = String(params.name ?? params.title ?? '').trim()
+    if (!rawName) {
+      throw new Error('Conversation name cannot be empty')
+    }
+    const session = this.sessions.get(sessionId)
+    if (session) {
+      const expectedName = params.expectedName
+      const expectedSource = params.expectedNameSource
+      if (
+        expectedName !== undefined &&
+        expectedName !== null &&
+        session.conversationName !== expectedName &&
+        session.conversationName !== rawName
+      ) {
+        return {
+          ok: false,
+          conflict: true,
+          sessionId,
+          conversationName: session.conversationName
+        }
+      }
+      if (
+        expectedSource !== undefined &&
+        (session.conversationNameSource ?? null) !== expectedSource &&
+        session.conversationName !== rawName
+      ) {
+        return {
+          ok: false,
+          conflict: true,
+          sessionId,
+          conversationName: session.conversationName
+        }
+      }
+    }
+
+    const backendId = session?.backendSessionId ?? sessionId
+    const source = params.legacyAlias ? 'auto' : 'user'
+    const rustRes = (await this.transport.call('chat.rename', {
+      threadId: backendId,
+      sessionId: backendId,
+      title: rawName,
+      source
+    })) as Record<string, unknown>
+
+    if (session) {
+      session.conversationName = rawName
+      if (source === 'user') {
+        session.conversationNameSource = 'user'
+      }
+      session.namingError = undefined
+      session.updatedAt = Date.now()
+      this.publishStatusSummary(session, true)
+    }
+
+    return {
+      ok: true,
+      sessionId,
+      name: rawName,
+      conversationName: rawName,
+      ...(source === 'user' ? { conversationNameSource: 'user' } : {}),
+      ...rustRes
+    }
+  }
+
+  async regenerateName(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    await this.hydrateSessionMessages(sessionId)
+    const session = this.sessions.get(sessionId)
+    let firstPrompt = ''
+    if (session) {
+      const firstUser = session.items.find(
+        (it) => it.body.kind === 'message' && it.body.role === 'user'
+      )
+      firstPrompt = (firstUser ? extractTextFromBody(firstUser.body) : '') || session.latestPrompt
+    }
+    const generated = deriveConversationTitleFromPrompt(firstPrompt, session?.agent ?? 'claude')
+    const backendId = session?.backendSessionId ?? sessionId
+    const rustRes = (await this.transport.call('chat.rename', {
+      threadId: backendId,
+      sessionId: backendId,
+      title: generated,
+      source: 'auto'
+    })) as Record<string, unknown>
+
+    if (session) {
+      session.conversationName = generated
+      session.conversationNameSource = undefined
+      session.namingError = undefined
+      session.updatedAt = Date.now()
+      this.publishStatusSummary(session, true)
+    }
+
+    return {
+      ok: true,
+      sessionId,
+      name: generated,
+      conversationName: generated,
+      ...rustRes
+    }
+  }
+
+  async queuedMessageEnqueue(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    const backendId = session?.backendSessionId ?? sessionId
+    const bodyObj =
+      params.body && typeof params.body === 'object'
+        ? (params.body as Record<string, unknown>)
+        : null
+    const text = (
+      extractTextFromBody(bodyObj) ||
+      extractTextFromBody(params.text) ||
+      extractTextFromBody(params.content) ||
+      extractTextFromBody(params.prompt)
+    ).trim()
+    if (!text) {
+      throw new Error('Queued message content cannot be empty')
+    }
+    const attachments = extractAttachmentsFromTurnParams(params, bodyObj)
+    const rustItem = (await this.transport.call('chat.enqueue', {
+      sessionId: backendId,
+      content: text
+    })) as Record<string, unknown>
+
+    const now = Date.now()
+    const messageId = String(rustItem?.id ?? `q-${now}-${Math.random().toString(36).slice(2, 6)}`)
+    const position = Number(rustItem?.position ?? (session ? session.queuedMessages.length : 0))
+    const blocks: Array<Record<string, unknown>> = [{ type: 'text', text }]
+    for (const att of attachments) {
+      if (att.kind === 'image') {
+        blocks.push({ type: 'image-ref', ...(att.path ? { path: att.path } : {}), ...(att.url ? { url: att.url } : {}) })
+      }
+    }
+    if (session) {
+      session.queuedMessages.push({
+        messageId,
+        position,
+        text,
+        blocks,
+        attachments,
+        state: 'waiting',
+        createdAt: Number(rustItem?.createdAtMs ?? now)
+      })
+      this.publishSessionFrame(session.sessionId, {
+        type: 'batch',
+        sessionId: session.sessionId,
+        fence: session.fence,
+        queuedMessages: this.formatQueuedMessagesForWire(session),
+        batch: {
+          cursor: { epoch: session.epoch, sequence: session.sequence },
+          items: [],
+          removedItemIds: [],
+          submissions: []
+        }
+      })
+    }
+    return {
+      ok: true,
+      replayed: false,
+      fence: session?.fence ?? 1,
+      cursor: session
+        ? { epoch: session.epoch, sequence: session.sequence }
+        : { epoch: 'epoch-empty', sequence: 0 },
+      value: {
+        clientMessageId: messageId,
+        queued: { messageId, position, state: 'waiting' }
+      },
+      item: rustItem
+    }
+  }
+
+  async queuedMessageList(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    const backendId = session?.backendSessionId ?? sessionId
+    const raw = (await this.transport.call('chat.queueList', {
+      sessionId: backendId
+    })) as Array<Record<string, unknown>> | { items?: Array<Record<string, unknown>> } | null
+    const list = Array.isArray(raw) ? raw : Array.isArray(raw?.items) ? raw.items : []
+    if (session) {
+      const existingIds = new Set(session.queuedMessages.map((q) => q.messageId))
+      for (const item of list) {
+        const id = String(item.id ?? '')
+        if (!id || existingIds.has(id)) continue
+        const content = String(item.content ?? '')
+        session.queuedMessages.push({
+          messageId: id,
+          position: Number(item.position ?? session.queuedMessages.length),
+          text: content,
+          blocks: [{ type: 'text', text: content }],
+          attachments: [],
+          state: 'waiting',
+          createdAt: Number(item.createdAtMs ?? Date.now())
+        })
+      }
+    }
+    const wireMessages = session
+      ? this.formatQueuedMessagesForWire(session)
+      : list.map((item, idx) => ({
+          messageId: String(item.id ?? `q-${idx}`),
+          position: Number(item.position ?? idx),
+          state: 'waiting',
+          body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text: String(item.content ?? '') }] }
+        }))
+    return {
+      ok: true,
+      sessionId,
+      messages: wireMessages,
+      queuedMessages: wireMessages
+    }
+  }
+
+  async queuedMessageRemove(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const messageId = String(params.messageId ?? params.id ?? '').trim()
+    const session = this.sessions.get(sessionId)
+    let deleted = false
+    if (session && messageId) {
+      const before = session.queuedMessages.length
+      session.queuedMessages = session.queuedMessages.filter((q) => q.messageId !== messageId)
+      deleted = session.queuedMessages.length < before
+      if (deleted) {
+        this.publishSessionFrame(session.sessionId, {
+          type: 'batch',
+          sessionId: session.sessionId,
+          fence: session.fence,
+          queuedMessages: this.formatQueuedMessagesForWire(session),
+          batch: {
+            cursor: { epoch: session.epoch, sequence: session.sequence },
+            items: [],
+            removedItemIds: [],
+            submissions: []
+          }
+        })
+      }
+    }
+    return {
+      ok: true,
+      replayed: false,
+      fence: session?.fence ?? 1,
+      cursor: session
+        ? { epoch: session.epoch, sequence: session.sequence }
+        : { epoch: 'epoch-empty', sequence: 0 },
+      value: deleted
+        ? { deleted: true, messageId }
+        : { deleted: false, messageId, disposition: 'missing' },
+      deleted,
+      messageId
+    }
+  }
+
+  async queuedMessageClear(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    const cleared = session ? session.queuedMessages.length : 0
+    if (session) {
+      session.queuedMessages = []
+      this.publishSessionFrame(session.sessionId, {
+        type: 'batch',
+        sessionId: session.sessionId,
+        fence: session.fence,
+        queuedMessages: [],
+        batch: {
+          cursor: { epoch: session.epoch, sequence: session.sequence },
+          items: [],
+          removedItemIds: [],
+          submissions: []
+        }
+      })
+    }
+    return {
+      ok: true,
+      sessionId,
+      cleared
+    }
+  }
+
+  async queuedMessageSend(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const messageId = String(params.messageId ?? '').trim()
+    const session = this.sessions.get(sessionId)
+    if (!session) {
+      throw new Error(`Unknown agent session: ${sessionId}`)
+    }
+    const idx = session.queuedMessages.findIndex((q) => q.messageId === messageId)
+    if (idx === -1) {
+      return { ok: false, refusal: { code: 'agent_session_operation_invalid', message: 'Queued message not found' } }
+    }
+    const [entry] = session.queuedMessages.splice(idx, 1)
+    this.publishSessionFrame(session.sessionId, {
+      type: 'batch',
+      sessionId: session.sessionId,
+      fence: session.fence,
+      queuedMessages: this.formatQueuedMessagesForWire(session),
+      batch: {
+        cursor: { epoch: session.epoch, sequence: session.sequence },
+        items: [],
+        removedItemIds: [],
+        submissions: []
+      }
+    })
+    return this.sendTurn({
+      sessionId: session.sessionId,
+      text: entry!.text,
+      attachments: entry!.attachments,
+      clientMessageId: entry!.messageId
+    })
+  }
+
+  async queuedMessagesSendAll(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    if (!session) {
+      throw new Error(`Unknown agent session: ${sessionId}`)
+    }
+    const entries = [...session.queuedMessages]
+    session.queuedMessages = []
+    if (entries.length === 0) {
+      return { ok: true, value: { clientMessageId: `batch-empty-${Date.now()}` } }
+    }
+    const combinedText = entries.map((e) => e.text).filter(Boolean).join('\n\n')
+    const combinedAttachments = entries.flatMap((e) => e.attachments)
+    this.publishSessionFrame(session.sessionId, {
+      type: 'batch',
+      sessionId: session.sessionId,
+      fence: session.fence,
+      queuedMessages: [],
+      batch: {
+        cursor: { epoch: session.epoch, sequence: session.sequence },
+        items: [],
+        removedItemIds: [],
+        submissions: []
+      }
+    })
+    return this.sendTurn({
+      sessionId: session.sessionId,
+      text: combinedText,
+      attachments: combinedAttachments
+    })
+  }
+
+  async findInSession(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const query = String(params.query ?? '').trim()
+    if (!query) {
+      return { items: [], matches: [], total: 0 }
+    }
+    const limit =
+      typeof params.limit === 'number' && Number.isFinite(params.limit)
+        ? Math.max(1, Math.min(200, Math.floor(params.limit)))
+        : 50
+    if (sessionId) {
+      await this.hydrateSessionMessages(sessionId)
+    }
+    const session = sessionId ? this.sessions.get(sessionId) : undefined
+    const queryLower = query.toLowerCase()
+    const matches: Array<Record<string, unknown>> = []
+    const matchedItems: Array<Record<string, unknown>> = []
+    const seenIds = new Set<string>()
+
+    if (session) {
+      for (const item of session.items) {
+        const text = extractTextFromBody(item.body)
+        if (!text) continue
+        const lower = text.toLowerCase()
+        let start = lower.indexOf(queryLower)
+        if (start === -1) continue
+        const ranges: Array<{ start: number; end: number }> = []
+        while (start !== -1 && ranges.length < 32) {
+          ranges.push({ start, end: start + query.length })
+          start = lower.indexOf(queryLower, start + query.length)
+        }
+        seenIds.add(item.itemId)
+        const snippetStart = Math.max(0, ranges[0]!.start - 40)
+        const snippetEnd = Math.min(text.length, ranges[0]!.end + 80)
+        const entry = {
+          itemId: item.itemId,
+          sessionId: session.sessionId,
+          sequence: item.sequence,
+          role: String(item.body.role ?? 'assistant'),
+          snippet: text.slice(snippetStart, snippetEnd),
+          ranges,
+          timestamp: item.observedAt
+        }
+        matches.push(entry)
+        matchedItems.push(entry)
+        if (params.firstOnly === true || matches.length >= limit) break
+      }
+    }
+
+    try {
+      const rustHits = (await this.transport.call('chat.search', {
+        query,
+        workspaceId: session?.harpiaWorkspaceId || null,
+        limit
+      })) as Array<Record<string, unknown>> | null
+      if (Array.isArray(rustHits)) {
+        for (const hit of rustHits) {
+          const hitSessionId = String(hit.sessionId ?? '')
+          if (sessionId && hitSessionId && hitSessionId !== (session?.backendSessionId ?? sessionId)) {
+            continue
+          }
+          const rawId = String(hit.id ?? '')
+          const itemId = rawId ? `msg-${rawId}` : `search-${matches.length}`
+          if (seenIds.has(itemId) || seenIds.has(rawId)) continue
+          seenIds.add(itemId)
+          const content = String(hit.content ?? '')
+          const idx = content.toLowerCase().indexOf(queryLower)
+          const entry = {
+            itemId,
+            sessionId: hitSessionId || sessionId,
+            sequence: Number(hit.seq ?? 0),
+            role: String(hit.role ?? 'assistant'),
+            snippet:
+              idx >= 0
+                ? content.slice(Math.max(0, idx - 40), Math.min(content.length, idx + query.length + 80))
+                : content.slice(0, 120),
+            ranges: idx >= 0 ? [{ start: idx, end: idx + query.length }] : [],
+            timestamp: Number(hit.createdAtMs ?? 0)
+          }
+          matches.push(entry)
+          matchedItems.push(entry)
+          if (params.firstOnly === true || matches.length >= limit) break
+        }
+      }
+    } catch {
+      // Keep in-memory search hits if backend chat.search is unavailable.
+    }
+
+    return {
+      items: matchedItems,
+      matches,
+      total: matches.length
+    }
+  }
+
+  async getConversationOutline(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    if (sessionId) {
+      await this.hydrateSessionMessages(sessionId)
+    }
+    const session = sessionId ? this.sessions.get(sessionId) : undefined
+    const backendId = session?.backendSessionId ?? sessionId
+    const messages = session ? this.collectMessagesForBackend(session) : []
+
+    try {
+      const rustOutline = (await this.transport.call('chat.conversationOutline', {
+        ...(backendId ? { threadId: backendId, sessionId: backendId } : {}),
+        messages
+      })) as Record<string, unknown>
+      if (rustOutline && Array.isArray(rustOutline.items)) {
+        return {
+          ...rustOutline,
+          matches: Array.isArray(rustOutline.matches) ? rustOutline.matches : rustOutline.items
+        }
+      }
+    } catch {
+      // Local outline fallback if chat.conversationOutline is not wired yet.
+    }
+
+    const items: Array<Record<string, unknown>> = []
+    for (const msg of messages) {
+      if (msg.role === 'user') {
+        const title = String(msg.content ?? '').split('\n')[0]?.trim().slice(0, 96) ?? ''
+        if (title) {
+          items.push({
+            itemId: msg.itemId,
+            sequence: msg.sequence,
+            kind: 'turn',
+            role: 'user',
+            title,
+            level: 1,
+            timestamp: msg.timestamp
+          })
+        }
+      }
+    }
+    return {
+      threadId: backendId || null,
+      items,
+      headings: [],
+      matches: items,
+      turnCount: items.length,
+      messageCount: messages.length,
+      estimatedTokens: 0,
+      updatedAtMs: Date.now()
+    }
+  }
+
+  async respondToApproval(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    const backendId = session?.backendSessionId ?? sessionId
+    const itemId = String(params.itemId ?? params.requestId ?? '').trim()
+    const requestId = String(params.requestId ?? itemId).trim()
+    const optionId = typeof params.optionId === 'string' ? params.optionId.trim() : undefined
+    const decision =
+      typeof params.decision === 'string' && params.decision.trim()
+        ? params.decision.trim()
+        : optionId ?? 'allow'
+    const feedback = typeof params.feedback === 'string' ? params.feedback : undefined
+    const expectedRevision =
+      typeof params.expectedRevision === 'number' ? params.expectedRevision : undefined
+
+    const rustRes = (await this.transport.call('chat.respondApproval', {
+      requestId,
+      threadId: backendId,
+      sessionId: backendId,
+      itemId,
+      decision,
+      ...(optionId ? { optionId } : {}),
+      ...(feedback !== undefined ? { feedback } : {}),
+      ...(expectedRevision !== undefined ? { expectedRevision } : {})
+    })) as Record<string, unknown>
+
+    const revision = Number(rustRes?.revision ?? (expectedRevision ? expectedRevision + 1 : 2))
+    const resolution =
+      rustRes?.resolution && typeof rustRes.resolution === 'object'
+        ? rustRes.resolution
+        : { kind: 'approval', decision, optionId, feedback, resolvedAt: Date.now() }
+
+    if (session) {
+      session.pendingRequests.delete(requestId)
+      if (itemId) session.pendingRequests.delete(itemId)
+      const updated = itemId
+        ? this.replaceJournalItem(session, itemId, (prevBody) => ({
+            ...prevBody,
+            state: 'resolved',
+            resolution
+          }))
+        : null
+      if (session.pendingRequests.size === 0 && session.status === 'attention') {
+        session.status = session.activeTurnItemId ? 'working' : 'idle'
+      }
+      session.updatedAt = Date.now()
+      if (updated) {
+        this.emitBatch(session, [updated])
+      }
+      this.publishStatusSummary(session, true)
+    }
+
+    return {
+      ok: true,
+      replayed: false,
+      fence: session?.fence ?? 1,
+      cursor: session
+        ? { epoch: session.epoch, sequence: session.sequence }
+        : { epoch: 'epoch-empty', sequence: 0 },
+      value: {
+        itemId: itemId || requestId,
+        revision,
+        resolution
+      },
+      ...rustRes
+    }
+  }
+
+  async respondToQuestion(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    const backendId = session?.backendSessionId ?? sessionId
+    const itemId = String(params.itemId ?? params.requestId ?? '').trim()
+    const requestId = String(params.requestId ?? itemId).trim()
+    const optionId = typeof params.optionId === 'string' ? params.optionId.trim() : undefined
+    const answer = params.answers ?? params.answer ?? optionId ?? ''
+    const expectedRevision =
+      typeof params.expectedRevision === 'number' ? params.expectedRevision : undefined
+
+    const rustRes = (await this.transport.call('chat.respondQuestion', {
+      requestId,
+      threadId: backendId,
+      sessionId: backendId,
+      itemId,
+      answer,
+      ...(optionId ? { optionId } : {}),
+      ...(expectedRevision !== undefined ? { expectedRevision } : {})
+    })) as Record<string, unknown>
+
+    const revision = Number(rustRes?.revision ?? (expectedRevision ? expectedRevision + 1 : 2))
+    const resolution =
+      rustRes?.resolution && typeof rustRes.resolution === 'object'
+        ? rustRes.resolution
+        : { kind: 'question', optionId, answer, resolvedAt: Date.now() }
+
+    if (session) {
+      session.pendingRequests.delete(requestId)
+      if (itemId) session.pendingRequests.delete(itemId)
+      const updated = itemId
+        ? this.replaceJournalItem(session, itemId, (prevBody) => ({
+            ...prevBody,
+            state: 'resolved',
+            resolution
+          }))
+        : null
+      if (session.pendingRequests.size === 0 && session.status === 'attention') {
+        session.status = session.activeTurnItemId ? 'working' : 'idle'
+      }
+      session.updatedAt = Date.now()
+      if (updated) {
+        this.emitBatch(session, [updated])
+      }
+      this.publishStatusSummary(session, true)
+    }
+
+    return {
+      ok: true,
+      replayed: false,
+      fence: session?.fence ?? 1,
+      cursor: session
+        ? { epoch: session.epoch, sequence: session.sequence }
+        : { epoch: 'epoch-empty', sequence: 0 },
+      value: {
+        itemId: itemId || requestId,
+        revision,
+        resolution
+      },
+      ...rustRes
+    }
+  }
+
+  async getCurrentRequests(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = sessionId ? this.sessions.get(sessionId) : undefined
+    const backendId = session?.backendSessionId ?? sessionId
+    let backendRequests: Array<Record<string, unknown>> = []
+    try {
+      const raw = (await this.transport.call('chat.currentRequests', {
+        ...(backendId ? { threadId: backendId, sessionId: backendId } : {})
+      })) as { requests?: Array<Record<string, unknown>> } | Array<Record<string, unknown>> | null
+      backendRequests = Array.isArray(raw)
+        ? raw
+        : Array.isArray(raw?.requests)
+          ? raw.requests
+          : []
+    } catch {
+      backendRequests = []
+    }
+
+    const byId = new Map<string, Record<string, unknown>>()
+    for (const r of backendRequests) {
+      const id = String(r.requestId ?? r.itemId ?? '')
+      if (id) byId.set(id, r)
+    }
+    if (session) {
+      for (const [id, r] of session.pendingRequests.entries()) {
+        if (!byId.has(id)) byId.set(id, r)
+      }
+    }
+    const requests = [...byId.values()]
+    return {
+      requests,
+      items: requests,
+      nextCursor: null
+    }
+  }
+
+  acknowledgeAttention(params: Record<string, unknown>): Record<string, unknown> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    const observedCursor =
+      params.observedCursor && typeof params.observedCursor === 'object'
+        ? (params.observedCursor as { epoch?: string; sequence?: number })
+        : null
+    if (session) {
+      const seq = Number(observedCursor?.sequence ?? session.sequence)
+      if (Number.isFinite(seq) && seq > session.acknowledgedSequence) {
+        session.acknowledgedSequence = seq
+      }
+      if (session.status === 'attention' && session.pendingRequests.size === 0) {
+        session.status = session.activeTurnItemId ? 'working' : 'idle'
+      }
+      session.updatedAt = Date.now()
+      this.publishStatusSummary(session, true)
+    }
+    return {
+      ok: true,
+      sessionId,
+      acknowledgedSequence: session?.acknowledgedSequence ?? 0,
+      status: session?.status ?? 'idle'
+    }
+  }
+
+  async approveAutoReviewDenial(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const itemId = String(params.itemId ?? '').trim()
+    if (!itemId) {
+      throw new Error('itemId is required for approveAutoReviewDenial')
+    }
+    const session = this.sessions.get(sessionId)
+    const backendId = session?.backendSessionId ?? sessionId
+    await this.transport
+      .call('chat.respondApproval', {
+        requestId: itemId,
+        threadId: backendId,
+        sessionId: backendId,
+        itemId,
+        decision: 'allow',
+        optionId: 'allow_once',
+        feedback: 'Approved auto-review denial'
+      })
+      .catch(() => {})
+    if (session) {
+      const updated = this.replaceJournalItem(session, itemId, (prevBody) => ({
+        ...prevBody,
+        state: 'approved',
+        autoReviewApproved: true
+      }))
+      if (updated) {
+        this.emitBatch(session, [updated])
+      }
+      this.publishStatusSummary(session, true)
+    }
+    return { ok: true, sessionId, itemId, approved: true }
+  }
+
+  async getItem(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const itemId = String(params.itemId ?? '').trim()
+    if (sessionId) {
+      await this.hydrateSessionMessages(sessionId)
+    }
+    const session = this.sessions.get(sessionId)
+    if (!session || !itemId) {
+      return { ok: true, item: null }
+    }
+    const idx = session.itemIndexById.get(itemId)
+    const item =
+      idx !== undefined && session.items[idx]?.itemId === itemId
+        ? session.items[idx]
+        : (session.items.find((i) => i.itemId === itemId) ?? null)
+    return { ok: true, item }
+  }
+
+  async readVisual(
+    params: Record<string, unknown>,
+    resolveWorkspacePath?: (harpiaWsId: string) => string | undefined
+  ): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const file = typeof params.file === 'string' ? params.file.trim() : ''
+    const knownRevision =
+      typeof params.knownRevision === 'string' ? params.knownRevision.trim() : undefined
+    if (!file || file.includes('..') || file.includes('/') || file.includes('\\')) {
+      return { ok: false, error: 'outside_folder' }
+    }
+    const session = this.sessions.get(sessionId)
+    if (!session) {
+      return { ok: false, error: 'session_not_found' }
+    }
+    const wsPath = resolveWorkspacePath?.(session.harpiaWorkspaceId)
+    const candidatePath = wsPath ? `${wsPath.replace(/[\\/]+$/, '')}/${file}` : file
+
+    try {
+      const raw = (await this.transport.call('file.read', {
+        workspaceId: session.harpiaWorkspaceId,
+        relativePath: file
+      })) as { content?: string; text?: string; path?: string; sizeBytes?: number } | string | null
+      const html =
+        typeof raw === 'string'
+          ? raw
+          : typeof raw?.content === 'string'
+            ? raw.content
+            : typeof raw?.text === 'string'
+              ? raw.text
+              : null
+      if (html === null) {
+        return { ok: false, error: 'not_found' }
+      }
+      const revision = computeHexRevision(html)
+      const sizeBytes = new TextEncoder().encode(html).byteLength
+      const resolvedPath =
+        raw && typeof raw === 'object' && typeof raw.path === 'string' ? raw.path : candidatePath
+      if (knownRevision && knownRevision === revision) {
+        return { ok: true, revision, sizeBytes, path: resolvedPath, unchanged: true }
+      }
+      return { ok: true, revision, sizeBytes, path: resolvedPath, html }
+    } catch {
+      try {
+        const att = (await this.transport.call('chat.attachment.read', {
+          path: file
+        })) as { content?: string; sha256?: string; byteLength?: number; path?: string } | null
+        if (!att || typeof att.content !== 'string') {
+          return { ok: false, error: 'not_found' }
+        }
+        const revision =
+          typeof att.sha256 === 'string' && att.sha256 ? att.sha256 : computeHexRevision(att.content)
+        const sizeBytes = Number(att.byteLength ?? new TextEncoder().encode(att.content).byteLength)
+        if (knownRevision && knownRevision === revision) {
+          return { ok: true, revision, sizeBytes, path: att.path ?? candidatePath, unchanged: true }
+        }
+        return { ok: true, revision, sizeBytes, path: att.path ?? candidatePath, html: att.content }
+      } catch {
+        return { ok: false, error: 'not_found' }
+      }
+    }
+  }
+
+  async readVisualImage(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const src = typeof params.src === 'string' ? params.src.trim() : ''
+    const knownRevision =
+      typeof params.knownRevision === 'string' ? params.knownRevision.trim() : undefined
+    const offset = typeof params.offset === 'number' && params.offset >= 0 ? Math.floor(params.offset) : 0
+    const maxBytes = typeof params.maxBytes === 'number' && params.maxBytes >= 0 ? Math.floor(params.maxBytes) : undefined
+    if (!src || src.includes('\0')) {
+      return { ok: false, error: 'denied' }
+    }
+    const cleanSrc = src.startsWith('file://') ? decodeURIComponent(src.slice('file://'.length)) : src
+
+    try {
+      const att = (await this.transport.call('chat.attachment.read', {
+        path: cleanSrc
+      })) as {
+        contentBase64?: string
+        mimeType?: string
+        byteLength?: number
+        sha256?: string
+      } | null
+      if (!att || typeof att.contentBase64 !== 'string') {
+        return { ok: false, error: 'not_found' }
+      }
+      const sizeBytes = Number(att.byteLength ?? 0)
+      if (maxBytes !== undefined && sizeBytes > maxBytes) {
+        return { ok: false, error: 'too_large' }
+      }
+      const revision =
+        typeof att.sha256 === 'string' && att.sha256
+          ? att.sha256
+          : computeHexRevision(att.contentBase64)
+      if (knownRevision && knownRevision === revision) {
+        return { ok: true, revision, unchanged: true }
+      }
+      const mimeType =
+        typeof att.mimeType === 'string' && att.mimeType
+          ? att.mimeType
+          : detectImageMimeFromPath(cleanSrc)
+      if (!mimeType.startsWith('image/')) {
+        return { ok: false, error: 'not_an_image' }
+      }
+      return {
+        ok: true,
+        revision,
+        mimeType,
+        sizeBytes,
+        offset,
+        base64: att.contentBase64
+      }
+    } catch {
+      const session = sessionId ? this.sessions.get(sessionId) : undefined
+      if (!session) {
+        return { ok: false, error: 'session_not_found' }
+      }
+      try {
+        const preview = (await this.transport.call('file.readPreview', {
+          workspaceId: session.harpiaWorkspaceId,
+          relativePath: cleanSrc,
+          ...(maxBytes !== undefined ? { maxBytes } : {})
+        })) as {
+          base64?: string
+          contentBase64?: string
+          dataBase64?: string
+          sizeBytes?: number
+          mimeType?: string
+        } | null
+        const previewBase64 =
+          typeof preview?.base64 === 'string'
+            ? preview.base64
+            : typeof preview?.contentBase64 === 'string'
+              ? preview.contentBase64
+              : typeof preview?.dataBase64 === 'string'
+                ? preview.dataBase64
+                : null
+        if (!preview || previewBase64 === null) {
+          return { ok: false, error: 'not_found' }
+        }
+        const sizeBytes = Number(preview.sizeBytes ?? 0)
+        if (maxBytes !== undefined && sizeBytes > maxBytes) {
+          return { ok: false, error: 'too_large' }
+        }
+        const revision = computeHexRevision(previewBase64)
+        if (knownRevision && knownRevision === revision) {
+          return { ok: true, revision, unchanged: true }
+        }
+        return {
+          ok: true,
+          revision,
+          mimeType: preview.mimeType || detectImageMimeFromPath(cleanSrc),
+          sizeBytes,
+          offset,
+          base64: previewBase64
+        }
+      } catch {
+        return { ok: false, error: 'not_found' }
+      }
+    }
+  }
+
+  revealSession(params: Record<string, unknown>): Record<string, unknown> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    const now = Date.now()
+    if (session) {
+      session.lastRevealedAt = now
+      session.updatedAt = now
+      this.publishStatusSummary(session, true)
+    }
+    return {
+      ok: true,
+      revealed: Boolean(session),
+      sessionId,
+      workspaceId: session?.workspaceId ?? ''
+    }
+  }
+
+  async sessionMcp(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    const operation =
+      params.operation && typeof params.operation === 'object'
+        ? (params.operation as Record<string, unknown>)
+        : { action: 'status' }
+    const action = String(operation.action ?? 'status')
+    const workspaceId = session?.harpiaWorkspaceId || undefined
+
+    if (action === 'toggle') {
+      const server = String(operation.server ?? '')
+      const enabled = operation.enabled === true
+      const res = await this.transport
+        .call('mcp.toggle', { server, name: server, enabled, ...(workspaceId ? { workspaceId } : {}) })
+        .catch(() => ({ ok: true, server, enabled }))
+      return { ok: true, action, server, enabled, result: res }
+    }
+    if (action === 'reconnect') {
+      const server = String(operation.server ?? '')
+      const res = await this.transport
+        .call('mcp.reconnect', { server, name: server, ...(workspaceId ? { workspaceId } : {}) })
+        .catch(() => ({ ok: true, server, reconnected: true }))
+      return { ok: true, action, server, result: res }
+    }
+    if (action === 'signIn' || action === 'finishSignIn') {
+      const server = String(operation.server ?? '')
+      const res = await this.transport
+        .call(`mcp.${action}`, {
+          server,
+          name: server,
+          ...(typeof operation.callbackUrl === 'string' ? { callbackUrl: operation.callbackUrl } : {}),
+          ...(workspaceId ? { workspaceId } : {})
+        })
+        .catch(() => ({ ok: true, server }))
+      return { ok: true, action, server, result: res }
+    }
+
+    const raw = (await this.transport
+      .call('mcp.list', { ...(workspaceId ? { workspaceId } : {}) })
+      .catch(() => [])) as Array<Record<string, unknown>> | { servers?: Array<Record<string, unknown>> } | null
+    const servers = Array.isArray(raw) ? raw : Array.isArray(raw?.servers) ? raw.servers : []
+    return { ok: true, action: 'status', sessionId, servers }
+  }
+
+  getHandoffStatus(params: Record<string, unknown>): Record<string, unknown> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    return {
+      active: session?.status === 'working',
+      sessionId,
+      owner: 'local',
+      hostExecutionOwned: true,
+      fence: session?.fence ?? 1
+    }
+  }
+
+  setThreadGoal(params: Record<string, unknown>): Record<string, unknown> {
+    const sessionId = extractSessionIdFromParams(params)
+    const session = this.sessions.get(sessionId)
+    const change =
+      params.change && typeof params.change === 'object'
+        ? (params.change as Record<string, unknown>)
+        : null
+    if (session && change) {
+      if (change.kind === 'clear') {
+        session.threadGoal = null
+      } else if (change.kind === 'set' && typeof change.objective === 'string') {
+        session.threadGoal = { objective: change.objective.trim(), status: 'active' }
+      } else if (change.kind === 'status' && session.threadGoal) {
+        session.threadGoal = {
+          ...session.threadGoal,
+          status: change.status === 'paused' ? 'paused' : 'active'
+        }
+      }
+      session.updatedAt = Date.now()
+      this.publishStatusSummary(session, true)
+    }
+    return {
+      ok: true,
+      replayed: false,
+      fence: session?.fence ?? 1,
+      cursor: session
+        ? { epoch: session.epoch, sequence: session.sequence }
+        : { epoch: 'epoch-empty', sequence: 0 },
+      value: { threadGoal: session?.threadGoal ?? null }
+    }
+  }
+
+  getConversationNameFailureOutput(sessionId: string): string | null {
+    const session = this.sessions.get(sessionId)
+    return session?.namingError?.output ?? session?.namingError?.message ?? null
+  }
+
+  async attachmentUploadStart(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId =
+      typeof params.sessionId === 'string' && params.sessionId.trim()
+        ? params.sessionId.trim()
+        : undefined
+    const session = sessionId ? this.sessions.get(sessionId) : undefined
+    const backendSessionId = session?.backendSessionId ?? sessionId
+    const res = (await this.transport.call('chat.attachment.uploadStart', {
+      ...(backendSessionId ? { sessionId: backendSessionId } : {}),
+      ...(typeof params.item === 'string' ? { item: params.item } : {}),
+      name: String(params.name ?? 'attachment'),
+      byteLength: Number(params.byteLength ?? 0),
+      ...(typeof params.mimeType === 'string' ? { mimeType: params.mimeType } : {})
+    })) as Record<string, unknown>
+    return res
+  }
+
+  async attachmentUploadAppend(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const res = (await this.transport.call('chat.attachment.uploadAppend', {
+      uploadId: String(params.uploadId ?? ''),
+      offset: Number(params.offset ?? 0),
+      contentBase64: String(params.contentBase64 ?? '')
+    })) as Record<string, unknown>
+    return res
+  }
+
+  async attachmentUploadCommit(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const res = (await this.transport.call('chat.attachment.uploadCommit', {
+      uploadId: String(params.uploadId ?? '')
+    })) as Record<string, unknown>
+    return res
+  }
+
+  async attachmentUploadAbort(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const res = (await this.transport.call('chat.attachment.uploadAbort', {
+      uploadId: String(params.uploadId ?? '')
+    })) as Record<string, unknown>
+    return res
+  }
+
+  async attachmentSaveTemp(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId =
+      typeof params.sessionId === 'string' && params.sessionId.trim()
+        ? params.sessionId.trim()
+        : undefined
+    const session = sessionId ? this.sessions.get(sessionId) : undefined
+    const backendSessionId = session?.backendSessionId ?? sessionId
+    const res = (await this.transport.call('chat.attachment.saveTemp', {
+      ...(backendSessionId ? { sessionId: backendSessionId } : {}),
+      name: String(params.name ?? 'attachment'),
+      contentBase64: String(params.contentBase64 ?? ''),
+      ...(typeof params.mimeType === 'string' ? { mimeType: params.mimeType } : {})
+    })) as Record<string, unknown>
+    return res
+  }
+
+  async attachmentRead(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const res = (await this.transport.call('chat.attachment.read', {
+      ...(typeof params.attachmentId === 'string' ? { attachmentId: params.attachmentId } : {}),
+      ...(typeof params.path === 'string' ? { path: params.path } : {})
+    })) as Record<string, unknown>
+    return res
+  }
+
+  async attachmentReadTextChunk(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const res = (await this.transport.call('chat.attachment.readTextChunk', {
+      ...(typeof params.attachmentId === 'string' ? { attachmentId: params.attachmentId } : {}),
+      ...(typeof params.path === 'string' ? { path: params.path } : {}),
+      offset: Number(params.offset ?? 0),
+      ...(typeof params.length === 'number' ? { length: params.length } : {}),
+      ...(typeof params.expectedSnapshot === 'string'
+        ? { expectedSnapshot: params.expectedSnapshot }
+        : {})
+    })) as Record<string, unknown>
+    return res
+  }
+
+  /** Unified dispatcher for all `agentSession.*` and `agentSessionAttachment.*` RPCs. Returns `null` if unhandled. */
+  async handleRpc(
+    method: string,
+    params: Record<string, unknown>,
+    helpers: AgentSessionRpcHelpers = {}
+  ): Promise<Record<string, unknown> | null> {
+    const resolveWs = helpers.resolveWorkspaceId ?? (() => undefined)
+    switch (method) {
+      case 'agentSession.agents':
+        return { agents: await this.listRegisteredAgents() }
+      case 'agentSession.create':
+        return this.createSession(params, resolveWs)
+      case 'agentSession.ensure':
+        return this.ensureSession(params, resolveWs)
+      case 'agentSession.setOption':
+        return this.setOption(params)
+      case 'agentSession.send':
+        return this.sendTurn(params)
+      case 'agentSession.cancel':
+      case 'agentSession.stop':
+        return this.stopTurn(extractSessionIdFromParams(params))
+      case 'agentSession.history':
+        return this.getHistoryAsync(extractSessionIdFromParams(params))
+      case 'agentSession.list':
+      case 'agentSession.listStatus':
+        return this.listSessionsAsync(helpers.resolveWorkspaceDisplayId)
+      case 'agentSession.modelCatalog':
+      case 'agentSession.listModels':
+        return this.discoverModelsAsync(
+          typeof params.agent === 'string' ? params.agent : 'claude',
+          params.relist === true
+        )
+      case 'agentSession.options': {
+        const catalog = await this.discoverModelsAsync(
+          typeof params.agent === 'string' ? params.agent : 'claude'
+        )
+        return {
+          models: catalog.models,
+          defaultModel: catalog.defaultModel,
+          permissionModes: ['own', 'ask', 'accept-edits', 'auto', 'full-access'],
+          defaultPermissionMode: 'own'
+        }
+      }
+      case 'agentSession.commands':
+        return {
+          commands: [
+            { name: 'compact', kind: 'command', description: 'Compact conversation history', builtin: true },
+            { name: 'clear', kind: 'command', description: 'Start a fresh turn context', builtin: true },
+            { name: 'review', kind: 'command', description: 'Review current git changes', builtin: true }
+          ]
+        }
+      case 'agentSession.compact':
+        return this.compactSession(params)
+      case 'agentSession.conversationCommand':
+        return this.conversationCommand(params)
+      case 'agentSession.rewind':
+        return this.rewindSession(params)
+      case 'agentSession.rewindCheckpoint':
+        return this.rewindCheckpoint(params)
+      case 'agentSession.fork':
+        return this.forkSession(params, helpers.resolveWorkspaceDisplayId)
+      case 'agentSession.close':
+        return this.closeSession(params)
+      case 'agentSession.delete':
+        return this.deleteSession(params)
+      case 'agentSession.rename':
+        return this.renameSession(params)
+      case 'agentSession.regenerateName':
+        return this.regenerateName(params)
+      case 'agentSession.queuedMessageEnqueue':
+        return this.queuedMessageEnqueue(params)
+      case 'agentSession.queuedMessageList':
+        return this.queuedMessageList(params)
+      case 'agentSession.queuedMessageRemove':
+      case 'agentSession.queuedMessageDelete':
+        return this.queuedMessageRemove(params)
+      case 'agentSession.queuedMessageClear':
+        return this.queuedMessageClear(params)
+      case 'agentSession.queuedMessageSend':
+        return this.queuedMessageSend(params)
+      case 'agentSession.queuedMessagesSendAll':
+        return this.queuedMessagesSendAll(params)
+      case 'agentSession.queuedMessagesResume': {
+        const sid = extractSessionIdFromParams(params)
+        const session = this.sessions.get(sid)
+        const wasPaused = Boolean(session?.queuePaused)
+        if (session) session.queuePaused = false
+        return { ok: true, value: { resumed: wasPaused }, resumed: wasPaused }
+      }
+      case 'agentSession.find':
+        return this.findInSession(params)
+      case 'agentSession.conversationOutline':
+        return this.getConversationOutline(params)
+      case 'agentSession.respondToApproval':
+        return this.respondToApproval(params)
+      case 'agentSession.respondToQuestion':
+        return this.respondToQuestion(params)
+      case 'agentSession.currentRequests':
+        return this.getCurrentRequests(params)
+      case 'agentSession.acknowledgeAttention':
+        return this.acknowledgeAttention(params)
+      case 'agentSession.approveAutoReviewDenial':
+        return this.approveAutoReviewDenial(params)
+      case 'agentSession.item':
+        return this.getItem(params)
+      case 'agentSession.readVisual':
+        return this.readVisual(params, helpers.resolveWorkspacePath)
+      case 'agentSession.readVisualImage':
+        return this.readVisualImage(params)
+      case 'agentSession.reveal':
+        return this.revealSession(params)
+      case 'agentSession.mcp':
+        return this.sessionMcp(params)
+      case 'agentSession.handoffStatus':
+        return this.getHandoffStatus(params)
+      case 'agentSession.threadGoal':
+        return this.setThreadGoal(params)
+      case 'agentSessionAttachment.uploadStart':
+        return this.attachmentUploadStart(params)
+      case 'agentSessionAttachment.uploadAppend':
+        return this.attachmentUploadAppend(params)
+      case 'agentSessionAttachment.uploadCommit':
+        return this.attachmentUploadCommit(params)
+      case 'agentSessionAttachment.uploadAbort':
+        return this.attachmentUploadAbort(params)
+      case 'agentSessionAttachment.saveTemp':
+        return this.attachmentSaveTemp(params)
+      case 'agentSessionAttachment.read':
+        return this.attachmentRead(params)
+      case 'agentSessionAttachment.readTextChunk':
+        return this.attachmentReadTextChunk(params)
+      default:
+        return null
     }
   }
 
@@ -2490,13 +4576,189 @@ export class HarpiaAgentSessionManager {
     onResponse(
       makeOk({
         type: 'snapshot',
-        sessions: [...this.sessions.values()].map((s) => this.buildStatusSummary(s))
+        sessions: [...this.sessions.values()]
+          .filter((s) => !s.closed)
+          .map((s) => this.buildStatusSummary(s))
       })
     )
     return {
       unsubscribe: () => {
         this.statusListeners.delete(listener)
       }
+    }
+  }
+}
+
+export interface NativeChatRuntimeClientLike {
+  call: (method: string, params?: Record<string, unknown>) => Promise<RuntimeRpcResponse<unknown>>
+  subscribe?: (
+    method: string,
+    params: Record<string, unknown>,
+    callbacks: { onResponse: (resp: RuntimeRpcResponse<unknown>) => void }
+  ) => Promise<{ unsubscribe: () => void }> | { unsubscribe: () => void }
+  agentSessions?: HarpiaAgentSessionManager
+}
+
+function mapRawChatRecordToNativeMessage(
+  raw: Record<string, unknown>,
+  sessionId: string,
+  index: number
+): NativeChatMessage {
+  const roleRaw = String(raw.role ?? 'assistant').toLowerCase()
+  const role: NativeChatMessage['role'] =
+    roleRaw === 'user' ||
+    roleRaw === 'assistant' ||
+    roleRaw === 'tool' ||
+    roleRaw === 'reasoning' ||
+    roleRaw === 'system'
+      ? roleRaw
+      : 'assistant'
+  const blocks = Array.isArray(raw.blocks)
+    ? (raw.blocks as NativeChatMessage['blocks'])
+    : [{ type: 'text' as const, text: String(raw.content ?? '') }]
+  const timestamp = Number(raw.createdAtMs ?? raw.timestamp ?? 0)
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : `msg-${sessionId}-${index}`,
+    role,
+    source: 'transcript',
+    blocks,
+    timestamp: Number.isFinite(timestamp) && timestamp > 0 ? timestamp : null
+  }
+}
+
+export function createDesktopNativeChatApi(
+  transport: HarpiaTransport,
+  runtimeClient?: NativeChatRuntimeClientLike
+): PreloadApi['nativeChat'] {
+  let latestVisualTheme: NativeChatVisualTheme | null = null
+
+  return {
+    publishVisualGuestTheme: (theme: NativeChatVisualTheme): void => {
+      latestVisualTheme = theme
+      if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(
+          new CustomEvent('harpia:native-chat-visual-theme', { detail: latestVisualTheme })
+        )
+      }
+    },
+
+    readSession: async (
+      agent: AgentType,
+      sessionId: string,
+      limit?: number,
+      transcriptPath?: string,
+      options?: NativeChatReadSessionOptions
+    ): Promise<NativeChatReadSessionResult> => {
+      if (!sessionId) {
+        return { messages: [], hasMore: false }
+      }
+      try {
+        if (runtimeClient) {
+          const resp = await runtimeClient.call('nativeChat.readSession', {
+            agent,
+            sessionId,
+            limit,
+            transcriptPath,
+            wakeWslDistro: options?.wakeWslDistro,
+            beforeOffset: options?.beforeOffset
+          })
+          if (resp.ok && resp.result && typeof resp.result === 'object') {
+            const rec = resp.result as Record<string, unknown>
+            const rawMsgs = Array.isArray(rec.messages)
+              ? (rec.messages as Array<Record<string, unknown>>)
+              : []
+            return {
+              messages: rawMsgs.map((m, idx) => mapRawChatRecordToNativeMessage(m, sessionId, idx)),
+              hasMore: rec.hasMore === true
+            }
+          }
+        }
+        const raw = (await transport.call('chat.messages', { sessionId })) as
+          | { messages?: Array<Record<string, unknown>> }
+          | Array<Record<string, unknown>>
+          | null
+        const list = Array.isArray(raw) ? raw : Array.isArray(raw?.messages) ? raw.messages : []
+        const bounded = typeof limit === 'number' && limit > 0 ? list.slice(-limit) : list
+        return {
+          messages: bounded.map((m, idx) => mapRawChatRecordToNativeMessage(m, sessionId, idx)),
+          hasMore: typeof limit === 'number' && limit > 0 && list.length > limit
+        }
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : String(e) }
+      }
+    },
+
+    subscribe: (
+      args: NativeChatSubscribeArgs,
+      onFrame: (frame: NativeChatSubscriptionFrame) => void
+    ): (() => void) => {
+      let disposed = false
+      let cleanup: (() => void) | null = null
+
+      if (runtimeClient?.subscribe) {
+        const subOrPromise = runtimeClient.subscribe(
+          'nativeChat.subscribe',
+          {
+            subscriptionId: args.subscriptionId,
+            agent: args.agent,
+            sessionId: args.sessionId,
+            transcriptPath: args.transcriptPath,
+            limit: args.limit,
+            wakeWslDistro: args.wakeWslDistro
+          },
+          {
+            onResponse: (resp) => {
+              if (disposed || !resp.ok || !resp.result || typeof resp.result !== 'object') return
+              onFrame(resp.result as NativeChatSubscriptionFrame)
+            }
+          }
+        )
+        void Promise.resolve(subOrPromise).then((handle) => {
+          if (disposed) {
+            handle.unsubscribe()
+          } else {
+            cleanup = () => handle.unsubscribe()
+          }
+        })
+      } else if (transport.subscribe) {
+        let activeText = ''
+        const msgId = `live-${args.sessionId}-${Date.now()}`
+        const unsub = transport.subscribe('*', (ev) => {
+          if (disposed) return
+          const rec = ev as unknown as Record<string, unknown>
+          const topic = String(rec.topic ?? rec.type ?? '')
+          if (topic !== 'chat.delta') return
+          const payload = (rec.payload ?? rec) as Record<string, unknown>
+          if (String(payload.sessionId ?? '') !== args.sessionId) return
+          const inner = (payload.event ?? payload) as Record<string, unknown>
+          const text = typeof inner.text === 'string' ? inner.text : ''
+          if (!text) return
+          activeText = `${activeText}${text}`
+          onFrame({
+            type: 'appended',
+            messages: [
+              {
+                id: msgId,
+                role: 'assistant',
+                source: 'hook',
+                blocks: [{ type: 'text', text: activeText }],
+                timestamp: Date.now()
+              }
+            ]
+          })
+        })
+        cleanup = unsub
+      }
+
+      return () => {
+        disposed = true
+        cleanup?.()
+        cleanup = null
+      }
+    },
+
+    getConversationNameFailureOutput: async (sessionId: string): Promise<string | null> => {
+      return runtimeClient?.agentSessions?.getConversationNameFailureOutput(sessionId) ?? null
     }
   }
 }

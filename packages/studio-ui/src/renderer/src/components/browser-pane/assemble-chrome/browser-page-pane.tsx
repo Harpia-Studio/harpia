@@ -45,8 +45,46 @@ import { BrowserPageDevToolsDock } from '../devtools-dock/BrowserDevToolsDock'
 import { openSshRoutedUrlInSystemBrowser } from '@/lib/workspace-ports/forwarded-url-system-browser-open'
 import { openSystemHttpLink } from '@/lib/browser/navigation/http-link-routing'
 import { useBrowserPageViewportSizeFeedback } from '../host-guest/viewport/use-browser-page-viewport-size-feedback'
+import { isTauriDesktopBrowserHost } from '../host-guest/lifecycle/browser-page-webview'
+import { RemoteBrowserPagePane } from '../stream-remote/remote-browser-page-pane'
+import { webRuntimeState } from '@/web/runtime/client/web-runtime-session'
 
-export function BrowserPagePane({
+const HARPIA_LOCAL_CDP_ENV_ID = 'harpia-local'
+
+function resolveLocalDesktopRuntimeEnvironmentId(): string {
+  const active = webRuntimeState.activeClientEnvironmentId
+  return typeof active === 'string' && active.trim() ? active.trim() : HARPIA_LOCAL_CDP_ENV_ID
+}
+
+export function BrowserPagePane(props: BrowserPagePaneProps): React.JSX.Element {
+  if (isTauriDesktopBrowserHost()) {
+    return (
+      <div
+        data-browser-page-pane-id={props.browserTab.id}
+        className={cn(
+          'absolute inset-0 flex min-h-0 flex-1 flex-col',
+          props.isActive ? 'z-10' : 'pointer-events-none hidden'
+        )}
+        inert={!props.isActive}
+        aria-hidden={!props.isActive}
+      >
+        <RemoteBrowserPagePane
+          browserTab={props.browserTab}
+          workspaceId={props.workspaceId}
+          runtimeEnvironmentId={resolveLocalDesktopRuntimeEnvironmentId()}
+          worktreeId={props.worktreeId}
+          isActive={props.isActive}
+          chromeShortcutScope={props.chromeShortcutScope}
+          onUpdatePageState={props.onUpdatePageState}
+          onSetUrl={props.onSetUrl}
+        />
+      </div>
+    )
+  }
+  return <ElectronBrowserPagePane {...props} />
+}
+
+function ElectronBrowserPagePane({
   browserTab,
   workspaceId,
   worktreeId,

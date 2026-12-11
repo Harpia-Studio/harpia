@@ -59,14 +59,34 @@ export function QuickCapabilitiesCard(): React.JSX.Element {
   const [hasLoaded, setHasLoaded] = useState(() => cachedCapabilities !== null)
   const [error, setError] = useState<string | null>(null)
 
-  const check = useCallback(async () => {
+  const check = useCallback(async (): Promise<Set<string> | null> => {
     try {
       const plan = await window.api.skills.bundledPlan({
         names: QUICK_CAPABILITIES.map((c) => c.skillName)
       })
+      const planObj = plan as
+        | {
+            ok?: boolean
+            error?: string | { message?: string }
+            planDigest?: string
+            skills?: Array<{ name?: string; ops?: Array<{ kind?: string }> }>
+          }
+        | null
+        | undefined
+      if (!planObj || planObj.ok === false || !Array.isArray(planObj.skills)) {
+        const msg =
+          typeof planObj?.error === 'string'
+            ? planObj.error
+            : typeof planObj?.error?.message === 'string'
+              ? planObj.error.message
+              : 'Failed to inspect built-in skills.'
+        setError(msg)
+        return null
+      }
       const next = new Set<string>()
-      for (const entry of plan?.skills ?? []) {
+      for (const entry of planObj.skills) {
         if (
+          typeof entry.name === 'string' &&
           Array.isArray(entry.ops) &&
           entry.ops.length > 0 &&
           entry.ops.every((op) => op.kind === 'keep')
@@ -74,15 +94,17 @@ export function QuickCapabilitiesCard(): React.JSX.Element {
           next.add(entry.name)
         }
       }
-      const nextDigest = plan?.planDigest ?? ''
+      const nextDigest = planObj.planDigest ?? ''
       if (transport) {
         quickCapabilitiesCache.set(transport, { installed: new Set(next), planDigest: nextDigest })
       }
       setPlanDigest(nextDigest)
       setInstalled(next)
       setError(null)
+      return next
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+      return null
     } finally {
       setHasLoaded(true)
     }
@@ -98,11 +120,55 @@ export function QuickCapabilitiesCard(): React.JSX.Element {
       setError(null)
       try {
         const fresh = await window.api.skills.bundledPlan({ names })
-        await window.api.skills.bundledExecute({
+        const execResult = (await window.api.skills.bundledExecute({
           planDigest: fresh?.planDigest || planDigest,
           request: { names }
-        })
-        await check()
+        })) as
+          | {
+              ok?: boolean
+              error?: string | { message?: string }
+              skills?: Array<{
+                name?: string
+                status?: string
+                error?: string
+                ops?: Array<{ status?: string; error?: string }>
+              }>
+            }
+          | null
+          | undefined
+
+        const failures: string[] = []
+        if (execResult?.ok === false) {
+          const topErr =
+            typeof execResult.error === 'string'
+              ? execResult.error
+              : typeof execResult.error?.message === 'string'
+                ? execResult.error.message
+                : 'Skill installation failed.'
+          failures.push(topErr)
+        }
+        for (const entry of execResult?.skills ?? []) {
+          const skillName = entry.name ?? 'skill'
+          if (entry.status === 'error' || entry.status === 'failed' || entry.error) {
+            failures.push(`${skillName}: ${entry.error ?? entry.status ?? 'failed'}`)
+            continue
+          }
+          for (const op of entry.ops ?? []) {
+            if (op.status === 'error' || op.status === 'failed' || op.error) {
+              failures.push(`${skillName}: ${op.error ?? op.status ?? 'failed'}`)
+            }
+          }
+        }
+
+        const verified = await check()
+        if (failures.length > 0) {
+          setError(failures.join('; '))
+        } else if (verified) {
+          const stillMissing = names.filter((n) => !verified.has(n))
+          if (stillMissing.length > 0) {
+            setError(`Failed to enable built-in skill(s): ${stillMissing.join(', ')}`)
+          }
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
       } finally {

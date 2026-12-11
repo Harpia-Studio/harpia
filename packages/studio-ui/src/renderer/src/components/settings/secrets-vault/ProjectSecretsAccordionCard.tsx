@@ -2,7 +2,10 @@ import { ChevronDown, ChevronRight, Folder, FolderKanban } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslate } from '@/i18n/use-translate'
 import type { Project, ProjectConfig } from '../../../../../shared/project/project-types'
-import { scopedSecretBindingKey } from '../../../../../shared/project/secrets/secret-scope-matching'
+import {
+  normalizeSecretPathScope,
+  scopedSecretBindingKey
+} from '../../../../../shared/project/secrets/secret-scope-matching'
 import type { ProjectSecretBindingSummary } from '../../../../../shared/project/secrets/project-secret-types'
 import { SettingsBadge } from '../form-controls/SettingsFormControls'
 import { SecretsScopeGroupCard, type SecretScopeRow } from './SecretsScopeGroupCard'
@@ -13,16 +16,64 @@ import {
   toggleProjectSecretRow
 } from './secrets-vault-mutations'
 
+type SecretDeclarationList = NonNullable<ProjectConfig['secretDeclarations']>
+
+export function parseScopedBindingName(bindingName: string): {
+  name: string
+  pathScope?: string
+} {
+  const sepIndex = bindingName.indexOf('::')
+  if (sepIndex > 0) {
+    const pathScope = normalizeSecretPathScope(bindingName.slice(0, sepIndex))
+    const name = bindingName.slice(sepIndex + 2).trim()
+    if (pathScope && name) {
+      return { name, pathScope }
+    }
+  }
+  return { name: bindingName.trim() }
+}
+
+export function mergeDeclarationsWithBindings(
+  declarations: readonly SecretDeclarationList[number][],
+  bindings: readonly ProjectSecretBindingSummary[]
+): SecretDeclarationList {
+  const merged: SecretDeclarationList = [...declarations]
+  const seen = new Set(
+    declarations.map(
+      (d) => `${normalizeSecretPathScope(d.pathScope) ?? ''}\0${d.name}`
+    )
+  )
+  for (const binding of bindings) {
+    const parsed = parseScopedBindingName(binding.name)
+    if (!parsed.name) {
+      continue
+    }
+    const key = `${parsed.pathScope ?? ''}\0${parsed.name}`
+    if (seen.has(key)) {
+      continue
+    }
+    seen.add(key)
+    merged.push({
+      name: parsed.name,
+      required: false,
+      agentExposure: 'sealed',
+      ...(parsed.pathScope ? { pathScope: parsed.pathScope } : {})
+    })
+  }
+  return merged
+}
+
 export function buildRowsFromScope(args: {
-  declarations: NonNullable<ProjectConfig['secretDeclarations']>
+  declarations: SecretDeclarationList
   envVars: Record<string, string>
   bindingKeys: ReadonlySet<string>
   pathScope?: string
 }): SecretScopeRow[] {
+  const targetScope = normalizeSecretPathScope(args.pathScope) ?? ''
   const secretRows: SecretScopeRow[] = args.declarations
-    .filter((d) => (d.pathScope ?? '') === (args.pathScope ?? ''))
+    .filter((d) => (normalizeSecretPathScope(d.pathScope) ?? '') === targetScope)
     .map((d) => ({
-      id: `secret:${args.pathScope ?? ''}:${d.name}`,
+      id: `secret:${targetScope}:${d.name}`,
       kind: 'secret' as const,
       name: d.name,
       sealed: d.agentExposure === 'sealed',
@@ -32,7 +83,7 @@ export function buildRowsFromScope(args: {
 
   const envRows: SecretScopeRow[] = Object.entries(args.envVars)
     .map(([name, value]) => ({
-      id: `env:${args.pathScope ?? ''}:${name}`,
+      id: `env:${targetScope}:${name}`,
       kind: 'env' as const,
       name,
       value
@@ -62,22 +113,23 @@ export function ProjectSecretsAccordionCard({
   const t = useTranslate()
   const cfg = project.config ?? {}
   const bindingKeys = new Set(bindings.map((b) => b.name))
+  const mergedDeclarations = mergeDeclarationsWithBindings(cfg.secretDeclarations ?? [], bindings)
   const projectWideRows = buildRowsFromScope({
-    declarations: cfg.secretDeclarations ?? [],
+    declarations: mergedDeclarations,
     envVars: cfg.envVars ?? {},
     bindingKeys
   })
   const folderNames = [
     ...new Set([
       ...Object.keys(cfg.scopedEnvVars ?? {}),
-      ...(cfg.secretDeclarations ?? []).map((d) => d.pathScope ?? '').filter(Boolean)
+      ...mergedDeclarations.map((d) => normalizeSecretPathScope(d.pathScope) ?? '').filter(Boolean)
     ])
   ].toSorted((a, b) => a.localeCompare(b))
 
   const folderGroups = folderNames.map((folder) => ({
     folder,
     rows: buildRowsFromScope({
-      declarations: cfg.secretDeclarations ?? [],
+      declarations: mergedDeclarations,
       envVars: cfg.scopedEnvVars?.[folder] ?? {},
       bindingKeys,
       pathScope: folder

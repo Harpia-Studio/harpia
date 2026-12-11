@@ -9,6 +9,13 @@ import {
 } from './provider-account-order-schema'
 import { PausedAccountsSchema } from './paused-accounts'
 import { NativeChatAutoCompactThresholdsSchema } from '../native-chat/settings/native-chat-auto-compact'
+import {
+  DEFAULT_NATIVE_CHAT_AUTO_COMPACT_CONFIG,
+  NATIVE_CHAT_AUTO_COMPACT_MAX_PERCENT,
+  NATIVE_CHAT_AUTO_COMPACT_MIN_PERCENT,
+  NATIVE_CHAT_AUTO_COMPACT_PERCENT_OFF,
+  type NativeChatAutoCompactConfig
+} from './native-chat-auto-compact'
 import { DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES } from '../native-chat/settings/native-chat-idle-stop'
 import { NESTED_WORKER_MAX_DEPTH_DEFAULT } from '../orchestration/workers/nested-worker-depth'
 import {
@@ -145,6 +152,29 @@ export function nextAutomaticAccountSwitchState(
   }
 }
 
+const NativeChatAutoCompactPercentSchema = lazyZodSchema(() =>
+  z.union([
+    z.literal(NATIVE_CHAT_AUTO_COMPACT_PERCENT_OFF),
+    z
+      .number()
+      .int()
+      .min(NATIVE_CHAT_AUTO_COMPACT_MIN_PERCENT)
+      .max(NATIVE_CHAT_AUTO_COMPACT_MAX_PERCENT)
+  ])
+)
+
+const NativeChatAutoCompactConfigSchema: z.ZodType<NativeChatAutoCompactConfig> = lazyZodSchema(
+  () =>
+    z.object({
+      enabled: z.boolean(),
+      defaultThresholdPercent: NativeChatAutoCompactPercentSchema,
+      perAgentThresholdPercent: z.record(
+        z.string().min(1).max(64),
+        NativeChatAutoCompactPercentSchema
+      )
+    })
+)
+
 /** Settings a host reads for its own work, so Settings edits them on the host its picker names. */
 const HostOwnedSettingsSchema = z.object({
   branchPrefix: z.enum(['git-username', 'custom', 'none']),
@@ -163,6 +193,7 @@ const HostOwnedSettingsSchema = z.object({
   nativeChatAutoContinueAfterUsageLimit: z.boolean(),
   nativeChatIdleStopMinutes: z.number().min(0),
   nativeChatIdleCompaction: z.boolean(),
+  nativeChatAutoCompact: NativeChatAutoCompactConfigSchema,
   nativeChatAutoCompactThresholds: NativeChatAutoCompactThresholdsSchema,
   nativeChatInheritShellEnvironment: z.boolean(),
   // Names are filtered when a chat starts (normalizeNativeChatShellEnvironmentVariables).
@@ -206,6 +237,7 @@ const HOST_OWNED_SETTING_FALLBACKS: HostOwnedSettings = {
   nativeChatAutoContinueAfterUsageLimit: false,
   nativeChatIdleStopMinutes: DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES,
   nativeChatIdleCompaction: true,
+  nativeChatAutoCompact: DEFAULT_NATIVE_CHAT_AUTO_COMPACT_CONFIG,
   nativeChatAutoCompactThresholds: {},
   nativeChatInheritShellEnvironment: true,
   nativeChatShellEnvironmentVariables: [],

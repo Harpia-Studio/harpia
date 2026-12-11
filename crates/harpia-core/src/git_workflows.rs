@@ -2638,6 +2638,2046 @@ pub fn git_clone_repo(
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitMergeCompleteResult {
+    pub commit_sha: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitConflictResolveResult {
+    pub file_path: String,
+    pub resolution: String,
+    pub staged: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitSequencerActionResult {
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitSequencerAbortResult {
+    pub operation: String,
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitFastForwardResult {
+    pub previous_sha: String,
+    pub current_sha: String,
+    pub updated: bool,
+    pub target_ref: String,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitForkSyncWorkflowResult {
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub origin_remote: String,
+    pub upstream_remote: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_name: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalBaseBranchSyncResult {
+    pub base_branch: String,
+    pub remote: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_sha: Option<String>,
+    pub current_sha: String,
+    pub updated: bool,
+    pub can_undo: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalBaseBranchSyncStatus {
+    pub base_branch: String,
+    pub has_upstream: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_name: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub state: String,
+    pub can_undo: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_sha: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPatchDiffResult {
+    pub base_ref: String,
+    pub head_ref: String,
+    pub stat: String,
+    pub patch: String,
+    pub files: Vec<GitCompareEntry>,
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalBranchesResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+    pub branches: Vec<String>,
+    pub details: Vec<GitBranchInfo>,
+    pub committed_at: HashMap<String, i64>,
+    pub worktree_paths: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AtRiskLocalFileEntry {
+    pub path: String,
+    pub category: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AtRiskLocalFilesResult {
+    pub count: usize,
+    pub sample_paths: Vec<String>,
+    pub paths: Vec<String>,
+    pub files: Vec<AtRiskLocalFileEntry>,
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteUrlsResult {
+    pub provider: String,
+    pub web_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_commit_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_file_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedCommitMessageResult {
+    pub message: String,
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    pub commit_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    pub files_analyzed: usize,
+    pub additions: u64,
+    pub deletions: u64,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedPullRequestFieldsResult {
+    pub base: String,
+    pub title: String,
+    pub body: String,
+    pub draft: bool,
+    pub files_analyzed: usize,
+    pub commits_analyzed: usize,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedBaseBranchSyncEntry {
+    previous_sha: String,
+    remote: String,
+    saved_at_ms: u64,
+}
+
+const BASE_SYNC_PREV_FILENAME: &str = "harpia-base-sync-prev";
+const MAX_AT_RISK_FILES: usize = 500;
+const MAX_AT_RISK_SAMPLE_PATHS: usize = 10;
+
+fn run_git_c_editor_true(repo_path: &Path, args: &[&str]) -> Result<Output, GitWorkflowError> {
+    let subcommand = git_subcommand(args);
+    let timeout = git_timeout_for_subcommand(subcommand);
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(repo_path)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.ext.allow=never",
+            "-c",
+            "core.pager=cat",
+            "-c",
+            "core.editor=true",
+        ])
+        .args(args)
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_EXEC_PATH")
+        .env_remove("GIT_TEMPLATE_DIR")
+        .env_remove("GIT_SSH_COMMAND")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
+        .env("GIT_EDITOR", "true")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .env("LC_ALL", "C")
+        .env("LANGUAGE", "en");
+    wait_output_with_timeout(cmd, timeout, &format!("git {subcommand}"))
+}
+
+fn resolve_git_dir(repo_path: &Path) -> Result<PathBuf, GitWorkflowError> {
+    let raw = run_git(repo_path, &["rev-parse", "--git-dir"])?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(GitWorkflowError::GitFailed(
+            "failed to resolve git directory".to_owned(),
+        ));
+    }
+    let candidate = PathBuf::from(trimmed);
+    let resolved = if candidate.is_absolute() {
+        candidate
+    } else {
+        repo_path.join(candidate)
+    };
+    Ok(std::fs::canonicalize(&resolved).unwrap_or(resolved))
+}
+
+fn is_valid_hex_sha(value: &str) -> bool {
+    let len = value.len();
+    (7..=64).contains(&len) && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn resolve_head_sha(repo_path: &Path) -> Result<String, GitWorkflowError> {
+    let out = run_git(repo_path, &["rev-parse", "HEAD"])?;
+    let sha = out.trim().to_owned();
+    if sha.is_empty() {
+        return Err(GitWorkflowError::GitFailed(
+            "failed to read HEAD commit hash".to_owned(),
+        ));
+    }
+    Ok(sha)
+}
+
+fn atomic_write_file(path: &Path, contents: &[u8]) -> Result<(), GitWorkflowError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| GitWorkflowError::InvalidPath("target path has no parent".to_owned()))?;
+    let tmp_name = format!(".harpia-tmp-{}", uuid::Uuid::new_v4());
+    let tmp_path = parent.join(tmp_name);
+    if let Err(err) = std::fs::write(&tmp_path, contents) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(GitWorkflowError::Io(err));
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(GitWorkflowError::Io(err));
+    }
+    Ok(())
+}
+
+fn resolve_contained_file_target(
+    repo_path: &Path,
+    rel_path: &str,
+    create_parents: bool,
+) -> Result<(PathBuf, PathBuf), GitWorkflowError> {
+    let valid = validate_relative_path(rel_path)?;
+    if is_local_windows_path(valid) {
+        return Err(GitWorkflowError::InvalidPath(rel_path.to_owned()));
+    }
+    let canon_root = repo_path
+        .canonicalize()
+        .map_err(|e| GitWorkflowError::InvalidPath(e.to_string()))?;
+
+    let mut segments: Vec<&std::ffi::OsStr> = Vec::new();
+    for comp in Path::new(valid).components() {
+        match comp {
+            std::path::Component::Normal(seg) => {
+                if seg == ".git" {
+                    return Err(GitWorkflowError::InvalidPath(
+                        "refusing to modify .git metadata".to_owned(),
+                    ));
+                }
+                segments.push(seg);
+            }
+            std::path::Component::CurDir => {}
+            _ => return Err(GitWorkflowError::InvalidPath(rel_path.to_owned())),
+        }
+    }
+    if segments.is_empty() {
+        return Err(GitWorkflowError::InvalidPath(rel_path.to_owned()));
+    }
+
+    let mut current = canon_root.clone();
+    for seg in &segments[..segments.len() - 1] {
+        current.push(seg);
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    return Err(GitWorkflowError::InvalidPath(
+                        "refusing to traverse symlinked or non-directory parent".to_owned(),
+                    ));
+                }
+                let canon_dir = current
+                    .canonicalize()
+                    .map_err(|e| GitWorkflowError::InvalidPath(e.to_string()))?;
+                if !canon_dir.starts_with(&canon_root) {
+                    return Err(GitWorkflowError::InvalidPath(
+                        "target path escapes repository root".to_owned(),
+                    ));
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && create_parents => {
+                std::fs::create_dir(&current)?;
+            }
+            Err(err) => return Err(GitWorkflowError::InvalidPath(err.to_string())),
+        }
+    }
+
+    let parent_canon = current
+        .canonicalize()
+        .map_err(|e| GitWorkflowError::InvalidPath(e.to_string()))?;
+    if !parent_canon.starts_with(&canon_root) {
+        return Err(GitWorkflowError::InvalidPath(
+            "target path escapes repository root".to_owned(),
+        ));
+    }
+
+    let target = parent_canon.join(segments[segments.len() - 1]);
+    if let Ok(meta) = std::fs::symlink_metadata(&target)
+        && meta.file_type().is_symlink()
+    {
+        return Err(GitWorkflowError::InvalidPath(
+            "refusing to overwrite symlinked file during conflict resolution".to_owned(),
+        ));
+    }
+
+    Ok((canon_root, target))
+}
+
+fn read_saved_base_sync_map(git_dir: &Path) -> HashMap<String, SavedBaseBranchSyncEntry> {
+    let path = git_dir.join(BASE_SYNC_PREV_FILENAME);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str::<HashMap<String, SavedBaseBranchSyncEntry>>(&raw).unwrap_or_default()
+}
+
+fn write_saved_base_sync_map(
+    git_dir: &Path,
+    map: &HashMap<String, SavedBaseBranchSyncEntry>,
+) -> Result<(), GitWorkflowError> {
+    let path = git_dir.join(BASE_SYNC_PREV_FILENAME);
+    if map.is_empty() {
+        if path.exists() {
+            let _ = std::fs::remove_file(&path);
+        }
+        return Ok(());
+    }
+    let payload = serde_json::to_vec_pretty(map)
+        .map_err(|e| GitWorkflowError::GitFailed(format!("failed to serialize sync state: {e}")))?;
+    atomic_write_file(&path, &payload)
+}
+
+fn current_checked_out_branch(repo_path: &Path) -> Option<String> {
+    run_git(repo_path, &["symbolic-ref", "--short", "HEAD"])
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+fn parse_rev_list_ahead_behind(output: &str) -> (u32, u32) {
+    let mut parts = output.split_whitespace();
+    let ahead = parts
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let behind = parts
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    (ahead, behind)
+}
+
+/// Inspects real `<git_dir>` state markers and returns `"merge" | "rebase" | "cherry-pick" | "revert" | "none"`.
+pub fn conflict_operation(repo_path: &Path) -> Result<String, GitWorkflowError> {
+    let git_dir = resolve_git_dir(repo_path)?;
+    if git_dir.join("rebase-merge").exists()
+        || git_dir.join("rebase-apply").exists()
+        || git_dir.join("REBASE_HEAD").exists()
+    {
+        return Ok("rebase".to_owned());
+    }
+    if git_dir.join("MERGE_HEAD").exists() {
+        return Ok("merge".to_owned());
+    }
+    if git_dir.join("CHERRY_PICK_HEAD").exists() {
+        return Ok("cherry-pick".to_owned());
+    }
+    if git_dir.join("REVERT_HEAD").exists() {
+        return Ok("revert".to_owned());
+    }
+    Ok("none".to_owned())
+}
+
+/// Aborts an in-progress merge (`git merge --abort`).
+pub fn abort_merge(repo_path: &Path) -> Result<String, GitWorkflowError> {
+    run_git(repo_path, &["merge", "--abort"])
+}
+
+/// Completes an in-progress merge once conflicts are resolved (`git commit --no-edit` or `-m <msg>`).
+pub fn complete_merge(
+    repo_path: &Path,
+    message_opt: Option<&str>,
+) -> Result<GitMergeCompleteResult, GitWorkflowError> {
+    let git_dir = resolve_git_dir(repo_path)?;
+    if !git_dir.join("MERGE_HEAD").exists() {
+        return Err(GitWorkflowError::GitFailed(
+            "no merge in progress (MERGE_HEAD not found)".to_owned(),
+        ));
+    }
+
+    let custom_msg = message_opt.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(msg) = custom_msg
+        && msg.contains('\0')
+    {
+        return Err(GitWorkflowError::GitFailed(
+            "merge commit message must not contain NUL bytes".to_owned(),
+        ));
+    }
+
+    let out = match custom_msg {
+        Some(msg) => run_git_c_editor_true(repo_path, &["commit", "-m", msg])?,
+        None => run_git_c_editor_true(repo_path, &["commit", "--no-edit"])?,
+    };
+    if !out.status.success() {
+        return Err(GitWorkflowError::GitFailed(git_output_error(&out)));
+    }
+
+    let commit_sha = resolve_head_sha(repo_path)?;
+    let message = run_git(repo_path, &["log", "-1", "--pretty=%B"])
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    Ok(GitMergeCompleteResult {
+        commit_sha,
+        message,
+    })
+}
+
+/// Resolves a conflicted path using `--ours`, `--theirs`, atomic custom content write,
+/// `mark_resolved`, `keep_file`, or `keep_deletion`, strictly refusing path traversal outside `repo_path`.
+pub fn resolve_conflict(
+    repo_path: &Path,
+    file_path: &str,
+    resolution: &str,
+    content_opt: Option<&str>,
+) -> Result<GitConflictResolveResult, GitWorkflowError> {
+    let valid_path = validate_relative_path(file_path)?;
+    let norm_resolution = resolution.trim().to_ascii_lowercase();
+
+    match norm_resolution.as_str() {
+        "ours" => {
+            let _ = resolve_contained_file_target(repo_path, valid_path, false)?;
+            let _ = run_git(repo_path, &["checkout", "--ours", "--", valid_path])?;
+            let _ = run_git(repo_path, &["add", "--", valid_path])?;
+        }
+        "theirs" => {
+            let _ = resolve_contained_file_target(repo_path, valid_path, false)?;
+            let _ = run_git(repo_path, &["checkout", "--theirs", "--", valid_path])?;
+            let _ = run_git(repo_path, &["add", "--", valid_path])?;
+        }
+        "content" | "custom" | "manual" => {
+            let content = content_opt.ok_or_else(|| {
+                GitWorkflowError::GitFailed(
+                    "content is required when resolving conflict with custom content".to_owned(),
+                )
+            })?;
+            let (_, target) = resolve_contained_file_target(repo_path, valid_path, true)?;
+            atomic_write_file(&target, content.as_bytes())?;
+            let _ = run_git(repo_path, &["add", "--", valid_path])?;
+        }
+        "mark_resolved" | "keep_file" => {
+            if let Some(content) = content_opt {
+                let (_, target) = resolve_contained_file_target(repo_path, valid_path, true)?;
+                atomic_write_file(&target, content.as_bytes())?;
+            } else {
+                let _ = resolve_contained_file_target(repo_path, valid_path, false)?;
+            }
+            let _ = run_git(repo_path, &["add", "--", valid_path])?;
+        }
+        "keep_deletion" => {
+            let _ = resolve_contained_file_target(repo_path, valid_path, false)?;
+            let rm_out = run_git_c(repo_path, &["rm", "-f", "--", valid_path])?;
+            if !rm_out.status.success() {
+                let _ = run_git(repo_path, &["rm", "--cached", "-f", "--", valid_path])?;
+                let candidate = repo_path.join(valid_path);
+                if std::fs::symlink_metadata(&candidate).is_ok() {
+                    remove_untracked_within_root(repo_path, valid_path)?;
+                }
+            }
+        }
+        other => {
+            return Err(GitWorkflowError::GitFailed(format!(
+                "unsupported conflict resolution '{other}'"
+            )));
+        }
+    }
+
+    Ok(GitConflictResolveResult {
+        file_path: valid_path.to_owned(),
+        resolution: norm_resolution,
+        staged: true,
+    })
+}
+
+fn classify_sequencer_output(
+    repo_path: &Path,
+    out: &Output,
+    expected_conflict_op: Option<&str>,
+) -> Result<GitSequencerActionResult, GitWorkflowError> {
+    if out.status.success() {
+        let head = resolve_head_sha(repo_path).ok();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        return Ok(GitSequencerActionResult {
+            outcome: "landed".to_owned(),
+            commit_id: head,
+            message: if stdout.is_empty() {
+                None
+            } else {
+                Some(stdout)
+            },
+        });
+    }
+
+    let detail = git_output_error(out);
+    let lower = detail.to_ascii_lowercase();
+    let active_op = conflict_operation(repo_path).unwrap_or_else(|_| "none".to_owned());
+    let is_conflicted = expected_conflict_op.is_some_and(|op| active_op == op)
+        || active_op != "none" && (lower.contains("conflict") || lower.contains("could not apply"))
+        || lower.contains("conflict")
+        || lower.contains("could not apply")
+        || lower.contains("could not revert");
+
+    if is_conflicted {
+        return Ok(GitSequencerActionResult {
+            outcome: "conflicted".to_owned(),
+            commit_id: None,
+            message: Some(detail),
+        });
+    }
+
+    if lower.contains("previous cherry-pick is now empty")
+        || lower.contains("nothing to commit")
+        || lower.contains("allow-empty")
+    {
+        return Ok(GitSequencerActionResult {
+            outcome: "empty".to_owned(),
+            commit_id: None,
+            message: Some(detail),
+        });
+    }
+
+    Err(GitWorkflowError::GitFailed(detail))
+}
+
+/// Cherry-picks a commit onto the current branch (`git cherry-pick [--no-commit] <sha>`).
+pub fn cherry_pick(
+    repo_path: &Path,
+    commit_sha: &str,
+    no_commit: bool,
+) -> Result<GitSequencerActionResult, GitWorkflowError> {
+    let valid_sha = validate_remote_or_ref(commit_sha)?;
+    let args: Vec<&str> = if no_commit {
+        vec!["cherry-pick", "--no-commit", valid_sha]
+    } else {
+        vec!["cherry-pick", valid_sha]
+    };
+    let out = run_git_c_editor_true(repo_path, &args)?;
+    classify_sequencer_output(repo_path, &out, Some("cherry-pick"))
+}
+
+/// Reverts a commit on the current branch (`git revert --no-edit [--no-commit] <sha>`).
+pub fn revert_commit(
+    repo_path: &Path,
+    commit_sha: &str,
+    no_commit: bool,
+) -> Result<GitSequencerActionResult, GitWorkflowError> {
+    let valid_sha = validate_remote_or_ref(commit_sha)?;
+    let args: Vec<&str> = if no_commit {
+        vec!["revert", "--no-commit", valid_sha]
+    } else {
+        vec!["revert", "--no-edit", valid_sha]
+    };
+    let out = run_git_c_editor_true(repo_path, &args)?;
+    classify_sequencer_output(repo_path, &out, Some("revert"))
+}
+
+/// Auto-detects an active cherry-pick, revert, rebase, or merge and aborts it cleanly.
+pub fn sequencer_abort(repo_path: &Path) -> Result<GitSequencerAbortResult, GitWorkflowError> {
+    let op = conflict_operation(repo_path)?;
+    let output = match op.as_str() {
+        "cherry-pick" => run_git(repo_path, &["cherry-pick", "--abort"])?,
+        "revert" => run_git(repo_path, &["revert", "--abort"])?,
+        "rebase" => run_git(repo_path, &["rebase", "--abort"])?,
+        "merge" => run_git(repo_path, &["merge", "--abort"])?,
+        _ => {
+            return Ok(GitSequencerAbortResult {
+                operation: "none".to_owned(),
+                outcome: "idle".to_owned(),
+                message: Some("no active sequencer operation".to_owned()),
+            });
+        }
+    };
+    let trimmed = output.trim().to_owned();
+    Ok(GitSequencerAbortResult {
+        operation: op,
+        outcome: "aborted".to_owned(),
+        message: if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        },
+    })
+}
+
+/// Auto-detects an active cherry-pick, revert, rebase, or merge and continues with `GIT_EDITOR=true`.
+pub fn sequencer_continue(repo_path: &Path) -> Result<GitSequencerActionResult, GitWorkflowError> {
+    let op = conflict_operation(repo_path)?;
+    let out = match op.as_str() {
+        "cherry-pick" => run_git_c_editor_true(repo_path, &["cherry-pick", "--continue"])?,
+        "revert" => run_git_c_editor_true(repo_path, &["revert", "--continue"])?,
+        "rebase" => run_git_c_editor_true(repo_path, &["rebase", "--continue"])?,
+        "merge" => run_git_c_editor_true(repo_path, &["commit", "--no-edit"])?,
+        _ => {
+            return Ok(GitSequencerActionResult {
+                outcome: "empty".to_owned(),
+                commit_id: None,
+                message: Some("no active sequencer operation".to_owned()),
+            });
+        }
+    };
+    classify_sequencer_output(repo_path, &out, Some(op.as_str()))
+}
+
+/// Fast-forwards the current branch to `target_ref` (`git merge --ff-only <target_ref>`).
+pub fn fast_forward(
+    repo_path: &Path,
+    target_ref: &str,
+) -> Result<GitFastForwardResult, GitWorkflowError> {
+    let cleaned = target_ref.trim();
+    let effective_ref = if cleaned.is_empty() { "@{u}" } else { cleaned };
+    let valid_ref = validate_remote_or_ref(effective_ref)?;
+    let previous_sha = resolve_head_sha(repo_path)?;
+    let output = run_git(repo_path, &["merge", "--ff-only", valid_ref])?;
+    let current_sha = resolve_head_sha(repo_path)?;
+    Ok(GitFastForwardResult {
+        updated: previous_sha != current_sha,
+        previous_sha,
+        current_sha,
+        target_ref: valid_ref.to_owned(),
+        output: output.trim().to_owned(),
+    })
+}
+
+/// Fetches from `upstream_remote` and fast-forwards or merges `branch` cleanly.
+pub fn fork_sync(
+    repo_path: &Path,
+    upstream_remote: &str,
+    branch: &str,
+) -> Result<GitForkSyncWorkflowResult, GitWorkflowError> {
+    let origin_remote = "origin".to_owned();
+    let clean_upstream = upstream_remote.trim();
+    let upstream_name = if clean_upstream.is_empty() {
+        "upstream"
+    } else {
+        validate_remote_or_ref(clean_upstream)?
+    };
+
+    let remotes_raw = run_git(repo_path, &["remote"])?;
+    let remotes: HashSet<String> = remotes_raw
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    if !remotes.contains(upstream_name) {
+        return Ok(GitForkSyncWorkflowResult {
+            status: "blocked".to_owned(),
+            reason: Some("missing-upstream".to_owned()),
+            origin_remote,
+            upstream_remote: upstream_name.to_owned(),
+            branch_name: None,
+            ahead: 0,
+            behind: 0,
+        });
+    }
+
+    let resolved_branch = if branch.trim().is_empty() {
+        current_checked_out_branch(repo_path).unwrap_or_else(|| "main".to_owned())
+    } else {
+        validate_branch_name(branch)?
+    };
+
+    let fetch_spec =
+        format!("+refs/heads/{resolved_branch}:refs/remotes/{upstream_name}/{resolved_branch}");
+    let fetch_out = run_git_c(
+        repo_path,
+        &["fetch", "--no-tags", "--prune", upstream_name, &fetch_spec],
+    )?;
+    if !fetch_out.status.success() {
+        return Ok(GitForkSyncWorkflowResult {
+            status: "blocked".to_owned(),
+            reason: Some("missing-upstream-default-branch".to_owned()),
+            origin_remote,
+            upstream_remote: upstream_name.to_owned(),
+            branch_name: Some(resolved_branch),
+            ahead: 0,
+            behind: 0,
+        });
+    }
+
+    let upstream_ref = format!("refs/remotes/{upstream_name}/{resolved_branch}");
+    let local_ref = format!("refs/heads/{resolved_branch}");
+    let local_exists = run_git_c(repo_path, &["rev-parse", "--verify", &local_ref])?
+        .status
+        .success();
+    let compare_left = if local_exists {
+        local_ref.as_str()
+    } else {
+        "HEAD"
+    };
+    let rev_range = format!("{compare_left}...{upstream_ref}");
+    let counts_raw = run_git(
+        repo_path,
+        &["rev-list", "--left-right", "--count", &rev_range],
+    )?;
+    let (ahead, behind) = parse_rev_list_ahead_behind(&counts_raw);
+
+    if behind == 0 {
+        return Ok(GitForkSyncWorkflowResult {
+            status: "up-to-date".to_owned(),
+            reason: None,
+            origin_remote,
+            upstream_remote: upstream_name.to_owned(),
+            branch_name: Some(resolved_branch),
+            ahead,
+            behind,
+        });
+    }
+
+    let checked_out = current_checked_out_branch(repo_path);
+    if checked_out.as_deref() == Some(resolved_branch.as_str()) {
+        if ahead == 0 {
+            let _ = run_git(repo_path, &["merge", "--ff-only", &upstream_ref])?;
+        } else {
+            let merge_out =
+                run_git_c_editor_true(repo_path, &["merge", "--no-edit", &upstream_ref])?;
+            if !merge_out.status.success() {
+                let _ = run_git_c(repo_path, &["merge", "--abort"]);
+                return Ok(GitForkSyncWorkflowResult {
+                    status: "blocked".to_owned(),
+                    reason: Some("diverged".to_owned()),
+                    origin_remote,
+                    upstream_remote: upstream_name.to_owned(),
+                    branch_name: Some(resolved_branch),
+                    ahead,
+                    behind,
+                });
+            }
+        }
+    } else if ahead == 0 {
+        let ff_spec = format!("{resolved_branch}:{resolved_branch}");
+        let ff_out = run_git_c(repo_path, &["fetch", "--no-tags", upstream_name, &ff_spec])?;
+        if !ff_out.status.success() {
+            return Err(GitWorkflowError::GitFailed(git_output_error(&ff_out)));
+        }
+    } else {
+        return Ok(GitForkSyncWorkflowResult {
+            status: "blocked".to_owned(),
+            reason: Some("diverged".to_owned()),
+            origin_remote,
+            upstream_remote: upstream_name.to_owned(),
+            branch_name: Some(resolved_branch),
+            ahead,
+            behind,
+        });
+    }
+
+    Ok(GitForkSyncWorkflowResult {
+        status: "synced".to_owned(),
+        reason: None,
+        origin_remote,
+        upstream_remote: upstream_name.to_owned(),
+        branch_name: Some(resolved_branch),
+        ahead,
+        behind,
+    })
+}
+
+fn resolve_base_branch_remote(
+    repo_path: &Path,
+    base_branch: &str,
+    remote_opt: Option<&str>,
+) -> Result<String, GitWorkflowError> {
+    if let Some(r) = remote_opt.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(validate_remote_or_ref(r)?.to_owned());
+    }
+    let key = format!("branch.{base_branch}.remote");
+    if let Ok(out) = run_git_c(repo_path, &["config", "--get", &key])
+        && out.status.success()
+    {
+        let configured = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if !configured.is_empty() {
+            return Ok(validate_remote_or_ref(&configured)?.to_owned());
+        }
+    }
+    Ok("origin".to_owned())
+}
+
+/// Records the previous local base branch SHA in `<git_dir>/harpia-base-sync-prev`, fetches from
+/// remote, and safely fast-forwards the local base branch even when it is not checked out.
+pub fn sync_local_base_branch(
+    repo_path: &Path,
+    base_branch: &str,
+    remote_opt: Option<&str>,
+) -> Result<LocalBaseBranchSyncResult, GitWorkflowError> {
+    let valid_branch = validate_branch_name(base_branch)?;
+    let remote = resolve_base_branch_remote(repo_path, &valid_branch, remote_opt)?;
+    let git_dir = resolve_git_dir(repo_path)?;
+
+    let local_ref = format!("refs/heads/{valid_branch}");
+    let previous_sha = run_git(repo_path, &["rev-parse", "--verify", &local_ref])
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
+    let tracking_spec = format!("+refs/heads/{valid_branch}:refs/remotes/{remote}/{valid_branch}");
+    let _ = run_git(
+        repo_path,
+        &["fetch", "--no-tags", "--prune", &remote, &tracking_spec],
+    )?;
+
+    let checked_out = current_checked_out_branch(repo_path);
+    if checked_out.as_deref() == Some(valid_branch.as_str()) {
+        let remote_ref = format!("refs/remotes/{remote}/{valid_branch}");
+        let _ = run_git(repo_path, &["merge", "--ff-only", &remote_ref])?;
+    } else {
+        // Without a leading '+', git refuses any non-fast-forward ref update.
+        let ff_spec = format!("refs/heads/{valid_branch}:refs/heads/{valid_branch}");
+        let _ = run_git(repo_path, &["fetch", "--no-tags", &remote, &ff_spec])?;
+    }
+
+    let current_sha = run_git(repo_path, &["rev-parse", "--verify", &local_ref])?
+        .trim()
+        .to_owned();
+    let updated = previous_sha.as_deref() != Some(current_sha.as_str());
+
+    let can_undo = if updated && let Some(prev) = previous_sha.as_ref() {
+        let mut map = read_saved_base_sync_map(&git_dir);
+        map.insert(
+            valid_branch.clone(),
+            SavedBaseBranchSyncEntry {
+                previous_sha: prev.clone(),
+                remote: remote.clone(),
+                saved_at_ms: crate::storage::now_ms(),
+            },
+        );
+        write_saved_base_sync_map(&git_dir, &map)?;
+        true
+    } else {
+        let map = read_saved_base_sync_map(&git_dir);
+        map.contains_key(&valid_branch)
+    };
+
+    Ok(LocalBaseBranchSyncResult {
+        base_branch: valid_branch,
+        remote,
+        previous_sha,
+        current_sha,
+        updated,
+        can_undo,
+    })
+}
+
+/// Restores the previously saved SHA from `<git_dir>/harpia-base-sync-prev` for `base_branch`.
+pub fn undo_local_base_branch_sync(
+    repo_path: &Path,
+    base_branch: &str,
+) -> Result<LocalBaseBranchSyncResult, GitWorkflowError> {
+    let valid_branch = validate_branch_name(base_branch)?;
+    let git_dir = resolve_git_dir(repo_path)?;
+    let mut map = read_saved_base_sync_map(&git_dir);
+    let saved = map.remove(&valid_branch).ok_or_else(|| {
+        GitWorkflowError::GitFailed(format!(
+            "no saved base branch sync state to undo for '{valid_branch}'"
+        ))
+    })?;
+
+    if !is_valid_hex_sha(&saved.previous_sha) {
+        return Err(GitWorkflowError::GitFailed(
+            "saved base branch sync SHA is invalid".to_owned(),
+        ));
+    }
+    let verify_spec = format!("{}^{{commit}}", saved.previous_sha);
+    let verified_prev = run_git(repo_path, &["rev-parse", "--verify", &verify_spec])?
+        .trim()
+        .to_owned();
+
+    let local_ref = format!("refs/heads/{valid_branch}");
+    let current_before = run_git(repo_path, &["rev-parse", "--verify", &local_ref])?
+        .trim()
+        .to_owned();
+
+    let checked_out = current_checked_out_branch(repo_path);
+    if checked_out.as_deref() == Some(valid_branch.as_str()) {
+        let dirty = run_git(repo_path, &["status", "--porcelain"])?;
+        if !dirty.trim().is_empty() {
+            return Err(GitWorkflowError::GitFailed(
+                "working tree has uncommitted changes; cannot undo base branch sync".to_owned(),
+            ));
+        }
+        let _ = run_git(repo_path, &["reset", "--merge", &verified_prev])?;
+    } else {
+        let _ = run_git(
+            repo_path,
+            &["update-ref", &local_ref, &verified_prev, &current_before],
+        )?;
+    }
+
+    write_saved_base_sync_map(&git_dir, &map)?;
+
+    Ok(LocalBaseBranchSyncResult {
+        base_branch: valid_branch,
+        remote: saved.remote,
+        previous_sha: Some(current_before),
+        current_sha: verified_prev,
+        updated: true,
+        can_undo: false,
+    })
+}
+
+/// Returns ahead/behind counts and undo availability for a local base branch.
+pub fn local_base_branch_sync_status(
+    repo_path: &Path,
+    base_branch: &str,
+) -> Result<LocalBaseBranchSyncStatus, GitWorkflowError> {
+    let valid_branch = if base_branch.trim().is_empty() {
+        current_checked_out_branch(repo_path).unwrap_or_else(|| "main".to_owned())
+    } else {
+        validate_branch_name(base_branch)?
+    };
+    let git_dir = resolve_git_dir(repo_path)?;
+    let map = read_saved_base_sync_map(&git_dir);
+    let saved = map.get(&valid_branch);
+
+    let local_ref = format!("refs/heads/{valid_branch}");
+    let current_sha = run_git(repo_path, &["rev-parse", "--verify", &local_ref])
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
+    let upstream_spec = format!("{valid_branch}@{{u}}");
+    let upstream_name = run_git(
+        repo_path,
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            &upstream_spec,
+        ],
+    )
+    .ok()
+    .map(|s| s.trim().to_owned())
+    .filter(|s| !s.is_empty())
+    .or_else(|| {
+        let candidate = format!("origin/{valid_branch}");
+        let full = format!("refs/remotes/{candidate}");
+        run_git_c(repo_path, &["rev-parse", "--verify", &full])
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|_| candidate)
+    });
+
+    let (ahead, behind, state, has_upstream) = match (&current_sha, &upstream_name) {
+        (Some(_), Some(up)) => {
+            let range = format!("{local_ref}...{up}");
+            let counts = run_git(repo_path, &["rev-list", "--left-right", "--count", &range])
+                .unwrap_or_default();
+            let (a, b) = parse_rev_list_ahead_behind(&counts);
+            let st = match (a, b) {
+                (0, 0) => "up-to-date",
+                (0, _) => "behind",
+                (_, 0) => "ahead",
+                _ => "diverged",
+            };
+            (a, b, st.to_owned(), true)
+        }
+        _ => (0, 0, "no-upstream".to_owned(), false),
+    };
+
+    Ok(LocalBaseBranchSyncStatus {
+        base_branch: valid_branch,
+        has_upstream,
+        upstream_name,
+        ahead,
+        behind,
+        state,
+        can_undo: saved.is_some(),
+        previous_sha: saved.map(|s| s.previous_sha.clone()),
+        current_sha,
+    })
+}
+
+/// Computes `--stat`, unified patch, and structured changed file entries between `base_ref` and `head_ref`.
+pub fn branch_diff(
+    repo_path: &Path,
+    base_ref: &str,
+    head_ref: &str,
+) -> Result<GitPatchDiffResult, GitWorkflowError> {
+    let valid_base = validate_remote_or_ref(base_ref)?;
+    let valid_head = validate_remote_or_ref(head_ref)?;
+    let compare = git_branch_compare(repo_path, valid_base, valid_head)?;
+    let diff_base = compare
+        .summary
+        .merge_base_oid
+        .as_deref()
+        .unwrap_or(&compare.summary.base_oid);
+    let head_oid = &compare.summary.head_oid;
+
+    let stat = run_git(
+        repo_path,
+        &[
+            "--no-optional-locks",
+            "diff",
+            "--stat",
+            diff_base,
+            head_oid,
+            "--",
+        ],
+    )?;
+    let patch = run_git(
+        repo_path,
+        &[
+            "--no-optional-locks",
+            "diff",
+            "--find-renames",
+            diff_base,
+            head_oid,
+            "--",
+        ],
+    )?;
+
+    Ok(GitPatchDiffResult {
+        base_ref: compare.summary.base_ref,
+        head_ref: compare.summary.head_ref,
+        stat,
+        patch,
+        additions: compare.summary.additions,
+        deletions: compare.summary.deletions,
+        files: compare.entries,
+    })
+}
+
+/// Computes `--stat`, unified patch, and structured changed file entries for a single commit `sha`.
+pub fn commit_diff(repo_path: &Path, sha: &str) -> Result<GitPatchDiffResult, GitWorkflowError> {
+    let valid_sha = validate_remote_or_ref(sha)?;
+    let compare = git_commit_compare(repo_path, valid_sha)?;
+    let head_oid = &compare.summary.head_oid;
+
+    let (stat, patch) = if !compare.summary.base_oid.is_empty() {
+        let parent = &compare.summary.base_oid;
+        let st = run_git(
+            repo_path,
+            &[
+                "--no-optional-locks",
+                "diff",
+                "--stat",
+                parent,
+                head_oid,
+                "--",
+            ],
+        )?;
+        let pt = run_git(
+            repo_path,
+            &[
+                "--no-optional-locks",
+                "diff",
+                "--find-renames",
+                parent,
+                head_oid,
+                "--",
+            ],
+        )?;
+        (st, pt)
+    } else {
+        let st = run_git(
+            repo_path,
+            &[
+                "--no-optional-locks",
+                "show",
+                "--stat",
+                "--format=",
+                head_oid,
+            ],
+        )?;
+        let pt = run_git(
+            repo_path,
+            &[
+                "--no-optional-locks",
+                "show",
+                "--format=",
+                "--patch",
+                "--find-renames",
+                head_oid,
+            ],
+        )?;
+        (st, pt)
+    };
+
+    Ok(GitPatchDiffResult {
+        base_ref: compare.summary.base_ref,
+        head_ref: compare.summary.head_ref,
+        stat,
+        patch,
+        additions: compare.summary.additions,
+        deletions: compare.summary.deletions,
+        files: compare.entries,
+    })
+}
+
+/// Lists all local branches (`refs/heads`) along with current branch, commit timestamps, and worktree paths.
+pub fn local_branches(repo_path: &Path) -> Result<LocalBranchesResult, GitWorkflowError> {
+    let raw = run_git(
+        repo_path,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(HEAD)\t%(refname:short)\t%(upstream:short)\t%(objectname:short)\t%(committerdate:unix)",
+            "refs/heads",
+        ],
+    )?;
+
+    let mut current: Option<String> = None;
+    let mut branches: Vec<String> = Vec::new();
+    let mut details: Vec<GitBranchInfo> = Vec::new();
+    let mut committed_at: HashMap<String, i64> = HashMap::new();
+
+    for line in raw.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() < 5 {
+            continue;
+        }
+        let is_current = parts[0] == "*";
+        let name = parts[1].to_owned();
+        if name.is_empty() {
+            continue;
+        }
+        if is_current {
+            current = Some(name.clone());
+        }
+        let upstream = if parts[2].is_empty() {
+            None
+        } else {
+            Some(parts[2].to_owned())
+        };
+        let head_sha = parts[3].to_owned();
+        if let Ok(ts) = parts[4].trim().parse::<i64>() {
+            committed_at.insert(name.clone(), ts);
+        }
+        branches.push(name.clone());
+        details.push(GitBranchInfo {
+            name,
+            is_current,
+            upstream,
+            head_sha,
+        });
+    }
+
+    let mut worktree_paths: HashMap<String, String> = HashMap::new();
+    if let Ok(wt_raw) = run_git(repo_path, &["worktree", "list", "--porcelain"]) {
+        let mut active_wt_path: Option<String> = None;
+        for line in wt_raw.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                active_wt_path = Some(p.trim().to_owned());
+            } else if let Some(b) = line.strip_prefix("branch refs/heads/") {
+                if let Some(ref wt_path) = active_wt_path {
+                    worktree_paths.insert(b.trim().to_owned(), wt_path.clone());
+                }
+            } else if line.trim().is_empty() {
+                active_wt_path = None;
+            }
+        }
+    }
+
+    Ok(LocalBranchesResult {
+        current,
+        branches,
+        details,
+        committed_at,
+        worktree_paths,
+    })
+}
+
+/// Scans untracked, modified, and git-ignored local files at risk before destructive operations.
+pub fn at_risk_local_files(repo_path: &Path) -> Result<AtRiskLocalFilesResult, GitWorkflowError> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut files: Vec<AtRiskLocalFileEntry> = Vec::new();
+    let mut complete = true;
+
+    let status_out = run_git_c(
+        repo_path,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+        ],
+    )?;
+    if status_out.status.success() {
+        let mut iter = status_out.stdout.split(|&b| b == 0);
+        while let Some(rec) = iter.next() {
+            if rec.len() < 4 {
+                continue;
+            }
+            let x = rec[0] as char;
+            let y = rec[1] as char;
+            let path = String::from_utf8_lossy(&rec[3..]).into_owned();
+            if matches!(x, 'R' | 'C') {
+                // Porcelain v1 -z emits the original path as the next NUL token for renames/copies.
+                let _ = iter.next();
+            }
+            if path.is_empty() {
+                continue;
+            }
+            let category = if x == '?' && y == '?' {
+                "untracked"
+            } else {
+                "modified"
+            };
+            if seen.insert(path.clone()) {
+                if files.len() >= MAX_AT_RISK_FILES {
+                    complete = false;
+                    break;
+                }
+                files.push(AtRiskLocalFileEntry {
+                    path,
+                    category: category.to_owned(),
+                });
+            }
+        }
+    } else {
+        complete = false;
+    }
+
+    if files.len() < MAX_AT_RISK_FILES {
+        let ignored_out = run_git_c(
+            repo_path,
+            &[
+                "--no-optional-locks",
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+                "-z",
+            ],
+        )?;
+        if ignored_out.status.success() {
+            for rec in ignored_out.stdout.split(|&b| b == 0) {
+                if rec.is_empty() {
+                    continue;
+                }
+                let path = String::from_utf8_lossy(rec).into_owned();
+                if seen.insert(path.clone()) {
+                    if files.len() >= MAX_AT_RISK_FILES {
+                        complete = false;
+                        break;
+                    }
+                    files.push(AtRiskLocalFileEntry {
+                        path,
+                        category: "ignored".to_owned(),
+                    });
+                }
+            }
+        }
+    }
+
+    // Prioritize .env* files first, then alphabetical path order.
+    files.sort_by(|a, b| {
+        let a_env = Path::new(&a.path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(".env"));
+        let b_env = Path::new(&b.path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(".env"));
+        b_env.cmp(&a_env).then_with(|| a.path.cmp(&b.path))
+    });
+
+    let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
+    let sample_paths: Vec<String> = paths
+        .iter()
+        .take(MAX_AT_RISK_SAMPLE_PATHS)
+        .cloned()
+        .collect();
+
+    Ok(AtRiskLocalFilesResult {
+        count: files.len(),
+        sample_paths,
+        paths,
+        files,
+        complete,
+    })
+}
+
+fn encode_url_path_segments(rel_path: &str) -> String {
+    let trimmed = rel_path.trim().trim_start_matches('/');
+    let mut out = String::with_capacity(trimmed.len());
+    for b in trimmed.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/') {
+            out.push(b as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(&mut out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// Parses a Git remote URL (GitHub, GitLab, Bitbucket, Azure DevOps, Gitea) into
+/// `remoteCommitUrl` and/or `remoteFileUrl` for `sha_or_path` and optional line range.
+pub fn parse_remote_web_urls(
+    remote_url: &str,
+    branch: &str,
+    sha_or_path: &str,
+    line_opt: Option<u32>,
+    end_line_opt: Option<u32>,
+) -> Option<RemoteUrlsResult> {
+    let trimmed_target = sha_or_path.trim();
+    if trimmed_target.is_empty() {
+        return None;
+    }
+    let clean_branch = if branch.trim().is_empty() {
+        "HEAD"
+    } else {
+        branch.trim()
+    };
+
+    let info = crate::forges::parse_remote_to_hosted_review(remote_url, Some(clean_branch))?;
+    let base = info.web_url.trim_end_matches('/').to_owned();
+    let provider_label = match info.provider {
+        harpia_protocol::ForgeProvider::Github => "github",
+        harpia_protocol::ForgeProvider::Gitlab => "gitlab",
+        harpia_protocol::ForgeProvider::Bitbucket => "bitbucket",
+        harpia_protocol::ForgeProvider::AzureDevops => "azure-devops",
+        harpia_protocol::ForgeProvider::Gitea => "gitea",
+        harpia_protocol::ForgeProvider::Unknown => "generic",
+    };
+
+    let is_sha = line_opt.is_none()
+        && !trimmed_target.contains('/')
+        && !trimmed_target.contains('.')
+        && is_valid_hex_sha(trimmed_target);
+
+    let encoded_branch = encode_url_path_segments(clean_branch);
+    let encoded_file = encode_url_path_segments(trimmed_target);
+    let valid_line = line_opt.filter(|&l| l > 0);
+    let valid_end = end_line_opt.filter(|&e| valid_line.is_some_and(|s| e > s));
+
+    let remote_commit_url = if is_sha {
+        let url = match info.provider {
+            harpia_protocol::ForgeProvider::Gitlab => format!("{base}/-/commit/{trimmed_target}"),
+            harpia_protocol::ForgeProvider::Bitbucket => {
+                format!("{base}/commits/{trimmed_target}")
+            }
+            _ => format!("{base}/commit/{trimmed_target}"),
+        };
+        Some(url)
+    } else {
+        None
+    };
+
+    let remote_file_url = if !is_sha {
+        let url = match info.provider {
+            harpia_protocol::ForgeProvider::Gitlab => {
+                let anchor = match (valid_line, valid_end) {
+                    (Some(s), Some(e)) => format!("#L{s}-{e}"),
+                    (Some(s), None) => format!("#L{s}"),
+                    _ => String::new(),
+                };
+                format!("{base}/-/blob/{encoded_branch}/{encoded_file}{anchor}")
+            }
+            harpia_protocol::ForgeProvider::Bitbucket => {
+                let anchor = match (valid_line, valid_end) {
+                    (Some(s), Some(e)) => format!("#lines-{s}:{e}"),
+                    (Some(s), None) => format!("#lines-{s}"),
+                    _ => String::new(),
+                };
+                format!("{base}/src/{encoded_branch}/{encoded_file}{anchor}")
+            }
+            harpia_protocol::ForgeProvider::AzureDevops => {
+                let line_params = match (valid_line, valid_end) {
+                    (Some(s), Some(e)) => format!("&line={s}&lineEnd={e}"),
+                    (Some(s), None) => format!("&line={s}&lineEnd={s}"),
+                    _ => String::new(),
+                };
+                format!("{base}?path=/{encoded_file}&version=GB{encoded_branch}{line_params}")
+            }
+            harpia_protocol::ForgeProvider::Gitea => {
+                let anchor = match (valid_line, valid_end) {
+                    (Some(s), Some(e)) => format!("#L{s}-L{e}"),
+                    (Some(s), None) => format!("#L{s}"),
+                    _ => String::new(),
+                };
+                format!("{base}/src/branch/{encoded_branch}/{encoded_file}{anchor}")
+            }
+            _ => {
+                let anchor = match (valid_line, valid_end) {
+                    (Some(s), Some(e)) => format!("#L{s}-L{e}"),
+                    (Some(s), None) => format!("#L{s}"),
+                    _ => String::new(),
+                };
+                format!("{base}/blob/{encoded_branch}/{encoded_file}{anchor}")
+            }
+        };
+        Some(url)
+    } else {
+        None
+    };
+
+    Some(RemoteUrlsResult {
+        provider: provider_label.to_owned(),
+        web_url: base,
+        remote_commit_url,
+        remote_file_url,
+    })
+}
+
+/// Resolves the repository's `origin` (or first remote) URL into web commit/file links.
+pub fn remote_urls(
+    repo_path: &Path,
+    sha_or_path: &str,
+    line_opt: Option<u32>,
+) -> Result<RemoteUrlsResult, GitWorkflowError> {
+    remote_urls_with_range(repo_path, sha_or_path, line_opt, None)
+}
+
+/// Resolves the repository's `origin` (or first remote) URL into web commit/file links with optional line range.
+pub fn remote_urls_with_range(
+    repo_path: &Path,
+    sha_or_path: &str,
+    line_opt: Option<u32>,
+    end_line_opt: Option<u32>,
+) -> Result<RemoteUrlsResult, GitWorkflowError> {
+    let remote_url = run_git_c(repo_path, &["config", "--get", "remote.origin.url"])
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let remotes = run_git(repo_path, &["remote"]).ok()?;
+            let first = remotes.lines().map(str::trim).find(|s| !s.is_empty())?;
+            let key = format!("remote.{first}.url");
+            let out = run_git_c(repo_path, &["config", "--get", &key]).ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let url = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if url.is_empty() { None } else { Some(url) }
+        })
+        .ok_or_else(|| GitWorkflowError::GitFailed("no git remote URL configured".to_owned()))?;
+
+    let branch = current_checked_out_branch(repo_path)
+        .or_else(|| resolve_head_sha(repo_path).ok())
+        .unwrap_or_else(|| "HEAD".to_owned());
+
+    parse_remote_web_urls(&remote_url, &branch, sha_or_path, line_opt, end_line_opt).ok_or_else(
+        || {
+            GitWorkflowError::GitFailed(format!(
+                "could not derive web URL from remote '{remote_url}'"
+            ))
+        },
+    )
+}
+
+fn is_doc_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".md")
+        || lower.ends_with(".mdx")
+        || lower.ends_with(".txt")
+        || lower.starts_with("docs/")
+        || lower.contains("/docs/")
+        || lower.ends_with("readme")
+        || lower.ends_with("changelog")
+}
+
+fn is_test_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains(".test.")
+        || lower.contains(".spec.")
+        || lower.contains("_test.")
+        || lower.contains("_spec.")
+        || lower.starts_with("tests/")
+        || lower.contains("/tests/")
+        || lower.contains("/__tests__/")
+}
+
+fn is_ci_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.starts_with(".github/workflows/")
+        || lower.starts_with(".gitlab-ci")
+        || lower.starts_with(".circleci/")
+}
+
+fn is_build_or_config_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let file = Path::new(&lower)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    matches!(
+        file,
+        "cargo.toml"
+            | "cargo.lock"
+            | "package.json"
+            | "pnpm-lock.yaml"
+            | "package-lock.json"
+            | "yarn.lock"
+            | "dockerfile"
+            | "makefile"
+            | "tsconfig.json"
+    ) || lower.ends_with(".toml")
+        || lower.ends_with(".yaml")
+        || lower.ends_with(".yml")
+}
+
+fn infer_scope_from_paths(paths: &[String]) -> Option<String> {
+    if paths.is_empty() {
+        return None;
+    }
+    let mut candidates: HashMap<String, usize> = HashMap::new();
+    for path in paths {
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        let candidate = match segs.as_slice() {
+            ["crates", crate_name, ..]
+            | ["packages", crate_name, ..]
+            | ["apps", crate_name, ..] => *crate_name,
+            ["src", module, ..] => module.split('.').next().unwrap_or(module),
+            [only] => only.split('.').next().unwrap_or(only),
+            [first, ..] => *first,
+            [] => continue,
+        };
+        let clean = candidate
+            .trim_start_matches("harpia-")
+            .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
+        if !clean.is_empty() && clean.len() <= 24 {
+            *candidates.entry(clean.to_ascii_lowercase()).or_insert(0) += 1;
+        }
+    }
+    let (best, count) = candidates
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))?;
+    // Use scope when it covers at least half the changed files.
+    if count * 2 >= paths.len() {
+        Some(best)
+    } else {
+        None
+    }
+}
+
+fn infer_commit_type(entries: &[GitCompareEntry], diff_text: &str) -> &'static str {
+    if entries.is_empty() {
+        return "chore";
+    }
+    if entries.iter().all(|e| is_doc_path(&e.path)) {
+        return "docs";
+    }
+    if entries.iter().all(|e| is_test_path(&e.path)) {
+        return "test";
+    }
+    if entries.iter().all(|e| is_ci_path(&e.path)) {
+        return "ci";
+    }
+    if entries.iter().all(|e| is_build_or_config_path(&e.path)) {
+        return "build";
+    }
+
+    let added_files = entries.iter().filter(|e| e.status == "A").count();
+    let renamed_files = entries.iter().filter(|e| e.status == "R").count();
+    let total_add: u64 = entries.iter().map(|e| e.additions).sum();
+    let total_del: u64 = entries.iter().map(|e| e.deletions).sum();
+
+    let added_lines_lower: String = diff_text
+        .lines()
+        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+        .take(200)
+        .map(|l| l.to_ascii_lowercase())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let fix_signals = [
+        "fix", "bug", "guard", "prevent", "fallback", "sanitize", "reject",
+    ]
+    .iter()
+    .filter(|kw| added_lines_lower.contains(**kw))
+    .count();
+
+    if added_files > 0 && added_files * 2 >= entries.len() {
+        return "feat";
+    }
+    if renamed_files > 0 && renamed_files * 2 >= entries.len() {
+        return "refactor";
+    }
+    if fix_signals >= 2 && added_files == 0 {
+        return "fix";
+    }
+    if total_add > total_del.saturating_mul(2) && total_add >= 20 {
+        return "feat";
+    }
+    if total_del > 0 && total_add > 0 && added_files == 0 && total_del * 2 >= total_add {
+        return "fix";
+    }
+    "chore"
+}
+
+fn summarize_subject_target(entries: &[GitCompareEntry]) -> String {
+    if entries.is_empty() {
+        return "update repository files".to_owned();
+    }
+    if entries.len() == 1 {
+        let entry = &entries[0];
+        let verb = match entry.status.as_str() {
+            "A" => "add",
+            "D" => "remove",
+            "R" => "rename",
+            _ => "update",
+        };
+        let file_label = Path::new(&entry.path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&entry.path);
+        return format!("{verb} {file_label}");
+    }
+    let added = entries.iter().filter(|e| e.status == "A").count();
+    let deleted = entries.iter().filter(|e| e.status == "D").count();
+    let verb = if added == entries.len() {
+        "add"
+    } else if deleted == entries.len() {
+        "remove"
+    } else {
+        "update"
+    };
+    let top_names: Vec<&str> = entries
+        .iter()
+        .take(2)
+        .map(|e| {
+            Path::new(&e.path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&e.path)
+        })
+        .collect();
+    if entries.len() == 2 {
+        format!("{verb} {} and {}", top_names[0], top_names[1])
+    } else {
+        format!(
+            "{verb} {} and {} other files",
+            top_names[0],
+            entries.len() - 1
+        )
+    }
+}
+
+/// Analyzes the real staged (or working tree) diff and recent commit history to generate a
+/// concise Conventional Commit message deterministically without external cloud dependencies.
+pub fn generate_commit_message(
+    repo_path: &Path,
+    staged_only: bool,
+) -> Result<GeneratedCommitMessageResult, GitWorkflowError> {
+    let mut ns_out = run_git_c(
+        repo_path,
+        &[
+            "--no-optional-locks",
+            "diff",
+            "--cached",
+            "--find-renames",
+            "--name-status",
+            "-z",
+        ],
+    )?;
+    let mut num_out = run_git_c(
+        repo_path,
+        &[
+            "--no-optional-locks",
+            "diff",
+            "--cached",
+            "--find-renames",
+            "--numstat",
+            "-z",
+        ],
+    )?;
+    let mut entries = if ns_out.status.success() && num_out.status.success() {
+        parse_diff_compare_entries(&ns_out.stdout, &num_out.stdout)
+    } else {
+        Vec::new()
+    };
+
+    let mut diff_text = if !entries.is_empty() {
+        run_git(
+            repo_path,
+            &["--no-optional-locks", "diff", "--cached", "--unified=1"],
+        )
+        .unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    if entries.is_empty() && !staged_only {
+        ns_out = run_git_c(
+            repo_path,
+            &[
+                "--no-optional-locks",
+                "diff",
+                "--find-renames",
+                "--name-status",
+                "-z",
+            ],
+        )?;
+        num_out = run_git_c(
+            repo_path,
+            &[
+                "--no-optional-locks",
+                "diff",
+                "--find-renames",
+                "--numstat",
+                "-z",
+            ],
+        )?;
+        if ns_out.status.success() && num_out.status.success() {
+            entries = parse_diff_compare_entries(&ns_out.stdout, &num_out.stdout);
+        }
+        diff_text =
+            run_git(repo_path, &["--no-optional-locks", "diff", "--unified=1"]).unwrap_or_default();
+
+        // Also include untracked files if working tree diff is empty.
+        if entries.is_empty()
+            && let Ok(untracked) = run_git(
+                repo_path,
+                &[
+                    "--no-optional-locks",
+                    "ls-files",
+                    "--others",
+                    "--exclude-standard",
+                ],
+            )
+        {
+            for rel in untracked.lines().map(str::trim).filter(|s| !s.is_empty()) {
+                entries.push(GitCompareEntry {
+                    status: "A".to_owned(),
+                    path: rel.to_owned(),
+                    old_path: None,
+                    additions: 0,
+                    deletions: 0,
+                    binary: false,
+                });
+            }
+        }
+    }
+
+    if entries.is_empty() {
+        return Err(GitWorkflowError::GitFailed(if staged_only {
+            "No staged changes to summarize.".to_owned()
+        } else {
+            "No changes to summarize.".to_owned()
+        }));
+    }
+
+    let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+    let commit_type = infer_commit_type(&entries, &diff_text).to_owned();
+    let scope = infer_scope_from_paths(&paths);
+    let target_summary = summarize_subject_target(&entries);
+
+    let branch = current_checked_out_branch(repo_path).unwrap_or_default();
+    let linked_issues = extract_issue_refs(&branch);
+
+    let prefix = match &scope {
+        Some(sc) => format!("{commit_type}({sc}): "),
+        None => format!("{commit_type}: "),
+    };
+    let issue_suffix = linked_issues
+        .first()
+        .map(|k| format!(" ({k})"))
+        .unwrap_or_default();
+    let mut subject = format!("{prefix}{target_summary}{issue_suffix}");
+    if subject.len() > 72 {
+        subject = format!("{prefix}{target_summary}");
+    }
+    if subject.len() > 72 {
+        subject = subject.chars().take(72).collect();
+    }
+
+    let additions: u64 = entries.iter().map(|e| e.additions).sum();
+    let deletions: u64 = entries.iter().map(|e| e.deletions).sum();
+
+    let body = if entries.len() > 1 {
+        let mut lines = Vec::new();
+        for entry in entries.iter().take(8) {
+            let stat_part = if entry.binary {
+                "binary".to_owned()
+            } else {
+                format!("+{} -{}", entry.additions, entry.deletions)
+            };
+            lines.push(format!(
+                "- [{}] {} ({})",
+                entry.status, entry.path, stat_part
+            ));
+        }
+        if entries.len() > 8 {
+            lines.push(format!("- ...and {} more files", entries.len() - 8));
+        }
+        Some(lines.join("\n"))
+    } else {
+        None
+    };
+
+    let message = match &body {
+        Some(b) => format!("{subject}\n\n{b}"),
+        None => subject.clone(),
+    };
+
+    Ok(GeneratedCommitMessageResult {
+        message,
+        subject,
+        body,
+        commit_type,
+        scope,
+        files_analyzed: entries.len(),
+        additions,
+        deletions,
+        source: "deterministic-analyzer".to_owned(),
+    })
+}
+
+fn resolve_default_base_ref(
+    repo_path: &Path,
+    requested_base: &str,
+) -> Result<String, GitWorkflowError> {
+    let trimmed = requested_base.trim();
+    if !trimmed.is_empty() {
+        let valid = validate_remote_or_ref(trimmed)?;
+        let spec = format!("{valid}^{{commit}}");
+        if run_git_c(repo_path, &["rev-parse", "--verify", &spec])?
+            .status
+            .success()
+        {
+            return Ok(valid.to_owned());
+        }
+        let origin_candidate = format!("origin/{valid}");
+        let origin_spec = format!("{origin_candidate}^{{commit}}");
+        if run_git_c(repo_path, &["rev-parse", "--verify", &origin_spec])?
+            .status
+            .success()
+        {
+            return Ok(origin_candidate);
+        }
+    }
+
+    for candidate in ["main", "master", "origin/main", "origin/master", "HEAD~1"] {
+        let spec = format!("{candidate}^{{commit}}");
+        if run_git_c(repo_path, &["rev-parse", "--verify", &spec])?
+            .status
+            .success()
+        {
+            return Ok(candidate.to_owned());
+        }
+    }
+
+    Err(GitWorkflowError::GitFailed(
+        "could not resolve a valid base branch for pull request comparison".to_owned(),
+    ))
+}
+
+/// Analyzes branch commits and diff against `base_branch` to generate a concise PR title and Markdown body.
+pub fn generate_pull_request_fields(
+    repo_path: &Path,
+    base_branch: &str,
+) -> Result<GeneratedPullRequestFieldsResult, GitWorkflowError> {
+    let resolved_base = resolve_default_base_ref(repo_path, base_branch)?;
+    let compare = git_branch_compare(repo_path, &resolved_base, "HEAD")?;
+    let diff_base = compare
+        .summary
+        .merge_base_oid
+        .as_deref()
+        .unwrap_or(&compare.summary.base_oid);
+
+    let log_range = format!("{diff_base}..HEAD");
+    let commits: Vec<String> = run_git(
+        repo_path,
+        &[
+            "--no-optional-locks",
+            "log",
+            "--no-merges",
+            "--max-count=30",
+            "--pretty=format:%s",
+            &log_range,
+        ],
+    )
+    .unwrap_or_default()
+    .lines()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToOwned::to_owned)
+    .collect();
+
+    if compare.entries.is_empty() && commits.is_empty() {
+        return Err(GitWorkflowError::GitFailed(
+            "No branch changes to summarize.".to_owned(),
+        ));
+    }
+
+    let branch = current_checked_out_branch(repo_path).unwrap_or_default();
+    let linked_issues = extract_issue_refs(&branch);
+
+    let title = if commits.len() == 1 {
+        let first = commits[0].clone();
+        if let Some(issue) = linked_issues.first()
+            && !first
+                .to_ascii_uppercase()
+                .contains(&issue.to_ascii_uppercase())
+        {
+            format!("{first} ({issue})")
+        } else {
+            first
+        }
+    } else {
+        let paths: Vec<String> = compare.entries.iter().map(|e| e.path.clone()).collect();
+        let commit_type = infer_commit_type(&compare.entries, "");
+        let scope = infer_scope_from_paths(&paths);
+        let summary_part = if !branch.is_empty() && branch != "main" && branch != "master" {
+            let slug = branch
+                .rsplit('/')
+                .next()
+                .unwrap_or(&branch)
+                .replace(['-', '_'], " ")
+                .trim()
+                .to_owned();
+            if slug.len() >= 4 {
+                slug
+            } else {
+                summarize_subject_target(&compare.entries)
+            }
+        } else {
+            summarize_subject_target(&compare.entries)
+        };
+        let prefix = match scope {
+            Some(sc) => format!("{commit_type}({sc}): "),
+            None => format!("{commit_type}: "),
+        };
+        let mut raw_title = format!("{prefix}{summary_part}");
+        if raw_title.len() > 80 {
+            raw_title = raw_title.chars().take(80).collect();
+        }
+        raw_title
+    };
+
+    let mut body_sections: Vec<String> = Vec::new();
+
+    let mut summary_lines: Vec<String> = vec!["## Summary".to_owned()];
+    if !commits.is_empty() {
+        for subject in commits.iter().take(10) {
+            summary_lines.push(format!("- {subject}"));
+        }
+        if commits.len() > 10 {
+            summary_lines.push(format!(
+                "- ...and {} additional commits",
+                commits.len() - 10
+            ));
+        }
+    } else {
+        summary_lines.push(format!(
+            "- {} across {} files",
+            summarize_subject_target(&compare.entries),
+            compare.entries.len()
+        ));
+    }
+    body_sections.push(summary_lines.join("\n"));
+
+    if !compare.entries.is_empty() {
+        let mut change_lines: Vec<String> = vec![
+            "## Changes".to_owned(),
+            format!(
+                "- {} files changed (+{} / -{})",
+                compare.summary.files_changed, compare.summary.additions, compare.summary.deletions
+            ),
+        ];
+        for entry in compare.entries.iter().take(12) {
+            let stat = if entry.binary {
+                "binary".to_owned()
+            } else {
+                format!("+{} -{}", entry.additions, entry.deletions)
+            };
+            change_lines.push(format!(
+                "- `[{}]` `{}` ({})",
+                entry.status, entry.path, stat
+            ));
+        }
+        if compare.entries.len() > 12 {
+            change_lines.push(format!(
+                "- ...and {} more files",
+                compare.entries.len() - 12
+            ));
+        }
+        body_sections.push(change_lines.join("\n"));
+    }
+
+    if !linked_issues.is_empty() {
+        body_sections.push(format!("## Linked Issues\n- {}", linked_issues.join(", ")));
+    }
+
+    let clean_base = if base_branch.trim().is_empty() {
+        resolved_base.trim_start_matches("origin/").to_owned()
+    } else {
+        base_branch.trim().to_owned()
+    };
+
+    Ok(GeneratedPullRequestFieldsResult {
+        base: clean_base,
+        title,
+        body: body_sections.join("\n\n"),
+        draft: false,
+        files_analyzed: compare.entries.len(),
+        commits_analyzed: commits.len(),
+        source: "deterministic-analyzer".to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3316,6 +5356,495 @@ mod tests {
         }));
 
         let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(prefix: &str) -> Result<Self, String> {
+            let path = std::env::temp_dir().join(format!("harpia-{prefix}-{}", Uuid::new_v4()));
+            std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+            Ok(Self { path })
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn init_repo_in(dir: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        git_ok(dir, &["init", "-b", "main"])?;
+        git_ok(dir, &["config", "user.email", "test@getharpia.dev"])?;
+        git_ok(dir, &["config", "user.name", "Harpia Test"])?;
+        Ok(())
+    }
+
+    #[test]
+    fn conflict_detection_resolve_conflict_abort_and_complete_merge() -> Result<(), String> {
+        let tmp = TempDir::new("merge-conflict")?;
+        let repo = tmp.path().join("repo");
+        let outside = tmp.path().join("outside");
+        init_repo_in(&repo)?;
+        std::fs::create_dir_all(&outside).map_err(|e| e.to_string())?;
+        let outside_file = outside.join("victim.txt");
+        std::fs::write(&outside_file, "safe\n").map_err(|e| e.to_string())?;
+
+        std::fs::write(repo.join("shared.txt"), "base line\n").map_err(|e| e.to_string())?;
+        git_ok(&repo, &["add", "shared.txt"])?;
+        git_ok(&repo, &["commit", "-m", "base"])?;
+        assert_eq!(
+            conflict_operation(&repo).map_err(|e| e.to_string())?,
+            "none"
+        );
+
+        git_ok(&repo, &["switch", "-c", "feature"])?;
+        std::fs::write(repo.join("shared.txt"), "feature line\n").map_err(|e| e.to_string())?;
+        git_ok(&repo, &["add", "shared.txt"])?;
+        git_ok(&repo, &["commit", "-m", "feature edit"])?;
+
+        git_ok(&repo, &["switch", "main"])?;
+        std::fs::write(repo.join("shared.txt"), "main line\n").map_err(|e| e.to_string())?;
+        git_ok(&repo, &["add", "shared.txt"])?;
+        git_ok(&repo, &["commit", "-m", "main edit"])?;
+
+        // Trigger a real merge conflict, verify detection and abort_merge.
+        let merge_attempt = Command::new("git")
+            .current_dir(&repo)
+            .args(["merge", "feature"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        assert!(!merge_attempt.status.success());
+        assert_eq!(
+            conflict_operation(&repo).map_err(|e| e.to_string())?,
+            "merge"
+        );
+        abort_merge(&repo).map_err(|e| e.to_string())?;
+        assert_eq!(
+            conflict_operation(&repo).map_err(|e| e.to_string())?,
+            "none"
+        );
+
+        // Trigger conflict again and test path traversal refusal + custom content resolution + complete_merge.
+        let merge_attempt2 = Command::new("git")
+            .current_dir(&repo)
+            .args(["merge", "feature"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        assert!(!merge_attempt2.status.success());
+        assert_eq!(
+            conflict_operation(&repo).map_err(|e| e.to_string())?,
+            "merge"
+        );
+
+        assert!(
+            resolve_conflict(&repo, "../outside/victim.txt", "content", Some("pwned")).is_err()
+        );
+        assert!(resolve_conflict(&repo, ".git/HEAD", "content", Some("pwned")).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&outside_file).map_err(|e| e.to_string())?,
+            "safe\n"
+        );
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, repo.join("escape_link"))
+                .map_err(|e| e.to_string())?;
+            assert!(
+                resolve_conflict(&repo, "escape_link/victim.txt", "content", Some("pwned"))
+                    .is_err()
+            );
+            let _ = std::fs::remove_file(repo.join("escape_link"));
+        }
+
+        // Test --ours then custom content override, then complete_merge.
+        let ours_res =
+            resolve_conflict(&repo, "shared.txt", "ours", None).map_err(|e| e.to_string())?;
+        assert!(ours_res.staged);
+        assert_eq!(
+            std::fs::read_to_string(repo.join("shared.txt")).map_err(|e| e.to_string())?,
+            "main line\n"
+        );
+
+        let custom_res = resolve_conflict(
+            &repo,
+            "shared.txt",
+            "content",
+            Some("main line\nfeature line\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        assert!(custom_res.staged);
+        assert_eq!(
+            std::fs::read_to_string(repo.join("shared.txt")).map_err(|e| e.to_string())?,
+            "main line\nfeature line\n"
+        );
+
+        let completed = complete_merge(&repo, Some("merge: combine main and feature"))
+            .map_err(|e| e.to_string())?;
+        assert!(!completed.commit_sha.is_empty());
+        assert!(
+            completed
+                .message
+                .contains("merge: combine main and feature")
+        );
+        assert_eq!(
+            conflict_operation(&repo).map_err(|e| e.to_string())?,
+            "none"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cherry_pick_revert_and_sequencer_continue_abort() -> Result<(), String> {
+        let tmp = TempDir::new("sequencer")?;
+        let repo = tmp.path().join("repo");
+        init_repo_in(&repo)?;
+
+        std::fs::write(repo.join("app.txt"), "v1\n").map_err(|e| e.to_string())?;
+        git_ok(&repo, &["add", "app.txt"])?;
+        git_ok(&repo, &["commit", "-m", "initial"])?;
+
+        // Branch with two commits: one clean, one conflicting.
+        git_ok(&repo, &["switch", "-c", "topic"])?;
+        std::fs::write(repo.join("extra.txt"), "clean pick\n").map_err(|e| e.to_string())?;
+        git_ok(&repo, &["add", "extra.txt"])?;
+        git_ok(&repo, &["commit", "-m", "feat: add extra"])?;
+        let clean_sha = git_ok(&repo, &["rev-parse", "HEAD"])?;
+
+        std::fs::write(repo.join("app.txt"), "topic change\n").map_err(|e| e.to_string())?;
+        git_ok(&repo, &["add", "app.txt"])?;
+        git_ok(&repo, &["commit", "-m", "feat: edit app on topic"])?;
+        let conflict_sha = git_ok(&repo, &["rev-parse", "HEAD"])?;
+
+        git_ok(&repo, &["switch", "main"])?;
+        std::fs::write(repo.join("app.txt"), "main change\n").map_err(|e| e.to_string())?;
+        git_ok(&repo, &["add", "app.txt"])?;
+        git_ok(&repo, &["commit", "-m", "fix: edit app on main"])?;
+
+        // Clean cherry-pick lands cleanly.
+        let picked = cherry_pick(&repo, &clean_sha, false).map_err(|e| e.to_string())?;
+        assert_eq!(picked.outcome, "landed");
+        let picked_sha = picked
+            .commit_id
+            .clone()
+            .ok_or_else(|| "expected commitId".to_owned())?;
+        assert!(repo.join("extra.txt").is_file());
+
+        // Revert the cherry-picked commit cleanly.
+        let reverted = revert_commit(&repo, &picked_sha, false).map_err(|e| e.to_string())?;
+        assert_eq!(reverted.outcome, "landed");
+        assert!(!repo.join("extra.txt").exists());
+
+        // Conflicting cherry-pick -> detected -> resolved -> sequencer_continue lands.
+        let cp_conflict = cherry_pick(&repo, &conflict_sha, false).map_err(|e| e.to_string())?;
+        assert_eq!(cp_conflict.outcome, "conflicted");
+        assert_eq!(
+            conflict_operation(&repo).map_err(|e| e.to_string())?,
+            "cherry-pick"
+        );
+        resolve_conflict(&repo, "app.txt", "theirs", None).map_err(|e| e.to_string())?;
+        let continued = sequencer_continue(&repo).map_err(|e| e.to_string())?;
+        assert_eq!(continued.outcome, "landed");
+        assert_eq!(
+            conflict_operation(&repo).map_err(|e| e.to_string())?,
+            "none"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("app.txt")).map_err(|e| e.to_string())?,
+            "topic change\n"
+        );
+
+        // Conflicting revert -> abort via sequencer_abort.
+        let main_edit_sha = git_ok(&repo, &["rev-parse", "HEAD~3"])?;
+        let rev_conflict =
+            revert_commit(&repo, &main_edit_sha, false).map_err(|e| e.to_string())?;
+        if rev_conflict.outcome == "conflicted" {
+            assert_eq!(
+                conflict_operation(&repo).map_err(|e| e.to_string())?,
+                "revert"
+            );
+            let aborted = sequencer_abort(&repo).map_err(|e| e.to_string())?;
+            assert_eq!(aborted.operation, "revert");
+            assert_eq!(aborted.outcome, "aborted");
+            assert_eq!(
+                conflict_operation(&repo).map_err(|e| e.to_string())?,
+                "none"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fast_forward_base_branch_sync_undo_and_fork_sync() -> Result<(), String> {
+        let tmp = TempDir::new("ff-sync")?;
+        let origin = tmp.path().join("origin.git");
+        let upstream = tmp.path().join("upstream.git");
+        let repo = tmp.path().join("repo");
+        let peer = tmp.path().join("peer");
+
+        std::fs::create_dir_all(&origin).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&upstream).map_err(|e| e.to_string())?;
+        git_ok(&origin, &["init", "--bare", "-b", "main"])?;
+        git_ok(&upstream, &["init", "--bare", "-b", "main"])?;
+        init_repo_in(&repo)?;
+
+        git_ok(
+            &repo,
+            &["remote", "add", "origin", &origin.to_string_lossy()],
+        )?;
+        git_ok(
+            &repo,
+            &["remote", "add", "upstream", &upstream.to_string_lossy()],
+        )?;
+        std::fs::write(repo.join("base.txt"), "c1\n").map_err(|e| e.to_string())?;
+        git_ok(&repo, &["add", "base.txt"])?;
+        git_ok(&repo, &["commit", "-m", "c1"])?;
+        let c1 = git_ok(&repo, &["rev-parse", "HEAD"])?;
+        git_ok(&repo, &["push", "-u", "origin", "main"])?;
+        git_ok(&repo, &["push", "upstream", "main"])?;
+
+        // Peer advances origin/main and upstream/main to c2.
+        git_ok(
+            tmp.path(),
+            &["clone", &origin.to_string_lossy(), &peer.to_string_lossy()],
+        )?;
+        git_ok(&peer, &["config", "user.email", "peer@getharpia.dev"])?;
+        git_ok(&peer, &["config", "user.name", "Peer"])?;
+        std::fs::write(peer.join("base.txt"), "c2\n").map_err(|e| e.to_string())?;
+        git_ok(&peer, &["add", "base.txt"])?;
+        git_ok(&peer, &["commit", "-m", "c2"])?;
+        let c2 = git_ok(&peer, &["rev-parse", "HEAD"])?;
+        git_ok(&peer, &["push", "origin", "main"])?;
+        git_ok(&peer, &["push", &upstream.to_string_lossy(), "main"])?;
+
+        // Switch repo to a feature branch so `main` is not checked out during base sync.
+        git_ok(&repo, &["switch", "-c", "feat/work"])?;
+        let sync_res =
+            sync_local_base_branch(&repo, "main", Some("origin")).map_err(|e| e.to_string())?;
+        assert!(sync_res.updated);
+        assert!(sync_res.can_undo);
+        assert_eq!(sync_res.previous_sha.as_deref(), Some(c1.as_str()));
+        assert_eq!(sync_res.current_sha, c2);
+        assert_eq!(git_ok(&repo, &["rev-parse", "refs/heads/main"])?, c2);
+
+        let status_after =
+            local_base_branch_sync_status(&repo, "main").map_err(|e| e.to_string())?;
+        assert!(status_after.has_upstream);
+        assert_eq!(status_after.ahead, 0);
+        assert_eq!(status_after.behind, 0);
+        assert!(status_after.can_undo);
+
+        // Undo restores `main` back to c1 cleanly even while on `feat/work`.
+        let undone = undo_local_base_branch_sync(&repo, "main").map_err(|e| e.to_string())?;
+        assert!(undone.updated);
+        assert!(!undone.can_undo);
+        assert_eq!(undone.current_sha, c1);
+        assert_eq!(git_ok(&repo, &["rev-parse", "refs/heads/main"])?, c1);
+
+        // Switch back to main and test fast_forward to origin/main.
+        git_ok(&repo, &["switch", "main"])?;
+        let ff = fast_forward(&repo, "origin/main").map_err(|e| e.to_string())?;
+        assert!(ff.updated);
+        assert_eq!(ff.previous_sha, c1);
+        assert_eq!(ff.current_sha, c2);
+
+        // fork_sync reports up-to-date when already synced with upstream/main.
+        let fs_res = fork_sync(&repo, "upstream", "main").map_err(|e| e.to_string())?;
+        assert_eq!(fs_res.status, "up-to-date");
+        assert_eq!(fs_res.behind, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn branch_diff_commit_diff_local_branches_at_risk_and_generators() -> Result<(), String> {
+        let tmp = TempDir::new("diff-gen")?;
+        let repo = tmp.path().join("repo");
+        init_repo_in(&repo)?;
+
+        std::fs::write(repo.join(".gitignore"), ".env\n").map_err(|e| e.to_string())?;
+        std::fs::write(repo.join("src_a.rs"), "pub fn a() -> i32 { 1 }\n")
+            .map_err(|e| e.to_string())?;
+        git_ok(&repo, &["add", "."])?;
+        git_ok(&repo, &["commit", "-m", "chore: initial commit"])?;
+
+        git_ok(&repo, &["switch", "-c", "feat/BID-99-git-workflows"])?;
+        std::fs::create_dir_all(repo.join("crates/harpia-core/src")).map_err(|e| e.to_string())?;
+        std::fs::write(
+            repo.join("crates/harpia-core/src/extra.rs"),
+            "pub fn hello() -> &'static str { \"hi\" }\n",
+        )
+        .map_err(|e| e.to_string())?;
+        git_ok(&repo, &["add", "crates/harpia-core/src/extra.rs"])?;
+
+        // Test deterministic commit message generator on staged file.
+        let generated_msg = generate_commit_message(&repo, true).map_err(|e| e.to_string())?;
+        assert_eq!(generated_msg.commit_type, "feat");
+        assert!(generated_msg.message.contains("BID-99"));
+        assert_eq!(generated_msg.files_analyzed, 1);
+
+        git_ok(&repo, &["commit", "-m", &generated_msg.subject])?;
+        let head_sha = git_ok(&repo, &["rev-parse", "HEAD"])?;
+
+        // Test branch_diff and commit_diff.
+        let bdiff = branch_diff(&repo, "main", "HEAD").map_err(|e| e.to_string())?;
+        assert_eq!(bdiff.files.len(), 1);
+        assert!(bdiff.stat.contains("extra.rs"));
+        assert!(bdiff.patch.contains("+pub fn hello()"));
+
+        let cdiff = commit_diff(&repo, &head_sha).map_err(|e| e.to_string())?;
+        assert_eq!(cdiff.files.len(), 1);
+        assert!(cdiff.patch.contains("pub fn hello"));
+
+        // Test local_branches.
+        let lb = local_branches(&repo).map_err(|e| e.to_string())?;
+        assert_eq!(lb.current.as_deref(), Some("feat/BID-99-git-workflows"));
+        assert!(lb.branches.contains(&"main".to_owned()));
+        assert!(
+            lb.branches
+                .contains(&"feat/BID-99-git-workflows".to_owned())
+        );
+
+        // Test generate_pull_request_fields.
+        let pr = generate_pull_request_fields(&repo, "main").map_err(|e| e.to_string())?;
+        assert_eq!(pr.base, "main");
+        assert!(!pr.title.is_empty());
+        assert!(pr.body.contains("## Summary"));
+        assert!(pr.body.contains("extra.rs"));
+        assert!(pr.body.contains("BID-99"));
+
+        // Test at_risk_local_files with ignored .env, untracked, and modified tracked files.
+        std::fs::write(repo.join(".env"), "SECRET=1\n").map_err(|e| e.to_string())?;
+        std::fs::write(repo.join("scratch.tmp"), "draft\n").map_err(|e| e.to_string())?;
+        std::fs::write(repo.join("src_a.rs"), "pub fn a() -> i32 { 2 }\n")
+            .map_err(|e| e.to_string())?;
+        let at_risk = at_risk_local_files(&repo).map_err(|e| e.to_string())?;
+        assert_eq!(at_risk.count, 3);
+        assert!(at_risk.complete);
+        assert_eq!(
+            at_risk.sample_paths.first().map(String::as_str),
+            Some(".env")
+        );
+        assert!(
+            at_risk
+                .files
+                .iter()
+                .any(|f| f.path == ".env" && f.category == "ignored")
+        );
+        assert!(
+            at_risk
+                .files
+                .iter()
+                .any(|f| f.path == "scratch.tmp" && f.category == "untracked")
+        );
+        assert!(
+            at_risk
+                .files
+                .iter()
+                .any(|f| f.path == "src_a.rs" && f.category == "modified")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn remote_urls_parses_github_gitlab_and_bitbucket() -> Result<(), String> {
+        let gh_commit = parse_remote_web_urls(
+            "git@github.com:Harpia-Studio/harpia.git",
+            "main",
+            "abcdef1234567890",
+            None,
+            None,
+        )
+        .ok_or_else(|| "expected GitHub commit URL".to_owned())?;
+        assert_eq!(gh_commit.provider, "github");
+        assert_eq!(
+            gh_commit.remote_commit_url.as_deref(),
+            Some("https://github.com/Harpia-Studio/harpia/commit/abcdef1234567890")
+        );
+        assert!(gh_commit.remote_file_url.is_none());
+
+        let gh_file = parse_remote_web_urls(
+            "https://github.com/Harpia-Studio/harpia.git",
+            "feat/test",
+            "crates/harpia-core/src/lib.rs",
+            Some(10),
+            Some(25),
+        )
+        .ok_or_else(|| "expected GitHub file URL".to_owned())?;
+        assert_eq!(
+            gh_file.remote_file_url.as_deref(),
+            Some(
+                "https://github.com/Harpia-Studio/harpia/blob/feat/test/crates/harpia-core/src/lib.rs#L10-L25"
+            )
+        );
+
+        let gl_commit = parse_remote_web_urls(
+            "https://gitlab.com/acme/group/app.git",
+            "main",
+            "1234567890abcdef",
+            None,
+            None,
+        )
+        .ok_or_else(|| "expected GitLab commit URL".to_owned())?;
+        assert_eq!(gl_commit.provider, "gitlab");
+        assert_eq!(
+            gl_commit.remote_commit_url.as_deref(),
+            Some("https://gitlab.com/acme/group/app/-/commit/1234567890abcdef")
+        );
+
+        let gl_file = parse_remote_web_urls(
+            "git@gitlab.com:acme/app.git",
+            "main",
+            "src/index.ts",
+            Some(42),
+            None,
+        )
+        .ok_or_else(|| "expected GitLab file URL".to_owned())?;
+        assert_eq!(
+            gl_file.remote_file_url.as_deref(),
+            Some("https://gitlab.com/acme/app/-/blob/main/src/index.ts#L42")
+        );
+
+        let bb_file = parse_remote_web_urls(
+            "https://bitbucket.org/team/repo.git",
+            "develop",
+            "README.md",
+            Some(5),
+            Some(9),
+        )
+        .ok_or_else(|| "expected Bitbucket file URL".to_owned())?;
+        assert_eq!(bb_file.provider, "bitbucket");
+        assert_eq!(
+            bb_file.remote_file_url.as_deref(),
+            Some("https://bitbucket.org/team/repo/src/develop/README.md#lines-5:9")
+        );
+
+        // Also test reading origin URL from a real repo.
+        let tmp = TempDir::new("remote-urls")?;
+        let repo = tmp.path().join("repo");
+        init_repo_in(&repo)?;
+        git_ok(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "git@github.com:Harpia-Studio/harpia.git",
+            ],
+        )?;
+        let from_repo = remote_urls(&repo, "README.md", Some(12)).map_err(|e| e.to_string())?;
+        assert_eq!(
+            from_repo.remote_file_url.as_deref(),
+            Some("https://github.com/Harpia-Studio/harpia/blob/main/README.md#L12")
+        );
         Ok(())
     }
 }

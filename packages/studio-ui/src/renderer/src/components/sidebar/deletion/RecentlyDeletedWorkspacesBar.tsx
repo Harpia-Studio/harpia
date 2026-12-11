@@ -27,11 +27,25 @@ type DeletedWorktreeBridgeApi = {
 
 type DeletedWorkspaceItem = {
   id: string
+  worktreeId?: string
+  path: string
   name: string
   branch: string
   deletedAtMs: number
   source: 'bridge' | 'store'
   storeEntry?: DeletedWorkspaceEntry
+}
+
+function normalizeDeletedWorkspacePath(raw: unknown): string {
+  if (typeof raw !== 'string') {
+    return ''
+  }
+  const trimmed = raw.trim().replaceAll('\\', '/')
+  if (!trimmed) {
+    return ''
+  }
+  const withoutTrailing = trimmed.replace(/\/+$/, '')
+  return (withoutTrailing || '/').toLowerCase()
 }
 
 function getDeletedWorktreeBridgeApi(): DeletedWorktreeBridgeApi | null {
@@ -64,13 +78,27 @@ function extractRawDeletedRecords(payload: unknown): Record<string, unknown>[] {
 
 function normalizeDeletedWorkspaceRecords(payload: unknown): DeletedWorkspaceItem[] {
   const items: DeletedWorkspaceItem[] = []
-  const seen = new Set<string>()
+  const seenIds = new Set<string>()
+  const seenPaths = new Set<string>()
   for (const row of extractRawDeletedRecords(payload)) {
     const id = typeof row.id === 'string' ? row.id.trim() : ''
-    if (!id || seen.has(id)) {
+    if (!id || seenIds.has(id)) {
       continue
     }
-    seen.add(id)
+    const rawPath = typeof row.path === 'string' ? row.path.trim() : ''
+    const normalizedPath = normalizeDeletedWorkspacePath(rawPath)
+    if (normalizedPath && seenPaths.has(normalizedPath)) {
+      continue
+    }
+    seenIds.add(id)
+    const worktreeId =
+      typeof row.worktreeId === 'string' && row.worktreeId.trim() ? row.worktreeId.trim() : undefined
+    if (worktreeId) {
+      seenIds.add(worktreeId)
+    }
+    if (normalizedPath) {
+      seenPaths.add(normalizedPath)
+    }
     const rawBranch = typeof row.branch === 'string' ? row.branch : ''
     const branch = rawBranch.replace(/^refs\/heads\//, '')
     const displayName =
@@ -78,7 +106,7 @@ function normalizeDeletedWorkspaceRecords(payload: unknown): DeletedWorkspaceIte
         ? row.displayName.trim()
         : typeof row.name === 'string' && row.name.trim()
           ? row.name.trim()
-          : branch || (typeof row.path === 'string' && row.path.trim() ? row.path.trim() : id)
+          : branch || (rawPath ? rawPath : id)
     const deletedAtRaw =
       typeof row.deletedAtMs === 'number' && Number.isFinite(row.deletedAtMs)
         ? row.deletedAtMs
@@ -89,6 +117,8 @@ function normalizeDeletedWorkspaceRecords(payload: unknown): DeletedWorkspaceIte
             : Date.now()
     items.push({
       id,
+      ...(worktreeId ? { worktreeId } : {}),
+      path: rawPath,
       name: displayName,
       branch,
       deletedAtMs: deletedAtRaw,
@@ -153,19 +183,39 @@ export const RecentlyDeletedWorkspacesBar = React.memo(function RecentlyDeletedW
 
   const deletedWorkspaces = useMemo<DeletedWorkspaceItem[]>(() => {
     const byId = new Map<string, DeletedWorkspaceItem>()
+    const seenIds = new Set<string>()
+    const seenPaths = new Set<string>()
     for (const item of bridgeItems) {
+      const normalizedPath = normalizeDeletedWorkspacePath(item.path)
+      if (seenIds.has(item.id) || (normalizedPath && seenPaths.has(normalizedPath))) {
+        continue
+      }
       byId.set(item.id, item)
+      seenIds.add(item.id)
+      if (item.worktreeId) {
+        seenIds.add(item.worktreeId)
+      }
+      if (normalizedPath) {
+        seenPaths.add(normalizedPath)
+      }
     }
     for (const entry of storeEntries) {
-      if (!byId.has(entry.id)) {
-        byId.set(entry.id, {
-          id: entry.id,
-          name: entry.displayName,
-          branch: entry.branch.replace(/^refs\/heads\//, ''),
-          deletedAtMs: entry.deletedAt,
-          source: 'store',
-          storeEntry: entry
-        })
+      const normalizedPath = normalizeDeletedWorkspacePath(entry.path)
+      if (seenIds.has(entry.id) || (normalizedPath && seenPaths.has(normalizedPath))) {
+        continue
+      }
+      byId.set(entry.id, {
+        id: entry.id,
+        path: entry.path,
+        name: entry.displayName,
+        branch: entry.branch.replace(/^refs\/heads\//, ''),
+        deletedAtMs: entry.deletedAt,
+        source: 'store',
+        storeEntry: entry
+      })
+      seenIds.add(entry.id)
+      if (normalizedPath) {
+        seenPaths.add(normalizedPath)
       }
     }
     return [...byId.values()].sort(

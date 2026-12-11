@@ -102,12 +102,28 @@ jobs:
           cp NOTICE apps/desktop/src-tauri/NOTICE.txt
           cp THIRD_PARTY_LICENSES.md apps/desktop/src-tauri/THIRD_PARTY_LICENSES.txt
 
+      - name: Build and stage harpia-cli sidecar (${{ matrix.target }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release -p harpia-cli --target "${{ matrix.target }}"
+          mkdir -p apps/desktop/src-tauri/binaries
+          EXT=""
+          if [[ "${{ matrix.target }}" == *"windows"* ]]; then
+            EXT=".exe"
+          fi
+          cp "target/${{ matrix.target }}/release/harpia${EXT}" "apps/desktop/src-tauri/binaries/harpia-${{ matrix.target }}${EXT}"
+          if [ -z "$EXT" ]; then
+            chmod 755 "apps/desktop/src-tauri/binaries/harpia-${{ matrix.target }}"
+          fi
+
       - name: Build Tauri v2 signed installer (${{ matrix.target }})
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HARPIA_CHANNEL: ${{ steps.meta.outputs.channel }}
           HARPIA_BUILD_CHANNEL: ${{ steps.meta.outputs.channel }}
+          HARPIA_REQUIRE_SIDECAR: "1"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}

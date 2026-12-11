@@ -2060,6 +2060,2186 @@ pub const STATIC_RPC_POLICY_TABLE: &[(&str, AgentPolicyTier, &str)] = &[
         AgentPolicyTier::WorkspaceScoped,
         "render interactive Database ERD or Before/After Diff HTML diagram and optionally share to Collab",
     ),
+    // --- Vault & Shield Extended (W1B) ---
+    (
+        "vault.cli.delete",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may delete CLI Vault profiles",
+    ),
+    (
+        "vault.cli.update",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may update CLI Vault profiles",
+    ),
+    (
+        "vault.cli.resync",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may resync CLI Vault profiles from host credentials",
+    ),
+    (
+        "vault.apikey.reveal",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may reveal sealed API key plaintext",
+    ),
+    (
+        "vault.apikey.update",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may update sealed API keys",
+    ),
+    (
+        "policy.shield.getConfig",
+        AgentPolicyTier::AutoAllow,
+        "read Secret Shield configuration",
+    ),
+    (
+        "policy.shield.updateConfig",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may modify Secret Shield configuration",
+    ),
+    // --- Memory, Skills & Linear Extended (W1C) ---
+    (
+        "memory.config.get",
+        AgentPolicyTier::AutoAllow,
+        "read AI memory configuration",
+    ),
+    (
+        "memory.config.update",
+        AgentPolicyTier::WorkspaceScoped,
+        "update AI memory configuration",
+    ),
+    (
+        "skills.installBuiltin",
+        AgentPolicyTier::RequireHumanApproval,
+        "install built-in skill into managed skills directory",
+    ),
+    (
+        "skills.previewDelete",
+        AgentPolicyTier::AutoAllow,
+        "preview files removed when deleting a skill",
+    ),
+    (
+        "skills.delete",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete managed skill",
+    ),
+    (
+        "linear.searchIssues",
+        AgentPolicyTier::AutoAllow,
+        "search Linear issues",
+    ),
+    (
+        "linear.getIssue",
+        AgentPolicyTier::AutoAllow,
+        "read Linear issue details",
+    ),
+    (
+        "linear.issueComments",
+        AgentPolicyTier::AutoAllow,
+        "read Linear issue comments",
+    ),
+    (
+        "linear.teamLabels",
+        AgentPolicyTier::AutoAllow,
+        "list Linear team labels",
+    ),
+    (
+        "linear.teamMembers",
+        AgentPolicyTier::AutoAllow,
+        "list Linear team members",
+    ),
+    (
+        "linear.listProjects",
+        AgentPolicyTier::AutoAllow,
+        "list Linear projects",
+    ),
+    (
+        "linear.getProject",
+        AgentPolicyTier::AutoAllow,
+        "read Linear project details",
+    ),
+    (
+        "linear.createProject",
+        AgentPolicyTier::RequireHumanApproval,
+        "create Linear project",
+    ),
+    (
+        "linear.listProjectIssues",
+        AgentPolicyTier::AutoAllow,
+        "list issues in a Linear project",
+    ),
+    (
+        "linear.listCustomViews",
+        AgentPolicyTier::AutoAllow,
+        "list Linear custom views",
+    ),
+    (
+        "linear.getCustomView",
+        AgentPolicyTier::AutoAllow,
+        "read Linear custom view details",
+    ),
+    (
+        "linear.listCustomViewIssues",
+        AgentPolicyTier::AutoAllow,
+        "list issues in a Linear custom view",
+    ),
+    (
+        "linear.listCustomViewProjects",
+        AgentPolicyTier::AutoAllow,
+        "list projects in a Linear custom view",
+    ),
+    // --- Multi-Repo Workspaces Extended (W1D) ---
+    (
+        "workspace.addRepoWorktree",
+        AgentPolicyTier::WorkspaceScoped,
+        "add repository worktree to multi-repo workspace",
+    ),
+    (
+        "workspace.removeRepoWorktree",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove repository worktree from multi-repo workspace",
+    ),
+    (
+        "workspace.deleteMultiRepo",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete multi-repo workspace and companion worktrees",
+    ),
+    (
+        "workspace.previewNestedRemoval",
+        AgentPolicyTier::AutoAllow,
+        "preview nested worktrees before removal",
+    ),
+    // --- Git Advanced Workflows (W2C) ---
+    (
+        "git.abortMerge",
+        AgentPolicyTier::RequireHumanApproval,
+        "abort in-progress git merge",
+    ),
+    (
+        "git.completeMerge",
+        AgentPolicyTier::WorkspaceScoped,
+        "complete resolved git merge commit",
+    ),
+    (
+        "git.resolveConflict",
+        AgentPolicyTier::WorkspaceScoped,
+        "resolve conflicted file in git working tree",
+    ),
+    (
+        "git.cherryPick",
+        AgentPolicyTier::WorkspaceScoped,
+        "cherry-pick git commit into workspace",
+    ),
+    (
+        "git.revert",
+        AgentPolicyTier::WorkspaceScoped,
+        "revert git commit in workspace",
+    ),
+    (
+        "git.sequencerAbort",
+        AgentPolicyTier::RequireHumanApproval,
+        "abort active git sequencer operation",
+    ),
+    (
+        "git.sequencerContinue",
+        AgentPolicyTier::WorkspaceScoped,
+        "continue active git sequencer operation",
+    ),
+    (
+        "git.fastForward",
+        AgentPolicyTier::WorkspaceScoped,
+        "fast-forward git branch to target ref",
+    ),
+    (
+        "git.forkSync",
+        AgentPolicyTier::WorkspaceScoped,
+        "sync local fork branch with upstream remote",
+    ),
+    (
+        "git.syncLocalBaseBranch",
+        AgentPolicyTier::WorkspaceScoped,
+        "sync local base branch with remote",
+    ),
+    (
+        "git.undoLocalBaseBranchSync",
+        AgentPolicyTier::RequireHumanApproval,
+        "undo previous local base branch sync",
+    ),
+    (
+        "git.localBaseBranchSyncStatus",
+        AgentPolicyTier::AutoAllow,
+        "read local base branch sync status",
+    ),
+    (
+        "git.conflictOperation",
+        AgentPolicyTier::AutoAllow,
+        "detect active git conflict operation",
+    ),
+    (
+        "git.branchDiff",
+        AgentPolicyTier::AutoAllow,
+        "read git branch diff stat and patch",
+    ),
+    (
+        "git.localBranches",
+        AgentPolicyTier::AutoAllow,
+        "list local git branches",
+    ),
+    (
+        "git.atRiskLocalFiles",
+        AgentPolicyTier::AutoAllow,
+        "list uncommitted or untracked local files at risk",
+    ),
+    (
+        "git.remoteUrls",
+        AgentPolicyTier::AutoAllow,
+        "resolve hosted remote web URLs for commits or files",
+    ),
+    (
+        "git.generateCommitMessage",
+        AgentPolicyTier::AutoAllow,
+        "generate deterministic commit message from git diff",
+    ),
+    (
+        "git.generatePullRequestFields",
+        AgentPolicyTier::AutoAllow,
+        "generate deterministic pull request title and description from git diff",
+    ),
+    // --- Accounts Bridge (accounts.bridge.*) ---
+    (
+        "accounts.bridge.snapshot",
+        AgentPolicyTier::AutoAllow,
+        "read redacted provider accounts snapshot",
+    ),
+    (
+        "accounts.bridge.add",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may add provider account credentials",
+    ),
+    (
+        "accounts.bridge.reauth",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may reauthenticate provider accounts",
+    ),
+    (
+        "accounts.bridge.cancelLogin",
+        AgentPolicyTier::RequireHumanApproval,
+        "cancel pending provider CLI login flow",
+    ),
+    (
+        "accounts.bridge.pendingLoginUrl",
+        AgentPolicyTier::AutoAllow,
+        "read pending provider login URL",
+    ),
+    (
+        "accounts.bridge.select",
+        AgentPolicyTier::RequireHumanApproval,
+        "switch active provider account",
+    ),
+    (
+        "accounts.bridge.rename",
+        AgentPolicyTier::RequireHumanApproval,
+        "rename provider account label",
+    ),
+    (
+        "accounts.bridge.remove",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may remove provider accounts",
+    ),
+    (
+        "accounts.bridge.reorder",
+        AgentPolicyTier::RequireHumanApproval,
+        "reorder provider accounts",
+    ),
+    (
+        "accounts.bridge.consumeCodexResetCredit",
+        AgentPolicyTier::RequireHumanApproval,
+        "consume Codex reset credit",
+    ),
+    (
+        "accounts.bridge.useClaudeResetGrant",
+        AgentPolicyTier::RequireHumanApproval,
+        "use Claude reset grant",
+    ),
+    (
+        "accounts.bridge.providerStatus",
+        AgentPolicyTier::AutoAllow,
+        "read provider authentication status",
+    ),
+    (
+        "accounts.bridge.saveProviderCredential",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may store provider credentials",
+    ),
+    (
+        "accounts.bridge.clearProviderCredential",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may clear provider credentials",
+    ),
+    (
+        "accounts.bridge.antigravityState",
+        AgentPolicyTier::AutoAllow,
+        "read Antigravity account bridge state",
+    ),
+    (
+        "accounts.bridge.antigravityLoginRevision",
+        AgentPolicyTier::AutoAllow,
+        "read Antigravity login revision counter",
+    ),
+    (
+        "accounts.bridge.antigravityMoveUnheldTerminals",
+        AgentPolicyTier::RequireHumanApproval,
+        "move unheld Antigravity terminals after account switch",
+    ),
+    (
+        "accounts.bridge.antigravityChatAuthDetect",
+        AgentPolicyTier::AutoAllow,
+        "detect Antigravity chat auth status",
+    ),
+    (
+        "accounts.bridge.antigravityChatAuthGet",
+        AgentPolicyTier::AutoAllow,
+        "read Antigravity chat auth configuration",
+    ),
+    (
+        "accounts.bridge.antigravityChatAuthApply",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may modify Antigravity chat auth configuration",
+    ),
+    (
+        "accounts.bridge.antigravityChatSignInStart",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may initiate Antigravity chat sign-in",
+    ),
+    (
+        "accounts.bridge.antigravityChatSignInStatus",
+        AgentPolicyTier::AutoAllow,
+        "read Antigravity chat sign-in status",
+    ),
+    (
+        "accounts.bridge.antigravityChatSignInCancel",
+        AgentPolicyTier::RequireHumanApproval,
+        "cancel Antigravity chat sign-in flow",
+    ),
+    (
+        "accounts.bridge.antigravityChatSignInComplete",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may complete Antigravity chat sign-in callback",
+    ),
+    (
+        "accounts.bridge.listData",
+        AgentPolicyTier::AutoAllow,
+        "list provider data accounts",
+    ),
+    (
+        "accounts.bridge.addData",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may add provider data accounts",
+    ),
+    (
+        "accounts.bridge.selectData",
+        AgentPolicyTier::RequireHumanApproval,
+        "select active provider data account",
+    ),
+    (
+        "accounts.bridge.removeData",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may remove provider data accounts",
+    ),
+    // --- Chat Advanced (chat.*) ---
+    (
+        "chat.compact",
+        AgentPolicyTier::WorkspaceScoped,
+        "compact chat thread history",
+    ),
+    (
+        "chat.rename",
+        AgentPolicyTier::WorkspaceScoped,
+        "rename chat thread",
+    ),
+    (
+        "chat.close",
+        AgentPolicyTier::WorkspaceScoped,
+        "close chat thread",
+    ),
+    (
+        "chat.delete",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete chat thread and metadata",
+    ),
+    (
+        "chat.threadMeta",
+        AgentPolicyTier::AutoAllow,
+        "read chat thread metadata",
+    ),
+    (
+        "chat.attachment.uploadStart",
+        AgentPolicyTier::WorkspaceScoped,
+        "start staged chat attachment upload",
+    ),
+    (
+        "chat.attachment.uploadAppend",
+        AgentPolicyTier::WorkspaceScoped,
+        "append chunk to staged chat attachment upload",
+    ),
+    (
+        "chat.attachment.uploadCommit",
+        AgentPolicyTier::WorkspaceScoped,
+        "commit staged chat attachment upload",
+    ),
+    (
+        "chat.attachment.uploadAbort",
+        AgentPolicyTier::WorkspaceScoped,
+        "abort staged chat attachment upload",
+    ),
+    (
+        "chat.attachment.saveTemp",
+        AgentPolicyTier::WorkspaceScoped,
+        "save temporary chat attachment",
+    ),
+    (
+        "chat.attachment.read",
+        AgentPolicyTier::AutoAllow,
+        "read chat attachment",
+    ),
+    (
+        "chat.attachment.readTextChunk",
+        AgentPolicyTier::AutoAllow,
+        "read text chunk from chat attachment",
+    ),
+    (
+        "chat.createRequest",
+        AgentPolicyTier::WorkspaceScoped,
+        "create pending chat approval or question request",
+    ),
+    (
+        "chat.respondApproval",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may respond to chat approval requests",
+    ),
+    (
+        "chat.respondQuestion",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may respond to chat user questions",
+    ),
+    (
+        "chat.currentRequests",
+        AgentPolicyTier::AutoAllow,
+        "list pending chat requests",
+    ),
+    (
+        "chat.conversationOutline",
+        AgentPolicyTier::AutoAllow,
+        "compute chat conversation outline",
+    ),
+    (
+        "chat.discoverModels",
+        AgentPolicyTier::AutoAllow,
+        "discover installed chat models",
+    ),
+    // --- GitHub CLI Bridge (github.cli.*) ---
+    (
+        "github.cli.viewer",
+        AgentPolicyTier::AutoAllow,
+        "read authenticated GitHub viewer",
+    ),
+    (
+        "github.cli.diagnoseAuth",
+        AgentPolicyTier::AutoAllow,
+        "diagnose GitHub CLI authentication status",
+    ),
+    (
+        "github.cli.rateLimit",
+        AgentPolicyTier::AutoAllow,
+        "read GitHub API rate limit status",
+    ),
+    (
+        "github.cli.repoSlug",
+        AgentPolicyTier::AutoAllow,
+        "resolve GitHub owner/repo slug for local repository",
+    ),
+    (
+        "github.cli.repoUpstream",
+        AgentPolicyTier::AutoAllow,
+        "resolve GitHub upstream repository info",
+    ),
+    (
+        "github.cli.repoIssueSource",
+        AgentPolicyTier::AutoAllow,
+        "resolve GitHub issue source for repository",
+    ),
+    (
+        "github.cli.prForBranch",
+        AgentPolicyTier::AutoAllow,
+        "look up GitHub pull request for branch",
+    ),
+    (
+        "github.cli.hostedReviewForBranch",
+        AgentPolicyTier::AutoAllow,
+        "look up hosted GitHub review details for branch",
+    ),
+    (
+        "github.cli.getCreationEligibility",
+        AgentPolicyTier::AutoAllow,
+        "check pull request creation eligibility",
+    ),
+    (
+        "github.cli.createPr",
+        AgentPolicyTier::RequireHumanApproval,
+        "create GitHub pull request",
+    ),
+    (
+        "github.cli.createStackedPr",
+        AgentPolicyTier::RequireHumanApproval,
+        "create stacked GitHub pull request",
+    ),
+    (
+        "github.cli.listWorkItems",
+        AgentPolicyTier::AutoAllow,
+        "list GitHub issues and pull requests",
+    ),
+    (
+        "github.cli.countWorkItems",
+        AgentPolicyTier::AutoAllow,
+        "count GitHub work items",
+    ),
+    (
+        "github.cli.listIssues",
+        AgentPolicyTier::AutoAllow,
+        "list GitHub issues",
+    ),
+    (
+        "github.cli.getIssue",
+        AgentPolicyTier::AutoAllow,
+        "read GitHub issue details",
+    ),
+    (
+        "github.cli.getWorkItem",
+        AgentPolicyTier::AutoAllow,
+        "read GitHub work item",
+    ),
+    (
+        "github.cli.getWorkItemByOwnerRepo",
+        AgentPolicyTier::AutoAllow,
+        "read GitHub work item by owner and repo",
+    ),
+    (
+        "github.cli.getWorkItemDetails",
+        AgentPolicyTier::AutoAllow,
+        "read detailed GitHub work item",
+    ),
+    (
+        "github.cli.createIssue",
+        AgentPolicyTier::RequireHumanApproval,
+        "create GitHub issue",
+    ),
+    (
+        "github.cli.updateIssue",
+        AgentPolicyTier::RequireHumanApproval,
+        "update GitHub issue",
+    ),
+    (
+        "github.cli.addIssueComment",
+        AgentPolicyTier::RequireHumanApproval,
+        "post comment on GitHub issue or pull request",
+    ),
+    (
+        "github.cli.addPrReviewComment",
+        AgentPolicyTier::RequireHumanApproval,
+        "post inline pull request review comment",
+    ),
+    (
+        "github.cli.addPrReviewCommentReply",
+        AgentPolicyTier::RequireHumanApproval,
+        "reply to pull request review comment",
+    ),
+    (
+        "github.cli.prChecks",
+        AgentPolicyTier::AutoAllow,
+        "list GitHub pull request checks",
+    ),
+    (
+        "github.cli.prCheckDetails",
+        AgentPolicyTier::AutoAllow,
+        "read GitHub pull request check run details",
+    ),
+    (
+        "github.cli.rerunPrChecks",
+        AgentPolicyTier::RequireHumanApproval,
+        "rerun GitHub pull request checks",
+    ),
+    (
+        "github.cli.prComments",
+        AgentPolicyTier::AutoAllow,
+        "read GitHub pull request comments",
+    ),
+    (
+        "github.cli.prFileContents",
+        AgentPolicyTier::AutoAllow,
+        "read GitHub pull request file contents",
+    ),
+    (
+        "github.cli.setPrCommentReaction",
+        AgentPolicyTier::RequireHumanApproval,
+        "toggle reaction on GitHub pull request comment",
+    ),
+    (
+        "github.cli.resolveReviewThread",
+        AgentPolicyTier::RequireHumanApproval,
+        "resolve or unresolve GitHub review thread",
+    ),
+    (
+        "github.cli.mergePr",
+        AgentPolicyTier::RequireHumanApproval,
+        "merge GitHub pull request",
+    ),
+    (
+        "github.cli.markPrReadyForReview",
+        AgentPolicyTier::RequireHumanApproval,
+        "mark draft GitHub pull request ready for review",
+    ),
+    (
+        "github.cli.updatePrState",
+        AgentPolicyTier::RequireHumanApproval,
+        "open or close GitHub pull request",
+    ),
+    (
+        "github.cli.updatePrTitle",
+        AgentPolicyTier::RequireHumanApproval,
+        "update GitHub pull request title",
+    ),
+    (
+        "github.cli.setPrAutoMerge",
+        AgentPolicyTier::RequireHumanApproval,
+        "enable or disable GitHub pull request auto-merge",
+    ),
+    (
+        "github.cli.setPrFileViewed",
+        AgentPolicyTier::RequireHumanApproval,
+        "mark GitHub pull request file viewed",
+    ),
+    (
+        "github.cli.requestPrReviewers",
+        AgentPolicyTier::RequireHumanApproval,
+        "request GitHub pull request reviewers",
+    ),
+    (
+        "github.cli.removePrReviewers",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove GitHub pull request reviewers",
+    ),
+    (
+        "github.cli.listLabels",
+        AgentPolicyTier::AutoAllow,
+        "list GitHub repository labels",
+    ),
+    (
+        "github.cli.listAssignableUsers",
+        AgentPolicyTier::AutoAllow,
+        "list assignable GitHub repository users",
+    ),
+    (
+        "github.cli.listBindableAccounts",
+        AgentPolicyTier::AutoAllow,
+        "list bindable GitHub CLI accounts",
+    ),
+    (
+        "github.cli.validateAccountBinding",
+        AgentPolicyTier::AutoAllow,
+        "validate GitHub CLI account binding",
+    ),
+    (
+        "github.cli.project.listAccessible",
+        AgentPolicyTier::AutoAllow,
+        "list accessible GitHub Projects",
+    ),
+    (
+        "github.cli.project.resolveRef",
+        AgentPolicyTier::AutoAllow,
+        "resolve GitHub Project reference",
+    ),
+    (
+        "github.cli.project.listViews",
+        AgentPolicyTier::AutoAllow,
+        "list views in a GitHub Project",
+    ),
+    (
+        "github.cli.project.viewTable",
+        AgentPolicyTier::AutoAllow,
+        "read GitHub Project view table",
+    ),
+    (
+        "github.cli.project.updateItemField",
+        AgentPolicyTier::RequireHumanApproval,
+        "update GitHub Project item field",
+    ),
+    (
+        "github.cli.project.clearItemField",
+        AgentPolicyTier::RequireHumanApproval,
+        "clear GitHub Project item field",
+    ),
+    (
+        "github.cli.project.workItemDetailsBySlug",
+        AgentPolicyTier::AutoAllow,
+        "read GitHub Project work item details by slug",
+    ),
+    (
+        "github.cli.project.updateIssueBySlug",
+        AgentPolicyTier::RequireHumanApproval,
+        "update GitHub issue by slug",
+    ),
+    (
+        "github.cli.project.updatePullRequestBySlug",
+        AgentPolicyTier::RequireHumanApproval,
+        "update GitHub pull request by slug",
+    ),
+    (
+        "github.cli.project.addIssueCommentBySlug",
+        AgentPolicyTier::RequireHumanApproval,
+        "add comment on GitHub issue by slug",
+    ),
+    (
+        "github.cli.project.updateIssueCommentBySlug",
+        AgentPolicyTier::RequireHumanApproval,
+        "update GitHub issue comment by slug",
+    ),
+    (
+        "github.cli.project.deleteIssueCommentBySlug",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete GitHub issue comment by slug",
+    ),
+    (
+        "github.cli.project.listLabelsBySlug",
+        AgentPolicyTier::AutoAllow,
+        "list GitHub labels by slug",
+    ),
+    (
+        "github.cli.project.listAssignableUsersBySlug",
+        AgentPolicyTier::AutoAllow,
+        "list assignable GitHub users by slug",
+    ),
+    (
+        "github.cli.project.listIssueTypesBySlug",
+        AgentPolicyTier::AutoAllow,
+        "list GitHub issue types by slug",
+    ),
+    (
+        "github.cli.project.updateIssueTypeBySlug",
+        AgentPolicyTier::RequireHumanApproval,
+        "update GitHub issue type by slug",
+    ),
+    // --- Terminal, Ports, Files & Clipboard Extended ---
+    (
+        "ports.kill",
+        AgentPolicyTier::RequireHumanApproval,
+        "terminate process listening on local port",
+    ),
+    (
+        "ports.probePage",
+        AgentPolicyTier::AutoAllow,
+        "probe local HTTP service page title",
+    ),
+    (
+        "terminal.ext.inspectProcess",
+        AgentPolicyTier::AutoAllow,
+        "inspect terminal process tree",
+    ),
+    (
+        "terminal.ext.artifactWrite",
+        AgentPolicyTier::WorkspaceScoped,
+        "write terminal output artifact",
+    ),
+    (
+        "terminal.ext.artifactRead",
+        AgentPolicyTier::AutoAllow,
+        "read terminal output artifact",
+    ),
+    (
+        "terminal.ext.artifactReadChunk",
+        AgentPolicyTier::AutoAllow,
+        "read chunk from terminal output artifact",
+    ),
+    (
+        "terminal.ext.artifactPreview",
+        AgentPolicyTier::AutoAllow,
+        "preview terminal output artifact",
+    ),
+    (
+        "terminal.ext.resolvePath",
+        AgentPolicyTier::AutoAllow,
+        "resolve terminal hyperlink file path",
+    ),
+    (
+        "terminal.ext.readKittyFile",
+        AgentPolicyTier::AutoAllow,
+        "read Kitty graphics protocol file",
+    ),
+    (
+        "files.ext.formatText",
+        AgentPolicyTier::AutoAllow,
+        "format source text",
+    ),
+    (
+        "files.ext.prepareDroppedPaths",
+        AgentPolicyTier::WorkspaceScoped,
+        "prepare dropped file paths for workspace attachment",
+    ),
+    (
+        "files.ext.readLocalLogTail",
+        AgentPolicyTier::AutoAllow,
+        "read tail of local application log",
+    ),
+    (
+        "files.ext.copyDownload",
+        AgentPolicyTier::WorkspaceScoped,
+        "copy downloaded file into workspace destination",
+    ),
+    (
+        "clipboard.saveImageAsTempFile",
+        AgentPolicyTier::WorkspaceScoped,
+        "save clipboard image to temporary file",
+    ),
+    (
+        "clipboard.startImageUpload",
+        AgentPolicyTier::WorkspaceScoped,
+        "start chunked clipboard image upload",
+    ),
+    (
+        "clipboard.appendImageUploadChunk",
+        AgentPolicyTier::WorkspaceScoped,
+        "append chunk to clipboard image upload",
+    ),
+    (
+        "clipboard.commitImageUpload",
+        AgentPolicyTier::WorkspaceScoped,
+        "commit chunked clipboard image upload",
+    ),
+    (
+        "clipboard.abortImageUpload",
+        AgentPolicyTier::WorkspaceScoped,
+        "abort chunked clipboard image upload",
+    ),
+    // --- AI Vault (aiVault.*) ---
+    (
+        "aiVault.listSessions",
+        AgentPolicyTier::AutoAllow,
+        "list indexed AI sessions",
+    ),
+    (
+        "aiVault.getFirstUserPrompt",
+        AgentPolicyTier::AutoAllow,
+        "read first user prompt of an AI session",
+    ),
+    (
+        "aiVault.resolveSessionTitles",
+        AgentPolicyTier::AutoAllow,
+        "resolve titles for AI sessions",
+    ),
+    (
+        "aiVault.deleteSession",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete AI session file from disk",
+    ),
+    (
+        "aiVault.prepareSessionResume",
+        AgentPolicyTier::WorkspaceScoped,
+        "prepare AI session resume launch spec",
+    ),
+    (
+        "aiVault.prepareSessionHandoff",
+        AgentPolicyTier::WorkspaceScoped,
+        "prepare AI session handoff bundle",
+    ),
+    (
+        "aiVault.setSearchEnabled",
+        AgentPolicyTier::WorkspaceScoped,
+        "toggle AI Vault search indexing",
+    ),
+    (
+        "aiVault.searchStatus",
+        AgentPolicyTier::AutoAllow,
+        "read AI Vault search index status",
+    ),
+    (
+        "aiVault.getSearchStatus",
+        AgentPolicyTier::AutoAllow,
+        "read AI Vault search index status",
+    ),
+    (
+        "aiVault.clearSearchIndex",
+        AgentPolicyTier::RequireHumanApproval,
+        "clear AI Vault search index",
+    ),
+    (
+        "aiVault.searchSessions",
+        AgentPolicyTier::AutoAllow,
+        "search indexed AI sessions",
+    ),
+    (
+        "aiVault.getScanProgress",
+        AgentPolicyTier::AutoAllow,
+        "read AI Vault scan progress",
+    ),
+    (
+        "aiVault.listSubagentSessions",
+        AgentPolicyTier::AutoAllow,
+        "list subagent sessions under a parent session",
+    ),
+    // --- Orchestration Bridge (orchestration.*) ---
+    (
+        "orchestration.sessionWorkers",
+        AgentPolicyTier::AutoAllow,
+        "list workers for an orchestration session",
+    ),
+    (
+        "orchestration.sessionAddress",
+        AgentPolicyTier::AutoAllow,
+        "read orchestration session address",
+    ),
+    (
+        "orchestration.partyLocation",
+        AgentPolicyTier::AutoAllow,
+        "read orchestration party location",
+    ),
+    (
+        "orchestration.workerDockRead",
+        AgentPolicyTier::AutoAllow,
+        "read orchestration worker dock state",
+    ),
+    (
+        "orchestration.workerDockStop",
+        AgentPolicyTier::WorkspaceScoped,
+        "stop docked orchestration worker",
+    ),
+    (
+        "orchestration.workerDockAcknowledge",
+        AgentPolicyTier::WorkspaceScoped,
+        "acknowledge settled orchestration worker",
+    ),
+    (
+        "orchestration.workerStop",
+        AgentPolicyTier::WorkspaceScoped,
+        "stop orchestration worker",
+    ),
+    (
+        "orchestration.workerKeepOpen",
+        AgentPolicyTier::WorkspaceScoped,
+        "mark orchestration worker pane keep-open",
+    ),
+    (
+        "orchestration.workerAutoClose",
+        AgentPolicyTier::WorkspaceScoped,
+        "configure orchestration worker auto-close",
+    ),
+    (
+        "orchestration.dispatchShow",
+        AgentPolicyTier::AutoAllow,
+        "inspect orchestration dispatch record",
+    ),
+    (
+        "orchestration.workerApprovals",
+        AgentPolicyTier::AutoAllow,
+        "list pending worker approvals",
+    ),
+    (
+        "orchestration.approvalAnswer",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may answer orchestration approval gates",
+    ),
+    (
+        "orchestration.activity",
+        AgentPolicyTier::AutoAllow,
+        "read orchestration activity feed",
+    ),
+    // --- Plugins, Crash Reports, Diagnostics & Updater Extended ---
+    (
+        "plugins.ext.listMarketplaces",
+        AgentPolicyTier::AutoAllow,
+        "list configured plugin marketplaces",
+    ),
+    (
+        "plugins.ext.addMarketplace",
+        AgentPolicyTier::RequireHumanApproval,
+        "add plugin marketplace source",
+    ),
+    (
+        "plugins.ext.removeMarketplace",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove plugin marketplace source",
+    ),
+    (
+        "plugins.ext.refreshMarketplaces",
+        AgentPolicyTier::WorkspaceScoped,
+        "refresh plugin marketplace index",
+    ),
+    (
+        "plugins.ext.getInstalledManifest",
+        AgentPolicyTier::AutoAllow,
+        "read installed plugin manifest",
+    ),
+    (
+        "plugins.ext.getSettings",
+        AgentPolicyTier::AutoAllow,
+        "read plugin settings",
+    ),
+    (
+        "plugins.ext.setSettings",
+        AgentPolicyTier::RequireHumanApproval,
+        "update plugin settings",
+    ),
+    (
+        "plugins.ext.getAutoUpdateState",
+        AgentPolicyTier::AutoAllow,
+        "read plugin auto-update state",
+    ),
+    (
+        "plugins.ext.setAutoUpdateState",
+        AgentPolicyTier::RequireHumanApproval,
+        "update plugin auto-update state",
+    ),
+    (
+        "plugins.ext.getInstallCounts",
+        AgentPolicyTier::AutoAllow,
+        "read plugin install counts",
+    ),
+    (
+        "plugins.ext.takeUpdateReviewNotices",
+        AgentPolicyTier::AutoAllow,
+        "read pending plugin update review notices",
+    ),
+    (
+        "plugins.ext.takeRequiredPluginFailures",
+        AgentPolicyTier::AutoAllow,
+        "read required plugin failure notices",
+    ),
+    (
+        "plugins.ext.invokeCommand",
+        AgentPolicyTier::RequireHumanApproval,
+        "invoke plugin command",
+    ),
+    (
+        "plugins.ext.editorSaveHook",
+        AgentPolicyTier::WorkspaceScoped,
+        "notify plugins of editor save event",
+    ),
+    (
+        "plugins.ext.getLogs",
+        AgentPolicyTier::AutoAllow,
+        "read plugin execution logs",
+    ),
+    (
+        "crashReports.recordRendererError",
+        AgentPolicyTier::WorkspaceScoped,
+        "record renderer crash error",
+    ),
+    (
+        "crashReports.recordBreadcrumb",
+        AgentPolicyTier::WorkspaceScoped,
+        "record crash report breadcrumb",
+    ),
+    (
+        "crashReports.getLatestPending",
+        AgentPolicyTier::AutoAllow,
+        "read latest pending crash report",
+    ),
+    (
+        "crashReports.getLatestReport",
+        AgentPolicyTier::AutoAllow,
+        "read latest crash report",
+    ),
+    (
+        "crashReports.dismiss",
+        AgentPolicyTier::WorkspaceScoped,
+        "dismiss crash report banner",
+    ),
+    (
+        "crashReports.copyLatestDiagnostics",
+        AgentPolicyTier::WorkspaceScoped,
+        "export latest crash diagnostics summary",
+    ),
+    (
+        "crashReports.submit",
+        AgentPolicyTier::RequireHumanApproval,
+        "submit crash report externally",
+    ),
+    (
+        "crashReports.readProcessMemory",
+        AgentPolicyTier::AutoAllow,
+        "read process memory statistics",
+    ),
+    (
+        "crashReports.readHeapStatistics",
+        AgentPolicyTier::AutoAllow,
+        "read heap memory statistics",
+    ),
+    (
+        "diagnostics.ext.getStatus",
+        AgentPolicyTier::AutoAllow,
+        "read extended diagnostics status",
+    ),
+    (
+        "diagnostics.ext.collectBundle",
+        AgentPolicyTier::WorkspaceScoped,
+        "collect local diagnostics bundle",
+    ),
+    (
+        "diagnostics.ext.listBundles",
+        AgentPolicyTier::AutoAllow,
+        "list local diagnostics bundles",
+    ),
+    (
+        "diagnostics.ext.readBundle",
+        AgentPolicyTier::AutoAllow,
+        "read local diagnostics bundle",
+    ),
+    (
+        "diagnostics.ext.deleteBundle",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete local diagnostics bundle",
+    ),
+    (
+        "diagnostics.ext.submitReport",
+        AgentPolicyTier::RequireHumanApproval,
+        "submit diagnostics report externally",
+    ),
+    (
+        "diagnostics.ext.readProcessMemory",
+        AgentPolicyTier::AutoAllow,
+        "read diagnostics process memory",
+    ),
+    (
+        "diagnostics.ext.readHeapStatistics",
+        AgentPolicyTier::AutoAllow,
+        "read diagnostics heap statistics",
+    ),
+    (
+        "updater.ext.getVersion",
+        AgentPolicyTier::AutoAllow,
+        "read current application version",
+    ),
+    (
+        "updater.ext.getStatus",
+        AgentPolicyTier::AutoAllow,
+        "read updater status",
+    ),
+    (
+        "updater.ext.checkForUpdates",
+        AgentPolicyTier::AutoAllow,
+        "check for application updates",
+    ),
+    (
+        "updater.ext.listBuilds",
+        AgentPolicyTier::AutoAllow,
+        "list available release builds",
+    ),
+    (
+        "updater.ext.dismissAvailableUpdate",
+        AgentPolicyTier::WorkspaceScoped,
+        "dismiss available update notice",
+    ),
+    (
+        "updater.ext.dismissNudge",
+        AgentPolicyTier::WorkspaceScoped,
+        "dismiss update nudge",
+    ),
+    (
+        "updater.ext.snoozeRequiredUpdate",
+        AgentPolicyTier::WorkspaceScoped,
+        "snooze required update prompt",
+    ),
+    (
+        "updater.ext.getLinuxPackageInstallInstructions",
+        AgentPolicyTier::AutoAllow,
+        "read Linux package install instructions",
+    ),
+    (
+        "updater.ext.downloadUpdate",
+        AgentPolicyTier::RequireHumanApproval,
+        "download application update package",
+    ),
+    // --- Browser CDP Bridge (browser.cdp.*) ---
+    (
+        "browser.cdp.status",
+        AgentPolicyTier::AutoAllow,
+        "read browser CDP bridge status",
+    ),
+    (
+        "browser.cdp.detectBrowsers",
+        AgentPolicyTier::AutoAllow,
+        "detect local Chromium browsers",
+    ),
+    (
+        "browser.cdp.tabCreate",
+        AgentPolicyTier::WorkspaceScoped,
+        "create browser CDP tab",
+    ),
+    (
+        "browser.cdp.tabClose",
+        AgentPolicyTier::WorkspaceScoped,
+        "close browser CDP tab",
+    ),
+    (
+        "browser.cdp.tabShow",
+        AgentPolicyTier::WorkspaceScoped,
+        "focus browser CDP tab",
+    ),
+    (
+        "browser.cdp.listTabs",
+        AgentPolicyTier::AutoAllow,
+        "list open browser CDP tabs",
+    ),
+    (
+        "browser.cdp.goto",
+        AgentPolicyTier::WorkspaceScoped,
+        "navigate browser CDP tab to URL",
+    ),
+    (
+        "browser.cdp.reload",
+        AgentPolicyTier::WorkspaceScoped,
+        "reload browser CDP tab",
+    ),
+    (
+        "browser.cdp.stop",
+        AgentPolicyTier::WorkspaceScoped,
+        "stop browser CDP tab navigation",
+    ),
+    (
+        "browser.cdp.goBack",
+        AgentPolicyTier::WorkspaceScoped,
+        "navigate browser CDP tab back",
+    ),
+    (
+        "browser.cdp.goForward",
+        AgentPolicyTier::WorkspaceScoped,
+        "navigate browser CDP tab forward",
+    ),
+    (
+        "browser.cdp.eval",
+        AgentPolicyTier::WorkspaceScoped,
+        "evaluate JavaScript in browser CDP tab",
+    ),
+    (
+        "browser.cdp.mouseMove",
+        AgentPolicyTier::WorkspaceScoped,
+        "dispatch mouse move in browser CDP tab",
+    ),
+    (
+        "browser.cdp.mouseDown",
+        AgentPolicyTier::WorkspaceScoped,
+        "dispatch mouse down in browser CDP tab",
+    ),
+    (
+        "browser.cdp.mouseUp",
+        AgentPolicyTier::WorkspaceScoped,
+        "dispatch mouse up in browser CDP tab",
+    ),
+    (
+        "browser.cdp.mouseWheel",
+        AgentPolicyTier::WorkspaceScoped,
+        "dispatch mouse wheel in browser CDP tab",
+    ),
+    (
+        "browser.cdp.keypress",
+        AgentPolicyTier::WorkspaceScoped,
+        "dispatch keypress in browser CDP tab",
+    ),
+    (
+        "browser.cdp.keyboardInsertText",
+        AgentPolicyTier::WorkspaceScoped,
+        "insert text in browser CDP tab",
+    ),
+    (
+        "browser.cdp.zoom",
+        AgentPolicyTier::WorkspaceScoped,
+        "adjust browser CDP tab zoom",
+    ),
+    (
+        "browser.cdp.resize",
+        AgentPolicyTier::WorkspaceScoped,
+        "resize browser CDP viewport",
+    ),
+    (
+        "browser.cdp.siteDisplay",
+        AgentPolicyTier::AutoAllow,
+        "read browser CDP site display settings",
+    ),
+    (
+        "browser.cdp.setSiteColorScheme",
+        AgentPolicyTier::WorkspaceScoped,
+        "override browser CDP site color scheme",
+    ),
+    (
+        "browser.cdp.findInPage",
+        AgentPolicyTier::WorkspaceScoped,
+        "find text in browser CDP page",
+    ),
+    (
+        "browser.cdp.stopFindInPage",
+        AgentPolicyTier::WorkspaceScoped,
+        "stop find-in-page highlight in browser CDP tab",
+    ),
+    (
+        "browser.cdp.screencastStart",
+        AgentPolicyTier::WorkspaceScoped,
+        "start browser CDP screencast",
+    ),
+    (
+        "browser.cdp.screencastStop",
+        AgentPolicyTier::WorkspaceScoped,
+        "stop browser CDP screencast",
+    ),
+    (
+        "browser.cdp.screencastAck",
+        AgentPolicyTier::WorkspaceScoped,
+        "acknowledge browser CDP screencast frame",
+    ),
+    (
+        "browser.cdp.captureScreenshot",
+        AgentPolicyTier::AutoAllow,
+        "capture browser CDP screenshot",
+    ),
+    (
+        "browser.cdp.printPdf",
+        AgentPolicyTier::WorkspaceScoped,
+        "render browser CDP page to PDF",
+    ),
+    (
+        "browser.cdp.readPrintPdf",
+        AgentPolicyTier::AutoAllow,
+        "read rendered browser CDP PDF",
+    ),
+    (
+        "browser.cdp.releasePrintPdf",
+        AgentPolicyTier::WorkspaceScoped,
+        "release temporary browser CDP PDF",
+    ),
+    (
+        "browser.cdp.saveImage",
+        AgentPolicyTier::WorkspaceScoped,
+        "save browser CDP image",
+    ),
+    (
+        "browser.cdp.readImage",
+        AgentPolicyTier::AutoAllow,
+        "read saved browser CDP image",
+    ),
+    (
+        "browser.cdp.dropFiles",
+        AgentPolicyTier::WorkspaceScoped,
+        "drop files onto browser CDP page",
+    ),
+    (
+        "browser.cdp.grabAtPoint",
+        AgentPolicyTier::AutoAllow,
+        "inspect DOM element at coordinates in browser CDP tab",
+    ),
+    (
+        "browser.cdp.getCookies",
+        AgentPolicyTier::HardDeny,
+        "reading raw browser cookies is forbidden for AI agents",
+    ),
+    (
+        "browser.cdp.setCookies",
+        AgentPolicyTier::RequireHumanApproval,
+        "set cookies in browser CDP session",
+    ),
+    (
+        "browser.cdp.importCookies",
+        AgentPolicyTier::RequireHumanApproval,
+        "import cookies into browser CDP session",
+    ),
+    (
+        "browser.cdp.clearCookies",
+        AgentPolicyTier::RequireHumanApproval,
+        "clear cookies in browser CDP session",
+    ),
+    (
+        "browser.cdp.certificateProceed",
+        AgentPolicyTier::RequireHumanApproval,
+        "proceed past TLS certificate warning in browser CDP tab",
+    ),
+    (
+        "browser.cdp.addWordToDictionary",
+        AgentPolicyTier::WorkspaceScoped,
+        "add word to browser dictionary",
+    ),
+    (
+        "browser.cdp.replaceMisspelling",
+        AgentPolicyTier::WorkspaceScoped,
+        "replace misspelling in browser CDP tab",
+    ),
+    // --- SSH Hosts (ssh.ext.*) ---
+    (
+        "ssh.ext.getState",
+        AgentPolicyTier::AutoAllow,
+        "read SSH host connection state",
+    ),
+    (
+        "ssh.ext.listTargetSummaries",
+        AgentPolicyTier::AutoAllow,
+        "list SSH target summaries",
+    ),
+    (
+        "ssh.ext.listTargets",
+        AgentPolicyTier::AutoAllow,
+        "list SSH targets",
+    ),
+    (
+        "ssh.ext.listRemovedTargetLabels",
+        AgentPolicyTier::AutoAllow,
+        "list removed SSH target labels",
+    ),
+    (
+        "ssh.ext.addTarget",
+        AgentPolicyTier::RequireHumanApproval,
+        "add SSH target host",
+    ),
+    (
+        "ssh.ext.updateTarget",
+        AgentPolicyTier::RequireHumanApproval,
+        "update SSH target host",
+    ),
+    (
+        "ssh.ext.checkRemoveTarget",
+        AgentPolicyTier::AutoAllow,
+        "check dependencies before removing SSH target",
+    ),
+    (
+        "ssh.ext.removeTarget",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove SSH target host",
+    ),
+    (
+        "ssh.ext.importConfig",
+        AgentPolicyTier::RequireHumanApproval,
+        "import hosts from SSH config",
+    ),
+    (
+        "ssh.ext.listConfigHosts",
+        AgentPolicyTier::AutoAllow,
+        "list hosts in local SSH config",
+    ),
+    (
+        "ssh.ext.resolveConfigHost",
+        AgentPolicyTier::AutoAllow,
+        "resolve host parameters from SSH config",
+    ),
+    (
+        "ssh.ext.testConnection",
+        AgentPolicyTier::RequireHumanApproval,
+        "test SSH connection to remote host",
+    ),
+    (
+        "ssh.ext.connect",
+        AgentPolicyTier::RequireHumanApproval,
+        "open SSH connection to remote host",
+    ),
+    (
+        "ssh.ext.disconnect",
+        AgentPolicyTier::RequireHumanApproval,
+        "close SSH connection to remote host",
+    ),
+    (
+        "ssh.ext.browseDir",
+        AgentPolicyTier::RequireHumanApproval,
+        "browse remote SSH directory",
+    ),
+    (
+        "ssh.ext.addPortForward",
+        AgentPolicyTier::RequireHumanApproval,
+        "add SSH port forward",
+    ),
+    (
+        "ssh.ext.updatePortForward",
+        AgentPolicyTier::RequireHumanApproval,
+        "update SSH port forward",
+    ),
+    (
+        "ssh.ext.removePortForward",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove SSH port forward",
+    ),
+    (
+        "ssh.ext.ensurePortForward",
+        AgentPolicyTier::RequireHumanApproval,
+        "ensure SSH port forward is active",
+    ),
+    (
+        "ssh.ext.listPortForwards",
+        AgentPolicyTier::AutoAllow,
+        "list active SSH port forwards",
+    ),
+    (
+        "ssh.ext.listUnrestoredPortForwards",
+        AgentPolicyTier::AutoAllow,
+        "list unrestored SSH port forwards",
+    ),
+    (
+        "ssh.ext.removeSavedPortForward",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove saved SSH port forward",
+    ),
+    (
+        "ssh.ext.listDetectedPorts",
+        AgentPolicyTier::AutoAllow,
+        "list detected remote SSH ports",
+    ),
+    (
+        "ssh.ext.needsPassphrasePrompt",
+        AgentPolicyTier::AutoAllow,
+        "check whether SSH key requires passphrase prompt",
+    ),
+    (
+        "ssh.ext.submitCredential",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may submit SSH credentials or passphrases",
+    ),
+    // --- Issue Trackers (jira.ext.*, gitlab.ext.*, bitbucket.ext.*) ---
+    (
+        "jira.ext.connect",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may connect Jira credentials",
+    ),
+    (
+        "jira.ext.disconnect",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may disconnect Jira credentials",
+    ),
+    (
+        "jira.ext.status",
+        AgentPolicyTier::AutoAllow,
+        "read Jira connection status",
+    ),
+    (
+        "jira.ext.readStatus",
+        AgentPolicyTier::AutoAllow,
+        "read Jira connection status",
+    ),
+    (
+        "jira.ext.testConnection",
+        AgentPolicyTier::AutoAllow,
+        "test configured Jira connection",
+    ),
+    (
+        "jira.ext.selectSite",
+        AgentPolicyTier::WorkspaceScoped,
+        "select active Jira site",
+    ),
+    (
+        "jira.ext.listProjects",
+        AgentPolicyTier::AutoAllow,
+        "list Jira projects",
+    ),
+    (
+        "jira.ext.listIssues",
+        AgentPolicyTier::AutoAllow,
+        "list Jira issues",
+    ),
+    (
+        "jira.ext.searchIssues",
+        AgentPolicyTier::AutoAllow,
+        "search Jira issues",
+    ),
+    (
+        "jira.ext.getIssue",
+        AgentPolicyTier::AutoAllow,
+        "read Jira issue details",
+    ),
+    (
+        "jira.ext.issueComments",
+        AgentPolicyTier::AutoAllow,
+        "read Jira issue comments",
+    ),
+    (
+        "jira.ext.createIssue",
+        AgentPolicyTier::RequireHumanApproval,
+        "create Jira issue",
+    ),
+    (
+        "jira.ext.updateIssue",
+        AgentPolicyTier::RequireHumanApproval,
+        "update Jira issue",
+    ),
+    (
+        "jira.ext.addIssueComment",
+        AgentPolicyTier::RequireHumanApproval,
+        "add Jira issue comment",
+    ),
+    (
+        "jira.ext.listTransitions",
+        AgentPolicyTier::AutoAllow,
+        "list Jira issue transitions",
+    ),
+    (
+        "jira.ext.listIssueTypes",
+        AgentPolicyTier::AutoAllow,
+        "list Jira issue types",
+    ),
+    (
+        "jira.ext.listPriorities",
+        AgentPolicyTier::AutoAllow,
+        "list Jira priorities",
+    ),
+    (
+        "jira.ext.listAssignableUsers",
+        AgentPolicyTier::AutoAllow,
+        "list assignable Jira users",
+    ),
+    (
+        "jira.ext.searchUsers",
+        AgentPolicyTier::AutoAllow,
+        "search Jira users",
+    ),
+    (
+        "jira.ext.listCreateFields",
+        AgentPolicyTier::AutoAllow,
+        "list Jira create issue fields",
+    ),
+    (
+        "jira.ext.listFavouriteFilters",
+        AgentPolicyTier::AutoAllow,
+        "list favourite Jira filters",
+    ),
+    (
+        "jira.ext.getProjectStatusOrder",
+        AgentPolicyTier::AutoAllow,
+        "read Jira project status order",
+    ),
+    (
+        "jira.ext.lookupIssueSummary",
+        AgentPolicyTier::AutoAllow,
+        "look up cached Jira issue summary",
+    ),
+    (
+        "jira.ext.generateIssueSummary",
+        AgentPolicyTier::WorkspaceScoped,
+        "generate Jira issue summary",
+    ),
+    (
+        "jira.ext.cancelGenerateIssueSummary",
+        AgentPolicyTier::WorkspaceScoped,
+        "cancel Jira issue summary generation",
+    ),
+    (
+        "jira.ext.getQuickFilters",
+        AgentPolicyTier::AutoAllow,
+        "read Jira quick filters",
+    ),
+    (
+        "jira.ext.setQuickFilters",
+        AgentPolicyTier::WorkspaceScoped,
+        "update Jira quick filters",
+    ),
+    (
+        "jira.ext.getSavedFilters",
+        AgentPolicyTier::AutoAllow,
+        "read Jira saved filters",
+    ),
+    (
+        "jira.ext.mutateSavedFilters",
+        AgentPolicyTier::WorkspaceScoped,
+        "update Jira saved filters",
+    ),
+    (
+        "gitlab.ext.connect",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may connect GitLab credentials",
+    ),
+    (
+        "gitlab.ext.disconnect",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may disconnect GitLab credentials",
+    ),
+    (
+        "gitlab.ext.status",
+        AgentPolicyTier::AutoAllow,
+        "read GitLab connection status",
+    ),
+    (
+        "gitlab.ext.diagnoseAuth",
+        AgentPolicyTier::AutoAllow,
+        "diagnose GitLab authentication status",
+    ),
+    (
+        "gitlab.ext.viewer",
+        AgentPolicyTier::AutoAllow,
+        "read authenticated GitLab viewer",
+    ),
+    (
+        "gitlab.ext.rateLimit",
+        AgentPolicyTier::AutoAllow,
+        "read GitLab API rate limit status",
+    ),
+    (
+        "gitlab.ext.projectSlug",
+        AgentPolicyTier::AutoAllow,
+        "resolve GitLab project slug",
+    ),
+    (
+        "gitlab.ext.mrForBranch",
+        AgentPolicyTier::AutoAllow,
+        "look up GitLab merge request for branch",
+    ),
+    (
+        "gitlab.ext.getMR",
+        AgentPolicyTier::AutoAllow,
+        "read GitLab merge request details",
+    ),
+    (
+        "gitlab.ext.listMRs",
+        AgentPolicyTier::AutoAllow,
+        "list GitLab merge requests",
+    ),
+    (
+        "gitlab.ext.listWorkItems",
+        AgentPolicyTier::AutoAllow,
+        "list GitLab work items",
+    ),
+    (
+        "gitlab.ext.updateMR",
+        AgentPolicyTier::RequireHumanApproval,
+        "update GitLab merge request",
+    ),
+    (
+        "gitlab.ext.updateMRState",
+        AgentPolicyTier::RequireHumanApproval,
+        "change GitLab merge request state",
+    ),
+    (
+        "gitlab.ext.mergeMR",
+        AgentPolicyTier::RequireHumanApproval,
+        "merge GitLab merge request",
+    ),
+    (
+        "gitlab.ext.addMRComment",
+        AgentPolicyTier::RequireHumanApproval,
+        "add comment on GitLab merge request",
+    ),
+    (
+        "gitlab.ext.listIssues",
+        AgentPolicyTier::AutoAllow,
+        "list GitLab issues",
+    ),
+    (
+        "gitlab.ext.createIssue",
+        AgentPolicyTier::RequireHumanApproval,
+        "create GitLab issue",
+    ),
+    (
+        "gitlab.ext.updateIssue",
+        AgentPolicyTier::RequireHumanApproval,
+        "update GitLab issue",
+    ),
+    (
+        "gitlab.ext.addIssueComment",
+        AgentPolicyTier::RequireHumanApproval,
+        "add comment on GitLab issue",
+    ),
+    (
+        "gitlab.ext.listLabels",
+        AgentPolicyTier::AutoAllow,
+        "list GitLab project labels",
+    ),
+    (
+        "gitlab.ext.listAssignableUsers",
+        AgentPolicyTier::AutoAllow,
+        "list assignable GitLab project users",
+    ),
+    (
+        "gitlab.ext.todos",
+        AgentPolicyTier::AutoAllow,
+        "list GitLab todos",
+    ),
+    (
+        "gitlab.ext.workItemDetails",
+        AgentPolicyTier::AutoAllow,
+        "read GitLab work item details",
+    ),
+    (
+        "gitlab.ext.jobTrace",
+        AgentPolicyTier::AutoAllow,
+        "read GitLab CI job trace",
+    ),
+    (
+        "gitlab.ext.retryJob",
+        AgentPolicyTier::RequireHumanApproval,
+        "retry GitLab CI job",
+    ),
+    (
+        "bitbucket.ext.connect",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may connect Bitbucket credentials",
+    ),
+    (
+        "bitbucket.ext.disconnect",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may disconnect Bitbucket credentials",
+    ),
+    (
+        "bitbucket.ext.status",
+        AgentPolicyTier::AutoAllow,
+        "read Bitbucket connection status",
+    ),
+    (
+        "bitbucket.ext.listPRs",
+        AgentPolicyTier::AutoAllow,
+        "list Bitbucket pull requests",
+    ),
+    // --- Voice, Emulator, Google OAuth, Python Notebook & Desktop Extras ---
+    (
+        "speech.ext.getCatalog",
+        AgentPolicyTier::AutoAllow,
+        "read speech dictation provider catalog",
+    ),
+    (
+        "speech.ext.saveOpenAiApiKey",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may save OpenAI dictation API key",
+    ),
+    (
+        "speech.ext.clearOpenAiApiKey",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may clear OpenAI dictation API key",
+    ),
+    (
+        "speech.ext.saveOpenAiCompatibleProvider",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may save OpenAI-compatible dictation provider credentials",
+    ),
+    (
+        "speech.ext.clearOpenAiCompatibleProvider",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may clear OpenAI-compatible dictation provider credentials",
+    ),
+    (
+        "speech.ext.startDictation",
+        AgentPolicyTier::WorkspaceScoped,
+        "start voice dictation session",
+    ),
+    (
+        "speech.ext.feedAudio",
+        AgentPolicyTier::WorkspaceScoped,
+        "feed audio chunk into voice dictation session",
+    ),
+    (
+        "speech.ext.finishDictation",
+        AgentPolicyTier::WorkspaceScoped,
+        "finish voice dictation session",
+    ),
+    (
+        "speech.ext.cancelDictation",
+        AgentPolicyTier::WorkspaceScoped,
+        "cancel voice dictation session",
+    ),
+    (
+        "speech.ext.cleanUpDictation",
+        AgentPolicyTier::AutoAllow,
+        "clean up dictated transcript text",
+    ),
+    (
+        "emulator.ext.availability",
+        AgentPolicyTier::AutoAllow,
+        "check mobile emulator availability",
+    ),
+    (
+        "emulator.ext.attach",
+        AgentPolicyTier::WorkspaceScoped,
+        "attach mobile emulator session",
+    ),
+    (
+        "emulator.ext.captureFrame",
+        AgentPolicyTier::AutoAllow,
+        "capture mobile emulator frame",
+    ),
+    (
+        "emulator.ext.sendTouch",
+        AgentPolicyTier::WorkspaceScoped,
+        "send touch input to mobile emulator",
+    ),
+    (
+        "emulator.ext.syncKeyboardLayout",
+        AgentPolicyTier::WorkspaceScoped,
+        "sync mobile emulator keyboard layout",
+    ),
+    (
+        "emulator.ext.shutdown",
+        AgentPolicyTier::WorkspaceScoped,
+        "shutdown mobile emulator session",
+    ),
+    (
+        "google.ext.status",
+        AgentPolicyTier::AutoAllow,
+        "read Google OAuth connection status",
+    ),
+    (
+        "google.ext.client.import",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may import Google OAuth client secrets",
+    ),
+    (
+        "google.ext.client.export",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may export Google OAuth client configuration",
+    ),
+    (
+        "google.ext.default.set",
+        AgentPolicyTier::RequireHumanApproval,
+        "set default Google OAuth account",
+    ),
+    (
+        "google.ext.signIn.start",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may start Google OAuth sign-in",
+    ),
+    (
+        "google.ext.signIn.wait",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may wait on Google OAuth sign-in",
+    ),
+    (
+        "google.ext.signIn.cancel",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may cancel Google OAuth sign-in",
+    ),
+    (
+        "google.ext.finishSignIn",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may complete Google OAuth sign-in",
+    ),
+    (
+        "google.ext.disconnect",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may disconnect Google OAuth account",
+    ),
+    (
+        "google.ext.findDownloadedKey",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may scan for downloaded Google OAuth client keys",
+    ),
+    (
+        "notebook.ext.listPythonEnvironments",
+        AgentPolicyTier::AutoAllow,
+        "list discovered Python environments",
+    ),
+    (
+        "notebook.ext.describePython",
+        AgentPolicyTier::AutoAllow,
+        "inspect Python interpreter details",
+    ),
+    (
+        "notebook.ext.startKernel",
+        AgentPolicyTier::WorkspaceScoped,
+        "start Python notebook kernel",
+    ),
+    (
+        "notebook.ext.execute",
+        AgentPolicyTier::WorkspaceScoped,
+        "execute cell in Python notebook kernel",
+    ),
+    (
+        "notebook.ext.interrupt",
+        AgentPolicyTier::WorkspaceScoped,
+        "interrupt Python notebook kernel",
+    ),
+    (
+        "notebook.ext.shutdownKernel",
+        AgentPolicyTier::WorkspaceScoped,
+        "shutdown Python notebook kernel",
+    ),
+    (
+        "extras.hooks.check",
+        AgentPolicyTier::AutoAllow,
+        "check workspace setup hooks",
+    ),
+    (
+        "extras.hooks.inspectSetupScriptImports",
+        AgentPolicyTier::AutoAllow,
+        "inspect imports in workspace setup script",
+    ),
+    (
+        "extras.hooks.readIssueCommand",
+        AgentPolicyTier::AutoAllow,
+        "read configured issue command hook",
+    ),
+    (
+        "extras.hooks.writeIssueCommand",
+        AgentPolicyTier::RequireHumanApproval,
+        "write issue command hook",
+    ),
+    (
+        "extras.hooks.runApprovedSetup",
+        AgentPolicyTier::HardDeny,
+        "only HumanUi may execute approved workspace setup scripts",
+    ),
+    (
+        "extras.docPreview.mintGrant",
+        AgentPolicyTier::WorkspaceScoped,
+        "mint document preview grant",
+    ),
+    (
+        "extras.docPreview.authorizeDirectory",
+        AgentPolicyTier::RequireHumanApproval,
+        "authorize directory for document preview",
+    ),
+    (
+        "extras.docPreview.revokeGrant",
+        AgentPolicyTier::WorkspaceScoped,
+        "revoke document preview grant",
+    ),
+    (
+        "extras.export.htmlToPdf",
+        AgentPolicyTier::WorkspaceScoped,
+        "export HTML content to PDF",
+    ),
+    (
+        "extras.pet.read",
+        AgentPolicyTier::AutoAllow,
+        "read desktop pet configuration",
+    ),
+    (
+        "extras.pet.import",
+        AgentPolicyTier::RequireHumanApproval,
+        "import custom desktop pet bundle",
+    ),
+    (
+        "extras.pet.delete",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete custom desktop pet bundle",
+    ),
+    (
+        "extras.appIcon.importCustom",
+        AgentPolicyTier::RequireHumanApproval,
+        "import custom application icon",
+    ),
+    (
+        "extras.appIcon.readCustomPreview",
+        AgentPolicyTier::AutoAllow,
+        "read custom application icon preview",
+    ),
+    (
+        "extras.appIcon.removeCustom",
+        AgentPolicyTier::RequireHumanApproval,
+        "remove custom application icon",
+    ),
+    (
+        "extras.permissions.developerStatus",
+        AgentPolicyTier::AutoAllow,
+        "read OS developer permission status",
+    ),
+    (
+        "extras.permissions.computerUseStatus",
+        AgentPolicyTier::AutoAllow,
+        "read OS computer-use permission status",
+    ),
+    (
+        "extras.permissions.testLocalNetwork",
+        AgentPolicyTier::AutoAllow,
+        "test local network permission availability",
+    ),
+    (
+        "extras.feedback.submit",
+        AgentPolicyTier::RequireHumanApproval,
+        "submit user feedback",
+    ),
+    (
+        "extras.shells.status",
+        AgentPolicyTier::AutoAllow,
+        "read available login shells status",
+    ),
+    (
+        "extras.repo.baseRefDefault",
+        AgentPolicyTier::AutoAllow,
+        "resolve default base ref for repository",
+    ),
+    (
+        "extras.repo.checkCloneTarget",
+        AgentPolicyTier::AutoAllow,
+        "validate repository clone target path",
+    ),
+    (
+        "extras.repo.show",
+        AgentPolicyTier::AutoAllow,
+        "read git show object details",
+    ),
+    (
+        "extras.worktree.adoptProvisionedRoot",
+        AgentPolicyTier::RequireHumanApproval,
+        "adopt provisioned worktree root",
+    ),
+    (
+        "extras.worktree.prefetchCreateBase",
+        AgentPolicyTier::WorkspaceScoped,
+        "prefetch base ref for worktree creation",
+    ),
+    (
+        "extras.worktree.previewNestedRemoval",
+        AgentPolicyTier::AutoAllow,
+        "preview nested worktree removal",
+    ),
+    (
+        "extras.worktree.resolveCallerParent",
+        AgentPolicyTier::AutoAllow,
+        "resolve caller parent worktree",
+    ),
+    (
+        "extras.worktree.resolvePrBase",
+        AgentPolicyTier::AutoAllow,
+        "resolve PR base branch for worktree",
+    ),
+    (
+        "extras.worktree.teardownMissingTerminals",
+        AgentPolicyTier::WorkspaceScoped,
+        "clean up orphaned worktree terminals",
+    ),
+    (
+        "extras.project.checkSecretsReadiness",
+        AgentPolicyTier::AutoAllow,
+        "check project secrets readiness",
+    ),
+    (
+        "extras.projectHostSetup.list",
+        AgentPolicyTier::AutoAllow,
+        "list project host setup profiles",
+    ),
+    (
+        "extras.projectHostSetup.create",
+        AgentPolicyTier::RequireHumanApproval,
+        "create project host setup profile",
+    ),
+    (
+        "extras.projectHostSetup.update",
+        AgentPolicyTier::RequireHumanApproval,
+        "update project host setup profile",
+    ),
+    (
+        "extras.projectHostSetup.delete",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete project host setup profile",
+    ),
+    (
+        "extras.projectHostSetup.setupExistingFolder",
+        AgentPolicyTier::RequireHumanApproval,
+        "initialize project host setup on existing folder",
+    ),
+    (
+        "extras.workspaceCleanup.codexHistoryDiskUsage",
+        AgentPolicyTier::AutoAllow,
+        "measure Codex history disk usage",
+    ),
+    (
+        "extras.workspaceCleanup.releaseCodexHistoryDiskUsage",
+        AgentPolicyTier::RequireHumanApproval,
+        "delete Codex history files to reclaim disk space",
+    ),
+    (
+        "extras.settings.mutateNativeChatSessionOptions",
+        AgentPolicyTier::WorkspaceScoped,
+        "update native chat session options",
+    ),
+    (
+        "extras.sidebarInputs.reportView",
+        AgentPolicyTier::WorkspaceScoped,
+        "report sidebar input view state",
+    ),
 ];
 
 /// Classify an RPC call for an AI / external caller.
@@ -2806,5 +4986,95 @@ mod tests {
                 .consume_approval_grant(&grant_id, "vault.cli.add", &hash)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn all_modular_rpc_methods_are_classified_and_no_duplicates_exist() {
+        let mut seen = std::collections::HashSet::new();
+        for &(method, _, _) in STATIC_RPC_POLICY_TABLE {
+            assert!(
+                seen.insert(method),
+                "duplicate entry '{method}' in STATIC_RPC_POLICY_TABLE"
+            );
+        }
+
+        let modular_tables: &[(&str, &[&str])] = &[
+            ("ai_vault", crate::ai_vault::AI_VAULT_RPC_METHODS),
+            (
+                "browser_bridge",
+                crate::browser_bridge::BROWSER_CDP_RPC_METHODS,
+            ),
+            (
+                "chat_advanced",
+                crate::chat_advanced::CHAT_ADVANCED_RPC_METHODS,
+            ),
+            (
+                "issue_trackers",
+                crate::issue_trackers::ISSUE_TRACKERS_RPC_METHODS,
+            ),
+            (
+                "orchestration_bridge",
+                crate::orchestration::ORCHESTRATION_BRIDGE_RPC_METHODS,
+            ),
+            (
+                "plugins_diagnostics",
+                crate::plugins_diagnostics::PLUGINS_DIAG_UPDATER_RPC_METHODS,
+            ),
+            ("ssh_hosts", crate::ssh_hosts::SSH_HOSTS_RPC_METHODS),
+            (
+                "terminal_extended",
+                crate::terminal_extended::TERMINAL_EXTENDED_RPC_METHODS,
+            ),
+            (
+                "voice_emulator_extras",
+                crate::voice_emulator_extras::VOICE_EMULATOR_EXTRAS_RPC_METHODS,
+            ),
+        ];
+
+        for (table_name, methods) in modular_tables {
+            for &m in *methods {
+                assert!(
+                    seen.contains(m),
+                    "modular RPC '{m}' from {table_name} is missing from STATIC_RPC_POLICY_TABLE"
+                );
+            }
+        }
+
+        for sensitive in [
+            "vault.cli.delete",
+            "vault.cli.update",
+            "vault.cli.resync",
+            "vault.apikey.reveal",
+            "vault.apikey.update",
+            "policy.shield.updateConfig",
+            "accounts.bridge.add",
+            "accounts.bridge.reauth",
+            "accounts.bridge.remove",
+            "accounts.bridge.saveProviderCredential",
+            "accounts.bridge.clearProviderCredential",
+            "jira.ext.connect",
+            "jira.ext.disconnect",
+            "gitlab.ext.connect",
+            "gitlab.ext.disconnect",
+            "bitbucket.ext.connect",
+            "bitbucket.ext.disconnect",
+            "google.ext.client.import",
+            "google.ext.client.export",
+            "speech.ext.saveOpenAiApiKey",
+            "speech.ext.clearOpenAiApiKey",
+            "ssh.ext.submitCredential",
+            "extras.hooks.runApprovedSetup",
+            "browser.cdp.getCookies",
+            "chat.respondApproval",
+            "chat.respondQuestion",
+            "orchestration.approvalAnswer",
+        ] {
+            let dec = classify_rpc_policy(sensitive, &json!({}));
+            assert_eq!(
+                dec.tier,
+                AgentPolicyTier::HardDeny,
+                "sensitive method '{sensitive}' must be HardDeny"
+            );
+        }
     }
 }

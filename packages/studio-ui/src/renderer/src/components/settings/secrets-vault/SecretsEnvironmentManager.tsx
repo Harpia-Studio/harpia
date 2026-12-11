@@ -16,8 +16,15 @@ import {
 } from '../repository/project/ImportDotenvSecretsDialog'
 import { applyGlobalDotenvImportBatch } from '../repository/project/import-dotenv-global-action'
 import { applyDotenvImportBatch } from '../repository/project/import-dotenv-secrets-action'
-import { BulkEnvImportDialog } from './BulkEnvImportDialog'
-import { ProjectSecretsAccordionCard, buildRowsFromScope } from './ProjectSecretsAccordionCard'
+import {
+  BulkEnvImportDialog,
+  type BulkEnvImportCompletedMeta
+} from './BulkEnvImportDialog'
+import {
+  ProjectSecretsAccordionCard,
+  buildRowsFromScope,
+  mergeDeclarationsWithBindings
+} from './ProjectSecretsAccordionCard'
 import { SecretsScopeGroupCard, type SecretsBulkAction } from './SecretsScopeGroupCard'
 import { runSerializedScope } from './global-secrets-mutations'
 import {
@@ -83,7 +90,10 @@ export function SecretsEnvironmentManager(): React.JSX.Element {
 
   const populatedProjectEntries = useMemo(
     () =>
-      projectEntries.filter(({ project }) => {
+      projectEntries.filter(({ project, bindings }) => {
+        if (bindings.length > 0) {
+          return true
+        }
         const cfg = project.config
         if (!cfg) {
           return false
@@ -104,12 +114,26 @@ export function SecretsEnvironmentManager(): React.JSX.Element {
       return []
     }
     const bindingKeys = new Set(globalSnapshot.bindings.map((b) => b.name))
+    const mergedDeclarations = mergeDeclarationsWithBindings(
+      globalSnapshot.secretDeclarations,
+      globalSnapshot.bindings
+    )
     return buildRowsFromScope({
-      declarations: globalSnapshot.secretDeclarations,
+      declarations: mergedDeclarations,
       envVars: globalSnapshot.envVars,
       bindingKeys
     })
   }, [globalSnapshot])
+
+  const handleBulkImported = useCallback(
+    async (meta?: BulkEnvImportCompletedMeta): Promise<void> => {
+      if (meta?.projectId && (meta.scope === 'project' || meta.scope === 'folder')) {
+        setExpandedProjects((prev) => new Set(prev).add(meta.projectId!))
+      }
+      await reload()
+    },
+    [reload]
+  )
 
   const handleImport = async (batch: DotenvImportBatch): Promise<void> => {
     if (batch.scope === 'global') {
@@ -304,7 +328,7 @@ export function SecretsEnvironmentManager(): React.JSX.Element {
           open={bulkImportOpen}
           onOpenChange={setBulkImportOpen}
           projects={projects}
-          onImported={reload}
+          onImported={handleBulkImported}
         />
       ) : null}
     </div>

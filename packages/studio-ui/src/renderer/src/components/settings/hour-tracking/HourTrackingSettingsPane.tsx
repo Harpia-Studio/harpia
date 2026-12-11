@@ -3,13 +3,18 @@ import { Clock } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/class-names'
 import { useTranslate } from '@/i18n/use-translate'
-import { useWakaTimeHostStatusEntry } from '@/runtime/wakatime/wakatime-status-store'
+import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
+import {
+  setWakaTimeHostStatusSnapshot,
+  useWakaTimeHostStatusEntry
+} from '@/runtime/wakatime/wakatime-status-store'
 import { errorMessage } from '../../../../../shared/errors/error-message'
 import type { GlobalSettings } from '../../../../../shared/settings/global-settings-types'
 import {
   getDefaultWakaTimeSettings,
   normalizeWakaTimeSettings,
-  type WakaTimeSettings
+  type WakaTimeSettings,
+  type WakaTimeStatusSnapshot
 } from '../../../../../shared/wakatime/wakatime-types'
 import type { SettingsHostScope } from '../host-scope/settings-host-scope'
 import {
@@ -21,6 +26,45 @@ import {
 } from '../host-scope/use-host-setting'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
 import { WakaTimeSettingsPane } from '../wakatime/WakaTimeSettingsPane'
+
+type WakaTimeApiWithRelay = NonNullable<typeof window.api.wakatime> & {
+  setRelayConfig?: (config: Record<string, unknown>) => Promise<WakaTimeStatusSnapshot | null>
+}
+
+function didRelaySettingsChange(prev: WakaTimeSettings, next: WakaTimeSettings): boolean {
+  if (
+    prev.relayModeEnabled !== next.relayModeEnabled ||
+    prev.relayTargetMode !== next.relayTargetMode ||
+    prev.relayIntervalSeconds !== next.relayIntervalSeconds ||
+    prev.relayProjects.length !== next.relayProjects.length ||
+    prev.relayPrimaryProjects.length !== next.relayPrimaryProjects.length
+  ) {
+    return true
+  }
+  return (
+    prev.relayProjects.some((p, i) => p !== next.relayProjects[i]) ||
+    prev.relayPrimaryProjects.some((p, i) => p !== next.relayPrimaryProjects[i])
+  )
+}
+
+function buildRelayConfigPayload(next: WakaTimeSettings): Record<string, unknown> {
+  const primaryProjectWeights: Record<string, number> = {}
+  if (next.relayTargetMode === 'selected') {
+    for (const name of next.relayPrimaryProjects) {
+      const trimmed = name.trim()
+      if (trimmed) {
+        primaryProjectWeights[trimmed] = 8
+      }
+    }
+  }
+  return {
+    enabled: next.relayModeEnabled,
+    intervalSeconds: Math.max(30, Math.min(3600, Math.round(next.relayIntervalSeconds))),
+    organicRotation: true,
+    selectedProjects: next.relayTargetMode === 'selected' ? [...next.relayProjects] : [],
+    primaryProjectWeights
+  }
+}
 
 export type HourTrackingProviderId = 'wakatime'
 
@@ -88,10 +132,35 @@ export function HourTrackingSettingsPane({
     getDefaultWakaTimeSettings()
   )
 
+  const syncRelayToRuntime = async (next: WakaTimeSettings): Promise<void> => {
+    const config = buildRelayConfigPayload(next)
+    try {
+      const wakaApi = window.api.wakatime as WakaTimeApiWithRelay | undefined
+      const snapshot =
+        hostScope.target.kind === 'local' && typeof wakaApi?.setRelayConfig === 'function'
+          ? await wakaApi.setRelayConfig(config)
+          : await callRuntimeRpc<WakaTimeStatusSnapshot | null>(
+              hostScope.target,
+              'wakatime.setRelayConfig',
+              { config },
+              { timeoutMs: 15_000 }
+            )
+      if (snapshot) {
+        setWakaTimeHostStatusSnapshot(hostScope.target, snapshot)
+      }
+    } catch (error) {
+      console.warn('Failed to push WakaTime relay config:', error)
+    }
+  }
+
   const updateWakaTime = async (next: WakaTimeSettings): Promise<boolean> => {
+    const relayChanged = didRelaySettingsChange(wakaSettings, next)
     if (hostScope.target.kind === 'local') {
       try {
         await updateSettings({ wakatime: next })
+        if (relayChanged) {
+          void syncRelayToRuntime(next)
+        }
         return true
       } catch (error) {
         console.error('Failed to update WakaTime settings:', error)
@@ -108,6 +177,9 @@ export function HourTrackingSettingsPane({
     await remoteWakaSetting.update({ wakatime: next }, next, () => {
       ok = false
     })
+    if (ok && relayChanged) {
+      void syncRelayToRuntime(next)
+    }
     return ok
   }
 

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use harpia_protocol::{
@@ -146,6 +146,209 @@ pub struct LinearStatusResult {
     pub auth_mode: String,
     pub viewer_name: Option<String>,
     pub viewer_email: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinearAttributeFilter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+}
+
+const LINEAR_ISSUE_FIELDS: &str = "
+  id
+  identifier
+  title
+  description
+  priority
+  priorityLabel
+  dueDate
+  url
+  branchName
+  createdAt
+  updatedAt
+  completedAt
+  canceledAt
+  state { id name color type position }
+  team { id key name }
+  assignee { id name displayName email avatarUrl }
+  creator { id name displayName email avatarUrl }
+  project { id name color state }
+  labels(first: 25) { nodes { id name color } }
+";
+
+const LINEAR_PROJECT_FIELDS: &str = "
+  id
+  name
+  description
+  state
+  progress
+  startDate
+  targetDate
+  color
+  icon
+  url
+  createdAt
+  updatedAt
+  lead { id name displayName email }
+  teams(first: 20) { nodes { id key name } }
+";
+
+const LINEAR_CUSTOM_VIEW_FIELDS: &str = "
+  id
+  name
+  description
+  icon
+  color
+  shared
+  modelName
+  createdAt
+  updatedAt
+  creator { id name displayName email }
+  team { id key name }
+";
+
+fn build_linear_issue_filter(
+    team_id: Option<&str>,
+    state_id: Option<&str>,
+    query: Option<&str>,
+    filter_preset: Option<&str>,
+    attribute_filter: Option<&LinearAttributeFilter>,
+) -> Result<serde_json::Map<String, serde_json::Value>, ConnectorError> {
+    let mut filter = serde_json::Map::new();
+    let mut and_clauses: Vec<serde_json::Value> = Vec::new();
+
+    let eff_team = team_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            attribute_filter
+                .and_then(|a| a.team_id.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    if let Some(tid) = eff_team {
+        filter.insert(
+            "team".to_owned(),
+            serde_json::json!({ "id": { "eq": tid } }),
+        );
+    }
+
+    let eff_state = state_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            attribute_filter
+                .and_then(|a| a.state_id.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    if let Some(sid) = eff_state {
+        and_clauses.push(serde_json::json!({ "state": { "id": { "eq": sid } } }));
+    }
+
+    if let Some(preset_raw) = filter_preset.map(str::trim).filter(|s| !s.is_empty()) {
+        match preset_raw.to_ascii_lowercase().as_str() {
+            "assigned" => {
+                and_clauses.push(serde_json::json!({ "assignee": { "isMe": { "eq": true } } }));
+            }
+            "created" => {
+                and_clauses.push(serde_json::json!({ "creator": { "isMe": { "eq": true } } }));
+            }
+            "completed" => {
+                and_clauses.push(serde_json::json!({ "state": { "type": { "eq": "completed" } } }));
+            }
+            "active" => {
+                and_clauses.push(serde_json::json!({
+                    "state": { "type": { "nin": ["completed", "canceled"] } }
+                }));
+            }
+            "all" => {}
+            other => {
+                return Err(ConnectorError::InvalidInput(format!(
+                    "unsupported Linear issue filter preset '{other}'"
+                )));
+            }
+        }
+    }
+
+    if let Some(attr) = attribute_filter {
+        if let Some(p) = attr.priority {
+            if !(0..=4).contains(&p) {
+                return Err(ConnectorError::InvalidInput(
+                    "priority must be between 0 and 4".to_owned(),
+                ));
+            }
+            filter.insert("priority".to_owned(), serde_json::json!({ "eq": p }));
+        }
+        if let Some(lid) = attr
+            .label_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            and_clauses.push(serde_json::json!({ "labels": { "id": { "eq": lid } } }));
+        }
+        if let Some(lname) = attr
+            .label_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            and_clauses
+                .push(serde_json::json!({ "labels": { "name": { "eqIgnoreCase": lname } } }));
+        }
+        if let Some(aid) = attr
+            .assignee_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if aid.eq_ignore_ascii_case("unassigned") || aid.eq_ignore_ascii_case("null") {
+                and_clauses.push(serde_json::json!({ "assignee": { "null": true } }));
+            } else {
+                and_clauses.push(serde_json::json!({ "assignee": { "id": { "eq": aid } } }));
+            }
+        }
+        if let Some(pid) = attr
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            filter.insert(
+                "project".to_owned(),
+                serde_json::json!({ "id": { "eq": pid } }),
+            );
+        }
+    }
+
+    if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
+        and_clauses.push(serde_json::json!({
+            "or": [
+                { "title": { "containsIgnoreCase": q } },
+                { "description": { "containsIgnoreCase": q } }
+            ]
+        }));
+    }
+
+    if !and_clauses.is_empty() {
+        filter.insert("and".to_owned(), serde_json::Value::Array(and_clauses));
+    }
+
+    Ok(filter)
 }
 
 struct WakaTimeStateRow {
@@ -1248,7 +1451,7 @@ impl ConnectorStore {
     ) -> Result<WakaTimeStatus, ConnectorError> {
         cfg.interval_seconds = cfg
             .interval_seconds
-            .max(u64::from(WAKATIME_MIN_INTERVAL_SECS));
+            .clamp(u64::from(WAKATIME_MIN_INTERVAL_SECS), 3600);
         cfg.selected_projects = normalize_project_list(cfg.selected_projects);
         let mut clean_weights = BTreeMap::new();
         for (k, v) in cfg.primary_project_weights {
@@ -1375,6 +1578,19 @@ impl ConnectorStore {
         state.relay_tick = state.relay_tick.wrapping_add(1);
         Self::save_wakatime_state_locked(&conn, &state)?;
         Ok(chosen_owned)
+    }
+
+    /// Runs a single WakaTime relay scheduler cycle: when relay mode is enabled and not paused,
+    /// picks the next weighted project, queues a relay heartbeat, and flushes pending heartbeats.
+    pub fn run_wakatime_relay_tick(&self) -> Result<Option<String>, ConnectorError> {
+        let Some(project) = self.wakatime_pick_next_relay_project()? else {
+            return Ok(None);
+        };
+        self.record_wakatime_heartbeat(&project, "relay-session", "relay")?;
+        if let Err(err) = self.wakatime_flush() {
+            tracing::warn!("wakatime relay flush failed for project '{project}': {err}");
+        }
+        Ok(Some(project))
     }
 
     pub fn wakatime_flush(&self) -> Result<WakaTimeFlushResult, ConnectorError> {
@@ -1852,29 +2068,21 @@ impl ConnectorStore {
         query: Option<&str>,
         limit: Option<u32>,
     ) -> Result<serde_json::Value, ConnectorError> {
+        self.linear_list_issues_filtered(team_id, state_id, query, None, None, limit)
+    }
+
+    pub fn linear_list_issues_filtered(
+        &self,
+        team_id: Option<&str>,
+        state_id: Option<&str>,
+        query: Option<&str>,
+        filter_preset: Option<&str>,
+        attribute_filter: Option<&LinearAttributeFilter>,
+        limit: Option<u32>,
+    ) -> Result<serde_json::Value, ConnectorError> {
         let first = limit.unwrap_or(50).clamp(1, 100);
-        let mut filter = serde_json::Map::new();
-        if let Some(tid) = team_id.map(str::trim).filter(|s| !s.is_empty()) {
-            filter.insert(
-                "team".to_owned(),
-                serde_json::json!({ "id": { "eq": tid } }),
-            );
-        }
-        if let Some(sid) = state_id.map(str::trim).filter(|s| !s.is_empty()) {
-            filter.insert(
-                "state".to_owned(),
-                serde_json::json!({ "id": { "eq": sid } }),
-            );
-        }
-        if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
-            filter.insert(
-                "or".to_owned(),
-                serde_json::json!([
-                    { "title": { "containsIgnoreCase": q } },
-                    { "description": { "containsIgnoreCase": q } }
-                ]),
-            );
-        }
+        let filter =
+            build_linear_issue_filter(team_id, state_id, query, filter_preset, attribute_filter)?;
 
         let variables = if filter.is_empty() {
             serde_json::json!({ "first": first })
@@ -1882,31 +2090,428 @@ impl ConnectorStore {
             serde_json::json!({ "first": first, "filter": serde_json::Value::Object(filter) })
         };
 
-        let data = self.linear_graphql(
-            "query ListIssues($first: Int!, $filter: IssueFilter) {
-               issues(first: $first, filter: $filter, orderBy: updatedAt) {
-                 nodes {
-                   id
-                   identifier
-                   title
-                   description
-                   priority
-                   dueDate
-                   url
-                   createdAt
-                   updatedAt
-                   state { id name color type }
-                   team { id key name }
-                   assignee { id name email }
-                 }
-               }
-             }",
-            variables,
-            20,
-        )?;
+        let gql = format!(
+            "query ListIssues($first: Int!, $filter: IssueFilter) {{
+               issues(first: $first, filter: $filter, orderBy: updatedAt) {{
+                 nodes {{ {LINEAR_ISSUE_FIELDS} }}
+               }}
+             }}"
+        );
+        let data = self.linear_graphql(&gql, variables, 20)?;
         Ok(data
             .get("issues")
             .and_then(|i| i.get("nodes"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])))
+    }
+
+    pub fn linear_search_issues(
+        &self,
+        query: &str,
+        filter_preset: Option<&str>,
+        attribute_filter: Option<&LinearAttributeFilter>,
+        limit: Option<u32>,
+    ) -> Result<serde_json::Value, ConnectorError> {
+        let clean_query = query.trim();
+        let first = limit.unwrap_or(50).clamp(1, 100);
+        if clean_query.is_empty() {
+            return self.linear_list_issues_filtered(
+                None,
+                None,
+                None,
+                filter_preset,
+                attribute_filter,
+                Some(first),
+            );
+        }
+
+        let filter = build_linear_issue_filter(None, None, None, filter_preset, attribute_filter)?;
+        let variables = if filter.is_empty() {
+            serde_json::json!({ "term": clean_query, "first": first })
+        } else {
+            serde_json::json!({
+                "term": clean_query,
+                "first": first,
+                "filter": serde_json::Value::Object(filter),
+            })
+        };
+
+        let gql = format!(
+            "query SearchIssues($term: String!, $first: Int!, $filter: IssueFilter) {{
+               searchIssues(term: $term, first: $first, filter: $filter) {{
+                 nodes {{ {LINEAR_ISSUE_FIELDS} }}
+               }}
+             }}"
+        );
+        let data = self.linear_graphql(&gql, variables, 20)?;
+        Ok(data
+            .get("searchIssues")
+            .and_then(|i| i.get("nodes"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])))
+    }
+
+    pub fn linear_get_issue(&self, issue_id: &str) -> Result<serde_json::Value, ConnectorError> {
+        let clean_id = issue_id.trim();
+        if clean_id.is_empty() {
+            return Err(ConnectorError::InvalidInput(
+                "issue_id is required".to_owned(),
+            ));
+        }
+        let gql = format!(
+            "query GetIssue($id: String!) {{
+               issue(id: $id) {{
+                 {LINEAR_ISSUE_FIELDS}
+                 parent {{ id identifier title }}
+                 children(first: 25) {{ nodes {{ id identifier title state {{ id name color type }} }} }}
+               }}
+             }}"
+        );
+        let data = self.linear_graphql(&gql, serde_json::json!({ "id": clean_id }), 20)?;
+        Ok(data
+            .get("issue")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null))
+    }
+
+    pub fn linear_issue_comments(
+        &self,
+        issue_id: &str,
+    ) -> Result<serde_json::Value, ConnectorError> {
+        let clean_id = issue_id.trim();
+        if clean_id.is_empty() {
+            return Err(ConnectorError::InvalidInput(
+                "issue_id is required".to_owned(),
+            ));
+        }
+        let data = self.linear_graphql(
+            "query IssueComments($id: String!) {
+               issue(id: $id) {
+                 comments(first: 100) {
+                   nodes {
+                     id
+                     body
+                     url
+                     createdAt
+                     updatedAt
+                     user { id name displayName email avatarUrl }
+                   }
+                 }
+               }
+             }",
+            serde_json::json!({ "id": clean_id }),
+            20,
+        )?;
+        Ok(data
+            .get("issue")
+            .and_then(|i| i.get("comments"))
+            .and_then(|c| c.get("nodes"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])))
+    }
+
+    pub fn linear_team_labels(&self, team_id: &str) -> Result<serde_json::Value, ConnectorError> {
+        let clean_team_id = team_id.trim();
+        if clean_team_id.is_empty() {
+            return Err(ConnectorError::InvalidInput(
+                "team_id is required".to_owned(),
+            ));
+        }
+        let data = self.linear_graphql(
+            "query TeamLabels($filter: IssueLabelFilter) {
+               issueLabels(first: 100, filter: $filter) {
+                 nodes { id name color description isGroup team { id key name } }
+               }
+             }",
+            serde_json::json!({
+                "filter": {
+                    "or": [
+                        { "team": { "id": { "eq": clean_team_id } } },
+                        { "team": { "null": true } }
+                    ]
+                }
+            }),
+            20,
+        )?;
+        Ok(data
+            .get("issueLabels")
+            .and_then(|l| l.get("nodes"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])))
+    }
+
+    pub fn linear_team_members(&self, team_id: &str) -> Result<serde_json::Value, ConnectorError> {
+        let clean_team_id = team_id.trim();
+        if clean_team_id.is_empty() {
+            return Err(ConnectorError::InvalidInput(
+                "team_id is required".to_owned(),
+            ));
+        }
+        let data = self.linear_graphql(
+            "query TeamMembers($id: String!) {
+               team(id: $id) {
+                 members(first: 100) {
+                   nodes { id name displayName email avatarUrl active admin }
+                 }
+               }
+             }",
+            serde_json::json!({ "id": clean_team_id }),
+            20,
+        )?;
+        Ok(data
+            .get("team")
+            .and_then(|t| t.get("members"))
+            .and_then(|m| m.get("nodes"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])))
+    }
+
+    pub fn linear_list_projects(
+        &self,
+        team_id: Option<&str>,
+    ) -> Result<serde_json::Value, ConnectorError> {
+        let clean_team = team_id.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(tid) = clean_team {
+            let gql = format!(
+                "query TeamProjects($id: String!) {{
+                   team(id: $id) {{
+                     projects(first: 100) {{
+                       nodes {{ {LINEAR_PROJECT_FIELDS} }}
+                     }}
+                   }}
+                 }}"
+            );
+            let data = self.linear_graphql(&gql, serde_json::json!({ "id": tid }), 20)?;
+            Ok(data
+                .get("team")
+                .and_then(|t| t.get("projects"))
+                .and_then(|p| p.get("nodes"))
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([])))
+        } else {
+            let gql = format!(
+                "query ListProjects {{
+                   projects(first: 100) {{
+                     nodes {{ {LINEAR_PROJECT_FIELDS} }}
+                   }}
+                 }}"
+            );
+            let data = self.linear_graphql(&gql, serde_json::json!({}), 20)?;
+            Ok(data
+                .get("projects")
+                .and_then(|p| p.get("nodes"))
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([])))
+        }
+    }
+
+    pub fn linear_get_project(
+        &self,
+        project_id: &str,
+    ) -> Result<serde_json::Value, ConnectorError> {
+        let clean_id = project_id.trim();
+        if clean_id.is_empty() {
+            return Err(ConnectorError::InvalidInput(
+                "project_id is required".to_owned(),
+            ));
+        }
+        let gql = format!(
+            "query GetProject($id: String!) {{
+               project(id: $id) {{ {LINEAR_PROJECT_FIELDS} }}
+             }}"
+        );
+        let data = self.linear_graphql(&gql, serde_json::json!({ "id": clean_id }), 20)?;
+        Ok(data
+            .get("project")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null))
+    }
+
+    pub fn linear_create_project(
+        &self,
+        name: &str,
+        team_ids: &[String],
+        description: Option<&str>,
+    ) -> Result<serde_json::Value, ConnectorError> {
+        let clean_name = name.trim();
+        let clean_teams: Vec<String> = team_ids
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        if clean_name.is_empty() || clean_teams.is_empty() {
+            return Err(ConnectorError::InvalidInput(
+                "project name and at least one team_id are required".to_owned(),
+            ));
+        }
+        let mut input = serde_json::Map::new();
+        input.insert("name".to_owned(), serde_json::json!(clean_name));
+        input.insert("teamIds".to_owned(), serde_json::json!(clean_teams));
+        if let Some(desc) = description.map(str::trim).filter(|s| !s.is_empty()) {
+            input.insert("description".to_owned(), serde_json::json!(desc));
+        }
+        let gql = format!(
+            "mutation CreateProject($input: ProjectCreateInput!) {{
+               projectCreate(input: $input) {{
+                 success
+                 project {{ {LINEAR_PROJECT_FIELDS} }}
+               }}
+             }}"
+        );
+        let data = self.linear_graphql(
+            &gql,
+            serde_json::json!({ "input": serde_json::Value::Object(input) }),
+            20,
+        )?;
+        let result = data
+            .get("projectCreate")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+        if result.get("success").and_then(|v| v.as_bool()) != Some(true) {
+            return Err(ConnectorError::Api(
+                "Linear projectCreate did not report success".to_owned(),
+            ));
+        }
+        Ok(result)
+    }
+
+    pub fn linear_list_project_issues(
+        &self,
+        project_id: &str,
+        limit: Option<u32>,
+    ) -> Result<serde_json::Value, ConnectorError> {
+        let clean_id = project_id.trim();
+        if clean_id.is_empty() {
+            return Err(ConnectorError::InvalidInput(
+                "project_id is required".to_owned(),
+            ));
+        }
+        let first = limit.unwrap_or(50).clamp(1, 100);
+        let gql = format!(
+            "query ProjectIssues($id: String!, $first: Int!) {{
+               project(id: $id) {{
+                 issues(first: $first, orderBy: updatedAt) {{
+                   nodes {{ {LINEAR_ISSUE_FIELDS} }}
+                 }}
+               }}
+             }}"
+        );
+        let data = self.linear_graphql(
+            &gql,
+            serde_json::json!({ "id": clean_id, "first": first }),
+            20,
+        )?;
+        Ok(data
+            .get("project")
+            .and_then(|p| p.get("issues"))
+            .and_then(|i| i.get("nodes"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])))
+    }
+
+    pub fn linear_list_custom_views(&self) -> Result<serde_json::Value, ConnectorError> {
+        let gql = format!(
+            "query ListCustomViews {{
+               customViews(first: 100) {{
+                 nodes {{ {LINEAR_CUSTOM_VIEW_FIELDS} }}
+               }}
+             }}"
+        );
+        let data = self.linear_graphql(&gql, serde_json::json!({}), 20)?;
+        Ok(data
+            .get("customViews")
+            .and_then(|v| v.get("nodes"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])))
+    }
+
+    pub fn linear_get_custom_view(
+        &self,
+        view_id: &str,
+    ) -> Result<serde_json::Value, ConnectorError> {
+        let clean_id = view_id.trim();
+        if clean_id.is_empty() {
+            return Err(ConnectorError::InvalidInput(
+                "view_id is required".to_owned(),
+            ));
+        }
+        let gql = format!(
+            "query GetCustomView($id: String!) {{
+               customView(id: $id) {{ {LINEAR_CUSTOM_VIEW_FIELDS} }}
+             }}"
+        );
+        let data = self.linear_graphql(&gql, serde_json::json!({ "id": clean_id }), 20)?;
+        Ok(data
+            .get("customView")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null))
+    }
+
+    pub fn linear_list_custom_view_issues(
+        &self,
+        view_id: &str,
+        limit: Option<u32>,
+    ) -> Result<serde_json::Value, ConnectorError> {
+        let clean_id = view_id.trim();
+        if clean_id.is_empty() {
+            return Err(ConnectorError::InvalidInput(
+                "view_id is required".to_owned(),
+            ));
+        }
+        let first = limit.unwrap_or(50).clamp(1, 100);
+        let gql = format!(
+            "query CustomViewIssues($id: String!, $first: Int!) {{
+               customView(id: $id) {{
+                 issues(first: $first, orderBy: updatedAt) {{
+                   nodes {{ {LINEAR_ISSUE_FIELDS} }}
+                 }}
+               }}
+             }}"
+        );
+        let data = self.linear_graphql(
+            &gql,
+            serde_json::json!({ "id": clean_id, "first": first }),
+            20,
+        )?;
+        Ok(data
+            .get("customView")
+            .and_then(|v| v.get("issues"))
+            .and_then(|i| i.get("nodes"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])))
+    }
+
+    pub fn linear_list_custom_view_projects(
+        &self,
+        view_id: &str,
+        limit: Option<u32>,
+    ) -> Result<serde_json::Value, ConnectorError> {
+        let clean_id = view_id.trim();
+        if clean_id.is_empty() {
+            return Err(ConnectorError::InvalidInput(
+                "view_id is required".to_owned(),
+            ));
+        }
+        let first = limit.unwrap_or(50).clamp(1, 100);
+        let gql = format!(
+            "query CustomViewProjects($id: String!, $first: Int!) {{
+               customView(id: $id) {{
+                 projects(first: $first) {{
+                   nodes {{ {LINEAR_PROJECT_FIELDS} }}
+                 }}
+               }}
+             }}"
+        );
+        let data = self.linear_graphql(
+            &gql,
+            serde_json::json!({ "id": clean_id, "first": first }),
+            20,
+        )?;
+        Ok(data
+            .get("customView")
+            .and_then(|v| v.get("projects"))
+            .and_then(|p| p.get("nodes"))
             .cloned()
             .unwrap_or_else(|| serde_json::json!([])))
     }
@@ -2111,6 +2716,40 @@ impl ConnectorStore {
         }
         Ok(result)
     }
+}
+
+/// Spawns a lightweight background loop that sleeps `relay_interval_seconds.clamp(30, 3600)`
+/// and, when relay mode is enabled and not paused, picks the next relay project, queues a
+/// heartbeat, and flushes pending heartbeats.
+pub fn spawn_wakatime_relay_scheduler(store: Arc<ConnectorStore>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let store_for_status = Arc::clone(&store);
+            let sleep_secs = tokio::task::spawn_blocking(move || {
+                store_for_status
+                    .wakatime_status()
+                    .map(|s| {
+                        if s.relay.enabled && !s.paused {
+                            s.relay.interval_seconds.clamp(30, 3600)
+                        } else {
+                            30
+                        }
+                    })
+                    .unwrap_or(60)
+            })
+            .await
+            .unwrap_or(60);
+
+            tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
+
+            let store_for_tick = Arc::clone(&store);
+            let tick_outcome =
+                tokio::task::spawn_blocking(move || store_for_tick.run_wakatime_relay_tick()).await;
+            if let Ok(Err(err)) = tick_outcome {
+                tracing::warn!("wakatime relay scheduler tick failed: {err}");
+            }
+        }
+    })
 }
 
 fn summarize_remote_error(body: &str) -> String {
@@ -2341,6 +2980,157 @@ mod tests {
                 .linear_clear_api_key()
                 .is_ok_and(|s| !s.configured && s.auth_mode == "none")
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wakatime_relay_tick_and_linear_extended_operations_validate_and_fail_closed() {
+        let dir = std::env::temp_dir().join(format!("harpia-conn-w1c-{}", uuid::Uuid::new_v4()));
+        let store_res = ConnectorStore::open(dir.join("connectors.db"));
+        assert!(store_res.is_ok());
+        let Ok(store_inner) = store_res else { return };
+        let store = Arc::new(store_inner);
+
+        // Relay disabled: tick is a no-op
+        assert!(store.run_wakatime_relay_tick().is_ok_and(|p| p.is_none()));
+
+        // Enable relay without credentials: tick picks next project and queues heartbeat cleanly
+        assert!(
+            store
+                .wakatime_set_relay_config(WakaTimeRelayConfig {
+                    enabled: true,
+                    interval_seconds: 9999,
+                    organic_rotation: true,
+                    selected_projects: vec!["harpia".to_owned()],
+                    primary_project_weights: BTreeMap::new(),
+                })
+                .is_ok()
+        );
+        assert!(
+            store
+                .wakatime_status()
+                .is_ok_and(|st| st.relay.interval_seconds == 3600)
+        );
+
+        assert!(
+            store
+                .run_wakatime_relay_tick()
+                .is_ok_and(|picked| picked.as_deref() == Some("harpia"))
+        );
+        let hbs_res = store.list_wakatime_heartbeats(10);
+        assert!(hbs_res.is_ok_and(|hbs| {
+            hbs.len() == 1 && hbs[0].project == "harpia" && hbs[0].source == "relay"
+        }));
+
+        // Linear filter builder validates presets and attributes
+        let attr = LinearAttributeFilter {
+            team_id: Some("team-1".to_owned()),
+            state_id: Some("state-1".to_owned()),
+            priority: Some(2),
+            label_id: Some("lbl-1".to_owned()),
+            label_name: None,
+            assignee_id: Some("unassigned".to_owned()),
+            project_id: Some("proj-1".to_owned()),
+        };
+        let built_res =
+            build_linear_issue_filter(None, None, Some("auth"), Some("completed"), Some(&attr));
+        assert!(built_res.is_ok());
+        let Ok(built) = built_res else { return };
+        assert_eq!(built["team"]["id"]["eq"], "team-1");
+        assert_eq!(built["priority"]["eq"], 2);
+        assert_eq!(built["project"]["id"]["eq"], "proj-1");
+        assert!(
+            built["and"]
+                .as_array()
+                .is_some_and(|and_arr| and_arr.len() == 5)
+        );
+
+        assert!(build_linear_issue_filter(None, None, None, Some("bogus"), None).is_err());
+        let bad_prio = LinearAttributeFilter {
+            priority: Some(9),
+            ..Default::default()
+        };
+        assert!(build_linear_issue_filter(None, None, None, None, Some(&bad_prio)).is_err());
+
+        // Validation rejects empty identifiers before network
+        assert!(matches!(
+            store.linear_get_issue("  "),
+            Err(ConnectorError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.linear_issue_comments(""),
+            Err(ConnectorError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.linear_team_labels(""),
+            Err(ConnectorError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.linear_team_members(""),
+            Err(ConnectorError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.linear_get_project(""),
+            Err(ConnectorError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.linear_create_project("Proj", &[], None),
+            Err(ConnectorError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.linear_list_project_issues("", None),
+            Err(ConnectorError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.linear_get_custom_view(""),
+            Err(ConnectorError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.linear_list_custom_view_issues("", None),
+            Err(ConnectorError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            store.linear_list_custom_view_projects("", None),
+            Err(ConnectorError::InvalidInput(_))
+        ));
+
+        // All new Linear GraphQL operations fail closed when unconfigured
+        for outcome in [
+            store.linear_get_issue("HAR-1"),
+            store.linear_issue_comments("HAR-1"),
+            store.linear_team_labels("team-1"),
+            store.linear_team_members("team-1"),
+            store.linear_list_projects(None),
+            store.linear_list_projects(Some("team-1")),
+            store.linear_get_project("proj-1"),
+            store.linear_create_project("Alpha", &["team-1".to_owned()], Some("desc")),
+            store.linear_list_project_issues("proj-1", Some(10)),
+            store.linear_list_custom_views(),
+            store.linear_get_custom_view("view-1"),
+            store.linear_list_custom_view_issues("view-1", Some(10)),
+            store.linear_list_custom_view_projects("view-1", Some(10)),
+            store.linear_search_issues("auth", Some("assigned"), None, Some(10)),
+            store.linear_list_issues_filtered(None, None, None, Some("created"), None, Some(10)),
+        ] {
+            assert!(matches!(
+                outcome,
+                Err(ConnectorError::NotConfigured(ref msg)) if msg == "linear_not_configured"
+            ));
+        }
+
+        // Scheduler spawns and aborts cleanly under Tokio
+        let rt_res = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+        assert!(rt_res.is_ok());
+        if let Ok(rt) = rt_res {
+            rt.block_on(async {
+                let handle = spawn_wakatime_relay_scheduler(Arc::clone(&store));
+                handle.abort();
+                let _ = handle.await;
+            });
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

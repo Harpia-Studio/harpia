@@ -147,9 +147,13 @@ export function WakaTimeSettingsPane({
     setKeyError(null)
     await runWithFinally(
       async () => {
-        const next = await clearWakaTimeApiKeyForHost(target)
-        if (next) {
-          setWakaTimeHostStatusSnapshot(target, next)
+        try {
+          const next = await clearWakaTimeApiKeyForHost(target)
+          if (next) {
+            setWakaTimeHostStatusSnapshot(target, next)
+          }
+        } catch (error) {
+          setKeyError(error instanceof Error ? error.message : String(error))
         }
       },
       () => setSavingKey(false)
@@ -182,22 +186,23 @@ export function WakaTimeSettingsPane({
     )
   }
 
+  const isStoredInVault =
+    snapshot?.apiKeySource === 'orca' || snapshot?.apiKeySource === 'vault'
+
   const keySourceLabel = snapshot
-    ? snapshot.apiKeySource === 'orca'
-      ? t('wakatime.keySource.orca', 'Stored encrypted in Harpia')
+    ? isStoredInVault
+      ? t('wakatime.keySource.vault', 'Stored sealed in Harpia Vault')
       : snapshot.apiKeySource === 'env'
         ? t('wakatime.keySource.env', 'Using WAKATIME_API_KEY')
         : snapshot.apiKeySource === 'wakatime-cfg'
           ? t('wakatime.keySource.cfg', 'Using ~/.wakatime.cfg')
-          : snapshot.apiKeySource === 'vault'
-            ? t('wakatime.keySource.vault', 'Using vault command from ~/.wakatime.cfg')
-            : isRemoteHost
-              ? t(
-                  'wakatime.keySource.noneRemote',
-                  'Not configured on {{host}} (local WakaTime tracks its workspaces as fallback)',
-                  { host: hostLabel }
-                )
-              : t('wakatime.keySource.none', 'Not configured')
+          : isRemoteHost
+            ? t(
+                'wakatime.keySource.noneRemote',
+                'Not configured on {{host}} (local WakaTime tracks its workspaces as fallback)',
+                { host: hostLabel }
+              )
+            : t('wakatime.keySource.none', 'Not configured')
     : t('wakatime.keySource.loading', 'Checking…')
 
   const connectionDescription = isRemoteHost
@@ -260,7 +265,7 @@ export function WakaTimeSettingsPane({
                   {savingKey ? <Loader2 className="size-3.5 animate-spin" /> : null}
                   {t('wakatime.actions.save', 'Save')}
                 </Button>
-                {snapshot?.apiKeySource === 'orca' ? (
+                {isStoredInVault ? (
                   <Button
                     type="button"
                     size="sm"
