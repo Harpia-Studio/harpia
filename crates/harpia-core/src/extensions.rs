@@ -1538,6 +1538,19 @@ impl ExtensionsStore {
             )",
             [],
         )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS plugin_sources (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                location TEXT NOT NULL UNIQUE,
+                local_path TEXT NOT NULL,
+                description TEXT,
+                commit_sha TEXT,
+                last_synced_ms INTEGER NOT NULL
+            )",
+            [],
+        )?;
         Ok(Self {
             root_dir,
             conn: Mutex::new(conn),

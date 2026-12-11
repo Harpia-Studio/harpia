@@ -4405,6 +4405,8 @@ export class HarpiaAgentSessionManager {
         return { ok: true, held: true }
       case 'agentSession.release':
         return { ok: true, released: true }
+      case 'agentSession.liveTextShown':
+        return { ok: true }
       case 'agentSession.modelCatalog':
       case 'agentSession.listModels':
         return this.discoverModelsAsync(

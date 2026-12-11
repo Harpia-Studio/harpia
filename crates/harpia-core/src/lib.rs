@@ -1220,6 +1220,38 @@ impl HarpiaRuntime {
         Ok(store)
     }
 
+    /// Resolves the isolated account home directory (e.g. `CLAUDE_CONFIG_DIR` / `CODEX_HOME`)
+    /// for launching a chat turn or TUI agent. Prefers an explicit `account_id` (checked in both
+    /// `agents_store` and `accounts_bridge`), then falls back to `accounts_bridge.active_account_home`
+    /// (which also discovers existing logged-in Orca Claude profiles when `~/.claude` is unsigned).
+    pub fn resolve_provider_account_home(
+        &self,
+        provider: &str,
+        explicit_account_id: Option<&str>,
+    ) -> Option<String> {
+        let clean_id = explicit_account_id.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(acct_id) = clean_id {
+            if let Ok(journal) = self.agent_journal()
+                && let Ok(Some(acct)) = journal.get_account(acct_id)
+                && acct.provider == provider
+                && !acct.paused
+            {
+                return Some(acct.home_dir);
+            }
+            if let Ok(bridge) = self.accounts_bridge()
+                && let Some(home) = bridge.account_home_by_id(provider, acct_id)
+            {
+                return Some(home);
+            }
+        }
+        if let Ok(bridge) = self.accounts_bridge()
+            && let Some(home) = bridge.active_account_home(provider)
+        {
+            return Some(home);
+        }
+        None
+    }
+
     pub fn ai_vault(&self) -> Result<Arc<crate::ai_vault::AiVaultStore>, String> {
         let active_dir = self.active_profile_dir()?;
         let mut guard = self
@@ -6408,8 +6440,19 @@ impl HarpiaRuntime {
                 };
                 let def = find_agent_definition(&agent_id).map_err(|e| e.to_string())?;
                 let canonical_agent_id = def.id.clone();
-                let mut spec = build_launch_spec(&def, Some(&safe_prompt), None)
-                    .map_err(|e| e.to_string())?;
+                let explicit_account_id = p
+                    .get("accountId")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let resolved_account_home =
+                    rt.resolve_provider_account_home(&canonical_agent_id, explicit_account_id);
+                let mut spec = build_launch_spec(
+                    &def,
+                    Some(&safe_prompt),
+                    resolved_account_home.as_deref(),
+                )
+                .map_err(|e| e.to_string())?;
                 let is_safe_conv_id = |s: &str| -> bool {
                     !s.is_empty()
                         && s.len() <= 256
@@ -7517,16 +7560,22 @@ impl HarpiaRuntime {
                 }
                 Ok(Some(acct)) => Some(acct.home_dir),
                 Ok(None) => {
-                    return RpcResponse::failure(
-                        req.id,
-                        RpcErrorCode::InvalidParams,
-                        format!("account '{acct_id}' not found"),
-                    );
+                    if let Ok(bridge) = self.accounts_bridge()
+                        && let Some(home) = bridge.account_home_by_id(&def.id, acct_id)
+                    {
+                        Some(home)
+                    } else {
+                        return RpcResponse::failure(
+                            req.id,
+                            RpcErrorCode::InvalidParams,
+                            format!("account '{acct_id}' not found"),
+                        );
+                    }
                 }
                 Err(err) => return store_err_response(req.id, err),
             }
         } else {
-            None
+            self.resolve_provider_account_home(&def.id, None)
         };
 
         let spec = match build_launch_spec(&def, params.prompt.as_deref(), account_home.as_deref())

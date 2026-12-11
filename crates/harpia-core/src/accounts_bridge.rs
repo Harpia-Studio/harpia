@@ -371,6 +371,66 @@ impl AccountsBridgeStore {
         self.home_override.is_none()
     }
 
+    /// Resolves the managed account home directory for an explicit `account_id` owned by this store.
+    pub fn account_home_by_id(&self, provider: &str, account_id: &str) -> Option<String> {
+        let provider_norm = normalize_provider(provider);
+        let state = self.state.lock().ok()?;
+        let rec = state
+            .managed_accounts
+            .iter()
+            .find(|a| a.id == account_id && a.provider == provider_norm)?;
+        let home = rec.managed_home_path.as_deref()?.trim();
+        if !home.is_empty() && Path::new(home).is_dir() {
+            Some(home.to_owned())
+        } else {
+            None
+        }
+    }
+
+    /// Resolves the effective isolated config home (e.g. `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) for
+    /// spawning an agent of `provider`. Prefers an explicitly selected Harpia-managed account;
+    /// for Claude, if the system default `~/.claude` is not signed in (and no `CLAUDE_CONFIG_DIR`
+    /// or `ANTHROPIC_API_KEY` env var is active), falls back to an already-signed-in local Orca
+    /// Claude profile home so users migrating from Orca work out of the box.
+    pub fn active_account_home(&self, provider: &str) -> Option<String> {
+        let provider_norm = normalize_provider(provider);
+        if let Ok(state) = self.state.lock() {
+            let (active_id, _) = resolve_active_by_runtime(&state, &provider_norm);
+            if let Some(id) = active_id
+                && let Some(rec) = state
+                    .managed_accounts
+                    .iter()
+                    .find(|a| a.id == id && a.provider == provider_norm)
+                && let Some(home) = rec.managed_home_path.as_deref()
+                && !home.trim().is_empty()
+                && Path::new(home).is_dir()
+            {
+                return Some(home.to_owned());
+            }
+        }
+
+        if provider_norm == "claude" {
+            let allow_env = self.allow_process_env();
+            if allow_env
+                && (env_non_empty("CLAUDE_CONFIG_DIR") || env_non_empty("ANTHROPIC_API_KEY"))
+            {
+                return None;
+            }
+            let home = self.resolve_home_dir();
+            let default_dir = home.as_deref().map(|h| h.join(".claude"));
+            let default_has_auth = default_dir
+                .as_deref()
+                .is_some_and(|dir| probe_claude_config_dir(dir, home.as_deref(), true).has_auth);
+            if !default_has_auth
+                && let Some(orca_home) = discover_orca_claude_profile_home(home.as_deref())
+            {
+                return Some(orca_home.to_string_lossy().to_string());
+            }
+        }
+
+        None
+    }
+
     fn discover_host_providers(&self) -> DiscoveredHostProviders {
         let home = self.resolve_home_dir();
         let allow_env = self.allow_process_env();
@@ -2862,6 +2922,148 @@ fn find_executable_in_path(names: &[&str]) -> Option<PathBuf> {
     None
 }
 
+#[derive(Debug, Clone, Default)]
+struct ClaudeDirProbe {
+    has_auth: bool,
+    email: Option<String>,
+    organization_uuid: Option<String>,
+    organization_name: Option<String>,
+    auth_method: String,
+}
+
+fn probe_claude_config_dir(
+    dir: &Path,
+    home: Option<&Path>,
+    check_home_claude_json: bool,
+) -> ClaudeDirProbe {
+    let mut probe = ClaudeDirProbe {
+        auth_method: "unknown".to_owned(),
+        ..Default::default()
+    };
+    if !dir.is_dir() {
+        return probe;
+    }
+
+    if let Some(creds) = read_json_file(&dir.join(".credentials.json"))
+        && let Some(oauth) = creds.get("claudeAiOauth")
+    {
+        let has_access = oauth
+            .get("accessToken")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        let has_refresh = oauth
+            .get("refreshToken")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        let expired = oauth
+            .get("expiresAt")
+            .and_then(Value::as_u64)
+            .is_some_and(|exp| exp > 0 && exp <= now_ms());
+        if has_access && (!expired || has_refresh) {
+            probe.has_auth = true;
+            probe.auth_method = "subscription-oauth".to_owned();
+        }
+        probe.email = oauth
+            .get("email")
+            .or_else(|| oauth.get("emailAddress"))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        probe.organization_uuid = oauth
+            .get("organizationUuid")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+    }
+
+    let mut claude_json_candidates = vec![dir.join(".claude.json")];
+    if check_home_claude_json && let Some(h) = home {
+        claude_json_candidates.push(h.join(".claude.json"));
+    }
+    for candidate in claude_json_candidates {
+        if let Some(claude_json) = read_json_file(&candidate)
+            && let Some(acct) = claude_json.get("oauthAccount")
+        {
+            if probe.email.is_none() {
+                probe.email = acct
+                    .get("emailAddress")
+                    .or_else(|| acct.get("email"))
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned);
+            }
+            if probe.organization_uuid.is_none() {
+                probe.organization_uuid = acct
+                    .get("organizationUuid")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned);
+            }
+            if probe.organization_name.is_none() {
+                probe.organization_name = acct
+                    .get("organizationName")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned);
+            }
+            if probe.email.is_some() {
+                probe.has_auth = true;
+                probe.auth_method = "subscription-oauth".to_owned();
+            }
+            break;
+        }
+    }
+
+    probe
+}
+
+fn orca_claude_profiles_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs_out = Vec::new();
+    if let Some(h) = home {
+        dirs_out.push(h.join(".config").join("orca").join("claude-profiles"));
+        dirs_out.push(
+            h.join("Library")
+                .join("Application Support")
+                .join("Orca")
+                .join("claude-profiles"),
+        );
+        dirs_out.push(
+            h.join("AppData")
+                .join("Roaming")
+                .join("Orca")
+                .join("claude-profiles"),
+        );
+    }
+    dirs_out
+}
+
+fn discover_orca_claude_profile_home(home: Option<&Path>) -> Option<PathBuf> {
+    for profiles_dir in orca_claude_profiles_dirs(home) {
+        if !profiles_dir.is_dir() {
+            continue;
+        }
+        let pointer = profiles_dir.join("selected-host");
+        if let Ok(raw) = fs::read_to_string(&pointer) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let candidate = PathBuf::from(trimmed);
+                if candidate.is_dir() && probe_claude_config_dir(&candidate, None, false).has_auth {
+                    return Some(candidate);
+                }
+            }
+        }
+        if let Ok(entries) = fs::read_dir(&profiles_dir) {
+            let mut subdirs: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path().join("home"))
+                .filter(|p| p.is_dir())
+                .collect();
+            subdirs.sort();
+            for candidate in subdirs {
+                if probe_claude_config_dir(&candidate, None, false).has_auth {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn discover_claude_host(home: Option<&Path>, allow_env: bool) -> DiscoveredClaudeHost {
     let mut info = DiscoveredClaudeHost {
         cli_installed: find_executable_in_path(&["claude"]).is_some(),
@@ -2869,69 +3071,43 @@ fn discover_claude_host(home: Option<&Path>, allow_env: bool) -> DiscoveredClaud
         ..Default::default()
     };
 
-    let config_dir = if allow_env {
+    let env_config_dir = if allow_env {
         std::env::var_os("CLAUDE_CONFIG_DIR")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     } else {
         None
-    }
-    .or_else(|| home.map(|h| h.join(".claude")));
+    };
 
-    if let Some(ref dir) = config_dir {
+    let primary_dir = env_config_dir
+        .clone()
+        .or_else(|| home.map(|h| h.join(".claude")));
+
+    if let Some(ref dir) = primary_dir {
+        let is_default = env_config_dir.is_none();
+        let probe = probe_claude_config_dir(dir, home, is_default);
         info.home_path = Some(dir.to_string_lossy().to_string());
-        if let Some(creds) = read_json_file(&dir.join(".credentials.json")) {
-            let oauth = creds.get("claudeAiOauth").unwrap_or(&creds);
-            if oauth
-                .get("accessToken")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.trim().is_empty())
-            {
-                info.has_auth = true;
-                info.auth_method = "subscription-oauth".to_owned();
-            }
-            if info.email.is_none() {
-                info.email = oauth
-                    .get("email")
-                    .or_else(|| oauth.get("emailAddress"))
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned);
-            }
-            if info.organization_uuid.is_none() {
-                info.organization_uuid = oauth
-                    .get("organizationUuid")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned);
-            }
-        }
+        info.has_auth = probe.has_auth;
+        info.email = probe.email;
+        info.organization_uuid = probe.organization_uuid;
+        info.organization_name = probe.organization_name;
+        info.auth_method = probe.auth_method;
     }
 
-    if let Some(h) = home
-        && let Some(claude_json) = read_json_file(&h.join(".claude.json"))
-        && let Some(acct) = claude_json.get("oauthAccount")
+    // If neither CLAUDE_CONFIG_DIR nor ~/.claude is authenticated, check for an already-logged-in
+    // Orca-managed Claude profile on this machine so migrating users work seamlessly.
+    if !info.has_auth
+        && env_config_dir.is_none()
+        && let Some(orca_home) = discover_orca_claude_profile_home(home)
     {
-        if info.email.is_none() {
-            info.email = acct
-                .get("emailAddress")
-                .or_else(|| acct.get("email"))
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-        }
-        if info.organization_uuid.is_none() {
-            info.organization_uuid = acct
-                .get("organizationUuid")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-        }
-        if info.organization_name.is_none() {
-            info.organization_name = acct
-                .get("organizationName")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-        }
-        if info.email.is_some() {
+        let probe = probe_claude_config_dir(&orca_home, None, false);
+        if probe.has_auth {
+            info.home_path = Some(orca_home.to_string_lossy().to_string());
             info.has_auth = true;
-            info.auth_method = "subscription-oauth".to_owned();
+            info.email = probe.email;
+            info.organization_uuid = probe.organization_uuid;
+            info.organization_name = probe.organization_name;
+            info.auth_method = probe.auth_method;
         }
     }
 
@@ -3649,6 +3825,85 @@ mod tests {
         if let Some(Ok(val)) = data_added {
             assert_eq!(val.pointer("/accounts/0/label"), Some(&json!("Personal")));
         }
+
+        let _ = fs::remove_dir_all(&profile);
+        let _ = fs::remove_dir_all(&fake_home);
+    }
+
+    #[test]
+    fn claude_active_account_home_falls_back_to_orca_profile_when_default_unsigned() {
+        let profile = temp_dir("claude-orca-fallback-prof");
+        let fake_home = temp_dir("claude-orca-fallback-home");
+
+        // ~/.claude has only mcpOAuth (no claudeAiOauth) -> unsigned default
+        let default_claude = fake_home.join(".claude");
+        assert!(fs::create_dir_all(&default_claude).is_ok());
+        assert!(
+            fs::write(
+                default_claude.join(".credentials.json"),
+                r#"{"mcpOAuth":{}}"#
+            )
+            .is_ok()
+        );
+
+        // ~/.config/orca/claude-profiles/<uuid>/home has a signed-in Claude profile
+        let orca_profiles = fake_home
+            .join(".config")
+            .join("orca")
+            .join("claude-profiles");
+        let orca_home = orca_profiles.join("acct-1").join("home");
+        assert!(fs::create_dir_all(&orca_home).is_ok());
+        assert!(
+            fs::write(
+                orca_profiles.join("selected-host"),
+                orca_home.to_string_lossy().as_ref()
+            )
+            .is_ok()
+        );
+        assert!(
+            fs::write(
+                orca_home.join(".credentials.json"),
+                r#"{"claudeAiOauth":{"accessToken":"tok_live","refreshToken":"ref_live","expiresAt":4102444800000}}"#
+            )
+            .is_ok()
+        );
+        assert!(
+            fs::write(
+                orca_home.join(".claude.json"),
+                r#"{"oauthAccount":{"emailAddress":"orca-user@harpia.dev","organizationUuid":"org-orca"}}"#
+            )
+            .is_ok()
+        );
+
+        let store_res = AccountsBridgeStore::open_with_home(&profile, Some(fake_home.clone()));
+        assert!(store_res.is_ok());
+        let Ok(store) = store_res else { return };
+
+        // Discovery and active_account_home both resolve to the logged-in Orca profile home
+        let discovered = discover_claude_host(Some(&fake_home), false);
+        assert!(discovered.has_auth);
+        assert_eq!(discovered.email.as_deref(), Some("orca-user@harpia.dev"));
+        assert_eq!(
+            store.active_account_home("claude").as_deref(),
+            Some(orca_home.to_string_lossy().as_ref())
+        );
+
+        // Once the user adds and selects an explicit Harpia-managed Claude account, Harpia wins
+        let managed_dir = profile.join("custom-claude");
+        assert!(fs::create_dir_all(&managed_dir).is_ok());
+        let added = store.add_or_reauth_account(
+            "claude",
+            &json!({
+                "email": "harpia-native@harpia.dev",
+                "configDir": managed_dir.to_string_lossy(),
+                "startCliLogin": false
+            }),
+        );
+        assert!(added.is_ok());
+        assert_eq!(
+            store.active_account_home("claude").as_deref(),
+            Some(managed_dir.to_string_lossy().as_ref())
+        );
 
         let _ = fs::remove_dir_all(&profile);
         let _ = fs::remove_dir_all(&fake_home);
