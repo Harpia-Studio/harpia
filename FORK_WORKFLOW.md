@@ -21,6 +21,7 @@ Atualize esta lista quando adicionar, concluir ou descartar uma branch:
 
 - `fork/workflow-guide` — este guia do fork (somente pessoal)
 - `feat/side-by-side-preview` — preview instalável lado a lado com o T3 prod (Draft PR #1 no `J-Pster/t3code`)
+- `feat/multi-root-workspaces` — ciclo completo de worktrees multi-root, defaults em `t3.json`, hooks de setup/settle e MCP tools (Draft PR #2 no `J-Pster/t3code`)
 - `fix/linux-glibc-ceiling-override` — env `T3CODE_LINUX_GLIBC_CEILING` para builds locais em distros com glibc > 2.39
 
 ---
@@ -74,6 +75,10 @@ git checkout feat/side-by-side-preview
 git rebase upstream/main
 git push --force-with-lease origin feat/side-by-side-preview
 
+git checkout feat/multi-root-workspaces
+git rebase upstream/main
+git push --force-with-lease origin feat/multi-root-workspaces
+
 git checkout fix/linux-glibc-ceiling-override
 git rebase upstream/main
 git push --force-with-lease origin fix/linux-glibc-ceiling-override
@@ -89,6 +94,7 @@ git push --force-with-lease origin fork/workflow-guide
 git checkout -B pster-main upstream/main
 git merge --no-ff fork/workflow-guide
 git merge --no-ff feat/side-by-side-preview
+git merge --no-ff feat/multi-root-workspaces
 git merge --no-ff fix/linux-glibc-ceiling-override
 git push --force-with-lease origin pster-main
 ```
