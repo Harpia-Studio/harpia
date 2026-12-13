@@ -379,37 +379,38 @@ export function GlobalRulesPanel({ environmentId }: { readonly environmentId: En
                 </span>
               }
               description={target.path}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <Switch
-                  checked={target.enabled}
-                  disabled={!canEdit || isBusy}
-                  onCheckedChange={(checked) => handleToggleTarget(target.id, checked)}
-                  aria-label={target.label}
-                />
-                {target.hasBackup ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
+              control={
+                <div className="flex flex-wrap items-center gap-2">
+                  <Switch
+                    checked={target.enabled}
                     disabled={!canEdit || isBusy}
-                    onClick={() => handleRestoreBackup(target.id)}
-                  >
-                    <RotateCcwIcon className="size-3.5" />
-                    <T>Restore backup</T>
-                  </Button>
-                ) : null}
-                {target.status !== "symlink" ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={!canEdit || isBusy || target.status === "synced"}
-                    onClick={() => handleSync(target.id, needsForce)}
-                  >
-                    {needsForce ? <T>Backup & sync</T> : <T>Sync</T>}
-                  </Button>
-                ) : null}
-              </div>
-            </SettingsRow>
+                    onCheckedChange={(checked) => handleToggleTarget(target.id, checked)}
+                    aria-label={target.label}
+                  />
+                  {target.hasBackup ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!canEdit || isBusy}
+                      onClick={() => handleRestoreBackup(target.id)}
+                    >
+                      <RotateCcwIcon className="size-3.5" />
+                      <T>Restore backup</T>
+                    </Button>
+                  ) : null}
+                  {target.status !== "symlink" ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!canEdit || isBusy || target.status === "synced"}
+                      onClick={() => handleSync(target.id, needsForce)}
+                    >
+                      {needsForce ? <T>Backup & sync</T> : <T>Sync</T>}
+                    </Button>
+                  ) : null}
+                </div>
+              }
+            />
           );
         })}
       </SettingsSection>
