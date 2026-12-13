@@ -633,6 +633,8 @@ export interface WorktreeRepositoryChoice {
   readonly name: string;
   /** The folder from the project folder, `/`-separated, when it sits inside it. */
   readonly relativePath?: string;
+  /** Pre-selected by `defaultWorktreeRepositories` in the project's `t3.json`. */
+  readonly defaultSelected?: boolean;
 }
 
 /**
@@ -640,7 +642,9 @@ export interface WorktreeRepositoryChoice {
  * check out, and the server leaves it out of a new worktree.
  */
 export function worktreeRepositoryChoices(input: {
-  readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state" | "hasCommits">>;
+  readonly folders: ReadonlyArray<
+    Pick<WorkspaceFolder, "path" | "name" | "state" | "hasCommits" | "defaultSelected">
+  >;
   readonly projectRoot: string;
 }): ReadonlyArray<WorktreeRepositoryChoice> {
   return input.folders.flatMap((folder) => {
@@ -655,6 +659,7 @@ export function worktreeRepositoryChoices(input: {
         !isRelativePathInsideFolder(relativePath, input.projectRoot)
           ? {}
           : { relativePath }),
+        ...(folder.defaultSelected === true ? { defaultSelected: true } : {}),
       },
     ];
   });
@@ -675,9 +680,10 @@ export interface WorktreeRepositorySelection {
 }
 
 /**
- * Which repositories a new worktree thread takes. Without a choice it mirrors the server: all of
- * them up to `TASK_FOLDER_DEFAULT_REPOSITORIES_MAX`, none above. Chosen paths the project no
- * longer tracks are dropped once its folders are known.
+ * Which repositories a new worktree thread takes. Without a choice it mirrors the server:
+ * repositories marked `defaultSelected` by `t3.json`, or all of them up to
+ * `TASK_FOLDER_DEFAULT_REPOSITORIES_MAX`, and none above. Chosen paths the project no longer
+ * tracks are dropped once its folders are known.
  */
 export function resolveWorktreeRepositorySelection(
   input: {
@@ -697,14 +703,22 @@ export function resolveWorktreeRepositorySelection(
       strategyRepositories: chosen?.map((path) => ({ path })),
     };
   }
-  const takesAllByDefault = choices.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX;
+  const hasConfiguredDefaults = choices.some((choice) => choice.defaultSelected === true);
+  const takesAllByDefault =
+    !hasConfiguredDefaults && choices.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX;
   const wanted = chosen === undefined ? null : new Set(chosen);
   const selected = choices.flatMap((choice) =>
-    (wanted === null ? takesAllByDefault : wanted.has(choice.repositoryPath))
+    (
+      wanted === null
+        ? hasConfiguredDefaults
+          ? choice.defaultSelected === true
+          : takesAllByDefault
+        : wanted.has(choice.repositoryPath)
+    )
       ? [choice.repositoryPath]
       : [],
   );
-  const needsChoice = chosen === undefined && !takesAllByDefault;
+  const needsChoice = chosen === undefined && !hasConfiguredDefaults && !takesAllByDefault;
   return {
     selected,
     label: needsChoice

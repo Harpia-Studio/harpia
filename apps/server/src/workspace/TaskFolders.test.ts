@@ -1561,3 +1561,134 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       }),
     ),
 );
+
+it.live(
+  "selects defaultWorktreeRepositories from t3.json even when a project tracks more than 8 repositories",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, repository } = yield* fixture;
+        const workspace = path.join(tmp, "multi-root");
+        const repos: string[] = [];
+        for (let index = 1; index <= 10; index++) {
+          repos.push(yield* repository(`multi-root/repo-${index}`));
+        }
+        yield* fileSystem.writeFileString(
+          path.join(workspace, "t3.json"),
+          JSON.stringify({
+            defaultWorktreeRepositories: ["repo-1", "repo-3"],
+          }),
+        );
+        state.workspaceRoot = workspace;
+        state.trackedFolders = tracked(...repos);
+
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const plan = yield* taskFolders.plan({ projectId });
+        assert.isNotNull(plan);
+        yield* TaskFolders.requireSomeRepository(plan);
+        assert.deepEqual(
+          plan!.repositories.map((entry) => entry.name),
+          ["repo-1", "repo-3"],
+        );
+      }),
+    ),
+);
+
+it.live(
+  "allows starting an empty plain-folder worktree explicitly, adding a repository, and removing it cleanly or with force",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, repository, worktreeCount } = yield* fixture;
+        const workspace = path.join(tmp, "on-demand");
+        const backend = yield* repository("on-demand/backend");
+        const frontend = yield* repository("on-demand/frontend");
+        state.workspaceRoot = workspace;
+        state.trackedFolders = tracked(backend, frontend);
+
+        const scriptCalls: Array<{
+          readonly trigger: string | undefined;
+          readonly extraEnv: Readonly<Record<string, string>> | undefined;
+        }> = [];
+        state.onSetupScript = (input) =>
+          Effect.sync(() => {
+            scriptCalls.push({ trigger: input.trigger, extraEnv: input.extraEnv });
+            return { status: "no-script" } as const;
+          });
+
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const plan = yield* taskFolders.plan({ projectId, repositories: [] });
+        assert.isNotNull(plan);
+        assert.equal(plan!.repositories.length, 0);
+        yield* TaskFolders.requireSomeRepository(plan);
+
+        const created = yield* taskFolders.create({
+          plan: plan!,
+          branch: "feat/on-demand",
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+        });
+        assert.equal(created.taskFolder.repositories.length, 0);
+        state.thread = {
+          worktreePath: created.taskFolder.projectPath,
+          branch: created.branch,
+        };
+
+        // Add backend and frontend on demand
+        const afterBackend = yield* taskFolders.addRepository({
+          threadId,
+          repositoryPath: backend,
+        });
+        assert.deepEqual(
+          afterBackend.repositories.map((entry) => entry.name),
+          ["backend"],
+        );
+        assert.equal(scriptCalls.at(-1)?.trigger, "setup");
+        assert.equal(scriptCalls.at(-1)?.extraEnv?.T3CODE_WORKTREE_ADDED_REPO, "backend");
+
+        const afterFrontend = yield* taskFolders.addRepository({
+          threadId,
+          repositoryPath: frontend,
+        });
+        assert.deepEqual(
+          afterFrontend.repositories.map((entry) => entry.name),
+          ["backend", "frontend"],
+        );
+
+        // Dirty frontend is refused without force
+        const frontendWorktree = afterFrontend.repositories.find((r) => r.name === "frontend")!;
+        yield* fileSystem.writeFileString(
+          path.join(frontendWorktree.worktreePath, "dirty.txt"),
+          "uncommitted\n",
+        );
+        const refused = yield* taskFolders
+          .removeRepository({ threadId, repositoryPath: frontend })
+          .pipe(Effect.flip);
+        assert.equal(refused.operation, "remove-repository");
+        assert.include(refused.detail, "uncommitted changes");
+
+        // Force removes the dirty worktree and runs the settle script beforehand
+        const afterForceRemove = yield* taskFolders.removeRepository({
+          threadId,
+          repositoryPath: frontend,
+          force: true,
+        });
+        assert.deepEqual(
+          afterForceRemove.repositories.map((entry) => entry.name),
+          ["backend"],
+        );
+        assert.equal(scriptCalls.at(-1)?.trigger, "settle");
+        assert.equal(scriptCalls.at(-1)?.extraEnv?.T3CODE_WORKTREE_REMOVED_REPO, "frontend");
+        assert.equal(yield* worktreeCount(frontend), 1);
+
+        // Clean backend removes without force
+        const afterCleanRemove = yield* taskFolders.removeRepository({
+          threadId,
+          repositoryPath: backend,
+        });
+        assert.equal(afterCleanRemove.repositories.length, 0);
+        assert.equal(yield* worktreeCount(backend), 1);
+      }),
+    ),
+);

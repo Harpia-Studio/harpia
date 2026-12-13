@@ -219,6 +219,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.workspaceScanFolders]: "workspace",
   [WS_METHODS.workspaceTaskFolder]: "workspace",
   [WS_METHODS.workspaceAddTaskFolderRepository]: "workspace",
+  [WS_METHODS.workspaceRemoveTaskFolderRepository]: "workspace",
   [WS_METHODS.workspaceLayoutCommands]: "workspace",
   [WS_METHODS.workspaceApproveLayoutCommands]: "workspace",
   [WS_METHODS.filesystemGetMetadata]: "workspace",

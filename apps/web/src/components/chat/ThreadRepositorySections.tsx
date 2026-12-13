@@ -27,6 +27,7 @@ import {
   FolderGitIcon,
   PinOffIcon,
   PlusIcon,
+  Trash2Icon,
 } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
 import { memo, useState } from "react";
@@ -76,13 +77,14 @@ const RepositorySection = memo(function RepositorySection(props: {
   sectionKey: string;
   name: string;
   cwd: string;
-  removable: boolean;
+  removeKind: "pin" | "worktree" | null;
+  removing: boolean;
   expanded: boolean;
   overflow: boolean;
   owner: { readonly threadId?: ThreadId; readonly projectId?: ProjectId };
   showActions: boolean;
   onToggle: (key: string) => void;
-  onRemove: (key: string) => void;
+  onRemove: (section: { key: string; name: string }) => void;
 }) {
   // Local status only: a remote read for every listed repository would fetch on a timer. The
   // expanded section's actions hold the full subscription, and its remote updates land here too.
@@ -93,7 +95,7 @@ const RepositorySection = memo(function RepositorySection(props: {
     }),
   );
   const summary = repositorySectionSummary(status.data);
-  const expandable = props.showActions || props.removable;
+  const expandable = props.showActions || props.removeKind !== null;
   const expanded = props.expanded && expandable;
   const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   const bodyId = `thread-repository-${props.sectionKey}`;
@@ -168,17 +170,31 @@ const RepositorySection = memo(function RepositorySection(props: {
               showChanges={false}
             />
           ) : null}
-          {props.removable ? (
+          {props.removeKind === "pin" ? (
             <ThreadDetailsControl
               size="sm"
               variant="ghost"
               part="row"
               tone="muted"
-              onClick={() => props.onRemove(props.sectionKey)}
+              onClick={() => props.onRemove({ key: props.sectionKey, name: props.name })}
             >
               <PinOffIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
               <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
                 <T>Remove from this thread</T>
+              </span>
+            </ThreadDetailsControl>
+          ) : props.removeKind === "worktree" ? (
+            <ThreadDetailsControl
+              size="sm"
+              variant="ghost"
+              part="row"
+              tone="muted"
+              disabled={props.removing}
+              onClick={() => props.onRemove({ key: props.sectionKey, name: props.name })}
+            >
+              <Trash2Icon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+              <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
+                {props.removing ? gt`Removing worktree...` : gt`Remove worktree`}
               </span>
             </ThreadDetailsControl>
           ) : null}
@@ -263,7 +279,18 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
     label: "task folder add repository",
     reportFailure: false,
   });
+  const canRemoveWorktree = useAtomValue(
+    filesystemEnvironment.removeTaskFolderRepository.permissionAtom(props.environmentId),
+  );
+  const removeTaskFolderRepository = useAtomCommand(
+    filesystemEnvironment.removeTaskFolderRepository,
+    {
+      label: "task folder remove repository",
+      reportFailure: false,
+    },
+  );
   const [addingName, setAddingName] = useState<string | null>(null);
+  const [removingKey, setRemovingKey] = useState<string | null>(null);
   const gt = useGT();
 
   const { taskFolder } = props;
@@ -299,27 +326,81 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
     setShowAll(true);
     setExpandedKey(repository.repositoryPath);
   };
+  const removeWorktree = async (repository: { key: string; name: string }, force = false) => {
+    if (removingKey !== null) return;
+    setRemovingKey(repository.key);
+    const result = await removeTaskFolderRepository({
+      environmentId: props.environmentId,
+      input: {
+        threadId: props.threadId,
+        repositoryPath: repository.key,
+        ...(force ? { force: true } : {}),
+      },
+    });
+    setRemovingKey(null);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      const description = error instanceof Error ? error.message : String(error);
+      const canForce = !force && description.includes("uncommitted changes");
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg`Could not remove ${{ name: repository.name }}`),
+          description,
+          ...(canForce
+            ? {
+                actionProps: {
+                  children: m(msg("Force remove")),
+                  onClick: () => void removeWorktree(repository, true),
+                },
+              }
+            : {}),
+        }),
+      );
+      return;
+    }
+    if (expandedKey === repository.key) setExpandedKey(null);
+    props.onTaskFolderChange();
+  };
   const owner = props.isServerThread
     ? { threadId: props.threadId }
     : { projectId: props.projectId };
   const toggle = (key: string) => setExpandedKey((current) => (current === key ? null : key));
-  const remove = (key: string) => unpin(threadRef, key);
-  const renderSection = (section: ThreadRepositorySection, index: number) => (
-    <RepositorySection
-      key={section.key}
-      threadRef={threadRef}
-      sectionKey={section.key}
-      name={section.name}
-      cwd={section.cwd}
-      removable={section.origin === "pinned"}
-      expanded={expandedKey === section.key}
-      overflow={index >= THREAD_REPOSITORY_SECTIONS_VISIBLE}
-      owner={owner}
-      showActions={props.showActions}
-      onToggle={toggle}
-      onRemove={remove}
-    />
-  );
+  const renderSection = (section: ThreadRepositorySection, index: number) => {
+    const removeKind: "pin" | "worktree" | null =
+      section.origin === "pinned"
+        ? "pin"
+        : section.origin === "worktree" &&
+            taskFolder !== null &&
+            props.isServerThread &&
+            canRemoveWorktree
+          ? "worktree"
+          : null;
+    return (
+      <RepositorySection
+        key={section.key}
+        threadRef={threadRef}
+        sectionKey={section.key}
+        name={section.name}
+        cwd={section.cwd}
+        removeKind={removeKind}
+        removing={removingKey === section.key}
+        expanded={expandedKey === section.key}
+        overflow={index >= THREAD_REPOSITORY_SECTIONS_VISIBLE}
+        owner={owner}
+        showActions={props.showActions}
+        onToggle={toggle}
+        onRemove={(target) => {
+          if (removeKind === "worktree") {
+            void removeWorktree(target);
+            return;
+          }
+          unpin(threadRef, target.key);
+        }}
+      />
+    );
+  };
 
   return (
     <>

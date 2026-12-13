@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as ProjectService from "./ProjectService.ts";
 import { cutGraphemes } from "./WorktreeSetupTracker.ts";
 
@@ -73,6 +74,7 @@ export interface ProjectSetupScriptRunnerInput {
   readonly projectCwd?: string;
   readonly worktreePath: string;
   readonly trigger?: "setup" | "settle";
+  readonly extraEnv?: Readonly<Record<string, string>>;
   readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly project?: {
     readonly id: ProjectId;
@@ -278,6 +280,18 @@ function wrapCommandForCompletion(
   }
 }
 
+const WorktreeReposEnvJson = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      path: Schema.String,
+      repositoryPath: Schema.String,
+      branch: Schema.optional(Schema.String),
+    }),
+  ),
+);
+const encodeWorktreeReposEnv = Schema.encodeEffect(WorktreeReposEnvJson);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
@@ -285,6 +299,7 @@ export const make = Effect.gen(function* () {
   const terminalManager = yield* TerminalManager.TerminalManager;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
+  const taskFolderStore = yield* Effect.serviceOption(TaskFolderStore.TaskFolderStore);
   const serviceScope = yield* Effect.scope;
 
   const observeTerminalCompletion = Effect.fn("ProjectSetupScriptRunner.observeTerminalCompletion")(
@@ -549,10 +564,38 @@ export const make = Effect.gen(function* () {
       );
     }
     const cwd = input.worktreePath;
+    const taskFolder = Option.isSome(taskFolderStore)
+      ? yield* taskFolderStore.value
+          .findContaining(input.worktreePath)
+          .pipe(Effect.orElseSucceed(() => null))
+      : null;
+    const resolvedBranch = input.extraEnv?.T3CODE_WORKTREE_BRANCH ?? thread?.branch ?? undefined;
+    const worktreeReposJson =
+      taskFolder === null
+        ? null
+        : yield* encodeWorktreeReposEnv(
+            taskFolder.repositories.map((repo) => ({
+              name: repo.name,
+              path: repo.worktreePath,
+              repositoryPath: repo.repositoryPath,
+              ...(resolvedBranch ? { branch: resolvedBranch } : {}),
+            })),
+          ).pipe(Effect.orElseSucceed(() => "[]"));
+    const taskFolderEnv: Record<string, string> = {
+      ...(resolvedBranch ? { T3CODE_WORKTREE_BRANCH: resolvedBranch } : {}),
+      ...(taskFolder === null
+        ? {}
+        : {
+            T3CODE_WORKTREE_ROOT: taskFolder.root,
+            T3CODE_WORKTREE_REPOS: worktreeReposJson ?? "[]",
+          }),
+      ...input.extraEnv,
+    };
     const env = {
       ...projectScriptRuntimeEnv({
         project: { cwd: project.workspaceRoot },
         worktreePath: input.worktreePath,
+        ...(Object.keys(taskFolderEnv).length > 0 ? { extraEnv: taskFolderEnv } : {}),
       }),
       // Before client attachment, truecolor probes wait for terminal replies nobody can send.
       COLORTERM: "",

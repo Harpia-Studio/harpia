@@ -567,4 +567,35 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
     }),
   );
+
+  it.effect("marks defaultWorktreeRepositories from t3.json as defaultSelected", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-folders-defaults-" });
+      const api = path.join(tmp, "api");
+      const web = path.join(tmp, "web");
+      yield* fileSystem.makeDirectory(path.join(api, ".git"), { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(web, ".git"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(tmp, "t3.json"),
+        JSON.stringify({ defaultWorktreeRepositories: ["api"] }),
+      );
+
+      yield* Effect.gen(function* () {
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        const listed = yield* workspaceFolders.list({ projectId });
+        assert.deepEqual(
+          listed.folders.map((folder) => ({
+            name: folder.name,
+            defaultSelected: folder.defaultSelected === true,
+          })),
+          [
+            { name: "api", defaultSelected: true },
+            { name: "web", defaultSelected: false },
+          ],
+        );
+      }).pipe(Effect.provide(layerFor({ workspaceRoot: tmp, trackedFolders: [] })));
+    }),
+  );
 });

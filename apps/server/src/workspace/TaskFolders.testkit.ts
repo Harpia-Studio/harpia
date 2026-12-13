@@ -15,6 +15,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -40,6 +41,8 @@ export interface TaskFoldersTestState {
   onLayoutCommand?: Effect.Effect<void>;
   /** Runs in place of forgetting a task folder's record. */
   onForget?: Effect.Effect<void, TaskFolderError>;
+  /** Records setup/settle script invocations triggered by addRepository/removeRepository. */
+  onSetupScript?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   /** Folders of other registered projects. */
   otherProjectRoots?: ReadonlyArray<string>;
 }
@@ -78,6 +81,23 @@ export const layerTaskFoldersWithGit = (
             Effect.map((commit) => commit !== null),
           ),
         currentBranch: (cwd) => succeeds(cwd, ["symbolic-ref", "--short", "--quiet", "HEAD"]),
+        localStatus: ({ cwd }) =>
+          git
+            .execute({
+              operation: "task-folders-test.status",
+              cwd,
+              args: ["status", "--porcelain"],
+            })
+            .pipe(
+              Effect.map((result) => ({
+                isRepo: true,
+                hasPrimaryRemote: false,
+                isDefaultRef: false,
+                refName: null,
+                hasWorkingTreeChanges: result.stdout.trim().length > 0,
+                workingTree: { files: [], insertions: 0, deletions: 0 },
+              })),
+            ),
       });
     }),
   );
@@ -163,6 +183,12 @@ export const layerTaskFoldersWithGit = (
         }),
         ServerSettings.layerTest(),
         SqlitePersistence.layerMemory,
+        Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
+          runForThread: (input) =>
+            state.onSetupScript
+              ? state.onSetupScript(input)
+              : Effect.succeed({ status: "no-script" } as const),
+        }),
         Layer.effect(
           VcsProcess.VcsProcess,
           Effect.map(VcsProcess.VcsProcess, (processes) =>

@@ -26,6 +26,7 @@ import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as ProjectSetupScriptRunner from "./ProjectSetupScriptRunner.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 
 const threadId = "thread-1";
 const terminalId = "setup-setup";
@@ -163,6 +164,107 @@ const setup = Effect.fn(function* (
 });
 
 describe("ProjectSetupScriptRunner", () => {
+  it.effect("passes multi-repo task folder metadata and extraEnv to the setup terminal", () =>
+    Effect.gen(function* () {
+      const openedEnvs: Array<Record<string, string> | undefined> = [];
+      const terminals = Layer.mock(TerminalManager.TerminalManager)({
+        subscribe: () => Effect.succeed(() => {}),
+        open: (input) =>
+          Effect.sync(() => {
+            openedEnvs.push(input.env);
+            return openSnapshot("");
+          }),
+        getShell: () => Effect.fail(new TerminalNotRunningError({ threadId, terminalId })),
+        write: () => Effect.void,
+        writeAuthorized: () => Effect.succeed(true),
+        close: () => Effect.void,
+        closeIdle: () => Effect.void,
+        closeOnSettle: () => Effect.void,
+      });
+      const runner = yield* ProjectSetupScriptRunner.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            terminals,
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getThreadShell: () =>
+                Effect.succeed({
+                  branch: "feat/multi-root",
+                } as never),
+            }),
+            Layer.mock(TaskFolderStore.TaskFolderStore)({
+              findContaining: () =>
+                Effect.succeed({
+                  root: "/worktrees/workspace/feat-multi-root",
+                  projectId: ProjectId.make("project-1"),
+                  projectRoot: "/workspace",
+                  anchor: "/workspace",
+                  projectPath: "/worktrees/workspace/feat-multi-root",
+                  projectIsWorktree: false,
+                  repositories: [
+                    {
+                      name: "backend",
+                      repositoryPath: "/workspace/backend",
+                      worktreePath: "/worktrees/workspace/feat-multi-root/backend",
+                    },
+                    {
+                      name: "frontend",
+                      repositoryPath: "/workspace/frontend",
+                      worktreePath: "/worktrees/workspace/feat-multi-root/frontend",
+                    },
+                  ],
+                }),
+            }),
+            ServerSettings.layerTest(),
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+      yield* runner.runForThread({
+        threadId: "thread-1",
+        worktreePath: "/worktrees/workspace/feat-multi-root",
+        extraEnv: { T3CODE_WORKTREE_ADDED_REPO: "frontend" },
+        project: {
+          id: ProjectId.make("project-1"),
+          workspaceRoot: "/workspace",
+          scripts: [
+            {
+              id: "setup",
+              name: "Setup",
+              command: "echo ok",
+              icon: "configure",
+              runOnWorktreeCreate: true,
+            },
+          ],
+        },
+      });
+      const env = openedEnvs[0];
+      assert.isDefined(env);
+      assert.equal(env?.T3CODE_PROJECT_ROOT, "/workspace");
+      assert.equal(env?.T3CODE_WORKTREE_PATH, "/worktrees/workspace/feat-multi-root");
+      assert.equal(env?.T3CODE_WORKTREE_ROOT, "/worktrees/workspace/feat-multi-root");
+      assert.equal(env?.T3CODE_WORKTREE_BRANCH, "feat/multi-root");
+      assert.equal(env?.T3CODE_WORKTREE_ADDED_REPO, "frontend");
+      assert.equal(
+        env?.T3CODE_WORKTREE_REPOS,
+        JSON.stringify([
+          {
+            name: "backend",
+            path: "/worktrees/workspace/feat-multi-root/backend",
+            repositoryPath: "/workspace/backend",
+            branch: "feat/multi-root",
+          },
+          {
+            name: "frontend",
+            path: "/worktrees/workspace/feat-multi-root/frontend",
+            repositoryPath: "/workspace/frontend",
+            branch: "feat/multi-root",
+          },
+        ]),
+      );
+    }),
+  );
+
   it.effect("writes immediately when the spawned fallback is PowerShell", () =>
     Effect.gen(function* () {
       const { writes } = yield* setup({

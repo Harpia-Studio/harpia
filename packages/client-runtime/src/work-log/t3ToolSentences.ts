@@ -785,6 +785,40 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Add\nAdding\nAdded\nrepository worktree to thread",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Adding repository worktree to thread",
+            completed: "Added repository worktree to thread",
+            failed: "Failed to add repository worktree to thread",
+            declined: "Declined to add repository worktree to thread",
+            stopped: "Stopped adding repository worktree to thread",
+            other: "Adding repository worktree to thread",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Remove\nRemoving\nRemoved\nrepository worktree from thread",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Removing repository worktree from thread",
+            completed: "Removed repository worktree from thread",
+            failed: "Failed to remove repository worktree from thread",
+            declined: "Declined to remove repository worktree from thread",
+            stopped: "Stopped removing repository worktree from thread",
+            other: "Removing repository worktree from thread",
+          },
+        )}`,
+    },
+  ],
+  [
     "Get\nGetting\nGot\npreview browser status",
     {
       detail: ({ status }: { status: string }) =>

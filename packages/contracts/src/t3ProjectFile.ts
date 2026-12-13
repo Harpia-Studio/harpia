@@ -109,6 +109,12 @@ export const T3ProjectFile = Schema.Struct({
         "Repositories inside the project folder that T3 Code should leave out of the project, as paths relative to it, such as vendor/big. They are then neither reviewed on their own nor given worktrees.",
     }),
   ),
+  defaultWorktreeRepositories: Schema.optionalKey(
+    Schema.Array(Schema.String).annotate({
+      description:
+        "Repositories to pre-select when creating a new worktree thread in a multi-repository project, as paths relative to the project folder (or absolute paths). Used even when the project tracks more than eight repositories.",
+    }),
+  ),
   worktreeLayout: Schema.optionalKey(
     Schema.Struct({
       create: trimmedNonEmpty(

@@ -120,6 +120,7 @@ import {
   TaskFolder,
   TaskFolderError,
   WorkspaceAddTaskFolderRepositoryInput,
+  WorkspaceRemoveTaskFolderRepositoryInput,
   WorkspaceApproveLayoutCommandsInput,
   WorkspaceLayoutCommandsInput,
   WorkspaceLayoutCommandsResult,
@@ -539,6 +540,7 @@ export const WS_METHODS = {
   workspaceScanFolders: "workspace.scanFolders",
   workspaceTaskFolder: "workspace.taskFolder",
   workspaceAddTaskFolderRepository: "workspace.addTaskFolderRepository",
+  workspaceRemoveTaskFolderRepository: "workspace.removeTaskFolderRepository",
   workspaceLayoutCommands: "workspace.layoutCommands",
   workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
   filesystemGetMetadata: "filesystem.getMetadata",
@@ -1894,6 +1896,15 @@ const WsWorkspaceAddTaskFolderRepositoryRpc = Rpc.make(
   },
 );
 
+const WsWorkspaceRemoveTaskFolderRepositoryRpc = Rpc.make(
+  WS_METHODS.workspaceRemoveTaskFolderRepository,
+  {
+    payload: WorkspaceRemoveTaskFolderRepositoryInput,
+    success: TaskFolder,
+    error: Schema.Union([TaskFolderError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsWorkspaceLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceLayoutCommands, {
   payload: WorkspaceLayoutCommandsInput,
   success: WorkspaceLayoutCommandsResult,
@@ -2883,6 +2894,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkspaceScanFoldersRpc,
   WsWorkspaceTaskFolderRpc,
   WsWorkspaceAddTaskFolderRepositoryRpc,
+  WsWorkspaceRemoveTaskFolderRepositoryRpc,
   WsWorkspaceLayoutCommandsRpc,
   WsWorkspaceApproveLayoutCommandsRpc,
   WsFilesystemGetMetadataRpc,

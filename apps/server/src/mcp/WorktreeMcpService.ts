@@ -1,13 +1,20 @@
 import {
   CommandId,
   type GitCommandError,
+  type TaskFolder,
   type TaskFolderError,
   MessageId,
   type ProjectId,
   WorktreeMcpFailure,
+  type WorktreeMcpAddRepositoryInput,
+  type WorktreeMcpAddRepositoryResult,
+  type WorktreeMcpAvailableRepositoryInfo,
   type WorktreeMcpContinuationStatus,
   type WorktreeMcpHandoffInput,
   type WorktreeMcpHandoffResult,
+  type WorktreeMcpRemoveRepositoryInput,
+  type WorktreeMcpRemoveRepositoryResult,
+  type WorktreeMcpRepositoryInfo,
   type WorktreeMcpSetupScriptStatus,
   type WorktreeMcpStatusResult,
   type VcsListRefsInput,
@@ -21,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -31,6 +39,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
 
 export class WorktreeMcpService extends Context.Service<
@@ -43,6 +52,14 @@ export class WorktreeMcpService extends Context.Service<
     readonly status: (
       scope: McpInvocationScope,
     ) => Effect.Effect<WorktreeMcpStatusResult, WorktreeMcpFailure>;
+    readonly addRepository: (
+      scope: McpInvocationScope,
+      input: WorktreeMcpAddRepositoryInput,
+    ) => Effect.Effect<WorktreeMcpAddRepositoryResult, WorktreeMcpFailure>;
+    readonly removeRepository: (
+      scope: McpInvocationScope,
+      input: WorktreeMcpRemoveRepositoryInput,
+    ) => Effect.Effect<WorktreeMcpRemoveRepositoryResult, WorktreeMcpFailure>;
     readonly listRefs: (
       input: Omit<VcsListRefsInput, "cwd"> & {
         readonly worktreePath: string | null;
@@ -72,6 +89,7 @@ const asOperationFailed = (prefix: string) =>
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -79,8 +97,102 @@ const make = Effect.gen(function* () {
   const setupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const workspaceFolders = yield* Effect.serviceOption(WorkspaceFolders.WorkspaceFolders);
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
+
+  const listAvailableRepositories = (
+    projectId: ProjectId,
+  ): Effect.Effect<ReadonlyArray<WorktreeMcpAvailableRepositoryInfo>> => {
+    if (Option.isNone(workspaceFolders)) return Effect.succeed([]);
+    return workspaceFolders.value.list({ projectId }).pipe(
+      Effect.map((result) =>
+        result.folders
+          .filter((folder) => folder.state === "git" && folder.hasCommits !== false)
+          .map((folder): WorktreeMcpAvailableRepositoryInfo => ({
+            name: folder.name,
+            repositoryPath: folder.path,
+            ...(folder.defaultSelected ? { defaultSelected: true } : {}),
+          })),
+      ),
+      Effect.orElseSucceed((): ReadonlyArray<WorktreeMcpAvailableRepositoryInfo> => []),
+    );
+  };
+
+  const resolveAvailableRepositoryPath = (
+    projectRoot: string,
+    available: ReadonlyArray<WorktreeMcpAvailableRepositoryInfo>,
+    query: string,
+  ): Effect.Effect<string, WorktreeMcpFailure> => {
+    const resolvedQuery = path.resolve(projectRoot, query);
+    const byPath = available.find((entry) => path.resolve(entry.repositoryPath) === resolvedQuery);
+    if (byPath !== undefined) return Effect.succeed(byPath.repositoryPath);
+    const byName = available.filter((entry) => entry.name === query);
+    if (byName.length === 1) return Effect.succeed(byName[0]!.repositoryPath);
+    if (byName.length > 1) {
+      return Effect.fail(
+        failure(
+          "invalid_request",
+          `Repository name '${query}' matches multiple repositories (${byName.map((entry) => entry.repositoryPath).join(", ")}). Pass its path instead.`,
+        ),
+      );
+    }
+    if (available.length === 0) {
+      return Effect.succeed(resolvedQuery);
+    }
+    return Effect.fail(
+      failure(
+        "invalid_request",
+        `Repository '${query}' was not found in this project. Available repositories: ${available.map((entry) => entry.name).join(", ")}.`,
+      ),
+    );
+  };
+
+  const resolveActiveRepositoryPath = (
+    taskFolder: TaskFolder,
+    query: string,
+  ): Effect.Effect<string, WorktreeMcpFailure> => {
+    const fromProject = path.resolve(taskFolder.projectRoot, query);
+    const fromWorktree = path.resolve(taskFolder.projectPath, query);
+    const byPath = taskFolder.repositories.find((entry) => {
+      const repoPath = path.resolve(entry.repositoryPath);
+      const wtPath = path.resolve(entry.worktreePath);
+      return (
+        repoPath === fromProject ||
+        repoPath === fromWorktree ||
+        wtPath === fromProject ||
+        wtPath === fromWorktree
+      );
+    });
+    if (byPath !== undefined) return Effect.succeed(byPath.repositoryPath);
+    const byName = taskFolder.repositories.filter((entry) => entry.name === query);
+    if (byName.length === 1) return Effect.succeed(byName[0]!.repositoryPath);
+    if (byName.length > 1) {
+      return Effect.fail(
+        failure(
+          "invalid_request",
+          `Repository name '${query}' matches multiple attached worktrees (${byName.map((entry) => entry.repositoryPath).join(", ")}). Pass its path instead.`,
+        ),
+      );
+    }
+    const attached =
+      taskFolder.repositories.length === 0
+        ? "none"
+        : taskFolder.repositories.map((entry) => entry.name).join(", ");
+    return Effect.fail(
+      failure(
+        "invalid_request",
+        `Repository '${query}' is not attached to this thread's task folder. Attached repositories: ${attached}.`,
+      ),
+    );
+  };
+
+  const toMcpRepositories = (taskFolder: TaskFolder): ReadonlyArray<WorktreeMcpRepositoryInfo> =>
+    taskFolder.repositories.map((repo) => ({
+      name: repo.name,
+      repositoryPath: repo.repositoryPath,
+      worktreePath: repo.worktreePath,
+    }));
 
   // Serialize handoffs per thread to avoid creating two worktrees and orphaning one.
   const handoffThreadsInFlight = new Set<string>();
@@ -203,8 +315,19 @@ const make = Effect.gen(function* () {
 
     // A project that tracks repositories moves into a task folder: its own folder, which need
     // not be a repository, and a worktree of each tracked one.
+    let requestedRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
+    if (input.repositories !== undefined) {
+      const available = yield* listAvailableRepositories(project.id);
+      const resolved = yield* Effect.forEach(input.repositories, (query) =>
+        resolveAvailableRepositoryPath(projectCwd, available, query),
+      );
+      requestedRepositories = resolved.map((repoPath) => ({ path: repoPath }));
+    }
     const taskPlan = yield* taskFolders
-      .plan({ projectId: project.id })
+      .plan({
+        projectId: project.id,
+        ...(requestedRepositories === undefined ? {} : { repositories: requestedRepositories }),
+      })
       .pipe(asOperationFailed("Unable to read the project's repositories"));
     yield* TaskFolders.requireSomeRepository(taskPlan).pipe(
       Effect.mapError((error) => failure("invalid_request", error.detail)),
@@ -542,16 +665,136 @@ const make = Effect.gen(function* () {
         yield* vcsStatusBroadcaster.refreshAfterCheckout(worktreePath);
       }
 
+      const taskFolder =
+        worktreePath === null
+          ? null
+          : yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
+      const availableRepositories = yield* listAvailableRepositories(project.id);
       const result: WorktreeMcpStatusResult = {
         attached: worktreePath !== null,
         worktreePath,
         branch: checkedOutBranch ?? recordedBranch,
         projectWorkspaceRoot: project.workspaceRoot,
         defaultStartFromOrigin,
+        ...(taskFolder === null ? {} : { repositories: toMcpRepositories(taskFolder) }),
+        ...(availableRepositories.length === 0 ? {} : { availableRepositories }),
       };
       return result;
     },
   );
+
+  const addRepository: WorktreeMcpService["Service"]["addRepository"] = Effect.fn(
+    "WorktreeMcpService.addRepository",
+  )(function* (callerScope, input) {
+    yield* requireCapability(callerScope);
+    const scope = yield* requireThreadScope(callerScope);
+    const projection = yield* loadThread(scope);
+    if (projection.thread.worktreePath === null) {
+      return yield* failure(
+        "invalid_request",
+        "This thread is not attached to a worktree. Call t3_worktree_handoff first.",
+      );
+    }
+    const project = yield* loadProject(scope, projection.thread.projectId);
+    const available = yield* listAvailableRepositories(project.id);
+    const repositoryPath = yield* resolveAvailableRepositoryPath(
+      project.workspaceRoot,
+      available,
+      input.repository,
+    );
+    const policy = TaskFolders.projectCommandsForAgent(
+      projection.thread.linkOrigin,
+      projection.thread,
+      maxRuntimeMode,
+    );
+    const hooksPolicy: GitVcsDriver.RepositoryHooksPolicy =
+      policy === "permitted" ? { _tag: "all" } : { _tag: "none" };
+    const updated = yield* taskFolders
+      .addRepository({
+        threadId: scope.thread.threadId,
+        repositoryPath,
+        startFromOrigin: input.startFromOrigin,
+        runSetupScript: policy === "permitted",
+      })
+      .pipe(
+        Effect.provideService(GitVcsDriver.RepositoryHooks, hooksPolicy),
+        Effect.mapError((error) =>
+          failure(
+            error.operation === "add-repository" ? "invalid_request" : "operation_failed",
+            error.detail,
+          ),
+        ),
+      );
+    const added = updated.repositories.find(
+      (repo) => path.resolve(repo.repositoryPath) === path.resolve(repositoryPath),
+    );
+    if (added === undefined) {
+      return yield* failure(
+        "operation_failed",
+        `Repository '${input.repository}' was added but could not be found in the updated task folder.`,
+      );
+    }
+    yield* vcsStatusBroadcaster
+      .refreshStatus(added.worktreePath)
+      .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach);
+    return {
+      worktreePath: added.worktreePath,
+      repository: {
+        name: added.name,
+        repositoryPath: added.repositoryPath,
+        worktreePath: added.worktreePath,
+      },
+      repositories: toMcpRepositories(updated),
+    };
+  });
+
+  const removeRepository: WorktreeMcpService["Service"]["removeRepository"] = Effect.fn(
+    "WorktreeMcpService.removeRepository",
+  )(function* (callerScope, input) {
+    yield* requireCapability(callerScope);
+    const scope = yield* requireThreadScope(callerScope);
+    const projection = yield* loadThread(scope);
+    if (projection.thread.worktreePath === null) {
+      return yield* failure("invalid_request", "This thread is not attached to a worktree.");
+    }
+    const existing = yield* taskFolders
+      .find(projection.thread.worktreePath)
+      .pipe(asOperationFailed("Unable to read this thread's task folder"));
+    if (existing === null) {
+      return yield* failure(
+        "invalid_request",
+        "This thread does not use a multi-repository task folder.",
+      );
+    }
+    const repositoryPath = yield* resolveActiveRepositoryPath(existing, input.repository);
+    const policy = TaskFolders.projectCommandsForAgent(
+      projection.thread.linkOrigin,
+      projection.thread,
+      maxRuntimeMode,
+    );
+    const hooksPolicy: GitVcsDriver.RepositoryHooksPolicy =
+      policy === "permitted" ? { _tag: "all" } : { _tag: "none" };
+    const updated = yield* taskFolders
+      .removeRepository({
+        threadId: scope.thread.threadId,
+        repositoryPath,
+        force: input.force,
+        runSettleScript: policy === "permitted",
+      })
+      .pipe(
+        Effect.provideService(GitVcsDriver.RepositoryHooks, hooksPolicy),
+        Effect.mapError((error) =>
+          failure(
+            error.operation === "remove-repository" ? "invalid_request" : "operation_failed",
+            error.detail,
+          ),
+        ),
+      );
+    return {
+      removedRepositoryPath: repositoryPath,
+      repositories: toMcpRepositories(updated),
+    };
+  });
 
   const listRefs: WorktreeMcpService["Service"]["listRefs"] = Effect.fn(
     "WorktreeMcpService.listRefs",
@@ -564,7 +807,13 @@ const make = Effect.gen(function* () {
     return yield* gitWorkflow.listRefs({ ...refs, cwd });
   });
 
-  return WorktreeMcpService.of({ handoff, status, listRefs });
+  return WorktreeMcpService.of({
+    handoff,
+    status,
+    addRepository,
+    removeRepository,
+    listRefs,
+  });
 });
 
 export const layer: Layer.Layer<
@@ -572,6 +821,7 @@ export const layer: Layer.Layer<
   never,
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
+  | Path.Path
   | ThreadManagementService.ThreadManagementService
   | ProjectService.ProjectService
   | ServerSettings.ServerSettingsService

@@ -1,5 +1,10 @@
 import * as Dialog from "../../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../../native/useOpenPullRequest";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type GitActionRequestInput,
   buildMenuItems,
@@ -41,6 +46,7 @@ import {
   unpinRepositoryFromThread,
   useThreadRepositoryPins,
 } from "../../../state/thread-repository-pins";
+import { useAtomCommand } from "../../../state/use-atom-command";
 import { useThreadSelection } from "../../../state/use-thread-selection";
 import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../../state/use-selected-thread-git-state";
@@ -138,6 +144,51 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       : null,
   );
   const taskFolder = taskFolderQuery.data?.taskFolder ?? null;
+  const canRemoveWorktree = useAtomValue(
+    filesystemEnvironment.removeTaskFolderRepository.permissionAtom(environmentId),
+  );
+  const removeTaskFolderRepository = useAtomCommand(
+    filesystemEnvironment.removeTaskFolderRepository,
+    { reportFailure: false },
+  );
+  const [removingWorktree, setRemovingWorktree] = useState(false);
+  const isTaskFolderWorktree =
+    repository !== undefined &&
+    taskFolder !== null &&
+    taskFolder.repositories.some((entry) => entry.repositoryPath === repository.key);
+  const canRemoveTaskFolderWorktree = isTaskFolderWorktree && canRemoveWorktree;
+  const removeWorktree = async (force = false) => {
+    if (repository === undefined || removingWorktree) return;
+    setRemovingWorktree(true);
+    const result = await removeTaskFolderRepository({
+      environmentId,
+      input: {
+        threadId,
+        repositoryPath: repository.key,
+        ...(force ? { force: true } : {}),
+      },
+    });
+    setRemovingWorktree(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      const message = error instanceof Error ? error.message : String(error);
+      if (!force && message.includes("uncommitted changes")) {
+        Dialog.confirm({
+          title: gt`Uncommitted changes`,
+          message,
+          confirmText: gt`Remove anyway`,
+          destructive: true,
+          onConfirm: () => void removeWorktree(true),
+        });
+        return;
+      }
+      Dialog.alert(gt`Could not remove ${{ name: repository.name }}`, message);
+      return;
+    }
+    taskFolderQuery.refresh();
+    navigation.goBack();
+  };
   // Also for a project that tracks nothing: a thread can change a submodule.
   const listsRepositories = repository === undefined && selectedThreadProject !== null;
   const reachesTracked =
@@ -482,7 +533,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         />
       ) : null}
 
-      {repository === undefined || isPinnedRepository ? (
+      {repository === undefined || isPinnedRepository || canRemoveTaskFolderWorktree ? (
         <ListSection>
           {repository === undefined ? (
             <>
@@ -557,6 +608,14 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
                 unpinRepositoryFromThread(threadRef, repository.key);
                 navigation.goBack();
               }}
+            />
+          ) : canRemoveTaskFolderWorktree ? (
+            <ListRow
+              icon="trash"
+              label={removingWorktree ? gt`Removing worktree…` : gt`Remove worktree`}
+              description={gt`Removes this repository's worktree from the thread`}
+              disabled={busy || removingWorktree}
+              onPress={() => void removeWorktree(false)}
             />
           ) : null}
         </ListSection>

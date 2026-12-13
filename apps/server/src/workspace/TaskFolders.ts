@@ -45,6 +45,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -82,12 +83,15 @@ export interface TaskFolderPlan {
   readonly trackedRepositories: ReadonlyArray<string>;
   /** The project's own `worktreeLayout.create` makes the checkouts, whichever were selected. */
   readonly laysOutFolder: boolean;
+  /** True when the caller explicitly chose the repository list (including an empty list). */
+  readonly explicitRepositories?: boolean;
 }
 
 /**
  * Refuses a plan for a plain project folder that leaves out every tracked repository, so an
  * agent's worktree does not start as a folder with none of them. A project that is a repository
- * always gets its own worktree, and one with a layout command makes its own checkouts.
+ * always gets its own worktree, one with a layout command makes its own checkouts, and an explicit
+ * repository list (even empty) honors the caller's choice to add repositories on demand.
  */
 export const requireSomeRepository = (
   plan: TaskFolderPlan | null,
@@ -96,6 +100,7 @@ export const requireSomeRepository = (
     plan === null ||
     plan.projectIsRepository ||
     plan.laysOutFolder ||
+    plan.explicitRepositories === true ||
     plan.repositories.length > 0 ||
     plan.trackedRepositories.length === 0
   )
@@ -106,7 +111,7 @@ export const requireSomeRepository = (
       operation: "plan",
       detail:
         tracked > TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
-          ? `The project tracks ${tracked} repositories, more than the ${TASK_FOLDER_DEFAULT_REPOSITORIES_MAX} a worktree gets by default, so the worktree would hold none of them.`
+          ? `The project tracks ${tracked} repositories, more than the ${TASK_FOLDER_DEFAULT_REPOSITORIES_MAX} a worktree gets by default, so the worktree would hold none of them. Select repositories or configure defaultWorktreeRepositories in ${T3_PROJECT_FILE_NAME}.`
           : "None of the project's repositories can get a worktree, so the worktree would hold none of them.",
     }),
   );
@@ -206,6 +211,17 @@ export class TaskFolders extends Context.Service<
       readonly threadId: ThreadId;
       readonly repositoryPath: string;
       readonly startFromOrigin?: boolean | undefined;
+      readonly runSetupScript?: boolean | undefined;
+    }) => Effect.Effect<TaskFolder, TaskFolderError>;
+    /**
+     * Removes a single repository worktree from a thread's task folder, running the project's
+     * settle script beforehand if configured. Refuses when uncommitted changes exist unless `force`.
+     */
+    readonly removeRepository: (input: {
+      readonly threadId: ThreadId;
+      readonly repositoryPath: string;
+      readonly force?: boolean | undefined;
+      readonly runSettleScript?: boolean | undefined;
     }) => Effect.Effect<TaskFolder, TaskFolderError>;
     /** The task folder that is, or contains, `target`. */
     readonly find: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
@@ -442,6 +458,9 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const approvals = yield* LayoutCommandApprovals.LayoutCommandApprovals;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+  const setupScriptRunner = yield* Effect.serviceOption(
+    ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+  );
   const layoutCommandsOffBy = ManagedPolicy.deniedBy(managedPolicy, "worktreeLayoutCommands");
   // Set when the administrator's limit leaves no thread in Full access: "Example Corp limits…".
   const fullAccessOff = managedRuntimeModeDenial(managedPolicy.summary, "full-access");
@@ -724,7 +743,8 @@ const make = Effect.gen(function* () {
     const tracked = classified.filter(
       (folder) => folder.git && !folder.submodule && folder.path !== projectRoot,
     );
-    const layout = yield* worktreeLayout(projectRoot);
+    const projectConfig = yield* projectFile(projectRoot);
+    const layout = projectConfig?.worktreeLayout ?? null;
     // A project that lays its own thread folder out gets one even with nothing else to check out.
     // An explicit choice still goes through the checks below, so it is refused, not dropped.
     if (tracked.length === 0 && (input.repositories ?? []).length === 0 && layout === null)
@@ -747,20 +767,29 @@ const make = Effect.gen(function* () {
         { concurrency: REPOSITORY_CONCURRENCY },
       );
     let repositories: ReadonlyArray<ProjectTrackedFolder>;
-    // Only a default selection has optional ones: a repository someone named must get its worktree.
+    // Only an unconfigured default selection has optional ones: a repository someone or t3.json named must get its worktree.
     let optionalRepositories: ReadonlyArray<string> = [];
+    const explicitRepositories = input.repositories !== undefined;
     if (input.repositories === undefined) {
       // Counted after the unborn ones go, as the clients' checklist counts them.
       const eligible = yield* withCommits(reachable);
-      repositories = eligible.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX ? eligible : [];
-      // Nobody can add a folder inside the project (ProjectService refuses one), so every
-      // repository the scan reports there is one nobody chose.
-      optionalRepositories = reachable
-        .filter(
-          (folder) =>
-            folder.discovered && repositories.some((chosen) => chosen.path === folder.path),
-        )
-        .map((folder) => folder.path);
+      const configuredDefaults = (projectConfig?.defaultWorktreeRepositories ?? []).map((entry) =>
+        path.resolve(projectRoot, entry),
+      );
+      if (configuredDefaults.length > 0) {
+        const configuredSet = new Set(configuredDefaults);
+        repositories = eligible.filter((folder) => configuredSet.has(folder.path));
+      } else {
+        repositories = eligible.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX ? eligible : [];
+        // Nobody can add a folder inside the project (ProjectService refuses one), so every
+        // repository the scan reports there is one nobody chose.
+        optionalRepositories = reachable
+          .filter(
+            (folder) =>
+              folder.discovered && repositories.some((chosen) => chosen.path === folder.path),
+          )
+          .map((folder) => folder.path);
+      }
     } else {
       const selected = new Map<string, ProjectTrackedFolder>();
       for (const requested of input.repositories) {
@@ -796,6 +825,7 @@ const make = Effect.gen(function* () {
       optionalRepositories,
       trackedRepositories: reachable.map((folder) => folder.path),
       laysOutFolder: layout?.create !== undefined,
+      ...(explicitRepositories ? { explicitRepositories: true } : {}),
     };
   });
 
@@ -1787,6 +1817,150 @@ const make = Effect.gen(function* () {
               ).pipe(Effect.ignoreCause({ log: true }), Effect.andThen(relink)),
             ),
           );
+        if (input.runSetupScript !== false && Option.isSome(setupScriptRunner)) {
+          yield* setupScriptRunner.value
+            .runForThread({
+              threadId: input.threadId,
+              projectId: taskFolder.projectId,
+              worktreePath: taskFolder.projectPath,
+              trigger: "setup",
+              extraEnv: {
+                T3CODE_WORKTREE_ADDED_REPO: folder.name,
+                T3CODE_WORKTREE_BRANCH: branch,
+              },
+              observeCompletion: {},
+            })
+            .pipe(
+              Effect.flatMap((result) =>
+                result.status === "started" && !result.async && result.completion !== undefined
+                  ? result.completion.pipe(Effect.timeoutOption("60 seconds"), Effect.asVoid)
+                  : Effect.void,
+              ),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Setup script after adding repository failed", {
+                  threadId: input.threadId,
+                  repositoryPath,
+                  cause,
+                }),
+              ),
+            );
+        }
+        return updated;
+      }),
+    );
+  });
+
+  const removeRepository: TaskFolders["Service"]["removeRepository"] = Effect.fn(
+    "TaskFolders.removeRepository",
+  )(function* (input) {
+    const refuse = (detail: string) =>
+      new TaskFolderError({ operation: "remove-repository", detail });
+    const thread = yield* projections
+      .getThreadShell(input.threadId)
+      .pipe(Effect.mapError(fail("remove-repository", "Could not read the thread")));
+    if (thread === null || thread.worktreePath === null || thread.branch === null)
+      return yield* refuse("This thread does not work in a worktree.");
+    const recordedBranch = thread.branch;
+    const found = yield* requireTaskFolder("remove-repository", thread.worktreePath);
+    return yield* locked(
+      found,
+      Effect.gen(function* () {
+        const taskFolder = yield* requireTaskFolder("remove-repository", found.root);
+        const requestedPath = path.resolve(input.repositoryPath);
+        const target = taskFolder.repositories.find(
+          (entry) =>
+            path.resolve(entry.repositoryPath) === requestedPath ||
+            path.resolve(entry.worktreePath) === requestedPath,
+        );
+        if (target === undefined) {
+          return yield* refuse(
+            `"${input.repositoryPath}" does not have a worktree in this thread.`,
+          );
+        }
+        const nested = taskFolder.repositories.find(
+          (entry) =>
+            entry.repositoryPath !== target.repositoryPath &&
+            isWithinRoot(path, entry.worktreePath, target.worktreePath),
+        );
+        if (nested !== undefined) {
+          return yield* refuse(
+            `${target.name} contains the ${nested.name} worktree. Remove ${nested.name} first.`,
+          );
+        }
+        const branch =
+          (yield* git.currentBranch(target.worktreePath).pipe(Effect.orElseSucceed(() => null))) ??
+          recordedBranch;
+        const worktreeExists = yield* exists(target.worktreePath);
+        if (worktreeExists && input.force !== true) {
+          const status = yield* git
+            .localStatus({ cwd: target.worktreePath })
+            .pipe(Effect.mapError(fail("remove-repository", `Could not inspect ${target.name}`)));
+          if (status.hasWorkingTreeChanges) {
+            return yield* refuse(
+              `${target.name} has uncommitted changes. Commit, stash, or remove with force to discard them.`,
+            );
+          }
+        }
+        if (input.runSettleScript !== false && Option.isSome(setupScriptRunner)) {
+          yield* setupScriptRunner.value
+            .runForThread({
+              threadId: input.threadId,
+              projectId: taskFolder.projectId,
+              worktreePath: taskFolder.projectPath,
+              trigger: "settle",
+              extraEnv: {
+                T3CODE_WORKTREE_REMOVED_REPO: target.name,
+                T3CODE_WORKTREE_BRANCH: branch,
+              },
+              observeCompletion: {},
+            })
+            .pipe(
+              Effect.flatMap((result) =>
+                result.status === "started" && result.completion !== undefined
+                  ? result.completion.pipe(Effect.timeoutOption("60 seconds"), Effect.asVoid)
+                  : Effect.void,
+              ),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Settle script before removing repository failed", {
+                  threadId: input.threadId,
+                  repositoryPath: target.repositoryPath,
+                  cause,
+                }),
+              ),
+            );
+        }
+        if (worktreeExists) {
+          yield* git
+            .removeWorktree({
+              cwd: target.repositoryPath,
+              path: target.worktreePath,
+              force: input.force === true,
+              allowUntracked: input.force === true,
+            })
+            .pipe(
+              Effect.mapError(
+                fail("remove-repository", `Could not remove the ${target.name} worktree`),
+              ),
+            );
+        } else {
+          yield* git
+            .pruneWorktrees({ cwd: target.repositoryPath })
+            .pipe(Effect.ignoreCause({ log: true }));
+        }
+        yield* git
+          .deleteLocalBranch({
+            cwd: target.repositoryPath,
+            refName: branch,
+            force: input.force === true,
+          })
+          .pipe(Effect.ignore);
+        const updated: TaskFolder = {
+          ...taskFolder,
+          repositories: taskFolder.repositories.filter(
+            (entry) => entry.repositoryPath !== target.repositoryPath,
+          ),
+        };
+        yield* store.put(updated);
         return updated;
       }),
     );
@@ -2039,6 +2213,7 @@ const make = Effect.gen(function* () {
     create,
     createForProjectFolder,
     addRepository,
+    removeRepository,
     find: store.findContaining,
     remove,
     removeWorktree,

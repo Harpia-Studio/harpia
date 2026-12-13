@@ -640,28 +640,42 @@ const make = Effect.gen(function* () {
   const list: WorkspaceFolders["Service"]["list"] = Effect.fn("WorkspaceFolders.list")(
     function* (input) {
       const project = yield* readProject(input.projectId);
+      const root = path.resolve(project.workspaceRoot);
+      const defaultSelectedPaths = new Set(
+        (
+          parseT3ProjectFile(
+            yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.orElseSucceed(() => ""),
+            ),
+          )?.defaultWorktreeRepositories ?? []
+        ).map((entry) => path.resolve(root, entry)),
+      );
       const folders = yield* classifyAll(yield* foldersOf(project));
       return {
         folders: yield* Effect.forEach(
           folders,
-          (folder) =>
-            folder.state !== "git"
-              ? Effect.succeed(folder)
-              : git
-                  .execute({
-                    operation: "WorkspaceFolders.list.hasCommits",
-                    cwd: folder.path,
-                    args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-                    allowNonZeroExit: true,
-                  })
-                  .pipe(
-                    // With `--quiet`, an unresolved HEAD exits 1; a broken repository exits 128.
-                    Effect.map((result) =>
-                      result.exitCode === 1 ? { ...folder, hasCommits: false } : folder,
-                    ),
-                    // Unknown: leave it to the worktree plan, which checks again.
-                    Effect.orElseSucceed(() => folder),
-                  ),
+          (folder) => {
+            if (folder.state !== "git") return Effect.succeed(folder);
+            const withDefault = defaultSelectedPaths.has(path.resolve(folder.path))
+              ? { ...folder, defaultSelected: true }
+              : folder;
+            return git
+              .execute({
+                operation: "WorkspaceFolders.list.hasCommits",
+                cwd: folder.path,
+                args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+                allowNonZeroExit: true,
+              })
+              .pipe(
+                // With `--quiet`, an unresolved HEAD exits 1; a broken repository exits 128.
+                Effect.map((result) =>
+                  result.exitCode === 1 ? { ...withDefault, hasCommits: false } : withDefault,
+                ),
+                // Unknown: leave it to the worktree plan, which checks again.
+                Effect.orElseSucceed(() => withDefault),
+              );
+          },
           { concurrency: DETECTION_CONCURRENCY },
         ),
       };

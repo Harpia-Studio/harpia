@@ -358,6 +358,38 @@ describe("worktree repository selection", () => {
       strategyRepositories: [],
     });
   });
+
+  it("pre-selects defaultSelected repositories from t3.json even when a project tracks more than 8", () => {
+    const manyFolders = Array.from({ length: 12 }, (_, index) => ({
+      path: `/work/wrapper/repo-${index + 1}`,
+      name: `repo-${index + 1}`,
+      state: "git" as const,
+      ...(index < 2 ? { defaultSelected: true } : {}),
+    }));
+    const manyChoices = worktreeRepositoryChoices({
+      folders: manyFolders,
+      projectRoot: "/work/wrapper",
+    });
+    expect(resolveWorktreeRepositorySelection({ choices: manyChoices, chosen: undefined })).toEqual(
+      {
+        selected: ["/work/wrapper/repo-1", "/work/wrapper/repo-2"],
+        label: "2 repositories",
+        needsChoice: false,
+        strategyRepositories: undefined,
+      },
+    );
+    expect(
+      resolveWorktreeRepositorySelection({
+        choices: manyChoices,
+        chosen: ["/work/wrapper/repo-5"],
+      }),
+    ).toEqual({
+      selected: ["/work/wrapper/repo-5"],
+      label: "1 repository",
+      needsChoice: false,
+      strategyRepositories: [{ path: "/work/wrapper/repo-5" }],
+    });
+  });
 });
 
 describe("deriveTurnRepositoryChanges", () => {

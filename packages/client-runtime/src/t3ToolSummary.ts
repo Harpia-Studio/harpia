@@ -624,6 +624,52 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "worktree-add-repo": {
+      const count = countEntities(entityIds("worktreePath"));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Added ${{ count }} repository worktree`,
+                other: part`Added ${{ count }} repository worktrees`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to add ${{ count }} repository worktree`,
+                other: part`Tried to add ${{ count }} repository worktrees`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "worktree-remove-repo": {
+      const count = countEntities(entityIds("removedRepositoryPath"));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Removed ${{ count }} repository worktree`,
+                other: part`Removed ${{ count }} repository worktrees`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to remove ${{ count }} repository worktree`,
+                other: part`Tried to remove ${{ count }} repository worktrees`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "project-read": {
       const count = countEntities(projectIds);
       label = done
