@@ -487,6 +487,7 @@
   "a5d0450a81e31cfa": "Вставьте секрет",
   "5b9acf8a434c232e": "Сохранено надёжно и скрыто",
   "383ec0d25615ca90": ["Используйте ссылку 1Password, например ", ["example"], "."],
+  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["Недоступно на этом сервере: ", ["hint"]],
   "a033a865a7861bfe": ["Вход выполнен как ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Вход выполнен как ", ["account"]],
@@ -953,6 +954,88 @@
         "many": ["Попытка запросить ", ["count"], " секретов"],
         "one": ["Попытка запросить ", ["count"], " секрет"],
         "other": ["Попытка запросить ", ["count"], " секрета"]
+      }
+    ]
+  ],
+  "11c061e96344e9e6": "Checked T3 Vault status",
+  "4e3ec2a6ab1da885": "Tried to check T3 Vault status",
+  "bf4b53b27de3dc59": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " CLI Vault command"],
+        "other": ["Ran ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "d2371655555933c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " CLI Vault command"],
+        "other": ["Tried to run ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "6ac464a88e256a3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sent ", ["count"], " API Keys Gateway request"],
+        "other": ["Sent ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "6b543cacbf06efbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to send ", ["count"], " API Keys Gateway request"],
+        "other": ["Tried to send ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "c7d3f3c9d840c397": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " command with vault secrets"],
+        "other": ["Ran ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "3d4aea36aa4b15bf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " command with vault secrets"],
+        "other": ["Tried to run ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "f3e6c12fbcd6081e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " Managed Sudo command"],
+        "other": ["Ran ", ["count"], " Managed Sudo commands"]
+      }
+    ]
+  ],
+  "119f5d4d19976559": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " Managed Sudo command"],
+        "other": ["Tried to run ", ["count"], " Managed Sudo commands"]
       }
     ]
   ],
@@ -7325,9 +7408,9 @@
   "f438670e424867a6": "Не удалось скопировать путь",
   "715bb3406a22f84d": "Каждый репозиторий начинает со своей ветки по умолчанию",
   "5b971ee9c0fee782": ["Репозитории начинают с ", ["branch"], ", если она в них есть"],
-  "094778b30d68d027": "Каждая модель запускается в своём рабочем дереве.",
   "a1ebe663f55465b5": "Где запустить",
   "3ee53199085cd423": ["Контекст запуска: ", ["context"]],
+  "094778b30d68d027": "Каждая модель запускается в своём рабочем дереве.",
   "e7fa4b36cd271dda": "Автобалансировка",
   "0835c108d19201de": "Где запустить",
   "b969a1b480d68ad4": "Рабочая область",
@@ -8868,31 +8951,6 @@
   "6392f9e0f61ae70c": "Проектов пока нет",
   "19df05d390e2c3ae": "Показать все проекты",
   "84fa7d3765db7e84": "Тредов пока нет",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " запроса ждут"],
-        "many": [["count"], " запросов ждут"],
-        "one": [["count"], " запрос ждёт"],
-        "other": [["count"], " запроса ждут"]
-      }
-    ],
-    " дольше ",
-    ["thresholdSeconds"],
-    " с."
-  ],
-  "f9bc0acb1ca61d7a": "Скрыть запросы",
-  "6e31427d97fded16": "Показать запросы",
-  "c53fad41bd81565b": "Некоторые запросы выполняются медленно",
-  "66a2c5194e53910c": [
-    "Начато ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -9417,6 +9475,66 @@
       }
     ]
   ],
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "запроса на изменение",
+              "mr": "мерж-реквеста",
+              "other": "пул-реквеста"
+            }
+          ]
+        ],
+        "many": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "запросов на изменение",
+              "mr": "мерж-реквестов",
+              "other": "пул-реквестов"
+            }
+          ]
+        ],
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "запрос на изменение",
+              "mr": "мерж-реквест",
+              "other": "пул-реквест"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "запроса на изменение",
+              "mr": "мерж-реквеста",
+              "other": "пул-реквеста"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -9446,8 +9564,7 @@
     },
     " в разделе «Привязанные элементы»"
   ],
-  "56f37ff8ca568059": "стек",
-  "6831e9a46cbd8939": "цепочка",
+  "4d6f7abb7c73b034": "Стек",
   "3326a14ee3ac5341": "Добавить в чат",
   "54346cbaeca965aa": "Копировать",
   "e210444d674a40d1": "Вставить",
@@ -9695,7 +9812,6 @@
   "f5abe37d221769d7": "Новая группа…",
   "78b96e6088c4cb45": "Убрать из группы",
   "53f81ff92ff07943": "ID треда",
-  "5d17cc8341b19ee1": "Ссылка на тред",
   "f9849d33b5718e2e": "Открепить",
   "1d0c0c1419decff5": "Закрепить",
   "7e902de2e09b5afc": "Разбудить",
@@ -9714,6 +9830,8 @@
   "4e4aef4304d3d46b": "Вернуться в главное окно",
   "fdce7a834dd0dc4e": "Открыть в отдельном окне",
   "4412f47232ce48f8": "Передать",
+  "3e8600bbd366d3b6": "Копировать ссылку",
+  "dbffeb94bb6f66bb": "Копировать другое",
   "232e5d23fb153493": "Архивировать",
   "3929694003d683ca": "Удалить…",
   "22cdd22bba830acc": "Удалить",
@@ -10874,6 +10992,9 @@
   "a8175464e9a87042": "Другие варианты подтверждения",
   "6c11f1262e9345cf": "Показать вопрос и варианты",
   "8d81f55316b149aa": "Скрыть вопрос и варианты",
+  "4664bc74668eba7f": "Вопрос",
+  "495fcf43280549d1": [["provider"], " ждёт ответа"],
+  "f2491d1cd8ba6272": "Агент ждёт ответа",
   "2b5e43938bc6c7cf": "Закрыть вопрос без ответа",
   "22fd06b218d9da8a": "Отправка...",
   "90fb00d7799dd2a1": "Отправить",
@@ -11072,8 +11193,8 @@
   "87d0ae0723ba75d1": "С этого компьютера отправится только это содержимое. Ничего не будет отправлено, пока вы не нажмёте «Отправить».",
   "bf19826f81484328": "Включить переписку",
   "ddb7e6f8ce99e657": "Отправить отчёт или отклонить его может только тот, кто может запускать агентов на этом компьютере.",
-  "03c1eb603c112f47": "Не отправлять",
   "653405e4ed498d9f": "Отправить",
+  "03c1eb603c112f47": "Не отправлять",
   "f983c86e40757526": ["Строка ", ["lineStart"]],
   "a2d36524ccd2b5fb": ["Строки ", ["lineStart"], "–", ["lineEnd"]],
   "f63fb71a692af97e": "Содержимое файла",
@@ -11135,9 +11256,9 @@
   "f857fb59247dda45": "Перенести этот тред на другую машину?",
   "1ad453f8658db1fe": "Он переносится вместе с перепиской и кодом, включая незакоммиченные изменения. Эта копия станет доступна только для чтения.",
   "6b2743e5e1d65c18": "Перенести тред или отказаться может только тот, кто может запускать агентов на этом компьютере.",
-  "21d0ab2cb7685f9c": "Не сейчас",
   "599ad83173ef7607": "Переместить",
   "8d565e4ae2a09706": "Связать и перенести",
+  "21d0ab2cb7685f9c": "Не сейчас",
   "7a8be2a02eeeb420": ["Развёрнутый предпросмотр: ", ["title"]],
   "d14a69aabac45068": "Уменьшить",
   "f4dee37d2c7da429": "Сбросить масштаб",
@@ -12021,6 +12142,8 @@
   "552e139c0166cffe": "В темпе",
   "e9a32d3bc6c4b17d": "Медленнее темпа",
   "0424f7ef1bbd30f8": "Лимиты",
+  "1d28859f957f9a4b": "Израсходовано",
+  "b542cf2e60ab1a0a": "Осталось",
   "4dd4656ecbf1e048": "Настроить",
   "f70dcd91536eb023": "Контекстное окно",
   "000eb0d8ff801e9b": "Контекст",
@@ -12032,13 +12155,10 @@
   "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
   "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Вывод: ", ["tokens"]],
-  "95937b8d260b6a03": ["От окна осталось ", ["timeLeft"], "%"],
-  "faee49a94a7f52f7": ["Сброс через ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": ["Осталось ", ["left"], "%"],
-  "ce5c14971ba74aae": [["label"], ": израсходовано ", ["used"], "%"],
-  "b2623d5adf5b4887": [["label"], ": осталось ", ["left"], "%"],
   "8e3bdf76bd97ef90": "Аккаунты, в которые выполнен вход",
+  "95937b8d260b6a03": ["От окна осталось ", ["timeLeft"], "%"],
   "f6729ad1815600e9": ["+", ["percent"], "% через ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Сброс через ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["Источник: ", ["sources"]],
   "ca834f7ebabb9f37": [
     ["label"],
@@ -12048,7 +12168,10 @@
     ["accounts"],
     " аккаунтах"
   ],
+  "ce5c14971ba74aae": [["label"], ": израсходовано ", ["used"], "%"],
   "bdcef6cf8a531442": [["label"], ": осталось ", ["left"], "% на ", ["accounts"], " аккаунтах"],
+  "b2623d5adf5b4887": [["label"], ": осталось ", ["left"], "%"],
+  "97e259062514b692": ["Осталось ", ["left"], "%"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "API буфера обмена недоступен при копировании запроса администратору.",
   "2009fe299751c846": "Не удалось скопировать запрос администратору в буфер обмена.",
@@ -15076,8 +15199,18 @@
   "f0e72f780902f355": "URL пул-реквеста или #42",
   "ec4bf0bce12d6b9c": "Привязка...",
   "3e42814d5a07cf27": "Привязать",
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " хочет слить в ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Привязать пул-реквест",
-  "49c4ec00e1d9271b": "Прикрепите пул-реквест к этому треду по URL или по номеру в репозитории треда.",
   "0c29d9cc83d6b7a4": "Не удалось сохранить доступ для мейнтейнеров",
   "df7748381aa2e73b": [
     [
@@ -16133,6 +16266,12 @@
   "4b06ecc433d44388": "Никто с доступом не подходит.",
   "5b111d965d62ac52": "Не удалось прочитать людей с доступом.",
   "6f3a7b3922cc79e5": "Уже запрошено",
+  "f123603fdca4349c": "Проверки не проходят",
+  "f73f0112ae73e143": "Ваше ревью",
+  "a96d64f451f486ff": "Проверки выполняются",
+  "c4da46c1c7f9360f": "Требуется ревью",
+  "8bab2d861adc005b": "Готов к слиянию",
+  "6b283ade3bc91978": "Проверки проходят",
   "3625557b4fc8ba68": "Найдено в описании",
   "ad822604a0059e71": "найдено в описании",
   "e11c623ba869d152": "Для этого репозитория нет доступного метода слияния.",
@@ -16876,28 +17015,37 @@
   "4b45e056cfaefaf6": "Убрать из треда",
   "5f029a6440de2840": "Привязанные элементы недоступны",
   "f4c3f09d10b451b3": "Окружение треда недоступно.",
-  "7079fde621bea037": [
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "few": [["openCount"], " открыто"],
-        "many": [["openCount"], " открыто"],
-        "one": [["openCount"], " открыт"],
-        "other": [["openCount"], " открыто"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "few": [["linkCount"], " привязано"],
-        "many": [["linkCount"], " привязано"],
-        "one": [["linkCount"], " привязан"],
-        "other": [["linkCount"], " привязано"]
+        "few": ["Привязано: ", ["count"]],
+        "many": ["Привязано: ", ["count"]],
+        "one": ["Привязано: ", ["count"]],
+        "other": ["Привязано: ", ["count"]]
       }
     ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Открыто: ", ["count"]],
+        "many": ["Открыто: ", ["count"]],
+        "one": ["Открыто: ", ["count"]],
+        "other": ["Открыто: ", ["count"]]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "привязан",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "106c1bf3308a8c33": "Отслеживается: агент проснётся, когда завершатся проверки, кто-то оставит комментарий или в ветке появится конфликт",
   "15a560968264b0ed": "Открыть",
@@ -16988,7 +17136,6 @@
   "a47b852425d1385a": "Слит",
   "1b604ba15b1939c0": "Открыть на хосте",
   "90affb45e8855742": ["Открыть на ", ["host"]],
-  "3e8600bbd366d3b6": "Копировать ссылку",
   "6a3ad942ccef649c": "Не удалось скопировать ссылку",
   "aa33f1bf18961089": "Запрошено ревью",
   "01ae2533bad86ff9": "Мои",
@@ -19187,7 +19334,7 @@
   "9d32746c0e493ffb": "Бета",
   "305873990baf4738": "Группирует треды боковой панели по папкам проектов. Закреплённые треды остаются наверху, а отложенные и разобранные — под папками.",
   "ccc1e5c173b087a2": "Простая боковая панель (группировка по проектам)",
-  "450a2adc716f74ab": "Держит связанные треды этой машины вместе в боковой панели, с тредами из других проектов и с других машин. Её агенты могут читать и изменять группы. Включите это для каждой машины. Пока настройка выключена, треды сохраняют свои группы, но они нигде не показываются.",
+  "163de303cac06994": "На боковой панели выберите «Добавить в группу…» или «Переместить в группу…» (в меню «Упорядочить», если оно есть). Ответвления и треды, запущенные агентом, добавляются автоматически. Субагенты остаются отдельно.",
   "2f50aa20dc2b1bf0": "Группы тредов",
   "d15c3375b72fa1de": "Показывать треды в папках в две строки: заголовок, а под ним элементы, которые вы разместили на карточке треда боковой панели в разделе «Оформление».",
   "6601877529f4e924": "Двухстрочные строки в папках",
@@ -20804,6 +20951,7 @@
   "64f4418aeb64d5dc": "Добавьте аккаунт 1Password, затем выберите его как источник переменной провайдера.",
   "89f807b5e63060fe": "Показать или скрыть аккаунт",
   "c65abbd37077ac5b": ["Неподдерживаемый провайдер (", ["kind"], ")"],
+  "d64466233f09d928": "Connect an environment to manage its encrypted vault, API keys, CLI profiles, Secret Shield, and Managed Sudo.",
   "4894cdf29cd39a41": [
     "Обновите T3 Code в ",
     {
@@ -20812,7 +20960,6 @@
     },
     ", чтобы управлять его провайдерами секретов."
   ],
-  "13d4f258e93f1dc1": "Подключите окружение, чтобы управлять провайдерами секретов, из которых читают его переменные провайдеров.",
   "88466f5a03be2419": "Настройка для всего окружения. Выберите окружение, чтобы изменить её.",
   "086f5a6d6476d383": [
     "Удалить ",
@@ -23102,7 +23249,7 @@
   "97159b8f9c3349a4": "использование квота лимит запросов сброс восстановить продолжить",
   "cac7d70a0cd22347": "скрыть свернуть выполняющиеся отслеживающие треды входящие боковая панель полка в работе",
   "743dda5e37bdd614": "бета папки дерево проектов классическая боковая панель",
-  "cb6e8342b756a092": "бета группа связанные треды боковая панель машины",
+  "5e44213d3518a6cd": "бета группа связанные треды боковая панель машины добавить в группу переместить в группу упорядочить по темам проекты ответвления субагенты",
   "43eeee8c6cc810b8": "бета простая боковая панель строки папок многострочные ветка пул-реквест подробности",
   "0419a86dcbff1088": "бета popout открепить плавающее отдельное тред окно",
   "87826b0c9c56666e": "скрыть вызовы инструментов команды правки поиски журнал работы активность тихий чат дзен только итоговые ответы",
@@ -23262,6 +23409,22 @@
   "4bfcc5874edbfbc4": "Балансировка нагрузки",
   "71d313d6073a3f20": "автоматически компьютер окружение ресурсы cpu память мощность предпочтение вес общие проекты",
   "27c0cd860622936f": "Общий доступ к пул-реквестам",
+  "b08660e69d05d0df": "T3 Vault",
+  "8c13fcde7f633099": "vault encrypted secrets key backend aes gcm",
+  "4684d41a42f29f8e": "Environment variables",
+  "c1d3aa26e8afd039": "env dotenv secret global project folder import",
+  "b2a974006cd5397e": "API Keys Gateway",
+  "2e268073ca08c1b1": "http proxy bearer header basic query host allowlist api key",
+  "ee5d910c34f80632": "CLI Vault",
+  "3327f00c0a2bdb97": "aws gh gcloud sentry twilio stripe eas vercel supabase kubectl docker cli",
+  "3e75ffa3865aad09": "Agent Secret Shield",
+  "1761a4d8feab921b": "shield scrub sanitize dotenv ssh key protect",
+  "0affb954e518c18b": "Managed Sudo",
+  "f8712e80d167ffcf": "sudo password ttl unlock lock root",
+  "ecc3b869d17eca21": "Temporary grants",
+  "4f49012e275f52ba": "grant approval temporary single use ttl",
+  "346e07c548920932": "Vault audit log",
+  "26feabed15196782": "audit chain sha256 tamper log history",
   "f820aa6f07a35735": "Провайдеры секретов",
   "59dec694d3e79544": "1password хранилище учётные данные api-ключ",
   "1530004d22f67c92": "Добавить провайдер секретов",
@@ -23370,7 +23533,6 @@
   "975137f883225ea8": "Проектами могут быть только папки",
   "b1334089f58d4000": "Перетащите файлы на тред, чтобы прикрепить их.",
   "ba96aa0a018ba351": "Перетащите папки, чтобы добавить проекты",
-  "48fd5559566d388a": "Скрыть уведомление",
   "8331636ba4228be0": [["agent"], " (общий)"],
   "c153f5c952ec25fd": [
     [
@@ -24208,8 +24370,6 @@
   "41f3328940bf1211": ["Аккаунт ", ["initials"]],
   "21fbd82ecb2862c7": "План",
   "542b6cc324265cb6": "Через",
-  "1d28859f957f9a4b": "Израсходовано",
-  "b542cf2e60ab1a0a": "Осталось",
   "d842db45f35ec58e": "Сброс",
   "e686e0ac1986b577": "Равномерный темп",
   "4817dcff4ca87b3a": ["К этому моменту израсходовано ", ["elapsed"], "%"],
@@ -24446,6 +24606,7 @@
   "28b61d66af6934a2": "Чтение кеша",
   "8a51da6d48b38844": "Запись кеша",
   "0d0ebe731397aaf5": "Вывод",
+  "df402692553d8fd4": "Остальной вывод",
   "d1d1a52cef61e4ec": "Стандартная",
   "713e62905a105d79": "Быстрая",
   "b451c62a2d45932a": "Сверхбыстрая",
@@ -25104,5 +25265,244 @@
   "8a7fde7c3ead39fc": "Гид по ревью готов",
   "6d7f7e9d1c304fbf": "Не удалось создать гид по ревью",
   "3c0251c48f1b09b1": "Открыть гид",
-  "f105ebba00bd4f07": "Не удалось запустить гид по ревью"
+  "f105ebba00bd4f07": "Не удалось запустить гид по ревью",
+  "cf6899b7ee67f2fb": "No API gateway keys configured.",
+  "055cc27d76766a5a": "Save API credentials with a host allowlist so agents call external APIs through the gateway without seeing the key.",
+  "4105df47c6d19837": "Profile name must use lowercase letters, numbers, dots, dashes, or underscores.",
+  "554e832286d4be4d": "Base URL must start with http:// or https://.",
+  "6ad175b2acfcef3f": "Enter the API key secret value.",
+  "18648df4ca33e391": "Select a project for project scope.",
+  "6362bf01ad14da2d": "Enter a folder path.",
+  "625c0a722530bbc6": ["Updated ", ["name"]],
+  "bde9e40c80e13334": ["Saved ", ["name"]],
+  "c8c637e162937c4d": "Add API gateway key",
+  "b1436b2f5666f26a": "Production billing",
+  "78276ec3e83a7edb": "Add API key",
+  "8baf8bea22ea7642": "Approval required",
+  "c1bdb2c82c1817bf": [
+    "Allowed hosts: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ac923328d45f2025": [
+    "Delete API key ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "03e8f1e64f788e9c": "Gateway HTTP requests using this profile will fail immediately until recreated.",
+  "1c44d658e9e7af23": "Delete API key",
+  "552728e7fe28b53d": "The gateway injects authentication headers on allowed hosts only and scrubs echoed tokens from responses.",
+  "e9db87b447ed19bb": "Profile slug",
+  "9e0a5ce8e542e69c": "New API key (leave blank to keep current)",
+  "c9fdec6c51433292": "Auth method",
+  "be75adba6e52fb78": "Bearer",
+  "d3abd691a54e279f": "Custom header",
+  "ab4aff0860b8c4d1": "Basic Auth",
+  "c344bcae43d04d20": "Query param",
+  "cfadc17cd3ded991": "Approval",
+  "aa1f880868ad8fa2": "Require grant",
+  "b52b3494c8521c77": "Header name",
+  "583ba9cf5945c8d9": "Header prefix",
+  "3d5b5e627c08d31f": "Query parameter name",
+  "64a32eb216fe5539": "Allowed hosts (comma-separated, optional)",
+  "5932e39f562fbbdf": "Scope",
+  "f809264e08dbdbe2": "Global",
+  "a607fcc7fb9f6cec": "Note (optional)",
+  "2ec3059d5e44fe4e": "Save API key",
+  "65248cf91228e9fa": "No CLI Vault profiles configured.",
+  "6acaf9cf411079f6": "Connect AWS, GitHub, Google Cloud, Stripe, Sentry, Twilio, EAS, Vercel, Supabase, kubectl, Docker, or custom CLIs with sealed credentials.",
+  "3ded779e2f54cb11": [["count"], " env bindings"],
+  "cf22613bd996c088": "Profile slug must use lowercase letters, numbers, dots, dashes, or underscores.",
+  "bb52050cfc878994": "Enter the CLI binary name or path.",
+  "5cc967cbd3e4879d": "Add CLI Vault profile",
+  "04be2b7954a2eba1": ["Existing keys: ", ["keys"]],
+  "75ad1a8cd26caa4b": "Read-only AWS account",
+  "19f327412bbbab75": "Add CLI profile",
+  "bafbc5f2a8add14a": [
+    "Allowed subcommands: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c3a8043e2f57b245": [
+    "Delete CLI profile ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "3cfa82281fe3a8ef": "Agents and CLI commands referencing this profile will no longer be able to run it.",
+  "04a4847993651a8a": "Delete profile",
+  "4ab4b68c30c6e087": "Credentials are injected directly into the child process environment with shell expansion disabled and stdout/stderr scrubbed.",
+  "ab05a880f42d7506": "Provider preset",
+  "fc7969e0c9b34a1e": "Binary",
+  "389705b30b94d052": "Vault secret mappings (ENV_VAR=SECRET_NAME, one per line)",
+  "996e3789a0a6b321": "Inline sealed credentials (ENV_VAR=VALUE, optional)",
+  "2463a86665762926": "Allowed subcommands (optional)",
+  "8c30ddf6dd76a319": "Save profile",
+  "3aede2c92f9fd819": "Revoked temporary grant",
+  "a9aa4f71e92dc662": "No active temporary grants.",
+  "1e9620351740c729": "Create a short-lived grant when a profile, secret, shielded path, or high-risk sudo command requires approval.",
+  "fba1ea216e51cf38": ["Expires at ", ["time"]],
+  "0235e91566c3a5dc": "Revoke grant",
+  "8b698093929b6f92": "Refresh audit log",
+  "b881aec989245a93": "No vault activity recorded yet.",
+  "a84d5d53ec5a3f21": "Every secret write, reveal, gateway request, CLI execution, shield check, and sudo command is recorded in a SHA-256 hash chain.",
+  "1c588f8d3898e190": ["Created temporary grant for ", ["target"]],
+  "6b811e508e322f6f": "Create grant",
+  "c8c74b35b3a5a70f": "Single-use",
+  "534283a78b8c6900": "Chain valid",
+  "9640997bb971f45f": "Chain tampered",
+  "58f5efaf2ac78d56": "Create temporary grant",
+  "334e5c7538240b14": "Temporarily authorizes an approval-gated secret, CLI profile, API key, shielded path, or high-risk sudo command.",
+  "3a5e99c439177467": "Target type",
+  "0b1e7ef86c84eb38": "CLI profile",
+  "41dc2a94d0893410": "Env secret",
+  "870b7ce44253157a": "Shielded path",
+  "ca334d2fc55ced76": "Managed Sudo",
+  "cdf97072b313d1cd": "1 minute",
+  "0d5bb9ade67c18b9": "15 minutes",
+  "61db16cb495dbcf2": "1 hour",
+  "b541d2c5cbbe4f9d": "5 minutes",
+  "d344ef3b9e6b6d01": "Target name or path",
+  "ef72aa560b77e35a": "Action",
+  "6f849b7147c63011": "Single-use (revoke immediately after one matching operation)",
+  "835faedc69db33c4": [
+    "Grant ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6bd1cfbee6dd315d": "Updated protected patterns",
+  "5a5b4dd7bdd2391b": "Updated Managed Sudo allowlist",
+  "0f24bbe4625d575b": "Managed Sudo session locked",
+  "7d797cfb8e83efaa": "Shield enforcement mode",
+  "cba7f8caff996515": "Controls how T3 Code guards sensitive files and scrubs agent subprocess output.",
+  "bc72106507fbfa25": "Child environment sanitization",
+  "c27889a20deeac47": "Strips ambient credentials before launching vault-managed subprocesses.",
+  "1b16168ef4aceadf": "Protect .env files",
+  "4214ea69bbaa95f7": "Blocks direct agent reads of .env, .env.local, and symlinks pointing to them while allowing .env.example.",
+  "5419b65f5c7cbbb6": "Protect SSH keys",
+  "8139b83d8bd4cdea": "Blocks direct agent reads of private keys inside ~/.ssh.",
+  "a1c715eed69f0f64": "Custom protected path patterns",
+  "4867cf6afef0282c": "Comma-separated globs such as *.pem, *.key, or credentials.json.",
+  "12021da64c08e7a8": [
+    "In-memory session expires at ",
+    ["time"],
+    ". Destructive commands and shells stay blocked."
+  ],
+  "d19e2001580763b9": "Holds your sudo password encrypted in memory for a short TTL and delivers it only over stdin without shell expansion.",
+  "ed96f7e5afe93c48": "Session TTL",
+  "03fd1791fca248e3": "Automatically zeroes and clears the in-memory sudo password after this duration.",
+  "9eb41b3eadfbbd43": "Require grant for system-modifying commands",
+  "c9b03772e8d8608e": "Requires an explicit temporary grant before running system_modify commands via Managed Sudo.",
+  "ba0fde6b6632d793": "Allowed sudo commands (optional)",
+  "0432fe788ecf7778": "Comma-separated binary names (for example dpkg, systemctl, apt-get). Leave empty to allow all non-destructive commands.",
+  "2e4c7687a0e4b77a": ["Managed Sudo unlocked for ", ["minutes"], " minutes"],
+  "c42a0fb28e41730e": "Strict",
+  "b4a7003b50007b5a": "Soft scrub",
+  "1cd485b25a8d5909": "Standard",
+  "842e59c17c1dcf99": "Lock session",
+  "ce76b75f0d579662": "Unlock session",
+  "7227f9ba236102c7": "Enable Managed Sudo",
+  "96368eb12c9dcdec": "Unlocked",
+  "814aeb3be245e800": "Locked",
+  "1f418fcb8411ec40": "30 minutes",
+  "2948409cd20a3c8e": "60 minutes",
+  "bfe9fbb2bd85fc3e": "Unlock Managed Sudo",
+  "6f386ae57087fc19": [
+    "Your password is encrypted in RAM only (never written to disk) and cleared automatically after ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " minutes."
+  ],
+  "97a1bb29337a9b6e": "System sudo password",
+  "f740cd7d477cf9d4": ["Copied ", ["name"]],
+  "ec88119e5d2dfbe2": "Global",
+  "7d06caf95563e57b": ["Project: ", ["title"]],
+  "08299e632d0cde05": ["Folder: ", ["path"]],
+  "33f27c41f7073d91": "No environment secrets stored yet.",
+  "3c1162174f952f76": "Save encrypted variables scoped globally, per project, or per folder, or import a .env file.",
+  "8b03cb50b35c5a36": ["Hide ", ["name"]],
+  "a317dff4904ede13": ["Reveal ", ["name"]],
+  "ebb50771585d17b6": ["Copy ", ["name"]],
+  "bd430337e6c3e5a2": "Secret name must look like an environment variable (for example API_KEY).",
+  "04adb1ab2de4d28c": "Enter a secret value.",
+  "1f513a9720ef92d5": "Add encrypted secret",
+  "92b3e2fb34939a28": "Enter secret value",
+  "4779e7579dc82980": "Staging credentials",
+  "1284127c1388ee9c": "Paste one or more KEY=VALUE lines to import.",
+  "53db7824771aa015": [
+    "Imported ",
+    ["imported"],
+    ", updated ",
+    ["updated"],
+    ", skipped ",
+    ["skipped"]
+  ],
+  "4c92bd82d699e929": "Import .env",
+  "2a3fb5d7391611a6": "Add secret",
+  "a65ad03dda72be9a": "All",
+  "56daf61934892f43": [
+    "Delete secret ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "dca6fad56c25e75e": "This permanently removes the encrypted value from the local vault. Commands and CLI profiles mapped to it will no longer receive it.",
+  "451cf814aa956be5": "Delete secret",
+  "4af9515f892f4442": "Stored with AES-256-GCM encryption. Agents can use it through vault commands without reading the raw value.",
+  "e05bfb22213ea0e2": "Variable name",
+  "90ca68ec5000e888": "New value (leave blank to keep current)",
+  "a60434fe035b9eb1": "Secret value",
+  "35dfd187a3f73c68": "Kind",
+  "ea091acc90c17528": "Env variable",
+  "dedd17a68f1cf902": "CLI credential",
+  "bd4b3727d6fe7bc3": "Sudo",
+  "f52d85dc91ae72dd": "Save secret",
+  "2f07e2b9716dfc8c": "Import .env variables",
+  "526650a6644f9171": "Paste lines from a .env file. Values are encrypted immediately and never stored in plain text.",
+  "da4b404ca5c6520b": "Target scope",
+  "1798aab5398b31ac": "Overwrite existing",
+  "b15730453e3ddf91": ".env content",
+  "7ac6bb90de57b8f2": "Import variables",
+  "de5df69ed929e287": "Could not load T3 Vault",
+  "0e8cfd7af0430953": "Check that the connected environment supports the T3 Vault RPCs and your session has manage-providers permission.",
+  "73d070b68527dddd": "Loading T3 Vault...",
+  "fbc15534810f36ca": ["Reading encrypted metadata from ", ["label"], "."],
+  "a0d47d6395966a8d": "Environment key (T3CODE_VAULT_MASTER_KEY)",
+  "c1da8818d6af7a30": "OS Keychain",
+  "7928370e34ce2953": "Local key file (0600)",
+  "5a128ab97f863faa": "Refresh vault",
+  "24e443182f9c37c7": [
+    ["secrets"],
+    " env secrets · ",
+    ["apiKeys"],
+    " API keys · ",
+    ["cliProfiles"],
+    " CLI profiles · Shield: ",
+    ["mode"]
+  ],
+  "8ff92249bbdd6716": [
+    "Encrypted vault on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c304dce70f98ea0b": "Audit valid",
+  "7680d376a4ededa9": "Audit tampered",
+  "e169a65edb9d1743": "Viewing in read-only mode because a project scope is selected. Switch the scope above to an environment to edit vault entries."
 }

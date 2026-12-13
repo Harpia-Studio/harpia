@@ -1,5 +1,5 @@
-import type { SecretProviderKind } from "@t3tools/contracts";
-import type * as Schema from "effect/Schema";
+import { SecretProviderKind } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 /** What clients and the server both need to know about one kind of secret provider. */
 export interface SecretProviderDefinition<Config = unknown> {
@@ -33,3 +33,21 @@ export function makeSecretProviderDefinitionRegistry(
   }
   return { definitions, find: (kind) => byKind.get(kind) };
 }
+
+export const LocalVaultSecretProviderConfig = Schema.Struct({});
+export type LocalVaultSecretProviderConfig = typeof LocalVaultSecretProviderConfig.Type;
+
+const LOCAL_VAULT_REFERENCE_PATTERN = /^vault:\/\/[A-Za-z0-9_./:-]+$/;
+const LOCAL_VAULT_MAX_REFERENCE_LENGTH = 1024;
+
+export const localVaultSecretProviderDefinition = defineSecretProvider({
+  kind: SecretProviderKind.make("local_vault"),
+  label: "T3 Local Vault",
+  configSchema: LocalVaultSecretProviderConfig,
+  isReference: (reference) =>
+    reference.length <= LOCAL_VAULT_MAX_REFERENCE_LENGTH &&
+    LOCAL_VAULT_REFERENCE_PATTERN.test(reference),
+  referencePlaceholder: "vault://global/MY_SECRET",
+  invalidReferenceMessage:
+    "Use a T3 Local Vault reference like vault://global/MY_SECRET or vault://project/<projectId>/MY_SECRET.",
+});

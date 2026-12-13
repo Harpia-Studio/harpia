@@ -750,13 +750,19 @@
   "b5c3f1ccd2e94ddb": "Du:",
   "94b8ad6efba40687": "Agent:",
   "3b5b5a99c61ce092": "Aufgeweckt",
+  "ec4f6e28432c3506": "Zurückstellen bis",
   "1afc6188772d29dd": "Thread konnte nicht zurückgestellt werden",
   "feb74aaaa671c005": "Dieser Zeitpunkt ist bereits vorbei. Wähle einen anderen.",
-  "ac0e7f48d9a9bd7e": "Zurückstellen",
-  "b457763e63509c34": ["Wählen, wann ", ["title"], " zurückgestellt wird"],
-  "ec4f6e28432c3506": "Zurückstellen bis",
   "e881e0167d419c25": [["title"], " (ausgewählt)"],
   "d94129ffe0e9924e": [["title"], " (nicht ausgewählt)"],
+  "ac0e7f48d9a9bd7e": "Zurückstellen",
+  "b457763e63509c34": ["Wählen, wann ", ["title"], " zurückgestellt wird"],
+  "a0e3354bdf2fe7d5": "Anheften",
+  "08a29ac62ed7b44d": "Loslösen",
+  "646a8bc95b317f8c": "Thread kopieren",
+  "54346cbaeca965aa": "Kopieren",
+  "9d28d58651b90271": "Als ungelesen markieren",
+  "21b356f469c39669": "Ungelesen",
   "d49a2e7210b8429e": "Archivieren",
   "b824dc7196e552ef": [["title"], " archivieren"],
   "9a51a5f0242574c1": "Aufwecken",
@@ -766,18 +772,14 @@
   "768276567a03861e": "Erledigen",
   "aad5a5d9845ece1b": [["title"], " erledigen"],
   "675a7f43fe2f3eea": "Umbenennen",
-  "08a29ac62ed7b44d": "Loslösen",
-  "a0e3354bdf2fe7d5": "Anheften",
   "662e3aee2fab6995": "Verhalten beim automatischen Erledigen",
   "b342eb56e62beedd": "Einstellungen folgen",
   "14d96e3d6fdce978": "Nie",
-  "9d28d58651b90271": "Als ungelesen markieren",
   "3c857a9759c68dc6": "Wird neu erzeugt…",
   "a63790d180d14271": "Titel neu erzeugen",
   "37217296b2d03faf": "In ein Projekt verschieben…",
   "be9c6f9e4e9bd781": "In Projekt umwandeln",
   "ab1555e69ea98628": "Neuer Thread auf Branch",
-  "646a8bc95b317f8c": "Thread kopieren",
   "90b4f7b247511d54": "Thread-ID kopieren",
   "b4ed06cfd051c3f4": "Thread wecken",
   "4155b76a259950e4": ["Erledigen (", ["count"], ")"],
@@ -1384,7 +1386,6 @@
   "b3789d2ef0a9c86b": "Der Branch hat sich geändert",
   "f4cb675704a7484e": "Lade die Änderungen neu, bevor du Zeilenkommentare hinzufügst.",
   "f54278ce75bb9ab5": "Zu Datei springen",
-  "0ad6e26fba455611": "Geänderte Dateien",
   "61ae015856b50086": "Änderungen konnten nicht geladen werden",
   "7bd4bc60d5154717": "Änderungen werden geladen",
   "0a0fade1731c8f3d": "Keine Textänderungen",
@@ -1843,6 +1844,7 @@
   "d5861e2af2c86209": "Dieser Anbieter akzeptiert eine Reviewer-ID, kann aber keine Kandidaten auflisten.",
   "78debc9b193a2bc2": "Reviewer-Login oder ID",
   "6c18d86c876365ec": "Review-Anfrage entfernen",
+  "0ad6e26fba455611": "Geänderte Dateien",
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "537d193b2147db20": "Maintainer können auf diesen Branch pushen. Wenn dein Fork Workflows hat, kann das auch Zugriff auf seine Geheimnisse geben.",
   "9e04b82c3fc2dbe5": [
@@ -2639,7 +2641,7 @@
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
-  "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
+  "45fa5f7cada5d246": "Wähle im Web oder auf dem Desktop in der Seitenleiste „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (ggf. unter „Organisieren“). Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
@@ -3144,6 +3146,8 @@
   "11cb5459b77fda28": "code size",
   "561e086ad1cd4960": "zeilenumbruch",
   "77072a4b6cb262b4": "terminal size",
+  "d3ce7a072d357cf3": "Wischaktionen",
+  "a6a0b3a2fd82fcfe": "Ganz wischen",
   "66e03177c1329f70": "Thread-Liste",
   "3e329da54aafd2e2": "anpassen",
   "0e1cd5ee92d5ed0c": "Layout",
@@ -3391,6 +3395,7 @@
   "410063bc7b926619": "Symbol und Name",
   "195f45e34fcbb18e": "Nur Symbol",
   "b647f53a6b1b9128": "Icon",
+  "53e02d9eaab60f5a": "Zweite Taste",
   "75ade74292559f5e": "Oben",
   "0406a08168fb1f93": "Mitte",
   "a115c2a37255cde3": "Unten",
@@ -3415,6 +3420,8 @@
   "51b6768e2444e508": "An jeden Thread anpassen",
   "52d8225fa570dd7e": "Same height",
   "1ae0f59f32d82ff4": "Auf Standard zurücksetzen",
+  "86542df2932ed704": "Ganzes Wischen löst die erste Taste aus. Bei „Zurückstellen“ wählst du eine Uhrzeit.",
+  "a244ed9424fae977": "Wischaktionen zurücksetzen",
   "808b3a9d2407bcf3": "Kabelgebunden",
   "d9c969ed5c516772": "Sonstige kabelgebundene",
   "dd198a3086d4d527": "Headsets und USB-Mikrofone, die hier nicht aufgeführt sind",
@@ -4056,7 +4063,6 @@
   "db30c2a1ad04dfa0": "Gastnachrichten warten",
   "8d28dd7db37deb81": "Gastlink konnte nicht erstellt werden.",
   "28c84c847635a0eb": "Sende ihn an eine Person. Er kann einmal verwendet werden und läuft nach 24 Stunden ab.",
-  "54346cbaeca965aa": "Kopieren",
   "f44720e2f763e775": "Der Gast sieht den Thread genauso wie du, einschließlich Befehlsausgaben und der Überlegungen des Agenten. Jede Nachricht, die der Gast sendet, wartet auf dich.",
   "4ed77e52e0fef492": "Dieser Thread wurde gelöscht.",
   "1074b03709914a69": "Aktiver Link wird gesucht…",
@@ -4449,6 +4455,7 @@
   "5012753505e77a68": "Eingabe",
   "28b61d66af6934a2": "Cache-Lesen",
   "8a51da6d48b38844": "Cache-Schreiben",
+  "df402692553d8fd4": "Sonstige Ausgabe",
   "06a7fffc198abffc": "Sonstiges",
   "3c3cbf29e6cffcaa": "Nach Geschwindigkeit",
   "482bf515e244b65c": [["cost"], " Aufpreis"],
@@ -5284,6 +5291,7 @@
   "a5d0450a81e31cfa": "Geheimnis einfügen",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
+  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],
   "a033a865a7861bfe": ["Authentifiziert als ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifiziert als ", ["account"]],
@@ -5674,6 +5682,88 @@
       {
         "one": ["Versucht, nach ", ["count"], " Geheimnis zu fragen"],
         "other": ["Versucht, nach ", ["count"], " Geheimnissen zu fragen"]
+      }
+    ]
+  ],
+  "11c061e96344e9e6": "Checked T3 Vault status",
+  "4e3ec2a6ab1da885": "Tried to check T3 Vault status",
+  "bf4b53b27de3dc59": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " CLI Vault command"],
+        "other": ["Ran ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "d2371655555933c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " CLI Vault command"],
+        "other": ["Tried to run ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "6ac464a88e256a3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sent ", ["count"], " API Keys Gateway request"],
+        "other": ["Sent ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "6b543cacbf06efbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to send ", ["count"], " API Keys Gateway request"],
+        "other": ["Tried to send ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "c7d3f3c9d840c397": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " command with vault secrets"],
+        "other": ["Ran ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "3d4aea36aa4b15bf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " command with vault secrets"],
+        "other": ["Tried to run ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "f3e6c12fbcd6081e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " Managed Sudo command"],
+        "other": ["Ran ", ["count"], " Managed Sudo commands"]
+      }
+    ]
+  ],
+  "119f5d4d19976559": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " Managed Sudo command"],
+        "other": ["Tried to run ", ["count"], " Managed Sudo commands"]
       }
     ]
   ],
@@ -12905,7 +12995,8 @@
   "1c86fec6cd534e04": [["item"], " nach hinten verschieben"],
   "7a9aecbb0df4bf6b": [["item"], " nach ", ["line"], " verschieben"],
   "2c1b72057929c0eb": [["item"], " entfernen"],
-  "4ae50f4e814f3569": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Drücke lange auf einen Thread, um ihn einer Gruppe hinzuzufügen, oder auf die Überschrift einer Gruppe, um sie umzubenennen oder aufzulösen.",
+  "9f93cd2411723c4a": "Halte einen Thread gedrückt. Wähle „Mehr“ → „Zu Gruppe hinzufügen“ oder bei gruppierten Threads „Mehr“ → „Gruppe“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
+  "3842b7c563d94e76": "Halte einen Thread gedrückt. Wähle unter „Mehr“ (ggf. „Organisieren“) „Zu Gruppe hinzufügen“ oder „In Gruppe verschieben“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "c8c52fccfab3ed12": "Inaktive Tage",
   "bd1801b4c1402c9f": "Standards für automatisches Erledigen unterscheiden sich",
   "a39859173ceced06": "Laufende und überwachende Threads im Bereich „In Arbeit“ bündeln. Sie rücken in der Liste wieder nach oben, sobald sie dich brauchen. Solange das aktiv ist, werden aktive Threads nach Zeit sortiert und können nicht verschoben werden.",
@@ -13503,8 +13594,6 @@
   "d775066d1e25943a": "Entwurf konnte nicht wiederhergestellt werden",
   "d034ec1ac1e1d7ae": "Ausgeblendet",
   "d4c37d2d4ca7393d": "Nicht verfügbar",
-  "ec8d146a2c411dc1": ["Modell anzeigen: ", ["provider"], ", ", ["model"]],
-  "b574088365d63a31": ["Modell ausblenden: ", ["provider"], ", ", ["model"]],
   "228a4d50a9bcd113": ["Aus Favoriten entfernen: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Zu Favoriten hinzufügen: ", ["provider"], ", ", ["model"]],
   "fefa1d0b02f85541": [
@@ -13521,20 +13610,9 @@
   ],
   "de533f3b7a625f7b": "Modell nicht verfügbar",
   "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
-  "eb063890f20c2cbb": "Katalog",
-  "a146ee1d9ef69ff7": "Ausgeblendete Modelle verwalten",
-  "645c4ef157beeaf7": "Modelle konnten nicht aktualisiert werden",
   "8f650c2c0ab967fd": "Reasoning wird per Prompt gesteuert",
   "0492d000917ad57f": "Dein Prompt enthält „ultrathink“ im Text. Entferne es, um diese Option zu ändern.",
-  "fd0e3dabf28f6c06": "Thread-Einstellungen",
-  "92482884b20a2264": "Thread-Einstellungen abbrechen",
-  "686ff5c5493e3e5b": "Modellfilter",
-  "056a7d2d40da10d3": "Nur Favoriten",
-  "c1899370994a56c8": "Anbieter",
-  "3810eda57e4cf9bb": "Veraltete Modelle anzeigen",
-  "6981a79a41fb2188": "Speichern",
-  "58ca2fa0558f5710": "Fertig",
-  "44e006e05711cd76": "Option",
+  "645c4ef157beeaf7": "Modelle konnten nicht aktualisiert werden",
   "7e1628e78b2e4870": "Optionen",
   "33b3a991b631fde5": ["Nebenchat ", ["title"], " öffnen"],
   "fb66d39aaa1fec32": ["Nebenchat ", ["title"], " öffnen, Genehmigung erforderlich"],
@@ -13739,6 +13817,7 @@
   "612d4933262f05d8": "Öffnet den Thread. Nach links wischen zum Erledigen.",
   "b24786c2d168ef2b": "Öffnet den Thread. Nach links wischen für Erledigen und Zurückstellen.",
   "898d04352debc06e": "Öffnet den Thread",
+  "2e7e31ce49484ffa": ["Öffnet den Thread. Nach links wischen für ", ["actions"], "."],
   "aee6ee218f9a6d73": "Hebt die Auswahl dieses Threads auf.",
   "7e2ae05570ad9a39": "Wählt diesen Thread aus.",
   "a94f4f487f873c7c": "Entwurf",

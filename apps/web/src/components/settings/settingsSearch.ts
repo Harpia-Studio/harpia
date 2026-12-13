@@ -204,8 +204,8 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
 const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
   "11": navGroupsWithout(new Set()),
   "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
+  "01": navGroupsWithout(new Set()),
+  "00": navGroupsWithout(new Set(["/settings/tools"])),
 };
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -564,7 +564,11 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread groups"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [msg("beta group related threads sidebar machines")],
+    searchTerms: [
+      msg(
+        "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
+      ),
+    ],
   },
   {
     id: "boring-sidebar-multiline",
@@ -1672,6 +1676,54 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       `pull request routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
     ],
+  },
+  {
+    id: "vault-overview",
+    title: msg("T3 Vault"),
+    to: "/settings/secrets",
+    searchTerms: [msg("vault encrypted secrets key backend aes gcm")],
+  },
+  {
+    id: "vault-secrets",
+    title: msg("Environment variables"),
+    to: "/settings/secrets",
+    searchTerms: [msg("env dotenv secret global project folder import")],
+  },
+  {
+    id: "vault-api-keys",
+    title: msg("API Keys Gateway"),
+    to: "/settings/secrets",
+    searchTerms: [msg("http proxy bearer header basic query host allowlist api key")],
+  },
+  {
+    id: "vault-cli-profiles",
+    title: msg("CLI Vault"),
+    to: "/settings/secrets",
+    searchTerms: [msg("aws gh gcloud sentry twilio stripe eas vercel supabase kubectl docker cli")],
+  },
+  {
+    id: "vault-shield",
+    title: msg("Agent Secret Shield"),
+    to: "/settings/secrets",
+    searchTerms: [msg("shield scrub sanitize dotenv ssh key protect")],
+  },
+  {
+    id: "vault-sudo",
+    title: msg("Managed Sudo"),
+    to: "/settings/secrets",
+    searchTerms: [msg("sudo password ttl unlock lock root")],
+  },
+  {
+    id: "vault-grants",
+    title: msg("Temporary grants"),
+    to: "/settings/secrets",
+    searchTerms: [msg("grant approval temporary single use ttl")],
+  },
+  {
+    id: "vault-audit",
+    title: msg("Vault audit log"),
+    to: "/settings/secrets",
+    searchTerms: [msg("audit chain sha256 tamper log history")],
   },
   {
     id: "secret-providers",

@@ -733,13 +733,19 @@
   "b5c3f1ccd2e94ddb": "Du:",
   "94b8ad6efba40687": "Agent:",
   "3b5b5a99c61ce092": "Väckt",
+  "ec4f6e28432c3506": "Snooza till",
   "1afc6188772d29dd": "Kunde inte snooza tråden",
   "feb74aaaa671c005": "Den snooze-tiden har passerat. Välj en annan tid.",
-  "ac0e7f48d9a9bd7e": "Snooza",
-  "b457763e63509c34": ["Välj när ", ["title"], " ska snoozas"],
-  "ec4f6e28432c3506": "Snooza till",
   "e881e0167d419c25": [["title"], " (markerad)"],
   "d94129ffe0e9924e": [["title"], " (inte markerad)"],
+  "ac0e7f48d9a9bd7e": "Snooza",
+  "b457763e63509c34": ["Välj när ", ["title"], " ska snoozas"],
+  "a0e3354bdf2fe7d5": "Fäst",
+  "08a29ac62ed7b44d": "Lossa",
+  "646a8bc95b317f8c": "Kopiera tråd",
+  "54346cbaeca965aa": "Kopiera",
+  "9d28d58651b90271": "Markera som oläst",
+  "21b356f469c39669": "Oläst",
   "d49a2e7210b8429e": "Arkivera",
   "b824dc7196e552ef": ["Arkivera ", ["title"]],
   "9a51a5f0242574c1": "Väck",
@@ -749,18 +755,14 @@
   "768276567a03861e": "Markera som klar",
   "aad5a5d9845ece1b": ["Markera ", ["title"], " som klar"],
   "675a7f43fe2f3eea": "Byt namn",
-  "08a29ac62ed7b44d": "Lossa",
-  "a0e3354bdf2fe7d5": "Fäst",
   "662e3aee2fab6995": "Beteende för automatisk markering som klar",
   "b342eb56e62beedd": "Följ inställningarna",
   "14d96e3d6fdce978": "Aldrig",
-  "9d28d58651b90271": "Markera som oläst",
   "3c857a9759c68dc6": "Genererar om…",
   "a63790d180d14271": "Generera om titel",
   "37217296b2d03faf": "Flytta till projekt…",
   "be9c6f9e4e9bd781": "Gör om till projekt",
   "ab1555e69ea98628": "Ny tråd på gren",
-  "646a8bc95b317f8c": "Kopiera tråd",
   "90b4f7b247511d54": "Kopiera tråd-id",
   "b4ed06cfd051c3f4": "Väck tråd",
   "4155b76a259950e4": ["Markera som klar (", ["count"], ")"],
@@ -1349,7 +1351,6 @@
   "b3789d2ef0a9c86b": "Grenen har ändrats",
   "f4cb675704a7484e": "Läs in ändringarna igen innan du lägger till radkommentarer.",
   "f54278ce75bb9ab5": "Gå till fil",
-  "0ad6e26fba455611": "Ändrade filer",
   "61ae015856b50086": "Kunde inte läsa in ändringar",
   "7bd4bc60d5154717": "Läser in ändringar",
   "0a0fade1731c8f3d": "Inga textändringar",
@@ -1827,6 +1828,7 @@
   "d5861e2af2c86209": "Leverantören accepterar ett granskar-id men kan inte lista kandidater.",
   "78debc9b193a2bc2": "Granskarens användarnamn eller id",
   "6c18d86c876365ec": "Ta bort granskningsbegäran",
+  "0ad6e26fba455611": "Ändrade filer",
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "537d193b2147db20": "Underhållare kan pusha till den här grenen. Om din fork har arbetsflöden kan det också ge åtkomst till dess hemligheter.",
   "9e04b82c3fc2dbe5": [
@@ -2643,7 +2645,7 @@
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "2f50aa20dc2b1bf0": "Trådgrupper",
-  "af6b4f3907152a1f": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Skapa och redigera grupper på webben eller datorn.",
+  "45fa5f7cada5d246": "På webben eller i skrivbordsappen väljer du ”Lägg till i grupp…” eller ”Flytta till grupp…” i sidofältet (under ”Organisera” om det visas). Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
@@ -3140,6 +3142,8 @@
   "11cb5459b77fda28": "code size",
   "561e086ad1cd4960": "radbrytning",
   "77072a4b6cb262b4": "terminal size",
+  "d3ce7a072d357cf3": "Svepåtgärder",
+  "a6a0b3a2fd82fcfe": "Svep hela vägen",
   "66e03177c1329f70": "trådlista",
   "3e329da54aafd2e2": "anpassa",
   "0e1cd5ee92d5ed0c": "layout",
@@ -3387,6 +3391,7 @@
   "410063bc7b926619": "Ikon och namn",
   "195f45e34fcbb18e": "Endast ikon",
   "b647f53a6b1b9128": "Icon",
+  "53e02d9eaab60f5a": "Andra knappen",
   "75ade74292559f5e": "Överst",
   "0406a08168fb1f93": "Mitten",
   "a115c2a37255cde3": "Nederst",
@@ -3411,6 +3416,8 @@
   "51b6768e2444e508": "Anpassa efter varje tråd",
   "52d8225fa570dd7e": "Same height",
   "1ae0f59f32d82ff4": "Återställ till standard",
+  "86542df2932ed704": "Svep hela vägen för att aktivera den första knappen. Snooza öppnar en tidsväljare.",
+  "a244ed9424fae977": "Återställ svepåtgärder",
   "808b3a9d2407bcf3": "Trådbunden",
   "d9c969ed5c516772": "Annan trådbunden",
   "dd198a3086d4d527": "Headset och USB-mikrofoner som inte listas här",
@@ -4039,7 +4046,6 @@
   "db30c2a1ad04dfa0": "Gästmeddelanden väntar",
   "8d28dd7db37deb81": "Kunde inte skapa en gästlänk.",
   "28c84c847635a0eb": "Skicka den till en person. Länken kan användas en gång och går ut om 24 timmar.",
-  "54346cbaeca965aa": "Kopiera",
   "f44720e2f763e775": "Gästen ser tråden på samma sätt som du, inklusive kommandoutdata och agentens resonemang. Varje meddelande som gästen skickar väntar på att du hanterar det.",
   "4ed77e52e0fef492": "Den här tråden har tagits bort.",
   "1074b03709914a69": "Söker efter en aktiv länk…",
@@ -4418,6 +4424,7 @@
   "5012753505e77a68": "Indata",
   "28b61d66af6934a2": "Cacheläsning",
   "8a51da6d48b38844": "Cacheskrivning",
+  "df402692553d8fd4": "Övriga utdata",
   "06a7fffc198abffc": "Övrigt",
   "3c3cbf29e6cffcaa": "Per hastighet",
   "482bf515e244b65c": [["cost"], " premium"],
@@ -5243,6 +5250,7 @@
   "a5d0450a81e31cfa": "Klistra in hemligheten",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
+  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],
   "a033a865a7861bfe": ["Autentiserad som ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autentiserad som ", ["account"]],
@@ -5633,6 +5641,88 @@
       {
         "one": ["Försökte be om ", ["count"], " hemlighet"],
         "other": ["Försökte be om ", ["count"], " hemligheter"]
+      }
+    ]
+  ],
+  "11c061e96344e9e6": "Checked T3 Vault status",
+  "4e3ec2a6ab1da885": "Tried to check T3 Vault status",
+  "bf4b53b27de3dc59": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " CLI Vault command"],
+        "other": ["Ran ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "d2371655555933c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " CLI Vault command"],
+        "other": ["Tried to run ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "6ac464a88e256a3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sent ", ["count"], " API Keys Gateway request"],
+        "other": ["Sent ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "6b543cacbf06efbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to send ", ["count"], " API Keys Gateway request"],
+        "other": ["Tried to send ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "c7d3f3c9d840c397": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " command with vault secrets"],
+        "other": ["Ran ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "3d4aea36aa4b15bf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " command with vault secrets"],
+        "other": ["Tried to run ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "f3e6c12fbcd6081e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " Managed Sudo command"],
+        "other": ["Ran ", ["count"], " Managed Sudo commands"]
+      }
+    ]
+  ],
+  "119f5d4d19976559": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " Managed Sudo command"],
+        "other": ["Tried to run ", ["count"], " Managed Sudo commands"]
       }
     ]
   ],
@@ -12759,7 +12849,8 @@
   "1c86fec6cd534e04": ["Flytta ", ["item"], " senare"],
   "7a9aecbb0df4bf6b": ["Flytta ", ["item"], " till ", ["line"]],
   "2c1b72057929c0eb": ["Ta bort ", ["item"]],
-  "4ae50f4e814f3569": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Tryck länge på en tråd för att lägga till den i en grupp, eller på en grupps rubrik för att byta namn på den eller dela upp den.",
+  "9f93cd2411723c4a": "Tryck länge på en tråd. Välj ”Mer” → ”Lägg till i grupp” eller ”Mer” → ”Grupp” om tråden redan ingår i en grupp. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
+  "3842b7c563d94e76": "Tryck länge på en tråd. Öppna ”Mer” och sedan ”Organisera” om det visas. Välj ”Lägg till i grupp” eller ”Flytta till grupp”. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "c8c52fccfab3ed12": "Inaktiva dagar",
   "bd1801b4c1402c9f": "Standardvärdena för automatisk markering som klar skiljer sig åt",
   "a39859173ceced06": "Fäll in arbetande och övervakande trådar i avsnittet Arbetar. De återvänder överst i listan när de behöver dig. När detta är på sorteras aktiva trådar efter tid och kan inte flyttas.",
@@ -13334,8 +13425,6 @@
   "d775066d1e25943a": "Kunde inte återställa utkastet",
   "d034ec1ac1e1d7ae": "Dold",
   "d4c37d2d4ca7393d": "Inte tillgänglig",
-  "ec8d146a2c411dc1": ["Visa modell: ", ["provider"], ", ", ["model"]],
-  "b574088365d63a31": ["Dölj modell: ", ["provider"], ", ", ["model"]],
   "228a4d50a9bcd113": ["Ta bort från favoriter: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Lägg till i favoriter: ", ["provider"], ", ", ["model"]],
   "fefa1d0b02f85541": [
@@ -13352,20 +13441,9 @@
   ],
   "de533f3b7a625f7b": "Modellen är inte tillgänglig",
   "a7a253c5faa4cd0d": "Konfigurera leverantören på webben eller skrivbordet, eller välj en annan modell.",
-  "eb063890f20c2cbb": "Katalog",
-  "a146ee1d9ef69ff7": "Hantera dolda modeller",
-  "645c4ef157beeaf7": "Kunde inte uppdatera modeller",
   "8f650c2c0ab967fd": "Resonerande styrs av prompten",
   "0492d000917ad57f": "Din prompt innehåller ”ultrathink” i texten. Ta bort det för att ändra det här alternativet.",
-  "fd0e3dabf28f6c06": "Trådinställningar",
-  "92482884b20a2264": "Avbryt trådinställningar",
-  "686ff5c5493e3e5b": "Modellfilter",
-  "056a7d2d40da10d3": "Endast favoriter",
-  "c1899370994a56c8": "Leverantör",
-  "3810eda57e4cf9bb": "Visa äldre modeller",
-  "6981a79a41fb2188": "Spara",
-  "58ca2fa0558f5710": "Klar",
-  "44e006e05711cd76": "Alternativ",
+  "645c4ef157beeaf7": "Kunde inte uppdatera modeller",
   "7e1628e78b2e4870": "Alternativ",
   "33b3a991b631fde5": ["Öppna sidochatten ", ["title"]],
   "fb66d39aaa1fec32": ["Öppna sidochatten ", ["title"], ", behöver godkännande"],
@@ -13562,6 +13640,7 @@
   "612d4933262f05d8": "Öppnar tråden. Svep åt vänster för att markera som klar.",
   "b24786c2d168ef2b": "Öppnar tråden. Svep åt vänster för att markera som klar eller snooza.",
   "898d04352debc06e": "Öppnar tråden",
+  "2e7e31ce49484ffa": ["Öppnar tråden. Svep åt vänster för att visa ", ["actions"], "."],
   "aee6ee218f9a6d73": "Avmarkerar denna tråd.",
   "7e2ae05570ad9a39": "Markerar denna tråd.",
   "a94f4f487f873c7c": "Utkast",

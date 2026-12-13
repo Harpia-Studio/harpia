@@ -41,6 +41,11 @@ export type T3McpToolSummaryAction =
   | "question-read"
   | "question-respond"
   | "secret-request"
+  | "vault-status"
+  | "vault-run-cli"
+  | "vault-http"
+  | "vault-run-secrets"
+  | "vault-sudo"
   | "worktree-handoff"
   | "worktree-list"
   | "worktree-status"
@@ -245,6 +250,14 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "schedule-delete",
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
+  t3_vault_status: tool(["Check", "Checking", "Checked", "T3 Vault status"], "vault-status"),
+  t3_vault_run_cli: tool(["Run", "Running", "Ran", "a CLI Vault command"], "vault-run-cli"),
+  t3_vault_http: tool(["Call", "Calling", "Called", "API Keys Gateway"], "vault-http"),
+  t3_vault_run_with_secrets: tool(
+    ["Run", "Running", "Ran", "a command with vault secrets"],
+    "vault-run-secrets",
+  ),
+  t3_vault_sudo: tool(["Run", "Running", "Ran", "a Managed Sudo command"], "vault-sudo"),
   create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
   t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
   t3_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),

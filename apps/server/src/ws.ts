@@ -227,6 +227,8 @@ import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
+import { VaultOperationError } from "@t3tools/contracts";
+import * as VaultService from "./vault/VaultService.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -296,7 +298,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { requiredScopeForDeviceList, rpcAuthorizationError } from "./auth/RpcAuthorization.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
-import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
+import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
@@ -1203,7 +1205,7 @@ function projectFileFailureContext(
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
-const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
+const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
 // the group, so its type cost grows with handlers × RPCs. Near 200 methods that
@@ -1659,6 +1661,24 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
   },
 );
 
+// Subscribers receive the same committed object. Share the compact identity, so
+// neither slow consumers nor reads waiting on SQLite keep transcript bodies alive.
+const liveShellEvents = new WeakMap<ApplicationStoredEvent, ShellApplicationEvent>();
+const projectLiveShellEvent = (stored: ApplicationStoredEvent) => {
+  const existing = liveShellEvents.get(stored);
+  if (existing) return existing;
+  const compact = toShellApplicationEvent(stored);
+  liveShellEvents.set(stored, compact);
+  return compact;
+};
+type ShellRead = ReturnType<
+  ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]
+>;
+const shellReads = new WeakMap<
+  Extract<ShellApplicationEvent, { event: unknown }>["event"],
+  ShellRead
+>();
+
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
   function* (input: {
     readonly afterSequence?: number;
@@ -1752,24 +1772,42 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       events: ReadonlyArray<ShellApplicationEvent>,
     ) {
       const coalesced = coalesceShellApplicationEvents(events);
-      const threadIds = coalesced.flatMap((stored) =>
-        "aggregateKind" in stored ? [] : [stored.event.threadId],
+      const missing = coalesced.flatMap((stored) =>
+        "event" in stored && !shellReads.has(stored.event) ? [stored.event] : [],
       );
-      // A failed batch can't name its thread, so the scalar reads below report which one is bad.
-      const batch =
-        threadIds.length > 1
-          ? yield* threadManagement
-              .getShellSnapshot({ threadIds })
-              .pipe(Effect.orElseSucceed(() => null))
-          : null;
-      const batchedShells =
-        batch === null
-          ? null
-          : new Map(
-              [...batch.threads, ...batch.archivedThreads].map(
-                (shell) => [shell.id, shell] as const,
+      // Share work only for this exact commit. Each socket still filters and
+      // coalesces independently, and a new commit gets its own read immediately.
+      if (missing.length > 0) {
+        const threadIds = missing.map(({ threadId }) => threadId);
+        const readBatch = yield* Effect.cached(
+          threadIds.length > 1
+            ? threadManagement.getShellSnapshot({ threadIds }).pipe(
+                Effect.map(
+                  (batch) =>
+                    new Map(
+                      [...batch.threads, ...batch.archivedThreads].map(
+                        (shell) => [shell.id, shell] as const,
+                      ),
+                    ),
+                ),
+                Effect.orElseSucceed(() => null),
+              )
+            : Effect.succeed(null),
+        );
+        for (const key of missing) {
+          if (shellReads.has(key)) continue;
+          const read = yield* Effect.cached(
+            readBatch.pipe(
+              Effect.flatMap((batch) =>
+                batch === null
+                  ? threadManagement.getThreadShell(key.threadId)
+                  : Effect.succeed(batch.get(key.threadId) ?? null),
               ),
-            );
+            ),
+          );
+          shellReads.set(key, read);
+        }
+      }
       return yield* Effect.forEach(
         coalesced,
         (stored) =>
@@ -1777,11 +1815,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             if ("aggregateKind" in stored) {
               return yield* projectItem(stored);
             }
-            const threadId = stored.event.threadId;
-            const shell =
-              batchedShells === null
-                ? yield* threadManagement.getThreadShell(threadId)
-                : (batchedShells.get(threadId) ?? null);
+            const shell = yield* shellReads.get(stored.event)!;
             return shellStreamItemFromThreadShell({ stored, shell });
           }),
         { concurrency: 8 },
@@ -1800,7 +1834,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         toShellStream(
           applicationEvents.streamProjectedApplicationEvents({
             afterSequence,
-            project: toShellApplicationEvent,
+            project: projectLiveShellEvent,
             filter: filterSubagentTranscript,
           }),
         ),
@@ -2197,6 +2231,18 @@ export const layerWsRpc = (
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
+      const optionalVaultService = yield* Effect.serviceOption(VaultService.VaultService);
+      const withVaultService = <A>(
+        run: (vault: VaultService.VaultService["Service"]) => Effect.Effect<A, VaultOperationError>,
+      ): Effect.Effect<A, VaultOperationError> =>
+        Option.isSome(optionalVaultService)
+          ? run(optionalVaultService.value)
+          : Effect.fail(
+              new VaultOperationError({
+                code: "crypto_error",
+                detail: "T3 Vault service is not initialized on this server.",
+              }),
+            );
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
       const textGenerators = yield* TextGenerators.TextGenerators;
       const sourceControlRepositories =
@@ -3755,6 +3801,44 @@ export const layerWsRpc = (
           }),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
         [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
+        [WS_METHODS.vaultGetSnapshot]: () => withVaultService((v) => v.getSnapshot()),
+        [WS_METHODS.vaultUpsertSecret]: (input) =>
+          withVaultService((v) => v.upsertSecret(input, { actor: "user" })),
+        [WS_METHODS.vaultDeleteSecret]: (input) =>
+          withVaultService((v) => v.deleteSecret(input, { actor: "user" })),
+        [WS_METHODS.vaultRevealSecret]: (input) =>
+          withVaultService((v) => v.revealSecret(input, { actor: "user" })),
+        [WS_METHODS.vaultImportDotEnv]: (input) =>
+          withVaultService((v) => v.importDotEnv(input, { actor: "user" })),
+        [WS_METHODS.vaultUpsertApiKey]: (input) =>
+          withVaultService((v) => v.upsertApiKey(input, { actor: "user" })),
+        [WS_METHODS.vaultDeleteApiKey]: (input) =>
+          withVaultService((v) => v.deleteApiKey(input, { actor: "user" })),
+        [WS_METHODS.vaultExecuteHttp]: (input) =>
+          withVaultService((v) => v.executeHttp(input, { actor: "user" })),
+        [WS_METHODS.vaultUpsertCliProfile]: (input) =>
+          withVaultService((v) => v.upsertCliProfile(input, { actor: "user" })),
+        [WS_METHODS.vaultDeleteCliProfile]: (input) =>
+          withVaultService((v) => v.deleteCliProfile(input, { actor: "user" })),
+        [WS_METHODS.vaultRunCli]: (input) =>
+          withVaultService((v) => v.runCli(input, { actor: "user" })),
+        [WS_METHODS.vaultRunWithSecrets]: (input) =>
+          withVaultService((v) => v.runWithSecrets(input, { actor: "user" })),
+        [WS_METHODS.vaultUpdateShieldConfig]: (input) =>
+          withVaultService((v) => v.updateShieldConfig(input, { actor: "user" })),
+        [WS_METHODS.vaultCheckShieldPath]: (input) =>
+          withVaultService((v) => v.checkShieldPath(input, { actor: "user" })),
+        [WS_METHODS.vaultUpdateSudoConfig]: (input) =>
+          withVaultService((v) => v.updateSudoConfig(input, { actor: "user" })),
+        [WS_METHODS.vaultSetSudoPassword]: (input) =>
+          withVaultService((v) => v.setSudoPassword(input, { actor: "user" })),
+        [WS_METHODS.vaultExecuteSudo]: (input) =>
+          withVaultService((v) => v.executeSudo(input, { actor: "user" })),
+        [WS_METHODS.vaultCreateGrant]: (input) =>
+          withVaultService((v) => v.createGrant(input, { actor: "user" })),
+        [WS_METHODS.vaultRevokeGrant]: (input) =>
+          withVaultService((v) => v.revokeGrant(input, { actor: "user" })),
+        [WS_METHODS.vaultListAudit]: (input) => withVaultService((v) => v.listAudit(input)),
         [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
           TraceDiagnostics.readTraceDiagnostics({
             traceFilePath: config.serverTracePath,
@@ -4853,7 +4937,10 @@ export const layer = Layer.unwrap(
                         })
                         .pipe(Effect.ignore);
                 }),
-                rpcInstrumentationLayer,
+                RpcInstrumentation.makeRpcInstrumentationLayer({
+                  userAgent: request.headers["user-agent"],
+                  surface: clientAnalyticsProps.surface,
+                }),
               ),
             ),
             Effect.forkScoped,

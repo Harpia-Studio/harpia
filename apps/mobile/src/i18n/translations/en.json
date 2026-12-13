@@ -726,13 +726,19 @@
   "b5c3f1ccd2e94ddb": "You:",
   "94b8ad6efba40687": "Agent:",
   "3b5b5a99c61ce092": "Woke",
+  "ec4f6e28432c3506": "Snooze until",
   "1afc6188772d29dd": "Could not snooze thread",
   "feb74aaaa671c005": "That snooze time has passed. Choose another time.",
-  "ac0e7f48d9a9bd7e": "Snooze",
-  "b457763e63509c34": ["Choose when to snooze ", ["title"]],
-  "ec4f6e28432c3506": "Snooze until",
   "e881e0167d419c25": [["title"], " (selected)"],
   "d94129ffe0e9924e": [["title"], " (not selected)"],
+  "ac0e7f48d9a9bd7e": "Snooze",
+  "b457763e63509c34": ["Choose when to snooze ", ["title"]],
+  "a0e3354bdf2fe7d5": "Pin",
+  "08a29ac62ed7b44d": "Unpin",
+  "646a8bc95b317f8c": "Copy thread",
+  "54346cbaeca965aa": "Copy",
+  "9d28d58651b90271": "Mark unread",
+  "21b356f469c39669": "Unread",
   "d49a2e7210b8429e": "Archive",
   "b824dc7196e552ef": ["Archive ", ["title"]],
   "9a51a5f0242574c1": "Wake",
@@ -742,18 +748,14 @@
   "768276567a03861e": "Settle",
   "aad5a5d9845ece1b": ["Settle ", ["title"]],
   "675a7f43fe2f3eea": "Rename",
-  "08a29ac62ed7b44d": "Unpin",
-  "a0e3354bdf2fe7d5": "Pin",
   "662e3aee2fab6995": "Auto-settle behavior",
   "b342eb56e62beedd": "Follow settings",
   "14d96e3d6fdce978": "Never",
-  "9d28d58651b90271": "Mark unread",
   "3c857a9759c68dc6": "Regenerating…",
   "a63790d180d14271": "Regenerate title",
   "37217296b2d03faf": "Move to project…",
   "be9c6f9e4e9bd781": "Turn into project",
   "ab1555e69ea98628": "New thread on branch",
-  "646a8bc95b317f8c": "Copy thread",
   "90b4f7b247511d54": "Copy thread ID",
   "b4ed06cfd051c3f4": "Wake thread",
   "4155b76a259950e4": ["Settle (", ["count"], ")"],
@@ -1350,7 +1352,6 @@
   "b3789d2ef0a9c86b": "The branch changed",
   "f4cb675704a7484e": "Reload the changes before adding line comments.",
   "f54278ce75bb9ab5": "Jump to file",
-  "0ad6e26fba455611": "Changed files",
   "61ae015856b50086": "Couldn't load changes",
   "7bd4bc60d5154717": "Loading changes",
   "0a0fade1731c8f3d": "No text changes",
@@ -1828,6 +1829,7 @@
   "d5861e2af2c86209": "This provider accepts a reviewer ID but cannot list candidates.",
   "78debc9b193a2bc2": "Reviewer login or ID",
   "6c18d86c876365ec": "Remove review request",
+  "0ad6e26fba455611": "Changed files",
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "537d193b2147db20": "Maintainers can push to this branch. If your fork has workflows, this can also give access to its secrets.",
   "9e04b82c3fc2dbe5": [
@@ -2643,7 +2645,7 @@
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "2f50aa20dc2b1bf0": "Thread groups",
-  "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
+  "45fa5f7cada5d246": "In the web or desktop sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
   "eaa192350a5a77de": "Fast worktree checkout",
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "Background compaction",
@@ -3128,6 +3130,8 @@
   "11cb5459b77fda28": "code size",
   "561e086ad1cd4960": "word break",
   "77072a4b6cb262b4": "terminal size",
+  "d3ce7a072d357cf3": "Swipe actions",
+  "a6a0b3a2fd82fcfe": "Full swipe",
   "66e03177c1329f70": "thread list",
   "3e329da54aafd2e2": "customize",
   "0e1cd5ee92d5ed0c": "layout",
@@ -3375,6 +3379,7 @@
   "410063bc7b926619": "Icon and name",
   "195f45e34fcbb18e": "Icon only",
   "b647f53a6b1b9128": "Icon",
+  "53e02d9eaab60f5a": "Second button",
   "75ade74292559f5e": "Top",
   "0406a08168fb1f93": "Middle",
   "a115c2a37255cde3": "Bottom",
@@ -3399,6 +3404,8 @@
   "51b6768e2444e508": "Fit each thread",
   "52d8225fa570dd7e": "Same height",
   "1ae0f59f32d82ff4": "Reset to default",
+  "86542df2932ed704": "A full swipe runs the first button. Snooze opens a time picker.",
+  "a244ed9424fae977": "Reset swipe actions",
   "808b3a9d2407bcf3": "Wired",
   "d9c969ed5c516772": "Other wired",
   "dd198a3086d4d527": "Headsets and USB microphones not listed here",
@@ -4012,7 +4019,6 @@
   "db30c2a1ad04dfa0": "Guest messages are waiting",
   "8d28dd7db37deb81": "Could not create a guest link.",
   "28c84c847635a0eb": "Send it to one person. It works once and expires in 24 hours.",
-  "54346cbaeca965aa": "Copy",
   "f44720e2f763e775": "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
   "4ed77e52e0fef492": "This thread was deleted.",
   "1074b03709914a69": "Checking for an active link…",
@@ -4398,6 +4404,7 @@
   "5012753505e77a68": "Input",
   "28b61d66af6934a2": "Cache read",
   "8a51da6d48b38844": "Cache write",
+  "df402692553d8fd4": "Other output",
   "06a7fffc198abffc": "Other",
   "3c3cbf29e6cffcaa": "By speed",
   "482bf515e244b65c": [["cost"], " premium"],
@@ -5198,6 +5205,7 @@
   "a5d0450a81e31cfa": "Paste the secret",
   "5b9acf8a434c232e": "Saved securely and kept private",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
+  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],
   "a033a865a7861bfe": ["Authenticated as ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authenticated as ", ["account"]],
@@ -5588,6 +5596,88 @@
       {
         "one": ["Tried to ask for ", ["count"], " secret"],
         "other": ["Tried to ask for ", ["count"], " secrets"]
+      }
+    ]
+  ],
+  "11c061e96344e9e6": "Checked T3 Vault status",
+  "4e3ec2a6ab1da885": "Tried to check T3 Vault status",
+  "bf4b53b27de3dc59": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " CLI Vault command"],
+        "other": ["Ran ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "d2371655555933c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " CLI Vault command"],
+        "other": ["Tried to run ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "6ac464a88e256a3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sent ", ["count"], " API Keys Gateway request"],
+        "other": ["Sent ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "6b543cacbf06efbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to send ", ["count"], " API Keys Gateway request"],
+        "other": ["Tried to send ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "c7d3f3c9d840c397": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " command with vault secrets"],
+        "other": ["Ran ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "3d4aea36aa4b15bf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " command with vault secrets"],
+        "other": ["Tried to run ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "f3e6c12fbcd6081e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " Managed Sudo command"],
+        "other": ["Ran ", ["count"], " Managed Sudo commands"]
+      }
+    ]
+  ],
+  "119f5d4d19976559": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " Managed Sudo command"],
+        "other": ["Tried to run ", ["count"], " Managed Sudo commands"]
       }
     ]
   ],
@@ -12672,7 +12762,8 @@
   "1c86fec6cd534e04": ["Move ", ["item"], " later"],
   "7a9aecbb0df4bf6b": ["Move ", ["item"], " to ", ["line"]],
   "2c1b72057929c0eb": ["Remove ", ["item"]],
-  "4ae50f4e814f3569": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Long press a thread to add it to a group, or a group's heading to rename or ungroup it.",
+  "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
+  "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
   "c8c52fccfab3ed12": "Inactive days",
   "bd1801b4c1402c9f": "Auto-settle defaults differ",
   "a39859173ceced06": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
@@ -13243,8 +13334,6 @@
   "d775066d1e25943a": "Could not restore draft",
   "d034ec1ac1e1d7ae": "Hidden",
   "d4c37d2d4ca7393d": "Unavailable",
-  "ec8d146a2c411dc1": ["Show model: ", ["provider"], ", ", ["model"]],
-  "b574088365d63a31": ["Hide model: ", ["provider"], ", ", ["model"]],
   "228a4d50a9bcd113": ["Remove from favorites: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Add to favorites: ", ["provider"], ", ", ["model"]],
   "fefa1d0b02f85541": [
@@ -13261,20 +13350,9 @@
   ],
   "de533f3b7a625f7b": "Model unavailable",
   "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",
-  "eb063890f20c2cbb": "Catalog",
-  "a146ee1d9ef69ff7": "Manage hidden models",
-  "645c4ef157beeaf7": "Could not refresh models",
   "8f650c2c0ab967fd": "Reasoning controlled by prompt",
   "0492d000917ad57f": "Your prompt contains \"ultrathink\" in the text. Remove it to change this option.",
-  "fd0e3dabf28f6c06": "Thread settings",
-  "92482884b20a2264": "Cancel thread settings",
-  "686ff5c5493e3e5b": "Model filters",
-  "056a7d2d40da10d3": "Favorites only",
-  "c1899370994a56c8": "Provider",
-  "3810eda57e4cf9bb": "Show legacy models",
-  "6981a79a41fb2188": "Save",
-  "58ca2fa0558f5710": "Done",
-  "44e006e05711cd76": "Option",
+  "645c4ef157beeaf7": "Could not refresh models",
   "7e1628e78b2e4870": "Options",
   "33b3a991b631fde5": ["Open side chat ", ["title"]],
   "fb66d39aaa1fec32": ["Open side chat ", ["title"], ", needs approval"],
@@ -13472,6 +13550,7 @@
   "612d4933262f05d8": "Opens the thread. Swipe left to settle.",
   "b24786c2d168ef2b": "Opens the thread. Swipe left for settle and snooze actions.",
   "898d04352debc06e": "Opens the thread",
+  "2e7e31ce49484ffa": ["Opens the thread. Swipe left for ", ["actions"], "."],
   "aee6ee218f9a6d73": "Deselects this thread.",
   "7e2ae05570ad9a39": "Selects this thread.",
   "a94f4f487f873c7c": "Draft",

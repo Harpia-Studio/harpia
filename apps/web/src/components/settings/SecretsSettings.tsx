@@ -1,3 +1,4 @@
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@t3tools/contracts";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
@@ -28,6 +29,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { VaultSettingsPanel } from "./vault/VaultSettingsPanel";
 
 const SECRET_PROVIDER_KINDS: Readonly<
   Record<string, { readonly name: string; readonly icon: Icon }>
@@ -39,9 +41,28 @@ export function SecretsSettingsPanel() {
   const setting = useSearchableSetting();
   const { scope, environment } = useSettingsScope();
   const connected = environment?.connection.phase === "connected";
+  const projectScoped = scope.kind === "project" || scope.kind === "checkout";
+  const externalProvidersEnabled =
+    connected && hasFeatureFlag(environment.serverConfig, "secretProviders");
   return (
     <SettingsPageContainer>
-      {connected &&
+      {connected ? (
+        <VaultSettingsPanel
+          key={`vault:${environment.environmentId}`}
+          environment={environment}
+          projectScoped={projectScoped}
+        />
+      ) : (
+        <SettingsSection {...setting("vault-overview")}>
+          <p className="px-4 py-3 text-sm text-muted-foreground">
+            <T>
+              Connect an environment to manage its encrypted vault, API keys, CLI profiles, Secret
+              Shield, and Managed Sudo.
+            </T>
+          </p>
+        </SettingsSection>
+      )}
+      {externalProvidersEnabled &&
       environment.serverConfig !== null &&
       environment.serverConfig.secretProviderSettings !== true ? (
         <SettingsSection {...setting("secret-providers")}>
@@ -51,22 +72,13 @@ export function SecretsSettingsPanel() {
             </T>
           </p>
         </SettingsSection>
-      ) : connected ? (
+      ) : externalProvidersEnabled ? (
         <EnvironmentSecretProviders
           key={environment.environmentId}
           environment={environment}
-          projectScoped={scope.kind === "project" || scope.kind === "checkout"}
+          projectScoped={projectScoped}
         />
-      ) : (
-        <SettingsSection {...setting("secret-providers")}>
-          <p className="px-4 py-3 text-sm text-muted-foreground">
-            <T>
-              Connect an environment to manage the secret providers its provider variables read
-              from.
-            </T>
-          </p>
-        </SettingsSection>
-      )}
+      ) : null}
     </SettingsPageContainer>
   );
 }

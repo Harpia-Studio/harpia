@@ -482,6 +482,7 @@
   "a5d0450a81e31cfa": "Klistra in hemligheten",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
+  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],
   "a033a865a7861bfe": ["Autentiserad som ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autentiserad som ", ["account"]],
@@ -872,6 +873,88 @@
       {
         "one": ["Försökte be om ", ["count"], " hemlighet"],
         "other": ["Försökte be om ", ["count"], " hemligheter"]
+      }
+    ]
+  ],
+  "11c061e96344e9e6": "Checked T3 Vault status",
+  "4e3ec2a6ab1da885": "Tried to check T3 Vault status",
+  "bf4b53b27de3dc59": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " CLI Vault command"],
+        "other": ["Ran ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "d2371655555933c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " CLI Vault command"],
+        "other": ["Tried to run ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "6ac464a88e256a3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sent ", ["count"], " API Keys Gateway request"],
+        "other": ["Sent ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "6b543cacbf06efbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to send ", ["count"], " API Keys Gateway request"],
+        "other": ["Tried to send ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "c7d3f3c9d840c397": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " command with vault secrets"],
+        "other": ["Ran ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "3d4aea36aa4b15bf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " command with vault secrets"],
+        "other": ["Tried to run ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "f3e6c12fbcd6081e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " Managed Sudo command"],
+        "other": ["Ran ", ["count"], " Managed Sudo commands"]
+      }
+    ]
+  ],
+  "119f5d4d19976559": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " Managed Sudo command"],
+        "other": ["Tried to run ", ["count"], " Managed Sudo commands"]
       }
     ]
   ],
@@ -6593,9 +6676,9 @@
   "f438670e424867a6": "Det gick inte att kopiera sökvägen",
   "715bb3406a22f84d": "Varje repo utgår från sin egen standardgren",
   "5b971ee9c0fee782": ["Repon utgår från ", ["branch"], " där den finns"],
-  "094778b30d68d027": "Varje modell startar i sin egen worktree.",
   "a1ebe663f55465b5": "Kör på",
   "3ee53199085cd423": ["Körkontext: ", ["context"]],
+  "094778b30d68d027": "Varje modell startar i sin egen worktree.",
   "e7fa4b36cd271dda": "Balansera automatiskt",
   "0835c108d19201de": "Kör på",
   "b969a1b480d68ad4": "Arbetsyta",
@@ -8094,29 +8177,6 @@
   "6392f9e0f61ae70c": "Inga projekt än",
   "19df05d390e2c3ae": "Visa alla projekt",
   "84fa7d3765db7e84": "Inga trådar än",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " begäran"],
-        "other": [["count"], " begäranden"]
-      }
-    ],
-    " har väntat längre än ",
-    ["thresholdSeconds"],
-    " s."
-  ],
-  "f9bc0acb1ca61d7a": "Dölj begäranden",
-  "6e31427d97fded16": "Visa begäranden",
-  "c53fad41bd81565b": "Vissa begäranden är långsamma",
-  "66a2c5194e53910c": [
-    "Startade ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -8515,6 +8575,40 @@
       }
     ]
   ],
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -8543,8 +8637,7 @@
     },
     " till i Länkade objekt"
   ],
-  "56f37ff8ca568059": "stack",
-  "6831e9a46cbd8939": "kedja",
+  "4d6f7abb7c73b034": "Stack",
   "3326a14ee3ac5341": "Lägg till i chatten",
   "54346cbaeca965aa": "Kopiera",
   "e210444d674a40d1": "Klistra in",
@@ -8796,7 +8889,6 @@
   "f5abe37d221769d7": "Ny grupp…",
   "78b96e6088c4cb45": "Ta bort från grupp",
   "53f81ff92ff07943": "Tråd-ID",
-  "5d17cc8341b19ee1": "Trådlänk",
   "f9849d33b5718e2e": "Lossa",
   "1d0c0c1419decff5": "Fäst",
   "7e902de2e09b5afc": "Väck",
@@ -8815,6 +8907,8 @@
   "4e4aef4304d3d46b": "Återgå till huvudfönstret",
   "fdce7a834dd0dc4e": "Öppna i eget fönster",
   "4412f47232ce48f8": "Lämna över",
+  "3e8600bbd366d3b6": "Kopiera länk",
+  "dbffeb94bb6f66bb": "Kopiera annat",
   "232e5d23fb153493": "Arkivera",
   "3929694003d683ca": "Ta bort…",
   "22cdd22bba830acc": "Ta bort",
@@ -9935,6 +10029,9 @@
   "a8175464e9a87042": "Fler godkännandealternativ",
   "6c11f1262e9345cf": "Visa frågan och dess alternativ",
   "8d81f55316b149aa": "Dölj frågan och dess alternativ",
+  "4664bc74668eba7f": "Fråga",
+  "495fcf43280549d1": [["provider"], " behöver ett svar"],
+  "f2491d1cd8ba6272": "Agenten behöver ett svar",
   "2b5e43938bc6c7cf": "Stäng frågan utan att svara",
   "22fd06b218d9da8a": "Skickar...",
   "90fb00d7799dd2a1": "Skicka",
@@ -10117,8 +10214,8 @@
   "87d0ae0723ba75d1": "Det här är allt som lämnar din dator. Inget skickas förrän du trycker på Skicka.",
   "bf19826f81484328": "Ta med konversationen",
   "ddb7e6f8ce99e657": "Bara den som kan köra agenter på den här datorn kan skicka eller avböja rapporten.",
-  "03c1eb603c112f47": "Skicka inte",
   "653405e4ed498d9f": "Skicka",
+  "03c1eb603c112f47": "Skicka inte",
   "f983c86e40757526": ["Rad ", ["lineStart"]],
   "a2d36524ccd2b5fb": ["Rader ", ["lineStart"], "–", ["lineEnd"]],
   "f63fb71a692af97e": "Filinnehåll",
@@ -10176,9 +10273,9 @@
   "f857fb59247dda45": "Flytta den här tråden till en annan maskin?",
   "1ad453f8658db1fe": "Den flyttas med sin konversation och sin kod, även ändringar som inte har committats. Den här kopian blir skrivskyddad.",
   "6b2743e5e1d65c18": "Bara den som kan köra agenter på den här datorn kan flytta tråden eller avböja.",
-  "21d0ab2cb7685f9c": "Inte nu",
   "599ad83173ef7607": "Flytta",
   "8d565e4ae2a09706": "Länka och flytta",
+  "21d0ab2cb7685f9c": "Inte nu",
   "7a8be2a02eeeb420": ["Expanderad förhandsvisning av ", ["title"]],
   "d14a69aabac45068": "Zooma ut",
   "f4dee37d2c7da429": "Återställ zoom",
@@ -11053,6 +11150,8 @@
   "552e139c0166cffe": "I takt",
   "e9a32d3bc6c4b17d": "Under takten",
   "0424f7ef1bbd30f8": "Gränser",
+  "1d28859f957f9a4b": "Använt",
+  "b542cf2e60ab1a0a": "Kvar",
   "4dd4656ecbf1e048": "Konfigurera",
   "f70dcd91536eb023": "Kontextfönster",
   "000eb0d8ff801e9b": "Kontext",
@@ -11064,16 +11163,16 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "95937b8d260b6a03": [["timeLeft"], " % av fönstret kvar"],
-  "faee49a94a7f52f7": ["Återställs om ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": [["left"], " % kvar"],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % använt"],
-  "b2623d5adf5b4887": [["label"], ": ", ["left"], " % kvar"],
   "8e3bdf76bd97ef90": "Inloggade konton",
+  "95937b8d260b6a03": [["timeLeft"], " % av fönstret kvar"],
   "f6729ad1815600e9": ["+", ["percent"], " % om ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Återställs om ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["Från ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % använt"],
   "bdcef6cf8a531442": [["label"], ": ", ["left"], " % kvar över ", ["accounts"], " konton"],
+  "b2623d5adf5b4887": [["label"], ": ", ["left"], " % kvar"],
+  "97e259062514b692": [["left"], " % kvar"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Urklipps-API:t är inte tillgängligt vid kopiering av administratörsbegäran.",
   "2009fe299751c846": "Kunde inte kopiera administratörsbegäran till urklipp.",
@@ -13954,8 +14053,18 @@
   "f0e72f780902f355": "Pull request-URL eller #42",
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Länka pull request",
-  "49c4ec00e1d9271b": "Koppla en pull request till den här tråden med dess URL, eller med dess nummer för trådens repo.",
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "df7748381aa2e73b": [
     "Kunde inte kopiera numret på ",
@@ -15020,6 +15129,12 @@
   "4b06ecc433d44388": "Ingen med åtkomst matchar det.",
   "5b111d965d62ac52": "Personerna med åtkomst kunde inte läsas.",
   "6f3a7b3922cc79e5": "Redan tillfrågad",
+  "f123603fdca4349c": "Kontroller misslyckas",
+  "f73f0112ae73e143": "Din granskning",
+  "a96d64f451f486ff": "Kontrollerna körs",
+  "c4da46c1c7f9360f": "Granskning krävs",
+  "8bab2d861adc005b": "Redo att mergas",
+  "6b283ade3bc91978": "Kontroller godkända",
   "3625557b4fc8ba68": "Matchad i beskrivningen",
   "ad822604a0059e71": "matchad i beskrivningen",
   "e11c623ba869d152": "Ingen merge-metod är tillgänglig för det här repot.",
@@ -15628,24 +15743,33 @@
   "4b45e056cfaefaf6": "Avfärda från tråden",
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
-  "7079fde621bea037": [
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "one": [["openCount"], " öppen"],
-        "other": [["openCount"], " öppna"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "one": [["linkCount"], " länkad"],
-        "other": [["linkCount"], " länkade"]
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
       }
     ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15731,7 +15855,6 @@
   "a47b852425d1385a": "Mergad",
   "1b604ba15b1939c0": "Öppna på värden",
   "90affb45e8855742": ["Öppna på ", ["host"]],
-  "3e8600bbd366d3b6": "Kopiera länk",
   "6a3ad942ccef649c": "Kunde inte kopiera länken",
   "aa33f1bf18961089": "Granskning begärd",
   "01ae2533bad86ff9": "Skapade av mig",
@@ -17843,7 +17966,7 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
-  "450a2adc716f74ab": "Håll den här datorns relaterade trådar samlade i sidofältet, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. När det är av behåller trådarna sina grupper, men inget visar dem.",
+  "163de303cac06994": "Välj ”Lägg till i grupp…” eller ”Flytta till grupp…” i sidofältet (under ”Organisera” om det visas). Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "d15c3375b72fa1de": "Visa trådar i mappar på två rader: rubriken och därunder de objekt du placerar på sidofältets trådkort under Utseende.",
   "6601877529f4e924": "Mapprader på två rader",
@@ -19409,6 +19532,7 @@
   "64f4418aeb64d5dc": "Lägg till ett 1Password-konto och välj det sedan som källa för en leverantörsvariabel.",
   "89f807b5e63060fe": "Växla kontots synlighet",
   "c65abbd37077ac5b": ["Leverantör som inte stöds (", ["kind"], ")"],
+  "d64466233f09d928": "Connect an environment to manage its encrypted vault, API keys, CLI profiles, Secret Shield, and Managed Sudo.",
   "4894cdf29cd39a41": [
     "Uppdatera T3 Code på ",
     {
@@ -19417,7 +19541,6 @@
     },
     " för att hantera dess hemlighetsleverantörer."
   ],
-  "13d4f258e93f1dc1": "Anslut en miljö för att hantera de hemlighetsleverantörer som dess leverantörsvariabler läser från.",
   "88466f5a03be2419": "Inställning för hela miljön. Välj en miljö för att ändra den.",
   "086f5a6d6476d383": [
     "Ta bort ",
@@ -21634,7 +21757,7 @@
   "97159b8f9c3349a4": "användning kvot hastighetsbegränsning återställning återhämta fortsätt",
   "cac7d70a0cd22347": "dölj fäll ihop pågående bevakning trådar inkorg sidofält hylla",
   "743dda5e37bdd614": "beta mappar projektträd klassiskt sidofält",
-  "cb6e8342b756a092": "beta grupp relaterade trådar sidofält datorer",
+  "5e44213d3518a6cd": "beta grupp relaterade trådar sidofält datorer lägg till i grupp flytta till grupp organisera efter ämne projekt förgreningar subagenter",
   "43eeee8c6cc810b8": "beta enkelt sidofält mapprader flera rader gren pull request detaljer",
   "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
   "87826b0c9c56666e": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt zen bara slutliga svar",
@@ -21794,6 +21917,22 @@
   "4bfcc5874edbfbc4": "Lastbalansering",
   "71d313d6073a3f20": "automatisk dator miljö resurser cpu minne kapacitet preferens vikt delade projekt",
   "27c0cd860622936f": "Delning av pull requests",
+  "b08660e69d05d0df": "T3 Vault",
+  "8c13fcde7f633099": "vault encrypted secrets key backend aes gcm",
+  "4684d41a42f29f8e": "Environment variables",
+  "c1d3aa26e8afd039": "env dotenv secret global project folder import",
+  "b2a974006cd5397e": "API Keys Gateway",
+  "2e268073ca08c1b1": "http proxy bearer header basic query host allowlist api key",
+  "ee5d910c34f80632": "CLI Vault",
+  "3327f00c0a2bdb97": "aws gh gcloud sentry twilio stripe eas vercel supabase kubectl docker cli",
+  "3e75ffa3865aad09": "Agent Secret Shield",
+  "1761a4d8feab921b": "shield scrub sanitize dotenv ssh key protect",
+  "0affb954e518c18b": "Managed Sudo",
+  "f8712e80d167ffcf": "sudo password ttl unlock lock root",
+  "ecc3b869d17eca21": "Temporary grants",
+  "4f49012e275f52ba": "grant approval temporary single use ttl",
+  "346e07c548920932": "Vault audit log",
+  "26feabed15196782": "audit chain sha256 tamper log history",
   "f820aa6f07a35735": "Hemlighetsleverantörer",
   "59dec694d3e79544": "1password valv autentiseringsuppgifter api-nyckel",
   "1530004d22f67c92": "Lägg till hemlighetsleverantör",
@@ -21886,7 +22025,6 @@
   "975137f883225ea8": "Endast mappar kan läggas till som projekt",
   "b1334089f58d4000": "Släpp filer på en tråd för att bifoga dem.",
   "ba96aa0a018ba351": "Släpp mappar för att lägga till projekt",
-  "48fd5559566d388a": "Avfärda meddelandet",
   "8331636ba4228be0": [["agent"], " (delad)"],
   "c153f5c952ec25fd": [["count"], " datorer behöver uppmärksamhet"],
   "dbf65348c52b51c2": [["count"], " datorer har ont om minne"],
@@ -22595,8 +22733,6 @@
   "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Abonnemang",
   "542b6cc324265cb6": "Via",
-  "1d28859f957f9a4b": "Använt",
-  "b542cf2e60ab1a0a": "Kvar",
   "d842db45f35ec58e": "Återställs",
   "e686e0ac1986b577": "Jämn takt",
   "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
@@ -22798,6 +22934,7 @@
   "28b61d66af6934a2": "Cacheläsning",
   "8a51da6d48b38844": "Cacheskrivning",
   "0d0ebe731397aaf5": "Utdata",
+  "df402692553d8fd4": "Övriga utdata",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Snabb",
   "b451c62a2d45932a": "Ultrasnabb",
@@ -23436,5 +23573,244 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "cf6899b7ee67f2fb": "No API gateway keys configured.",
+  "055cc27d76766a5a": "Save API credentials with a host allowlist so agents call external APIs through the gateway without seeing the key.",
+  "4105df47c6d19837": "Profile name must use lowercase letters, numbers, dots, dashes, or underscores.",
+  "554e832286d4be4d": "Base URL must start with http:// or https://.",
+  "6ad175b2acfcef3f": "Enter the API key secret value.",
+  "18648df4ca33e391": "Select a project for project scope.",
+  "6362bf01ad14da2d": "Enter a folder path.",
+  "625c0a722530bbc6": ["Updated ", ["name"]],
+  "bde9e40c80e13334": ["Saved ", ["name"]],
+  "c8c637e162937c4d": "Add API gateway key",
+  "b1436b2f5666f26a": "Production billing",
+  "78276ec3e83a7edb": "Add API key",
+  "8baf8bea22ea7642": "Approval required",
+  "c1bdb2c82c1817bf": [
+    "Allowed hosts: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ac923328d45f2025": [
+    "Delete API key ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "03e8f1e64f788e9c": "Gateway HTTP requests using this profile will fail immediately until recreated.",
+  "1c44d658e9e7af23": "Delete API key",
+  "552728e7fe28b53d": "The gateway injects authentication headers on allowed hosts only and scrubs echoed tokens from responses.",
+  "e9db87b447ed19bb": "Profile slug",
+  "9e0a5ce8e542e69c": "New API key (leave blank to keep current)",
+  "c9fdec6c51433292": "Auth method",
+  "be75adba6e52fb78": "Bearer",
+  "d3abd691a54e279f": "Custom header",
+  "ab4aff0860b8c4d1": "Basic Auth",
+  "c344bcae43d04d20": "Query param",
+  "cfadc17cd3ded991": "Approval",
+  "aa1f880868ad8fa2": "Require grant",
+  "b52b3494c8521c77": "Header name",
+  "583ba9cf5945c8d9": "Header prefix",
+  "3d5b5e627c08d31f": "Query parameter name",
+  "64a32eb216fe5539": "Allowed hosts (comma-separated, optional)",
+  "5932e39f562fbbdf": "Scope",
+  "f809264e08dbdbe2": "Global",
+  "a607fcc7fb9f6cec": "Note (optional)",
+  "2ec3059d5e44fe4e": "Save API key",
+  "65248cf91228e9fa": "No CLI Vault profiles configured.",
+  "6acaf9cf411079f6": "Connect AWS, GitHub, Google Cloud, Stripe, Sentry, Twilio, EAS, Vercel, Supabase, kubectl, Docker, or custom CLIs with sealed credentials.",
+  "3ded779e2f54cb11": [["count"], " env bindings"],
+  "cf22613bd996c088": "Profile slug must use lowercase letters, numbers, dots, dashes, or underscores.",
+  "bb52050cfc878994": "Enter the CLI binary name or path.",
+  "5cc967cbd3e4879d": "Add CLI Vault profile",
+  "04be2b7954a2eba1": ["Existing keys: ", ["keys"]],
+  "75ad1a8cd26caa4b": "Read-only AWS account",
+  "19f327412bbbab75": "Add CLI profile",
+  "bafbc5f2a8add14a": [
+    "Allowed subcommands: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c3a8043e2f57b245": [
+    "Delete CLI profile ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "3cfa82281fe3a8ef": "Agents and CLI commands referencing this profile will no longer be able to run it.",
+  "04a4847993651a8a": "Delete profile",
+  "4ab4b68c30c6e087": "Credentials are injected directly into the child process environment with shell expansion disabled and stdout/stderr scrubbed.",
+  "ab05a880f42d7506": "Provider preset",
+  "fc7969e0c9b34a1e": "Binary",
+  "389705b30b94d052": "Vault secret mappings (ENV_VAR=SECRET_NAME, one per line)",
+  "996e3789a0a6b321": "Inline sealed credentials (ENV_VAR=VALUE, optional)",
+  "2463a86665762926": "Allowed subcommands (optional)",
+  "8c30ddf6dd76a319": "Save profile",
+  "3aede2c92f9fd819": "Revoked temporary grant",
+  "a9aa4f71e92dc662": "No active temporary grants.",
+  "1e9620351740c729": "Create a short-lived grant when a profile, secret, shielded path, or high-risk sudo command requires approval.",
+  "fba1ea216e51cf38": ["Expires at ", ["time"]],
+  "0235e91566c3a5dc": "Revoke grant",
+  "8b698093929b6f92": "Refresh audit log",
+  "b881aec989245a93": "No vault activity recorded yet.",
+  "a84d5d53ec5a3f21": "Every secret write, reveal, gateway request, CLI execution, shield check, and sudo command is recorded in a SHA-256 hash chain.",
+  "1c588f8d3898e190": ["Created temporary grant for ", ["target"]],
+  "6b811e508e322f6f": "Create grant",
+  "c8c74b35b3a5a70f": "Single-use",
+  "534283a78b8c6900": "Chain valid",
+  "9640997bb971f45f": "Chain tampered",
+  "58f5efaf2ac78d56": "Create temporary grant",
+  "334e5c7538240b14": "Temporarily authorizes an approval-gated secret, CLI profile, API key, shielded path, or high-risk sudo command.",
+  "3a5e99c439177467": "Target type",
+  "0b1e7ef86c84eb38": "CLI profile",
+  "41dc2a94d0893410": "Env secret",
+  "870b7ce44253157a": "Shielded path",
+  "ca334d2fc55ced76": "Managed Sudo",
+  "cdf97072b313d1cd": "1 minute",
+  "0d5bb9ade67c18b9": "15 minutes",
+  "61db16cb495dbcf2": "1 hour",
+  "b541d2c5cbbe4f9d": "5 minutes",
+  "d344ef3b9e6b6d01": "Target name or path",
+  "ef72aa560b77e35a": "Action",
+  "6f849b7147c63011": "Single-use (revoke immediately after one matching operation)",
+  "835faedc69db33c4": [
+    "Grant ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6bd1cfbee6dd315d": "Updated protected patterns",
+  "5a5b4dd7bdd2391b": "Updated Managed Sudo allowlist",
+  "0f24bbe4625d575b": "Managed Sudo session locked",
+  "7d797cfb8e83efaa": "Shield enforcement mode",
+  "cba7f8caff996515": "Controls how T3 Code guards sensitive files and scrubs agent subprocess output.",
+  "bc72106507fbfa25": "Child environment sanitization",
+  "c27889a20deeac47": "Strips ambient credentials before launching vault-managed subprocesses.",
+  "1b16168ef4aceadf": "Protect .env files",
+  "4214ea69bbaa95f7": "Blocks direct agent reads of .env, .env.local, and symlinks pointing to them while allowing .env.example.",
+  "5419b65f5c7cbbb6": "Protect SSH keys",
+  "8139b83d8bd4cdea": "Blocks direct agent reads of private keys inside ~/.ssh.",
+  "a1c715eed69f0f64": "Custom protected path patterns",
+  "4867cf6afef0282c": "Comma-separated globs such as *.pem, *.key, or credentials.json.",
+  "12021da64c08e7a8": [
+    "In-memory session expires at ",
+    ["time"],
+    ". Destructive commands and shells stay blocked."
+  ],
+  "d19e2001580763b9": "Holds your sudo password encrypted in memory for a short TTL and delivers it only over stdin without shell expansion.",
+  "ed96f7e5afe93c48": "Session TTL",
+  "03fd1791fca248e3": "Automatically zeroes and clears the in-memory sudo password after this duration.",
+  "9eb41b3eadfbbd43": "Require grant for system-modifying commands",
+  "c9b03772e8d8608e": "Requires an explicit temporary grant before running system_modify commands via Managed Sudo.",
+  "ba0fde6b6632d793": "Allowed sudo commands (optional)",
+  "0432fe788ecf7778": "Comma-separated binary names (for example dpkg, systemctl, apt-get). Leave empty to allow all non-destructive commands.",
+  "2e4c7687a0e4b77a": ["Managed Sudo unlocked for ", ["minutes"], " minutes"],
+  "c42a0fb28e41730e": "Strict",
+  "b4a7003b50007b5a": "Soft scrub",
+  "1cd485b25a8d5909": "Standard",
+  "842e59c17c1dcf99": "Lock session",
+  "ce76b75f0d579662": "Unlock session",
+  "7227f9ba236102c7": "Enable Managed Sudo",
+  "96368eb12c9dcdec": "Unlocked",
+  "814aeb3be245e800": "Locked",
+  "1f418fcb8411ec40": "30 minutes",
+  "2948409cd20a3c8e": "60 minutes",
+  "bfe9fbb2bd85fc3e": "Unlock Managed Sudo",
+  "6f386ae57087fc19": [
+    "Your password is encrypted in RAM only (never written to disk) and cleared automatically after ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " minutes."
+  ],
+  "97a1bb29337a9b6e": "System sudo password",
+  "f740cd7d477cf9d4": ["Copied ", ["name"]],
+  "ec88119e5d2dfbe2": "Global",
+  "7d06caf95563e57b": ["Project: ", ["title"]],
+  "08299e632d0cde05": ["Folder: ", ["path"]],
+  "33f27c41f7073d91": "No environment secrets stored yet.",
+  "3c1162174f952f76": "Save encrypted variables scoped globally, per project, or per folder, or import a .env file.",
+  "8b03cb50b35c5a36": ["Hide ", ["name"]],
+  "a317dff4904ede13": ["Reveal ", ["name"]],
+  "ebb50771585d17b6": ["Copy ", ["name"]],
+  "bd430337e6c3e5a2": "Secret name must look like an environment variable (for example API_KEY).",
+  "04adb1ab2de4d28c": "Enter a secret value.",
+  "1f513a9720ef92d5": "Add encrypted secret",
+  "92b3e2fb34939a28": "Enter secret value",
+  "4779e7579dc82980": "Staging credentials",
+  "1284127c1388ee9c": "Paste one or more KEY=VALUE lines to import.",
+  "53db7824771aa015": [
+    "Imported ",
+    ["imported"],
+    ", updated ",
+    ["updated"],
+    ", skipped ",
+    ["skipped"]
+  ],
+  "4c92bd82d699e929": "Import .env",
+  "2a3fb5d7391611a6": "Add secret",
+  "a65ad03dda72be9a": "All",
+  "56daf61934892f43": [
+    "Delete secret ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "dca6fad56c25e75e": "This permanently removes the encrypted value from the local vault. Commands and CLI profiles mapped to it will no longer receive it.",
+  "451cf814aa956be5": "Delete secret",
+  "4af9515f892f4442": "Stored with AES-256-GCM encryption. Agents can use it through vault commands without reading the raw value.",
+  "e05bfb22213ea0e2": "Variable name",
+  "90ca68ec5000e888": "New value (leave blank to keep current)",
+  "a60434fe035b9eb1": "Secret value",
+  "35dfd187a3f73c68": "Kind",
+  "ea091acc90c17528": "Env variable",
+  "dedd17a68f1cf902": "CLI credential",
+  "bd4b3727d6fe7bc3": "Sudo",
+  "f52d85dc91ae72dd": "Save secret",
+  "2f07e2b9716dfc8c": "Import .env variables",
+  "526650a6644f9171": "Paste lines from a .env file. Values are encrypted immediately and never stored in plain text.",
+  "da4b404ca5c6520b": "Target scope",
+  "1798aab5398b31ac": "Overwrite existing",
+  "b15730453e3ddf91": ".env content",
+  "7ac6bb90de57b8f2": "Import variables",
+  "de5df69ed929e287": "Could not load T3 Vault",
+  "0e8cfd7af0430953": "Check that the connected environment supports the T3 Vault RPCs and your session has manage-providers permission.",
+  "73d070b68527dddd": "Loading T3 Vault...",
+  "fbc15534810f36ca": ["Reading encrypted metadata from ", ["label"], "."],
+  "a0d47d6395966a8d": "Environment key (T3CODE_VAULT_MASTER_KEY)",
+  "c1da8818d6af7a30": "OS Keychain",
+  "7928370e34ce2953": "Local key file (0600)",
+  "5a128ab97f863faa": "Refresh vault",
+  "24e443182f9c37c7": [
+    ["secrets"],
+    " env secrets · ",
+    ["apiKeys"],
+    " API keys · ",
+    ["cliProfiles"],
+    " CLI profiles · Shield: ",
+    ["mode"]
+  ],
+  "8ff92249bbdd6716": [
+    "Encrypted vault on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c304dce70f98ea0b": "Audit valid",
+  "7680d376a4ededa9": "Audit tampered",
+  "e169a65edb9d1743": "Viewing in read-only mode because a project scope is selected. Switch the scope above to an environment to edit vault entries."
 }

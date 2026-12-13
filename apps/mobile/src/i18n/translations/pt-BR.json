@@ -735,13 +735,19 @@
   "b5c3f1ccd2e94ddb": "Você:",
   "94b8ad6efba40687": "Agente:",
   "3b5b5a99c61ce092": "Despertou",
+  "ec4f6e28432c3506": "Adiar até",
   "1afc6188772d29dd": "Não foi possível adiar a thread",
   "feb74aaaa671c005": "Esse horário já passou. Escolha outro horário.",
-  "ac0e7f48d9a9bd7e": "Adiar",
-  "b457763e63509c34": ["Escolha até quando adiar ", ["title"]],
-  "ec4f6e28432c3506": "Adiar até",
   "e881e0167d419c25": [["title"], " (selecionado)"],
   "d94129ffe0e9924e": [["title"], " (não selecionado)"],
+  "ac0e7f48d9a9bd7e": "Adiar",
+  "b457763e63509c34": ["Escolha até quando adiar ", ["title"]],
+  "a0e3354bdf2fe7d5": "Fixar",
+  "08a29ac62ed7b44d": "Desafixar",
+  "646a8bc95b317f8c": "Copiar thread",
+  "54346cbaeca965aa": "Copiar",
+  "9d28d58651b90271": "Marcar como não lida",
+  "21b356f469c39669": "Não lida",
   "d49a2e7210b8429e": "Arquivar",
   "b824dc7196e552ef": ["Arquivar ", ["title"]],
   "9a51a5f0242574c1": "Despertar",
@@ -751,18 +757,14 @@
   "768276567a03861e": "Concluir",
   "aad5a5d9845ece1b": ["Concluir ", ["title"]],
   "675a7f43fe2f3eea": "Renomear",
-  "08a29ac62ed7b44d": "Desafixar",
-  "a0e3354bdf2fe7d5": "Fixar",
   "662e3aee2fab6995": "Comportamento da conclusão automática",
   "b342eb56e62beedd": "Seguir as configurações",
   "14d96e3d6fdce978": "Nunca",
-  "9d28d58651b90271": "Marcar como não lida",
   "3c857a9759c68dc6": "Gerando novamente…",
   "a63790d180d14271": "Gerar título novamente",
   "37217296b2d03faf": "Mover para projeto…",
   "be9c6f9e4e9bd781": "Transformar em projeto",
   "ab1555e69ea98628": "Nova thread no branch",
-  "646a8bc95b317f8c": "Copiar thread",
   "90b4f7b247511d54": "Copiar ID da thread",
   "b4ed06cfd051c3f4": "Despertar thread",
   "4155b76a259950e4": ["Concluir (", ["count"], ")"],
@@ -1363,7 +1365,6 @@
   "b3789d2ef0a9c86b": "O branch mudou",
   "f4cb675704a7484e": "Recarregue as alterações antes de adicionar comentários de linha.",
   "f54278ce75bb9ab5": "Ir para o arquivo",
-  "0ad6e26fba455611": "Arquivos alterados",
   "61ae015856b50086": "Não foi possível carregar as alterações",
   "7bd4bc60d5154717": "Carregando alterações",
   "0a0fade1731c8f3d": "Nenhuma alteração de texto",
@@ -1841,6 +1842,7 @@
   "d5861e2af2c86209": "Este provedor aceita um ID de revisor, mas não consegue listar candidatos.",
   "78debc9b193a2bc2": "Login ou ID do revisor",
   "6c18d86c876365ec": "Remover solicitação de revisão",
+  "0ad6e26fba455611": "Arquivos alterados",
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "537d193b2147db20": "Os mantenedores podem fazer push neste branch. Se o seu fork tiver workflows, isso também pode dar acesso aos segredos dele.",
   "9e04b82c3fc2dbe5": [
@@ -2677,7 +2679,7 @@
   "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "2f50aa20dc2b1bf0": "Grupos de threads",
-  "af6b4f3907152a1f": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Crie e edite grupos na web ou no desktop.",
+  "45fa5f7cada5d246": "Na barra lateral da versão web ou desktop, escolha “Adicionar ao grupo…” ou “Mover para o grupo…” (em “Organizar”, se aparecer). Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "bfe8496c33b2169d": "Compactação em segundo plano",
@@ -3171,6 +3173,8 @@
   "11cb5459b77fda28": "code size",
   "561e086ad1cd4960": "quebra de palavras",
   "77072a4b6cb262b4": "terminal size",
+  "d3ce7a072d357cf3": "Ações ao deslizar",
+  "a6a0b3a2fd82fcfe": "Deslizar até o fim",
   "66e03177c1329f70": "lista de conversas",
   "3e329da54aafd2e2": "personalizar",
   "0e1cd5ee92d5ed0c": "layout",
@@ -3418,6 +3422,7 @@
   "410063bc7b926619": "Ícone e nome",
   "195f45e34fcbb18e": "Só ícone",
   "b647f53a6b1b9128": "Icon",
+  "53e02d9eaab60f5a": "Segundo botão",
   "75ade74292559f5e": "Topo",
   "0406a08168fb1f93": "Meio",
   "a115c2a37255cde3": "Base",
@@ -3442,6 +3447,8 @@
   "51b6768e2444e508": "Ajustar a cada thread",
   "52d8225fa570dd7e": "Same height",
   "1ae0f59f32d82ff4": "Redefinir para o padrão",
+  "86542df2932ed704": "Deslizar até o fim aciona o primeiro botão. Adiar abre o seletor de horário.",
+  "a244ed9424fae977": "Redefinir ações ao deslizar",
   "808b3a9d2407bcf3": "Com fio",
   "d9c969ed5c516772": "Outros com fio",
   "dd198a3086d4d527": "Headsets e microfones USB não listados aqui",
@@ -4072,7 +4079,6 @@
   "db30c2a1ad04dfa0": "Há mensagens do convidado aguardando",
   "8d28dd7db37deb81": "Não foi possível criar um link de convidado.",
   "28c84c847635a0eb": "Envie para uma pessoa. O link só pode ser usado uma vez e expira em 24 horas.",
-  "54346cbaeca965aa": "Copiar",
   "f44720e2f763e775": "O convidado vê a thread como você, incluindo a saída dos comandos e o raciocínio do agente. Cada mensagem enviada por ele aguarda sua ação.",
   "4ed77e52e0fef492": "Esta thread foi excluída.",
   "1074b03709914a69": "Verificando se há um link ativo…",
@@ -4462,6 +4468,7 @@
   "5012753505e77a68": "Entrada",
   "28b61d66af6934a2": "Leitura de cache",
   "8a51da6d48b38844": "Gravação de cache",
+  "df402692553d8fd4": "Outras saídas",
   "06a7fffc198abffc": "Outros",
   "3c3cbf29e6cffcaa": "Por velocidade",
   "482bf515e244b65c": [["cost"], " de adicional"],
@@ -5292,6 +5299,7 @@
   "a5d0450a81e31cfa": "Cole o segredo",
   "5b9acf8a434c232e": "Salvo com segurança e mantido privado",
   "383ec0d25615ca90": ["Use uma referência do 1Password como ", ["example"], "."],
+  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["Indisponível neste servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autenticado como ", ["account"]],
@@ -5682,6 +5690,88 @@
       {
         "one": ["Tentou pedir ", ["count"], " segredo"],
         "other": ["Tentou pedir ", ["count"], " segredos"]
+      }
+    ]
+  ],
+  "11c061e96344e9e6": "Checked T3 Vault status",
+  "4e3ec2a6ab1da885": "Tried to check T3 Vault status",
+  "bf4b53b27de3dc59": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " CLI Vault command"],
+        "other": ["Ran ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "d2371655555933c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " CLI Vault command"],
+        "other": ["Tried to run ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "6ac464a88e256a3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sent ", ["count"], " API Keys Gateway request"],
+        "other": ["Sent ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "6b543cacbf06efbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to send ", ["count"], " API Keys Gateway request"],
+        "other": ["Tried to send ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "c7d3f3c9d840c397": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " command with vault secrets"],
+        "other": ["Ran ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "3d4aea36aa4b15bf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " command with vault secrets"],
+        "other": ["Tried to run ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "f3e6c12fbcd6081e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " Managed Sudo command"],
+        "other": ["Ran ", ["count"], " Managed Sudo commands"]
+      }
+    ]
+  ],
+  "119f5d4d19976559": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " Managed Sudo command"],
+        "other": ["Tried to run ", ["count"], " Managed Sudo commands"]
       }
     ]
   ],
@@ -12856,7 +12946,8 @@
   "1c86fec6cd534e04": ["Mover ", ["item"], " para depois"],
   "7a9aecbb0df4bf6b": ["Mover ", ["item"], " para ", ["line"]],
   "2c1b72057929c0eb": ["Remover ", ["item"]],
-  "4ae50f4e814f3569": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Toque e segure uma thread para adicioná-la a um grupo, ou o título de um grupo para renomeá-lo ou desagrupá-lo.",
+  "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
+  "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "c8c52fccfab3ed12": "Dias inativos",
   "bd1801b4c1402c9f": "Os padrões de conclusão automática diferem",
   "a39859173ceced06": "Agrupa as threads em andamento e em monitoramento em uma seção Trabalhando. Elas voltam ao topo da lista quando precisam de você. Enquanto isso estiver ativado, as threads ativas são ordenadas por tempo e não podem ser movidas.",
@@ -13446,8 +13537,6 @@
   "d775066d1e25943a": "Não foi possível restaurar o rascunho",
   "d034ec1ac1e1d7ae": "Oculto",
   "d4c37d2d4ca7393d": "Indisponível",
-  "ec8d146a2c411dc1": ["Mostrar modelo: ", ["provider"], ", ", ["model"]],
-  "b574088365d63a31": ["Ocultar modelo: ", ["provider"], ", ", ["model"]],
   "228a4d50a9bcd113": ["Remover dos favoritos: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Adicionar aos favoritos: ", ["provider"], ", ", ["model"]],
   "fefa1d0b02f85541": [
@@ -13464,20 +13553,9 @@
   ],
   "de533f3b7a625f7b": "Modelo indisponível",
   "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
-  "eb063890f20c2cbb": "Catálogo",
-  "a146ee1d9ef69ff7": "Gerenciar modelos ocultos",
-  "645c4ef157beeaf7": "Não foi possível atualizar os modelos",
   "8f650c2c0ab967fd": "Raciocínio controlado pelo prompt",
   "0492d000917ad57f": "Seu prompt contém \"ultrathink\" no texto. Remova para mudar esta opção.",
-  "fd0e3dabf28f6c06": "Configurações da thread",
-  "92482884b20a2264": "Cancelar configurações da thread",
-  "686ff5c5493e3e5b": "Filtros de modelos",
-  "056a7d2d40da10d3": "Somente favoritos",
-  "c1899370994a56c8": "Provedor",
-  "3810eda57e4cf9bb": "Mostrar modelos legados",
-  "6981a79a41fb2188": "Salvar",
-  "58ca2fa0558f5710": "Concluído",
-  "44e006e05711cd76": "Opção",
+  "645c4ef157beeaf7": "Não foi possível atualizar os modelos",
   "7e1628e78b2e4870": "Opções",
   "33b3a991b631fde5": ["Abrir chat paralelo ", ["title"]],
   "fb66d39aaa1fec32": ["Abrir chat paralelo ", ["title"], ", precisa de aprovação"],
@@ -13677,6 +13755,11 @@
   "612d4933262f05d8": "Abre a thread. Deslize para a esquerda para concluir.",
   "b24786c2d168ef2b": "Abre a thread. Deslize para a esquerda para concluir e adiar.",
   "898d04352debc06e": "Abre a thread",
+  "2e7e31ce49484ffa": [
+    "Abre a thread. Deslize para a esquerda para ver as ações ",
+    ["actions"],
+    "."
+  ],
   "aee6ee218f9a6d73": "Desmarca esta thread.",
   "7e2ae05570ad9a39": "Seleciona esta thread.",
   "a94f4f487f873c7c": "Rascunho",

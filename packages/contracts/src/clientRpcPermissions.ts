@@ -114,6 +114,25 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  // Vault operations mutate encrypted credentials or execute authenticated tools.
+  [WS_METHODS.vaultUpsertSecret]: AuthProvidersManageScope,
+  [WS_METHODS.vaultDeleteSecret]: AuthProvidersManageScope,
+  [WS_METHODS.vaultRevealSecret]: AuthProvidersManageScope,
+  [WS_METHODS.vaultImportDotEnv]: AuthProvidersManageScope,
+  [WS_METHODS.vaultUpsertApiKey]: AuthProvidersManageScope,
+  [WS_METHODS.vaultDeleteApiKey]: AuthProvidersManageScope,
+  [WS_METHODS.vaultExecuteHttp]: AuthProvidersManageScope,
+  [WS_METHODS.vaultUpsertCliProfile]: AuthProvidersManageScope,
+  [WS_METHODS.vaultDeleteCliProfile]: AuthProvidersManageScope,
+  [WS_METHODS.vaultRunCli]: AuthProvidersManageScope,
+  [WS_METHODS.vaultRunWithSecrets]: AuthProvidersManageScope,
+  [WS_METHODS.vaultUpdateShieldConfig]: AuthProvidersManageScope,
+  [WS_METHODS.vaultCheckShieldPath]: AuthProvidersManageScope,
+  [WS_METHODS.vaultUpdateSudoConfig]: AuthProvidersManageScope,
+  [WS_METHODS.vaultSetSudoPassword]: AuthProvidersManageScope,
+  [WS_METHODS.vaultExecuteSudo]: AuthProvidersManageScope,
+  [WS_METHODS.vaultCreateGrant]: AuthProvidersManageScope,
+  [WS_METHODS.vaultRevokeGrant]: AuthProvidersManageScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
@@ -148,6 +167,27 @@ export function clientRpcRequiredScopes(
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
+    return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (
+    method === WS_METHODS.vaultUpsertSecret ||
+    method === WS_METHODS.vaultDeleteSecret ||
+    method === WS_METHODS.vaultRevealSecret ||
+    method === WS_METHODS.vaultImportDotEnv ||
+    method === WS_METHODS.vaultUpsertApiKey ||
+    method === WS_METHODS.vaultDeleteApiKey ||
+    method === WS_METHODS.vaultExecuteHttp ||
+    method === WS_METHODS.vaultUpsertCliProfile ||
+    method === WS_METHODS.vaultDeleteCliProfile ||
+    method === WS_METHODS.vaultRunCli ||
+    method === WS_METHODS.vaultRunWithSecrets ||
+    method === WS_METHODS.vaultUpdateShieldConfig ||
+    method === WS_METHODS.vaultUpdateSudoConfig ||
+    method === WS_METHODS.vaultSetSudoPassword ||
+    method === WS_METHODS.vaultExecuteSudo ||
+    method === WS_METHODS.vaultCreateGrant ||
+    method === WS_METHODS.vaultRevokeGrant
+  ) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)

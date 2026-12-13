@@ -521,6 +521,43 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import {
+  VaultCheckShieldPathInput,
+  VaultCheckShieldPathResult,
+  VaultCreateGrantInput,
+  VaultDeleteApiKeyInput,
+  VaultDeleteCliProfileInput,
+  VaultDeleteSecretInput,
+  VaultExecuteHttpInput,
+  VaultExecuteHttpResult,
+  VaultExecuteSudoInput,
+  VaultExecuteSudoResult,
+  VaultGetSnapshotInput,
+  VaultGrant,
+  VaultImportDotEnvInput,
+  VaultImportDotEnvResult,
+  VaultListAuditInput,
+  VaultListAuditResult,
+  VaultOperationError,
+  VaultRevealSecretInput,
+  VaultRevealSecretResult,
+  VaultRevokeGrantInput,
+  VaultRunCliInput,
+  VaultRunCommandResult,
+  VaultRunWithSecretsInput,
+  VaultSetSudoPasswordInput,
+  VaultShieldConfig,
+  VaultSnapshot,
+  VaultSudoConfig,
+  VaultUpdateShieldConfigInput,
+  VaultUpdateSudoConfigInput,
+  VaultUpsertApiKeyInput,
+  VaultUpsertCliProfileInput,
+  VaultUpsertSecretInput,
+  VaultSecretMetadata,
+  VaultApiKeyMetadata,
+  VaultCliProfileMetadata,
+} from "./vault.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -664,6 +701,26 @@ export const WS_METHODS = {
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
+  vaultGetSnapshot: "vault.getSnapshot",
+  vaultUpsertSecret: "vault.upsertSecret",
+  vaultDeleteSecret: "vault.deleteSecret",
+  vaultRevealSecret: "vault.revealSecret",
+  vaultImportDotEnv: "vault.importDotEnv",
+  vaultUpsertApiKey: "vault.upsertApiKey",
+  vaultDeleteApiKey: "vault.deleteApiKey",
+  vaultExecuteHttp: "vault.executeHttp",
+  vaultUpsertCliProfile: "vault.upsertCliProfile",
+  vaultDeleteCliProfile: "vault.deleteCliProfile",
+  vaultRunCli: "vault.runCli",
+  vaultRunWithSecrets: "vault.runWithSecrets",
+  vaultUpdateShieldConfig: "vault.updateShieldConfig",
+  vaultCheckShieldPath: "vault.checkShieldPath",
+  vaultUpdateSudoConfig: "vault.updateSudoConfig",
+  vaultSetSudoPassword: "vault.setSudoPassword",
+  vaultExecuteSudo: "vault.executeSudo",
+  vaultCreateGrant: "vault.createGrant",
+  vaultRevokeGrant: "vault.revokeGrant",
+  vaultListAudit: "vault.listAudit",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -1189,6 +1246,128 @@ const WsServerCheckSecretSourceRpc = Rpc.make(WS_METHODS.serverCheckSecretSource
   payload: Schema.Struct({ source: SecretReference }),
   success: SecretSourceCheckResult,
   error: EnvironmentAuthorizationError,
+});
+
+const VaultRpcError = Schema.Union([VaultOperationError, EnvironmentAuthorizationError]);
+
+const WsVaultGetSnapshotRpc = Rpc.make(WS_METHODS.vaultGetSnapshot, {
+  payload: VaultGetSnapshotInput,
+  success: VaultSnapshot,
+  error: VaultRpcError,
+});
+
+const WsVaultUpsertSecretRpc = Rpc.make(WS_METHODS.vaultUpsertSecret, {
+  payload: VaultUpsertSecretInput,
+  success: VaultSecretMetadata,
+  error: VaultRpcError,
+});
+
+const WsVaultDeleteSecretRpc = Rpc.make(WS_METHODS.vaultDeleteSecret, {
+  payload: VaultDeleteSecretInput,
+  success: Schema.Struct({ deleted: Schema.Boolean }),
+  error: VaultRpcError,
+});
+
+const WsVaultRevealSecretRpc = Rpc.make(WS_METHODS.vaultRevealSecret, {
+  payload: VaultRevealSecretInput,
+  success: VaultRevealSecretResult,
+  error: VaultRpcError,
+});
+
+const WsVaultImportDotEnvRpc = Rpc.make(WS_METHODS.vaultImportDotEnv, {
+  payload: VaultImportDotEnvInput,
+  success: VaultImportDotEnvResult,
+  error: VaultRpcError,
+});
+
+const WsVaultUpsertApiKeyRpc = Rpc.make(WS_METHODS.vaultUpsertApiKey, {
+  payload: VaultUpsertApiKeyInput,
+  success: VaultApiKeyMetadata,
+  error: VaultRpcError,
+});
+
+const WsVaultDeleteApiKeyRpc = Rpc.make(WS_METHODS.vaultDeleteApiKey, {
+  payload: VaultDeleteApiKeyInput,
+  success: Schema.Struct({ deleted: Schema.Boolean }),
+  error: VaultRpcError,
+});
+
+const WsVaultExecuteHttpRpc = Rpc.make(WS_METHODS.vaultExecuteHttp, {
+  payload: VaultExecuteHttpInput,
+  success: VaultExecuteHttpResult,
+  error: VaultRpcError,
+});
+
+const WsVaultUpsertCliProfileRpc = Rpc.make(WS_METHODS.vaultUpsertCliProfile, {
+  payload: VaultUpsertCliProfileInput,
+  success: VaultCliProfileMetadata,
+  error: VaultRpcError,
+});
+
+const WsVaultDeleteCliProfileRpc = Rpc.make(WS_METHODS.vaultDeleteCliProfile, {
+  payload: VaultDeleteCliProfileInput,
+  success: Schema.Struct({ deleted: Schema.Boolean }),
+  error: VaultRpcError,
+});
+
+const WsVaultRunCliRpc = Rpc.make(WS_METHODS.vaultRunCli, {
+  payload: VaultRunCliInput,
+  success: VaultRunCommandResult,
+  error: VaultRpcError,
+});
+
+const WsVaultRunWithSecretsRpc = Rpc.make(WS_METHODS.vaultRunWithSecrets, {
+  payload: VaultRunWithSecretsInput,
+  success: VaultRunCommandResult,
+  error: VaultRpcError,
+});
+
+const WsVaultUpdateShieldConfigRpc = Rpc.make(WS_METHODS.vaultUpdateShieldConfig, {
+  payload: VaultUpdateShieldConfigInput,
+  success: VaultShieldConfig,
+  error: VaultRpcError,
+});
+
+const WsVaultCheckShieldPathRpc = Rpc.make(WS_METHODS.vaultCheckShieldPath, {
+  payload: VaultCheckShieldPathInput,
+  success: VaultCheckShieldPathResult,
+  error: VaultRpcError,
+});
+
+const WsVaultUpdateSudoConfigRpc = Rpc.make(WS_METHODS.vaultUpdateSudoConfig, {
+  payload: VaultUpdateSudoConfigInput,
+  success: VaultSudoConfig,
+  error: VaultRpcError,
+});
+
+const WsVaultSetSudoPasswordRpc = Rpc.make(WS_METHODS.vaultSetSudoPassword, {
+  payload: VaultSetSudoPasswordInput,
+  success: VaultSudoConfig,
+  error: VaultRpcError,
+});
+
+const WsVaultExecuteSudoRpc = Rpc.make(WS_METHODS.vaultExecuteSudo, {
+  payload: VaultExecuteSudoInput,
+  success: VaultExecuteSudoResult,
+  error: VaultRpcError,
+});
+
+const WsVaultCreateGrantRpc = Rpc.make(WS_METHODS.vaultCreateGrant, {
+  payload: VaultCreateGrantInput,
+  success: VaultGrant,
+  error: VaultRpcError,
+});
+
+const WsVaultRevokeGrantRpc = Rpc.make(WS_METHODS.vaultRevokeGrant, {
+  payload: VaultRevokeGrantInput,
+  success: Schema.Struct({ revoked: Schema.Boolean }),
+  error: VaultRpcError,
+});
+
+const WsVaultListAuditRpc = Rpc.make(WS_METHODS.vaultListAudit, {
+  payload: VaultListAuditInput,
+  success: VaultListAuditResult,
+  error: VaultRpcError,
 });
 
 const WsServerSearchAcpRegistryRpc = Rpc.make(WS_METHODS.serverSearchAcpRegistry, {
@@ -2792,6 +2971,26 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
+  WsVaultGetSnapshotRpc,
+  WsVaultUpsertSecretRpc,
+  WsVaultDeleteSecretRpc,
+  WsVaultRevealSecretRpc,
+  WsVaultImportDotEnvRpc,
+  WsVaultUpsertApiKeyRpc,
+  WsVaultDeleteApiKeyRpc,
+  WsVaultExecuteHttpRpc,
+  WsVaultUpsertCliProfileRpc,
+  WsVaultDeleteCliProfileRpc,
+  WsVaultRunCliRpc,
+  WsVaultRunWithSecretsRpc,
+  WsVaultUpdateShieldConfigRpc,
+  WsVaultCheckShieldPathRpc,
+  WsVaultUpdateSudoConfigRpc,
+  WsVaultSetSudoPasswordRpc,
+  WsVaultExecuteSudoRpc,
+  WsVaultCreateGrantRpc,
+  WsVaultRevokeGrantRpc,
+  WsVaultListAuditRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,

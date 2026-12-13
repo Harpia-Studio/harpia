@@ -601,6 +601,104 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "vault-status": {
+      label = done
+        ? resolve(msg`Checked T3 Vault status`)
+        : resolve(msg`Tried to check T3 Vault status`);
+      break;
+    }
+    case "vault-run-cli": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Ran ${{ count }} CLI Vault command`,
+                other: part`Ran ${{ count }} CLI Vault commands`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to run ${{ count }} CLI Vault command`,
+                other: part`Tried to run ${{ count }} CLI Vault commands`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "vault-http": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Sent ${{ count }} API Keys Gateway request`,
+                other: part`Sent ${{ count }} API Keys Gateway requests`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to send ${{ count }} API Keys Gateway request`,
+                other: part`Tried to send ${{ count }} API Keys Gateway requests`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "vault-run-secrets": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Ran ${{ count }} command with vault secrets`,
+                other: part`Ran ${{ count }} commands with vault secrets`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to run ${{ count }} command with vault secrets`,
+                other: part`Tried to run ${{ count }} commands with vault secrets`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "vault-sudo": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Ran ${{ count }} Managed Sudo command`,
+                other: part`Ran ${{ count }} Managed Sudo commands`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to run ${{ count }} Managed Sudo command`,
+                other: part`Tried to run ${{ count }} Managed Sudo commands`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "worktree-handoff": {
       const count = countEntities(entityIds("worktreePath"));
       label = done

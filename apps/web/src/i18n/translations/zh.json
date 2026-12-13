@@ -404,6 +404,7 @@
   "a5d0450a81e31cfa": "粘贴凭据",
   "5b9acf8a434c232e": "已安全保存并保密",
   "383ec0d25615ca90": ["请使用类似 ", ["example"], " 的 1Password 引用。"],
+  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["此服务器上不可用：", ["hint"]],
   "a033a865a7861bfe": ["已认证为 ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["已认证为 ", ["account"]],
@@ -756,6 +757,88 @@
       "plural",
       {
         "other": ["尝试请求 ", ["count"], " 个凭据"]
+      }
+    ]
+  ],
+  "11c061e96344e9e6": "Checked T3 Vault status",
+  "4e3ec2a6ab1da885": "Tried to check T3 Vault status",
+  "bf4b53b27de3dc59": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " CLI Vault command"],
+        "other": ["Ran ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "d2371655555933c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " CLI Vault command"],
+        "other": ["Tried to run ", ["count"], " CLI Vault commands"]
+      }
+    ]
+  ],
+  "6ac464a88e256a3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sent ", ["count"], " API Keys Gateway request"],
+        "other": ["Sent ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "6b543cacbf06efbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to send ", ["count"], " API Keys Gateway request"],
+        "other": ["Tried to send ", ["count"], " API Keys Gateway requests"]
+      }
+    ]
+  ],
+  "c7d3f3c9d840c397": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " command with vault secrets"],
+        "other": ["Ran ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "3d4aea36aa4b15bf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " command with vault secrets"],
+        "other": ["Tried to run ", ["count"], " commands with vault secrets"]
+      }
+    ]
+  ],
+  "f3e6c12fbcd6081e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " Managed Sudo command"],
+        "other": ["Ran ", ["count"], " Managed Sudo commands"]
+      }
+    ]
+  ],
+  "119f5d4d19976559": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " Managed Sudo command"],
+        "other": ["Tried to run ", ["count"], " Managed Sudo commands"]
       }
     ]
   ],
@@ -6023,9 +6106,9 @@
   "f438670e424867a6": "复制路径失败",
   "715bb3406a22f84d": "每个仓库从各自的默认分支开始",
   "5b971ee9c0fee782": ["仓库中有 ", ["branch"], " 时从该分支开始"],
-  "094778b30d68d027": "每个模型都会在各自的工作树中启动。",
   "a1ebe663f55465b5": "运行于",
   "3ee53199085cd423": ["运行上下文：", ["context"]],
+  "094778b30d68d027": "每个模型都会在各自的工作树中启动。",
   "e7fa4b36cd271dda": "自动分配",
   "0835c108d19201de": "运行于",
   "b969a1b480d68ad4": "工作区",
@@ -7488,28 +7571,6 @@
   "6392f9e0f61ae70c": "暂无项目",
   "19df05d390e2c3ae": "显示所有项目",
   "84fa7d3765db7e84": "暂无会话",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个请求"]
-      }
-    ],
-    "等待超过 ",
-    ["thresholdSeconds"],
-    " 秒。"
-  ],
-  "f9bc0acb1ca61d7a": "隐藏请求",
-  "6e31427d97fded16": "显示请求",
-  "c53fad41bd81565b": "部分请求响应较慢",
-  "66a2c5194e53910c": [
-    "开始于 ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -7837,6 +7898,27 @@
       }
     ]
   ],
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [
+          ["count"],
+          " 个 ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -7864,8 +7946,7 @@
     },
     " 项"
   ],
-  "56f37ff8ca568059": "堆叠",
-  "6831e9a46cbd8939": "链",
+  "4d6f7abb7c73b034": "堆叠",
   "3326a14ee3ac5341": "添加到聊天",
   "54346cbaeca965aa": "复制",
   "e210444d674a40d1": "粘贴",
@@ -8094,7 +8175,6 @@
   "f5abe37d221769d7": "新建分组…",
   "78b96e6088c4cb45": "从分组中移除",
   "53f81ff92ff07943": "会话 ID",
-  "5d17cc8341b19ee1": "会话链接",
   "f9849d33b5718e2e": "取消置顶",
   "1d0c0c1419decff5": "置顶",
   "7e902de2e09b5afc": "唤醒",
@@ -8113,6 +8193,8 @@
   "4e4aef4304d3d46b": "返回主窗口",
   "fdce7a834dd0dc4e": "弹出到独立窗口",
   "4412f47232ce48f8": "移交",
+  "3e8600bbd366d3b6": "复制链接",
+  "dbffeb94bb6f66bb": "复制其他",
   "232e5d23fb153493": "归档",
   "3929694003d683ca": "删除…",
   "22cdd22bba830acc": "删除",
@@ -9177,6 +9259,9 @@
   "a8175464e9a87042": "更多审批选项",
   "6c11f1262e9345cf": "显示问题及其选项",
   "8d81f55316b149aa": "隐藏问题及其选项",
+  "4664bc74668eba7f": "问题",
+  "495fcf43280549d1": [["provider"], " 需要你回答"],
+  "f2491d1cd8ba6272": "智能体需要你回答",
   "2b5e43938bc6c7cf": "不回答并关闭问题",
   "22fd06b218d9da8a": "正在提交…",
   "90fb00d7799dd2a1": "提交",
@@ -9341,8 +9426,8 @@
   "87d0ae0723ba75d1": "只有这些内容会从你的机器发送出去。点击“发送”前，不会发送任何内容。",
   "bf19826f81484328": "包含对话",
   "ddb7e6f8ce99e657": "只有能在这台机器上运行智能体的人，才能发送或拒绝这份报告。",
-  "03c1eb603c112f47": "不发送",
   "653405e4ed498d9f": "发送",
+  "03c1eb603c112f47": "不发送",
   "f983c86e40757526": ["第 ", ["lineStart"], " 行"],
   "a2d36524ccd2b5fb": ["第 ", ["lineStart"], "–", ["lineEnd"], " 行"],
   "f63fb71a692af97e": "文件内容",
@@ -9398,9 +9483,9 @@
   "f857fb59247dda45": "将此会话移动到另一台机器？",
   "1ad453f8658db1fe": "它会连同对话和代码一起移动，包括未提交的更改。此副本将变为只读。",
   "6b2743e5e1d65c18": "只有能在这台机器上运行智能体的人，才能移动此会话或拒绝。",
-  "21d0ab2cb7685f9c": "暂不",
   "599ad83173ef7607": "移动",
   "8d565e4ae2a09706": "关联并移动",
+  "21d0ab2cb7685f9c": "暂不",
   "7a8be2a02eeeb420": ["展开的 ", ["title"], " 预览"],
   "d14a69aabac45068": "缩小",
   "f4dee37d2c7da429": "重置缩放",
@@ -10229,6 +10314,8 @@
   "552e139c0166cffe": "用量消耗适中",
   "e9a32d3bc6c4b17d": "用量消耗偏慢",
   "0424f7ef1bbd30f8": "限制",
+  "1d28859f957f9a4b": "已用",
+  "b542cf2e60ab1a0a": "剩余",
   "4dd4656ecbf1e048": "设置",
   "f70dcd91536eb023": "上下文窗口",
   "000eb0d8ff801e9b": "上下文",
@@ -10240,16 +10327,16 @@
   "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
   "4dfea773d58f15a8": ["输入：", ["tokens"]],
   "a9de1f058a7e1f55": ["输出：", ["tokens"]],
-  "95937b8d260b6a03": ["窗口剩余 ", ["timeLeft"], "%"],
-  "faee49a94a7f52f7": [["duration"], " 后重置 · ", ["time"]],
-  "97e259062514b692": ["剩余 ", ["left"], "%"],
-  "ce5c14971ba74aae": [["label"], "：已用 ", ["used"], "%"],
-  "b2623d5adf5b4887": [["label"], "：剩余 ", ["left"], "%"],
   "8e3bdf76bd97ef90": "已登录的账号",
+  "95937b8d260b6a03": ["窗口剩余 ", ["timeLeft"], "%"],
   "f6729ad1815600e9": [["duration"], "后 +", ["percent"], "% · ", ["time"]],
+  "faee49a94a7f52f7": [["duration"], " 后重置 · ", ["time"]],
   "cc79e9adf707d227": ["来自 ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], "：", ["accounts"], " 个账号共已用 ", ["used"], "%"],
+  "ce5c14971ba74aae": [["label"], "：已用 ", ["used"], "%"],
   "bdcef6cf8a531442": [["label"], "：", ["accounts"], " 个账号共剩余 ", ["left"], "%"],
+  "b2623d5adf5b4887": [["label"], "：剩余 ", ["left"], "%"],
+  "97e259062514b692": ["剩余 ", ["left"], "%"],
   "fb9a968239b0bfc2": [["label"], "：", ["value"]],
   "3484ce88f43275a5": "复制管理员请求时剪贴板 API 不可用。",
   "2009fe299751c846": "无法将管理员请求复制到剪贴板。",
@@ -13002,8 +13089,18 @@
   "f0e72f780902f355": "PR URL 或 #42",
   "ec4bf0bce12d6b9c": "正在关联…",
   "3e42814d5a07cf27": "关联",
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 想要合并到 ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "关联 PR",
-  "49c4ec00e1d9271b": "通过 URL 或此会话仓库中的编号，将 pull request 关联到此会话。",
   "0c29d9cc83d6b7a4": "无法保存维护者权限",
   "df7748381aa2e73b": [
     "复制 ",
@@ -14044,6 +14141,12 @@
   "4b06ecc433d44388": "没有匹配的有权访问此仓库的人员。",
   "5b111d965d62ac52": "无法读取有访问权限的人员。",
   "6f3a7b3922cc79e5": "已请求",
+  "f123603fdca4349c": "检查失败",
+  "f73f0112ae73e143": "你的审查",
+  "a96d64f451f486ff": "检查运行中",
+  "c4da46c1c7f9360f": "需要审查",
+  "8bab2d861adc005b": "可以合并",
+  "6b283ade3bc91978": "检查通过",
   "3625557b4fc8ba68": "在描述中匹配到",
   "ad822604a0059e71": "在描述中匹配到",
   "e11c623ba869d152": "此仓库没有可用的合并方式。",
@@ -14568,22 +14671,31 @@
   "4b45e056cfaefaf6": "从会话中忽略",
   "5f029a6440de2840": "已关联项不可用",
   "f4c3f09d10b451b3": "此会话的环境不可用。",
-  "7079fde621bea037": [
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "other": [["openCount"], " 个开放"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "other": [["linkCount"], " 个已关联"]
+        "other": ["已关联 ", ["count"], " 个"]
       }
     ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个开放"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "关联于",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
   "15a560968264b0ed": "打开",
@@ -14669,7 +14781,6 @@
   "a47b852425d1385a": "已合并",
   "1b604ba15b1939c0": "在托管平台上打开",
   "90affb45e8855742": ["在 ", ["host"], " 上打开"],
-  "3e8600bbd366d3b6": "复制链接",
   "6a3ad942ccef649c": "无法复制链接",
   "aa33f1bf18961089": "已请求我审查",
   "01ae2533bad86ff9": "我创建的",
@@ -16686,7 +16797,7 @@
   "9d32746c0e493ffb": "测试版",
   "305873990baf4738": "按项目文件夹对侧边栏的会话分组。置顶会话保留在顶部，“稍后处理”和“已搞定”分组显示在文件夹下方。",
   "ccc1e5c173b087a2": "简洁侧边栏（按项目分组）",
-  "450a2adc716f74ab": "将这台机器上相关的会话与其他项目和机器的会话一起归拢在侧边栏中。这台机器上的智能体可以读取和更改分组。请为每台机器分别开启。关闭时，会话仍保留分组，但任何地方都不会显示。",
+  "163de303cac06994": "在侧边栏选择“添加到分组…”或“移至分组…”。如有“整理”子菜单，请在其中选择。分叉和智能体发起的会话会自动加入分组。子智能体保持独立。",
   "2f50aa20dc2b1bf0": "会话分组",
   "d15c3375b72fa1de": "将文件夹中的线程显示为两行：标题，以及你在“外观”中放到侧边栏线程卡片上的项目。",
   "6601877529f4e924": "双行文件夹列表",
@@ -18193,6 +18304,7 @@
   "64f4418aeb64d5dc": "添加一个 1Password 账户，然后将它选为提供方变量的来源。",
   "89f807b5e63060fe": "切换账户可见性",
   "c65abbd37077ac5b": ["不支持的提供方（", ["kind"], "）"],
+  "d64466233f09d928": "Connect an environment to manage its encrypted vault, API keys, CLI profiles, Secret Shield, and Managed Sudo.",
   "4894cdf29cd39a41": [
     "更新 ",
     {
@@ -18201,7 +18313,6 @@
     },
     " 上的 T3 Code 以管理其凭据提供方。"
   ],
-  "13d4f258e93f1dc1": "连接一个环境，即可管理其提供方变量使用的凭据提供方。",
   "88466f5a03be2419": "这是环境级设置，请先选择一个环境再修改。",
   "086f5a6d6476d383": [
     "移除 ",
@@ -20338,7 +20449,7 @@
   "97159b8f9c3349a4": "用量 配额 速率限制 重置 恢复 继续",
   "cac7d70a0cd22347": "隐藏 折叠 收起 工作中 运行中 监控中 会话 收件箱 侧边栏 分组",
   "743dda5e37bdd614": "测试版 文件夹 项目 树 经典 侧边栏",
-  "cb6e8342b756a092": "测试版 分组 相关 会话 侧边栏 机器",
+  "5e44213d3518a6cd": "测试版 分组 相关 会话 侧边栏 机器 添加到分组 移至分组 整理 按主题 项目 分叉 子智能体",
   "43eeee8c6cc810b8": "测试版 简洁侧边栏 文件夹 行 多行 分支 PR 详情",
   "0419a86dcbff1088": "beta 弹出 独立 浮动 窗口 会话",
   "87826b0c9c56666e": "隐藏 工具调用 命令 编辑 搜索 工作日志 活动 安静 聊天 专注 仅最终回答",
@@ -20498,6 +20609,22 @@
   "4bfcc5874edbfbc4": "负载均衡",
   "71d313d6073a3f20": "自动 机器 环境 资源 cpu 内存 容量 偏好 权重 共享项目",
   "27c0cd860622936f": "PR 共享",
+  "b08660e69d05d0df": "T3 Vault",
+  "8c13fcde7f633099": "vault encrypted secrets key backend aes gcm",
+  "4684d41a42f29f8e": "Environment variables",
+  "c1d3aa26e8afd039": "env dotenv secret global project folder import",
+  "b2a974006cd5397e": "API Keys Gateway",
+  "2e268073ca08c1b1": "http proxy bearer header basic query host allowlist api key",
+  "ee5d910c34f80632": "CLI Vault",
+  "3327f00c0a2bdb97": "aws gh gcloud sentry twilio stripe eas vercel supabase kubectl docker cli",
+  "3e75ffa3865aad09": "Agent Secret Shield",
+  "1761a4d8feab921b": "shield scrub sanitize dotenv ssh key protect",
+  "0affb954e518c18b": "Managed Sudo",
+  "f8712e80d167ffcf": "sudo password ttl unlock lock root",
+  "ecc3b869d17eca21": "Temporary grants",
+  "4f49012e275f52ba": "grant approval temporary single use ttl",
+  "346e07c548920932": "Vault audit log",
+  "26feabed15196782": "audit chain sha256 tamper log history",
   "f820aa6f07a35735": "凭据提供方",
   "59dec694d3e79544": "1password 保管库 凭据 api 密钥",
   "1530004d22f67c92": "添加凭据提供方",
@@ -20566,7 +20693,6 @@
   "975137f883225ea8": "只能将文件夹添加为项目",
   "b1334089f58d4000": "将文件拖入会话即可添加附件。",
   "ba96aa0a018ba351": "拖入文件夹以添加项目",
-  "48fd5559566d388a": "关闭通知",
   "8331636ba4228be0": [["agent"], "（共享）"],
   "c153f5c952ec25fd": [["count"], " 台机器需要处理"],
   "dbf65348c52b51c2": [["count"], " 台机器内存不足"],
@@ -21210,8 +21336,6 @@
   "41f3328940bf1211": ["账户 ", ["initials"]],
   "21fbd82ecb2862c7": "套餐",
   "542b6cc324265cb6": "来源",
-  "1d28859f957f9a4b": "已用",
-  "b542cf2e60ab1a0a": "剩余",
   "d842db45f35ec58e": "重置时间",
   "e686e0ac1986b577": "匀速进度",
   "4817dcff4ca87b3a": ["此时应已用 ", ["elapsed"], "%"],
@@ -21410,6 +21534,7 @@
   "28b61d66af6934a2": "缓存读取",
   "8a51da6d48b38844": "缓存写入",
   "0d0ebe731397aaf5": "输出",
+  "df402692553d8fd4": "其他输出",
   "d1d1a52cef61e4ec": "标准",
   "713e62905a105d79": "快速",
   "b451c62a2d45932a": "极速",
@@ -22010,5 +22135,244 @@
   "8a7fde7c3ead39fc": "审查导览已就绪",
   "6d7f7e9d1c304fbf": "审查导览生成失败",
   "3c0251c48f1b09b1": "打开导览",
-  "f105ebba00bd4f07": "无法开始生成审查导览"
+  "f105ebba00bd4f07": "无法开始生成审查导览",
+  "cf6899b7ee67f2fb": "No API gateway keys configured.",
+  "055cc27d76766a5a": "Save API credentials with a host allowlist so agents call external APIs through the gateway without seeing the key.",
+  "4105df47c6d19837": "Profile name must use lowercase letters, numbers, dots, dashes, or underscores.",
+  "554e832286d4be4d": "Base URL must start with http:// or https://.",
+  "6ad175b2acfcef3f": "Enter the API key secret value.",
+  "18648df4ca33e391": "Select a project for project scope.",
+  "6362bf01ad14da2d": "Enter a folder path.",
+  "625c0a722530bbc6": ["Updated ", ["name"]],
+  "bde9e40c80e13334": ["Saved ", ["name"]],
+  "c8c637e162937c4d": "Add API gateway key",
+  "b1436b2f5666f26a": "Production billing",
+  "78276ec3e83a7edb": "Add API key",
+  "8baf8bea22ea7642": "Approval required",
+  "c1bdb2c82c1817bf": [
+    "Allowed hosts: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ac923328d45f2025": [
+    "Delete API key ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "03e8f1e64f788e9c": "Gateway HTTP requests using this profile will fail immediately until recreated.",
+  "1c44d658e9e7af23": "Delete API key",
+  "552728e7fe28b53d": "The gateway injects authentication headers on allowed hosts only and scrubs echoed tokens from responses.",
+  "e9db87b447ed19bb": "Profile slug",
+  "9e0a5ce8e542e69c": "New API key (leave blank to keep current)",
+  "c9fdec6c51433292": "Auth method",
+  "be75adba6e52fb78": "Bearer",
+  "d3abd691a54e279f": "Custom header",
+  "ab4aff0860b8c4d1": "Basic Auth",
+  "c344bcae43d04d20": "Query param",
+  "cfadc17cd3ded991": "Approval",
+  "aa1f880868ad8fa2": "Require grant",
+  "b52b3494c8521c77": "Header name",
+  "583ba9cf5945c8d9": "Header prefix",
+  "3d5b5e627c08d31f": "Query parameter name",
+  "64a32eb216fe5539": "Allowed hosts (comma-separated, optional)",
+  "5932e39f562fbbdf": "Scope",
+  "f809264e08dbdbe2": "Global",
+  "a607fcc7fb9f6cec": "Note (optional)",
+  "2ec3059d5e44fe4e": "Save API key",
+  "65248cf91228e9fa": "No CLI Vault profiles configured.",
+  "6acaf9cf411079f6": "Connect AWS, GitHub, Google Cloud, Stripe, Sentry, Twilio, EAS, Vercel, Supabase, kubectl, Docker, or custom CLIs with sealed credentials.",
+  "3ded779e2f54cb11": [["count"], " env bindings"],
+  "cf22613bd996c088": "Profile slug must use lowercase letters, numbers, dots, dashes, or underscores.",
+  "bb52050cfc878994": "Enter the CLI binary name or path.",
+  "5cc967cbd3e4879d": "Add CLI Vault profile",
+  "04be2b7954a2eba1": ["Existing keys: ", ["keys"]],
+  "75ad1a8cd26caa4b": "Read-only AWS account",
+  "19f327412bbbab75": "Add CLI profile",
+  "bafbc5f2a8add14a": [
+    "Allowed subcommands: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c3a8043e2f57b245": [
+    "Delete CLI profile ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "3cfa82281fe3a8ef": "Agents and CLI commands referencing this profile will no longer be able to run it.",
+  "04a4847993651a8a": "Delete profile",
+  "4ab4b68c30c6e087": "Credentials are injected directly into the child process environment with shell expansion disabled and stdout/stderr scrubbed.",
+  "ab05a880f42d7506": "Provider preset",
+  "fc7969e0c9b34a1e": "Binary",
+  "389705b30b94d052": "Vault secret mappings (ENV_VAR=SECRET_NAME, one per line)",
+  "996e3789a0a6b321": "Inline sealed credentials (ENV_VAR=VALUE, optional)",
+  "2463a86665762926": "Allowed subcommands (optional)",
+  "8c30ddf6dd76a319": "Save profile",
+  "3aede2c92f9fd819": "Revoked temporary grant",
+  "a9aa4f71e92dc662": "No active temporary grants.",
+  "1e9620351740c729": "Create a short-lived grant when a profile, secret, shielded path, or high-risk sudo command requires approval.",
+  "fba1ea216e51cf38": ["Expires at ", ["time"]],
+  "0235e91566c3a5dc": "Revoke grant",
+  "8b698093929b6f92": "Refresh audit log",
+  "b881aec989245a93": "No vault activity recorded yet.",
+  "a84d5d53ec5a3f21": "Every secret write, reveal, gateway request, CLI execution, shield check, and sudo command is recorded in a SHA-256 hash chain.",
+  "1c588f8d3898e190": ["Created temporary grant for ", ["target"]],
+  "6b811e508e322f6f": "Create grant",
+  "c8c74b35b3a5a70f": "Single-use",
+  "534283a78b8c6900": "Chain valid",
+  "9640997bb971f45f": "Chain tampered",
+  "58f5efaf2ac78d56": "Create temporary grant",
+  "334e5c7538240b14": "Temporarily authorizes an approval-gated secret, CLI profile, API key, shielded path, or high-risk sudo command.",
+  "3a5e99c439177467": "Target type",
+  "0b1e7ef86c84eb38": "CLI profile",
+  "41dc2a94d0893410": "Env secret",
+  "870b7ce44253157a": "Shielded path",
+  "ca334d2fc55ced76": "Managed Sudo",
+  "cdf97072b313d1cd": "1 minute",
+  "0d5bb9ade67c18b9": "15 minutes",
+  "61db16cb495dbcf2": "1 hour",
+  "b541d2c5cbbe4f9d": "5 minutes",
+  "d344ef3b9e6b6d01": "Target name or path",
+  "ef72aa560b77e35a": "Action",
+  "6f849b7147c63011": "Single-use (revoke immediately after one matching operation)",
+  "835faedc69db33c4": [
+    "Grant ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6bd1cfbee6dd315d": "Updated protected patterns",
+  "5a5b4dd7bdd2391b": "Updated Managed Sudo allowlist",
+  "0f24bbe4625d575b": "Managed Sudo session locked",
+  "7d797cfb8e83efaa": "Shield enforcement mode",
+  "cba7f8caff996515": "Controls how T3 Code guards sensitive files and scrubs agent subprocess output.",
+  "bc72106507fbfa25": "Child environment sanitization",
+  "c27889a20deeac47": "Strips ambient credentials before launching vault-managed subprocesses.",
+  "1b16168ef4aceadf": "Protect .env files",
+  "4214ea69bbaa95f7": "Blocks direct agent reads of .env, .env.local, and symlinks pointing to them while allowing .env.example.",
+  "5419b65f5c7cbbb6": "Protect SSH keys",
+  "8139b83d8bd4cdea": "Blocks direct agent reads of private keys inside ~/.ssh.",
+  "a1c715eed69f0f64": "Custom protected path patterns",
+  "4867cf6afef0282c": "Comma-separated globs such as *.pem, *.key, or credentials.json.",
+  "12021da64c08e7a8": [
+    "In-memory session expires at ",
+    ["time"],
+    ". Destructive commands and shells stay blocked."
+  ],
+  "d19e2001580763b9": "Holds your sudo password encrypted in memory for a short TTL and delivers it only over stdin without shell expansion.",
+  "ed96f7e5afe93c48": "Session TTL",
+  "03fd1791fca248e3": "Automatically zeroes and clears the in-memory sudo password after this duration.",
+  "9eb41b3eadfbbd43": "Require grant for system-modifying commands",
+  "c9b03772e8d8608e": "Requires an explicit temporary grant before running system_modify commands via Managed Sudo.",
+  "ba0fde6b6632d793": "Allowed sudo commands (optional)",
+  "0432fe788ecf7778": "Comma-separated binary names (for example dpkg, systemctl, apt-get). Leave empty to allow all non-destructive commands.",
+  "2e4c7687a0e4b77a": ["Managed Sudo unlocked for ", ["minutes"], " minutes"],
+  "c42a0fb28e41730e": "Strict",
+  "b4a7003b50007b5a": "Soft scrub",
+  "1cd485b25a8d5909": "Standard",
+  "842e59c17c1dcf99": "Lock session",
+  "ce76b75f0d579662": "Unlock session",
+  "7227f9ba236102c7": "Enable Managed Sudo",
+  "96368eb12c9dcdec": "Unlocked",
+  "814aeb3be245e800": "Locked",
+  "1f418fcb8411ec40": "30 minutes",
+  "2948409cd20a3c8e": "60 minutes",
+  "bfe9fbb2bd85fc3e": "Unlock Managed Sudo",
+  "6f386ae57087fc19": [
+    "Your password is encrypted in RAM only (never written to disk) and cleared automatically after ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " minutes."
+  ],
+  "97a1bb29337a9b6e": "System sudo password",
+  "f740cd7d477cf9d4": ["Copied ", ["name"]],
+  "ec88119e5d2dfbe2": "Global",
+  "7d06caf95563e57b": ["Project: ", ["title"]],
+  "08299e632d0cde05": ["Folder: ", ["path"]],
+  "33f27c41f7073d91": "No environment secrets stored yet.",
+  "3c1162174f952f76": "Save encrypted variables scoped globally, per project, or per folder, or import a .env file.",
+  "8b03cb50b35c5a36": ["Hide ", ["name"]],
+  "a317dff4904ede13": ["Reveal ", ["name"]],
+  "ebb50771585d17b6": ["Copy ", ["name"]],
+  "bd430337e6c3e5a2": "Secret name must look like an environment variable (for example API_KEY).",
+  "04adb1ab2de4d28c": "Enter a secret value.",
+  "1f513a9720ef92d5": "Add encrypted secret",
+  "92b3e2fb34939a28": "Enter secret value",
+  "4779e7579dc82980": "Staging credentials",
+  "1284127c1388ee9c": "Paste one or more KEY=VALUE lines to import.",
+  "53db7824771aa015": [
+    "Imported ",
+    ["imported"],
+    ", updated ",
+    ["updated"],
+    ", skipped ",
+    ["skipped"]
+  ],
+  "4c92bd82d699e929": "Import .env",
+  "2a3fb5d7391611a6": "Add secret",
+  "a65ad03dda72be9a": "All",
+  "56daf61934892f43": [
+    "Delete secret ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "dca6fad56c25e75e": "This permanently removes the encrypted value from the local vault. Commands and CLI profiles mapped to it will no longer receive it.",
+  "451cf814aa956be5": "Delete secret",
+  "4af9515f892f4442": "Stored with AES-256-GCM encryption. Agents can use it through vault commands without reading the raw value.",
+  "e05bfb22213ea0e2": "Variable name",
+  "90ca68ec5000e888": "New value (leave blank to keep current)",
+  "a60434fe035b9eb1": "Secret value",
+  "35dfd187a3f73c68": "Kind",
+  "ea091acc90c17528": "Env variable",
+  "dedd17a68f1cf902": "CLI credential",
+  "bd4b3727d6fe7bc3": "Sudo",
+  "f52d85dc91ae72dd": "Save secret",
+  "2f07e2b9716dfc8c": "Import .env variables",
+  "526650a6644f9171": "Paste lines from a .env file. Values are encrypted immediately and never stored in plain text.",
+  "da4b404ca5c6520b": "Target scope",
+  "1798aab5398b31ac": "Overwrite existing",
+  "b15730453e3ddf91": ".env content",
+  "7ac6bb90de57b8f2": "Import variables",
+  "de5df69ed929e287": "Could not load T3 Vault",
+  "0e8cfd7af0430953": "Check that the connected environment supports the T3 Vault RPCs and your session has manage-providers permission.",
+  "73d070b68527dddd": "Loading T3 Vault...",
+  "fbc15534810f36ca": ["Reading encrypted metadata from ", ["label"], "."],
+  "a0d47d6395966a8d": "Environment key (T3CODE_VAULT_MASTER_KEY)",
+  "c1da8818d6af7a30": "OS Keychain",
+  "7928370e34ce2953": "Local key file (0600)",
+  "5a128ab97f863faa": "Refresh vault",
+  "24e443182f9c37c7": [
+    ["secrets"],
+    " env secrets · ",
+    ["apiKeys"],
+    " API keys · ",
+    ["cliProfiles"],
+    " CLI profiles · Shield: ",
+    ["mode"]
+  ],
+  "8ff92249bbdd6716": [
+    "Encrypted vault on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c304dce70f98ea0b": "Audit valid",
+  "7680d376a4ededa9": "Audit tampered",
+  "e169a65edb9d1743": "Viewing in read-only mode because a project scope is selected. Switch the scope above to an environment to edit vault entries."
 }
