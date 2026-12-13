@@ -21,6 +21,7 @@ Atualize esta lista quando adicionar, concluir ou descartar uma branch:
 
 - `fork/workflow-guide` — este guia do fork (somente pessoal)
 - `feat/side-by-side-preview` — preview instalável lado a lado com o T3 prod (Draft PR #1 no `J-Pster/t3code`)
+- `fix/linux-glibc-ceiling-override` — env `T3CODE_LINUX_GLIBC_CEILING` para builds locais em distros com glibc > 2.39
 
 ---
 
@@ -73,6 +74,10 @@ git checkout feat/side-by-side-preview
 git rebase upstream/main
 git push --force-with-lease origin feat/side-by-side-preview
 
+git checkout fix/linux-glibc-ceiling-override
+git rebase upstream/main
+git push --force-with-lease origin fix/linux-glibc-ceiling-override
+
 git checkout fork/workflow-guide
 git rebase upstream/main
 git push --force-with-lease origin fork/workflow-guide
@@ -84,6 +89,7 @@ git push --force-with-lease origin fork/workflow-guide
 git checkout -B pster-main upstream/main
 git merge --no-ff fork/workflow-guide
 git merge --no-ff feat/side-by-side-preview
+git merge --no-ff fix/linux-glibc-ceiling-override
 git push --force-with-lease origin pster-main
 ```
 
@@ -101,12 +107,20 @@ Quando a feature for pedida por um maintainer (ou você entrar em `.github/VOUCH
 
 ---
 
-## Como gerar um build preview lado a lado (Linux)
+## Como gerar e instalar um build preview lado a lado (Linux)
 
 Com `libsecret-1-dev` instalado no sistema (`sudo apt-get install libsecret-1-dev`):
 
 ```sh
-vp run dist:desktop:linux -- --build-version 0.1.16-preview.20261213.1
+T3CODE_LINUX_GLIBC_CEILING=2.42 node scripts/build-desktop-artifact.ts \
+  --platform linux --target AppImage --arch x64 \
+  --build-version 0.1.16-preview.20261213.1
+```
+
+Para instalar ou atualizar o app permanentemente no menu do sistema (`.deb` `t3code-preview`):
+
+```sh
+sudo apt-get install -y release/T3-Code-0.1.16-preview.20261213.1-amd64.deb
 ```
 
 O build gerado usa `com.t3tools.t3code.preview`, perfil `~/.config/t3code-preview`, dados em `~/.t3-preview/userdata`, esquema `t3code-preview://` e entrada `.desktop` `com.t3tools.T3Code.Preview.desktop`, rodando lado a lado com o T3 Code de produção sem pedir para fechar a instância estável.
