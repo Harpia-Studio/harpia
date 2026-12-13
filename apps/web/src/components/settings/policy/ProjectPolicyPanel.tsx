@@ -134,32 +134,36 @@ function ProjectGuardHookRow({
   }
 
   return (
-    <SettingsRow title={projectTitle} description={workspaceRoot}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={statusVariant}>{statusLabel}</Badge>
-        {status?.isGitRepo ? (
-          status.installed && !status.managedByT3 ? (
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={!canEdit || installing}
-              onClick={() => handleInstall(true)}
-            >
-              <T>Replace hook</T>
-            </Button>
-          ) : (
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={!canEdit || installing || (status.managedByT3 && status.upToDate)}
-              onClick={() => handleInstall(false)}
-            >
-              {status.managedByT3 ? <T>Update hook</T> : <T>Install hook</T>}
-            </Button>
-          )
-        ) : null}
-      </div>
-    </SettingsRow>
+    <SettingsRow
+      title={projectTitle}
+      description={workspaceRoot}
+      control={
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={statusVariant}>{statusLabel}</Badge>
+          {status?.isGitRepo ? (
+            status.installed && !status.managedByT3 ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canEdit || installing}
+                onClick={() => handleInstall(true)}
+              >
+                <T>Replace hook</T>
+              </Button>
+            ) : (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canEdit || installing || (status.managedByT3 && status.upToDate)}
+                onClick={() => handleInstall(false)}
+              >
+                {status.managedByT3 ? <T>Update hook</T> : <T>Install hook</T>}
+              </Button>
+            )
+          ) : null}
+        </div>
+      }
+    />
   );
 }
 
@@ -467,27 +471,28 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
                   </span>
                 }
                 description={approval.detail ?? `${approval.actor} (${approval.id})`}
-              >
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={!canEdit}
-                    onClick={() => handleDecideApproval(approval.id, "denied")}
-                  >
-                    <XIcon className="size-3.5" />
-                    <T>Deny</T>
-                  </Button>
-                  <Button
-                    size="xs"
-                    disabled={!canEdit}
-                    onClick={() => handleDecideApproval(approval.id, "approved")}
-                  >
-                    <CheckIcon className="size-3.5" />
-                    <T>Approve</T>
-                  </Button>
-                </div>
-              </SettingsRow>
+                control={
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!canEdit}
+                      onClick={() => handleDecideApproval(approval.id, "denied")}
+                    >
+                      <XIcon className="size-3.5" />
+                      <T>Deny</T>
+                    </Button>
+                    <Button
+                      size="xs"
+                      disabled={!canEdit}
+                      onClick={() => handleDecideApproval(approval.id, "approved")}
+                    >
+                      <CheckIcon className="size-3.5" />
+                      <T>Approve</T>
+                    </Button>
+                  </div>
+                }
+              />
             ))}
           </div>
         ) : (
@@ -495,11 +500,12 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
             {...searchableSetting("policy-approvals")}
             title={gt`Pending approvals`}
             description={gt`No actions are currently waiting for policy approval.`}
-          >
-            <Badge variant="secondary">
-              <T>0 pending</T>
-            </Badge>
-          </SettingsRow>
+            control={
+              <Badge variant="secondary">
+                <T>0 pending</T>
+              </Badge>
+            }
+          />
         )}
       </SettingsSection>
 
@@ -534,32 +540,33 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
                     ? `${rule.pattern} (${gt`priority`} ${rule.priority}) - ${rule.reason}`
                     : `${rule.pattern} (${gt`priority`} ${rule.priority})`
                 }
-              >
-                <div className="flex items-center gap-2">
-                  <Switch
-                    checked={rule.enabled}
-                    disabled={!canEdit}
-                    onCheckedChange={(checked) => handleToggleRule(rule, checked)}
-                  />
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={!canEdit}
-                    onClick={() => openEditRuleDialog(rule)}
-                  >
-                    <T>Edit</T>
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    disabled={!canEdit}
-                    onClick={() => handleDeleteRule(rule)}
-                    aria-label={gt`Delete rule`}
-                  >
-                    <Trash2Icon className="size-3.5" />
-                  </Button>
-                </div>
-              </SettingsRow>
+                control={
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      checked={rule.enabled}
+                      disabled={!canEdit}
+                      onCheckedChange={(checked) => handleToggleRule(rule, checked)}
+                    />
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!canEdit}
+                      onClick={() => openEditRuleDialog(rule)}
+                    >
+                      <T>Edit</T>
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={!canEdit}
+                      onClick={() => handleDeleteRule(rule)}
+                      aria-label={gt`Delete rule`}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                    </Button>
+                  </div>
+                }
+              />
             );
           })
         ) : (
@@ -578,70 +585,75 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
         <SettingsRow
           title={gt`Enable Peer Guard`}
           description={gt`Inspect delegated subagent and peer tasks before execution.`}
-        >
-          <Switch
-            checked={peerGuard?.enabled ?? true}
-            disabled={!canEdit || !peerGuard}
-            onCheckedChange={(checked) => handleTogglePeerGuardField({ enabled: checked })}
-          />
-        </SettingsRow>
+          control={
+            <Switch
+              checked={peerGuard?.enabled ?? true}
+              disabled={!canEdit || !peerGuard}
+              onCheckedChange={(checked) => handleTogglePeerGuardField({ enabled: checked })}
+            />
+          }
+        />
         <SettingsRow
           title={gt`Block privilege escalation`}
           description={gt`Deny delegations requesting full-access when the calling thread runs in a restricted mode.`}
-        >
-          <Switch
-            checked={peerGuard?.blockPrivilegeEscalation ?? true}
-            disabled={!canEdit || !peerGuard || !peerGuard.enabled}
-            onCheckedChange={(checked) =>
-              handleTogglePeerGuardField({ blockPrivilegeEscalation: checked })
-            }
-          />
-        </SettingsRow>
+          control={
+            <Switch
+              checked={peerGuard?.blockPrivilegeEscalation ?? true}
+              disabled={!canEdit || !peerGuard || !peerGuard.enabled}
+              onCheckedChange={(checked) =>
+                handleTogglePeerGuardField({ blockPrivilegeEscalation: checked })
+              }
+            />
+          }
+        />
         <SettingsRow
           title={gt`Block destructive Git delegation`}
           description={gt`Deny delegated tasks containing force pushes, hard resets, branch -D on main/master, or --no-verify.`}
-        >
-          <Switch
-            checked={peerGuard?.blockDestructiveGitDelegation ?? true}
-            disabled={!canEdit || !peerGuard || !peerGuard.enabled}
-            onCheckedChange={(checked) =>
-              handleTogglePeerGuardField({ blockDestructiveGitDelegation: checked })
-            }
-          />
-        </SettingsRow>
+          control={
+            <Switch
+              checked={peerGuard?.blockDestructiveGitDelegation ?? true}
+              disabled={!canEdit || !peerGuard || !peerGuard.enabled}
+              onCheckedChange={(checked) =>
+                handleTogglePeerGuardField({ blockDestructiveGitDelegation: checked })
+              }
+            />
+          }
+        />
         <SettingsRow
           title={gt`Require approval for remote peers`}
           description={gt`Queue an approval request before delegating a task to a linked remote environment.`}
-        >
-          <Switch
-            checked={peerGuard?.requireApprovalForRemotePeer ?? true}
-            disabled={!canEdit || !peerGuard || !peerGuard.enabled}
-            onCheckedChange={(checked) =>
-              handleTogglePeerGuardField({ requireApprovalForRemotePeer: checked })
-            }
-          />
-        </SettingsRow>
+          control={
+            <Switch
+              checked={peerGuard?.requireApprovalForRemotePeer ?? true}
+              disabled={!canEdit || !peerGuard || !peerGuard.enabled}
+              onCheckedChange={(checked) =>
+                handleTogglePeerGuardField({ requireApprovalForRemotePeer: checked })
+              }
+            />
+          }
+        />
         <SettingsRow
           title={gt`Protected setting prefixes`}
           description={gt`Comma-separated setting namespaces that require user approval when modified by an agent.`}
-        >
-          <div className="flex items-center gap-2">
-            <Input
-              value={displayedPrefixes}
-              disabled={!canEdit || !peerGuard}
-              onChange={(event) => setPrefixInput(event.target.value)}
-              placeholder={gt`policy., vault., security.`}
-            />
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={!canEdit || savingPrefixes || prefixInput === null}
-              onClick={handleSavePrefixes}
-            >
-              <T>Save</T>
-            </Button>
-          </div>
-        </SettingsRow>
+          control={
+            <div className="flex items-center gap-2">
+              <Input
+                value={displayedPrefixes}
+                disabled={!canEdit || !peerGuard}
+                onChange={(event) => setPrefixInput(event.target.value)}
+                placeholder={gt`policy., vault., security.`}
+              />
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canEdit || savingPrefixes || prefixInput === null}
+                onClick={handleSavePrefixes}
+              >
+                <T>Save</T>
+              </Button>
+            </div>
+          }
+        />
       </SettingsSection>
 
       <SettingsSection
