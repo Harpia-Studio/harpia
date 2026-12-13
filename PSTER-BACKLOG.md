@@ -22,9 +22,9 @@ Ao transformar itens deste backlog em planos e PRs (via branch isolada a partir 
 | :--------- | :-----------------: | :------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
 | `PSTER-01` |    **Concluído**    | **Multi-Root Workspaces**                                                        | Entregue no PR #2 (`feat/multi-root-workspaces`).                                        |
 | `PSTER-02` |    **Concluído**    | **Secrets & Vault** (Env Vars, API Keys, CLI Vault, Secret Shield, Managed Sudo) | Entregue no PR #3 (`feat/secrets-vault`).                                                |
-| `PSTER-03` |  **P1 (Próximo)**   | **Project Policy & Guardrails** (Policy Gate, Peer Guard & Governança Crítica)   | Estende `ManagedPolicy`, orquestração multi-agente/peer links e aprovações nativas.      |
-| `PSTER-04` |       **P1**        | **Global Rules (`~/.agents/AGENTS.md` Sync)**                                    | Novo serviço de sync + seção dedicada em `Settings`.                                     |
-| `PSTER-05` |       **P2**        | **AI Memory (Akita)**                                                            | Provider plugável + painel na sidebar direita + auto-link multi-root/remoto.             |
+| `PSTER-03` |    **Concluído**    | **Project Policy & Guardrails** (Policy Gate, Peer Guard & Governança Crítica)   | Entregue no PR #4 (`feat/project-policy-guardrails`).                                    |
+| `PSTER-04` |    **Concluído**    | **Global Rules (`~/.agents/AGENTS.md` Sync)**                                    | Entregue no PR #5 (`feat/global-rules-sync`).                                            |
+| `PSTER-05` |  **P2 (Próximo)**   | **AI Memory (Akita)**                                                            | Provider plugável + painel na sidebar direita + auto-link multi-root/remoto.             |
 | `PSTER-06` |       **P2**        | **Universal Auto-Compact & Startup Status**                                      | Unifica `autoCompactThreshold` e `startupPhase` já parciais nos adapters/client-runtime. |
 | `PSTER-07` |       **P2**        | **Hour Tracking / WakaTime**                                                     | Serviço de heartbeats offline + modo Relay multi-repo + status bar.                      |
 | `PSTER-08` | **P2/P3 (Design)**  | **Post-Quantum Hybrid Crypto & Sealed Audit Log**                                | Estudo e design de envelope PQC + audit log encadeado em TypeScript/Node sobre o Vault.  |
@@ -58,32 +58,26 @@ Ao transformar itens deste backlog em planos e PRs (via branch isolada a partir 
   - Agent Secret Shield (`off`/`soft_scrub`/`strict`, `EnvSanitizationTier`, proteção de `.env`, SSH keys, arquivos do vault e symlinks), Managed Sudo em RAM com TTL e classificador bloqueando shells/destrutivos, Grants temporários e Audit Log com cadeia SHA-256 verificável.
   - CLI `t3` (`vault`, `secrets`, `cli`, `http`, `sudo`), 5 MCP tools (`t3_vault_*`), UI completa em `Settings -> Secrets` e catálogos i18n atualizados.
 
----
-
-## P1 — Governança e Produtividade de Agentes (Próximo)
-
 ### `PSTER-03` — Project Policy & Guardrails (Policy Gate, Peer Guard & Governança Crítica)
 
-- **Objetivo:** Separar claramente **políticas de comportamento de agentes** da camada de segredos (`PSTER-02`), garantindo limites determinísticos por projeto e impedindo escalação de privilégios entre agentes.
-- **O que o T3 Code já tem:** [ManagedPolicy.ts](apps/server/src/policy/ManagedPolicy.ts) cobre política MDM global de máquina; `t3_thread_organize` já resolve auto-gestão básica de threads (settle/snooze/pin/archive).
-- **Delta no T3 Code:**
-  1. **Project Policy Gate:** engine determinística de regras globais e por projeto avaliando ações de agentes (escrita em caminhos sensíveis, comandos shell, `git push`/`reset --hard`, acessos de rede), com fila de aprovações pendentes na UI/Mobile e geração/status de guard hooks por repo.
-  2. **Peer Guard anti-escalação:** inspecionar delegações, mensagens entre agentes/subagentes e peer links remotos (incluindo comandos git destrutivos), exigindo aprovação humana explícita quando um agente tentar escalar privilégios por meio de outro agente e revalidando a admissão após aprovação.
-  3. **Proteção de settings críticas:** exigir aprovação reforçada / confirmação explícita para qualquer tentativa de agente alterar configurações de segurança (`policy.*`, `vault.*`, `security.*`).
-  4. **Auto-gestão complementar (se necessário):** cobrir apenas lacunas reais que `t3_thread_organize` ainda não exponha para a sessão atual.
-- **Superfícies:** `packages/contracts`, `apps/server/src/{policy,orchestration-v2,peer,mcp,cli}`, `apps/web`, `apps/mobile`.
+- **Status:** Concluído e mergeado em `pster-main` (Draft PR #4: `feat/project-policy-guardrails`).
+- **Entregue:**
+  - Engine determinística `ProjectPolicyEngine` (wildcards `*`/`?` em tempo linear anti-ReDoS, prefixos de caminho/comando, `contains:`, precedência `priority -> project -> deny > ask > allow`) + serviço Effect `ProjectPolicyService` sobre `ServerSecretStore`.
+  - **Critical Settings Guard** (bloqueia/exige aprovação humana para alterações de agentes em `policy.*`, `vault.*`, `security.*`) e **Peer Guard** integrado ao `OrchestratorMcpService.delegateTask` (bloqueio de escalação para `full-access`, detecção de comandos Git destrutivos inclusive flags não contíguas e refspec `+`, aprovação obrigatória para delegação em peer remoto).
+  - Fila de aprovações de uso único com TTL, revalidação de `deny` (nunca contornável por grant antigo), trilha de auditoria e instalador/verificador de hook `.git/hooks/pre-push` (com suporte a worktrees e validação de `HEAD`/`objects`).
+  - UI em `Settings -> Sharing & access` (indexada na busca), extensão da CLI `t3 policy` (`rules`, `eval`, `approvals`, `approve`, `deny`, `hook-install`) e MCP tool `t3_policy_check`.
 
 ### `PSTER-04` — Global Rules (`~/.agents/AGENTS.md` Sync & Settings UI)
 
-- **Objetivo:** Manter uma única fonte global de instruções em `~/.agents/AGENTS.md` sincronizada automaticamente para todos os providers suportados (Claude, Codex, Cursor, Antigravity, OpenCode, etc.), sem duplicação manual.
-- **Delta no T3 Code:**
-  - Serviço de sincronização agent-agnostic no servidor com escrita atômica, detecção de conflito, preservação de symlinks e recuperação segura.
-  - Editor e status de sincronização em `Settings` (com proteção contra perda de rascunhos).
-- **Superfícies:** `packages/contracts`, `apps/server`, `apps/web` (`Settings`), `apps/mobile`.
+- **Status:** Concluído e mergeado em `pster-main` (Draft PR #5: `feat/global-rules-sync`).
+- **Entregue:**
+  - Serviço `GlobalRulesService` tendo `~/.agents/AGENTS.md` como fonte única de verdade (configurável via `T3CODE_GLOBAL_RULES_PATH` / `T3CODE_GLOBAL_RULES_HOME`), escrita atômica com limite de segurança de 512 KB e sincronização para 7 providers (`Claude Code`, `Codex`, `Cursor` com frontmatter `alwaysApply: true`, `Antigravity / Gemini`, `OpenCode`, `Kiro`, `Pi`).
+  - Detecção de edição externa (`conflict`) via SHA-256 sem sobrescrita silenciosa, criação automática de backup `.t3-backup` ao forçar sync, restauração de backup com proteção de symlinks e preservação nativa de symlinks apontando para a fonte canônica.
+  - Editor Markdown em `Settings -> General` com proteção de rascunho não salvo em `localStorage` e diálogo de descarte, toggles por provider, status badges e CLI `t3 rules` (`status`, `show`, `sync`, `restore`).
 
 ---
 
-## P2 — Memória, Runtime & Qualidade de Vida
+## P2 — Memória, Runtime & Qualidade de Vida (Próximo)
 
 ### `PSTER-05` — AI Memory (Akita Provider & Multi-Root Auto-Link)
 
