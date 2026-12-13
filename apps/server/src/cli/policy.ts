@@ -1,5 +1,10 @@
+import {
+  type ManagedPolicyDocument,
+  PolicyActionKind,
+  PolicyActor,
+  PolicyApprovalId,
+} from "@t3tools/contracts";
 import * as Console from "effect/Console";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -10,9 +15,12 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { listManageableSettings } from "../policy/managedSettings.ts";
 import { macosProfile, windowsAdml, windowsAdmx } from "../policy/policyTemplates.ts";
+import * as ProjectPolicyService from "../policy/ProjectPolicyService.ts";
 import { expandHomePath } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -187,7 +195,198 @@ const settingsCommand = Command.make("settings").pipe(
   Command.withHandler(() => Console.log(describeManageableSettings())),
 );
 
+const runWithProjectPolicy = <A, E>(
+  flags: {
+    readonly baseDir: Option.Option<string>;
+  },
+  effect: Effect.Effect<A, E, ProjectPolicyService.ProjectPolicyService>,
+) =>
+  Effect.flatMap(GlobalFlag.LogLevel, (logLevel) =>
+    Effect.flatMap(resolveCliAuthConfig(flags, logLevel), (config) => {
+      const policyLayer = ProjectPolicyService.layer.pipe(
+        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(Layer.succeed(ServerConfig.ServerConfig, config)),
+      );
+      return effect.pipe(Effect.provide(policyLayer));
+    }),
+  );
+
+const rulesCommand = Command.make("rules", projectLocationFlags).pipe(
+  Command.withDescription("List configured project/global policy rules and Peer Guard status."),
+  Command.withHandler(
+    Effect.fn("cli.policy.rules")(function* (flags) {
+      const snapshot = yield* runWithProjectPolicy(
+        flags,
+        Effect.flatMap(ProjectPolicyService.ProjectPolicyService, (service) =>
+          service.getSnapshot(),
+        ),
+      );
+      const lines = [
+        `Peer Guard: ${snapshot.peerGuard.enabled ? "enabled" : "disabled"} (privilegeEscalation=${snapshot.peerGuard.blockPrivilegeEscalation}, destructiveGit=${snapshot.peerGuard.blockDestructiveGitDelegation}, remotePeerApproval=${snapshot.peerGuard.requireApprovalForRemotePeer})`,
+        `Protected setting prefixes: ${snapshot.peerGuard.protectedSettingPrefixes.join(", ")}`,
+        "",
+        snapshot.rules.length === 0
+          ? "No custom policy rules configured."
+          : `Rules (${snapshot.rules.length}):`,
+        ...snapshot.rules.map(
+          (rule) =>
+            `  [${rule.enabled ? "ON" : "OFF"}] (${rule.decision.toUpperCase()}) p=${rule.priority} ${rule.scope}${rule.scopeKey ? `:${rule.scopeKey}` : ""} ${rule.actionKind} "${rule.pattern}" - ${rule.name} (${rule.id})`,
+        ),
+      ];
+      yield* Console.log(lines.join("\n"));
+    }),
+  ),
+);
+
+const evalCommand = Command.make("eval", {
+  ...projectLocationFlags,
+  kind: Flag.Literals("kind", PolicyActionKind.literals).pipe(
+    Flag.withDescription("Action kind to evaluate."),
+  ),
+  target: Flag.String("target").pipe(Flag.withDescription("Target path, command, or setting key.")),
+  project: Flag.String("project").pipe(Flag.withDescription("Optional project ID."), Flag.optional),
+  actor: Flag.Literals("actor", PolicyActor.literals).pipe(
+    Flag.withDescription("Actor requesting the action."),
+    Flag.withDefault("cli" as const),
+  ),
+  queue: Flag.Boolean("queue").pipe(
+    Flag.withDescription("Queue a pending approval request when decision is ask."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription("Evaluate an action against project policy rules and Peer Guard."),
+  Command.withHandler(
+    Effect.fn("cli.policy.eval")(function* (flags) {
+      const result = yield* runWithProjectPolicy(
+        flags,
+        Effect.flatMap(ProjectPolicyService.ProjectPolicyService, (service) =>
+          service.evaluateAction({
+            actionKind: flags.kind,
+            target: flags.target,
+            ...(Option.isSome(flags.project) ? { projectId: flags.project.value } : {}),
+            actor: flags.actor,
+            queueApprovalOnAsk: flags.queue,
+          }),
+        ),
+      );
+      yield* Console.log(
+        [
+          `Decision: ${result.decision.toUpperCase()}`,
+          `Rule: ${result.matchedRuleName ?? "(default)"}`,
+          `Reason: ${result.reason}`,
+          ...(result.approvalId === null ? [] : [`Approval ID: ${result.approvalId}`]),
+        ].join("\n"),
+      );
+    }),
+  ),
+);
+
+const approvalsCommand = Command.make("approvals", projectLocationFlags).pipe(
+  Command.withDescription("List pending policy approval requests."),
+  Command.withHandler(
+    Effect.fn("cli.policy.approvals")(function* (flags) {
+      const snapshot = yield* runWithProjectPolicy(
+        flags,
+        Effect.flatMap(ProjectPolicyService.ProjectPolicyService, (service) =>
+          service.getSnapshot(),
+        ),
+      );
+      if (snapshot.pendingApprovals.length === 0) {
+        yield* Console.log("No pending policy approval requests.");
+        return;
+      }
+      yield* Console.log(
+        snapshot.pendingApprovals
+          .map(
+            (item) =>
+              `${item.id} [${item.actionKind}] actor=${item.actor} target="${item.target}" expires=${item.expiresAt}`,
+          )
+          .join("\n"),
+      );
+    }),
+  ),
+);
+
+const approveCommand = Command.make("approve", {
+  ...projectLocationFlags,
+  id: Argument.String("id").pipe(Argument.withDescription("Pending approval request ID.")),
+}).pipe(
+  Command.withDescription("Approve a pending policy approval request."),
+  Command.withHandler(
+    Effect.fn("cli.policy.approve")(function* (flags) {
+      yield* runWithProjectPolicy(
+        flags,
+        Effect.flatMap(ProjectPolicyService.ProjectPolicyService, (service) =>
+          service.decideApproval({
+            id: PolicyApprovalId.make(flags.id),
+            decision: "approved",
+          }),
+        ),
+      );
+      yield* Console.log(`Approved ${flags.id}.`);
+    }),
+  ),
+);
+
+const denyCommand = Command.make("deny", {
+  ...projectLocationFlags,
+  id: Argument.String("id").pipe(Argument.withDescription("Pending approval request ID.")),
+}).pipe(
+  Command.withDescription("Deny a pending policy approval request."),
+  Command.withHandler(
+    Effect.fn("cli.policy.deny")(function* (flags) {
+      yield* runWithProjectPolicy(
+        flags,
+        Effect.flatMap(ProjectPolicyService.ProjectPolicyService, (service) =>
+          service.decideApproval({
+            id: PolicyApprovalId.make(flags.id),
+            decision: "denied",
+          }),
+        ),
+      );
+      yield* Console.log(`Denied ${flags.id}.`);
+    }),
+  ),
+);
+
+const hookInstallCommand = Command.make("hook-install", {
+  ...projectLocationFlags,
+  repoPath: Argument.String("repoPath").pipe(
+    Argument.withDescription("Git repository path."),
+    Argument.withDefault("."),
+  ),
+  force: Flag.Boolean("force").pipe(
+    Flag.withDescription("Overwrite an existing non-T3 pre-push hook."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription("Install the T3 Code pre-push policy guard hook in a Git repository."),
+  Command.withHandler(
+    Effect.fn("cli.policy.hookInstall")(function* (flags) {
+      const targetPath = yield* expandHomePath(flags.repoPath);
+      const status = yield* runWithProjectPolicy(
+        flags,
+        Effect.flatMap(ProjectPolicyService.ProjectPolicyService, (service) =>
+          service.installGuardHook({ repoPath: targetPath, force: flags.force }),
+        ),
+      );
+      yield* Console.log(`Installed T3 pre-push policy guard hook at ${status.hookPath}.`);
+    }),
+  ),
+);
+
 export const policyCommand = Command.make("policy").pipe(
-  Command.withDescription("Inspect the administrator's managed policy."),
-  Command.withSubcommands([showCommand, checkCommand, settingsCommand, templatesCommand]),
+  Command.withDescription("Inspect managed policies and project guardrails."),
+  Command.withSubcommands([
+    showCommand,
+    checkCommand,
+    settingsCommand,
+    templatesCommand,
+    rulesCommand,
+    evalCommand,
+    approvalsCommand,
+    approveCommand,
+    denyCommand,
+    hookInstallCommand,
+  ]),
 );

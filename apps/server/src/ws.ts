@@ -22,6 +22,7 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as ProjectPolicyService from "./policy/ProjectPolicyService.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
@@ -104,6 +105,7 @@ import {
   ProjectSearchEntriesError,
   ProjectWriteFileError,
   ProjectMutationError,
+  ProjectPolicyError,
   ProviderUploadFeedbackError,
   ProviderSetupError,
   RelayClientInstallFailedError,
@@ -2204,6 +2206,22 @@ export const layerWsRpc = (
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+      const projectPolicyOption = yield* Effect.serviceOption(
+        ProjectPolicyService.ProjectPolicyService,
+      );
+      const requireProjectPolicy = () =>
+        Effect.fromOption(projectPolicyOption).pipe(
+          Effect.tapError((cause) =>
+            Effect.logDebug("ProjectPolicyService is not provided", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new ProjectPolicyError({
+                code: "storage_error",
+                detail: "Project policy service is not available on this server.",
+              }),
+          ),
+        );
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
@@ -4839,6 +4857,22 @@ export const layerWsRpc = (
               Stream.concat(Stream.make(latest), changes),
             ),
           ),
+        [WS_METHODS.policyGetSnapshot]: () =>
+          Effect.flatMap(requireProjectPolicy(), (service) => service.getSnapshot()),
+        [WS_METHODS.policyUpsertRule]: (input) =>
+          Effect.flatMap(requireProjectPolicy(), (service) => service.upsertRule(input)),
+        [WS_METHODS.policyDeleteRule]: (input) =>
+          Effect.flatMap(requireProjectPolicy(), (service) => service.deleteRule(input)),
+        [WS_METHODS.policyUpdatePeerGuard]: (input) =>
+          Effect.flatMap(requireProjectPolicy(), (service) => service.updatePeerGuard(input)),
+        [WS_METHODS.policyEvaluateAction]: (input) =>
+          Effect.flatMap(requireProjectPolicy(), (service) => service.evaluateAction(input)),
+        [WS_METHODS.policyDecideApproval]: (input) =>
+          Effect.flatMap(requireProjectPolicy(), (service) => service.decideApproval(input)),
+        [WS_METHODS.policyCheckGuardHook]: (input) =>
+          Effect.flatMap(requireProjectPolicy(), (service) => service.checkGuardHook(input)),
+        [WS_METHODS.policyInstallGuardHook]: (input) =>
+          Effect.flatMap(requireProjectPolicy(), (service) => service.installGuardHook(input)),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
@@ -4872,6 +4906,9 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const projectPolicyOption = yield* Effect.serviceOption(
+      ProjectPolicyService.ProjectPolicyService,
+    );
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4994,6 +5031,14 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Option.isSome(projectPolicyOption)
+                  ? Layer.succeed(
+                      ProjectPolicyService.ProjectPolicyService,
+                      projectPolicyOption.value,
+                    )
+                  : Layer.empty,
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

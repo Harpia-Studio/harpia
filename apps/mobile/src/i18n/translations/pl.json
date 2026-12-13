@@ -5483,6 +5483,8 @@
     ["number"],
     " wymaga ścieżki pod body, headers lub query oraz wartości."
   ],
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
   "56bee13ecd65205d": "Przechowywane bezpiecznie, nigdy niewidoczne dla agenta",
   "8e204ff0a93b163a": "Poza czatem, w prywatnym pliku, który polecenia tego agenta mogą odczytać przez 24 godziny",
   "a378af4be3c2c500": "Poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
@@ -7048,6 +7050,26 @@
         "many": ["Próbowano sprawdzić preferencje środowiska ", ["count"], " razy"],
         "one": ["Próbowano sprawdzić preferencje środowiska ", ["count"], " raz"],
         "other": ["Próbowano sprawdzić preferencje środowiska ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "a46d35103ced8962": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked project policy ", ["count"], " time"],
+        "other": ["Checked project policy ", ["count"], " times"]
+      }
+    ]
+  ],
+  "99fb54c9eea2cbe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check project policy ", ["count"], " time"],
+        "other": ["Tried to check project policy ", ["count"], " times"]
       }
     ]
   ],

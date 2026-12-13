@@ -97,6 +97,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProjectPolicyService from "../policy/ProjectPolicyService.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -3257,6 +3258,42 @@ const make = Effect.gen(function* () {
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        const projectPolicy = yield* Effect.serviceOption(
+          ProjectPolicyService.ProjectPolicyService,
+        );
+        if (Option.isSome(projectPolicy)) {
+          const callerThread = yield* loadCallerRecords(scope.thread.threadId, []).pipe(
+            Effect.option,
+          );
+          const callerRuntimeMode = Option.isSome(callerThread)
+            ? callerThread.value.thread.runtimeMode
+            : undefined;
+          const decision = yield* projectPolicy.value
+            .evaluateAction({
+              actionKind: "peer_delegation",
+              target: `${environmentId}: ${title ?? input.task.slice(0, 160)}`,
+              detail: input.task.slice(0, 500),
+              ...(input.target.projectId === undefined
+                ? {}
+                : { projectId: input.target.projectId }),
+              threadId: scope.thread.threadId,
+              actor: "peer",
+              ...(callerRuntimeMode === undefined ? {} : { callerRuntimeMode }),
+              ...(input.runtimeMode === undefined
+                ? {}
+                : { requestedRuntimeMode: input.runtimeMode }),
+              isRemotePeer: true,
+              queueApprovalOnAsk: true,
+            })
+            .pipe(Effect.mapError((error) => failure("orchestration_error", error.detail)));
+          if (decision.decision !== "allow") {
+            const approvalHint =
+              decision.approvalId === null
+                ? ""
+                : ` Approval request ${decision.approvalId} is pending in Settings -> Sharing & access.`;
+            return yield* failure("capability_denied", `${decision.reason}${approvalHint}`);
+          }
+        }
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -3311,6 +3348,34 @@ const make = Effect.gen(function* () {
         input.runtimeMode,
         target,
       );
+      if (!isRetryOfAcceptedDelegation) {
+        const projectPolicy = yield* Effect.serviceOption(
+          ProjectPolicyService.ProjectPolicyService,
+        );
+        if (Option.isSome(projectPolicy)) {
+          const decision = yield* projectPolicy.value
+            .evaluateAction({
+              actionKind: "peer_delegation",
+              target: title ?? input.task.slice(0, 160),
+              detail: input.task.slice(0, 500),
+              projectId: parent.thread.projectId,
+              threadId: parent.thread.id,
+              actor: "peer",
+              callerRuntimeMode: parent.thread.runtimeMode,
+              requestedRuntimeMode: runtimeMode,
+              isRemotePeer: false,
+              queueApprovalOnAsk: true,
+            })
+            .pipe(Effect.mapError((error) => failure("orchestration_error", error.detail)));
+          if (decision.decision !== "allow") {
+            const approvalHint =
+              decision.approvalId === null
+                ? ""
+                : ` Approval request ${decision.approvalId} is pending in Settings -> Sharing & access.`;
+            return yield* failure("capability_denied", `${decision.reason}${approvalHint}`);
+          }
+        }
+      }
       const interactionMode = yield* resolveInteractionMode(
         parent.thread.interactionMode,
         input.interactionMode,

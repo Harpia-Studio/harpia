@@ -7,6 +7,18 @@ import {
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
+  PolicyDecideApprovalInput,
+  PolicyDeleteRuleInput,
+  PolicyEvaluateActionInput,
+  PolicyEvaluationResult,
+  PolicyGuardHookInput,
+  PolicyGuardHookStatus,
+  PolicySnapshot,
+  PolicyUpdatePeerGuardInput,
+  PolicyUpsertRuleInput,
+  ProjectPolicyError,
+} from "./projectPolicy.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -721,6 +733,14 @@ export const WS_METHODS = {
   vaultCreateGrant: "vault.createGrant",
   vaultRevokeGrant: "vault.revokeGrant",
   vaultListAudit: "vault.listAudit",
+  policyGetSnapshot: "policy.getSnapshot",
+  policyUpsertRule: "policy.upsertRule",
+  policyDeleteRule: "policy.deleteRule",
+  policyUpdatePeerGuard: "policy.updatePeerGuard",
+  policyEvaluateAction: "policy.evaluateAction",
+  policyDecideApproval: "policy.decideApproval",
+  policyCheckGuardHook: "policy.checkGuardHook",
+  policyInstallGuardHook: "policy.installGuardHook",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -1368,6 +1388,54 @@ const WsVaultListAuditRpc = Rpc.make(WS_METHODS.vaultListAudit, {
   payload: VaultListAuditInput,
   success: VaultListAuditResult,
   error: VaultRpcError,
+});
+
+const WsPolicyGetSnapshotRpc = Rpc.make(WS_METHODS.policyGetSnapshot, {
+  payload: Schema.Struct({}),
+  success: PolicySnapshot,
+  error: Schema.Union([ProjectPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsPolicyUpsertRuleRpc = Rpc.make(WS_METHODS.policyUpsertRule, {
+  payload: PolicyUpsertRuleInput,
+  success: PolicySnapshot,
+  error: Schema.Union([ProjectPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsPolicyDeleteRuleRpc = Rpc.make(WS_METHODS.policyDeleteRule, {
+  payload: PolicyDeleteRuleInput,
+  success: PolicySnapshot,
+  error: Schema.Union([ProjectPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsPolicyUpdatePeerGuardRpc = Rpc.make(WS_METHODS.policyUpdatePeerGuard, {
+  payload: PolicyUpdatePeerGuardInput,
+  success: PolicySnapshot,
+  error: Schema.Union([ProjectPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsPolicyEvaluateActionRpc = Rpc.make(WS_METHODS.policyEvaluateAction, {
+  payload: PolicyEvaluateActionInput,
+  success: PolicyEvaluationResult,
+  error: Schema.Union([ProjectPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsPolicyDecideApprovalRpc = Rpc.make(WS_METHODS.policyDecideApproval, {
+  payload: PolicyDecideApprovalInput,
+  success: PolicySnapshot,
+  error: Schema.Union([ProjectPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsPolicyCheckGuardHookRpc = Rpc.make(WS_METHODS.policyCheckGuardHook, {
+  payload: PolicyGuardHookInput,
+  success: PolicyGuardHookStatus,
+  error: Schema.Union([ProjectPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsPolicyInstallGuardHookRpc = Rpc.make(WS_METHODS.policyInstallGuardHook, {
+  payload: PolicyGuardHookInput,
+  success: PolicyGuardHookStatus,
+  error: Schema.Union([ProjectPolicyError, EnvironmentAuthorizationError]),
 });
 
 const WsServerSearchAcpRegistryRpc = Rpc.make(WS_METHODS.serverSearchAcpRegistry, {
@@ -2991,6 +3059,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsVaultCreateGrantRpc,
   WsVaultRevokeGrantRpc,
   WsVaultListAuditRpc,
+  WsPolicyGetSnapshotRpc,
+  WsPolicyUpsertRuleRpc,
+  WsPolicyDeleteRuleRpc,
+  WsPolicyUpdatePeerGuardRpc,
+  WsPolicyEvaluateActionRpc,
+  WsPolicyDecideApprovalRpc,
+  WsPolicyCheckGuardHookRpc,
+  WsPolicyInstallGuardHookRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,

@@ -5199,6 +5199,8 @@
     ["number"],
     " needs a path under body, headers or query, and a value."
   ],
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
   "56bee13ecd65205d": "Stored securely, never shown to the agent",
   "8e204ff0a93b163a": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
   "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
@@ -6520,6 +6522,26 @@
       {
         "one": ["Tried to check environment preferences ", ["count"], " time"],
         "other": ["Tried to check environment preferences ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a46d35103ced8962": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked project policy ", ["count"], " time"],
+        "other": ["Checked project policy ", ["count"], " times"]
+      }
+    ]
+  ],
+  "99fb54c9eea2cbe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check project policy ", ["count"], " time"],
+        "other": ["Tried to check project policy ", ["count"], " times"]
       }
     ]
   ],

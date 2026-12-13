@@ -4921,6 +4921,8 @@
     ["number"],
     " 需要 body、headers 或 query 下的路径，以及一个值。"
   ],
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
   "56bee13ecd65205d": "安全存储，绝不会展示给智能体",
   "8e204ff0a93b163a": "不会出现在聊天中，而是存放在一个私密文件里，此智能体的命令可在 24 小时内读取",
   "a378af4be3c2c500": "不会出现在聊天中，而是存放在私密文件里，此智能体的命令可在 24 小时内读取",
@@ -6120,6 +6122,26 @@
       "plural",
       {
         "other": ["尝试检查环境偏好设置 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "a46d35103ced8962": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked project policy ", ["count"], " time"],
+        "other": ["Checked project policy ", ["count"], " times"]
+      }
+    ]
+  ],
+  "99fb54c9eea2cbe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check project policy ", ["count"], " time"],
+        "other": ["Tried to check project policy ", ["count"], " times"]
       }
     ]
   ],

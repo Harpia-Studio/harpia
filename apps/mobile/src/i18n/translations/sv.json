@@ -5244,6 +5244,8 @@
     ["number"],
     " behöver en sökväg under body, headers eller query och ett värde."
   ],
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
   "56bee13ecd65205d": "Lagras säkert, visas aldrig för agenten",
   "8e204ff0a93b163a": "Hålls utanför chatten, i en privat fil som den här agentens kommandon kan läsa i 24 timmar",
   "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
@@ -6565,6 +6567,26 @@
       {
         "one": ["Försökte kontrollera miljöinställningar ", ["count"], " gång"],
         "other": ["Försökte kontrollera miljöinställningar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a46d35103ced8962": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked project policy ", ["count"], " time"],
+        "other": ["Checked project policy ", ["count"], " times"]
+      }
+    ]
+  ],
+  "99fb54c9eea2cbe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check project policy ", ["count"], " time"],
+        "other": ["Tried to check project policy ", ["count"], " times"]
       }
     ]
   ],

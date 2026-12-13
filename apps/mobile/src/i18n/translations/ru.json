@@ -5453,6 +5453,8 @@
     " нужен путь в body, headers или query и хотя бы одно значение."
   ],
   "448bc0ed8f61f0f1": ["Фильтру ", ["number"], " нужен путь в body, headers или query и значение."],
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
   "56bee13ecd65205d": "Хранится надёжно, агенту никогда не показывается",
   "8e204ff0a93b163a": "Не попадает в чат: хранится в закрытом файле, который команды этого агента могут читать 24 часа",
   "a378af4be3c2c500": "Не попадает в чат: хранится в закрытых файлах, которые команды этого агента могут читать 24 часа",
@@ -7018,6 +7020,26 @@
         "many": ["Попытка проверить настройки окружения: ", ["count"], " раз"],
         "one": ["Попытка проверить настройки окружения: ", ["count"], " раз"],
         "other": ["Попытка проверить настройки окружения: ", ["count"], " раза"]
+      }
+    ]
+  ],
+  "a46d35103ced8962": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked project policy ", ["count"], " time"],
+        "other": ["Checked project policy ", ["count"], " times"]
+      }
+    ]
+  ],
+  "99fb54c9eea2cbe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check project policy ", ["count"], " time"],
+        "other": ["Tried to check project policy ", ["count"], " times"]
       }
     ]
   ],

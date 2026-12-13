@@ -1646,6 +1646,49 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "policy-guardrails",
+    title: msg("Project policy & guardrails"),
+    to: "/settings/access",
+    targetId: "policy-guardrails",
+    searchTerms: [
+      msg("policy guardrails rules allow ask deny approvals peer guard pre-push git hook security"),
+    ],
+  },
+  {
+    id: "policy-approvals",
+    title: msg("Policy approvals"),
+    to: "/settings/access",
+    targetId: "policy-approvals",
+    searchTerms: [msg("pending approval requests grant deny policy gate")],
+  },
+  {
+    id: "policy-rules",
+    title: msg("Policy rules"),
+    to: "/settings/access",
+    targetId: "policy-rules",
+    searchTerms: [
+      msg("glob pattern rule file write shell exec git mutation network critical setting"),
+    ],
+  },
+  {
+    id: "policy-peer-guard",
+    title: msg("Peer Guard & critical settings"),
+    to: "/settings/access",
+    targetId: "policy-peer-guard",
+    searchTerms: [
+      msg(
+        "peer guard privilege escalation destructive git delegation remote peer protected setting prefixes",
+      ),
+    ],
+  },
+  {
+    id: "policy-hooks",
+    title: msg("Git pre-push guard hooks"),
+    to: "/settings/access",
+    targetId: "policy-hooks",
+    searchTerms: [msg("pre-push git hook protected branch force push guard")],
+  },
+  {
     id: "linked-environments",
     peerLinksOnly: true,
     title: msg("Linked environments"),

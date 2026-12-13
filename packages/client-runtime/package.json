@@ -370,6 +370,10 @@
       "types": "./src/state/peerLinks.ts",
       "default": "./src/state/peerLinks.ts"
     },
+    "./state/project-policy": {
+      "types": "./src/state/projectPolicy.ts",
+      "default": "./src/state/projectPolicy.ts"
+    },
     "./state/environmentHttpAuth": {
       "types": "./src/state/environmentHttpAuth.ts",
       "default": "./src/state/environmentHttpAuth.ts"

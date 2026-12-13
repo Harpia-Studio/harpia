@@ -1,0 +1,740 @@
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import {
+  PeerGuardConfig,
+  PolicyApprovalId,
+  PolicyApprovalRequest,
+  PolicyAuditEntry,
+  PolicyAuditId,
+  type PolicyDecideApprovalInput,
+  type PolicyDeleteRuleInput,
+  type PolicyEvaluateActionInput,
+  type PolicyEvaluationResult,
+  type PolicyGuardHookInput,
+  type PolicyGuardHookStatus,
+  PolicyRule,
+  PolicyRuleId,
+  type PolicySnapshot,
+  type PolicyUpdatePeerGuardInput,
+  type PolicyUpsertRuleInput,
+  ProjectPolicyError,
+} from "@t3tools/contracts";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { DEFAULT_PEER_GUARD_CONFIG, evaluateProjectPolicy } from "./ProjectPolicyEngine.ts";
+
+const STORE_KEY = "project-policy-v1";
+const APPROVAL_TTL_MS = 15 * 60 * 1000;
+const MAX_APPROVALS = 100;
+const MAX_AUDIT_ENTRIES = 200;
+
+export const T3_POLICY_GUARD_HOOK_MARKER = "# T3-CODE-POLICY-GUARD-HOOK-V1";
+
+const T3_PRE_PUSH_HOOK_SCRIPT = `#!/bin/sh
+${T3_POLICY_GUARD_HOOK_MARKER}
+# Managed by T3 Code Project Policy & Guardrails.
+# Set T3_ALLOW_PROTECTED_PUSH=1 to intentionally bypass for a single push.
+if [ "\${T3_ALLOW_PROTECTED_PUSH:-0}" = "1" ]; then
+  exit 0
+fi
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      echo "T3 Policy Guard: direct push to protected branch $remote_ref is blocked. Set T3_ALLOW_PROTECTED_PUSH=1 to override." >&2
+      exit 1
+      ;;
+  esac
+  if [ "$remote_sha" != "0000000000000000000000000000000000000000" ] && [ -n "$remote_sha" ] && [ -n "$local_sha" ]; then
+    if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+      echo "T3 Policy Guard: non-fast-forward (force) push to $remote_ref is blocked. Set T3_ALLOW_PROTECTED_PUSH=1 to override." >&2
+      exit 1
+    fi
+  fi
+done
+exit 0
+`;
+
+const PersistedApproval = Schema.Struct({
+  ...PolicyApprovalRequest.fields,
+  consumed: Schema.Boolean,
+});
+type PersistedApproval = typeof PersistedApproval.Type;
+
+const PersistedPolicyState = Schema.Struct({
+  version: Schema.Literal(1),
+  rules: Schema.Array(PolicyRule),
+  peerGuard: PeerGuardConfig,
+  approvals: Schema.Array(PersistedApproval),
+  audit: Schema.Array(PolicyAuditEntry),
+});
+type PersistedPolicyState = typeof PersistedPolicyState.Type;
+
+const decodePersistedState = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(PersistedPolicyState),
+);
+const encodePersistedState = Schema.encodeEffect(Schema.fromJsonString(PersistedPolicyState));
+
+const EMPTY_STATE: PersistedPolicyState = {
+  version: 1,
+  rules: [],
+  peerGuard: DEFAULT_PEER_GUARD_CONFIG,
+  approvals: [],
+  audit: [],
+};
+
+const isoFromMillis = (ms: number): string => DateTime.formatIso(DateTime.makeUnsafe(ms));
+
+const parseMillisOrZero = (iso: string): number => {
+  const parsed = DateTime.make(iso);
+  return Option.isSome(parsed) ? DateTime.toEpochMillis(parsed.value) : 0;
+};
+
+const toPublicApproval = (approval: PersistedApproval): PolicyApprovalRequest => ({
+  id: approval.id,
+  actionKind: approval.actionKind,
+  target: approval.target,
+  ...(approval.detail === undefined ? {} : { detail: approval.detail }),
+  projectId: approval.projectId,
+  threadId: approval.threadId,
+  actor: approval.actor,
+  status: approval.status,
+  singleUse: approval.singleUse,
+  createdAt: approval.createdAt,
+  expiresAt: approval.expiresAt,
+  decidedAt: approval.decidedAt,
+  decidedBy: approval.decidedBy,
+});
+
+const expireStaleApprovals = (
+  approvals: readonly PersistedApproval[],
+  nowMs: number,
+): readonly PersistedApproval[] =>
+  approvals.map((entry) => {
+    if (entry.status === "pending" && parseMillisOrZero(entry.expiresAt) <= nowMs) {
+      return { ...entry, status: "expired" as const };
+    }
+    return entry;
+  });
+
+const buildSnapshot = (state: PersistedPolicyState, nowMs: number): PolicySnapshot => {
+  const refreshed = expireStaleApprovals(state.approvals, nowMs);
+  const pendingApprovals = refreshed
+    .filter((item) => item.status === "pending")
+    .map(toPublicApproval);
+  const recentApprovals = refreshed
+    .filter((item) => item.status !== "pending")
+    .slice(0, 30)
+    .map(toPublicApproval);
+
+  return {
+    rules: state.rules,
+    peerGuard: state.peerGuard,
+    pendingApprovals,
+    recentApprovals,
+    recentAudit: state.audit.slice(0, 50),
+  };
+};
+
+export interface ProjectPolicyServiceShape {
+  readonly getSnapshot: () => Effect.Effect<PolicySnapshot, ProjectPolicyError>;
+  readonly upsertRule: (
+    input: PolicyUpsertRuleInput,
+  ) => Effect.Effect<PolicySnapshot, ProjectPolicyError>;
+  readonly deleteRule: (
+    input: PolicyDeleteRuleInput,
+  ) => Effect.Effect<PolicySnapshot, ProjectPolicyError>;
+  readonly updatePeerGuard: (
+    input: PolicyUpdatePeerGuardInput,
+  ) => Effect.Effect<PolicySnapshot, ProjectPolicyError>;
+  readonly evaluateAction: (
+    input: PolicyEvaluateActionInput,
+  ) => Effect.Effect<PolicyEvaluationResult, ProjectPolicyError>;
+  readonly decideApproval: (
+    input: PolicyDecideApprovalInput,
+  ) => Effect.Effect<PolicySnapshot, ProjectPolicyError>;
+  readonly checkGuardHook: (
+    input: PolicyGuardHookInput,
+  ) => Effect.Effect<PolicyGuardHookStatus, ProjectPolicyError>;
+  readonly installGuardHook: (
+    input: PolicyGuardHookInput,
+  ) => Effect.Effect<PolicyGuardHookStatus, ProjectPolicyError>;
+}
+
+export class ProjectPolicyService extends Context.Service<
+  ProjectPolicyService,
+  ProjectPolicyServiceShape
+>()("t3/policy/ProjectPolicyService") {}
+
+const make = Effect.gen(function* () {
+  const secretStore = yield* ServerSecretStore.ServerSecretStore;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
+  const lock = Semaphore.makeUnsafe(1);
+
+  const readState = Effect.fn("ProjectPolicyService.readState")(function* () {
+    const raw = yield* secretStore.get(STORE_KEY).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Unable to read policy state: ${cause.message}`,
+          }),
+      ),
+    );
+    if (Option.isNone(raw)) {
+      return EMPTY_STATE;
+    }
+    const text = new TextDecoder().decode(raw.value);
+    return yield* decodePersistedState(text).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Corrupted project policy state in secret store", { cause }),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Stored project policy state is corrupted: ${String(cause)}`,
+          }),
+      ),
+    );
+  });
+
+  const writeState = Effect.fn("ProjectPolicyService.writeState")(function* (
+    state: PersistedPolicyState,
+  ) {
+    const serialized = yield* encodePersistedState(state).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Failed to serialize project policy state", { cause }),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Unable to serialize project policy state: ${String(cause)}`,
+          }),
+      ),
+    );
+    yield* secretStore.set(STORE_KEY, new TextEncoder().encode(serialized)).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Unable to persist policy state: ${cause.message}`,
+          }),
+      ),
+    );
+  });
+
+  const resolveGitHooksDir = Effect.fn("ProjectPolicyService.resolveGitHooksDir")(function* (
+    repoPath: string,
+  ) {
+    const resolvedRepo = path.resolve(repoPath);
+    const dotGitPath = path.join(resolvedRepo, ".git");
+    const exists = yield* fs.exists(dotGitPath).pipe(Effect.orElseSucceed(() => false));
+    if (!exists) {
+      return null;
+    }
+    const stat = yield* fs.stat(dotGitPath).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("Failed to stat .git path", { dotGitPath, cause }),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Unable to inspect ${dotGitPath}: ${cause.message}`,
+          }),
+      ),
+    );
+    if (stat.type === "Directory") {
+      return path.join(dotGitPath, "hooks");
+    }
+    // Worktrees store a `.git` pointer file with `gitdir: <path>`.
+    const pointer = yield* fs.readFileString(dotGitPath).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("Failed to read .git pointer file", { dotGitPath, cause }),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Unable to read ${dotGitPath}: ${cause.message}`,
+          }),
+      ),
+    );
+    const firstLine = pointer.split(/\r?\n/, 1)[0]?.trim() ?? "";
+    if (!firstLine.startsWith("gitdir:")) {
+      return null;
+    }
+    const gitDirRaw = firstLine.slice("gitdir:".length).trim();
+    const gitDir = path.resolve(resolvedRepo, gitDirRaw);
+    const hasHead = yield* fs
+      .exists(path.join(gitDir, "HEAD"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!hasHead) {
+      return null;
+    }
+    const commonDirFile = path.join(gitDir, "commondir");
+    if (yield* fs.exists(commonDirFile).pipe(Effect.orElseSucceed(() => false))) {
+      const commonRaw = (yield* fs
+        .readFileString(commonDirFile)
+        .pipe(Effect.orElseSucceed(() => ""))).trim();
+      if (commonRaw.length > 0) {
+        const commonDir = path.resolve(gitDir, commonRaw);
+        const commonHasHead = yield* fs
+          .exists(path.join(commonDir, "HEAD"))
+          .pipe(Effect.orElseSucceed(() => false));
+        const commonHasObjects = yield* fs
+          .exists(path.join(commonDir, "objects"))
+          .pipe(Effect.orElseSucceed(() => false));
+        if (!commonHasHead && !commonHasObjects) {
+          return null;
+        }
+        return path.join(commonDir, "hooks");
+      }
+    }
+    return path.join(gitDir, "hooks");
+  });
+
+  const getSnapshot = Effect.fn("ProjectPolicyService.getSnapshot")(function* () {
+    return yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const state = yield* readState();
+        const nowMs = yield* Clock.currentTimeMillis;
+        return buildSnapshot(state, nowMs);
+      }),
+    );
+  });
+
+  const upsertRule = Effect.fn("ProjectPolicyService.upsertRule")(function* (
+    input: PolicyUpsertRuleInput,
+  ) {
+    const scopeKey = input.scope === "project" ? input.scopeKey?.trim() || null : null;
+    if (input.scope === "project" && scopeKey === null) {
+      return yield* new ProjectPolicyError({
+        code: "invalid_request",
+        detail: "Project-scoped policy rules require a project ID.",
+      });
+    }
+
+    return yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const state = yield* readState();
+        const nowMs = yield* Clock.currentTimeMillis;
+        const nowIso = isoFromMillis(nowMs);
+        const existingIndex =
+          input.id === undefined ? -1 : state.rules.findIndex((rule) => rule.id === input.id);
+        const ruleId =
+          input.id ?? PolicyRuleId.make(`rule-${yield* random.uuidV4().pipe(Effect.orDie)}`);
+
+        const nextRule: PolicyRule = {
+          id: ruleId,
+          name: input.name,
+          scope: input.scope,
+          scopeKey,
+          actionKind: input.actionKind,
+          pattern: input.pattern,
+          decision: input.decision,
+          enabled: input.enabled ?? true,
+          priority: input.priority ?? 100,
+          ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
+          createdAt: existingIndex >= 0 ? state.rules[existingIndex]!.createdAt : nowIso,
+          updatedAt: nowIso,
+        };
+
+        const nextRules =
+          existingIndex >= 0
+            ? state.rules.map((rule, idx) => (idx === existingIndex ? nextRule : rule))
+            : [nextRule, ...state.rules];
+
+        const nextState: PersistedPolicyState = {
+          ...state,
+          rules: nextRules,
+        };
+        yield* writeState(nextState);
+        return buildSnapshot(nextState, nowMs);
+      }),
+    );
+  });
+
+  const deleteRule = Effect.fn("ProjectPolicyService.deleteRule")(function* (
+    input: PolicyDeleteRuleInput,
+  ) {
+    return yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const state = yield* readState();
+        const nowMs = yield* Clock.currentTimeMillis;
+        const exists = state.rules.some((rule) => rule.id === input.id);
+        if (!exists) {
+          return yield* new ProjectPolicyError({
+            code: "not_found",
+            detail: `Policy rule "${input.id}" was not found.`,
+          });
+        }
+        const nextState: PersistedPolicyState = {
+          ...state,
+          rules: state.rules.filter((rule) => rule.id !== input.id),
+        };
+        yield* writeState(nextState);
+        return buildSnapshot(nextState, nowMs);
+      }),
+    );
+  });
+
+  const updatePeerGuard = Effect.fn("ProjectPolicyService.updatePeerGuard")(function* (
+    input: PolicyUpdatePeerGuardInput,
+  ) {
+    return yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const state = yield* readState();
+        const nowMs = yield* Clock.currentTimeMillis;
+        const nextPrefixes =
+          input.protectedSettingPrefixes === undefined
+            ? state.peerGuard.protectedSettingPrefixes
+            : Array.from(
+                new Set(
+                  input.protectedSettingPrefixes
+                    .map((prefix) => prefix.trim())
+                    .filter((prefix) => prefix.length > 0),
+                ),
+              );
+
+        const nextPeerGuard: PeerGuardConfig = {
+          enabled: input.enabled ?? state.peerGuard.enabled,
+          blockPrivilegeEscalation:
+            input.blockPrivilegeEscalation ?? state.peerGuard.blockPrivilegeEscalation,
+          blockDestructiveGitDelegation:
+            input.blockDestructiveGitDelegation ?? state.peerGuard.blockDestructiveGitDelegation,
+          requireApprovalForRemotePeer:
+            input.requireApprovalForRemotePeer ?? state.peerGuard.requireApprovalForRemotePeer,
+          protectedSettingPrefixes:
+            nextPrefixes.length > 0
+              ? nextPrefixes
+              : DEFAULT_PEER_GUARD_CONFIG.protectedSettingPrefixes,
+        };
+
+        const nextState: PersistedPolicyState = {
+          ...state,
+          peerGuard: nextPeerGuard,
+        };
+        yield* writeState(nextState);
+        return buildSnapshot(nextState, nowMs);
+      }),
+    );
+  });
+
+  const evaluateAction = Effect.fn("ProjectPolicyService.evaluateAction")(function* (
+    input: PolicyEvaluateActionInput,
+  ) {
+    return yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const state = yield* readState();
+        const nowMs = yield* Clock.currentTimeMillis;
+        const nowIso = isoFromMillis(nowMs);
+        const actor = input.actor ?? "agent";
+        const projectId = input.projectId ?? null;
+        const threadId = input.threadId ?? null;
+        let approvals = expireStaleApprovals(state.approvals, nowMs);
+
+        const evaluation = evaluateProjectPolicy({
+          rules: state.rules,
+          peerGuard: state.peerGuard,
+          context: {
+            actionKind: input.actionKind,
+            target: input.target,
+            detail: input.detail,
+            projectId: input.projectId,
+            actor,
+            callerRuntimeMode: input.callerRuntimeMode,
+            requestedRuntimeMode: input.requestedRuntimeMode,
+            isRemotePeer: input.isRemotePeer,
+          },
+        });
+
+        let finalDecision = evaluation.decision;
+        let finalReason = evaluation.reason;
+        let approvalId: PolicyApprovalId | null = null;
+        let approvedByGrant = false;
+
+        // Re-validation invariant: hard `deny` can never be bypassed by a prior approval grant.
+        if (evaluation.decision === "ask") {
+          const matchingGrantIdx = approvals.findIndex(
+            (entry) =>
+              entry.status === "approved" &&
+              !entry.consumed &&
+              parseMillisOrZero(entry.expiresAt) > nowMs &&
+              entry.actionKind === input.actionKind &&
+              entry.target === input.target &&
+              entry.projectId === projectId,
+          );
+
+          if (matchingGrantIdx >= 0) {
+            const grant = approvals[matchingGrantIdx]!;
+            approvalId = grant.id;
+            approvedByGrant = true;
+            finalDecision = "allow";
+            finalReason = `Approved by user grant ${grant.id}.`;
+            if (grant.singleUse) {
+              approvals = approvals.map((entry, idx) =>
+                idx === matchingGrantIdx ? { ...entry, consumed: true } : entry,
+              );
+            }
+          } else if (input.queueApprovalOnAsk !== false) {
+            const existingPending = approvals.find(
+              (entry) =>
+                entry.status === "pending" &&
+                entry.actionKind === input.actionKind &&
+                entry.target === input.target &&
+                entry.projectId === projectId,
+            );
+            if (existingPending !== undefined) {
+              approvalId = existingPending.id;
+            } else {
+              const newId = PolicyApprovalId.make(
+                `appr-${yield* random.uuidV4().pipe(Effect.orDie)}`,
+              );
+              const nextApproval: PersistedApproval = {
+                id: newId,
+                actionKind: input.actionKind,
+                target: input.target,
+                ...(input.detail === undefined ? {} : { detail: input.detail }),
+                projectId,
+                threadId,
+                actor,
+                status: "pending",
+                singleUse: true,
+                createdAt: nowIso,
+                expiresAt: isoFromMillis(nowMs + APPROVAL_TTL_MS),
+                decidedAt: null,
+                decidedBy: null,
+                consumed: false,
+              };
+              approvalId = newId;
+              approvals = [nextApproval, ...approvals].slice(0, MAX_APPROVALS);
+            }
+          }
+        }
+
+        const auditEntry: PolicyAuditEntry = {
+          id: PolicyAuditId.make(`audit-${yield* random.uuidV4().pipe(Effect.orDie)}`),
+          timestamp: nowIso,
+          actor,
+          actionKind: input.actionKind,
+          target: input.target,
+          projectId,
+          threadId,
+          decision: finalDecision,
+          matchedRuleName: evaluation.matchedRuleName,
+          reason: finalReason,
+        };
+
+        const nextState: PersistedPolicyState = {
+          ...state,
+          approvals,
+          audit: [auditEntry, ...state.audit].slice(0, MAX_AUDIT_ENTRIES),
+        };
+        yield* writeState(nextState);
+
+        return {
+          decision: finalDecision,
+          matchedRuleId: evaluation.matchedRuleId,
+          matchedRuleName: evaluation.matchedRuleName,
+          reason: finalReason,
+          approvalId,
+          approvedByGrant,
+        } satisfies PolicyEvaluationResult;
+      }),
+    );
+  });
+
+  const decideApproval = Effect.fn("ProjectPolicyService.decideApproval")(function* (
+    input: PolicyDecideApprovalInput,
+  ) {
+    return yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const state = yield* readState();
+        const nowMs = yield* Clock.currentTimeMillis;
+        const nowIso = isoFromMillis(nowMs);
+        const refreshed = expireStaleApprovals(state.approvals, nowMs);
+        const targetIdx = refreshed.findIndex((item) => item.id === input.id);
+        if (targetIdx < 0) {
+          return yield* new ProjectPolicyError({
+            code: "not_found",
+            detail: `Policy approval request "${input.id}" was not found.`,
+          });
+        }
+        const existing = refreshed[targetIdx]!;
+        if (existing.status !== "pending") {
+          return yield* new ProjectPolicyError({
+            code: "invalid_request",
+            detail: `Policy approval request "${input.id}" is already ${existing.status}.`,
+          });
+        }
+
+        const updatedApproval: PersistedApproval = {
+          ...existing,
+          status: input.decision,
+          decidedAt: nowIso,
+          decidedBy: "user",
+          // Extend grant window from decision time so the agent has a clean window to retry.
+          expiresAt:
+            input.decision === "approved"
+              ? isoFromMillis(nowMs + APPROVAL_TTL_MS)
+              : existing.expiresAt,
+        };
+
+        const nextApprovals = refreshed.map((item, idx) =>
+          idx === targetIdx ? updatedApproval : item,
+        );
+        const auditEntry: PolicyAuditEntry = {
+          id: PolicyAuditId.make(`audit-${yield* random.uuidV4().pipe(Effect.orDie)}`),
+          timestamp: nowIso,
+          actor: "user",
+          actionKind: existing.actionKind,
+          target: existing.target,
+          projectId: existing.projectId,
+          threadId: existing.threadId,
+          decision: input.decision === "approved" ? "allow" : "deny",
+          matchedRuleName: "Approval Queue",
+          reason:
+            input.decision === "approved"
+              ? `User approved request ${existing.id}.`
+              : `User denied request ${existing.id}.`,
+        };
+
+        const nextState: PersistedPolicyState = {
+          ...state,
+          approvals: nextApprovals,
+          audit: [auditEntry, ...state.audit].slice(0, MAX_AUDIT_ENTRIES),
+        };
+        yield* writeState(nextState);
+        return buildSnapshot(nextState, nowMs);
+      }),
+    );
+  });
+
+  const checkGuardHook = Effect.fn("ProjectPolicyService.checkGuardHook")(function* (
+    input: PolicyGuardHookInput,
+  ) {
+    const resolvedRepo = path.resolve(input.repoPath);
+    const hooksDir = yield* resolveGitHooksDir(resolvedRepo);
+    if (hooksDir === null) {
+      return {
+        repoPath: resolvedRepo,
+        isGitRepo: false,
+        hookPath: null,
+        installed: false,
+        managedByT3: false,
+        upToDate: false,
+      } satisfies PolicyGuardHookStatus;
+    }
+    const hookPath = path.join(hooksDir, "pre-push");
+    const exists = yield* fs.exists(hookPath).pipe(Effect.orElseSucceed(() => false));
+    if (!exists) {
+      return {
+        repoPath: resolvedRepo,
+        isGitRepo: true,
+        hookPath,
+        installed: false,
+        managedByT3: false,
+        upToDate: false,
+      } satisfies PolicyGuardHookStatus;
+    }
+    const contents = yield* fs.readFileString(hookPath).pipe(Effect.orElseSucceed(() => ""));
+    const managedByT3 = contents.includes(T3_POLICY_GUARD_HOOK_MARKER);
+    return {
+      repoPath: resolvedRepo,
+      isGitRepo: true,
+      hookPath,
+      installed: true,
+      managedByT3,
+      upToDate: contents === T3_PRE_PUSH_HOOK_SCRIPT,
+    } satisfies PolicyGuardHookStatus;
+  });
+
+  const installGuardHook = Effect.fn("ProjectPolicyService.installGuardHook")(function* (
+    input: PolicyGuardHookInput,
+  ) {
+    const resolvedRepo = path.resolve(input.repoPath);
+    const hooksDir = yield* resolveGitHooksDir(resolvedRepo);
+    if (hooksDir === null) {
+      return yield* new ProjectPolicyError({
+        code: "invalid_request",
+        detail: `"${resolvedRepo}" is not a Git repository.`,
+      });
+    }
+    const hookPath = path.join(hooksDir, "pre-push");
+    const exists = yield* fs.exists(hookPath).pipe(Effect.orElseSucceed(() => false));
+    if (exists) {
+      const existingContents = yield* fs
+        .readFileString(hookPath)
+        .pipe(Effect.orElseSucceed(() => ""));
+      const managedByT3 = existingContents.includes(T3_POLICY_GUARD_HOOK_MARKER);
+      if (!managedByT3 && input.force !== true) {
+        return yield* new ProjectPolicyError({
+          code: "hook_conflict",
+          detail: `An existing pre-push hook already exists at ${hookPath}. Pass force=true to overwrite it.`,
+        });
+      }
+    }
+
+    yield* fs.makeDirectory(hooksDir, { recursive: true }).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Failed to create git hooks directory", { hooksDir, cause }),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Unable to create hooks directory ${hooksDir}: ${cause.message}`,
+          }),
+      ),
+    );
+    yield* fs.writeFileString(hookPath, T3_PRE_PUSH_HOOK_SCRIPT).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Failed to write pre-push guard hook", { hookPath, cause }),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Unable to write pre-push hook at ${hookPath}: ${cause.message}`,
+          }),
+      ),
+    );
+    yield* fs.chmod(hookPath, 0o755).pipe(Effect.ignore);
+
+    return {
+      repoPath: resolvedRepo,
+      isGitRepo: true,
+      hookPath,
+      installed: true,
+      managedByT3: true,
+      upToDate: true,
+    } satisfies PolicyGuardHookStatus;
+  });
+
+  return ProjectPolicyService.of({
+    getSnapshot,
+    upsertRule,
+    deleteRule,
+    updatePeerGuard,
+    evaluateAction,
+    decideApproval,
+    checkGuardHook,
+    installGuardHook,
+  });
+});
+
+export const layer = Layer.effect(ProjectPolicyService, make);

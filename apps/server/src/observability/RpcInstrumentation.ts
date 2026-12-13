@@ -309,6 +309,14 @@ const RPC_AGGREGATES = {
   [WS_METHODS.vaultCreateGrant]: "vault",
   [WS_METHODS.vaultRevokeGrant]: "vault",
   [WS_METHODS.vaultListAudit]: "vault",
+  [WS_METHODS.policyGetSnapshot]: "policy",
+  [WS_METHODS.policyUpsertRule]: "policy",
+  [WS_METHODS.policyDeleteRule]: "policy",
+  [WS_METHODS.policyUpdatePeerGuard]: "policy",
+  [WS_METHODS.policyEvaluateAction]: "policy",
+  [WS_METHODS.policyDecideApproval]: "policy",
+  [WS_METHODS.policyCheckGuardHook]: "policy",
+  [WS_METHODS.policyInstallGuardHook]: "policy",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";
