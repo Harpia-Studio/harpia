@@ -1,4 +1,5 @@
-const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
+const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-nightly\.\d{8}\.\d+$/;
+const PREVIEW_SERVER_VERSION_PATTERN = /^[^-+]+-(?:preview\.\d{8}\.\d+|pr\..+)$/;
 
 export function formatAppDisplayName(input: {
   readonly baseName: string;
@@ -32,8 +33,12 @@ export function resolveServerBackedAppStageLabel(input: {
   readonly primaryServerVersion: string | null | undefined;
   readonly fallbackStageLabel: string;
 }): string {
-  return input.primaryServerVersion &&
-    NIGHTLY_SERVER_VERSION_PATTERN.test(input.primaryServerVersion)
+  if (!input.primaryServerVersion) return input.fallbackStageLabel;
+  if (PREVIEW_SERVER_VERSION_PATTERN.test(input.primaryServerVersion)) {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
+    return "Preview";
+  }
+  return NIGHTLY_SERVER_VERSION_PATTERN.test(input.primaryServerVersion)
     ? // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
       "Nightly"
     : input.fallbackStageLabel;

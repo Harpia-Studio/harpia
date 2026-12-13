@@ -3,6 +3,7 @@ import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  resolveEarlyLinuxElectronOptions,
   restoreEarlyLinuxDeviceScaleFactor,
   resolveEarlyLinuxPasswordStorePreference,
   resolveLinuxDisableFeaturesSwitch,
@@ -36,6 +37,24 @@ describe("DesktopEarlyElectronStartup", () => {
     });
 
     assert.equal(preference, "auto");
+  });
+
+  it("uses the preview home and desktop entry for packaged preview builds", () => {
+    const options = resolveEarlyLinuxElectronOptions({
+      env: {},
+      homeDirectory: "/home/user",
+      joinPath,
+      appVersion: "0.1.16-preview.20261213.1",
+      readFileString: (path) => {
+        assert.equal(path, "/home/user/.t3-preview/userdata/desktop-settings.json");
+        return JSON.stringify({ linuxPasswordStore: "gnome-libsecret" });
+      },
+    });
+
+    assert.equal(options.isDevelopment, false);
+    assert.equal(options.isPreview, true);
+    assert.equal(options.linuxDesktopEntryName, "com.t3tools.T3Code.Preview.desktop");
+    assert.equal(options.passwordStore, "gnome-libsecret");
   });
 
   describe("resolveLinuxDisableFeaturesSwitch", () => {

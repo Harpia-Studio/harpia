@@ -17,18 +17,30 @@ import { proxyRequest } from "./FrontendServer.ts";
 
 export const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = "t3code";
+const DESKTOP_PREVIEW_SCHEME = "t3code-preview";
 const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
 
-export function getDesktopScheme(isDevelopment: boolean): string {
-  return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+export type DesktopSchemeTarget =
+  | boolean
+  | {
+      readonly isDevelopment: boolean;
+      readonly isPreview?: boolean;
+    };
+
+export function getDesktopScheme(target: DesktopSchemeTarget): string {
+  if (typeof target === "boolean") {
+    return target ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+  }
+  if (target.isDevelopment) return DESKTOP_DEVELOPMENT_SCHEME;
+  return target.isPreview ? DESKTOP_PREVIEW_SCHEME : DESKTOP_PRODUCTION_SCHEME;
 }
 
-export function getDesktopOrigin(isDevelopment: boolean): string {
-  return `${getDesktopScheme(isDevelopment)}://${DESKTOP_HOST}`;
+export function getDesktopOrigin(target: DesktopSchemeTarget): string {
+  return `${getDesktopScheme(target)}://${DESKTOP_HOST}`;
 }
 
-export function getDesktopUrl(isDevelopment: boolean): string {
-  return `${getDesktopOrigin(isDevelopment)}/`;
+export function getDesktopUrl(target: DesktopSchemeTarget): string {
+  return `${getDesktopOrigin(target)}/`;
 }
 
 export class ElectronProtocolRegistrationError extends Schema.TaggedError<ElectronProtocolRegistrationError>()(
@@ -123,6 +135,17 @@ function registerDesktopSchemePrivilegesSync(): void {
         corsEnabled: true,
         stream: true,
         // Custom schemes must opt into V8 caching; dev URLs serve changing code.
+        codeCache: true,
+      },
+    },
+    {
+      scheme: DESKTOP_PREVIEW_SCHEME,
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+        stream: true,
         codeCache: true,
       },
     },

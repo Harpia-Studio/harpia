@@ -346,6 +346,48 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
+      assert.equal(preview.appId, "com.t3tools.t3code.preview");
+      assert.equal(preview.productName, "T3 Code (Preview)");
+      assert.equal(previewChannel.appId, "com.t3tools.t3code.preview");
+      assert.equal(previewChannel.productName, "T3 Code (Preview)");
+      assert.equal(release.appId, "com.t3tools.t3code");
+      assert.deepStrictEqual(
+        (preview.dmg as { background: string }).background,
+        "dmg/dmg-background-nightly.png",
+      );
+      assert.deepStrictEqual(
+        (preview.mac as { protocols: Array<{ schemes: string[] }> }).protocols[0]?.schemes,
+        ["t3code-preview"],
+      );
+      const linuxPreview = yield* createBuildConfig(
+        "linux",
+        "AppImage",
+        "0.0.41-preview.20260912.1589",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(linuxPreview.appId, "com.t3tools.t3code.preview");
+      assert.equal(
+        (linuxPreview.linux as { executableName: string }).executableName,
+        "t3code-preview",
+      );
+      assert.equal(
+        (linuxPreview.linux as { desktop: { entry: { StartupWMClass: string } } }).desktop.entry
+          .StartupWMClass,
+        "com.t3tools.T3Code.Preview",
+      );
+      assert.deepStrictEqual(
+        (linuxPreview.linux as { protocols: Array<{ schemes: string[] }> }).protocols[0]?.schemes,
+        ["t3code-preview"],
+      );
+      assert.equal((linuxPreview.deb as { packageName?: string }).packageName, "t3code-preview");
+      assert.isFalse(
+        (linuxPreview.deb as { fpm: string[] }).fpm.some((entry) =>
+          entry.includes("com.t3tools.t3code.metainfo.xml"),
+        ),
+      );
       assert.deepStrictEqual(release.publish, [
         {
           provider: "github",

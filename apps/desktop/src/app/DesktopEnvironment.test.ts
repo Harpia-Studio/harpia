@@ -72,4 +72,47 @@ describe("DesktopEnvironment", () => {
       assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
     }),
   );
+
+  it.effect("isolates packaged preview builds side-by-side from stable and nightly", () =>
+    Effect.gen(function* () {
+      const preview = yield* makeEnvironment({
+        isPackaged: true,
+        appVersion: "0.1.16-preview.20261213.1",
+      });
+      const prPreview = yield* makeEnvironment({
+        isPackaged: true,
+        appVersion: "0.1.16-pr.42.1",
+      });
+      const explicitHomePreview = yield* makeEnvironment(
+        {
+          isPackaged: true,
+          appVersion: "0.1.16-preview.20261213.1",
+        },
+        { T3CODE_HOME: "/custom/preview-home" },
+      );
+      const nightly = yield* makeEnvironment({
+        isPackaged: true,
+        appVersion: "0.1.16-nightly.20261213.1",
+      });
+
+      assert.equal(preview.isPreview, true);
+      assert.equal(preview.branding.stageLabel, "Preview");
+      assert.equal(preview.displayName, "T3 Code (Preview)");
+      assert.equal(preview.baseDir, "/Users/alice/.t3-preview");
+      assert.equal(preview.stateDir, "/Users/alice/.t3-preview/userdata");
+      assert.equal(preview.appUserModelId, "com.t3tools.t3code.preview");
+      assert.equal(preview.linuxDesktopEntryName, "com.t3tools.T3Code.Preview.desktop");
+
+      assert.equal(prPreview.isPreview, true);
+      assert.equal(prPreview.baseDir, "/Users/alice/.t3-preview");
+      assert.equal(explicitHomePreview.baseDir, "/custom/preview-home");
+      assert.equal(explicitHomePreview.stateDir, "/custom/preview-home/userdata");
+
+      assert.equal(nightly.isPreview, false);
+      assert.equal(nightly.branding.stageLabel, "Nightly");
+      assert.equal(nightly.baseDir, "/Users/alice/.t3");
+      assert.equal(nightly.appUserModelId, "com.t3tools.t3code");
+      assert.equal(nightly.linuxDesktopEntryName, "com.t3tools.T3Code.desktop");
+    }),
+  );
 });

@@ -41,12 +41,14 @@ function readCommandLineSwitchValue(
 
 export const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
+  appVersion: string,
 ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
   DesktopEarlyElectronStartup.resolveEarlyLinuxElectronOptions({
     env: process.env,
     homeDirectory,
     joinPath: NodePath.posix.join,
     readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
+    appVersion,
   });
 
 export class DesktopPreReadyElectronOptions extends Context.Service<
@@ -75,14 +77,18 @@ export const make = Effect.gen(function* () {
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")
         : null;
+    const appVersion = Electron.app.getVersion();
     const linux =
-      platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
+      platform === "linux"
+        ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory, appVersion)
+        : null;
 
     if (linux !== null) {
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,
         joinPath: NodePath.posix.join,
+        appVersion,
         commandLine: Electron.app.commandLine,
         readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
         writeFileString: (path, value) => {
@@ -169,10 +175,13 @@ export const make = Effect.gen(function* () {
           renderUrlHandlerDesktopEntry({
             displayName: resolveDesktopAppBranding({
               isDevelopment: linux.isDevelopment,
-              appVersion: Electron.app.getVersion(),
+              appVersion,
             }).displayName,
             execTarget,
-            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
+            scheme: ElectronProtocol.getDesktopScheme({
+              isDevelopment: linux.isDevelopment,
+              isPreview: linux.isPreview,
+            }),
             ...(iconPath === undefined ? {} : { iconPath }),
           }),
           "utf8",

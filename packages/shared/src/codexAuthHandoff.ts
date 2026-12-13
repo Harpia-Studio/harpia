@@ -64,18 +64,28 @@ export function codexCallbackUrl(value: string, redirectUri: string, state: stri
   return callback;
 }
 
-export function codexAuthHandoffUrl(input: CodexAuthHandoff, development = false) {
-  const url = new URL(`${development ? "t3code-dev" : "t3code"}://auth/codex`);
+function resolveCodexAuthScheme(schemeOrDevelopment: boolean | string): string {
+  if (typeof schemeOrDevelopment === "string") {
+    return schemeOrDevelopment.replace(/:$/, "");
+  }
+  return schemeOrDevelopment ? "t3code-dev" : "t3code";
+}
+
+export function codexAuthHandoffUrl(
+  input: CodexAuthHandoff,
+  schemeOrDevelopment: boolean | string = false,
+) {
+  const url = new URL(`${resolveCodexAuthScheme(schemeOrDevelopment)}://auth/codex`);
   url.searchParams.set("request", encodeHandoff(input));
   return url.toString();
 }
 
-export function readCodexAuthHandoff(value: string, development: boolean) {
+export function readCodexAuthHandoff(value: string, schemeOrDevelopment: boolean | string) {
   try {
     const url = new URL(value);
     if (
       value.length > 32_768 ||
-      url.protocol !== (development ? "t3code-dev:" : "t3code:") ||
+      url.protocol !== `${resolveCodexAuthScheme(schemeOrDevelopment)}:` ||
       url.host !== "auth" ||
       url.pathname !== "/codex" ||
       url.username ||

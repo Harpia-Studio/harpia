@@ -533,7 +533,7 @@ function ManagedCodexSetup({
             instanceId,
             flowId: auth.flowId,
           },
-          import.meta.env.DEV,
+          returnUrl.protocol === "t3code-preview:" ? "t3code-preview" : import.meta.env.DEV,
         )
       : null;
   const waitingControl = (
