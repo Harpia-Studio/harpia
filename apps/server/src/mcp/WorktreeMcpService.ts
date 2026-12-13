@@ -80,11 +80,29 @@ function failure(code: WorktreeMcpFailure["code"], message: string): WorktreeMcp
 }
 
 function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "object" && error !== null && "message" in error) {
-    return String((error as { message: unknown }).message);
+  const base =
+    error instanceof Error
+      ? error.message
+      : typeof error === "object" && error !== null && "message" in error
+        ? String((error as { message: unknown }).message)
+        : String(error);
+  if (typeof error === "object" && error !== null && "cause" in error) {
+    const cause = (error as { cause?: unknown }).cause;
+    if (cause !== undefined && cause !== null && cause !== error) {
+      const causeText =
+        typeof cause === "string"
+          ? cause
+          : cause instanceof Error
+            ? cause.message
+            : typeof cause === "object" && "message" in cause
+              ? String((cause as { message: unknown }).message)
+              : "";
+      if (causeText.length > 0 && !base.includes(causeText)) {
+        return `${base}: ${causeText}`;
+      }
+    }
   }
-  return String(error);
+  return base;
 }
 
 const asOperationFailed = (prefix: string) =>

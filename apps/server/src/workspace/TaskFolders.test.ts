@@ -1790,3 +1790,80 @@ it.live(
       }),
     ),
 );
+
+it.effect(
+  "runs addRepository setup and removeRepository settle hooks outside the folder lock without deadlocking restore",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { tmp, path, repository } = yield* fixture;
+        const workspace = path.join(tmp, "reentrant-hooks");
+        const backend = yield* repository("reentrant-hooks/backend");
+        const frontend = yield* repository("reentrant-hooks/frontend");
+        state.workspaceRoot = workspace;
+        state.trackedFolders = tracked(backend, frontend);
+
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const hookEvents: Array<{
+          readonly trigger: "setup" | "settle" | undefined;
+          readonly extraEnv: Record<string, string> | undefined;
+        }> = [];
+        state.onSetupScript = (input) =>
+          Effect.gen(function* () {
+            hookEvents.push({ trigger: input.trigger, extraEnv: input.extraEnv });
+            // Simulate TerminalManager.open -> restoreMissingWorktree -> taskFolders.restore
+            const tf = yield* taskFolders.find(input.worktreePath);
+            assert.isNotNull(tf);
+            yield* taskFolders.restore({
+              taskFolder: tf!,
+              branch: input.extraEnv?.T3CODE_WORKTREE_BRANCH ?? "feat/reentrant",
+              projectCommands: "permitted",
+              recreate: () => Effect.void,
+            });
+            return {
+              status: "started" as const,
+              scriptId: "hook-script",
+              scriptName: "Hook",
+              scriptCommand: "echo hook",
+              terminalId: "hook-term",
+              cwd: input.worktreePath,
+              async: false,
+              completion: Effect.succeed({
+                status: "completed" as const,
+                exitCode: 0,
+                durationMs: 1,
+                outputTail: "",
+              }),
+            };
+          }).pipe(Effect.orDie);
+
+        const created = yield* create("feat/reentrant", [{ path: backend }]);
+        state.thread = {
+          worktreePath: created.taskFolder.projectPath,
+          branch: created.branch,
+        };
+        yield* taskFolders.addRepository({
+          threadId,
+          repositoryPath: frontend,
+          runSetupScript: true,
+        });
+        yield* taskFolders.removeRepository({
+          threadId,
+          repositoryPath: frontend,
+          runSettleScript: true,
+        });
+
+        assert.deepEqual(
+          hookEvents.map((entry) => ({
+            trigger: entry.trigger,
+            added: entry.extraEnv?.T3CODE_WORKTREE_ADDED_REPO,
+            removed: entry.extraEnv?.T3CODE_WORKTREE_REMOVED_REPO,
+          })),
+          [
+            { trigger: "setup", added: "frontend", removed: undefined },
+            { trigger: "settle", added: undefined, removed: "frontend" },
+          ],
+        );
+      }),
+    ),
+);

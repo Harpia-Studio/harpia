@@ -8349,6 +8349,10 @@ describe("AcpAdapterV2", () => {
       const firstPrompt = yield* Queue.take(prompts);
       assert.isDefined(reportForegroundWork);
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "running" });
+      assert.isFalse(
+        yield* pendingWork,
+        "an active foreground turn's own open prompt must not report background work",
+      );
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "idle" });
       assert.equal((yield* terminal).status, "completed");
       assert.isTrue(yield* pendingWork, "foreground idle must retain the outstanding wire call");

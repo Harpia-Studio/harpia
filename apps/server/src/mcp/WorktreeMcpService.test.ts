@@ -106,6 +106,7 @@ interface HarnessOptions {
   readonly projectNewWorktreesStartFromOrigin?: boolean;
   readonly setupScript?: "started" | "no-script" | "fails" | "dies";
   readonly dispatchFails?: boolean;
+  readonly dispatchError?: unknown;
   readonly dispatchDies?: boolean;
   readonly dispatchInterrupts?: boolean;
   readonly dispatchGate?: Effect.Effect<void>;
@@ -134,9 +135,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
           ? (Effect.failCause(Cause.interrupt()) as never)
           : options.dispatchDies
             ? Effect.die(new Error("dispatch defect"))
-            : options.dispatchFails
-              ? (Effect.fail("simulated dispatch failure") as never)
-              : Effect.succeed({ sequence: 1, storedEvents: [] }),
+            : options.dispatchError !== undefined
+              ? (Effect.fail(options.dispatchError) as never)
+              : options.dispatchFails
+                ? (Effect.fail("simulated dispatch failure") as never)
+                : Effect.succeed({ sequence: 1, storedEvents: [] }),
       ),
     ),
   );
@@ -823,6 +826,30 @@ describe("t3_worktree_add_repo and t3_worktree_remove_repo", () => {
         }),
       );
       expectTypedFailure(unknownExit, { _tag: "WorktreeMcpFailure", code: "invalid_request" });
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("surfaces OrchestratorDispatchError cause details when binding fails", () => {
+    const harness = makeHarness({
+      dispatchError: new OrchestratorDispatchError({
+        commandId: CommandId.make("command:test:handoff-fail"),
+        commandType: "thread.metadata.update",
+        cause:
+          "The current session is still running background agents or commands, and this change would end them.",
+      }),
+    });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        runHandoff(harness, {
+          branch: "feature/cause-surfaced",
+        }),
+      );
+      expectTypedFailure(exit, {
+        _tag: "WorktreeMcpFailure",
+        code: "operation_failed",
+        message: expect.stringContaining("still running background agents or commands"),
+      });
+      expect(harness.removeWorktree).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(harness.layer));
   });
 });

@@ -1708,7 +1708,7 @@ const make = Effect.gen(function* () {
     const startFromOrigin =
       input.startFromOrigin ?? (yield* startsFromOrigin("add-repository", thread.projectId));
     const found = yield* requireTaskFolder("add-repository", thread.worktreePath);
-    return yield* locked(
+    const added = yield* locked(
       found,
       Effect.gen(function* () {
         // Read again under the lease: another add may have landed.
@@ -1841,37 +1841,45 @@ const make = Effect.gen(function* () {
               ).pipe(Effect.ignoreCause({ log: true }), Effect.andThen(relink)),
             ),
           );
-        if (input.runSetupScript !== false && Option.isSome(setupScriptRunner)) {
-          yield* setupScriptRunner.value
-            .runForThread({
-              threadId: input.threadId,
-              projectId: taskFolder.projectId,
-              worktreePath: taskFolder.projectPath,
-              trigger: "setup",
-              extraEnv: {
-                T3CODE_WORKTREE_ADDED_REPO: folder.name,
-                T3CODE_WORKTREE_BRANCH: branch,
-              },
-              observeCompletion: {},
-            })
-            .pipe(
-              Effect.flatMap((result) =>
-                result.status === "started" && !result.async && result.completion !== undefined
-                  ? result.completion.pipe(Effect.timeoutOption("60 seconds"), Effect.asVoid)
-                  : Effect.void,
-              ),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Setup script after adding repository failed", {
-                  threadId: input.threadId,
-                  repositoryPath,
-                  cause,
-                }),
-              ),
-            );
-        }
-        return updated;
+        return {
+          updated,
+          folderName: folder.name,
+          branch,
+          projectId: taskFolder.projectId,
+          projectPath: taskFolder.projectPath,
+        };
       }),
     );
+    // Run setup scripts outside the folder lock: opening a terminal calls taskFolders.restore, which acquires it.
+    if (input.runSetupScript !== false && Option.isSome(setupScriptRunner)) {
+      yield* setupScriptRunner.value
+        .runForThread({
+          threadId: input.threadId,
+          projectId: added.projectId,
+          worktreePath: added.projectPath,
+          trigger: "setup",
+          extraEnv: {
+            T3CODE_WORKTREE_ADDED_REPO: added.folderName,
+            T3CODE_WORKTREE_BRANCH: added.branch,
+          },
+          observeCompletion: {},
+        })
+        .pipe(
+          Effect.flatMap((result) =>
+            result.status === "started" && !result.async && result.completion !== undefined
+              ? result.completion.pipe(Effect.timeoutOption("60 seconds"), Effect.asVoid)
+              : Effect.void,
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Setup script after adding repository failed", {
+              threadId: input.threadId,
+              repositoryPath: input.repositoryPath,
+              cause,
+            }),
+          ),
+        );
+    }
+    return added.updated;
   });
 
   const checkUnmergedCommits: TaskFolders["Service"]["checkUnmergedCommits"] = Effect.fn(
@@ -1984,93 +1992,112 @@ const make = Effect.gen(function* () {
       return yield* refuse("This thread does not work in a worktree.");
     const recordedBranch = thread.branch;
     const found = yield* requireTaskFolder("remove-repository", thread.worktreePath);
+    const validateRemoval = Effect.fn("TaskFolders.validateRemoval")(function* (
+      taskFolder: TaskFolder,
+    ) {
+      const requestedPath = path.resolve(input.repositoryPath);
+      const target = taskFolder.repositories.find(
+        (entry) =>
+          path.resolve(entry.repositoryPath) === requestedPath ||
+          path.resolve(entry.worktreePath) === requestedPath,
+      );
+      if (target === undefined) {
+        return yield* refuse(`"${input.repositoryPath}" does not have a worktree in this thread.`);
+      }
+      const nested = taskFolder.repositories.find(
+        (entry) =>
+          entry.repositoryPath !== target.repositoryPath &&
+          isWithinRoot(path, entry.worktreePath, target.worktreePath),
+      );
+      if (nested !== undefined) {
+        return yield* refuse(
+          `${target.name} contains the ${nested.name} worktree. Remove ${nested.name} first.`,
+        );
+      }
+      const branch =
+        (yield* git.currentBranch(target.worktreePath).pipe(Effect.orElseSucceed(() => null))) ??
+        recordedBranch;
+      const worktreeExists = yield* exists(target.worktreePath);
+      if (worktreeExists) {
+        const allowForceUnmerged = input.allowForceUnmerged !== false;
+        if (!allowForceUnmerged || input.force !== true) {
+          const unmerged = yield* checkUnmergedCommits({
+            repositoryPath: target.repositoryPath,
+            worktreePath: target.worktreePath,
+          });
+          if (unmerged.unmergedCommits === null || unmerged.unmergedCommits > 0) {
+            const reason =
+              unmerged.unmergedCommits === null
+                ? `${target.name} has commits that could not be verified as merged into the repository's default branch.`
+                : `${target.name} has ${unmerged.unmergedCommits} unmerged ${unmerged.unmergedCommits === 1 ? "commit" : "commits"} not in ${unmerged.baseRef}.`;
+            return yield* refuse(
+              allowForceUnmerged
+                ? `${reason} Merge first, or remove with force to discard them.`
+                : `${reason} Merge into ${unmerged.baseRef ?? "the default branch"} first, or remove it manually from the T3 Code UI.`,
+            );
+          }
+        }
+        if (input.force !== true) {
+          const status = yield* git
+            .localStatus({ cwd: target.worktreePath })
+            .pipe(Effect.mapError(fail("remove-repository", `Could not inspect ${target.name}`)));
+          if (status.hasWorkingTreeChanges) {
+            return yield* refuse(
+              `${target.name} has uncommitted changes. Commit, stash, or remove with force to discard them.`,
+            );
+          }
+        }
+      }
+      return { target, branch, worktreeExists };
+    });
+    const prepared = yield* locked(
+      found,
+      Effect.gen(function* () {
+        const taskFolder = yield* requireTaskFolder("remove-repository", found.root);
+        const { target, branch } = yield* validateRemoval(taskFolder);
+        return {
+          projectId: taskFolder.projectId,
+          projectPath: taskFolder.projectPath,
+          targetName: target.name,
+          repositoryPath: target.repositoryPath,
+          branch,
+        };
+      }),
+    );
+    // Run settle scripts outside the folder lock: opening a terminal calls taskFolders.restore, which acquires it.
+    if (input.runSettleScript !== false && Option.isSome(setupScriptRunner)) {
+      yield* setupScriptRunner.value
+        .runForThread({
+          threadId: input.threadId,
+          projectId: prepared.projectId,
+          worktreePath: prepared.projectPath,
+          trigger: "settle",
+          extraEnv: {
+            T3CODE_WORKTREE_REMOVED_REPO: prepared.targetName,
+            T3CODE_WORKTREE_BRANCH: prepared.branch,
+          },
+          observeCompletion: {},
+        })
+        .pipe(
+          Effect.flatMap((result) =>
+            result.status === "started" && result.completion !== undefined
+              ? result.completion.pipe(Effect.timeoutOption("60 seconds"), Effect.asVoid)
+              : Effect.void,
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Settle script before removing repository failed", {
+              threadId: input.threadId,
+              repositoryPath: prepared.repositoryPath,
+              cause,
+            }),
+          ),
+        );
+    }
     return yield* locked(
       found,
       Effect.gen(function* () {
         const taskFolder = yield* requireTaskFolder("remove-repository", found.root);
-        const requestedPath = path.resolve(input.repositoryPath);
-        const target = taskFolder.repositories.find(
-          (entry) =>
-            path.resolve(entry.repositoryPath) === requestedPath ||
-            path.resolve(entry.worktreePath) === requestedPath,
-        );
-        if (target === undefined) {
-          return yield* refuse(
-            `"${input.repositoryPath}" does not have a worktree in this thread.`,
-          );
-        }
-        const nested = taskFolder.repositories.find(
-          (entry) =>
-            entry.repositoryPath !== target.repositoryPath &&
-            isWithinRoot(path, entry.worktreePath, target.worktreePath),
-        );
-        if (nested !== undefined) {
-          return yield* refuse(
-            `${target.name} contains the ${nested.name} worktree. Remove ${nested.name} first.`,
-          );
-        }
-        const branch =
-          (yield* git.currentBranch(target.worktreePath).pipe(Effect.orElseSucceed(() => null))) ??
-          recordedBranch;
-        const worktreeExists = yield* exists(target.worktreePath);
-        if (worktreeExists) {
-          const allowForceUnmerged = input.allowForceUnmerged !== false;
-          if (!allowForceUnmerged || input.force !== true) {
-            const unmerged = yield* checkUnmergedCommits({
-              repositoryPath: target.repositoryPath,
-              worktreePath: target.worktreePath,
-            });
-            if (unmerged.unmergedCommits === null || unmerged.unmergedCommits > 0) {
-              const reason =
-                unmerged.unmergedCommits === null
-                  ? `${target.name} has commits that could not be verified as merged into the repository's default branch.`
-                  : `${target.name} has ${unmerged.unmergedCommits} unmerged ${unmerged.unmergedCommits === 1 ? "commit" : "commits"} not in ${unmerged.baseRef}.`;
-              return yield* refuse(
-                allowForceUnmerged
-                  ? `${reason} Merge first, or remove with force to discard them.`
-                  : `${reason} Merge into ${unmerged.baseRef ?? "the default branch"} first, or remove it manually from the T3 Code UI.`,
-              );
-            }
-          }
-          if (input.force !== true) {
-            const status = yield* git
-              .localStatus({ cwd: target.worktreePath })
-              .pipe(Effect.mapError(fail("remove-repository", `Could not inspect ${target.name}`)));
-            if (status.hasWorkingTreeChanges) {
-              return yield* refuse(
-                `${target.name} has uncommitted changes. Commit, stash, or remove with force to discard them.`,
-              );
-            }
-          }
-        }
-        if (input.runSettleScript !== false && Option.isSome(setupScriptRunner)) {
-          yield* setupScriptRunner.value
-            .runForThread({
-              threadId: input.threadId,
-              projectId: taskFolder.projectId,
-              worktreePath: taskFolder.projectPath,
-              trigger: "settle",
-              extraEnv: {
-                T3CODE_WORKTREE_REMOVED_REPO: target.name,
-                T3CODE_WORKTREE_BRANCH: branch,
-              },
-              observeCompletion: {},
-            })
-            .pipe(
-              Effect.flatMap((result) =>
-                result.status === "started" && result.completion !== undefined
-                  ? result.completion.pipe(Effect.timeoutOption("60 seconds"), Effect.asVoid)
-                  : Effect.void,
-              ),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Settle script before removing repository failed", {
-                  threadId: input.threadId,
-                  repositoryPath: target.repositoryPath,
-                  cause,
-                }),
-              ),
-            );
-        }
+        const { target, branch, worktreeExists } = yield* validateRemoval(taskFolder);
         if (worktreeExists) {
           yield* git
             .removeWorktree({
