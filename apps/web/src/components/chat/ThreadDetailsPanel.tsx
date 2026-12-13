@@ -8,6 +8,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { findTaskFolderForWorktree } from "@t3tools/client-runtime/state/filesystem";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
 import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
@@ -41,7 +42,7 @@ import {
 } from "./threadDetailsItems";
 import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useProject, useServerConfigs } from "../../state/entities";
+import { useProject, useServerConfigs, useThreadShell } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
@@ -110,20 +111,34 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
+  const threadShell = useThreadShell(props.isServerThread ? activeThreadRef : null);
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const serverConfig = useServerConfigs().get(props.environmentId);
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
-  // A worktree thread reaches tracked repositories only through its own task folder.
-  const taskFolderQuery = useEnvironmentQuery(
-    // Asked whatever the project tracks now: a thread keeps its task folder when that changes.
+  // Live stream keeps the panel synchronized when agents or other clients add/remove worktrees.
+  const taskFoldersStream = useEnvironmentQuery(
     props.isServerThread && props.worktreePath !== null
+      ? filesystemEnvironment.taskFolders({
+          environmentId: props.environmentId,
+          input: {},
+        })
+      : null,
+  );
+  const streamedTaskFolder = findTaskFolderForWorktree(
+    taskFoldersStream.data?.taskFolders,
+    props.worktreePath,
+  );
+  // Fallback one-shot read resolves symlinked real_root paths or servers without the stream.
+  const taskFolderQuery = useEnvironmentQuery(
+    props.isServerThread && props.worktreePath !== null && streamedTaskFolder === null
       ? filesystemEnvironment.taskFolder({
           environmentId: props.environmentId,
           input: { worktreePath: props.worktreePath },
         })
       : null,
   );
-  const taskFolder = taskFolderQuery.data?.taskFolder ?? null;
+  const taskFolder = streamedTaskFolder ?? taskFolderQuery.data?.taskFolder ?? null;
+  const threadBranch = props.activeThreadBranchOverride ?? threadShell?.branch ?? null;
   // A task folder's plain project directory can sit inside someone else's repository.
   const folderIsRepo = props.isGitRepo && taskFolder?.projectIsWorktree !== false;
   // A No project thread's folder sits inside the shared scratch root, so it must never get git.
@@ -201,8 +216,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             props.activeProjectName !== undefined &&
             (folderIsRepo || (!tracksFolders && taskFolder === null)) &&
             (visible.gitActions || (visible.changes && folderIsRepo)),
-          // Also for a project that tracks nothing: a thread can change a submodule.
-          repositories: offersGit && density !== "essential" && visible.repositories,
+          // Always keep multi-repo worktrees visible even in essential density when the root is plain.
+          repositories:
+            offersGit && (density !== "essential" || taskFolder !== null) && visible.repositories,
         };
         const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
           environment: show.environment ? (
@@ -284,9 +300,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               projectId={props.projectId}
               isServerThread={props.isServerThread}
               threadCwd={props.gitCwd}
+              threadBranch={threadBranch}
               taskFolder={taskFolder}
               reachesTracked={props.worktreePath === null ? tracksFolders : taskFolder !== null}
-              onTaskFolderChange={taskFolderQuery.refresh}
+              onTaskFolderChange={() => {
+                taskFoldersStream.refresh();
+                taskFolderQuery.refresh();
+              }}
               explainsEmpty={!folderIsRepo}
               showActions={visible.gitActions}
             />

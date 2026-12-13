@@ -504,11 +504,13 @@ describe("repositorySectionSummary", () => {
       changedFiles: 1,
       insertions: 3,
       deletions: 1,
+      aheadOfDefaultCount: 0,
       pullRequest: null,
     });
     expect(
       repositorySectionSummary({
         ...baseStatus,
+        aheadOfDefaultCount: 3,
         workingTree: {
           files: [],
           filesOmitted: true,
@@ -523,6 +525,7 @@ describe("repositorySectionSummary", () => {
       changedFiles: 7,
       insertions: 12,
       deletions: 4,
+      aheadOfDefaultCount: 3,
       pullRequest: null,
     });
   });

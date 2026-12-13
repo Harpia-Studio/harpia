@@ -1045,6 +1045,30 @@
       }
     ]
   ],
+  "74e0072c5591d965": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zmieniono nazwę gałęzi worktree ", ["count"], " razy"],
+        "many": ["Zmieniono nazwę gałęzi worktree ", ["count"], " razy"],
+        "one": ["Zmieniono nazwę gałęzi worktree ", ["count"], " raz"],
+        "other": ["Zmieniono nazwę gałęzi worktree ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "09067a277e96eea7": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano zmienić nazwę gałęzi worktree ", ["count"], " razy"],
+        "many": ["Próbowano zmienić nazwę gałęzi worktree ", ["count"], " razy"],
+        "one": ["Próbowano zmienić nazwę gałęzi worktree ", ["count"], " raz"],
+        "other": ["Próbowano zmienić nazwę gałęzi worktree ", ["count"], " razy"]
+      }
+    ]
+  ],
   "2a9e02e3cc09dd32": [
     [
       "count",
@@ -3350,6 +3374,7 @@
   "146f0153eea600a0": "Nazwa projektu",
   "276c164b589875ce": "Środowisko",
   "5ddfcfbf50681002": "Gałąź i worktree",
+  "cd3933c4d1740135": "Worktree",
   "5f4b5c713e83e97f": "Uruchomione terminale",
   "cf8ae88059c0f90f": "Pull request",
   "aa9d6b9fc5e5238a": "Powiązane zgłoszenia",
@@ -5495,6 +5520,20 @@
       }
     ]
   ],
+  "a4fda11c3885e202": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zmieniono nazwę gałęzi worktree wątku",
+        "declined": "Odmówiono zmiany nazwy gałęzi worktree",
+        "failed": "Nie udało się zmienić nazwy gałęzi worktree",
+        "inProgress": "Zmienianie nazwy gałęzi worktree",
+        "other": "Zmienianie nazwy gałęzi worktree",
+        "stopped": "Zatrzymano zmianę nazwy gałęzi worktree"
+      }
+    ]
+  ],
   "a259d688b1eb38fe": [
     [
       "status",
@@ -7339,7 +7378,6 @@
   "6da640c1bb806b85": "Tylko najwyższy poziom",
   "c9b52596d9e065c0": "Pomiń",
   "3156e97be5954f86": "Bieżący worktree",
-  "cd3933c4d1740135": "Worktree",
   "beb2286a4d9c291d": "Lokalny checkout",
   "b1c1e5a7e24221a9": ["Poprzedni worktree (", ["branch"], ")"],
   "f21a2cf51b1d4f5b": "Poprzedni worktree",
@@ -12207,16 +12245,20 @@
   "e1aa7836151aae97": ["Repozytorium ", ["name"]],
   "7972b771c0723991": "To nie jest repozytorium Git",
   "8731715f1dd2fde8": "Odłączony HEAD",
+  "99a184a26576f35b": [["count"], " commitów przed gałęzią domyślną"],
   "81229914a855df15": "Usuwanie worktree...",
   "0b3f4d8b1d156503": "Usuń worktree",
   "b4f7b1026cc9d789": "Wczytywanie repozytoriów...",
+  "f6db96168b55d0fd": [["branch"], " · ", ["path"]],
   "649cf2b56d20bc6c": "Repozytoria pojawią się tutaj, gdy ten wątek je zmieni.",
   "712008dc3d24f18f": "Ten wątek nie ma jeszcze worktree repozytoriów.",
   "97979066245a093e": ["Pokaż ", ["count"], " więcej"],
-  "04abeda4a56d909d": "Inne repozytoria...",
   "320889a026aa8c2a": ["Dodawanie worktree repozytorium ", ["name"], "..."],
+  "abcad8430fda85e9": "Dodaj worktree...",
+  "04abeda4a56d909d": "Inne repozytoria...",
   "e89974d6fdbe5552": "Usuń z tego wątku",
   "562eeedc0de805fe": "Brak innych repozytoriów",
+  "ef49ce3576644b44": "Worktree",
   "261dc1d79b08bab9": ["Nie udało się przekierować portu ", ["port"]],
   "b59db11faa0ed7ac": "Nie można otworzyć podglądu",
   "db2ab9179ba7afa9": "Nie udało się zatrzymać serwera",
@@ -23634,6 +23676,21 @@
       }
     ]
   ],
+  "2aa2945b5811d99b": "Worktree wielu repozytoriów (0 repozytoriów)",
+  "f6c4251fda745ca3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " worktree"],
+        "many": [["count"], " worktree"],
+        "one": [["count"], " worktree"],
+        "other": [["count"], " worktree"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
   "5b43574dce682f85": "Wystąpił błąd",
   "f923e3ed6cf7fd31": "Uśpij wątek",
   "9440a93941cd8f94": "Konfigurowanie",
@@ -23649,6 +23706,24 @@
   "3289313a9cc92802": "Gotowe",
   "915c92ecde05b381": "Oczekujące",
   "5d951bbad16901a1": "Przypięty",
+  "e253b85d78fd2324": ["Worktree (", ["branch"], ") · 0 repozytoriów"],
+  "72331c87d501a45b": "Worktree · 0 repozytoriów",
+  "e7de90e24cd7e75e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " worktree"],
+        "many": [["count"], " worktree"],
+        "one": [["count"], " worktree"],
+        "other": [["count"], " worktree"]
+      }
+    ],
+    " (",
+    ["branch"],
+    "): ",
+    ["names"]
+  ],
   "c44f94c59e5d5430": [
     [
       "count",

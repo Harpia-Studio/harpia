@@ -397,6 +397,10 @@ export function renderThreadRowToken(
       );
     case "spacer":
       return <View layout={FLEX_GROW_LAYOUT} />;
+    case "worktree":
+      return content.isWorktree ? (
+        <WorktreeIcon size={13} color={tertiary} opacity={opacity} />
+      ) : null;
     case "terminals":
       return null;
   }

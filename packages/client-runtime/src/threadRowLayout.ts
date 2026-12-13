@@ -10,6 +10,7 @@ export const SIDEBAR_ROW_ITEMS = [
   { id: "projectName", label: msg("Project name") },
   { id: "environment", label: msg("Environment") },
   { id: "branch", label: msg("Branch and worktree") },
+  { id: "worktree", label: msg("Worktree") },
   { id: "terminals", label: msg("Running terminals") },
   { id: "pullRequest", label: msg("Pull request") },
   { id: "issues", label: msg("Linked issues") },
@@ -84,6 +85,7 @@ const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
     "spacer",
     "terminals",
     "subagents",
+    "worktree",
     "pullRequest",
     "issues",
     "agents",
@@ -107,7 +109,7 @@ function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
 export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   top: ["projectIcon", "title:wrap", "time"],
   middle: [],
-  bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
+  bottom: ["environment:wide", "spacer", "worktree", "pullRequest", "agents"],
   hidden: ["projectName", "branch:wide", "terminals", "subagents", "issues"],
   keep: ["middle", "bottom"],
 };

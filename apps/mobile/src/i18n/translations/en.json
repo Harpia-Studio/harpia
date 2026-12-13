@@ -5651,6 +5651,26 @@
       }
     ]
   ],
+  "74e0072c5591d965": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Renamed worktree branch ", ["count"], " time"],
+        "other": ["Renamed worktree branch ", ["count"], " times"]
+      }
+    ]
+  ],
+  "09067a277e96eea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to rename worktree branch ", ["count"], " time"],
+        "other": ["Tried to rename worktree branch ", ["count"], " times"]
+      }
+    ]
+  ],
   "2a9e02e3cc09dd32": [
     [
       "count",
@@ -9372,6 +9392,20 @@
         "inProgress": "Removing repository worktree from thread",
         "other": "Removing repository worktree from thread",
         "stopped": "Stopped removing repository worktree from thread"
+      }
+    ]
+  ],
+  "a4fda11c3885e202": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Renamed thread worktree branch",
+        "declined": "Declined to rename thread worktree branch",
+        "failed": "Failed to rename thread worktree branch",
+        "inProgress": "Renaming thread worktree branch",
+        "other": "Renaming thread worktree branch",
+        "stopped": "Stopped renaming thread worktree branch"
       }
     ]
   ],
@@ -13978,6 +14012,7 @@
   ],
   "3cfe94b56a7f1e0a": "No changed files to commit.",
   "4d6851557ad60082": "Uncommitted changes",
+  "ae59cfcc3990b547": "Unmerged commits",
   "6834025c038f028b": "Remove anyway",
   "bba3252b2b943b5d": ["Could not remove ", ["name"]],
   "615c79bda1e1db07": [

@@ -819,6 +819,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Rename\nRenaming\nRenamed\nthread worktree branch",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Renaming thread worktree branch",
+            completed: "Renamed thread worktree branch",
+            failed: "Failed to rename thread worktree branch",
+            declined: "Declined to rename thread worktree branch",
+            stopped: "Stopped renaming thread worktree branch",
+            other: "Renaming thread worktree branch",
+          },
+        )}`,
+    },
+  ],
+  [
     "Get\nGetting\nGot\npreview browser status",
     {
       detail: ({ status }: { status: string }) =>

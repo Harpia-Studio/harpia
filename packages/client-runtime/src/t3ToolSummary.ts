@@ -670,6 +670,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "worktree-rename-branch": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Renamed worktree branch ${{ count }} time`,
+                other: part`Renamed worktree branch ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to rename worktree branch ${{ count }} time`,
+                other: part`Tried to rename worktree branch ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "project-read": {
       const count = countEntities(projectIds);
       label = done

@@ -10,6 +10,8 @@ import {
   WorktreeMcpHandoffResult,
   WorktreeMcpRemoveRepositoryInput,
   WorktreeMcpRemoveRepositoryResult,
+  WorktreeMcpRenameBranchInput,
+  WorktreeMcpRenameBranchResult,
   WorktreeMcpStatusResult,
   ThreadId,
 } from "@t3tools/contracts";
@@ -82,7 +84,7 @@ const WorktreeAddRepoTool = Tool.make("t3_worktree_add_repo", {
 
 const WorktreeRemoveRepoTool = Tool.make("t3_worktree_remove_repo", {
   description:
-    "Remove a repository worktree from THIS thread's multi-repository worktree. Runs the project settle script beforehand when in Full access. Fails if there are uncommitted changes unless `force: true`.",
+    "Remove a repository worktree from THIS thread's multi-repository worktree. Runs the project settle script beforehand when in Full access. Always refuses when commits are not merged into the default branch; refuses uncommitted edits unless `force: true`.",
   parameters: WorktreeMcpRemoveRepositoryInput,
   success: WorktreeMcpRemoveRepositoryResult,
   failure: WorktreeToolFailure,
@@ -92,6 +94,22 @@ const WorktreeRemoveRepoTool = Tool.make("t3_worktree_remove_repo", {
   .annotate(Tool.Title, "Remove repository worktree from thread")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const WorktreeRenameBranchTool = Tool.make("t3_worktree_rename_branch", {
+  description:
+    "Rename THIS thread's worktree branch atomically across all attached repository worktrees.",
+  parameters: WorktreeMcpRenameBranchInput,
+  success: WorktreeMcpRenameBranchResult,
+  failure: WorktreeToolFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Rename thread worktree branch")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
@@ -125,5 +143,6 @@ export const WorktreeToolkit = Toolkit.make(
   WorktreeStatusTool,
   WorktreeAddRepoTool,
   WorktreeRemoveRepoTool,
+  WorktreeRenameBranchTool,
   WorktreeListTool,
 );

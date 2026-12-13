@@ -1,13 +1,22 @@
-import { ProjectId, TaskFolder, TaskFolderError, TaskFolderRepository } from "@t3tools/contracts";
+import {
+  ProjectId,
+  TaskFolder,
+  TaskFolderError,
+  TaskFolderRepository,
+  type WorkspaceTaskFoldersEvent,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 /**
@@ -22,6 +31,8 @@ export class TaskFolderStore extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<TaskFolder>, TaskFolderError>;
     readonly put: (taskFolder: TaskFolder) => Effect.Effect<void, TaskFolderError>;
     readonly remove: (root: string) => Effect.Effect<void, TaskFolderError>;
+    /** Emits the active task folders on subscribe and after every store write. */
+    readonly stream: Stream.Stream<WorkspaceTaskFoldersEvent, TaskFolderError>;
   }
 >()("t3/workspace/TaskFolderStore") {}
 
@@ -104,6 +115,9 @@ const make = Effect.gen(function* () {
   const encodeRepositories = Schema.encodeEffect(
     Schema.fromJsonString(Schema.Array(TaskFolderRepository)),
   );
+  const changes = yield* PubSub.unbounded<void>();
+  const list = listRows(undefined).pipe(Effect.mapError(failed));
+  const notifyChanged = PubSub.publish(changes, undefined).pipe(Effect.asVoid);
 
   const findContaining: TaskFolderStore["Service"]["findContaining"] = Effect.fn(
     "TaskFolderStore.findContaining",
@@ -140,18 +154,44 @@ const make = Effect.gen(function* () {
           project_is_worktree = excluded.project_is_worktree,
           repositories_json = excluded.repositories_json
       `;
+      yield* notifyChanged;
     },
     Effect.mapError(failed),
     writing,
   );
 
+  const stream: TaskFolderStore["Service"]["stream"] = Stream.callback<
+    WorkspaceTaskFoldersEvent,
+    TaskFolderError
+  >(
+    (mailbox) =>
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        Queue.offerUnsafe(mailbox, { taskFolders: yield* list });
+        yield* Stream.fromSubscription(subscription).pipe(
+          Stream.runForEach(() =>
+            list.pipe(
+              Effect.tap((taskFolders) =>
+                Effect.sync(() => Queue.offerUnsafe(mailbox, { taskFolders })),
+              ),
+              Effect.ignoreCause({ log: true }),
+            ),
+          ),
+          Effect.forkScoped,
+        );
+      }),
+    { bufferSize: 1, strategy: "sliding" },
+  );
+
   return TaskFolderStore.of({
     findContaining,
-    list: listRows(undefined).pipe(Effect.mapError(failed)),
+    list,
     put,
     remove: Effect.fn("TaskFolderStore.remove")(function* (root) {
       yield* sql`DELETE FROM task_folders WHERE root = ${root}`.pipe(Effect.mapError(failed));
+      yield* notifyChanged;
     }, writing),
+    stream,
   });
 });
 

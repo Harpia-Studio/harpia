@@ -5737,6 +5737,26 @@
       }
     ]
   ],
+  "74e0072c5591d965": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Worktree-Branch ", ["count"], " Mal umbenannt"],
+        "other": ["Worktree-Branch ", ["count"], " Mal umbenannt"]
+      }
+    ]
+  ],
+  "09067a277e96eea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, den Worktree-Branch ", ["count"], " Mal umzubenennen"],
+        "other": ["Versucht, den Worktree-Branch ", ["count"], " Mal umzubenennen"]
+      }
+    ]
+  ],
   "2a9e02e3cc09dd32": [
     [
       "count",
@@ -9587,6 +9607,20 @@
         "inProgress": "Repository-Worktree wird aus dem Thread entfernt",
         "other": "Repository-Worktree wird aus dem Thread entfernt",
         "stopped": "Entfernen des Repository-Worktrees aus dem Thread gestoppt"
+      }
+    ]
+  ],
+  "a4fda11c3885e202": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Worktree-Branch des Threads umbenannt",
+        "declined": "Umbenennen des Worktree-Branchs abgelehnt",
+        "failed": "Worktree-Branch konnte nicht umbenannt werden",
+        "inProgress": "Worktree-Branch wird umbenannt",
+        "other": "Worktree-Branch wird umbenannt",
+        "stopped": "Umbenennen des Worktree-Branchs gestoppt"
       }
     ]
   ],
@@ -14248,6 +14282,7 @@
   ],
   "3cfe94b56a7f1e0a": "Keine geänderten Dateien zum Committen.",
   "4d6851557ad60082": "Nicht committete Änderungen",
+  "ae59cfcc3990b547": "Nicht gemergte Commits",
   "6834025c038f028b": "Trotzdem entfernen",
   "bba3252b2b943b5d": [["name"], " konnte nicht entfernt werden"],
   "615c79bda1e1db07": [

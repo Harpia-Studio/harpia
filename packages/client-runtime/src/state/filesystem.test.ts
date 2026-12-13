@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
+  ProjectId,
+  type TaskFolder,
+} from "@t3tools/contracts";
 
 import {
   createBrowseNavigationCoordinator,
   filterFilesystemBrowseEntries,
+  findTaskFolderForWorktree,
   getFilesystemBrowsePath,
   getFilesystemBrowseTabCompletion,
   resolveFilesystemReadAccess,
@@ -198,5 +204,32 @@ describe("browse entry filtering", () => {
     expect(names("t3c")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
     expect(names("tcd")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
     expect(names("xyz")).toEqual([]);
+  });
+});
+
+describe("findTaskFolderForWorktree", () => {
+  const folder: TaskFolder = {
+    root: "/worktrees/bidchex/feat-auth-abc",
+    projectId: ProjectId.make("project-1"),
+    projectRoot: "/repos/bidchex",
+    anchor: "/repos/bidchex",
+    projectPath: "/worktrees/bidchex/feat-auth-abc",
+    projectIsWorktree: false,
+    repositories: [
+      {
+        name: "backend",
+        repositoryPath: "/repos/bidchex/backend",
+        worktreePath: "/worktrees/bidchex/feat-auth-abc/backend",
+      },
+    ],
+  };
+
+  it("matches exact projectPath, root, or nested worktree paths and returns null otherwise", () => {
+    expect(findTaskFolderForWorktree([folder], "/worktrees/bidchex/feat-auth-abc")).toBe(folder);
+    expect(findTaskFolderForWorktree([folder], "/worktrees/bidchex/feat-auth-abc/backend")).toBe(
+      folder,
+    );
+    expect(findTaskFolderForWorktree([folder], "/worktrees/bidchex/other")).toBeNull();
+    expect(findTaskFolderForWorktree([folder], null)).toBeNull();
   });
 });

@@ -14,6 +14,8 @@ import {
   type WorktreeMcpHandoffResult,
   type WorktreeMcpRemoveRepositoryInput,
   type WorktreeMcpRemoveRepositoryResult,
+  type WorktreeMcpRenameBranchInput,
+  type WorktreeMcpRenameBranchResult,
   type WorktreeMcpRepositoryInfo,
   type WorktreeMcpSetupScriptStatus,
   type WorktreeMcpStatusResult,
@@ -60,6 +62,10 @@ export class WorktreeMcpService extends Context.Service<
       scope: McpInvocationScope,
       input: WorktreeMcpRemoveRepositoryInput,
     ) => Effect.Effect<WorktreeMcpRemoveRepositoryResult, WorktreeMcpFailure>;
+    readonly renameBranch: (
+      scope: McpInvocationScope,
+      input: WorktreeMcpRenameBranchInput,
+    ) => Effect.Effect<WorktreeMcpRenameBranchResult, WorktreeMcpFailure>;
     readonly listRefs: (
       input: Omit<VcsListRefsInput, "cwd"> & {
         readonly worktreePath: string | null;
@@ -669,6 +675,40 @@ const make = Effect.gen(function* () {
         worktreePath === null
           ? null
           : yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
+      const repositories =
+        taskFolder === null
+          ? undefined
+          : yield* Effect.forEach(
+              taskFolder.repositories,
+              (repo) =>
+                Effect.gen(function* () {
+                  const [local, unmerged] = yield* Effect.all([
+                    gitWorkflow
+                      .localStatus({ cwd: repo.worktreePath })
+                      .pipe(Effect.orElseSucceed(() => null)),
+                    typeof taskFolders.checkUnmergedCommits === "function"
+                      ? taskFolders
+                          .checkUnmergedCommits({
+                            repositoryPath: repo.repositoryPath,
+                            worktreePath: repo.worktreePath,
+                          })
+                          .pipe(Effect.orElseSucceed(() => null))
+                      : Effect.succeed(null),
+                  ]);
+                  return {
+                    name: repo.name,
+                    repositoryPath: repo.repositoryPath,
+                    worktreePath: repo.worktreePath,
+                    ...(local === null
+                      ? {}
+                      : { hasUncommittedChanges: local.hasWorkingTreeChanges }),
+                    ...(unmerged === null || unmerged.unmergedCommits === null
+                      ? {}
+                      : { unmergedCommitCount: unmerged.unmergedCommits }),
+                  } satisfies WorktreeMcpRepositoryInfo;
+                }),
+              { concurrency: 4 },
+            );
       const availableRepositories = yield* listAvailableRepositories(project.id);
       const result: WorktreeMcpStatusResult = {
         attached: worktreePath !== null,
@@ -676,7 +716,7 @@ const make = Effect.gen(function* () {
         branch: checkedOutBranch ?? recordedBranch,
         projectWorkspaceRoot: project.workspaceRoot,
         defaultStartFromOrigin,
-        ...(taskFolder === null ? {} : { repositories: toMcpRepositories(taskFolder) }),
+        ...(repositories === undefined ? {} : { repositories }),
         ...(availableRepositories.length === 0 ? {} : { availableRepositories }),
       };
       return result;
@@ -779,6 +819,7 @@ const make = Effect.gen(function* () {
         threadId: scope.thread.threadId,
         repositoryPath,
         force: input.force,
+        allowForceUnmerged: false,
         runSettleScript: policy === "permitted",
       })
       .pipe(
@@ -793,6 +834,98 @@ const make = Effect.gen(function* () {
     return {
       removedRepositoryPath: repositoryPath,
       repositories: toMcpRepositories(updated),
+    };
+  });
+
+  const renameBranch: WorktreeMcpService["Service"]["renameBranch"] = Effect.fn(
+    "WorktreeMcpService.renameBranch",
+  )(function* (callerScope, input) {
+    yield* requireCapability(callerScope);
+    const scope = yield* requireThreadScope(callerScope);
+    const projection = yield* loadThread(scope);
+    const worktreePath = projection.thread.worktreePath;
+    if (worktreePath === null) {
+      return yield* failure(
+        "invalid_request",
+        "This thread is not attached to a worktree. Call t3_worktree_handoff first.",
+      );
+    }
+    const taskFolder = yield* taskFolders
+      .find(worktreePath)
+      .pipe(asOperationFailed("Unable to read this thread's task folder"));
+    const primaryCheckout =
+      taskFolder === null || taskFolder.projectIsWorktree
+        ? worktreePath
+        : taskFolder.repositories[0]?.worktreePath;
+    const oldBranch =
+      (primaryCheckout === undefined
+        ? null
+        : yield* gitWorkflow
+            .currentBranch(primaryCheckout)
+            .pipe(Effect.orElseSucceed(() => null))) ?? projection.thread.branch;
+    if (oldBranch === null) {
+      return yield* failure(
+        "invalid_request",
+        "Could not determine the thread's current branch to rename.",
+      );
+    }
+    const renamed =
+      taskFolder === null
+        ? yield* gitWorkflow
+            .renameBranch({
+              cwd: worktreePath,
+              oldBranch,
+              newBranch: input.newBranch,
+              ...(input.exactName === undefined ? {} : { exactName: input.exactName }),
+            })
+            .pipe(
+              Effect.map((result) => ({ branch: result.branch })),
+              asOperationFailed("Unable to rename the branch"),
+            )
+        : yield* taskFolders
+            .renameBranch({
+              root: taskFolder.root,
+              oldBranch,
+              newBranch: input.newBranch,
+              ...(input.exactName === undefined ? {} : { exactName: input.exactName }),
+            })
+            .pipe(Effect.mapError((error) => failure("operation_failed", error.detail)));
+    if (renamed.branch !== projection.thread.branch) {
+      const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+      const commandId = CommandId.make(
+        [
+          "command",
+          "mcp",
+          encodeURIComponent(scope.thread.providerSessionId),
+          "worktree-rename",
+          uuid,
+        ].join(":"),
+      );
+      yield* threadManagement
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId,
+          threadId: scope.thread.threadId,
+          branch: renamed.branch,
+        })
+        .pipe(Effect.ignoreCause({ log: true }));
+    }
+    const refreshPaths = [
+      worktreePath,
+      ...(taskFolder?.repositories.map((repo) => repo.worktreePath) ?? []),
+    ];
+    yield* Effect.forEach(
+      refreshPaths,
+      (targetPath) =>
+        vcsStatusBroadcaster
+          .refreshStatus(targetPath)
+          .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach),
+      { discard: true },
+    );
+    return {
+      oldBranch,
+      branch: renamed.branch,
+      ...(taskFolder === null ? {} : { repositories: toMcpRepositories(taskFolder) }),
     };
   });
 
@@ -812,6 +945,7 @@ const make = Effect.gen(function* () {
     status,
     addRepository,
     removeRepository,
+    renameBranch,
     listRefs,
   });
 });

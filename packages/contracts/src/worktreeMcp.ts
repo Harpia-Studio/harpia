@@ -84,6 +84,8 @@ export const WorktreeMcpRepositoryInfo = Schema.Struct({
   name: TrimmedNonEmptyString,
   repositoryPath: TrimmedNonEmptyString,
   worktreePath: TrimmedNonEmptyString,
+  hasUncommittedChanges: Schema.optional(Schema.Boolean),
+  unmergedCommitCount: Schema.optional(Schema.Number),
 });
 export type WorktreeMcpRepositoryInfo = typeof WorktreeMcpRepositoryInfo.Type;
 
@@ -143,7 +145,8 @@ export const WorktreeMcpRemoveRepositoryInput = Schema.Struct({
   }),
   force: Schema.optional(
     Schema.Boolean.annotate({
-      description: "Remove even with uncommitted or untracked changes. Default false.",
+      description:
+        "Discard uncommitted working-tree edits when there are no unmerged commits. Commits not merged into the default branch are always protected and cannot be removed by agents. Default false.",
     }),
   ),
 });
@@ -154,6 +157,26 @@ export const WorktreeMcpRemoveRepositoryResult = Schema.Struct({
   repositories: Schema.Array(WorktreeMcpRepositoryInfo),
 });
 export type WorktreeMcpRemoveRepositoryResult = typeof WorktreeMcpRemoveRepositoryResult.Type;
+
+export const WorktreeMcpRenameBranchInput = Schema.Struct({
+  newBranch: GitRefName.annotate({
+    description: "New branch name to apply atomically across the thread's worktree(s).",
+  }),
+  exactName: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Fail instead of appending a numeric suffix when a repository already has `newBranch`. Default false.",
+    }),
+  ),
+});
+export type WorktreeMcpRenameBranchInput = typeof WorktreeMcpRenameBranchInput.Type;
+
+export const WorktreeMcpRenameBranchResult = Schema.Struct({
+  oldBranch: GitRefName,
+  branch: GitRefName,
+  repositories: Schema.optional(Schema.Array(WorktreeMcpRepositoryInfo)),
+});
+export type WorktreeMcpRenameBranchResult = typeof WorktreeMcpRenameBranchResult.Type;
 
 export class WorktreeMcpFailure extends Schema.TaggedError<WorktreeMcpFailure>()(
   "WorktreeMcpFailure",

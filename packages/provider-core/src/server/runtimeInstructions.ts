@@ -82,7 +82,7 @@ export function buildWorkspaceInstructions(
   if (workspace === undefined || workspace.folders.length === 0) return "";
   const head = [
     "<workspace_folders>",
-    "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately.",
+    "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately. Manage multi-repo worktrees exclusively with `t3_worktree_status`, `t3_worktree_handoff`, `t3_worktree_add_repo`, `t3_worktree_rename_branch`, and `t3_worktree_remove_repo` (never raw `git worktree` commands); worktrees with commits not merged into the default branch are protected from agent removal.",
     ...(runtimePolicy.cwd === null
       ? []
       : [`- Your working directory: ${folderPath(runtimePolicy.cwd)}`]),

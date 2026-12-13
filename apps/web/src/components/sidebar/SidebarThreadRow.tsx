@@ -1,6 +1,7 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { findTaskFolderForWorktree } from "@t3tools/client-runtime/state/filesystem";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
@@ -86,6 +87,7 @@ import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
+import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
 import {
@@ -339,6 +341,12 @@ function SidebarThreadTooltip({
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
+  const taskFoldersQuery = useEnvironmentQuery(
+    worktreePath
+      ? filesystemEnvironment.taskFolders({ environmentId: thread.environmentId, input: {} })
+      : null,
+  );
+  const taskFolder = findTaskFolderForWorktree(taskFoldersQuery.data?.taskFolders, worktreePath);
   const previousProviderNames = thread.providerInstanceHistory
     .filter((instanceId) => instanceId !== modelInstanceId)
     .map((instanceId) => providerEntryByInstanceId.get(instanceId)?.displayName ?? instanceId);
@@ -402,6 +410,22 @@ function SidebarThreadTooltip({
           <div className="flex min-w-0 items-center gap-2">
             <FolderGit2Icon className="size-3 shrink-0 stroke-muted-foreground" />
             <MiddleTruncate value={formatWorktreePathForDisplay(worktreePath)} className="flex" />
+          </div>
+        ) : null}
+        {taskFolder !== null ? (
+          <div className="flex min-w-0 items-start gap-2 text-foreground/75">
+            <FolderGit2Icon className="mt-0.5 size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 flex-1 wrap-break-word">
+              {taskFolder.repositories.length === 0
+                ? gt`Multi-repo worktree (0 repositories)`
+                : gt`${plural(
+                    { count: taskFolder.repositories.length },
+                    {
+                      one: part`${{ count: taskFolder.repositories.length }} worktree`,
+                      other: part`${{ count: taskFolder.repositories.length }} worktrees`,
+                    },
+                  )}: ${{ names: taskFolder.repositories.map((repo) => repo.name).join(", ") }}`}
+            </div>
           </div>
         ) : null}
         <SidebarThreadHostPressureLine environmentId={thread.environmentId} threadId={thread.id} />
@@ -1482,6 +1506,62 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     </SharedTooltipTrigger>
   ) : null;
   const worktreeIndicator = <ThreadWorktreeIndicator thread={checkoutThread} />;
+  const rowWorktreePath = checkoutThread.worktreePath?.trim() || null;
+  const rowTaskFoldersQuery = useEnvironmentQuery(
+    rowWorktreePath !== null
+      ? filesystemEnvironment.taskFolders({ environmentId: thread.environmentId, input: {} })
+      : null,
+  );
+  const rowTaskFolder = findTaskFolderForWorktree(
+    rowTaskFoldersQuery.data?.taskFolders,
+    rowWorktreePath,
+  );
+  const worktreeBadgeTooltip =
+    rowWorktreePath === null
+      ? null
+      : rowTaskFolder !== null
+        ? rowTaskFolder.repositories.length === 0
+          ? checkoutThread.branch
+            ? gt`Worktree (${{ branch: checkoutThread.branch }}) · 0 repositories`
+            : gt`Worktree · 0 repositories`
+          : checkoutThread.branch
+            ? gt`${plural(
+                { count: rowTaskFolder.repositories.length },
+                {
+                  one: part`${{ count: rowTaskFolder.repositories.length }} worktree`,
+                  other: part`${{ count: rowTaskFolder.repositories.length }} worktrees`,
+                },
+              )} (${{ branch: checkoutThread.branch }}): ${{ names: rowTaskFolder.repositories.map((repo) => repo.name).join(", ") }}`
+            : gt`${plural(
+                { count: rowTaskFolder.repositories.length },
+                {
+                  one: part`${{ count: rowTaskFolder.repositories.length }} worktree`,
+                  other: part`${{ count: rowTaskFolder.repositories.length }} worktrees`,
+                },
+              )}: ${{ names: rowTaskFolder.repositories.map((repo) => repo.name).join(", ") }}`
+        : checkoutThread.branch
+          ? gt`Worktree: ${{ path: formatWorktreePathForDisplay(rowWorktreePath) }} (${{ branch: checkoutThread.branch }})`
+          : gt`Worktree: ${{ path: formatWorktreePathForDisplay(rowWorktreePath) }}`;
+  const worktreeBadge =
+    worktreeBadgeTooltip !== null ? (
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={worktreeBadgeTooltip}
+            data-testid={`thread-worktree-badge-${thread.id}`}
+            className="inline-flex shrink-0 items-center gap-1 text-secondary-label text-xs"
+          />
+        }
+        side="top"
+        label={worktreeBadgeTooltip}
+      >
+        <FolderGit2Icon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+        {rowTaskFolder !== null ? (
+          <span className="tabular-nums">{rowTaskFolder.repositories.length}</span>
+        ) : null}
+      </SharedTooltipTrigger>
+    ) : null;
   const branchName = checkoutThread.branch ? (
     <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
   ) : null;
@@ -1617,6 +1697,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             <span className="flex min-w-0">{branchName}</span>
           </span>
         );
+      case "worktree":
+        return worktreeBadge;
       case "terminals":
         return runningTerminalIds.length > 0 ? terminalStatusIcon : null;
       case "subagents":

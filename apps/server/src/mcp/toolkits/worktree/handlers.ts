@@ -67,6 +67,13 @@ const handlers = {
       return yield* service.removeRepository(scope, input);
     }),
   ),
+  t3_worktree_rename_branch: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* WorktreeMcpService.WorktreeMcpService;
+      return yield* service.renameBranch(scope, input);
+    }),
+  ),
 } satisfies McpToolAccess.Handlers<typeof WorktreeToolkit.tools>;
 
 export const layer = McpToolAccess.toLayer(WorktreeToolkit, handlers);

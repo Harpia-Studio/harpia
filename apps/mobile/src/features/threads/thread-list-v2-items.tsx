@@ -2961,6 +2961,12 @@ export function threadRowItemNode(
       ) : null;
     case "spacer":
       return <View className="flex-1" />;
+    case "worktree":
+      return content.isWorktree ? (
+        <View className="flex-row items-center gap-1">
+          <ThreadWorktreeSymbol size={metrics.machineIconSize} tintColorClassName={tone.icon} />
+        </View>
+      ) : null;
     case "terminals":
       return null;
   }

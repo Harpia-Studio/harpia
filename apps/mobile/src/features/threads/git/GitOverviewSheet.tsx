@@ -1,6 +1,7 @@
 import * as Dialog from "../../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../../native/useOpenPullRequest";
 import { useAtomValue } from "@effect/atom-react";
+import { findTaskFolderForWorktree } from "@t3tools/client-runtime/state/filesystem";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -134,16 +135,31 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const projectRepositoryCount = selectedThreadProject?.trackedFolders?.length ?? 0;
   const trackedRepositoryCount = isRepo || repository !== undefined ? 0 : projectRepositoryCount;
-  // A worktree thread reaches tracked repositories only through its own task folder.
-  const taskFolderQuery = useEnvironmentQuery(
+  // Live stream keeps mobile synchronized when agents or desktop clients add/remove worktrees.
+  const taskFoldersStream = useEnvironmentQuery(
     selectedThread !== null && selectedThreadWorktreePath !== null && projectRepositoryCount > 0
+      ? filesystemEnvironment.taskFolders({
+          environmentId: selectedThread.environmentId,
+          input: {},
+        })
+      : null,
+  );
+  const streamedTaskFolder = findTaskFolderForWorktree(
+    taskFoldersStream.data?.taskFolders,
+    selectedThreadWorktreePath,
+  );
+  const taskFolderQuery = useEnvironmentQuery(
+    selectedThread !== null &&
+      selectedThreadWorktreePath !== null &&
+      projectRepositoryCount > 0 &&
+      streamedTaskFolder === null
       ? filesystemEnvironment.taskFolder({
           environmentId: selectedThread.environmentId,
           input: { worktreePath: selectedThreadWorktreePath },
         })
       : null,
   );
-  const taskFolder = taskFolderQuery.data?.taskFolder ?? null;
+  const taskFolder = streamedTaskFolder ?? taskFolderQuery.data?.taskFolder ?? null;
   const canRemoveWorktree = useAtomValue(
     filesystemEnvironment.removeTaskFolderRepository.permissionAtom(environmentId),
   );
@@ -173,9 +189,16 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       if (isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
       const message = error instanceof Error ? error.message : String(error);
-      if (!force && message.includes("uncommitted changes")) {
+      if (
+        !force &&
+        (message.includes("uncommitted changes") ||
+          message.includes("unmerged") ||
+          message.includes("could not be verified as merged"))
+      ) {
         Dialog.confirm({
-          title: gt`Uncommitted changes`,
+          title: message.includes("uncommitted changes")
+            ? gt`Uncommitted changes`
+            : gt`Unmerged commits`,
           message,
           confirmText: gt`Remove anyway`,
           destructive: true,
@@ -186,6 +209,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       Dialog.alert(gt`Could not remove ${{ name: repository.name }}`, message);
       return;
     }
+    taskFoldersStream.refresh();
     taskFolderQuery.refresh();
     navigation.goBack();
   };

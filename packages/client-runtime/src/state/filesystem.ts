@@ -1,10 +1,12 @@
 import {
   AuthFilesystemReadScope,
   type FilesystemBrowseEntry,
+  type TaskFolder,
   WS_METHODS,
   sessionGrantsScope,
   type SessionGrantInput,
 } from "@t3tools/contracts";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import { request } from "../rpc/client.ts";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 import { graphemeCutIndex } from "@t3tools/shared/String";
@@ -32,7 +34,30 @@ import {
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
+
+/** Finds the active task folder owning `worktreePath`, preferring the deepest matching root. */
+export function findTaskFolderForWorktree(
+  taskFolders: ReadonlyArray<TaskFolder> | null | undefined,
+  worktreePath: string | null | undefined,
+): TaskFolder | null {
+  const trimmed = worktreePath?.trim();
+  if (!trimmed || !taskFolders || taskFolders.length === 0) return null;
+  let best: TaskFolder | null = null;
+  for (const candidate of taskFolders) {
+    if (
+      candidate.projectPath === trimmed ||
+      candidate.root === trimmed ||
+      isSameOrInsideProjectPath(candidate.root, trimmed)
+    ) {
+      if (best === null || candidate.root.length > best.root.length) {
+        best = candidate;
+      }
+    }
+  }
+  return best;
+}
 
 const BROWSE_IDLE_TTL_MS = 5_000;
 
@@ -294,6 +319,11 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       label: "environment-data:workspace:task-folder",
       tag: WS_METHODS.workspaceTaskFolder,
       staleTimeMs: 0,
+    }),
+    /** Live stream of active task folders on the environment, updated after every write. */
+    taskFolders: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:workspace:task-folders",
+      tag: WS_METHODS.workspaceSubscribeTaskFolders,
     }),
     addTaskFolderRepository: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:workspace:add-task-folder-repository",

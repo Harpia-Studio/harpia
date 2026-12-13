@@ -749,6 +749,8 @@ export interface RepositorySectionSummary {
   readonly changedFiles: number;
   readonly insertions: number;
   readonly deletions: number;
+  /** Commits ahead of the repository's default branch, when known. */
+  readonly aheadOfDefaultCount: number;
   /** The branch's pull request, from the last remote read anyone made of this folder. */
   readonly pullRequest: NonNullable<VcsStatusResult["pr"]> | null;
 }
@@ -763,6 +765,7 @@ export function repositorySectionSummary(
     changedFiles: status.workingTree.fileCount ?? status.workingTree.files.length,
     insertions: status.workingTree.insertions,
     deletions: status.workingTree.deletions,
+    aheadOfDefaultCount: status.aheadOfDefaultCount ?? 0,
     pullRequest: status.pr,
   };
 }

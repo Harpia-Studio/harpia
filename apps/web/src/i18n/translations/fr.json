@@ -945,6 +945,26 @@
       }
     ]
   ],
+  "74e0072c5591d965": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Branche du worktree renommée ", ["count"], " fois"],
+        "other": ["Branche du worktree renommée ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "09067a277e96eea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de renommage de la branche du worktree ", ["count"], " fois"],
+        "other": ["Tentative de renommage de la branche du worktree ", ["count"], " fois"]
+      }
+    ]
+  ],
   "2a9e02e3cc09dd32": [
     [
       "count",
@@ -2703,6 +2723,7 @@
   "146f0153eea600a0": "Nom du projet",
   "276c164b589875ce": "Environnement",
   "5ddfcfbf50681002": "Branche et worktree",
+  "cd3933c4d1740135": "Worktree",
   "5f4b5c713e83e97f": "Terminaux en cours",
   "cf8ae88059c0f90f": "Pull request",
   "aa9d6b9fc5e5238a": "Tickets associés",
@@ -4811,6 +4832,20 @@
       }
     ]
   ],
+  "a4fda11c3885e202": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Branche du worktree du fil renommée",
+        "declined": "Renommage de la branche du worktree refusé",
+        "failed": "Impossible de renommer la branche du worktree",
+        "inProgress": "Renommage de la branche du worktree",
+        "other": "Renommage de la branche du worktree",
+        "stopped": "Renommage de la branche du worktree interrompu"
+      }
+    ]
+  ],
   "a259d688b1eb38fe": [
     [
       "status",
@@ -6648,7 +6683,6 @@
   "6da640c1bb806b85": "Niveau supérieur uniquement",
   "c9b52596d9e065c0": "Ignorer",
   "3156e97be5954f86": "Worktree actuel",
-  "cd3933c4d1740135": "Worktree",
   "beb2286a4d9c291d": "Checkout local",
   "b1c1e5a7e24221a9": ["Worktree précédent (", ["branch"], ")"],
   "f21a2cf51b1d4f5b": "Worktree précédent",
@@ -11277,16 +11311,20 @@
   "e1aa7836151aae97": ["Dépôt ", ["name"]],
   "7972b771c0723991": "Pas un dépôt Git",
   "8731715f1dd2fde8": "HEAD détachée",
+  "99a184a26576f35b": [["count"], " commits en avance sur la branche par défaut"],
   "81229914a855df15": "Suppression du worktree...",
   "0b3f4d8b1d156503": "Supprimer le worktree",
   "b4f7b1026cc9d789": "Chargement des dépôts...",
+  "f6db96168b55d0fd": [["branch"], " · ", ["path"]],
   "649cf2b56d20bc6c": "Les dépôts apparaissent ici dès que ce fil les modifie.",
   "712008dc3d24f18f": "Ce fil n’a pas encore de worktrees de dépôt.",
   "97979066245a093e": ["Afficher ", ["count"], " de plus"],
-  "04abeda4a56d909d": "Autres dépôts...",
   "320889a026aa8c2a": ["Ajout d’un worktree de ", ["name"], "..."],
+  "abcad8430fda85e9": "Ajouter un worktree...",
+  "04abeda4a56d909d": "Autres dépôts...",
   "e89974d6fdbe5552": "Retirer de ce fil",
   "562eeedc0de805fe": "Aucun autre dépôt",
+  "ef49ce3576644b44": "Worktrees",
   "261dc1d79b08bab9": ["Impossible de rediriger le port ", ["port"]],
   "b59db11faa0ed7ac": "Impossible d’ouvrir l’aperçu",
   "db2ab9179ba7afa9": "Impossible d’arrêter le serveur",
@@ -22164,6 +22202,19 @@
       }
     ]
   ],
+  "2aa2945b5811d99b": "Worktree multi-dépôts (0 dépôt)",
+  "f6c4251fda745ca3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " worktree"],
+        "other": [["count"], " worktrees"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
   "5b43574dce682f85": "Une erreur s’est produite",
   "f923e3ed6cf7fd31": "Reporter le fil",
   "9440a93941cd8f94": "Configuration",
@@ -22179,6 +22230,22 @@
   "3289313a9cc92802": "Terminé",
   "915c92ecde05b381": "En attente",
   "5d951bbad16901a1": "Épinglés",
+  "e253b85d78fd2324": ["Worktree (", ["branch"], ") · 0 dépôt"],
+  "72331c87d501a45b": "Worktree · 0 dépôt",
+  "e7de90e24cd7e75e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " worktree"],
+        "other": [["count"], " worktrees"]
+      }
+    ],
+    " (",
+    ["branch"],
+    "): ",
+    ["names"]
+  ],
   "c44f94c59e5d5430": [
     [
       "count",

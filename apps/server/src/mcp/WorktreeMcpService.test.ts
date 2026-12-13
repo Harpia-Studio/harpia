@@ -579,6 +579,7 @@ describe("t3_worktree_status", () => {
               },
             ],
           }),
+        checkUnmergedCommits: () => Effect.succeed({ unmergedCommits: 2, baseRef: "main" }),
       },
       workspaceFolders: {
         list: () =>
@@ -612,6 +613,8 @@ describe("t3_worktree_status", () => {
           name: "backend",
           repositoryPath: "/repo/project/backend",
           worktreePath: "/worktrees/workspace/feat-multi/backend",
+          hasUncommittedChanges: false,
+          unmergedCommitCount: 2,
         },
       ]);
       expect(result.availableRepositories).toEqual([
@@ -711,11 +714,76 @@ describe("t3_worktree_add_repo and t3_worktree_remove_repo", () => {
           threadId,
           repositoryPath: "/repo/project/backend",
           force: true,
+          allowForceUnmerged: false,
           runSettleScript: false,
         },
       ]);
     }).pipe(Effect.provide(harness.layer));
   });
+
+  it.effect(
+    "renames branch atomically across a multi-repo task folder via t3_worktree_rename_branch",
+    () => {
+      const renameCalls: Array<Parameters<TaskFolders.TaskFolders["Service"]["renameBranch"]>[0]> =
+        [];
+      const taskFolder = {
+        root: "/worktrees/workspace/feat-multi",
+        projectId,
+        projectRoot: workspaceRoot,
+        anchor: workspaceRoot,
+        projectPath: "/worktrees/workspace/feat-multi",
+        projectIsWorktree: false,
+        repositories: [
+          {
+            name: "backend",
+            repositoryPath: "/repo/project/backend",
+            worktreePath: "/worktrees/workspace/feat-multi/backend",
+          },
+        ],
+      };
+      const harness = makeHarness({
+        thread: {
+          branch: "feat/old",
+          worktreePath: "/worktrees/workspace/feat-multi",
+        },
+        git: {
+          currentBranch: () => Effect.succeed("feat/old"),
+        },
+        taskFolders: {
+          find: () => Effect.succeed(taskFolder),
+          renameBranch: (input) =>
+            Effect.sync(() => {
+              renameCalls.push(input);
+              return { branch: input.newBranch };
+            }),
+        },
+      });
+      return Effect.gen(function* () {
+        const service = yield* WorktreeMcpService.WorktreeMcpService;
+        const result = yield* service.renameBranch(harness.scope, {
+          newBranch: "feat/renamed",
+          exactName: true,
+        });
+        expect(result.oldBranch).toBe("feat/old");
+        expect(result.branch).toBe("feat/renamed");
+        expect(renameCalls).toEqual([
+          {
+            root: "/worktrees/workspace/feat-multi",
+            oldBranch: "feat/old",
+            newBranch: "feat/renamed",
+            exactName: true,
+          },
+        ]);
+        expect(harness.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "thread.metadata.update",
+            threadId,
+            branch: "feat/renamed",
+          }),
+        );
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
 
   it.effect("resolves repository names passed to t3_worktree_handoff", () => {
     const planCalls: Array<Parameters<TaskFolders.TaskFolders["Service"]["plan"]>[0]> = [];

@@ -98,6 +98,14 @@ export const WorkspaceTaskFolderResult = Schema.Struct({
 });
 export type WorkspaceTaskFolderResult = typeof WorkspaceTaskFolderResult.Type;
 
+export const WorkspaceSubscribeTaskFoldersInput = Schema.Struct({});
+export type WorkspaceSubscribeTaskFoldersInput = typeof WorkspaceSubscribeTaskFoldersInput.Type;
+
+export const WorkspaceTaskFoldersEvent = Schema.Struct({
+  taskFolders: Schema.Array(TaskFolder),
+});
+export type WorkspaceTaskFoldersEvent = typeof WorkspaceTaskFoldersEvent.Type;
+
 export const WorkspaceAddTaskFolderRepositoryInput = Schema.Struct({
   threadId: ThreadId,
   /** One of the project's tracked Git folders. */

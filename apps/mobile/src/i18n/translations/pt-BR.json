@@ -5745,6 +5745,26 @@
       }
     ]
   ],
+  "74e0072c5591d965": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Renomeou a branch do worktree ", ["count"], " vez"],
+        "other": ["Renomeou a branch do worktree ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "09067a277e96eea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou renomear a branch do worktree ", ["count"], " vez"],
+        "other": ["Tentou renomear a branch do worktree ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "2a9e02e3cc09dd32": [
     [
       "count",
@@ -9541,6 +9561,20 @@
         "inProgress": "Removendo worktree de repositório da thread",
         "other": "Removendo worktree de repositório da thread",
         "stopped": "Parou de remover o worktree de repositório da thread"
+      }
+    ]
+  ],
+  "a4fda11c3885e202": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Branch do worktree da thread renomeada",
+        "declined": "Recusou renomear a branch do worktree",
+        "failed": "Falha ao renomear a branch do worktree",
+        "inProgress": "Renomeando a branch do worktree",
+        "other": "Renomeando a branch do worktree",
+        "stopped": "Parou de renomear a branch do worktree"
       }
     ]
   ],
@@ -14191,6 +14225,7 @@
   ],
   "3cfe94b56a7f1e0a": "Nenhum arquivo alterado para fazer commit.",
   "4d6851557ad60082": "Alterações não commitadas",
+  "ae59cfcc3990b547": "Commits não mergeados",
   "6834025c038f028b": "Remover mesmo assim",
   "bba3252b2b943b5d": ["Não foi possível remover ", ["name"]],
   "615c79bda1e1db07": [

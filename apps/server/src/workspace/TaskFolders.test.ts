@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -1689,6 +1690,103 @@ it.live(
         });
         assert.equal(afterCleanRemove.repositories.length, 0);
         assert.equal(yield* worktreeCount(backend), 1);
+      }),
+    ),
+);
+
+it.live(
+  "protects unmerged commits from removal, blocks agent force-removal, and streams live updates",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, run, repository } = yield* fixture;
+        const workspace = path.join(tmp, "unmerged-guard");
+        const backend = yield* repository("unmerged-guard/backend");
+        const frontend = yield* repository("unmerged-guard/frontend");
+        state.workspaceRoot = workspace;
+        state.trackedFolders = tracked(backend, frontend);
+
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const updates = yield* Queue.unbounded<ReadonlyArray<string>>();
+        const streamFiber = yield* taskFolders.stream.pipe(
+          Stream.runForEach((event) =>
+            Queue.offer(
+              updates,
+              event.taskFolders.flatMap((tf) => tf.repositories.map((repo) => repo.name)),
+            ),
+          ),
+          Effect.forkScoped,
+        );
+        // Initial empty snapshot
+        assert.deepEqual(yield* Queue.take(updates), []);
+
+        const created = yield* create("feat/unmerged-guard", [{ path: backend }]);
+        state.thread = {
+          worktreePath: created.taskFolder.projectPath,
+          branch: created.branch,
+        };
+        const backendWt = created.taskFolder.repositories[0]!.worktreePath;
+        yield* fileSystem.writeFileString(
+          path.join(backendWt, "feature.ts"),
+          "export const x = 1;\n",
+        );
+        yield* run(backendWt, "add", "feature.ts");
+        yield* run(backendWt, "commit", "-m", "unmerged feature commit");
+
+        // Refused without force
+        const refusedDefault = yield* taskFolders
+          .removeRepository({ threadId, repositoryPath: backend })
+          .pipe(Effect.flip);
+        assert.equal(refusedDefault.operation, "remove-repository");
+        assert.include(refusedDefault.detail, "1 unmerged commit");
+
+        // Refused even WITH force when allowForceUnmerged is false (AI agent safety)
+        const refusedAgent = yield* taskFolders
+          .removeRepository({
+            threadId,
+            repositoryPath: backend,
+            force: true,
+            allowForceUnmerged: false,
+          })
+          .pipe(Effect.flip);
+        assert.equal(refusedAgent.operation, "remove-repository");
+        assert.include(refusedAgent.detail, "1 unmerged commit");
+
+        // Add frontend and confirm stream reflects both repos
+        yield* taskFolders.addRepository({ threadId, repositoryPath: frontend });
+        let latest: ReadonlyArray<string> = [];
+        for (let i = 0; i < 6; i++) {
+          latest = yield* Queue.take(updates);
+          if (latest.includes("frontend")) break;
+        }
+        assert.deepEqual(latest, ["backend", "frontend"]);
+
+        // Merge backend's feature branch into main -> clean removal now succeeds without force
+        yield* run(backend, "merge", "--ff-only", created.branch);
+        const afterMergedRemove = yield* taskFolders.removeRepository({
+          threadId,
+          repositoryPath: backend,
+          allowForceUnmerged: false,
+        });
+        assert.deepEqual(
+          afterMergedRemove.repositories.map((entry) => entry.name),
+          ["frontend"],
+        );
+        const afterRemoveEvent = yield* Queue.take(updates);
+        assert.deepEqual(afterRemoveEvent, ["frontend"]);
+
+        // Make an unmerged commit in frontend and verify human force removal still works
+        const frontendWt = afterMergedRemove.repositories[0]!.worktreePath;
+        yield* fileSystem.writeFileString(path.join(frontendWt, "ui.ts"), "export const y = 2;\n");
+        yield* run(frontendWt, "add", "ui.ts");
+        yield* run(frontendWt, "commit", "-m", "unmerged ui commit");
+        const afterHumanForce = yield* taskFolders.removeRepository({
+          threadId,
+          repositoryPath: frontend,
+          force: true,
+        });
+        assert.equal(afterHumanForce.repositories.length, 0);
+        yield* Fiber.interrupt(streamFiber);
       }),
     ),
 );

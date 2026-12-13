@@ -940,6 +940,26 @@
       }
     ]
   ],
+  "74e0072c5591d965": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Renomeou a branch do worktree ", ["count"], " vez"],
+        "other": ["Renomeou a branch do worktree ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "09067a277e96eea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou renomear a branch do worktree ", ["count"], " vez"],
+        "other": ["Tentou renomear a branch do worktree ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "2a9e02e3cc09dd32": [
     [
       "count",
@@ -2688,6 +2708,7 @@
   "146f0153eea600a0": "Nome do projeto",
   "276c164b589875ce": "Ambiente",
   "5ddfcfbf50681002": "Branch e worktree",
+  "cd3933c4d1740135": "Worktree",
   "5f4b5c713e83e97f": "Terminais em execução",
   "cf8ae88059c0f90f": "Pull request",
   "aa9d6b9fc5e5238a": "Issues vinculadas",
@@ -4784,6 +4805,20 @@
       }
     ]
   ],
+  "a4fda11c3885e202": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Branch do worktree da thread renomeada",
+        "declined": "Recusou renomear a branch do worktree",
+        "failed": "Falha ao renomear a branch do worktree",
+        "inProgress": "Renomeando a branch do worktree",
+        "other": "Renomeando a branch do worktree",
+        "stopped": "Parou de renomear a branch do worktree"
+      }
+    ]
+  ],
   "a259d688b1eb38fe": [
     [
       "status",
@@ -6603,7 +6638,6 @@
   "6da640c1bb806b85": "Só o nível superior",
   "c9b52596d9e065c0": "Pular",
   "3156e97be5954f86": "Worktree atual",
-  "cd3933c4d1740135": "Worktree",
   "beb2286a4d9c291d": "Checkout local",
   "b1c1e5a7e24221a9": ["Worktree anterior (", ["branch"], ")"],
   "f21a2cf51b1d4f5b": "Worktree anterior",
@@ -11236,16 +11270,20 @@
   "e1aa7836151aae97": ["Repositório ", ["name"]],
   "7972b771c0723991": "Não é um repositório Git",
   "8731715f1dd2fde8": "HEAD desanexado",
+  "99a184a26576f35b": [["count"], " commits à frente da branch padrão"],
   "81229914a855df15": "Removendo worktree...",
   "0b3f4d8b1d156503": "Remover worktree",
   "b4f7b1026cc9d789": "Carregando repositórios...",
+  "f6db96168b55d0fd": [["branch"], " · ", ["path"]],
   "649cf2b56d20bc6c": "Os repositórios aparecem aqui quando esta thread os altera.",
   "712008dc3d24f18f": "Esta thread ainda não tem worktrees de repositório.",
   "97979066245a093e": ["Mostrar mais ", ["count"]],
-  "04abeda4a56d909d": "Outros repositórios...",
   "320889a026aa8c2a": ["Adicionando um worktree de ", ["name"], "..."],
+  "abcad8430fda85e9": "Adicionar worktree...",
+  "04abeda4a56d909d": "Outros repositórios...",
   "e89974d6fdbe5552": "Remover desta thread",
   "562eeedc0de805fe": "Nenhum outro repositório",
+  "ef49ce3576644b44": "Worktrees",
   "261dc1d79b08bab9": ["Não foi possível encaminhar a porta ", ["port"]],
   "b59db11faa0ed7ac": "Não foi possível abrir a pré-visualização",
   "db2ab9179ba7afa9": "Não foi possível parar o servidor",
@@ -22068,6 +22106,19 @@
       }
     ]
   ],
+  "2aa2945b5811d99b": "Worktree multi-repo (0 repositórios)",
+  "f6c4251fda745ca3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " worktree"],
+        "other": [["count"], " worktrees"]
+      }
+    ],
+    ": ",
+    ["names"]
+  ],
   "5b43574dce682f85": "Ocorreu um erro",
   "f923e3ed6cf7fd31": "Adiar thread",
   "9440a93941cd8f94": "Configurando",
@@ -22083,6 +22134,22 @@
   "3289313a9cc92802": "Pronta",
   "915c92ecde05b381": "Pendente",
   "5d951bbad16901a1": "Fixadas",
+  "e253b85d78fd2324": ["Worktree (", ["branch"], ") · 0 repositórios"],
+  "72331c87d501a45b": "Worktree · 0 repositórios",
+  "e7de90e24cd7e75e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " worktree"],
+        "other": [["count"], " worktrees"]
+      }
+    ],
+    " (",
+    ["branch"],
+    "): ",
+    ["names"]
+  ],
   "c44f94c59e5d5430": [
     [
       "count",

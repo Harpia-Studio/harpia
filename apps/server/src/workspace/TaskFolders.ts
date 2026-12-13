@@ -17,6 +17,7 @@ import {
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
   type WorkspaceLayoutCommandsResult,
+  type WorkspaceTaskFoldersEvent,
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
@@ -39,6 +40,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import type * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -215,16 +217,28 @@ export class TaskFolders extends Context.Service<
     }) => Effect.Effect<TaskFolder, TaskFolderError>;
     /**
      * Removes a single repository worktree from a thread's task folder, running the project's
-     * settle script beforehand if configured. Refuses when uncommitted changes exist unless `force`.
+     * settle script beforehand if configured. Refuses when uncommitted changes or unmerged commits
+     * exist unless `force` (and `allowForceUnmerged !== false` for unmerged commits).
      */
     readonly removeRepository: (input: {
       readonly threadId: ThreadId;
       readonly repositoryPath: string;
       readonly force?: boolean | undefined;
+      readonly allowForceUnmerged?: boolean | undefined;
       readonly runSettleScript?: boolean | undefined;
     }) => Effect.Effect<TaskFolder, TaskFolderError>;
+    /** Reports whether a worktree has commits not merged into its repository's default branch. */
+    readonly checkUnmergedCommits: (input: {
+      readonly repositoryPath: string;
+      readonly worktreePath: string;
+    }) => Effect.Effect<{
+      readonly unmergedCommits: number | null;
+      readonly baseRef: string | null;
+    }>;
     /** The task folder that is, or contains, `target`. */
     readonly find: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
+    /** Emits active task folders on subscribe and after every store write. */
+    readonly stream: Stream.Stream<WorkspaceTaskFoldersEvent, TaskFolderError>;
     /**
      * Removes nested checkouts before their parents. Teardown inspection must leave files in
      * place for the layout command. `forget` shrinks the record to what was kept. Otherwise
@@ -1797,7 +1811,17 @@ const make = Effect.gen(function* () {
               Effect.andThen(relink),
             ),
           ),
-          Effect.mapError(fail("add-repository", `Could not create the ${folder.name} worktree`)),
+          Effect.mapError((cause) => {
+            const detail = failureDetail(cause);
+            if (/already (?:used by worktree|checked out)/i.test(detail)) {
+              return new TaskFolderError({
+                operation: "add-repository",
+                detail: `Branch "${branch}" is already checked out in another worktree of ${folder.name}. Rename this thread's branch or close the other worktree first.`,
+                cause,
+              });
+            }
+            return fail("add-repository", `Could not create the ${folder.name} worktree`)(cause);
+          }),
         );
         const updated: TaskFolder = {
           ...taskFolder,
@@ -1850,6 +1874,104 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const checkUnmergedCommits: TaskFolders["Service"]["checkUnmergedCommits"] = Effect.fn(
+    "TaskFolders.checkUnmergedCommits",
+  )(function* ({ repositoryPath, worktreePath }) {
+    const runGit = (cwd: string, args: ReadonlyArray<string>) =>
+      gitDriver
+        .execute({
+          operation: "TaskFolders.checkUnmergedCommits",
+          cwd,
+          args,
+          allowNonZeroExit: true,
+        })
+        .pipe(Effect.option);
+    const resolveCommit = (cwd: string, revision: string) =>
+      runGit(cwd, ["rev-parse", "--verify", "--quiet", `${revision}^{commit}`]).pipe(
+        Effect.map((result) =>
+          Option.isSome(result) && result.value.exitCode === 0 ? result.value.stdout.trim() : null,
+        ),
+      );
+    const headSha = yield* resolveCommit(worktreePath, "HEAD");
+    if (headSha === null || headSha === "") {
+      return { unmergedCommits: 0, baseRef: null };
+    }
+    const defaultBranch = yield* gitDriver
+      .resolveDefaultBranchName(repositoryPath, "origin")
+      .pipe(Effect.orElseSucceed(() => null));
+    const candidateNames = [
+      ...(defaultBranch === null
+        ? []
+        : [
+            { label: `origin/${defaultBranch}`, ref: `refs/remotes/origin/${defaultBranch}` },
+            { label: defaultBranch, ref: `refs/heads/${defaultBranch}` },
+          ]),
+      { label: "origin/main", ref: "refs/remotes/origin/main" },
+      { label: "main", ref: "refs/heads/main" },
+      { label: "origin/master", ref: "refs/remotes/origin/master" },
+      { label: "master", ref: "refs/heads/master" },
+    ];
+    const seen = new Set<string>();
+    const resolvedBases: Array<{ readonly label: string; readonly sha: string }> = [];
+    for (const candidate of candidateNames) {
+      if (seen.has(candidate.ref)) continue;
+      seen.add(candidate.ref);
+      const sha = yield* resolveCommit(worktreePath, candidate.ref);
+      if (sha !== null && sha !== "") {
+        resolvedBases.push({ label: candidate.label, sha });
+      }
+    }
+    if (resolvedBases.length === 0) {
+      const repoBranch = yield* git
+        .currentBranch(repositoryPath)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (repoBranch !== null) {
+        const sha = yield* resolveCommit(worktreePath, `refs/heads/${repoBranch}`);
+        if (sha !== null && sha !== "") {
+          resolvedBases.push({ label: repoBranch, sha });
+        }
+      }
+    }
+    if (resolvedBases.length === 0) {
+      // Fail-closed when no default branch exists to prove commits are merged.
+      return { unmergedCommits: null, baseRef: null };
+    }
+    let minUnmerged: { readonly count: number; readonly label: string } | null = null;
+    for (const base of resolvedBases) {
+      const ancestor = yield* runGit(worktreePath, [
+        "merge-base",
+        "--is-ancestor",
+        headSha,
+        base.sha,
+      ]);
+      if (Option.isSome(ancestor) && ancestor.value.exitCode === 0) {
+        return { unmergedCommits: 0, baseRef: base.label };
+      }
+      // Patch-equivalent commits landed by rebase or cherry-pick count as integrated.
+      const unmerged = yield* runGit(worktreePath, [
+        "rev-list",
+        "--cherry-pick",
+        "--right-only",
+        `${base.sha}...${headSha}`,
+      ]);
+      if (Option.isNone(unmerged) || unmerged.value.exitCode !== 0) continue;
+      const lines = unmerged.value.stdout
+        .trim()
+        .split("\n")
+        .filter((line) => line.length > 0);
+      if (lines.length === 0) {
+        return { unmergedCommits: 0, baseRef: base.label };
+      }
+      if (minUnmerged === null || lines.length < minUnmerged.count) {
+        minUnmerged = { count: lines.length, label: base.label };
+      }
+    }
+    if (minUnmerged === null) {
+      return { unmergedCommits: null, baseRef: resolvedBases[0]!.label };
+    }
+    return { unmergedCommits: minUnmerged.count, baseRef: minUnmerged.label };
+  });
+
   const removeRepository: TaskFolders["Service"]["removeRepository"] = Effect.fn(
     "TaskFolders.removeRepository",
   )(function* (input) {
@@ -1891,14 +2013,34 @@ const make = Effect.gen(function* () {
           (yield* git.currentBranch(target.worktreePath).pipe(Effect.orElseSucceed(() => null))) ??
           recordedBranch;
         const worktreeExists = yield* exists(target.worktreePath);
-        if (worktreeExists && input.force !== true) {
-          const status = yield* git
-            .localStatus({ cwd: target.worktreePath })
-            .pipe(Effect.mapError(fail("remove-repository", `Could not inspect ${target.name}`)));
-          if (status.hasWorkingTreeChanges) {
-            return yield* refuse(
-              `${target.name} has uncommitted changes. Commit, stash, or remove with force to discard them.`,
-            );
+        if (worktreeExists) {
+          const allowForceUnmerged = input.allowForceUnmerged !== false;
+          if (!allowForceUnmerged || input.force !== true) {
+            const unmerged = yield* checkUnmergedCommits({
+              repositoryPath: target.repositoryPath,
+              worktreePath: target.worktreePath,
+            });
+            if (unmerged.unmergedCommits === null || unmerged.unmergedCommits > 0) {
+              const reason =
+                unmerged.unmergedCommits === null
+                  ? `${target.name} has commits that could not be verified as merged into the repository's default branch.`
+                  : `${target.name} has ${unmerged.unmergedCommits} unmerged ${unmerged.unmergedCommits === 1 ? "commit" : "commits"} not in ${unmerged.baseRef}.`;
+              return yield* refuse(
+                allowForceUnmerged
+                  ? `${reason} Merge first, or remove with force to discard them.`
+                  : `${reason} Merge into ${unmerged.baseRef ?? "the default branch"} first, or remove it manually from the T3 Code UI.`,
+              );
+            }
+          }
+          if (input.force !== true) {
+            const status = yield* git
+              .localStatus({ cwd: target.worktreePath })
+              .pipe(Effect.mapError(fail("remove-repository", `Could not inspect ${target.name}`)));
+            if (status.hasWorkingTreeChanges) {
+              return yield* refuse(
+                `${target.name} has uncommitted changes. Commit, stash, or remove with force to discard them.`,
+              );
+            }
           }
         }
         if (input.runSettleScript !== false && Option.isSome(setupScriptRunner)) {
@@ -1951,7 +2093,7 @@ const make = Effect.gen(function* () {
           .deleteLocalBranch({
             cwd: target.repositoryPath,
             refName: branch,
-            force: input.force === true,
+            force: input.force === true && input.allowForceUnmerged !== false,
           })
           .pipe(Effect.ignore);
         const updated: TaskFolder = {
@@ -2214,7 +2356,9 @@ const make = Effect.gen(function* () {
     createForProjectFolder,
     addRepository,
     removeRepository,
+    checkUnmergedCommits,
     find: store.findContaining,
+    stream: store.stream,
     remove,
     removeWorktree,
     worktreeThreadIds,

@@ -6023,6 +6023,30 @@
       }
     ]
   ],
+  "74e0072c5591d965": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zmieniono nazwę gałęzi worktree ", ["count"], " razy"],
+        "many": ["Zmieniono nazwę gałęzi worktree ", ["count"], " razy"],
+        "one": ["Zmieniono nazwę gałęzi worktree ", ["count"], " raz"],
+        "other": ["Zmieniono nazwę gałęzi worktree ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "09067a277e96eea7": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano zmienić nazwę gałęzi worktree ", ["count"], " razy"],
+        "many": ["Próbowano zmienić nazwę gałęzi worktree ", ["count"], " razy"],
+        "one": ["Próbowano zmienić nazwę gałęzi worktree ", ["count"], " raz"],
+        "other": ["Próbowano zmienić nazwę gałęzi worktree ", ["count"], " razy"]
+      }
+    ]
+  ],
   "2a9e02e3cc09dd32": [
     [
       "count",
@@ -10363,6 +10387,20 @@
         "inProgress": "Usuwanie worktree repozytorium z wątku",
         "other": "Usuwanie worktree repozytorium z wątku",
         "stopped": "Zatrzymano usuwanie worktree repozytorium z wątku"
+      }
+    ]
+  ],
+  "a4fda11c3885e202": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zmieniono nazwę gałęzi worktree wątku",
+        "declined": "Odmówiono zmiany nazwy gałęzi worktree",
+        "failed": "Nie udało się zmienić nazwy gałęzi worktree",
+        "inProgress": "Zmienianie nazwy gałęzi worktree",
+        "other": "Zmienianie nazwy gałęzi worktree",
+        "stopped": "Zatrzymano zmianę nazwy gałęzi worktree"
       }
     ]
   ],
@@ -15311,6 +15349,7 @@
   ],
   "3cfe94b56a7f1e0a": "Brak zmienionych plików do commitowania.",
   "4d6851557ad60082": "Niezatwierdzone zmiany",
+  "ae59cfcc3990b547": "Niescalone commity",
   "6834025c038f028b": "Usuń mimo to",
   "bba3252b2b943b5d": ["Nie udało się usunąć ", ["name"]],
   "615c79bda1e1db07": [

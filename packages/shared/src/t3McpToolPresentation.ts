@@ -46,6 +46,7 @@ export type T3McpToolSummaryAction =
   | "worktree-status"
   | "worktree-add-repo"
   | "worktree-remove-repo"
+  | "worktree-rename-branch"
   | "project-list"
   | "project-read"
   | "project-create"
@@ -274,6 +275,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_worktree_remove_repo: tool(
     ["Remove", "Removing", "Removed", "repository worktree from thread"],
     "worktree-remove-repo",
+  ),
+  t3_worktree_rename_branch: tool(
+    ["Rename", "Renaming", "Renamed", "thread worktree branch"],
+    "worktree-rename-branch",
   ),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
   preview_open: tool(
