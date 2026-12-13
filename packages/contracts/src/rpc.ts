@@ -19,6 +19,14 @@ import {
   ProjectPolicyError,
 } from "./projectPolicy.ts";
 import {
+  GlobalRulesError,
+  GlobalRulesRestoreBackupInput,
+  GlobalRulesSaveContentInput,
+  GlobalRulesSnapshot,
+  GlobalRulesSyncTargetsInput,
+  GlobalRulesUpdatePreferencesInput,
+} from "./globalRules.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -741,6 +749,11 @@ export const WS_METHODS = {
   policyDecideApproval: "policy.decideApproval",
   policyCheckGuardHook: "policy.checkGuardHook",
   policyInstallGuardHook: "policy.installGuardHook",
+  globalRulesGetSnapshot: "globalRules.getSnapshot",
+  globalRulesSaveContent: "globalRules.saveContent",
+  globalRulesSyncTargets: "globalRules.syncTargets",
+  globalRulesUpdatePreferences: "globalRules.updatePreferences",
+  globalRulesRestoreBackup: "globalRules.restoreBackup",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -1436,6 +1449,36 @@ const WsPolicyInstallGuardHookRpc = Rpc.make(WS_METHODS.policyInstallGuardHook, 
   payload: PolicyGuardHookInput,
   success: PolicyGuardHookStatus,
   error: Schema.Union([ProjectPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsGlobalRulesGetSnapshotRpc = Rpc.make(WS_METHODS.globalRulesGetSnapshot, {
+  payload: Schema.Struct({}),
+  success: GlobalRulesSnapshot,
+  error: Schema.Union([GlobalRulesError, EnvironmentAuthorizationError]),
+});
+
+const WsGlobalRulesSaveContentRpc = Rpc.make(WS_METHODS.globalRulesSaveContent, {
+  payload: GlobalRulesSaveContentInput,
+  success: GlobalRulesSnapshot,
+  error: Schema.Union([GlobalRulesError, EnvironmentAuthorizationError]),
+});
+
+const WsGlobalRulesSyncTargetsRpc = Rpc.make(WS_METHODS.globalRulesSyncTargets, {
+  payload: GlobalRulesSyncTargetsInput,
+  success: GlobalRulesSnapshot,
+  error: Schema.Union([GlobalRulesError, EnvironmentAuthorizationError]),
+});
+
+const WsGlobalRulesUpdatePreferencesRpc = Rpc.make(WS_METHODS.globalRulesUpdatePreferences, {
+  payload: GlobalRulesUpdatePreferencesInput,
+  success: GlobalRulesSnapshot,
+  error: Schema.Union([GlobalRulesError, EnvironmentAuthorizationError]),
+});
+
+const WsGlobalRulesRestoreBackupRpc = Rpc.make(WS_METHODS.globalRulesRestoreBackup, {
+  payload: GlobalRulesRestoreBackupInput,
+  success: GlobalRulesSnapshot,
+  error: Schema.Union([GlobalRulesError, EnvironmentAuthorizationError]),
 });
 
 const WsServerSearchAcpRegistryRpc = Rpc.make(WS_METHODS.serverSearchAcpRegistry, {
@@ -3067,6 +3110,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsPolicyDecideApprovalRpc,
   WsPolicyCheckGuardHookRpc,
   WsPolicyInstallGuardHookRpc,
+  WsGlobalRulesGetSnapshotRpc,
+  WsGlobalRulesSaveContentRpc,
+  WsGlobalRulesSyncTargetsRpc,
+  WsGlobalRulesUpdatePreferencesRpc,
+  WsGlobalRulesRestoreBackupRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,

@@ -23,6 +23,7 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ProjectPolicyService from "./policy/ProjectPolicyService.ts";
+import * as GlobalRulesService from "./rules/GlobalRulesService.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
@@ -106,6 +107,7 @@ import {
   ProjectWriteFileError,
   ProjectMutationError,
   ProjectPolicyError,
+  GlobalRulesError,
   ProviderUploadFeedbackError,
   ProviderSetupError,
   RelayClientInstallFailedError,
@@ -2219,6 +2221,20 @@ export const layerWsRpc = (
               new ProjectPolicyError({
                 code: "storage_error",
                 detail: "Project policy service is not available on this server.",
+              }),
+          ),
+        );
+      const globalRulesOption = yield* Effect.serviceOption(GlobalRulesService.GlobalRulesService);
+      const requireGlobalRules = () =>
+        Effect.fromOption(globalRulesOption).pipe(
+          Effect.tapError((cause) =>
+            Effect.logDebug("GlobalRulesService is not provided", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new GlobalRulesError({
+                code: "storage_error",
+                detail: "Global rules service is not available on this server.",
               }),
           ),
         );
@@ -4873,6 +4889,16 @@ export const layerWsRpc = (
           Effect.flatMap(requireProjectPolicy(), (service) => service.checkGuardHook(input)),
         [WS_METHODS.policyInstallGuardHook]: (input) =>
           Effect.flatMap(requireProjectPolicy(), (service) => service.installGuardHook(input)),
+        [WS_METHODS.globalRulesGetSnapshot]: () =>
+          Effect.flatMap(requireGlobalRules(), (service) => service.getSnapshot()),
+        [WS_METHODS.globalRulesSaveContent]: (input) =>
+          Effect.flatMap(requireGlobalRules(), (service) => service.saveContent(input)),
+        [WS_METHODS.globalRulesSyncTargets]: (input) =>
+          Effect.flatMap(requireGlobalRules(), (service) => service.syncTargets(input)),
+        [WS_METHODS.globalRulesUpdatePreferences]: (input) =>
+          Effect.flatMap(requireGlobalRules(), (service) => service.updatePreferences(input)),
+        [WS_METHODS.globalRulesRestoreBackup]: (input) =>
+          Effect.flatMap(requireGlobalRules(), (service) => service.restoreBackup(input)),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
@@ -4909,6 +4935,7 @@ export const layer = Layer.unwrap(
     const projectPolicyOption = yield* Effect.serviceOption(
       ProjectPolicyService.ProjectPolicyService,
     );
+    const globalRulesOption = yield* Effect.serviceOption(GlobalRulesService.GlobalRulesService);
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -5032,12 +5059,17 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
               Layer.provide(
-                Option.isSome(projectPolicyOption)
-                  ? Layer.succeed(
-                      ProjectPolicyService.ProjectPolicyService,
-                      projectPolicyOption.value,
-                    )
-                  : Layer.empty,
+                Layer.mergeAll(
+                  Option.isSome(projectPolicyOption)
+                    ? Layer.succeed(
+                        ProjectPolicyService.ProjectPolicyService,
+                        projectPolicyOption.value,
+                      )
+                    : Layer.empty,
+                  Option.isSome(globalRulesOption)
+                    ? Layer.succeed(GlobalRulesService.GlobalRulesService, globalRulesOption.value)
+                    : Layer.empty,
+                ),
               ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(

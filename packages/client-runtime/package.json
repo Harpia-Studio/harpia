@@ -374,6 +374,10 @@
       "types": "./src/state/projectPolicy.ts",
       "default": "./src/state/projectPolicy.ts"
     },
+    "./state/global-rules": {
+      "types": "./src/state/globalRules.ts",
+      "default": "./src/state/globalRules.ts"
+    },
     "./state/environmentHttpAuth": {
       "types": "./src/state/environmentHttpAuth.ts",
       "default": "./src/state/environmentHttpAuth.ts"

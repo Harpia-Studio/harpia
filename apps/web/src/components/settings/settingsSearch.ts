@@ -1069,6 +1069,22 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "global-rules",
+    title: msg("Global agent rules"),
+    to: "/settings/general",
+    targetId: "global-rules",
+    searchTerms: [
+      msg("agents.md claude.md gemini.md global rules instructions markdown sync backup"),
+    ],
+  },
+  {
+    id: "global-rules-targets",
+    title: msg("Provider rule targets"),
+    to: "/settings/general",
+    targetId: "global-rules-targets",
+    searchTerms: [msg("claude codex cursor antigravity opencode kiro pi symlink conflict restore")],
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "/settings/threads",

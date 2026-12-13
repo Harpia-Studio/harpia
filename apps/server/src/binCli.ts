@@ -1,5 +1,6 @@
 import { doctorCommand } from "./cli/doctor.ts";
 import { policyCommand } from "./cli/policy.ts";
+import { rulesCommand } from "./cli/rules.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -132,6 +133,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       traceCommand,
       doctorCommand,
       policyCommand,
+      rulesCommand,
       triageCommand,
       vaultCommand,
       secretsCommand,

@@ -317,6 +317,11 @@ const RPC_AGGREGATES = {
   [WS_METHODS.policyDecideApproval]: "policy",
   [WS_METHODS.policyCheckGuardHook]: "policy",
   [WS_METHODS.policyInstallGuardHook]: "policy",
+  [WS_METHODS.globalRulesGetSnapshot]: "globalRules",
+  [WS_METHODS.globalRulesSaveContent]: "globalRules",
+  [WS_METHODS.globalRulesSyncTargets]: "globalRules",
+  [WS_METHODS.globalRulesUpdatePreferences]: "globalRules",
+  [WS_METHODS.globalRulesRestoreBackup]: "globalRules",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

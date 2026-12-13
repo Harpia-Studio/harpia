@@ -140,6 +140,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.policyEvaluateAction]: AuthProvidersManageScope,
   [WS_METHODS.policyDecideApproval]: AuthProvidersManageScope,
   [WS_METHODS.policyInstallGuardHook]: AuthProvidersManageScope,
+  // Global rules sync writes to provider instruction files in the user's home directory.
+  [WS_METHODS.globalRulesSaveContent]: AuthProvidersManageScope,
+  [WS_METHODS.globalRulesSyncTargets]: AuthProvidersManageScope,
+  [WS_METHODS.globalRulesUpdatePreferences]: AuthProvidersManageScope,
+  [WS_METHODS.globalRulesRestoreBackup]: AuthProvidersManageScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
@@ -198,7 +203,11 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.policyDeleteRule ||
     method === WS_METHODS.policyUpdatePeerGuard ||
     method === WS_METHODS.policyDecideApproval ||
-    method === WS_METHODS.policyInstallGuardHook
+    method === WS_METHODS.policyInstallGuardHook ||
+    method === WS_METHODS.globalRulesSaveContent ||
+    method === WS_METHODS.globalRulesSyncTargets ||
+    method === WS_METHODS.globalRulesUpdatePreferences ||
+    method === WS_METHODS.globalRulesRestoreBackup
   ) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
