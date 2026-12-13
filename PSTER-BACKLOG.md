@@ -21,8 +21,8 @@ Ao transformar itens deste backlog em planos e PRs (via branch isolada a partir 
 | ID         | Status / Prioridade | Feature                                                                          | Encaixe nativo no T3 Code                                                                |
 | :--------- | :-----------------: | :------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
 | `PSTER-01` |    **Concluído**    | **Multi-Root Workspaces**                                                        | Entregue no PR #2 (`feat/multi-root-workspaces`).                                        |
-| `PSTER-02` |  **P0 (Próximo)**   | **Secrets & Vault** (Env Vars, API Keys, CLI Vault, Secret Shield, Managed Sudo) | Estende `ServerSecretStore`, `SecretResolver`, `SecretRequests` e `Settings -> Secrets`. |
-| `PSTER-03` |       **P1**        | **Project Policy & Guardrails** (Policy Gate, Peer Guard & Governança Crítica)   | Estende `ManagedPolicy`, orquestração multi-agente/peer links e aprovações nativas.      |
+| `PSTER-02` |    **Concluído**    | **Secrets & Vault** (Env Vars, API Keys, CLI Vault, Secret Shield, Managed Sudo) | Entregue no PR #3 (`feat/secrets-vault`).                                                |
+| `PSTER-03` |  **P1 (Próximo)**   | **Project Policy & Guardrails** (Policy Gate, Peer Guard & Governança Crítica)   | Estende `ManagedPolicy`, orquestração multi-agente/peer links e aprovações nativas.      |
 | `PSTER-04` |       **P1**        | **Global Rules (`~/.agents/AGENTS.md` Sync)**                                    | Novo serviço de sync + seção dedicada em `Settings`.                                     |
 | `PSTER-05` |       **P2**        | **AI Memory (Akita)**                                                            | Provider plugável + painel na sidebar direita + auto-link multi-root/remoto.             |
 | `PSTER-06` |       **P2**        | **Universal Auto-Compact & Startup Status**                                      | Unifica `autoCompactThreshold` e `startupPhase` já parciais nos adapters/client-runtime. |
@@ -47,37 +47,20 @@ Ao transformar itens deste backlog em planos e PRs (via branch isolada a partir 
   - Suite completa de MCP tools (`t3_worktree_status`, `t3_worktree_handoff`, `t3_worktree_add_repo`, `t3_worktree_remove_repo`, `t3_worktree_rename_branch`), inclusive funcionando durante turnos ativos ACP/Antigravity.
 - **Opcional futuro (só se sentir falta):** _Project Groups_ na sidebar para agrupar projetos independentes sob uma única entrada visual.
 
----
-
-## P0 — Prioridade Máxima (Próximo)
-
 ### `PSTER-02` — Secrets & Vault (Env Vars, API Keys, CLI Vault, Secret Shield & Managed Sudo)
 
-- **Objetivo:** Permitir salvar e gerenciar **variáveis de ambiente**, **chaves de API**, **conexões CLI** e credenciais privilegiadas (`sudo`) de forma cifrada e segura no T3 Code, para que agentes consigam executar tarefas reais sem nunca ler ou vazar valores brutos.
-- **O que o T3 Code já oferece como fundação:**
-  - [ServerSecretStore.ts](apps/server/src/auth/ServerSecretStore.ts): diretório `0o700` com escrita atômica.
-  - [SecretResolver.ts](packages/secret-provider-core/src/server/SecretResolver.ts) e [SecretsSettings.tsx](apps/web/src/components/settings/SecretsSettings.tsx): arquitetura plugável de Secret Providers (hoje `1Password`) e UI em `Settings -> Secrets` já preparada para ambientes remotos.
-  - [SecretRequests.ts](apps/server/src/secrets/SecretRequests.ts): cards interativos multi-surface (Web, Desktop, Mobile) e entrega sem vazar no transcript (`secret-ref:` e arquivo `0o600`).
-  - `apps/server/src/cli` + `apps/server/src/mcp/toolkits`: CLI nativo `t3` e MCP autenticado por thread.
-- **Entrega em fases:**
-  - **Fase 1 — Core Vault (Env Vars + API Keys + CLI Vault):**
-    1. **Vault cifrado no servidor:** criptografia em repouso (`AES-256-GCM`) sobre `ServerSecretStore`, com chave mestra protegida no keychain do SO no desktop e fallback seguro (`0o600` / env) para servidores remotos/headless. Exposto também como driver nativo `local_vault` no `SecretResolver` do T3.
-    2. **Env Vars com escopo:** precedência **Global → Projeto → Pasta/Sub-repo** (essencial para projetos multi-root como `bidchex-repos`), ações em lote e **importação em massa de `.env`**.
-    3. **Conexões CLI (CLI Vault):** perfis prontos para CLIs de cloud/SaaS (`aws`, `gh`, `gcloud`, `sentry`, `twilio`, `stripe`, `eas`, `vercel`, `supabase`, `kubectl`, `docker`, etc.) + **CLIs customizados**. Execução via `t3 cli <perfil> -- <args>` e `t3 secrets run -- <cmd>`, injetando credenciais apenas no processo filho e aplicando scrubbing de saída para não vazar tokens ao agente.
-    4. **Chaves de API (API Keys Gateway):** cadastro de chaves por escopo e execução HTTP autenticada (`t3 http` / proxy loopback / MCP tool) onde o servidor T3 injeta headers/auth sem nunca entregar a chave bruta ao modelo.
-    5. **Descoberta para agentes & UI unificada:** MCP tools de leitura segura (somente nomes/escopos/perfis disponíveis, nunca valores) + abas unificadas dentro de `Settings -> Secrets` (Web, Desktop, remoto).
-  - **Fase 2 — Proteção Ativa (`Agent Secret Shield` & `Managed Sudo`):**
-    1. **Agent Secret Shield:**
-       - **Scrubbing unificado (`EnvSanitizationTier`):** sanitização consistente de variáveis/outputs em PTYs, hooks, agentes e CLI Vault.
-       - **Proteção de arquivos sensíveis:** impedir leitura/cópia/movimentação/deleção/symlink de `.env`, chaves SSH e arquivos protegidos (modo _Soft + Scrub_ e isolamento mais forte no SO quando disponível), com pedido de aprovação humana via card nativo do T3 (Web/Desktop/Mobile).
-    2. **Managed Sudo:** estender o fluxo de `request_secret` (`delivery: "file"`) com cofre cifrado de sessão (zeroize em memória), classificador de risco de comandos (`SudoCommandClass`), regras temporárias/uso único por projeto e aprovação humana.
-  - **Fase 3 — Grants & Audit Log do Vault:**
-    - Grants single-use com TTL para uso de segredos/perfis sensíveis, confirmação reforçada para alterar/exportar segredos e painel ao vivo de **Vault & CLI Audit Logs** em Settings.
-- **Superfícies:** `packages/contracts`, `packages/secret-provider-core`, `apps/server/src/{secrets,auth,cli,mcp}`, `packages/client-runtime`, `apps/web` (`Settings -> Secrets` + cards de aprovação), `apps/desktop`, `apps/mobile` e `apps/mobile-nitro`.
+- **Status:** Concluído e mergeado em `pster-main` (Draft PR #3: `feat/secrets-vault`).
+- **Entregue:**
+  - Cofre cifrado AES-256-GCM sobre `ServerSecretStore` (`0600` local key + `T3CODE_VAULT_MASTER_KEY` para servidores remotos/headless) + driver nativo `local_vault` (`vault://...`) no `SecretResolver`.
+  - Variáveis de ambiente com precedência `global -> project -> folder` (normalizando worktrees para o repo pai via `TaskFolderStore`) e importação em massa de `.env`.
+  - API Keys Gateway (`bearer`, `header`, `basic`, `query`) com host allowlist, redirects manuais e scrubbing de corpo, headers e mensagens de erro.
+  - CLI Vault com 12 presets (`aws`, `gh`, `gcloud`, `sentry`, `twilio`, `stripe`, `eas`, `vercel`, `supabase`, `kubectl`, `docker`, `custom`), `runWithSecrets`, `spawn(shell: false)`, subcommand allowlist e scrubbing de stdout/stderr.
+  - Agent Secret Shield (`off`/`soft_scrub`/`strict`, `EnvSanitizationTier`, proteção de `.env`, SSH keys, arquivos do vault e symlinks), Managed Sudo em RAM com TTL e classificador bloqueando shells/destrutivos, Grants temporários e Audit Log com cadeia SHA-256 verificável.
+  - CLI `t3` (`vault`, `secrets`, `cli`, `http`, `sudo`), 5 MCP tools (`t3_vault_*`), UI completa em `Settings -> Secrets` e catálogos i18n atualizados.
 
 ---
 
-## P1 — Governança e Produtividade de Agentes
+## P1 — Governança e Produtividade de Agentes (Próximo)
 
 ### `PSTER-03` — Project Policy & Guardrails (Policy Gate, Peer Guard & Governança Crítica)
 
