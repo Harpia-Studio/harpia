@@ -1,19 +1,19 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage, findErrorTraceId } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, findErrorTraceId } from "@harpia/client-runtime/errors";
 import {
   hostRequestObservedLabel,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
   verifiedHostRequestCode,
   type HostRequestDecision,
-} from "@t3tools/client-runtime/relay";
+} from "@harpia/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
+} from "@harpia/client-runtime/state/runtime";
+import type { EnvironmentId } from "@harpia/contracts";
+import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@harpia/contracts/relay";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
@@ -172,7 +172,7 @@ function HostRequestRows() {
               {muted(
                 "reported",
                 m(
-                  msg`Reported: ${{ platform }} ${{ arch }}, ${{ product: "T3 Code" }} ${{ version }}`,
+                  msg`Reported: ${{ platform }} ${{ arch }}, ${{ product: "Harpia" }} ${{ version }}`,
                 ),
               )}
               {observed ? muted("observed", m(msg`Seen from ${{ observed }}`)) : null}
@@ -294,7 +294,7 @@ Trace ID: ${{ traceId }}`)
     const confirmed = await confirmAlert({
       title: mNow(msg("Deregister server?")),
       message: mNow(
-        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
+        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "Harpia Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
       ),
       confirmTitle: mNow(msg("Deregister")),
       destructive: true,
@@ -319,7 +319,7 @@ Trace ID: ${{ traceId }}`)
     rows.push(
       <ClerkRow
         key="error"
-        title={m(msg`Could not load ${{ product: "T3 Connect" }} environments`)}
+        title={m(msg`Could not load ${{ product: "Harpia Connect" }} environments`)}
         subtitle={environmentsState.error}
       />,
     );
@@ -348,7 +348,7 @@ Trace ID: ${{ traceId }}`)
         key="empty"
         title={m(msg("No servers registered"))}
         subtitle={m(
-          msg`Link a server from its local Settings to reach it through ${{ product: "T3 Connect" }}.`,
+          msg`Link a server from its local Settings to reach it through ${{ product: "Harpia Connect" }}.`,
         )}
       />,
     );
@@ -466,7 +466,7 @@ function ClerkRow(props: {
 
 let connectPage: ViewController | undefined;
 
-/** Opens apps/mobile's T3 Account sheet. The T3 Connect page's React root is made once and reused. */
+/** Opens apps/mobile's Harpia Account sheet. The Harpia Connect page's React root is made once and reused. */
 export function openAccount(): void {
   if (connectPage === undefined) {
     connectPage = new ViewController();

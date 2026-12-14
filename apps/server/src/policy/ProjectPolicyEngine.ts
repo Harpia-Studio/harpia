@@ -4,7 +4,7 @@ import type {
   PolicyActor,
   PolicyDecision,
   PolicyRule,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 
 export const DEFAULT_PEER_GUARD_CONFIG: PeerGuardConfig = {
   enabled: true,

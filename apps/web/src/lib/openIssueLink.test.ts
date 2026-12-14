@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId } from "@harpia/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({ openIssue: vi.fn() }));

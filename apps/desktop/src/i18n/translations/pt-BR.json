@@ -1,5 +1,5 @@
 {
-  "eb8939d7f18bd058": "O T3 Code não conseguiu iniciar",
+  "bcbc7a8ea8ec9aa2": "Harpia failed to start",
   "eb7a98801da6a8d7": "Este T3 home não está disponível",
   "a296e790f9a214aa": ["Mudar para ", ["requestedApp"], "?"],
   "0ce4afa127b42905": [
@@ -18,28 +18,24 @@
     ["requestedApp"],
     " manualmente para continuar."
   ],
-  "64e0499bb84f2dbc": "Digite a URL raiz de um servidor de desenvolvimento do T3 Code ativo neste dispositivo, na sua rede local ou na sua tailnet.",
+  "116b37fa655c2e53": "Enter the root URL of a running Harpia development server on this device, your LAN or your tailnet.",
   "be9c862bf6362cf6": "Digite o caminho completo de uma pasta de compilação com index.html.",
   "2fcf62b16083c240": "Não foi possível salvar a preferência da interface",
   "e65bbe9fcd576a10": "OK",
   "0d4569fb5cff90e0": "Verificando se há uma versão mais recente…",
   "be924a534cb8ecc5": ["A versão ", ["version"], " está disponível. Ela pode conter uma correção."],
   "72dea87608e4858d": ["Atualizar para ", ["version"]],
-  "f5d6ce2d99bfd656": [
-    "Baixando ",
-    ["version"],
-    ". O T3 Code reinicia quando o download terminar."
-  ],
-  "0bd4046617777107": [
-    "Baixando ",
+  "3cb232230774f4fb": ["Downloading ", ["version"], ". Harpia restarts when the download is done."],
+  "75ff615bb34618b3": [
+    "Downloading ",
     ["version"],
     " (",
     ["percent"],
-    "%). O T3 Code reinicia quando o download terminar."
+    "%). Harpia restarts when the download is done."
   ],
   "542df728e6d87def": "Confira se há atualizações na página de versões.",
   "c53bda742e62e95f": "Abrir versões",
-  "d9798df2bfdb7606": "A política gerenciada da sua organização impediu o T3 Code de iniciar. Envie os detalhes abaixo para o administrador de TI.",
+  "6a02ba3fa265ca81": "Your organization's managed policy stopped Harpia from starting. Send the details below to your IT administrator.",
   "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
   "62a8aa1542bf5745": [
     "Version ",
@@ -51,59 +47,59 @@
   "2a1bb6d6e945a5e9": "Copiar detalhes",
   "36376190a4b2e0fa": "Sair",
   "8ac85f6f6b935f15": "O servidor não gerou saída.",
-  "1b72f23fba113a64": "Esta versão do T3 Code não é compatível com o histórico de migrações do banco de dados. Use a versão que gravou dados nele pela última vez ou instale uma atualização compatível.",
+  "065b0a5d37b2a663": "This version of Harpia does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
   "4f12f349194f1c68": "O backend do WSL continua indisponível",
-  "1f0546c43b56fda7": "O T3 Code vai usar o backend do Windows nesta execução e tentar o WSL de novo na próxima vez que o app iniciar.",
+  "cb62e480f60da446": "Harpia will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
-  "c3833e8fb4e7d79b": "Usando o backend do Windows para que o T3 Code possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro do WSL for corrigida.",
-  "f2fcf18e12c0e62e": "Outro servidor do T3 Code, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `--base-dir` com o T3 home do serviço em cada comando. Depois, reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
-  "f8a451b31416092a": [
-    "O serviço em segundo plano do T3 Code está usando este T3 home (PID ",
+  "7fc07aafd86a2874": "Falling back to the Windows backend so Harpia can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
+  "5ff80a4850460cbe": "Another Harpia server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server.",
+  "f61c865679c31b7b": [
+    "The Harpia background service is using this T3 home (PID ",
     ["pid"],
-    ", porta ",
+    ", port ",
     ["port"],
-    ", versão ",
+    ", version ",
     ["version"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server."
   ],
-  "d330689bf4d09b3c": [
-    "O serviço em segundo plano do T3 Code está usando este T3 home (PID ",
+  "9c1c9105c30d5efd": [
+    "The Harpia background service is using this T3 home (PID ",
     ["pid"],
-    ", porta ",
+    ", port ",
     ["port"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server."
   ],
-  "57a607f86f2e172e": [
-    "Outro servidor do T3 Code (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este T3 home (PID ",
+  "2bd50a42bc5b3695": [
+    "Another Harpia server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID ",
     ["pid"],
-    ", porta ",
+    ", port ",
     ["port"],
-    ", versão ",
+    ", version ",
     ["version"],
-    "). Se um app do T3 Code em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). If a Harpia app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server."
   ],
-  "ced465c680b76749": [
-    "Outro servidor do T3 Code (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este T3 home (PID ",
+  "a62e280af54e9a5a": [
+    "Another Harpia server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID ",
     ["pid"],
-    ", porta ",
+    ", port ",
     ["port"],
-    "). Se um app do T3 Code em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). If a Harpia app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server."
   ],
   "90ccaf218f2b1927": "Configurar Gravação de Tela",
   "bec9cd92b8557fb9": "Configurar Acessibilidade",
   "b4083a48aa3b4572": "Configurar Acesso Total ao Disco",
   "399c67c8d01fcfa7": "Fechar o assistente de permissões",
-  "66f4021184b218f3": "↑ Arraste o T3 Code para a lista acima",
-  "0ba0dfc92fae4ea6": "Arraste o T3 Code para os Ajustes do Sistema ou clique para mostrar no Finder",
+  "58f37ce0de9e2e04": "↑ Drag Harpia into the list above",
+  "a6af825d7d9987b3": "Drag Harpia to System Settings, or click to reveal in Finder",
   "8930286b4c6e67d8": "Nenhuma autoridade confiável emitiu este certificado.",
   "fafa28a9a0c86ad8": "Este certificado não é para este endereço.",
   "534feb3050ddeb82": "Este certificado expirou ou ainda não é válido.",
   "b5c3a0e2519a5be0": [["origin"], " quer usar sua câmera e seu microfone"],
   "b1ae3d5ae4066f18": [["origin"], " quer usar seu microfone"],
   "fae6dfa023d0a4a4": [["origin"], " quer usar sua câmera"],
-  "30a8ef3bc97aaaae": "O macOS impediu o T3 Code de usar sua câmera e seu microfone",
-  "124158efd50f261b": "O macOS impediu o T3 Code de usar seu microfone",
-  "f000bce73720651f": "O macOS impediu o T3 Code de usar sua câmera",
+  "f31de48aa39fc569": "macOS blocked Harpia from using your camera and microphone",
+  "b49b3b0012527f33": "macOS blocked Harpia from using your microphone",
+  "8558570c19710a58": "macOS blocked Harpia from using your camera",
   "c345d00924a92be1": "Abrir",
   "7fbe6d61df6b59b8": ["Abrir este link ", ["protocol"], "?"],
   "e2bde7802b0fb8b2": ["Uma página no navegador quer abrir outro aplicativo:\n\n", ["url"]],
@@ -115,7 +111,7 @@
   "b6885e2f5a4dda1a": ["Impressão digital: ", ["fingerprint"]],
   "adb80c5e0028772a": "Confie nele só se você souber que este certificado pertence ao site. Limpar os cookies deste perfil do navegador faz com que ele seja esquecido.",
   "08b5d738539b7463": ["Não foi possível confiar no certificado de ", ["host"]],
-  "ee00a5e4bf95c9bf": "O T3 Code não conseguiu salvar esta aprovação, então a página continua bloqueada. Verifique se o disco não está cheio e se a pasta de dados permite gravação e tente novamente.",
+  "96442d7b12cefa2e": "Harpia could not save this approval, so the page stays blocked. Check that the disk is not full and its data folder is writable, then try again.",
   "68efd8afc5acda41": "Permitir",
   "b99b41c2bbd45a69": "Bloquear",
   "50f30c68d9047924": [["origin"], " quer saber sua localização"],
@@ -123,7 +119,7 @@
     ["origin"],
     " quer ver textos e imagens copiados para a área de transferência"
   ],
-  "3e5d36d1fd7f2bf4": "Permita o T3 Code em Ajustes do Sistema › Privacidade e Segurança e reinicie o T3 Code.",
+  "d9fe53e9881735ed": "Allow Harpia in System Settings › Privacy & Security, then restart Harpia.",
   "3dc72d36f773ee32": "Sair",
   "21da1557b49dac2b": "Permanecer",
   "91e43e48467582a4": "Sair desta página?",
@@ -213,12 +209,12 @@
   "212f81a832f97856": "Trazer tudo para a frente",
   "b6cdad5a66a21f36": "Ajuda",
   "cfbdf75fdb0c8102": "Interface personalizada",
-  "a2177e063575e325": "O T3 Code carregará esta interface ao iniciar. Você pode voltar à anterior em Exibir.",
+  "afc013f6af7d8112": "Harpia will load this frontend at startup. Switch back anytime from View.",
   "8186594f19285dea": "URL do servidor de desenvolvimento ou pasta de compilação",
   "d0e24bc088b596e9": "Procurar…",
   "823f1de841139edb": "Use apenas código em que você confia.",
   "bcc8af7701664bbc": "Esta interface e futuras alterações podem acessar seus ambientes conectados e executar comandos com suas permissões.",
-  "913be9aaf7c9ef7c": "Use por sua conta e risco. A responsabilidade da T3 Tools é limitada.",
+  "559071cb414c6e65": "Use at your own risk. Harpia Studio’s liability is limited.",
   "5b9857a9cd0e7a6f": "Termos de Serviço",
   "da5fddb339325f89": "Guia de interfaces personalizadas",
   "cb27bf7770f47446": "Confiar e usar",

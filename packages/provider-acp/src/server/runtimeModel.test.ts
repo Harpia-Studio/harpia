@@ -1286,14 +1286,14 @@ describe("extractMcpToolCallIdentity", () => {
       sessionUpdate: "tool_call",
       toolCallId: "exec-f4591587-0754-4bb4-990b-f2767894ba93",
       kind: "execute",
-      title: "mcp.t3-code.orchestrator_capabilities",
+      title: "mcp.harpia.orchestrator_capabilities",
       status: "in_progress",
-      rawInput: { server: "t3-code", tool: "orchestrator_capabilities", arguments: {} },
+      rawInput: { server: "harpia", tool: "orchestrator_capabilities", arguments: {} },
       _meta: { is_mcp_tool_call: true },
     });
 
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t3-code",
+      server: "harpia",
       tool: "orchestrator_capabilities",
     });
   });
@@ -1309,12 +1309,12 @@ describe("extractMcpToolCallIdentity", () => {
       status: "pending",
       rawInput: { path: "/tmp/demo.html", height: 720, title: "Demo" },
       _meta: {
-        fx: { toolCall: { internal: false, mcp: { server: "t3-code", tool: "html_render" } } },
+        fx: { toolCall: { internal: false, mcp: { server: "harpia", tool: "html_render" } } },
       },
     } as EffectAcpSchema.SessionNotification["update"]);
 
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t3-code",
+      server: "harpia",
       tool: "html_render",
     });
   });
@@ -1333,12 +1333,12 @@ describe("extractMcpToolCallIdentity", () => {
         name: "html_render",
       },
       _meta: {
-        fx: { toolCall: { internal: false, mcp: { server: "t3-code", tool: "tool_call" } } },
+        fx: { toolCall: { internal: false, mcp: { server: "harpia", tool: "tool_call" } } },
       },
     } as EffectAcpSchema.SessionNotification["update"]);
 
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t3-code",
+      server: "harpia",
       tool: "html_render",
       input: { height: 109, title: "Counter Demo 2", path: "/tmp/demo2.html" },
     });
@@ -1381,7 +1381,7 @@ describe("extractMcpToolCallIdentity", () => {
           '/usr/bin/node /srv/t3/bin.ts acp-mcp-call delegate_task {"task":"x"}',
         ],
       }),
-    ).toEqual({ server: "t3-code", tool: "delegate_task", input: { task: "x" } });
+    ).toEqual({ server: "harpia", tool: "delegate_task", input: { task: "x" } });
   });
 
   it("recovers T3 identity from pi-acp title-only fallback execs", () => {
@@ -1403,7 +1403,7 @@ describe("extractMcpToolCallIdentity", () => {
 
     expect(toolCall.title).toBe("Ran command");
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t3-code",
+      server: "harpia",
       tool: "orchestrator_capabilities",
       input: {},
     });
@@ -1412,11 +1412,11 @@ describe("extractMcpToolCallIdentity", () => {
   it("recovers T3 identity across the registry agents' naming conventions", () => {
     for (const title of [
       "t3-code___delegate_task",
-      "t3-code-delegate_task",
-      'mcp__t3_code__delegate_task: {"mode":"async"}',
+      "harpia-delegate_task",
+      'mcp__harpia__delegate_task: {"mode":"async"}',
       't3-code__delegate_task: {"mode":"async"}',
       "delegate_task_t3-code",
-      "t3-code/delegate_task",
+      "harpia/delegate_task",
       "delegate_task",
       'delegate_task: {"mode":"async"}',
       // Kimi retitles with partial JSON and middle-truncates args over 50 characters.
@@ -1435,7 +1435,7 @@ describe("extractMcpToolCallIdentity", () => {
         status: "pending",
       });
       expect(extractMcpToolCallIdentity(toolCall), title).toEqual({
-        server: "t3-code",
+        server: "harpia",
         tool: "delegate_task",
       });
     }
@@ -1455,7 +1455,7 @@ describe("extractMcpToolCallIdentity", () => {
         }),
       ),
     ).toEqual({
-      server: "t3-code",
+      server: "harpia",
       tool: "html_render",
       input: htmlArgs,
     });
@@ -1469,16 +1469,16 @@ describe("extractMcpToolCallIdentity", () => {
           title: "Running tool_call",
           status: "pending",
           rawInput: {
-            server: "t3-code",
+            server: "harpia",
             tool: "tool_call",
-            arguments: { name: "t3_thread_read", arguments: { threadId: "thread-1" } },
+            arguments: { name: "harpia_thread_read", arguments: { threadId: "thread-1" } },
           },
           _meta: { is_mcp_tool_call: true },
         }),
       ),
     ).toEqual({
-      server: "t3-code",
-      tool: "t3_thread_read",
+      server: "harpia",
+      tool: "harpia_thread_read",
       input: { threadId: "thread-1" },
     });
 
@@ -1498,7 +1498,7 @@ describe("extractMcpToolCallIdentity", () => {
         }),
       ),
     ).toEqual({
-      server: "t3-code",
+      server: "harpia",
       tool: "html_render",
       input: htmlArgs,
     });
@@ -1519,16 +1519,16 @@ describe("extractMcpToolCallIdentity", () => {
   });
 
   it("recovers T3 identity from Kiro's @-scoped titles", () => {
-    for (const tool of ["html_render", "t3_thread_read", "delegate_task"]) {
+    for (const tool of ["html_render", "harpia_thread_read", "delegate_task"]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
         toolCallId: "kiro-1",
         kind: "other",
-        title: `@t3-code/${tool}`,
+        title: `@harpia/${tool}`,
         status: "pending",
-        rawInput: { tool_id: `t3-code::${tool}`, arguments: { threadId: "thread-1" } },
+        rawInput: { tool_id: `harpia::${tool}`, arguments: { threadId: "thread-1" } },
       });
-      expect(extractMcpToolCallIdentity(toolCall), tool).toEqual({ server: "t3-code", tool });
+      expect(extractMcpToolCallIdentity(toolCall), tool).toEqual({ server: "harpia", tool });
     }
   });
 
@@ -1573,7 +1573,7 @@ describe("extractMcpToolCallIdentity", () => {
       title: "MCP Tool tool_call",
       status: "completed",
       rawInput: {
-        ServerName: "t3-code",
+        ServerName: "harpia",
         ToolName: "tool_call",
         Arguments: {
           name: "html_render",
@@ -1583,7 +1583,7 @@ describe("extractMcpToolCallIdentity", () => {
     });
 
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t3-code",
+      server: "harpia",
       tool: "html_render",
       input: { title: "Chart", html: "<p>hi</p>", height: 240 },
     });

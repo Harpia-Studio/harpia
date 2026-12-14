@@ -8,9 +8,9 @@ import {
   type ProviderInstanceId,
   ProviderSetupError,
   type ProviderSetupInput,
-} from "@t3tools/contracts";
-import { resolveCommandPath } from "@t3tools/shared/shell";
-import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
+} from "@harpia/contracts";
+import { resolveCommandPath } from "@harpia/shared/shell";
+import type { VendorCliInstallDriver } from "@harpia/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,7 +30,7 @@ import * as VendorCliInstallation from "./VendorCliInstallation.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
-} from "@t3tools/provider-core/server/instanceEnvironment";
+} from "@harpia/provider-core/server/instanceEnvironment";
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
@@ -58,7 +58,7 @@ export class ProviderInstallation extends Context.Service<
       input: ProviderSetupInput,
     ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
   }
->()("t3/provider/providerInstallation") {}
+>()("harpia/provider/providerInstallation") {}
 
 type InstallationError =
   | AntigravityInstallation.AntigravityInstallationError
@@ -221,7 +221,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         instanceId,
         operation,
         detail:
-          "This instance uses a custom executable. Clear its binary path to manage installation in T3 Code.",
+          "This instance uses a custom executable. Clear its binary path to manage installation in Harpia.",
       });
     // The vendor scripts install into these folders, so their verify step must look there too.
     const env = yield* withVendorCliInstallPath(
@@ -360,7 +360,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         instanceId: input.instanceId,
         operation: "remove-install",
         detail:
-          "T3 Code did not install this CLI, so it cannot remove it. Use the vendor's uninstall steps.",
+          "Harpia did not install this CLI, so it cannot remove it. Use the vendor's uninstall steps.",
       });
     }
     const entries = yield* readEntries(input.instanceId, "remove-install");

@@ -1,5 +1,5 @@
-import { DpopProof, ManagedRelay } from "@t3tools/client-runtime/relay";
-import { RelayMobileClientId } from "@t3tools/contracts/relay";
+import { DpopProof, ManagedRelay } from "@harpia/client-runtime/relay";
+import { RelayMobileClientId } from "@harpia/contracts/relay";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

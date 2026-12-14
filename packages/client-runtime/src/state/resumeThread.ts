@@ -13,7 +13,7 @@ import type {
   RunId,
   RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 
 type Command<Input, E> = (request: {
   readonly environmentId: EnvironmentId;

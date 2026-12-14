@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@harpia/contracts";
 import {
   ProjectId,
   type PullRequestCheck,
@@ -7,14 +7,14 @@ import {
   type PullRequestDetailView,
   type PullRequestReviewThread,
   type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
-} from "@t3tools/shared/composerContextReferences";
+} from "@harpia/shared/composerContextReferences";
 import {
   reviewCommentContextLabel,
   reviewCommentContextRecord,
@@ -346,7 +346,7 @@ describe("fix findings handoff", () => {
   const base = {
     number: 42,
     title: "Add the pull requests page",
-    url: "https://github.com/pingdotgg/t3code/pull/42",
+    url: "https://github.com/pingdotgg/harpia/pull/42",
     headBranch: "feat/page",
     baseBranch: "main",
     state: "open" as const,
@@ -426,7 +426,7 @@ describe("findings that cannot be attached", () => {
   const base = {
     number: 42,
     title: "Add the pull requests page",
-    url: "https://github.com/pingdotgg/t3code/pull/42",
+    url: "https://github.com/pingdotgg/harpia/pull/42",
     headBranch: "feat/page",
     baseBranch: "main",
     state: "open" as const,
@@ -462,7 +462,7 @@ describe("one finding handed over on its own", () => {
   const base = {
     number: 42,
     title: "Add the pull requests page",
-    url: "https://github.com/pingdotgg/t3code/pull/42",
+    url: "https://github.com/pingdotgg/harpia/pull/42",
     headBranch: "feat/page",
     baseBranch: "main",
     state: "open" as const,
@@ -507,7 +507,7 @@ describe("asking about a change rather than working on it", () => {
   const base = {
     number: 42,
     title: "Add the pull requests page",
-    url: "https://github.com/pingdotgg/t3code/pull/42",
+    url: "https://github.com/pingdotgg/harpia/pull/42",
     headBranch: "feat/page",
     baseBranch: "main",
     state: "open" as const,
@@ -544,7 +544,7 @@ describe("asking about a change rather than working on it", () => {
 describe("adding a remark to the chat", () => {
   const pullRequest = {
     number: 42,
-    url: "https://github.com/pingdotgg/t3code/pull/42",
+    url: "https://github.com/pingdotgg/harpia/pull/42",
     reviewThreads: [],
   };
   const remark = (id: string, body: string): PullRequestComment => ({
@@ -569,7 +569,7 @@ describe("adding a remark to the chat", () => {
   });
 
   it("gives a GitHub review summary its link and the line comments it posted", () => {
-    const url = "https://github.com/pingdotgg/t3code/pull/42";
+    const url = "https://github.com/pingdotgg/harpia/pull/42";
     const review: PullRequestComment = {
       ...remark("r9", "One misplaced doc comment inline."),
       kind: "review",
@@ -776,7 +776,7 @@ describe("pull request panel context beside a thread", () => {
     host: "github.com",
     repository: "pingdotgg/t3code",
     number,
-    url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+    url: `https://github.com/pingdotgg/harpia/pull/${number}`,
     source: "manual",
     linkedAt: "2026-09-09T00:00:00Z",
     snapshot: null,
@@ -806,7 +806,7 @@ describe("pull request panel context beside a thread", () => {
       projectId: "proj-a",
       repository: "pingdotgg/t3code",
       number: 10856,
-      url: "https://github.com/pingdotgg/t3code/pull/10856",
+      url: "https://github.com/pingdotgg/harpia/pull/10856",
     },
   };
 
@@ -829,7 +829,7 @@ describe("pull request panel context beside a thread", () => {
       projectId: ProjectId.make("proj-a"),
       repository: "pingdotgg/t3code",
       number,
-      url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+      url: `https://github.com/pingdotgg/harpia/pull/${number}`,
     });
 
     it("opens a linked pull request the legacy field never named, ahead of the branch PR", () => {
@@ -845,7 +845,7 @@ describe("pull request panel context beside a thread", () => {
 
     // regression: a Source PR in a GitHub checkout opened as a GitHub PR "not found"
     it("names the linked pull request's host even when the legacy field names the same one", () => {
-      const url = "https://source.tanstack.com/@pingdotgg/t3code/pull/49038";
+      const url = "https://source.tanstack.com/@pingdotgg/harpia/pull/49038";
       expect(
         threadPullRequestPanelTarget({
           projectId: "proj-a",

@@ -2,10 +2,10 @@
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
-import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
-import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
+} from "@harpia/provider-core/server/orchestrationInstructions";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@harpia/provider-core/server/runtimeInstructions";
+import { SKILL_TRAILING_PUNCTUATION } from "@harpia/shared/composerInlineTokens";
+import { SCRIPT_PUNCTUATION } from "@harpia/shared/markdownLinks";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
@@ -392,7 +392,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     projectTrustChecked = true;
     if (ctx.isProjectTrusted() || process.argv.some((arg) => arg === "--no-approve" || arg === "-na")) return;
     ctx.ui.notify(
-      \`Pi did not load project settings, extensions, skills, prompts, MCP servers or system prompt files for \${ctx.cwd} because the folder is not trusted. To load them, run the configured Pi binary there with the same PI_CODING_AGENT_DIR (if set), trust the folder or its parent with /trust, then start a new thread in that same worktree. To trust every project, add --approve to Pi's launch arguments in T3 Code settings; to keep them off without this notice, add --no-approve.\`,
+      \`Pi did not load project settings, extensions, skills, prompts, MCP servers or system prompt files for \${ctx.cwd} because the folder is not trusted. To load them, run the configured Pi binary there with the same PI_CODING_AGENT_DIR (if set), trust the folder or its parent with /trust, then start a new thread in that same worktree. To trust every project, add --approve to Pi's launch arguments in Harpia settings; to keep them off without this notice, add --no-approve.\`,
       "warning",
     );
   });
@@ -437,7 +437,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Only a tier the active model offers is sent; Standard sends none.
   let serviceTier: string | undefined;
   pi.registerCommand(SERVICE_TIER_COMMAND, {
-    description: "Set the service tier T3 Code sends with provider requests",
+    description: "Set the service tier Harpia sends with provider requests",
     handler: async (args) => {
       serviceTier = args.trim() || undefined;
     },
@@ -472,7 +472,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (event.reason === "reload") invalidateCompaction(undefined, ctx);
   });
   pi.registerCommand(COMPACTION_POINT_COMMAND, {
-    description: "Report where Pi compacts, for T3 Code's background compaction",
+    description: "Report where Pi compacts, for Harpia's background compaction",
     handler: async (args, ctx) => {
       reportsCompactionPoint = args.trim() !== "off";
       if (reportsCompactionPoint) reportCompactionPoint(ctx.model, ctx);
@@ -496,7 +496,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
   let preparedCompaction: PreparedCompaction | undefined;
   pi.registerCommand(PREPARED_COMPACTION_COMMAND, {
-    description: "Hand Pi a compaction T3 Code prepared on a copy of this session",
+    description: "Hand Pi a compaction Harpia prepared on a copy of this session",
     handler: async (args) => {
       const encoded = args.trim();
       preparedCompaction = encoded
@@ -656,7 +656,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       { signal: ctx.signal },
     );
     if (!approved) {
-      return { block: true, reason: \`\${event.toolName} was declined in T3 Code.\` };
+      return { block: true, reason: \`\${event.toolName} was declined in Harpia.\` };
     }
   });
 
@@ -665,7 +665,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   if (endpoint === undefined || token === undefined) {
     pi.on("session_start", async (_event, ctx) => {
       ctx.ui.notify(
-        "t3-code MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing.",
+        "harpia MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing.",
         "warning",
       );
     });
@@ -676,7 +676,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // bridge as the credential owner: mcp.json overrides native registrations.
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
   const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
-  const ALIAS_PREFIX = "mcp__t3_code__";
+  const ALIAS_PREFIX = "mcp__harpia__";
   let deferOptionalTools = supportsExposure;
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
   // An alias follows its public tool: gone when --exclude-tools removed it,
@@ -686,8 +686,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     registered: ReadonlySet<string>,
     active: ReadonlyArray<string>,
   ) =>
-    registered.has("mcp__t3-code__" + name) &&
-    (isDeferred(name) || active.includes("mcp__t3-code__" + name));
+    registered.has("mcp__harpia__" + name) &&
+    (isDeferred(name) || active.includes("mcp__harpia__" + name));
   let catalog: ReadonlyArray<McpTool> = [];
 
   const client = createMcpClient(endpoint, token);
@@ -697,7 +697,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     // Preserve public names for saved loadouts and tool selectors. The alias,
     // Pi's own MCP name for T3, reserves it against Pi's configured MCP servers.
     // model-only keeps it out of codemode; it hides its own declaration.
-    const prefixes = supportsExposure ? ["mcp__t3-code__", ALIAS_PREFIX] : ["mcp__t3-code__"];
+    const prefixes = supportsExposure ? ["mcp__harpia__", ALIAS_PREFIX] : ["mcp__harpia__"];
     readOnlyMcpTools.clear();
     for (const tool of catalog) {
       const name = tool.name;
@@ -712,7 +712,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
           // Pi records active declarations in the transcript even when hidden, and
           // estimates context from them. The model sees only the public schema;
           // T3's server still validates the arguments.
-          description: isAlias ? "Same as mcp__t3-code__" + name + "." : (tool.description ?? name),
+          description: isAlias ? "Same as mcp__harpia__" + name + "." : (tool.description ?? name),
           parameters: jsonSchemaToTypebox(isAlias ? { type: "object" } : tool.inputSchema),
           ...(supportsExposure ? { outputSchema: mcpOutputSchema(tool) } : {}),
           ...(supportsExposure ? { exposure } : {}),
@@ -732,12 +732,12 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
             );
             const content = mcpModelContent(result);
             if (isMcpToolError(result) && !content.some((part) => part.type === "text" && part.text.length > 0)) {
-              content.push({ type: "text", text: "MCP tool t3-code/" + name + " returned an error" });
+              content.push({ type: "text", text: "MCP tool harpia/" + name + " returned an error" });
             }
             return {
               content,
               structuredContent: mcpScriptResult(result),
-              details: { server: "t3-code", tool: name },
+              details: { server: "harpia", tool: name },
               ...(isMcpToolError(result) ? { isError: true } : {}),
             };
           },
@@ -780,7 +780,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const eagerSchemas = ctx.model?.api === "openai-completions";
     const required = [
       ...(hasToolSearch ? ["tool_search"] : []),
-      ...(eagerSchemas ? catalog.map((tool) => "mcp__t3-code__" + tool.name) : []),
+      ...(eagerSchemas ? catalog.map((tool) => "mcp__harpia__" + tool.name) : []),
     ];
     const current = pi.getActiveTools();
     const missing = required.filter((name) => !current.includes(name));
@@ -795,7 +795,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const aliases = catalog
       .filter((tool) => registered.has(ALIAS_PREFIX + tool.name) &&
         followsPublicTool(tool.name, registered, loaded) &&
-        (!loaded.includes("mcp__t3-code__" + tool.name) ||
+        (!loaded.includes("mcp__harpia__" + tool.name) ||
           (!eagerSchemas && isDeferred(tool.name) && loaded.includes(ALIAS_PREFIX + tool.name))))
       .map((tool) => ALIAS_PREFIX + tool.name);
     const kept = loaded.filter((name) => !name.startsWith(ALIAS_PREFIX) || aliases.includes(name));
@@ -811,7 +811,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     let renamed = false;
     const content = message.content.map((part) => {
       if (part.type !== "toolCall" || !part.name.startsWith(ALIAS_PREFIX)) return part;
-      const publicName = "mcp__t3-code__" + part.name.slice(ALIAS_PREFIX.length);
+      const publicName = "mcp__harpia__" + part.name.slice(ALIAS_PREFIX.length);
       if (!active.includes(publicName)) return part;
       renamed = true;
       return { ...part, name: publicName };
@@ -828,7 +828,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       await ensureStarted();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      ctx.ui.notify(\`t3-code MCP unavailable: \${message}\`, "warning");
+      ctx.ui.notify(\`harpia MCP unavailable: \${message}\`, "warning");
     }
   });
 
@@ -839,7 +839,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.
-      sections.t3_code_orchestration = instructions;
+      sections.harpia_orchestration = instructions;
       return undefined;
     }
     return { systemPrompt: event.systemPrompt + "\\n\\n" + instructions };

@@ -1,24 +1,24 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
-} from "@t3tools/client-runtime/queued-run-edit";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@harpia/client-runtime/queued-run-edit";
+import { scopeThreadRef } from "@harpia/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+} from "@harpia/client-runtime/state/runtime";
+import { queuedRunMoves } from "@harpia/client-runtime/state/thread-workflows";
+import { resolveUserMessagePresentation } from "@harpia/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type EnvironmentId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
@@ -111,8 +111,8 @@ function QueuedRunSender(props: {
             icon: "bubble.left.and.bubble.right" as const,
             label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent`,
           }
-        : attribution === "t3code"
-          ? { icon: null, label: gt`Sent by T3 Code` }
+        : attribution === "harpia"
+          ? { icon: null, label: gt`Sent by Harpia` }
           : null;
   if (sender === null) return null;
   return (
@@ -171,7 +171,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
   useEffect(() => {
     if (queuedRuns.length > 0) {
       hadQueuedRuns.current = true;

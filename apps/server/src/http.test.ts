@@ -34,18 +34,18 @@ import {
   injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
-} from "@t3tools/shared/mcpApp";
+} from "@harpia/shared/mcpApp";
 import {
   AuthOrchestrationOperateScope,
   AuthSessionId,
   ORCHESTRATION_PROTOCOL_HEADER,
-} from "@t3tools/contracts";
-import { layerOtlpSerialization } from "@t3tools/shared/observability";
+} from "@harpia/contracts";
+import { layerOtlpSerialization } from "@harpia/shared/observability";
 import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
-} from "@t3tools/shared/desktopReadinessProof";
-import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
+} from "@harpia/shared/desktopReadinessProof";
+import { FILE_PREVIEW_SCROLL_SCRIPT } from "@harpia/shared/htmlRender";
 
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -168,7 +168,7 @@ describe("browser API CORS", () => {
         new Request("https://backend.example/api/environment", {
           method: "OPTIONS",
           headers: {
-            origin: "https://app.t3.codes",
+            origin: "https://app.getharpia.dev",
             "access-control-request-method": "GET",
             "access-control-request-headers": [
               ORCHESTRATION_PROTOCOL_HEADER,
@@ -196,7 +196,7 @@ describe("browser API CORS", () => {
       const getResponse = await handler(
         new Request("https://backend.example/api/environment", {
           method: "GET",
-          headers: { origin: "https://app.t3.codes" },
+          headers: { origin: "https://app.getharpia.dev" },
         }),
       );
       expect(getResponse.headers.get("access-control-expose-headers")?.toLowerCase()).toContain(

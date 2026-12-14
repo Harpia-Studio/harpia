@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- AES-256-GCM and SHA-256 rely on Node's native OpenSSL crypto module.
 import * as NodeCrypto from "node:crypto";
-import { VaultOperationError, type VaultMasterKeyBackend } from "@t3tools/contracts";
+import { VaultOperationError, type VaultMasterKeyBackend } from "@harpia/contracts";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -115,7 +115,7 @@ export const resolveMasterKey = Effect.fn("VaultCrypto.resolveMasterKey")(functi
   secretStore: ServerSecretStore.ServerSecretStore["Service"],
   envKeyRaw?: string,
 ) {
-  const envConfigKey = yield* Config.option(Config.String("T3CODE_VAULT_MASTER_KEY")).pipe(
+  const envConfigKey = yield* Config.option(Config.String("HARPIA_VAULT_MASTER_KEY")).pipe(
     Effect.orElseSucceed(() => Option.none<string>()),
   );
   const rawEnvKey = envKeyRaw ?? Option.getOrUndefined(envConfigKey);
@@ -124,7 +124,7 @@ export const resolveMasterKey = Effect.fn("VaultCrypto.resolveMasterKey")(functi
     if (parsed === null) {
       return yield* new VaultOperationError({
         code: "crypto_error",
-        detail: "T3CODE_VAULT_MASTER_KEY must be a 64-character hex string (32 bytes).",
+        detail: "HARPIA_VAULT_MASTER_KEY must be a 64-character hex string (32 bytes).",
       });
     }
     return { key: parsed, backend: "env_key" } satisfies ResolvedMasterKey;

@@ -1,13 +1,13 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@harpia/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@harpia/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
+import { mapAtomCommandResult, settlePromise } from "@harpia/client-runtime/state/runtime";
+import { scopeProjectRef, scopeThreadRef } from "@harpia/client-runtime/environment";
+import { planProjectRemoval } from "@harpia/client-runtime/state/projects";
+import { type EnvironmentId, type SidebarProjectGroupingMode } from "@harpia/contracts";
 import {
   checkProjectAccess,
   reportProjectFailure,
@@ -26,7 +26,7 @@ import { readLocalApi } from "../../localApi";
 import {
   derivePhysicalProjectKey,
   SCRATCH_PROJECT_TITLE,
-} from "@t3tools/client-runtime/state/project-grouping";
+} from "@harpia/client-runtime/state/project-grouping";
 import {
   PROJECT_GROUPING_MODE_LABELS,
   withProjectGroupingOverride,

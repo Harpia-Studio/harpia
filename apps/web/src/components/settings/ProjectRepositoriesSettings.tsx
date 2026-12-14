@@ -1,20 +1,20 @@
 import {
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
-} from "@t3tools/client-runtime/state/filesystem";
+} from "@harpia/client-runtime/state/filesystem";
 import {
   appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
   getBrowseParentPath,
   suggestedTrackedFolders,
-} from "@t3tools/client-runtime/state/projects";
+} from "@harpia/client-runtime/state/projects";
 import {
   AuthOrchestrationOperateScope,
   PROJECT_TRACKED_FOLDERS_MAX,
   type EnvironmentId,
   type ProjectTrackedFolder,
   type WorkspaceFolderState,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { FolderIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { useId, useState } from "react";

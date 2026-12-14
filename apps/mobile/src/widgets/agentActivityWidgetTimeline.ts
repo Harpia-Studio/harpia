@@ -1,4 +1,4 @@
-import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
+import type { RelayAgentActivityAggregateState } from "@harpia/contracts/relay";
 import { msg, plural, part } from "gt-react-native";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -92,12 +92,12 @@ export function agentActivityWidgetTimeline(
   if (source.kind !== "snapshot" || !source.aggregate) {
     const props: AgentActivityProps = {
       text: agentActivityText(0, resolve),
-      title: "T3 Code",
+      title: "Harpia",
       subtitle:
         source.kind === "signed-out"
-          ? resolve(msg`Sign in to ${{ product: "T3 Connect" }} to see agents`)
+          ? resolve(msg`Sign in to ${{ product: "Harpia Connect" }} to see agents`)
           : source.kind === "unavailable"
-            ? resolve(msg`Couldn't reach ${{ product: "T3 Connect" }}`)
+            ? resolve(msg`Couldn't reach ${{ product: "Harpia Connect" }}`)
             : source.kind === "loading"
               ? resolve(msg("Loading agents…"))
               : resolve(msg("No active agents")),

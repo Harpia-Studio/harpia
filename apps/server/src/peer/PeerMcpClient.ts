@@ -5,7 +5,7 @@ import {
   type ProviderInteractionMode,
   type OrchestrationV2LinkedSender,
   type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -22,7 +22,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
-/** The only MCP protocol version a T3 Code `/mcp` registers. */
+/** The only MCP protocol version a Harpia `/mcp` registers. */
 const PROTOCOL_VERSION = "2025-06-18";
 
 /** A title can be any length; the header carrying it stays well under HTTP header limits. */
@@ -53,7 +53,7 @@ export class PeerMcpClient extends Context.Service<
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
->()("t3/peer/PeerMcpClient") {}
+>()("harpia/peer/PeerMcpClient") {}
 
 const ToolCallResponse = Schema.Struct({
   result: Schema.optional(
@@ -105,7 +105,7 @@ export const transportFailure = {
   gateway: (status: number, toolRequestSent: boolean) =>
     new OrchestratorMcpFailure({
       code: "orchestration_error",
-      message: `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${toolRequestSent ? OUTCOME_UNKNOWN : NOTHING_SENT}`,
+      message: `The linked environment's address answered HTTP ${status} instead of Harpia. That is usually a tunnel or proxy in front of it reporting that Harpia there is down, restarting, or took too long. ${toolRequestSent ? OUTCOME_UNKNOWN : NOTHING_SENT}`,
     }),
 };
 
@@ -206,7 +206,7 @@ const make = Effect.gen(function* () {
           params: {
             protocolVersion: PROTOCOL_VERSION,
             capabilities: {},
-            clientInfo: { name: "t3code-peer", version: "1" },
+            clientInfo: { name: "harpia-peer", version: "1" },
           },
         },
         limitHeader,
@@ -328,7 +328,7 @@ const make = Effect.gen(function* () {
       ).pipe(
         Effect.mapError(
           () =>
-            // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the peer's malformed answer is not relayed to the agent
+            // oxlint-disable-next-line harpia/require-error-cause -- MCP wire failure with no cause field; the peer's malformed answer is not relayed to the agent
             new OrchestratorMcpFailure({
               code: "orchestration_error",
               message: "The linked environment answered in an unexpected shape.",
@@ -367,7 +367,7 @@ const make = Effect.gen(function* () {
         Effect.map(Result.succeed),
         Effect.mapError(
           () =>
-            // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the peer's malformed answer is not relayed to the agent
+            // oxlint-disable-next-line harpia/require-error-cause -- MCP wire failure with no cause field; the peer's malformed answer is not relayed to the agent
             new OrchestratorMcpFailure({
               code: "orchestration_error",
               message:

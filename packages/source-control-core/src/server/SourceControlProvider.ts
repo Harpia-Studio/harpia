@@ -10,7 +10,7 @@ import type {
   SourceControlProviderKind,
   SourceControlRepositoryCloneUrls,
   SourceControlRepositoryVisibility,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 
 export interface SourceControlLinkSubject {
   readonly title: string;
@@ -254,4 +254,4 @@ export class SourceControlProvider extends Context.Service<
       readonly force?: boolean;
     }) => Effect.Effect<void, SourceControlProviderError>;
   }
->()("@t3tools/source-control-core/server/SourceControlProvider") {}
+>()("@harpia/source-control-core/server/SourceControlProvider") {}

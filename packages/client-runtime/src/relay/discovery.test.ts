@@ -1,8 +1,8 @@
-import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION } from "@harpia/contracts";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,
-} from "@t3tools/contracts/relay";
+} from "@harpia/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -498,7 +498,7 @@ describe("RelayEnvironmentDiscovery", () => {
   );
 
   it.effect(
-    "sees a host updated in the background when its T3 Connect registration is unchanged",
+    "sees a host updated in the background when its Harpia Connect registration is unchanged",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness();

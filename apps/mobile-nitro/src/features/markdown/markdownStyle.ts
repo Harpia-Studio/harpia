@@ -1,14 +1,14 @@
 import {
   isMonochromeSourceControlIcon,
   sourceControlClients,
-} from "@t3tools/client-runtime/source-control-clients";
-import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
+} from "@harpia/client-runtime/source-control-clients";
+import { INLINE_CODE_FILE_LINK_REGEX } from "@harpia/shared/markdownLinks";
 import {
   flattenThemeColor,
   isDarkThemeColor,
   themeAccentWithContrast,
   themeColorWithContrast,
-} from "@t3tools/shared/mobileTheme";
+} from "@harpia/shared/mobileTheme";
 
 import { msg } from "gt-i18n";
 

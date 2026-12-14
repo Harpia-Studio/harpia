@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
+import { ProviderInstanceId, RuntimeRequestId } from "@harpia/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { Provider, Story, Thread } from "../Story.ts";

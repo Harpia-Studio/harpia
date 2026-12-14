@@ -1,5 +1,5 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
+import { EnvironmentId, ThreadId } from "@harpia/contracts";
+import { themeColorContrastRatio } from "@harpia/shared/mobileTheme";
 import { describe, expect, it } from "vite-plus/test";
 import {
   mentionedSkills,

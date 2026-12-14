@@ -1,4 +1,4 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@harpia/client-runtime/environment";
 import {
   AuthSourceControlWriteScope,
   EnvironmentId,
@@ -9,7 +9,7 @@ import {
   ThreadIssueLink,
   type ThreadPullRequestLink,
   type VcsRef,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -30,7 +30,7 @@ const state = vi.hoisted(() => ({
   refsAtom: null as unknown,
 }));
 
-// The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
+// The read of harpia.json is a cache: a re-read is the only way to see what is on disk now.
 const t3File = vi.hoisted(() => ({
   disk: "",
   cached: "",
@@ -55,7 +55,7 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (importOrigin
         for (const listener of t3File.listeners) listener();
       };
       const data =
-        relativePath === "t3.json" && contents !== ""
+        relativePath === "harpia.json" && contents !== ""
           ? { relativePath, contents, byteLength: contents.length, truncated: false }
           : null;
       return {

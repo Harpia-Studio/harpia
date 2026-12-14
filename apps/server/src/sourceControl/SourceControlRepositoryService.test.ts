@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@harpia/contracts";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -14,18 +14,18 @@ import {
   GitCommandError,
   SourceControlProviderError,
   type SourceControlCloneRepositoryInput,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import type * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import type * as SourceControlProvider from "@harpia/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "./SourceControlRepositoryService.ts";
 
 const CLONE_URLS = {
-  nameWithOwner: "octocat/t3code",
-  url: "https://github.com/octocat/t3code",
-  sshUrl: "git@github.com:octocat/t3code.git",
+  nameWithOwner: "octocat/harpia",
+  url: "https://github.com/octocat/harpia",
+  sshUrl: "git@github.com:octocat/harpia.git",
 };
 
 function makeProvider(
@@ -146,14 +146,14 @@ it.effect("clones a looked-up repository after creating missing parent directori
       prefix: "t3-source-control-clone-parent-",
     });
     const parent = path.join(temporaryDirectory, "missing", "nested");
-    const destinationPath = path.join(parent, "t3code");
+    const destinationPath = path.join(parent, "harpia");
     const cloneCalls: Array<{ cwd: string; args: ReadonlyArray<string> }> = [];
 
     yield* Effect.gen(function* () {
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
       const result = yield* service.cloneRepository({
         provider: SourceControlProviderKind.make("github"),
-        repository: "octocat/t3code",
+        repository: "octocat/harpia",
         destinationPath,
         protocol: "https",
       });
@@ -166,7 +166,7 @@ it.effect("clones a looked-up repository after creating missing parent directori
       assert.deepStrictEqual(cloneCalls, [
         {
           cwd: parent,
-          args: ["clone", "--progress", "--", CLONE_URLS.url, "t3code"],
+          args: ["clone", "--progress", "--", CLONE_URLS.url, "harpia"],
         },
       ]);
     }).pipe(
@@ -193,16 +193,16 @@ it.effect("reports clone progress from git's stderr and keeps its error text on 
     const parent = yield* fs.makeTempDirectoryScoped({
       prefix: "t3-source-control-clone-progress-",
     });
-    const destinationPath = path.join(parent, "t3code");
+    const destinationPath = path.join(parent, "harpia");
     const progress: Array<{ stage: string; percent: number | null; detail: string | null }> = [];
 
     const stderrLines = [
-      "Cloning into 't3code'...",
+      "Cloning into 'harpia'...",
       "remote: Enumerating objects: 10, done.",
       "Receiving objects:  40% (4/10), 1.00 MiB | 2.00 MiB/s",
       "Receiving objects: 100% (10/10), 2.50 MiB | 2.00 MiB/s, done.",
       "fatal: early EOF",
-      "fatal: unable to access 'https://user:s3c@ret@github.com/octocat/t3code.git/': could not resolve host",
+      "fatal: unable to access 'https://user:s3c@ret@github.com/octocat/harpia.git/': could not resolve host",
     ];
     const error = yield* Effect.gen(function* () {
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
@@ -241,7 +241,7 @@ it.effect("reports clone progress from git's stderr and keeps its error text on 
     ]);
     assert.strictEqual(
       error.detail,
-      "fatal: early EOF fatal: unable to access 'https://github.com/octocat/t3code.git/': could not resolve host",
+      "fatal: early EOF fatal: unable to access 'https://github.com/octocat/harpia.git/': could not resolve host",
     );
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -289,7 +289,7 @@ const cloneInTemporaryDirectory = (
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
       return yield* service.cloneRepository({
         ...input,
-        destinationPath: path.join(parent, "t3code"),
+        destinationPath: path.join(parent, "harpia"),
       });
     }).pipe(Effect.provide(layer({ git }).pipe(Layer.orDie)));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
@@ -301,8 +301,8 @@ it.effect("retries a clone over HTTPS when the SSH login is refused", () =>
       remoteUrl: CLONE_URLS.sshUrl,
     });
 
-    assert.deepStrictEqual(urls, [CLONE_URLS.sshUrl, "https://github.com/octocat/t3code.git"]);
-    assert.strictEqual(result.remoteUrl, "https://github.com/octocat/t3code.git");
+    assert.deepStrictEqual(urls, [CLONE_URLS.sshUrl, "https://github.com/octocat/harpia.git"]);
+    assert.strictEqual(result.remoteUrl, "https://github.com/octocat/harpia.git");
   }),
 );
 
@@ -372,30 +372,30 @@ it.effect("retries a GitHub HTTPS clone over SSH when HTTPS authentication is re
   Effect.gen(function* () {
     const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> = [];
     const result = yield* cloneInTemporaryDirectory(rejectingHttps(calls, false), {
-      remoteUrl: "https://github.com/octocat/t3code.git",
+      remoteUrl: "https://github.com/octocat/harpia.git",
     });
 
     assert.deepStrictEqual(
       calls.map((call) => call.url),
-      ["https://github.com/octocat/t3code.git", "git@github.com:octocat/t3code.git"],
+      ["https://github.com/octocat/harpia.git", "git@github.com:octocat/harpia.git"],
     );
     assert.strictEqual(calls[1]?.env?.SSH_ASKPASS, "");
     assert.strictEqual(calls[1]?.env?.SSH_ASKPASS_REQUIRE, "never");
-    assert.strictEqual(result.remoteUrl, "git@github.com:octocat/t3code.git");
+    assert.strictEqual(result.remoteUrl, "git@github.com:octocat/harpia.git");
   }),
 );
 
 it.effect.each([
   [
     "the caller asked for HTTPS",
-    "https://github.com/octocat/t3code.git",
+    "https://github.com/octocat/harpia.git",
     undefined,
     "https",
     "authentication_failed",
   ],
   [
     "the remote is not GitHub",
-    "https://gitlab.com/octocat/t3code.git",
+    "https://gitlab.com/octocat/harpia.git",
     SourceControlProviderKind.make("github"),
     undefined,
     "authentication_failed",
@@ -432,8 +432,8 @@ it.effect.each([
       token === "abc@secret"
         ? "https://github.com"
         : token === "path-token"
-          ? "https://github.com/octocat/t3code's.git"
-          : "https://github.com/octocat/t3code.git";
+          ? "https://github.com/octocat/harpia's.git"
+          : "https://github.com/octocat/harpia.git";
     const error = yield* Effect.flip(
       cloneInTemporaryDirectory(
         {
@@ -479,12 +479,12 @@ it.effect("strips embedded credentials from the remote URL it reports", () =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-redact-" });
-    const destinationPath = path.join(parent, "t3code");
+    const destinationPath = path.join(parent, "harpia");
     const cloneArgs: Array<ReadonlyArray<string>> = [];
     const result = yield* Effect.gen(function* () {
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
       return yield* service.prepareClone({
-        remoteUrl: "https://user:s3cret@github.com/octocat/t3code.git",
+        remoteUrl: "https://user:s3cret@github.com/octocat/harpia.git",
         destinationPath,
       });
     }).pipe(
@@ -500,8 +500,8 @@ it.effect("strips embedded credentials from the remote URL it reports", () =>
         }),
       ),
     );
-    assert.equal(result.remoteUrl, "https://github.com/octocat/t3code.git");
-    assert.equal(result.cloneUrl, "https://user:s3cret@github.com/octocat/t3code.git");
+    assert.equal(result.remoteUrl, "https://github.com/octocat/harpia.git");
+    assert.equal(result.cloneUrl, "https://user:s3cret@github.com/octocat/harpia.git");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -544,15 +544,15 @@ it.effect("redacts query tokens and userinfo containing '@' from reported URLs",
     yield* Effect.gen(function* () {
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
       const query = yield* service.prepareClone({
-        remoteUrl: "https://github.com/octocat/t3code.git?access_token=s3cret",
+        remoteUrl: "https://github.com/octocat/harpia.git?access_token=s3cret",
         destinationPath: path.join(parent, "a"),
       });
-      assert.equal(query.remoteUrl, "https://github.com/octocat/t3code.git");
+      assert.equal(query.remoteUrl, "https://github.com/octocat/harpia.git");
       const nested = yield* service.prepareClone({
-        remoteUrl: "https://user:pa@rt@github.com/octocat/t3code.git",
+        remoteUrl: "https://user:pa@rt@github.com/octocat/harpia.git",
         destinationPath: path.join(parent, "b"),
       });
-      assert.equal(nested.remoteUrl, "https://github.com/octocat/t3code.git");
+      assert.equal(nested.remoteUrl, "https://github.com/octocat/harpia.git");
     }).pipe(Effect.provide(layer({})));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -562,7 +562,7 @@ it.effect("preserves destination probe failures instead of treating them as miss
     _tag: "PermissionDenied",
     module: "FileSystem",
     method: "exists",
-    pathOrDescriptor: "/restricted/t3code",
+    pathOrDescriptor: "/restricted/harpia",
   });
 
   return Effect.gen(function* () {
@@ -570,7 +570,7 @@ it.effect("preserves destination probe failures instead of treating them as miss
     const error = yield* Effect.flip(
       service.cloneRepository({
         remoteUrl: CLONE_URLS.sshUrl,
-        destinationPath: "/restricted/t3code",
+        destinationPath: "/restricted/harpia",
       }),
     );
 
@@ -597,7 +597,7 @@ it.effect("publishes to the remote name returned by ensureRemote", () => {
     const result = yield* service.publishRepository({
       cwd: "/workspace",
       provider: SourceControlProviderKind.make("github"),
-      repository: "octocat/t3code",
+      repository: "octocat/harpia",
       visibility: "private",
       remoteName: "origin",
       protocol: "ssh",
@@ -650,7 +650,7 @@ it.effect("switches an auto-selected remote to HTTPS when the SSH push is refuse
     const result = yield* service.publishRepository({
       cwd: "/workspace",
       provider: SourceControlProviderKind.make("github"),
-      repository: "octocat/t3code",
+      repository: "octocat/harpia",
       visibility: "private",
     });
 
@@ -694,7 +694,7 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
     const result = yield* service.publishRepository({
       cwd: "/workspace",
       provider: SourceControlProviderKind.make("github"),
-      repository: "octocat/t3code",
+      repository: "octocat/harpia",
       visibility: "private",
       remoteName: "origin",
       protocol: "ssh",

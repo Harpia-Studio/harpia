@@ -3,7 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { mobile, type DeviceProvider } from "@e2e-dev/mobile";
 import { web } from "@e2e-dev/web";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@harpia/shared/HostProcess";
 import { createAgentDeviceClient } from "agent-device";
 import type { E2EConfig } from "e2e";
 import * as Effect from "effect/Effect";
@@ -47,9 +47,9 @@ const resolved = await Effect.gen(function* () {
 }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise);
 
 export const APP_DIR = resolved.appDir;
-/** T3 homes only scenarios use, recreated on every run. `.t3` is gitignored. */
-export const T3_HOME = resolved.home;
-export const MOBILE_T3_HOME = `${T3_HOME}-mobile`;
+/** T3 homes only scenarios use, recreated on every run. `.harpia` is gitignored. */
+export const HARPIA_HOME = resolved.home;
+export const MOBILE_T3_HOME = `${HARPIA_HOME}-mobile`;
 export const MOBILE = resolved.mobile;
 const startApp = resolved.startApp;
 /**
@@ -158,10 +158,10 @@ export default {
         // Lets a scenario put an image on the clipboard for a real keyboard paste.
         permissions: { "clipboard-write": "grant" },
         // Vite answers before the server does; this path is proxied to the server.
-        readyUrl: `http://${LOOPBACK}:{port}/.well-known/t3/environment`,
+        readyUrl: `http://${LOOPBACK}:{port}/.well-known/harpia/environment`,
         command: {
           executable: resolved.node,
-          args: [startApp, "web", T3_HOME, LOOPBACK, "{port}"],
+          args: [startApp, "web", HARPIA_HOME, LOOPBACK, "{port}"],
           cwd: APP_DIR,
           inheritEnv: resolved.inheritEnv,
           startupTimeout: 300_000,
@@ -177,7 +177,7 @@ export default {
         session: "t3-scenarios",
       }),
       app: {
-        bundleId: "com.t3tools.t3code.dev",
+        bundleId: "dev.getharpia.harpia.dev",
         // Metro starts after the server listens, so it answering means both are up.
         readyUrl: `http://127.0.0.1:${MOBILE.metroPort}/status`,
         command: {

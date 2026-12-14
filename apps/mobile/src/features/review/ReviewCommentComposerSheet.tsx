@@ -1,6 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { TextInputWrapper } from "expo-paste-input";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@harpia/contracts";
 import { T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
@@ -61,7 +61,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     attachmentsRef.current = next;
     setAttachments(next);
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases owned image files when the sheet unmounts
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- releases owned image files when the sheet unmounts
   useEffect(() => {
     isMountedRef.current = true;
     return () => {

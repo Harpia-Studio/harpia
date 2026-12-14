@@ -1,7 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { ProjectId, WS_METHODS } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { scopeProjectRef } from "@harpia/client-runtime/environment";
+import { ProjectId, WS_METHODS } from "@harpia/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@harpia/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";

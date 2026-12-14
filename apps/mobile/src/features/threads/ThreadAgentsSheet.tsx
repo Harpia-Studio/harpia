@@ -1,13 +1,13 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
   hasAnyThreadSubagents,
   subagentThreadTarget,
   type SubagentThreadTarget,
   type ThreadSubagentOverviewRow,
-} from "@t3tools/client-runtime/state/thread-subagents";
-import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
+} from "@harpia/client-runtime/state/thread-subagents";
+import type { SubagentWorkflowGroup } from "@harpia/client-runtime/state/subagentRuntime";
 import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
@@ -15,9 +15,9 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ThreadId,
-} from "@t3tools/contracts";
-import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+} from "@harpia/contracts";
+import { deriveSubagentElapsedMs } from "@harpia/shared/orchestrationTiming";
+import { formatDuration } from "@harpia/shared/orchestrationTimingCopy";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";

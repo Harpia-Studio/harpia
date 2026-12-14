@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import
 /**
- * Turns a raw CLIProxyAPI capture of one T3 Code turn into a template in `templates/`. Keeps only
+ * Turns a raw CLIProxyAPI capture of one Harpia turn into a template in `templates/`. Keeps only
  * what run.ts reads, and drops user data. Usage: `pnpm mcp-tool-use:trim-capture
  * <claude|codex> <capture.json> <out.json.gz>`. Read the output before you commit it.
  */
@@ -152,7 +152,7 @@ const trimCodex = (native: Native) => {
   input.push({
     type: "message",
     role: "developer",
-    content: [{ type: "input_text", text: "<t3_code_runtime></t3_code_runtime>" }],
+    content: [{ type: "input_text", text: "<harpia_runtime></harpia_runtime>" }],
   });
   const { reasoning, instructions, text, tool_choice } = native;
   return { reasoning, instructions, text, tool_choice, input };

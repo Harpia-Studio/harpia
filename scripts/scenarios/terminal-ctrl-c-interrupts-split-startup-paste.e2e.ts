@@ -1,10 +1,10 @@
 /// <reference lib="dom" />
-import { DEFAULT_TERMINAL_ID, TERMINAL_WRITE_MAX_LENGTH, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_TERMINAL_ID, TERMINAL_WRITE_MAX_LENGTH, ThreadId } from "@harpia/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const PROBE = String.raw`import { writeFileSync } from "node:fs";
@@ -43,13 +43,13 @@ test(
         .pipe(Effect.andThen(fs.chmod(shell, 0o755))),
     );
     await runPromise(
-      rpcClient(T3_HOME, app.baseUrl ?? "").pipe(
+      rpcClient(HARPIA_HOME, app.baseUrl ?? "").pipe(
         Effect.flatMap((client) =>
           client["terminal.open"]({
             threadId: ThreadId.make(thread.threadId),
             terminalId: DEFAULT_TERMINAL_ID,
             cwd,
-            env: { T3CODE_TERMINAL_SHELL: shell },
+            env: { HARPIA_TERMINAL_SHELL: shell },
           }),
         ),
         Effect.scoped,

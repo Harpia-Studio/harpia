@@ -4,7 +4,7 @@ import type {
   EnvironmentContextRecord,
   PreviewAnnotationPayload,
   ThreadContextRecord,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { useEffect, useState } from "react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
@@ -60,14 +60,14 @@ function clearRetainedContextPayloads(payloads: RetainedContextPayloads): void {
 // Deleted chips keep their payloads until their draft's undo history ends.
 export function useRetainedContextPayloads(draftTargetKey: string): RetainedContextPayloads {
   const [ephemeralPayloads] = useState(createRetainedContextPayloads);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears unnamed composer payloads when the composer unmounts
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- clears unnamed composer payloads when the composer unmounts
   useEffect(
     () => () => {
       clearRetainedContextPayloads(ephemeralPayloads);
     },
     [ephemeralPayloads],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the shown draft in the shared payload cache, which other windows also fill
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- pins the shown draft in the shared payload cache, which other windows also fill
   useEffect(
     () => (draftTargetKey.length > 0 ? markComposerDraftMounted(draftTargetKey) : undefined),
     [draftTargetKey],

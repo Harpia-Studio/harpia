@@ -30,7 +30,7 @@ import {
   RuntimeMode,
   OrchestrationV2LinkedSender,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
@@ -62,20 +62,20 @@ import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
-import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
+import { HTML_RENDER_TOOL_NAME } from "@harpia/shared/htmlRender";
 import {
   compactT3McpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
-} from "@t3tools/shared/toolOutput";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+} from "@harpia/shared/toolOutput";
+import { resolveT3McpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
+import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
 import {
   CODEX_DIRECT_ONLY_T3_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
-} from "@t3tools/provider-core/server/mcpSession";
+} from "@harpia/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
@@ -130,7 +130,7 @@ import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
-import { routineSpan } from "@t3tools/shared/observability";
+import { routineSpan } from "@harpia/shared/observability";
 
 const mcpResourceMetadataUrl = (request: HttpServerRequest.HttpServerRequest) =>
   requestUrl(request).pipe(
@@ -158,7 +158,7 @@ const unauthorized = (input: {
   return HttpServerResponse.jsonUnsafe(
     {
       error: "invalid_mcp_credential",
-      message: "A valid T3 Code MCP credential is required.",
+      message: "A valid Harpia MCP credential is required.",
     },
     {
       status: 401,
@@ -177,7 +177,7 @@ export class McpClientAuthenticator extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<McpInvocationContext.McpInvocationScope | undefined>;
   }
->()("t3/mcp/McpHttpServer/McpClientAuthenticator") {}
+>()("harpia/mcp/McpHttpServer/McpClientAuthenticator") {}
 
 type AuthenticatedHttpEffect = Effect.Effect<
   HttpServerResponse.HttpServerResponse,
@@ -1087,22 +1087,22 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
 const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
   "delegate_task",
   "create_threads",
-  "t3_thread_launch",
-  "t3_thread_send",
-  "t3_thread_send_attachments",
+  "harpia_thread_launch",
+  "harpia_thread_send",
+  "harpia_thread_send_attachments",
   "schedule_task",
   "run_scheduled_task_now",
 ]);
 
 /** Tool actions that hand work over with only a `{ sequence }` result; the input names the thread. */
 const INPUT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
-  t3_queue: new Set(["edit", "promote_to_steer"]),
-  t3_pending_request: new Set(["respond"]),
+  harpia_queue: new Set(["edit", "promote_to_steer"]),
+  harpia_pending_request: new Set(["respond"]),
 };
 
 /** Tool actions that hand work over and name the receiving thread in their result. */
 const RESULT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
-  t3_thread_transfer: new Set(["fork", "merge_back"]),
+  harpia_thread_transfer: new Set(["fork", "merge_back"]),
 };
 
 const hasAction = (
@@ -1665,7 +1665,7 @@ export const layerInProcessMcpServer = McpServer.middleware<{
 
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({
-    name: "T3 Code",
+    name: "Harpia",
     version: packageJson.version,
     path: MCP_HTTP_PATH,
     protocols: mcpProtocols,
@@ -1698,7 +1698,7 @@ export const layerTools = Layer.mergeAll(
 const enabledWhenFallbackClient = {
   protocolVersion: "2025-06-18",
   capabilities: {},
-  clientInfo: { name: "t3-code", version: packageJson.version },
+  clientInfo: { name: "harpia", version: packageJson.version },
 } as const;
 
 const isToolRegistrationEnabled = (
@@ -1748,7 +1748,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
     tool: new McpSchema.Tool({
       name: McpToolExposure.TOOL_CALL,
       description:
-        "Invoke any T3 Code MCP tool by exact name (find schemas with tool_search first).",
+        "Invoke any Harpia MCP tool by exact name (find schemas with tool_search first).",
       inputSchema: {
         type: "object",
         properties: {

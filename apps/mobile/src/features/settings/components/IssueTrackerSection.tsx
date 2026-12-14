@@ -6,14 +6,14 @@ import {
   issueTrackerConnectFailure,
   issueTrackerScopeOptions,
   issueTrackerSummary,
-} from "@t3tools/client-runtime/state/issue-trackers";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+} from "@harpia/client-runtime/state/issue-trackers";
+import { squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   IssueTrackerConnection,
   IssueTrackerConnectionList,
   ProjectId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";

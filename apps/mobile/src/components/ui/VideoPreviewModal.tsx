@@ -1,7 +1,7 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
 import * as Dialog from "./Dialog";
 import { requireNativeModule } from "expo";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react-native";
 import { useEffect, useEffectEvent, useId } from "react";
@@ -69,7 +69,7 @@ function NativeVideoPreview(props: {
     }
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- presents the native fullscreen video and owns its audio session and file lease until cleanup
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- presents the native fullscreen video and owns its audio session and file lease until cleanup
   useEffect(() => {
     const controller = new AbortController();
     let token: ReturnType<typeof acquireAudioSession> | null = null;

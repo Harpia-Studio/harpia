@@ -1,4 +1,4 @@
-import type { WakaTimeRelayProject } from "@t3tools/contracts";
+import type { WakaTimeRelayProject } from "@harpia/contracts";
 
 export const DEFAULT_WAKATIME_API_URL = "https://api.wakatime.com/api/v1";
 

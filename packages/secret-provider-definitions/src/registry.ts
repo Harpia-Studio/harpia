@@ -1,8 +1,8 @@
 import {
   localVaultSecretProviderDefinition,
   makeSecretProviderDefinitionRegistry,
-} from "@t3tools/secret-provider-core/shared/definition";
-import * as OnePassword from "@t3tools/secret-provider-onepassword/shared/definition";
+} from "@harpia/secret-provider-core/shared/definition";
+import * as OnePassword from "@harpia/secret-provider-onepassword/shared/definition";
 
 export const builtInSecretProviderDefinitions = makeSecretProviderDefinitionRegistry([
   OnePassword.definition,

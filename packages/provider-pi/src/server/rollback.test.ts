@@ -6,8 +6,8 @@ import {
   ProviderTurnId,
   ThreadId,
   type OrchestrationV2ProviderTurn,
-} from "@t3tools/contracts";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+} from "@harpia/contracts";
+import * as AdapterHarness from "@harpia/provider-testing/adapterHarness";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

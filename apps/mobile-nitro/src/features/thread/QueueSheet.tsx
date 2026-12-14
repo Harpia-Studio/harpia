@@ -1,26 +1,26 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import { collectComposerModelMentions } from "@harpia/client-runtime/composer-model-mentions";
+import { queuedRunEditBlockedReason } from "@harpia/client-runtime/queued-run-edit";
+import { queuedRunMoves } from "@harpia/client-runtime/state/thread-workflows";
+import { resolveUserMessagePresentation } from "@harpia/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+} from "@harpia/contracts";
+import { assistantCitationsToPlainText } from "@harpia/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
-} from "@t3tools/shared/composerContextReferences";
+} from "@harpia/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerFileLinksToPlainText,
   restoreTrailingTokenSpace,
-} from "@t3tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
+} from "@harpia/shared/composerInlineTokens";
+import { markdownMathRanges } from "@harpia/shared/markdownMath";
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
@@ -237,9 +237,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "t3code" ? (
+                  {attribution === "harpia" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                      {m(msg("Sent by T3 Code"))}
+                      {m(msg("Sent by Harpia"))}
                     </Text>
                   ) : null}
                   <Text

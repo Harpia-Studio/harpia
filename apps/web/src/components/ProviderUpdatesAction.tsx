@@ -1,11 +1,11 @@
 import { m } from "../i18n/messages";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthProvidersManageScope, PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
+import { thrownErrorMessage } from "@harpia/client-runtime/errors";
+import { AuthProvidersManageScope, PROVIDER_DISPLAY_NAMES } from "@harpia/contracts";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@harpia/client-runtime/state/runtime";
 import { useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 

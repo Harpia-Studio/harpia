@@ -8,8 +8,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import * as HostProcess from "@harpia/shared/HostProcess";
+import * as NetService from "@harpia/shared/Net";
 import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -55,7 +55,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
                 ? {}
                 : { installedBaseDir: input.installedBaseDir }),
               ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.t3" } : {}),
-              unitPath: "/home/me/.config/systemd/user/t3code.service",
+              unitPath: "/home/me/.config/systemd/user/harpia.service",
               logPath: "/home/me/.t3/userdata/logs/boot-service.log",
             })),
             withStopped: (operation) => operation,
@@ -97,7 +97,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
-        const baseDir = path.join(home, ".t3");
+        const baseDir = path.join(home, ".harpia");
         const entry = (version: string) => path.join(baseDir, "runtime/versions", version, "t3");
         const installed = entry("0.1.0");
         for (const executable of [installed, entry(packageJson.version)]) {
@@ -116,7 +116,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
                 supported: true,
                 installed: false,
                 current: false,
-                unitPath: path.join(home, "t3code.service"),
+                unitPath: path.join(home, "harpia.service"),
                 logPath: path.join(home, "boot-service.log"),
               }),
               withStopped: (operation) => operation,
@@ -258,7 +258,7 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
       const cmdThroughAlias = path.join(root, "bin/t3-alias.cmd");
       const aliasExe = path.join(root, "alias/runtime/versions/1.0.0/t3");
       yield* fs.writeFileString(cmd, `@echo off\r\n"${exe}" %*`);
-      yield* fs.writeFileString(edited, `@echo off\r\nset "T3CODE_HOME=D:\\other"\r\n"${exe}" %*`);
+      yield* fs.writeFileString(edited, `@echo off\r\nset "HARPIA_HOME=D:\\other"\r\n"${exe}" %*`);
       yield* fs.writeFileString(cmdThroughAlias, `@echo off\r\n"${aliasExe}" %*`);
       yield* fs.writeFileString(
         path.join(root, "runtime/launchers"),

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { hasRelayRoute } from "@t3tools/client-runtime/connection";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { hasRelayRoute } from "@harpia/client-runtime/connection";
+import { runAtomCommand } from "@harpia/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -151,7 +151,7 @@ export function AddEnvironmentScreen() {
       <Button
         fullWidth
         tone="primary"
-        label={m(msg`Sign in to ${{ product: "T3 Connect" }}`)}
+        label={m(msg`Sign in to ${{ product: "Harpia Connect" }}`)}
         disabled={!loaded}
         onPress={openAccount}
       />

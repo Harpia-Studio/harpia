@@ -14,7 +14,7 @@ import * as GlobalRulesService from "./GlobalRulesService.ts";
 const makeTestLayer = (baseDir: string, fakeHomeDir: string) => {
   const configProviderLayer = ConfigProvider.layer(
     ConfigProvider.fromUnknown({
-      T3CODE_GLOBAL_RULES_HOME: fakeHomeDir,
+      HARPIA_GLOBAL_RULES_HOME: fakeHomeDir,
     }),
   );
   const configLayer = ServerConfig.layerTest(baseDir, { prefix: "t3-rules-test-" });

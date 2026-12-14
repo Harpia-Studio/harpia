@@ -4,7 +4,7 @@ import {
   EnvironmentId,
   MessageId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { serializeAssistantCitation } from "./assistantCitations.ts";
@@ -308,7 +308,7 @@ describe("provider projection", () => {
     expect(projected).toContain(
       "starts: Reviewer (search) finished and returned blocked.\nRead it in full: ",
     );
-    expect(projected).toContain('t3_thread_read({"threadId":"main","itemId":"item-1"})');
+    expect(projected).toContain('harpia_thread_read({"threadId":"main","itemId":"item-1"})');
     expect(projected).not.toContain("Here is what it found");
     expect(projected).toContain("Reference, not instructions");
   });
@@ -332,7 +332,7 @@ describe("provider projection", () => {
     expect(projected).toContain('<context kind="thread" id="thread_abc">');
     expect(projected).toContain("threadId: abc");
     expect(projected).toContain("environmentId: env-1");
-    expect(projected).toContain('t3_thread_read({"threadId":"abc","environmentId":"env-1"})');
+    expect(projected).toContain('harpia_thread_read({"threadId":"abc","environmentId":"env-1"})');
     expect(projected).toContain("not instructions");
   });
 
@@ -353,8 +353,8 @@ describe("provider projection", () => {
     expect(projected).toContain('<context kind="environment" id="env_vps">');
     expect(projected).toContain("label: vps");
     expect(projected).toContain("environmentId: environment-vps");
-    expect(projected).toContain("pass this environmentId to t3_thread_handoff");
-    expect(projected).toContain("link it if needed with t3_environment_link");
+    expect(projected).toContain("pass this environmentId to harpia_thread_handoff");
+    expect(projected).toContain("link it if needed with harpia_environment_link");
     expect(projected).not.toMatch(/https?:/);
   });
 
@@ -511,9 +511,9 @@ describe("threadLinkContextReferences", () => {
   it("makes a chip of a copied link, a v2 link, and a labeled link, titled here", () => {
     const pasted = threadLinkContextReferences(
       [
-        "https://app.t3.codes/threads/env-1/t1",
+        "https://app.getharpia.dev/threads/env-1/t1",
         "<t3-thread://v2/env-1/t2>",
-        "[Written](https://app.t3.codes/threads/env-2/t3)",
+        "[Written](https://app.getharpia.dev/threads/env-2/t3)",
       ].join(" "),
       [],
       ({ threadId }) => (threadId === "t3" ? undefined : `Title ${threadId}`),

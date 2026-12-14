@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
+import { fileQuotePreview } from "@harpia/client-runtime/user-message";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
@@ -8,11 +8,11 @@ import {
   type MessageId,
   type ReviewCommentContextRecord,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import {
   createAssistantTextSelector,
   withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
+} from "@harpia/shared/assistantCitations";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";

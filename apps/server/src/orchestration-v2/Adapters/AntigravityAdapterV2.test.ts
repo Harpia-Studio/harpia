@@ -18,9 +18,9 @@ import {
   RunId,
   type RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { makeAcpAdapterV2, type AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+} from "@harpia/contracts";
+import type * as AcpSessionRuntime from "@harpia/provider-acp/server/AcpSessionRuntime";
+import { makeAcpAdapterV2, type AcpAdapterV2Flavor } from "@harpia/provider-acp/server/adapter";
 import {
   acpRequestError,
   acpTransportError,
@@ -29,21 +29,21 @@ import {
   type FakeAcpRuntimeAttachment,
   type FakeAcpRuntimeController,
   type FakeAcpRuntimeOptions,
-} from "@t3tools/provider-acp/testing";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+} from "@harpia/provider-acp/testing";
+import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
+import type * as ProviderContinuationRequests from "@harpia/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
+import * as AdapterHarness from "@harpia/provider-testing/adapterHarness";
+import { resolveSelfInvocation } from "@harpia/shared/nodeRuntime";
 import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
   previewRecordingIdFromToolItem,
   sentMessageFromToolItem,
   toolOutputImages,
-} from "@t3tools/shared/toolOutput";
+} from "@harpia/shared/toolOutput";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -890,7 +890,7 @@ describe("AntigravityAdapterV2 client file system", () => {
         readTextFile: true,
         writeTextFile: false,
       });
-      assert.equal(attached.clientInfo?.name, "t3-code");
+      assert.equal(attached.clientInfo?.name, "harpia");
 
       const read = (
         filePath: string,
@@ -1089,10 +1089,10 @@ describe("AntigravityAdapterV2 silent prompts", () => {
             yield* ctrl.emitSessionUpdate(
               normalizeAntigravitySessionUpdate({
                 sessionId: SESSION_ID,
-                update: u.msg("The README describes T3 Code."),
+                update: u.msg("The README describes Harpia."),
               }).update,
             );
-            yield* profile.appendStep(15, 3, "The README describes T3 Code.");
+            yield* profile.appendStep(15, 3, "The README describes Harpia.");
             yield* Deferred.succeed(replied, undefined);
             return yield* Effect.never;
           }),
@@ -1237,7 +1237,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       ] as const) {
         assert.deepEqual(
           tool(id),
-          { status, toolName: "t3-code.html_render", page: expectedPage, output },
+          { status, toolName: "harpia.html_render", page: expectedPage, output },
           id,
         );
       }

@@ -6,8 +6,8 @@ export const config: VercelConfig = {
   },
   // Vercel's cached node_modules is linked to the workspace's .pnpm-store.
   installCommand:
-    "npm install -g vite-plus && vp exec -w -- env pnpm_config_store_dir=.pnpm-store vp install --filter '@t3tools/marketing...'",
-  buildCommand: "vp run --filter @t3tools/marketing build",
+    "npm install -g vite-plus && vp exec -w -- env pnpm_config_store_dir=.pnpm-store vp install --filter '@harpia/marketing...'",
+  buildCommand: "vp run --filter @harpia/marketing build",
   outputDirectory: "dist",
   // One URL per page: `/download/` and `/download` both served 200 before, which splits ranking signals.
   trailingSlash: false,
@@ -31,7 +31,7 @@ export const config: VercelConfig = {
   redirects: [
     {
       source: "/app",
-      destination: "https://app.t3.codes",
+      destination: "https://app.getharpia.dev",
       permanent: true,
     },
     // One QR code in the desktop app serves both stores. iPadOS reports a Mac, so it gets /download.
@@ -44,7 +44,7 @@ export const config: VercelConfig = {
     {
       source: "/mobile",
       has: [{ type: "header", key: "user-agent", value: ".*Android.*" }],
-      destination: "https://play.google.com/store/apps/details?id=com.t3tools.t3code",
+      destination: "https://play.google.com/store/apps/details?id=dev.getharpia.harpia",
       permanent: false,
     },
     {

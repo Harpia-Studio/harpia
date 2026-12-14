@@ -1,4 +1,4 @@
-import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
+import type { ServerSettings, ThreadToolOverrides } from "@harpia/contracts";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 

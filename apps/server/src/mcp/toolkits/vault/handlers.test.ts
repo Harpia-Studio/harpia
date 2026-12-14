@@ -14,7 +14,7 @@ import {
   type RuntimeMode,
   ThreadId,
   VaultSecretName,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -108,7 +108,7 @@ const withVaultHandlers = <A, E>(
   );
 
 describe("VaultToolkit MCP handlers", () => {
-  it.effect("t3_vault_status returns metadata without leaking raw secret values", () =>
+  it.effect("harpia_vault_status returns metadata without leaking raw secret values", () =>
     withVaultHandlers("approval-required", ({ toolkit, vault }) =>
       Effect.gen(function* () {
         const secretValue = "super_secret_mcp_value_999888";
@@ -118,7 +118,7 @@ describe("VaultToolkit MCP handlers", () => {
           scope: "global",
         });
 
-        const status = yield* toolkit.handle("t3_vault_status", {}).pipe(
+        const status = yield* toolkit.handle("harpia_vault_status", {}).pipe(
           Stream.unwrap,
           Stream.runCollect,
           Effect.map((items) => items.at(-1)!),
@@ -137,7 +137,7 @@ describe("VaultToolkit MCP handlers", () => {
       yield* withVaultHandlers("approval-required", ({ toolkit }) =>
         Effect.gen(function* () {
           const runRes = yield* toolkit
-            .handle("t3_vault_run_with_secrets", {
+            .handle("harpia_vault_run_with_secrets", {
               command: process.execPath,
               args: ["-e", "console.log('hi')"],
             })
@@ -148,11 +148,13 @@ describe("VaultToolkit MCP handlers", () => {
             );
           assert.isTrue(runRes.isFailure);
 
-          const sudoRes = yield* toolkit.handle("t3_vault_sudo", { command: "id", args: [] }).pipe(
-            Stream.unwrap,
-            Stream.runCollect,
-            Effect.map((items) => items.at(-1)!),
-          );
+          const sudoRes = yield* toolkit
+            .handle("harpia_vault_sudo", { command: "id", args: [] })
+            .pipe(
+              Stream.unwrap,
+              Stream.runCollect,
+              Effect.map((items) => items.at(-1)!),
+            );
           assert.isTrue(sudoRes.isFailure);
         }),
       );
@@ -169,7 +171,7 @@ describe("VaultToolkit MCP handlers", () => {
           });
 
           const runRes = yield* toolkit
-            .handle("t3_vault_run_with_secrets", {
+            .handle("harpia_vault_run_with_secrets", {
               command: process.execPath,
               args: ["-e", "process.stdout.write('val=' + process.env.MCP_TOKEN)"],
             })

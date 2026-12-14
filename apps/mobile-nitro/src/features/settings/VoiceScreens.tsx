@@ -1,16 +1,16 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { connectionCatalogDisplayUrl } from "@harpia/client-runtime/connection";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
 import {
   configuredSecretSources,
   secretRequestReference,
-} from "@t3tools/client-runtime/secret-request";
+} from "@harpia/client-runtime/secret-request";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommand,
-} from "@t3tools/client-runtime/state/runtime";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+} from "@harpia/client-runtime/state/runtime";
+import { hasFeatureFlag } from "@harpia/client-runtime/state/server";
 import {
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
@@ -27,10 +27,10 @@ import {
   type SecretProviderId,
   type SettingsSecretValue,
   type SpeechBenchmarkTier,
-} from "@t3tools/contracts";
-import { formatBytes } from "@t3tools/shared/formatBytes";
-import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
-import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
+} from "@harpia/contracts";
+import { formatBytes } from "@harpia/shared/formatBytes";
+import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@harpia/shared/speech";
+import { cloudSpeechDisclosure } from "@harpia/shared/speechCopy";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, type Msg } from "gt-i18n";
@@ -259,7 +259,7 @@ function LocalModelMethodRow(props: {
       : canManage
         ? m(msg("No model installed · Choose one to download"))
         : m(
-            msg`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`,
+            msg`No model installed · Add one using ${{ product: "Harpia" }} on ${{ environment: props.label }}`,
           );
 
   return (
@@ -477,7 +477,7 @@ function EnvironmentVoiceStatus(props: {
         icon="waveform"
         title={m(msg("Local model"))}
         subtitle={m(
-          msg`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`,
+          msg`No model installed · Add one using ${{ product: "Harpia" }} on ${{ environment: props.label }}`,
         )}
       />
     );
@@ -767,7 +767,7 @@ export function VoiceScreen() {
             permission === "undetermined"
               ? m(msg("Allow microphone access to record and to see your microphones."))
               : m(
-                  msg`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`,
+                  msg`Turn on microphone access for ${{ product: "Harpia" }} in Settings to use voice input.`,
                 )
           }
         >

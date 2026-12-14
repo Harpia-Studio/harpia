@@ -1,6 +1,6 @@
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
+import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@harpia/contracts";
+import { serializeAssistantCitation } from "@harpia/shared/assistantCitations";
+import { composerMathRanges } from "@harpia/shared/composerInlineTokens";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

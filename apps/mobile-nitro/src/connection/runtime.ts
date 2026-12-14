@@ -1,11 +1,11 @@
-import { Connection } from "@t3tools/client-runtime/connection";
-import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
-import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
-import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import { Connection } from "@harpia/client-runtime/connection";
+import { layerRemoteHttpClient } from "@harpia/client-runtime/rpc";
+import { PullRequestDiffLoader } from "@harpia/client-runtime/state/pull-requests";
+import { ShellSnapshotLoader } from "@harpia/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
-} from "@t3tools/client-runtime/state/threads";
+} from "@harpia/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 import { Platform } from "nitro-ui-core";
@@ -22,7 +22,7 @@ import * as Relay from "./relay.ts";
 import * as ConnectionStorage from "./storage.ts";
 
 const tracedConnectionRequests = new Map([
-  ["/.well-known/t3/environment", "Environment descriptor"],
+  ["/.well-known/harpia/environment", "Environment descriptor"],
   ["/api/auth/session", "Auth session"],
   ["/api/auth/websocket-ticket", "WebSocket ticket"],
   ["/api/auth/websocket-ticket/rpc", "WebSocket ticket"],
@@ -85,9 +85,9 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
   const request =
     endpoint.origin === relayOrigin
       ? path === "/v1/client/dpop-token"
-        ? "T3 Connect DPoP token"
+        ? "Harpia Connect DPoP token"
         : relayConnectPath.test(path)
-          ? "T3 Connect environment route"
+          ? "Harpia Connect environment route"
           : undefined
       : tracedConnectionRequests.get(path);
   if (request === undefined) return platformFetch(input, init);
@@ -180,5 +180,5 @@ const layerConnection = Layer.mergeAll(
 
 export const connectionAtomRuntime = Atom.runtime(layerConnection);
 
-/** The relay client alone, for account queries (T3 Connect's registered servers). */
+/** The relay client alone, for account queries (Harpia Connect's registered servers). */
 export const relayAtomRuntime = Atom.runtime(layerHostWithRelay.pipe(Layer.orDie));

@@ -19,12 +19,12 @@ import {
   type IssueTrackerConnectInput,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerCredential,
   type StandaloneIssueTrackerApi,
-} from "@t3tools/source-control-core/server/IssueTracker";
+} from "@harpia/source-control-core/server/IssueTracker";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -55,7 +55,7 @@ export class IssueTrackerConnections extends Context.Service<
       input: IssueTrackerBindProjectInput,
     ) => Effect.Effect<void, IssueTrackerConnectionError>;
   }
->()("t3/issue/IssueTrackerConnections") {}
+>()("harpia/issue/IssueTrackerConnections") {}
 
 const make = Effect.gen(function* () {
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;

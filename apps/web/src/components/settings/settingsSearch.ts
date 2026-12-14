@@ -1,14 +1,14 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
-import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@harpia/contracts";
+import type { EnvironmentId } from "@harpia/contracts";
+import type { EnvironmentConnectionPhase } from "@harpia/client-runtime/connection";
 import {
   sourceControlClients,
   type SourceControlDefinition,
-} from "@t3tools/client-runtime/source-control-clients";
-import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
+} from "@harpia/client-runtime/source-control-clients";
+import { DEFAULT_KEYBINDINGS } from "@harpia/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { mFallback, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
@@ -1052,7 +1052,7 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
     searchTerms: [
       msg({ context: "settings section about creating worktrees" })`Creation`,
-      msg("git submodule init recursive top-level none worktree t3.json"),
+      msg("git submodule init recursive top-level none worktree harpia.json"),
     ],
   },
   {
@@ -1458,7 +1458,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pull-request-links-open-in-app",
-    title: msg("Open pull requests in T3 Code"),
+    title: msg("Open pull requests in Harpia"),
     to: "/settings/diffs",
     searchTerms: [
       `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
@@ -1603,7 +1603,9 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Actions"),
     to: "/settings/projects",
     scope: "project-defaults",
-    searchTerms: [msg("commands scripts setup run dev server checkout worktree t3.json import")],
+    searchTerms: [
+      msg("commands scripts setup run dev server checkout worktree harpia.json import"),
+    ],
   },
   {
     id: "project-repositories",
@@ -1659,7 +1661,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "t3-connect",
     localEnvironmentOnly: true,
-    title: msg("T3 Connect"),
+    title: msg("Harpia Connect"),
     to: "/settings/access",
     targetId: "connections-environment",
     searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
@@ -1800,7 +1802,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "vault-overview",
-    title: msg("T3 Vault"),
+    title: msg("Harpia Vault"),
     to: "/settings/vault",
     searchTerms: [msg("vault encrypted secrets key backend aes gcm")],
   },

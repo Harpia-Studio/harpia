@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Exercises the packaging filesystem and readelf.
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@harpia/shared/HostProcess";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -88,7 +88,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("packaged ELF s
         const app = NodePath.join(root, "app");
         const native = NodePath.join(app, "resources/app.asar.unpacked/node_modules/addon");
         await NodeFSP.mkdir(native, { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(app, "t3code"), elfFixture(machine, "2.25"));
+        await NodeFSP.writeFile(NodePath.join(app, "harpia"), elfFixture(machine, "2.25"));
         await NodeFSP.writeFile(NodePath.join(native, "pty.node"), elfFixture(machine, "2.34"));
         await NodeFSP.writeFile(NodePath.join(app, "not-elf"), "GLIBC_2.99");
         await NodeFSP.writeFile(NodePath.join(root, "outside"), elfFixture(machine, "2.99"));
@@ -103,11 +103,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("packaged ELF s
         await expect(
           afterPack({ appOutDir: app, electronPlatformName: "linux", targets: [deb] }),
         ).rejects.toThrow(/helper.*GLIBC_2\.40.*2\.39/s);
-        process.env.T3CODE_LINUX_GLIBC_CEILING = "2.42";
+        process.env.HARPIA_LINUX_GLIBC_CEILING = "2.42";
         try {
           expect(await scanGlibcNeeds(app)).toEqual({ minimum: "2.40", elfCount: 3 });
         } finally {
-          delete process.env.T3CODE_LINUX_GLIBC_CEILING;
+          delete process.env.HARPIA_LINUX_GLIBC_CEILING;
         }
         await NodeFSP.writeFile(NodePath.join(native, "helper"), Buffer.from("\x7fELFbroken"));
         await expect(scanGlibcNeeds(app)).rejects.toThrow(/helper/);

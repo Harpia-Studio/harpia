@@ -1,4 +1,4 @@
-import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
+import { threadSearchMatchKey } from "@harpia/client-runtime/state/thread-search";
 import {
   areAllVisibleThreadsSelected,
   beginThreadSelectionDelete,
@@ -12,11 +12,11 @@ import {
   threadSelectionKey,
   toggleSelectAllThreads,
   toggleThreadSelection,
-} from "@t3tools/client-runtime/state/thread-selection";
-import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+} from "@harpia/client-runtime/state/thread-selection";
+import { presentThreadShell } from "@harpia/client-runtime/state/models";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
+import { planPinnedReorder } from "@harpia/client-runtime/state/thread-sort";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -25,7 +25,7 @@ import {
   reconcilePendingThreadOrder,
   type PendingThreadOrder,
 } from "./threadOrder";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
 import {
   CommandId,
   EnvironmentId,
@@ -35,7 +35,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -1366,7 +1366,7 @@ describe("thread list search filtering and multi-environment metadata", () => {
       environmentId: null,
       searchQuery: "beebox compaction",
       now: NOW,
-      projectTitleByKey: new Map([[`${envBee}:${listed.projectId}`, "t3code"]]),
+      projectTitleByKey: new Map([[`${envBee}:${listed.projectId}`, "harpia"]]),
       environmentLabelById: new Map([
         [environmentId, "MacBook"],
         [envBee, "BeeBox"],

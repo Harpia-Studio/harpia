@@ -6,7 +6,7 @@ import {
   DesktopPreviewRecordingInputSchema,
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
@@ -26,10 +26,10 @@ import type {
   DesktopPreviewTabDefaults,
   PreviewForwardedShortcut,
   PreviewAutomationLoadError,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+} from "@harpia/contracts";
+import * as HostProcess from "@harpia/shared/HostProcess";
+import { matchesKeybindingShortcut } from "@harpia/shared/keybindings";
+import { normalizePreviewUrl } from "@harpia/shared/preview";
 import {
   BrowserWindow,
   ClipboardItem,
@@ -4251,7 +4251,7 @@ export class PreviewManager extends Context.Service<
       listener: RecordingInputListener,
     ) => Effect.Effect<void, never, Scope.Scope>;
   }
->()("@t3tools/desktop/preview/Manager/PreviewManager") {}
+>()("@harpia/desktop/preview/Manager/PreviewManager") {}
 
 /** @public */
 export const make = Effect.gen(function* PreviewManagerMake() {

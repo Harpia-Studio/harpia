@@ -1,5 +1,5 @@
-import { makeProviderSettingsSchema, SourceControlProviderKind } from "@t3tools/contracts";
-import { canonicalRepositoryPath } from "@t3tools/shared/git";
+import { makeProviderSettingsSchema, SourceControlProviderKind } from "@harpia/contracts";
+import { canonicalRepositoryPath } from "@harpia/shared/git";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -12,7 +12,7 @@ import {
   projectChangeRequestHost,
   repositoryUrlFromPagePath,
   type SourceControlMediaUrl,
-} from "@t3tools/source-control-core/shared/definition";
+} from "@harpia/source-control-core/shared/definition";
 
 import { icon } from "./icon.ts";
 

@@ -20,9 +20,9 @@ import type {
   IssueState,
   IssueTemplate,
   PullRequestState,
-} from "@t3tools/contracts";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
-import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
+} from "@harpia/contracts";
+import { decodeJsonResult } from "@harpia/shared/schemaJson";
+import type { TrackerIssueSummary } from "@harpia/source-control-core/server/IssueTracker";
 
 /** GitLab's ceiling on `per_page`, which is what every bounded read asks for. */
 export const PAGE_SIZE = 100;

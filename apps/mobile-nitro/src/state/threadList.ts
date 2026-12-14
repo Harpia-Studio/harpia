@@ -1,14 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { deadlineStore, minuteTick } from "@t3tools/client-runtime/clock";
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
-import { createEnvironmentSummaryAtoms } from "@t3tools/client-runtime/state/presentation";
+import { deadlineStore, minuteTick } from "@harpia/client-runtime/clock";
+import { enabledEnvironmentIds } from "@harpia/client-runtime/state/connections";
+import { createOrchestrationEnvironmentAtoms } from "@harpia/client-runtime/state/orchestration";
+import { createEnvironmentSummaryAtoms } from "@harpia/client-runtime/state/presentation";
 import {
   createEnvironmentServerConfigsAtom,
   createEnvironmentShellSummaryAtom,
-} from "@t3tools/client-runtime/state/shell";
-import { nextSnoozeWakeAfter } from "@t3tools/client-runtime/state/thread-list";
-import { createThreadListEnvironmentsAtom } from "@t3tools/client-runtime/state/thread-list-environments";
+} from "@harpia/client-runtime/state/shell";
+import { nextSnoozeWakeAfter } from "@harpia/client-runtime/state/thread-list";
+import { createThreadListEnvironmentsAtom } from "@harpia/client-runtime/state/thread-list-environments";
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
@@ -18,15 +18,15 @@ import {
   type SettledThreadSearch,
   type ThreadSearchResultsState,
   type ThreadSearchScope,
-} from "@t3tools/client-runtime/state/thread-search";
+} from "@harpia/client-runtime/state/thread-search";
 import {
   createWorkspaceConnectionAtoms,
   isEnvironmentShellPending,
   projectWorkspaceState,
-} from "@t3tools/client-runtime/state/workspace";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
-import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
-import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
+} from "@harpia/client-runtime/state/workspace";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@harpia/contracts";
+import { messageSearchTokens } from "@harpia/shared/paletteSearch";
+import { normalizeThreadSearchQuery } from "@harpia/shared/String";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState, useSyncExternalStore } from "react";
 

@@ -53,8 +53,8 @@ describe("AiMemoryAutoLink", () => {
     expect(deriveProjectFromGitRemote("git@github.com:BidChex/bidchex-backend.git")).toBe(
       "bidchex-bidchex-backend",
     );
-    expect(deriveProjectFromGitRemote("https://user:pass@github.com/J-Pster/t3code.git")).toBe(
-      "j-pster-t3code",
+    expect(deriveProjectFromGitRemote("https://user:pass@github.com/J-Pster/harpia.git")).toBe(
+      "j-pster-harpia",
     );
     expect(deriveProjectFromFolder("C:\\Users\\jpster\\repos\\My App\\")).toBe("my-app");
     expect(deriveProjectFromFolder("/mnt/c/repos/bidchex-repos/")).toBe("bidchex-repos");
@@ -62,7 +62,7 @@ describe("AiMemoryAutoLink", () => {
     expect(
       parsePreferredGitRemote(`
 [remote "origin"]
-  url = git@github.com:J-Pster/t3code.git
+  url = git@github.com:J-Pster/harpia.git
 [remote "upstream"]
   url = https://github.com/pingdotgg/t3code.git
       `),

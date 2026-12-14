@@ -3,19 +3,19 @@ import {
   hostReviewerQuery,
   reviewerCandidateView,
   type ReviewerTruncation,
-} from "@t3tools/client-runtime/pull-request-reviewers";
+} from "@harpia/client-runtime/pull-request-reviewers";
 import {
   changeBatches,
   emptySelection,
   isSelected,
   selectionChanges,
   toggleSelection,
-} from "@t3tools/client-runtime/pull-request-selection";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+} from "@harpia/client-runtime/pull-request-selection";
+import { runAtomCommand } from "@harpia/client-runtime/state/runtime";
 import type {
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";

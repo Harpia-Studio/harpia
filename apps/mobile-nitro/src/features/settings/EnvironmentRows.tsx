@@ -9,15 +9,15 @@ import {
   hasSavedBearerRoute,
   hostFreezeNotice,
   orchestrationProtocolCompatibilityError,
-} from "@t3tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+} from "@harpia/client-runtime/connection";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
+import { Discovery, relayOfflineReasonMessage } from "@harpia/client-runtime/relay";
+import { runAtomCommand, squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Option from "effect/Option";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
@@ -94,9 +94,9 @@ export function setEnvironmentPinned(environmentId: EnvironmentId, pinned: boole
 }
 
 const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string | Msg> = {
-  registered: msg`It stays on your ${{ connect: "T3 Connect" }} account and keeps its host space. Deregister it under ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }} to free it.`,
-  unregistered: msg`It's no longer on your ${{ connect: "T3 Connect" }} account.`,
-  unknown: msg`This doesn't change your ${{ connect: "T3 Connect" }} account. To deregister it there, use ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }}.`,
+  registered: msg`It stays on your ${{ connect: "Harpia Connect" }} account and keeps its host space. Deregister it under ${{ account: "Harpia Account" }} → ${{ connect: "Harpia Connect" }} to free it.`,
+  unregistered: msg`It's no longer on your ${{ connect: "Harpia Connect" }} account.`,
+  unknown: msg`This doesn't change your ${{ connect: "Harpia Connect" }} account. To deregister it there, use ${{ account: "Harpia Account" }} → ${{ connect: "Harpia Connect" }}.`,
 };
 
 /** apps/mobile's onRemoveEnvironmentPress: confirms, and resolves whether it removed. */
@@ -120,7 +120,7 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
       `${mNow(msg`Forget ${{ name }} and its cached threads on this device.`)}\n\n${mNow(RELAY_REMOVAL_ACCOUNT_NOTE[registration])}`,
       [
         { title: mNow(msg("Cancel")), style: "cancel" },
-        ...(withAccount ? [{ title: mNow(msg`Open ${{ account: "T3 Account" }}`) }] : []),
+        ...(withAccount ? [{ title: mNow(msg`Open ${{ account: "Harpia Account" }}`) }] : []),
         { title: mNow(msg("Remove")), style: "destructive" },
       ],
     );
@@ -474,7 +474,7 @@ export function ConnectionEnvironmentRow(props: {
           {relay ? (
             <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
               {m(
-                msg`Managed by ${{ product: "T3 Connect" }}. Tunnel details update automatically.`,
+                msg`Managed by ${{ product: "Harpia Connect" }}. Tunnel details update automatically.`,
               )}
             </Text>
           ) : (
@@ -752,7 +752,7 @@ function Card(props: { readonly children: React.ReactNode; readonly padding?: nu
 }
 
 /**
- * apps/mobile's CloudEnvironmentRows: this device's T3 Connect environments, and (signed in) the
+ * apps/mobile's CloudEnvironmentRows: this device's Harpia Connect environments, and (signed in) the
  * account's other linked machines, each switched on to add it here.
  */
 export function CloudEnvironmentRows(props: {
@@ -775,7 +775,7 @@ export function CloudEnvironmentRows(props: {
     <View layout={{ gap: 12, paddingTop: showHeader ? 20 : 0 }}>
       {showHeader ? (
         <Text fontSize={14} fontWeight="bold" color={theme.secondary} layout={{ paddingLeft: 4 }}>
-          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
+          {/* oxlint-disable-next-line harpia/no-untranslated-copy -- product name */}
           T3 CONNECT
         </Text>
       ) : null}
@@ -810,7 +810,7 @@ export function CloudEnvironmentRows(props: {
       {discoveryError !== null && !discovery.refreshing ? (
         <Card padding={20}>
           <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
-            {m(msg`Could not load ${{ product: "T3 Connect" }} environments`)}
+            {m(msg`Could not load ${{ product: "Harpia Connect" }} environments`)}
           </Text>
           <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
             {errorDisplayMessage(discoveryError, m) ?? discoveryError.message}

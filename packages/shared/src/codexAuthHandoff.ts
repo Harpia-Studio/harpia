@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId } from "@harpia/contracts";
 import * as Schema from "effect/Schema";
 import { oauthCallbackUrl } from "./oauthCallback.ts";
 import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
@@ -68,7 +68,7 @@ function resolveCodexAuthScheme(schemeOrDevelopment: boolean | string): string {
   if (typeof schemeOrDevelopment === "string") {
     return schemeOrDevelopment.replace(/:$/, "");
   }
-  return schemeOrDevelopment ? "t3code-dev" : "t3code";
+  return schemeOrDevelopment ? "harpia-dev" : "harpia";
 }
 
 export function codexAuthHandoffUrl(
@@ -108,7 +108,7 @@ export function codexAuthDeliveryUrl(input: CodexAuthHandoff, callbackUrl: strin
   const request = codexAuthorizationRequest(input.authorizationUrl);
   codexCallbackUrl(callbackUrl, request.redirectUri, request.state);
   const destination = providerAuthReturnUrl(input.returnUrl);
-  if (!destination) throw new Error("Invalid T3 Code return address.");
+  if (!destination) throw new Error("Invalid Harpia return address.");
   const url = new URL(destination);
   const delivery = {
     environmentId: input.environmentId,

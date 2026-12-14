@@ -4,7 +4,7 @@ import {
   type LinkPairing,
   linkDestination,
   linkPairingNotice,
-} from "@t3tools/client-runtime/link-request";
+} from "@harpia/client-runtime/link-request";
 import { T, useGT, useMessages } from "gt-react";
 import { CloudOffIcon } from "lucide-react";
 import { useId } from "react";
@@ -17,7 +17,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
-const T3_CONNECT_NAME = "T3 Connect";
+const T3_CONNECT_NAME = "Harpia Connect";
 
 /**
  * Shown wherever a link goes to an address this app does not already have for a
@@ -128,7 +128,7 @@ function MachineName({ machine }: { readonly machine: LinkableMachine }) {
   );
 }
 
-/** The user's other machines, including those on their T3 Connect account, then an address. */
+/** The user's other machines, including those on their Harpia Connect account, then an address. */
 export function LinkMachineSelect({
   machines,
   value,

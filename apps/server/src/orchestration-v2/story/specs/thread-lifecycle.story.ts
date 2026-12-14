@@ -1,10 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ScheduledTaskId,
-} from "@t3tools/contracts";
+import { NodeId, ProviderDriverKind, ProviderInstanceId, ScheduledTaskId } from "@harpia/contracts";
 
 import { threadShellFromProjection } from "../../ProjectionStore.ts";
 import { Provider, Story, Thread } from "../Story.ts";

@@ -5,28 +5,28 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
-import { isDevProxiedPath } from "@t3tools/shared/devProxy";
+} from "@harpia/contracts";
+import { isDevProxiedPath } from "@harpia/shared/devProxy";
 import {
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
-} from "@t3tools/shared/mcpApp";
+} from "@harpia/shared/mcpApp";
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
-} from "@t3tools/shared/htmlRender";
-import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+} from "@harpia/shared/htmlRender";
+import { hostPreviewMimeTypeFromExtension } from "@harpia/shared/filePreview";
 import {
   DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
   desktopReadinessProof,
-} from "@t3tools/shared/desktopReadinessProof";
-import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
-import * as HttpObservability from "@t3tools/shared/httpObservability";
+} from "@harpia/shared/desktopReadinessProof";
+import { decodeOtlpTraceRecords } from "@harpia/shared/observability";
+import * as HttpObservability from "@harpia/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";

@@ -1,5 +1,5 @@
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import { speakTex, type SpeakMath } from "@t3tools/shared/read-aloud";
+import { markdownMathRanges } from "@harpia/shared/markdownMath";
+import { speakTex, type SpeakMath } from "@harpia/shared/read-aloud";
 import { getClientSettings } from "../hooks/useSettings";
 import { getActiveLocale } from "../i18n/messages";
 

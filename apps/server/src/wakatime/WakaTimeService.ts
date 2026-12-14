@@ -11,8 +11,8 @@ import {
   type WakaTimeStatus,
   type WakaTimeTestConnectionResult,
   type WakaTimeUpdateConfigInput,
-} from "@t3tools/contracts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+} from "@harpia/contracts";
+import * as SecretResolver from "@harpia/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -38,7 +38,7 @@ const HTTP_TIMEOUT = Duration.seconds(12);
 const MAX_QUEUED_HEARTBEATS = 500;
 const FLUSH_BATCH_SIZE = 25;
 const TODAY_CACHE_TTL_MS = 5 * 60_000;
-const USER_AGENT = "t3code-wakatime/1.0";
+const USER_AGENT = "harpia-wakatime/1.0";
 
 const QueuedHeartbeat = Schema.Struct({
   entity: Schema.String,
@@ -156,7 +156,7 @@ export interface WakaTimeServiceShape {
 }
 
 export class WakaTimeService extends Context.Service<WakaTimeService, WakaTimeServiceShape>()(
-  "t3/wakatime/WakaTimeService",
+  "harpia/wakatime/WakaTimeService",
 ) {}
 
 const make = Effect.gen(function* () {

@@ -5,15 +5,15 @@ import type {
   WorktreeSetupStageId,
   WorktreeSetupStageStatus,
   WorktreeSetupSubscribeInput,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import {
   pendingWorktreeSetupStage,
   WORKTREE_SETUP_DETAIL_MAX_LENGTH,
   WORKTREE_SETUP_ERROR_MAX_LENGTH,
   WORKTREE_SETUP_STAGE_ORDER,
   WORKTREE_SETUP_TAIL_LINE_MAX_LENGTH,
-} from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+} from "@harpia/contracts";
+import { splitsSurrogatePair } from "@harpia/shared/assistantCitations";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -91,7 +91,7 @@ export class WorktreeSetupTracker extends Context.Service<
       input: WorktreeSetupSubscribeInput,
     ) => Stream.Stream<WorktreeSetupSnapshot | null>;
   }
->()("t3/project/WorktreeSetupTracker") {}
+>()("harpia/project/WorktreeSetupTracker") {}
 
 const TAIL_LINE_LIMIT = 4;
 

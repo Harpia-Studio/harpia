@@ -21,7 +21,7 @@ describe("prompt-link-model", () => {
       }),
     ).toBe("prompt=Review+this&repo=pingdotgg%2Ft3code");
     expect(
-      promptLinkSearchFromQuery(new URLSearchParams("prompt=Hi&pr=pingdotgg/t3code/12&foo=bar")),
+      promptLinkSearchFromQuery(new URLSearchParams("prompt=Hi&pr=pingdotgg/harpia/12&foo=bar")),
     ).toBe("prompt=Hi&pr=pingdotgg%2Ft3code%2F12");
     expect(withoutPromptLinkParams({ prompt: "Hi", repo: "a/b", keep: 1 })).toEqual({ keep: 1 });
   });

@@ -1,18 +1,18 @@
 /// <reference lib="dom" />
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { CommandId, IssueTrackerKind, ProjectId, ThreadId } from "@t3tools/contracts";
+import { CommandId, IssueTrackerKind, ProjectId, ThreadId } from "@harpia/contracts";
 import { expect } from "e2e";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const uuid = Effect.flatMap(SecureRandom.SecureRandom, (random) => random.uuidV4());
 
 const linkItems = Effect.fn("scenario.linkItems")(
   function* (origin: string, threadId: ThreadId) {
-    const client = yield* rpcClient(T3_HOME, origin);
+    const client = yield* rpcClient(HARPIA_HOME, origin);
     const { thread } = yield* client["orchestration.getThreadProjection"]({ threadId });
     for (let index = 1; index <= 30; index++) {
       yield* client["orchestration.dispatchCommand"]({

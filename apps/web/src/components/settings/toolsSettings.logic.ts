@@ -5,8 +5,8 @@ import {
   type McpGatewayServer,
   type McpServerConfig,
   type McpServerTransport,
-} from "@t3tools/contracts";
-import { fileDisplayName } from "@t3tools/shared/path";
+} from "@harpia/contracts";
+import { fileDisplayName } from "@harpia/shared/path";
 
 const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
 export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];

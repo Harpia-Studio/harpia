@@ -1,12 +1,12 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { scopedThreadKey } from "@harpia/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/models";
+import { threadCanStartHandoff } from "@harpia/client-runtime/state/peerLinks";
 import type {
   EnvironmentId,
   ProjectId,
   ScopedThreadRef,
   ThreadWorkspaceDestination,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { Atom } from "effect/reactivity";
 
 import {

@@ -1,12 +1,12 @@
 import type { SdkCredentialStore } from "@cursor/sdk";
-import { ProviderSetupError, type ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderSetupError, type ProviderInstanceId } from "@harpia/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
 
 const Credentials = Schema.fromJsonString(
   Schema.Struct({
@@ -77,7 +77,7 @@ export const makeCursorCredentialStore = Effect.fn("makeCursorCredentialStore")(
         }).pipe(
           Effect.mapError(
             () =>
-              // oxlint-disable-next-line t3code/require-error-cause -- wire error; the encode failure can quote the credentials it rejected
+              // oxlint-disable-next-line harpia/require-error-cause -- wire error; the encode failure can quote the credentials it rejected
               new ProviderSetupError({
                 instanceId,
                 operation: "credentials",

@@ -3,7 +3,7 @@ import {
   ProviderInstanceId,
   type RepositoryIdentity,
   type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -139,11 +139,11 @@ describe("parseNewThreadLink", () => {
   });
 
   it("reads a pull request by GitHub short form or by any known host's URL", () => {
-    const t3code = { repository: github("pingdotgg/t3code"), number: 42 };
+    const harpia = { repository: github("Harpia-Studio/harpia"), number: 42 };
     for (const [pr, pullRequest] of [
-      ["pingdotgg/t3code/42", t3code],
-      ["pingdotgg/t3code#42", t3code],
-      ["https://github.com/pingdotgg/t3code/pull/42/files", t3code],
+      ["Harpia-Studio/harpia/42", harpia],
+      ["Harpia-Studio/harpia#42", harpia],
+      ["https://github.com/Harpia-Studio/harpia/pull/42/files", harpia],
       [
         "https://bitbucket.org/atlassian/python-bitbucket/pull-requests/7/overview",
         {
@@ -212,21 +212,21 @@ describe("findPromptLinkProjects", () => {
     const projects = [
       {
         id: "fork",
-        repositoryIdentity: identity("github.com/pingdotgg/t3code", "github.com/me/t3code"),
+        repositoryIdentity: identity("github.com/harpia-studio/harpia", "github.com/me/harpia"),
       },
       { id: "none", repositoryIdentity: null },
       {
         id: "archived",
         archivedAt: "2026-12-01T00:00:00.000Z",
-        repositoryIdentity: identity("github.com/pingdotgg/t3code"),
+        repositoryIdentity: identity("github.com/harpia-studio/harpia"),
       },
-      { id: "recent", repositoryIdentity: identity("github.com/PingDotGG/T3Code") },
-      { id: "older", repositoryIdentity: identity("github.com/pingdotgg/t3code") },
+      { id: "recent", repositoryIdentity: identity("github.com/Harpia-Studio/Harpia") },
+      { id: "older", repositoryIdentity: identity("github.com/harpia-studio/harpia") },
     ];
     const ids = (path: string) =>
       findPromptLinkProjects(projects, github(path)).map((project) => project.id);
-    expect(ids("pingdotgg/t3code")).toEqual(["recent", "older"]);
-    expect(ids("me/t3code")).toEqual(["fork"]);
+    expect(ids("harpia-studio/harpia")).toEqual(["recent", "older"]);
+    expect(ids("me/harpia")).toEqual(["fork"]);
     expect(ids("gitlab/x")).toEqual([]);
 
     expect(
@@ -235,10 +235,10 @@ describe("findPromptLinkProjects", () => {
           {
             id: "archived-only",
             archivedAt: "2026-12-01T00:00:00.000Z",
-            repositoryIdentity: identity("github.com/pingdotgg/t3code"),
+            repositoryIdentity: identity("github.com/harpia-studio/harpia"),
           },
         ],
-        github("pingdotgg/t3code"),
+        github("harpia-studio/harpia"),
       ),
     ).toEqual([]);
   });

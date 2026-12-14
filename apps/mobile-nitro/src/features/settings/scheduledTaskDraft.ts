@@ -11,13 +11,13 @@ import {
   type ServerConfig,
   type ServerProviderModel,
   type ThreadId,
-} from "@t3tools/contracts";
-import { webhookFilterDraftsChanged } from "@t3tools/client-runtime/scheduled-task-webhook";
-import { withImplicitFastModeDefault } from "@t3tools/shared/model";
+} from "@harpia/contracts";
+import { webhookFilterDraftsChanged } from "@harpia/client-runtime/scheduled-task-webhook";
+import { withImplicitFastModeDefault } from "@harpia/shared/model";
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
-} from "@t3tools/shared/projectSettings";
+} from "@harpia/shared/projectSettings";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 

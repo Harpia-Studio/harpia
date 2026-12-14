@@ -6,7 +6,7 @@ import {
   type VaultApprovalMode,
   VaultProfileSlug,
   type VaultScope,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
@@ -422,7 +422,7 @@ function VaultApiKeyDialog({
                   </Label>
                   <Input
                     id="vault-apikey-header"
-                    // oxlint-disable-next-line t3code/no-untranslated-copy -- HTTP header name example.
+                    // oxlint-disable-next-line harpia/no-untranslated-copy -- HTTP header name example.
                     placeholder={authType === "bearer" ? "Authorization" : "X-API-Key"}
                     value={headerName}
                     onChange={(event) => setHeaderName(event.target.value)}
@@ -434,7 +434,7 @@ function VaultApiKeyDialog({
                   </Label>
                   <Input
                     id="vault-apikey-prefix"
-                    // oxlint-disable-next-line t3code/no-untranslated-copy -- HTTP auth scheme prefix example.
+                    // oxlint-disable-next-line harpia/no-untranslated-copy -- HTTP auth scheme prefix example.
                     placeholder={authType === "bearer" ? "Bearer " : ""}
                     value={headerPrefix}
                     onChange={(event) => setHeaderPrefix(event.target.value)}
@@ -477,7 +477,7 @@ function VaultApiKeyDialog({
               </Label>
               <Input
                 id="vault-apikey-hosts"
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- Hostname allowlist syntax example.
+                // oxlint-disable-next-line harpia/no-untranslated-copy -- Hostname allowlist syntax example.
                 placeholder="api.stripe.com, *.stripe.com"
                 value={allowedHosts}
                 onChange={(event) => setAllowedHosts(event.target.value)}

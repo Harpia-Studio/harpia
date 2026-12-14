@@ -5,7 +5,7 @@ import {
   type OrchestrationV2ThreadShell,
   type Project,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {

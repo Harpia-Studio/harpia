@@ -79,7 +79,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     <meta name="description" content={description} />
     {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonicalUrl} />}
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="T3 Code" />
+    <meta property="og:site_name" content="Harpia" />
     <meta property="og:url" content={canonicalUrl} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
@@ -150,7 +150,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
               </details>
             )}
             <a class="nav-link" href="/docs">{t.docs}</a>
-            <a class="nav-link" href="https://app.t3.codes">{t.webApp}</a>
+            <a class="nav-link" href="https://app.getharpia.dev">{t.webApp}</a>
             <a class="nav-link" href={downloadHref}>{t.download}</a>
             <a
               class="nav-stars"
@@ -190,7 +190,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
               loading="lazy"
               decoding="async"
             />
-            <span>&copy; {new Date().getFullYear()} T3 Tools Inc · {t.mitLicensed}</span>
+            <span>&copy; {new Date().getFullYear()} Harpia Studio Inc · {t.mitLicensed}</span>
           </div>
           <div class="footer-links">
             <a href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer">GitHub</a>

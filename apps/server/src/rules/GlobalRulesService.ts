@@ -8,7 +8,7 @@ import {
   type GlobalRulesTargetState,
   type GlobalRulesTargetStatus,
   type GlobalRulesUpdatePreferencesInput,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -31,7 +31,7 @@ const STORE_KEY = "global-rules-sync-v1";
 const BACKUP_SUFFIX = ".t3-backup";
 const MAX_GLOBAL_RULES_BYTES = 512 * 1024;
 const CURSOR_FRONTMATTER =
-  "---\ndescription: Global agent rules synced by T3 Code\nalwaysApply: true\n---\n\n";
+  "---\ndescription: Global agent rules synced by Harpia\nalwaysApply: true\n---\n\n";
 
 interface TargetDescriptor {
   readonly id: GlobalRulesTargetId;
@@ -74,8 +74,8 @@ const decodePersistedState = Schema.decodeUnknownEffect(
 );
 const encodePersistedState = Schema.encodeEffect(Schema.fromJsonString(PersistedGlobalRulesState));
 
-const globalRulesHomeConfig = Config.option(Config.String("T3CODE_GLOBAL_RULES_HOME"));
-const globalRulesPathConfig = Config.option(Config.String("T3CODE_GLOBAL_RULES_PATH"));
+const globalRulesHomeConfig = Config.option(Config.String("HARPIA_GLOBAL_RULES_HOME"));
+const globalRulesPathConfig = Config.option(Config.String("HARPIA_GLOBAL_RULES_PATH"));
 
 const DEFAULT_TARGET_META: PersistedTargetMeta = {
   enabled: true,
@@ -121,7 +121,7 @@ export interface GlobalRulesServiceShape {
 export class GlobalRulesService extends Context.Service<
   GlobalRulesService,
   GlobalRulesServiceShape
->()("t3/rules/GlobalRulesService") {}
+>()("harpia/rules/GlobalRulesService") {}
 
 const make = Effect.gen(function* () {
   const secretStore = yield* ServerSecretStore.ServerSecretStore;

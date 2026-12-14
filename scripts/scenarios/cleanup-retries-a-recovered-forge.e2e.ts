@@ -1,10 +1,10 @@
-import { CommandId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { CommandId, ProviderInstanceId, ThreadId } from "@harpia/contracts";
+import { writeFakeCli } from "@harpia/provider-testing/fakeCli";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
@@ -34,7 +34,7 @@ test(
     await git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
 
     const branch = "merged-review";
-    const worktree = `${T3_HOME}/worktrees/cleanup-demo-merged-review`;
+    const worktree = `${HARPIA_HOME}/worktrees/cleanup-demo-merged-review`;
     await git("worktree", "add", "-b", branch, worktree);
     const gitInWorktree = (...args: string[]) => runPromise(run("git", args, { cwd: worktree }));
     await gitInWorktree(
@@ -57,7 +57,7 @@ test(
 
     const withClient = <A, E, R>(
       use: (client: Effect.Success<ReturnType<typeof rpcClient>>) => Effect.Effect<A, E, R>,
-    ) => Effect.flatMap(rpcClient(T3_HOME, app.baseUrl ?? ""), use);
+    ) => Effect.flatMap(rpcClient(HARPIA_HOME, app.baseUrl ?? ""), use);
     const setCleanup = (worktreeOnMerge: boolean) =>
       runPromise(
         withClient((client) =>
@@ -89,7 +89,7 @@ test(
     );
     try {
       writeFakeCli({
-        directory: `${T3_HOME}/bin`,
+        directory: `${HARPIA_HOME}/bin`,
         name: "glab",
         source: `
           const { existsSync, readFileSync } = await import("node:fs");
@@ -140,7 +140,7 @@ test(
         Effect.flatMap(FileSystem.FileSystem, (fs) =>
           Effect.forEach(
             ["glab", "glab-stub.mjs", "glab-env.json"],
-            (name) => fs.remove(`${T3_HOME}/bin/${name}`, { force: true }),
+            (name) => fs.remove(`${HARPIA_HOME}/bin/${name}`, { force: true }),
             { discard: true },
           ),
         ),

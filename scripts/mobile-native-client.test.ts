@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@harpia/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -74,7 +74,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.la
         const { fs, path, env, home } = yield* isolatedHome({ T3_NATIVE_CLIENT_BUILD: "remote" });
         const directory = path.join(
           home,
-          ".cache/t3code/native-clients/artifacts/android/development-x86_64",
+          ".cache/harpia/native-clients/artifacts/android/development-x86_64",
           fingerprint,
         );
         yield* fs.makeDirectory(directory, { recursive: true });

@@ -5,7 +5,7 @@ import {
   PeerLinkError,
   peerLinkFailureKind,
   type PeerLinkSummary,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -211,7 +211,7 @@ const environmentLinkCommand = Command.make("link", {
   ...authLocationFlags,
   url: Argument.String("url").pipe(
     Argument.withDescription(
-      "Where the other environment answers: its T3 Connect, Tailscale, LAN or loopback address.",
+      "Where the other environment answers: its Harpia Connect, Tailscale, LAN or loopback address.",
     ),
     Argument.optional,
   ),
@@ -237,7 +237,7 @@ const environmentLinkCommand = Command.make("link", {
   ),
 }).pipe(
   Command.withDescription(
-    "Link another T3 Code environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.",
+    "Link another Harpia environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -388,7 +388,7 @@ const environmentNameCommand = Command.make("name", {
 
 export const environmentCommand = Command.make("environment").pipe(
   Command.withDescription(
-    "Name this environment, or link other T3 Code environments so agents here can work there.",
+    "Name this environment, or link other Harpia environments so agents here can work there.",
   ),
   Command.withSubcommands([
     environmentNameCommand,

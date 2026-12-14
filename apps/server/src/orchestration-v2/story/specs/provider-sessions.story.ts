@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { ProviderDriverKind } from "@harpia/contracts";
+import { makeProviderFailure } from "@harpia/provider-core/server/failure";
 
 import { Provider, Story, Thread } from "../Story.ts";
 

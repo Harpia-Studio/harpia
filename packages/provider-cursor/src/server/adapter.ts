@@ -9,10 +9,10 @@ import type {
   SettingSource,
   ToolCall,
 } from "@cursor/sdk";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { splitsSurrogatePair } from "@harpia/shared/assistantCitations";
+import { imageMimeTypeFromBytes } from "@harpia/shared/image";
+import { formatReadToolLabel, formatSearchToolLabel } from "@harpia/shared/toolActivity";
+import * as HostProcess from "@harpia/shared/HostProcess";
 import {
   isOrchestrationV2WorkActive,
   defaultInstanceIdForDriver,
@@ -34,7 +34,7 @@ import {
   type ServerProviderModel,
   type ServerProviderSkill,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -47,12 +47,12 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
-import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import * as ProviderContinuationRequests from "@harpia/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
+import { backgroundWorkNotification } from "@harpia/provider-core/server/notification";
+import { mcpToolPresentation } from "@harpia/provider-core/server/mcpToolPresentation";
+import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
+import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import { CursorTransportFailure } from "./transportFailure.ts";
 import { cursorContextWindowTokens, cursorSdkModelSelection } from "./sdkModel.ts";
 import {
@@ -63,21 +63,21 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import { t3OrchestrationPrompt } from "@harpia/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@harpia/provider-core/server/runtimeInstructions";
+import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
+import { makeProviderFailure } from "@harpia/provider-core/server/failure";
+import { turnScopedSelectionTransition } from "@harpia/provider-core/server/selectionTransition";
 import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
-} from "@t3tools/provider-core/server/attachmentPrompt";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@harpia/provider-core/server/attachmentPrompt";
+import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
-} from "@t3tools/provider-core/server/subagentProjection";
+} from "@harpia/provider-core/server/subagentProjection";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import { isCursorSdkError } from "./sdk.ts";
 export { cursorSdkModelSelection } from "./sdkModel.ts";
@@ -216,7 +216,7 @@ export function cursorRuntimeAgentPolicy(
   };
 }
 
-const T3_MCP_SERVER = "t3-code";
+const T3_MCP_SERVER = "harpia";
 
 export function cursorMcpServers(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
@@ -355,7 +355,7 @@ export function makeCursorAgentOptions(input: {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy, input.platform);
   return {
     model: cursorSdkModelSelection(input.modelSelection, input.models, input.sdkModels),
-    name: `T3 Code ${input.threadId}`,
+    name: `Harpia ${input.threadId}`,
     mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
@@ -392,7 +392,7 @@ function cursorBlockedMcpServersNotice(servers: ReadonlyArray<string>): string {
   return [
     ...(servers.includes(T3_MCP_SERVER)
       ? [
-          "Your Grok Build team's MCP policy blocks T3 Code's MCP server, so Grok Build runs in this thread without T3 Code tools such as delegation, thread tools, and device control. A Grok Build team admin can allow the t3-code server.",
+          "Your Grok Build team's MCP policy blocks Harpia's MCP server, so Grok Build runs in this thread without Harpia tools such as delegation, thread tools, and device control. A Grok Build team admin can allow the harpia server.",
         ]
       : []),
     ...(others.length === 0

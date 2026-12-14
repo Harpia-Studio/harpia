@@ -16,12 +16,12 @@ import {
   type ProviderUserInputAnswers,
   type RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
-} from "@t3tools/provider-acp/server/sessionConfig";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+} from "@harpia/provider-acp/server/sessionConfig";
+import type * as AcpSessionRuntime from "@harpia/provider-acp/server/AcpSessionRuntime";
 import {
   AcpProviderCapabilitiesV2,
   type AcpAdapterV2ExtensionContext,
@@ -33,7 +33,7 @@ import {
   acpScopedNativeId,
   acpToolCallDiffPatch,
   makeAcpAdapterV2,
-} from "@t3tools/provider-acp/server/adapter";
+} from "@harpia/provider-acp/server/adapter";
 import {
   acpRequestError,
   acpTransportError,
@@ -42,7 +42,7 @@ import {
   type FakeAcpRuntimeAttachment,
   type FakeAcpRuntimeController,
   type FakeAcpRuntimeOptions,
-} from "@t3tools/provider-acp/testing";
+} from "@harpia/provider-acp/testing";
 import {
   acpRegistryPromptFailure,
   extractCopilotSubagentUpdate,
@@ -51,14 +51,14 @@ import {
   normalizeDevinSessionUpdate,
   normalizeDevinToolCall,
   registerMistralVibeAcpExtensions,
-} from "@t3tools/provider-acp-registry/testing";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+} from "@harpia/provider-acp-registry/testing";
+import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
+import type * as ProviderContinuationRequests from "@harpia/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
+import * as AdapterHarness from "@harpia/provider-testing/adapterHarness";
+import { resolveSelfInvocation } from "@harpia/shared/nodeRuntime";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -658,7 +658,7 @@ describe("AcpAdapterV2", () => {
       assert.equal(t2.terminal.status, "completed");
       assert.deepEqual(promptRuntimes, [1, 2], "the next turn runs on a fresh runtime");
       assert.include(promptTexts[1] ?? "", "<runtime_info>");
-      assert.include(promptTexts[1] ?? "", "T3 Code interaction mode: Default");
+      assert.include(promptTexts[1] ?? "", "Harpia interaction mode: Default");
       assert.equal(watchedSessions.length, 2);
       assert.equal(watchedSessions[0], watchedSessions[1]);
 
@@ -950,7 +950,7 @@ describe("AcpAdapterV2", () => {
 
         const cmd = yield* runTurn("/compact");
         assert.isTrue(cmd.prompt.startsWith("/compact"));
-        assert.notInclude(cmd.prompt, "<t3_code_instructions>");
+        assert.notInclude(cmd.prompt, "<harpia_instructions>");
         assert.equal(cmd.textBlockCount, 1);
 
         const wsCmd = yield* runTurn("  /repro-skill");
@@ -959,9 +959,9 @@ describe("AcpAdapterV2", () => {
 
         const firstDef = yield* runTurn("First default request.");
         assert.equal(firstDef.textBlockCount, 2);
-        assert.include(firstDef.prompt, "T3 Code interaction mode: Default");
-        assert.notInclude(firstDef.prompt, "## T3 Code browser");
-        assert.include(firstDef.prompt, "T3 Code orchestration");
+        assert.include(firstDef.prompt, "Harpia interaction mode: Default");
+        assert.notInclude(firstDef.prompt, "## Harpia browser");
+        assert.include(firstDef.prompt, "Harpia orchestration");
         assert.include(firstDef.prompt, "<runtime_info>");
         assert.equal(firstDef.configWriteCount, 0);
 
@@ -972,7 +972,7 @@ describe("AcpAdapterV2", () => {
         const firstPlan = yield* runTurn("Plan this change.", {
           runtimePolicy: { interactionMode: "plan" },
         });
-        assert.include(firstPlan.prompt, "T3 Code interaction mode: Plan");
+        assert.include(firstPlan.prompt, "Harpia interaction mode: Plan");
         assert.deepEqual(firstPlan.modeSets, [planModeId]);
         assert.include(
           (yield* runTurn("Continue planning.", { runtimePolicy: { interactionMode: "plan" } }))
@@ -983,7 +983,7 @@ describe("AcpAdapterV2", () => {
         const restored = yield* runTurn("Implement the change.", {
           runtimePolicy: { interactionMode: "default" },
         });
-        assert.include(restored.prompt, "T3 Code interaction mode: Default");
+        assert.include(restored.prompt, "Harpia interaction mode: Default");
         assert.deepEqual(restored.modeSets, [buildModeId]);
 
         const switched = yield* runTurn("Switch models.", {
@@ -999,9 +999,9 @@ describe("AcpAdapterV2", () => {
     request: string,
   ) => {
     const text = blocks[0]?.text ?? "";
-    assert.include(text, "T3 Code interaction mode: Default");
-    assert.include(text, "## T3 Code browser");
-    assert.include(text, "T3 Code orchestration");
+    assert.include(text, "Harpia interaction mode: Default");
+    assert.include(text, "## Harpia browser");
+    assert.include(text, "Harpia orchestration");
     assert.include(text, `<user_request>\n${request}\n</user_request>`);
     assert.include(blocks[1]?.text ?? "", "<runtime_info>");
   };
@@ -1959,7 +1959,7 @@ describe("AcpAdapterV2", () => {
           (i) =>
             i.threadId === task?.childThreadId &&
             i.type === "dynamic_tool" &&
-            i.toolName === "t3-code.task_status",
+            i.toolName === "harpia.task_status",
         ),
       );
       for (const tid of [acp.threadId, task?.childThreadId]) {
@@ -2311,8 +2311,8 @@ describe("AcpAdapterV2", () => {
         assert.deepEqual(
           (acp.controller().attachedInput().mcpServers ?? []).map((s) => s.name),
           includeUnbridgedHttp
-            ? ["t3-code", "linear", "local", "sentry", "notes"]
-            : ["t3-code", "local", "notes"],
+            ? ["harpia", "linear", "local", "sentry", "notes"]
+            : ["harpia", "local", "notes"],
         );
         assert.deepEqual(
           acp
@@ -2322,7 +2322,7 @@ describe("AcpAdapterV2", () => {
             ),
           Array.from({ length: noticed }, () => ({
             message:
-              "MCP servers skipped: linear, sentry\n\nThis agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. Local command servers and signed-in servers routed through the Labs MCP gateway still work.",
+              "MCP servers skipped: linear, sentry\n\nThis agent does not accept MCP servers that connect over HTTP, so Harpia left them out of this session. Local command servers and signed-in servers routed through the Labs MCP gateway still work.",
             level: "warning" as const,
           })),
         );
@@ -2523,8 +2523,8 @@ describe("AcpAdapterV2", () => {
                     type: "search",
                     query: "t3 code",
                     sources: [
-                      { type: "url", url: "https://t3.codes" },
-                      { type: "url", url: "https://t3.codes" },
+                      { type: "url", url: "https://getharpia.dev" },
+                      { type: "url", url: "https://getharpia.dev" },
                       { type: "url", url: "https://github.com/pingdotgg/t3code" },
                     ],
                   },
@@ -2533,14 +2533,14 @@ describe("AcpAdapterV2", () => {
                 },
               }),
               u.done("grok-web-fetch", {
-                title: "Fetch: https://t3.codes",
+                title: "Fetch: https://getharpia.dev",
                 kind: "fetch",
-                rawInput: { variant: "WebFetch", url: "https://t3.codes" },
+                rawInput: { variant: "WebFetch", url: "https://getharpia.dev" },
                 rawOutput: {
                   type: "WebFetch",
-                  Content: { url: "https://t3.codes", content: "T3 Code page" },
+                  Content: { url: "https://getharpia.dev", content: "Harpia page" },
                 },
-                content: [{ type: "content", content: { type: "text", text: "T3 Code page" } }],
+                content: [{ type: "content", content: { type: "text", text: "Harpia page" } }],
               }),
               u.done("antigravity-shell", {
                 title: "run_command",
@@ -2710,7 +2710,7 @@ describe("AcpAdapterV2", () => {
         (c) => c.type === "web_search" && c.nativeItemRef?.nativeId?.endsWith("grok-web-fetch"),
       );
       assert.deepEqual(fetchItem?.type === "web_search" ? fetchItem.results : null, [
-        { url: "https://t3.codes", snippet: "T3 Code page" },
+        { url: "https://getharpia.dev", snippet: "Harpia page" },
       ]);
 
       const completedCompaction = items.find(
@@ -3410,7 +3410,7 @@ describe("AcpAdapterV2", () => {
       assert.equal(forked.forkedFrom?.providerThreadId, sourceProviderThread.id);
       assert.deepEqual(forkActivation?.mcpServers, [
         {
-          name: "t3-code",
+          name: "harpia",
           command: process.execPath,
           args: [
             process.argv[1] === undefined ? "t3" : NodePath.resolve(process.argv[1]),
@@ -3445,7 +3445,7 @@ describe("AcpAdapterV2", () => {
       assert.equal(
         yield* runEnvTerminal(
           `${SESSION_ID}-fork`,
-          "process.stdout.write(`${process.env.T3CODE_THREAD_ID ?? ''}\n${process.env.T3_ACP_MCP_AUTHORIZATION ?? ''}`)",
+          "process.stdout.write(`${process.env.HARPIA_THREAD_ID ?? ''}\n${process.env.T3_ACP_MCP_AUTHORIZATION ?? ''}`)",
         ),
         "thread-acp-native-fork-target\nBearer target-thread-token",
       );
@@ -3499,7 +3499,7 @@ describe("AcpAdapterV2", () => {
         flavor: { interruptPromptOnCancel: true },
         runtime: {
           onPrompt: Effect.fn("sseStop.onPrompt")(function* (_p, _o, ctrl) {
-            const conn = yield* ctrl.mcpConnect({ serverId: "t3-code" });
+            const conn = yield* ctrl.mcpConnect({ serverId: "harpia" });
             yield* ctrl
               .mcpMessage({
                 connectionId: conn.connectionId,
@@ -3766,7 +3766,7 @@ describe("AcpAdapterV2", () => {
         "Bearer rollback-target-token",
       );
       assert.equal(
-        acp.runtimeInputs[1]?.processEnvironment?.T3CODE_THREAD_ID,
+        acp.runtimeInputs[1]?.processEnvironment?.HARPIA_THREAD_ID,
         "thread-acp-rollback-session-target",
       );
       const mcp = acp.runtimeInputs[1]?.mcpServers?.[0];

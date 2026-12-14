@@ -1,4 +1,4 @@
-package com.t3tools.nitrotrial
+package dev.getharpia.nitrotrial
 
 import android.content.Intent
 import android.os.Bundle
@@ -77,10 +77,10 @@ class MainActivity : NitroActivity() {
       if (
         url.startsWith("t3nitro://") ||
         url.startsWith("t3nitro-dev://") ||
-        url.startsWith("t3code://") ||
-        url.startsWith("t3code-dev://") ||
-        url.startsWith("t3code-preview://") ||
-        url.startsWith("https://app.t3.codes")
+        url.startsWith("harpia://") ||
+        url.startsWith("harpia-dev://") ||
+        url.startsWith("harpia-preview://") ||
+        url.startsWith("https://app.getharpia.dev")
       ) {
         HybridT3Platform.handleOpenURL(url)
         consumed = true

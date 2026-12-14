@@ -17,8 +17,8 @@ import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as SourceControlRateLimit from "@harpia/source-control-core/server/SourceControlRateLimit";
+import * as TestSourceControlHost from "@harpia/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
@@ -226,7 +226,7 @@ const layer = it.layer(
         get: (host) =>
           mockedCredential(host).pipe(
             Effect.map((held) => ({ source: "gh" as const, ...held, host })),
-            // oxlint-disable-next-line t3code/require-error-cause -- test stub; any failed mocked credential stands for a missing gh
+            // oxlint-disable-next-line harpia/require-error-cause -- test stub; any failed mocked credential stands for a missing gh
             Effect.mapError(() => new GitHubCredentials.GitHubCliMissingError({ host })),
           ),
         saved: () => Effect.succeedNone,

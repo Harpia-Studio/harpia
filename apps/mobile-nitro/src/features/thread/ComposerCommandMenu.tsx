@@ -4,14 +4,14 @@ import {
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
-} from "@t3tools/client-runtime/composerThreadItems";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+} from "@harpia/client-runtime/composerThreadItems";
+import { offersLinkedEnvironments } from "@harpia/client-runtime/link-request";
+import { pullRequestComposerContext } from "@harpia/client-runtime/pull-request-agent-tasks";
+import { threadPullRequestKeyOf } from "@harpia/client-runtime/thread-pull-requests";
 import {
   formatComposerModelMention,
   rankComposerModelMentions,
-} from "@t3tools/client-runtime/composer-model-mentions";
+} from "@harpia/client-runtime/composer-model-mentions";
 import {
   dedupeProviderSkillsByName,
   dedupeSlashMenuItems,
@@ -23,7 +23,7 @@ import {
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
-} from "@t3tools/client-runtime/providerSkills";
+} from "@harpia/client-runtime/providerSkills";
 import {
   AuthFilesystemReadScope,
   type ComposerContextRecord,
@@ -39,29 +39,29 @@ import {
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
   type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
-} from "@t3tools/shared/composerPullRequestMatches";
+} from "@harpia/shared/composerPullRequestMatches";
 import {
   formatComposerContextReference,
   threadContextRecord,
-} from "@t3tools/shared/composerContextReferences";
+} from "@harpia/shared/composerContextReferences";
 import {
   type ComposerTrigger,
   type ComposerTriggerKind,
   serializeComposerFileLink,
-} from "@t3tools/shared/composerTrigger";
-import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+} from "@harpia/shared/composerTrigger";
+import { sanitizeComposerContextLabel } from "@harpia/shared/composerContextReferences";
+import { formatProviderSkillDisplayName } from "@harpia/shared/inlineSkills";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
   scoreQueryMatch,
-} from "@t3tools/shared/searchRanking";
-import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+} from "@harpia/shared/searchRanking";
+import { USAGE_LIMITS_COMMAND } from "@harpia/shared/usageLimits";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { memo, useEffect, useState } from "react";

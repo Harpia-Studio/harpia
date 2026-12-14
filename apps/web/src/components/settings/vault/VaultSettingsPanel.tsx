@@ -50,8 +50,8 @@ export function VaultSettingsPanel({
     return (
       <SettingsSection {...setting("vault-overview")}>
         <SettingsRow
-          title={gt`Could not load T3 Vault`}
-          description={gt`Check that the connected environment supports the T3 Vault RPCs and your session has manage-providers permission.`}
+          title={gt`Could not load Harpia Vault`}
+          description={gt`Check that the connected environment supports the Harpia Vault RPCs and your session has manage-providers permission.`}
           control={
             <Button size="xs" variant="outline" onClick={refreshSnapshot}>
               <RefreshCwIcon className="size-3" aria-hidden />
@@ -67,7 +67,7 @@ export function VaultSettingsPanel({
     return (
       <SettingsSection {...setting("vault-overview")}>
         <SettingsRow
-          title={gt`Loading T3 Vault...`}
+          title={gt`Loading Harpia Vault...`}
           description={gt`Reading encrypted metadata from ${{ label: environment.label }}.`}
         />
       </SettingsSection>
@@ -77,7 +77,7 @@ export function VaultSettingsPanel({
   const snapshot = snapshotResult.value;
   const backendLabel =
     snapshot.keyBackend === "env_key"
-      ? gt`Environment key (T3CODE_VAULT_MASTER_KEY)`
+      ? gt`Environment key (HARPIA_VAULT_MASTER_KEY)`
       : snapshot.keyBackend === "os_keychain"
         ? gt`OS Keychain`
         : gt`Local key file (0600)`;

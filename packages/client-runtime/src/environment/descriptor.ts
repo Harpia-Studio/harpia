@@ -14,7 +14,7 @@ export const fetchRemoteEnvironmentDescriptor = Effect.fn(
 )(function* (input: { readonly httpBaseUrl: string; readonly timeoutMs?: number }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "metadata");
   return yield* executeEnvironmentHttpRequest(
-    environmentEndpointUrl(input.httpBaseUrl, "/.well-known/t3/environment"),
+    environmentEndpointUrl(input.httpBaseUrl, "/.well-known/harpia/environment"),
     input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
     hedgeIdempotentRequest(client.descriptor()),
   );

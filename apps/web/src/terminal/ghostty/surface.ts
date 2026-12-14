@@ -1,8 +1,8 @@
-import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import { resolveEventKeys } from "@harpia/shared/keybindingMatching";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
-} from "@t3tools/shared/threadSearch";
+} from "@harpia/shared/threadSearch";
 import { isMacPlatform } from "../../lib/utils";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import {

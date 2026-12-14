@@ -1,14 +1,14 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
+import { scopedThreadKey } from "@harpia/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
+import { asLaunchingThread } from "@harpia/client-runtime/state/thread-inbox";
+import { runAtomCommand } from "@harpia/client-runtime/state/runtime";
 import {
   pendingThreadCreationShell,
   resolveThreadOutboxDeliveryAction,
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
-} from "@t3tools/client-runtime/state/thread-outbox";
+} from "@harpia/client-runtime/state/thread-outbox";
 import {
   AuthOrchestrationOperateScope,
   CommandId,
@@ -21,8 +21,8 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+} from "@harpia/contracts";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@harpia/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

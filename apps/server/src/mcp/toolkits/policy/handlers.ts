@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -8,7 +8,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { PolicyToolkit } from "./tools.ts";
 
 export const layer = McpToolAccess.toLayer(PolicyToolkit, {
-  t3_policy_check: McpToolAccess.reads((input) =>
+  harpia_policy_check: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const policyOption = yield* Effect.serviceOption(ProjectPolicyService.ProjectPolicyService);

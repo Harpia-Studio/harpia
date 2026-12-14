@@ -1,24 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import { formatComposerModelMention } from "@harpia/client-runtime/composer-model-mentions";
 import {
   isProviderSkillUserInvocable,
   resolveProviderSkillsForCwd,
-} from "@t3tools/client-runtime/providerSkills";
+} from "@harpia/client-runtime/providerSkills";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+} from "@harpia/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
-} from "@t3tools/client-runtime/state/thread-requests";
-import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
+} from "@harpia/client-runtime/state/thread-requests";
+import { parseCodexFeedbackCommand } from "@harpia/client-runtime/state/threads";
 import {
   pastedTextDisposition,
   replaceTextSelection,
   wouldTextPasteExceedLimit,
   PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
-} from "@t3tools/client-runtime/text-paste";
+} from "@harpia/client-runtime/text-paste";
 import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
@@ -27,21 +27,21 @@ import {
   type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import {
   collectAssistantCitations,
   serializeAssistantCitation,
   withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
+} from "@harpia/shared/assistantCitations";
 import {
   collectComposerContextReferences,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
-} from "@t3tools/shared/composerContextReferences";
+} from "@harpia/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   type ComposerInlineToken,
-} from "@t3tools/shared/composerInlineTokens";
+} from "@harpia/shared/composerInlineTokens";
 import {
   type ComposerTrigger,
   detectComposerTrigger,
@@ -49,9 +49,9 @@ import {
   isTriggerAtPromptStart,
   parseSideChatCommand,
   replaceTextRange,
-} from "@t3tools/shared/composerTrigger";
-import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
-import { trimMessageText } from "@t3tools/shared/model";
+} from "@harpia/shared/composerTrigger";
+import { isUsageLimitsCommand } from "@harpia/shared/usageLimits";
+import { trimMessageText } from "@harpia/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";

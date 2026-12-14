@@ -145,7 +145,7 @@
   "e5d6452f7cc33d19": "画像を保存",
   "206e7ded56e57bd0": "写真に保存しました",
   "5d9ec13a4496fad2": "画像を保存できませんでした",
-  "3b4425712658dc07": "設定で T3 Code に写真の追加を許可してください。",
+  "61c62ab0755c3c40": "Allow Harpia to add photos in Settings.",
   "2d73953823ca7484": [["position"], " / ", ["total"]],
   "8250168b4848d840": "カメラへのアクセスが必要です",
   "9d66c6d090b00f0d": "このアプリのカメラへのアクセスが拒否されました。有効にするには設定を開いてください。",
@@ -282,12 +282,12 @@
   "82bcca755b3375da": "そちらではプレビュートンネルがオフのため、ローカルサーバーはストリーミングブラウザでのみ開けます。",
   "02149a5e94cf92b9": "このデバイスでは localhost のページを開けません",
   "01e9eeba94f16e47": [["reason"], " このタブではストリーミングブラウザを引き続き使えます。"],
-  "dfeb121b3d5b58c6": [["environment"], " の T3 Code を更新してください"],
+  "4b23240de56718e6": ["Update Harpia on ", ["environment"]],
   "75468727bc97f171": [["environment"], " に接続されていません"],
   "ef0966762e0bc8a2": [["host"], " に到達できません"],
-  "af5b12bdf2165f3d": [
+  "bdad7d1f0a083ac4": [
     ["environment"],
-    " で実行中の T3 Code は、この端末で localhost ページを開けないバージョンです。そちらで更新してから、もう一度お試しください。"
+    " runs a version of Harpia that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     ["environment"],
@@ -341,41 +341,43 @@
     ],
     "に新しいデバイスがサインインしました"
   ],
-  "dc169b011b0738a6": [
+  "32abaa9c2673e7f9": [
     ["device"],
-    " が ",
+    " connected through ",
     ["product"],
-    " 経由で接続しました。心当たりがない場合は、そのコンピューターの T3 Code で 設定 → アクセス から削除してください。"
+    ". If this was not you, remove it in Settings → Access in Harpia on that computer."
   ],
-  "c8b9648b261cadc6": [
+  "091c1211a7ea2a71": [
     [
       "count",
       "plural",
       {
-        "other": [["count"], " 台のデバイス"]
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
       }
     ],
-    "が ",
+    " connected through ",
     ["product"],
-    " 経由で接続しました。心当たりがない場合は、そのコンピューターの T3 Code で 設定 → アクセス から削除してください。"
+    ". If this was not you, remove them in Settings → Access in Harpia on that computer."
   ],
-  "264a434905bff2fe": [
+  "7ee173fac3671053": [
     ["device"],
-    " が ",
+    " connected through ",
     ["product"],
-    " 経由で接続しました。心当たりがない場合は、各コンピューターの T3 Code で 設定 → アクセス から削除してください。"
+    ". If this was not you, remove it in Settings → Access in Harpia on each computer."
   ],
-  "6d9f3fb9c7f97392": [
+  "9b53f526f61e764f": [
     [
       "count",
       "plural",
       {
-        "other": [["count"], " 台のデバイス"]
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
       }
     ],
-    "が ",
+    " connected through ",
     ["product"],
-    " 経由で接続しました。心当たりがない場合は、各コンピューターの T3 Code で 設定 → アクセス から削除してください。"
+    ". If this was not you, remove them in Settings → Access in Harpia on each computer."
   ],
   "1b724aa461039271": "拒否",
   "24cb27df6ff1c9fc": "承認",
@@ -647,10 +649,9 @@
   "20de429f218cecde": [["name"], " が過負荷です"],
   "cc68f10e6c5a1150": "システムがメモリを解放する間、エージェントが待たされ続けるため、応答しなくなる可能性があります。最も大きいエージェントを停止すると、他のエージェントが楽になります。",
   "86bfd4007360f1b2": "ディスクがいっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。",
-  "54088d2b7b56b87b": [
-    "T3 Code がデータとワークツリーを保存している場所の残りは ",
+  "e6bd22edc3c4b236": [
     ["free"],
-    " です。いっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。"
+    " left where Harpia keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "ほとんどの時間、処理が空き CPU を待っているため、エージェントとビルドの動作が遅くなっています。",
   "a6932d527b6e3772": "ほとんどの時間、処理がディスクの読み書きを待っているため、エージェントの動作が遅くなっています。",
@@ -1059,7 +1060,7 @@
   "06f372b474ad4cc7": "環境はオフラインです",
   "d499607681259951": "Issue を読み込むには再接続してください。",
   "9d4dd7d1d3c2c1bf": "Issue を利用できません",
-  "129754340233135d": "Issue を参照するには、環境の T3 Code サーバーを更新してください。",
+  "0803e686e85ed71b": "Update the environment's Harpia server to browse issues.",
   "a20baba0c6f9c47f": "環境を接続",
   "6302509a41c43566": "Issue を参照するには、設定で環境を追加してください。",
   "ee07a37a7d4fa36f": "次のページを読み込めませんでした。",
@@ -2534,7 +2535,7 @@
   "67b629d0f2dcabdb": "依頼したとき",
   "0c642bfe7530bfda": "依頼すると短いレポートが表示され、承認した場合に送信します。",
   "7649181bd2173f19": "自動",
-  "1c3550ca6f3e631a": "エージェントが自ら遭遇した T3 Code の問題も報告します。",
+  "f22fbd6a3afe2083": "Agents also report Harpia problems they hit on their own.",
   "dea49c81fa97b424": "Labs の機能は安定していません",
   "73620f3c287e81a6": "開発中の機能です",
   "0c4be7438a3bdded": "アップデートのたびに変更されたり、削除されたりすることがあります。",
@@ -2883,7 +2884,7 @@
   "643ce90b70e3e880": "ワークツリー",
   "bc8eac5a8919c85d": "メンテナンス",
   "e6535d88f90039cc": "継承",
-  "750644884d474a34": "リポジトリの t3.json、または現在のチェックアウトを使用します。",
+  "3578a6c3227967b3": "Use the repository's harpia.json, or the current checkout.",
   "5d846b3658d199c0": "新しいスレッドを既存のワークスペースで開始します。",
   "8026905e4e0749c4": "新しいスレッドごとに別のチェックアウトを用意します。",
   "112aa42155af0019": "コマンドとファイルの変更の前に確認します。",
@@ -2894,7 +2895,7 @@
   "5289ecdc32c9f73d": "エージェントが終わったら回答を表示します。",
   "edb858c509e59378": "完成した段落",
   "4049cded13bd35e9": "段落やコードブロックが完成するたびに表示します。",
-  "daf7725a67ee91fe": "リポジトリの t3.json を使用するか、再帰的に初期化します。",
+  "c5cdaef32c6a20d8": "Use the repository's harpia.json, or initialize recursively.",
   "4f2415e4e64f745b": "再帰的",
   "ce56f2b3158d3b23": "入れ子になったサブモジュールも初期化します。",
   "6da640c1bb806b85": "最上位のみ",
@@ -2992,7 +2993,7 @@
   "ed2b58aa84b4ca1c": "エージェントの作業中はスリープしない",
   "6422aaf10e826a7a": "エージェントの作業中はコンピューターがスリープしないようにします。ノートパソコンの蓋を閉じた場合はスリープします。",
   "b35682794f0edef1": "接続",
-  "e629567149ce1724": "T3 アカウント",
+  "283ed91bf5a84b63": "Harpia Account",
   "d29aa6295b2ed960": "サインイン",
   "15368ca423bc9cd5": "サインアウト",
   "d84e696bb1658803": "ログイン",
@@ -3826,7 +3827,7 @@
   "5ac735f4140f3a07": ["キュー内のメッセージを送信できませんでした。", ["reason"]],
   "6d49600afc9dede2": "このキューで待機中のメッセージはありません。",
   "7ac271fd763812bc": "キュー内のメッセージ",
-  "202218c66cf95127": "T3 Code から送信",
+  "ebcc91a248870542": "Sent by Harpia",
   "79dc8f0e03d92a29": "編集中",
   "a4a5a4c55a65e00d": ["キュー内のメッセージ ", ["number"], " の操作"],
   "30acc752519ca54c": "今すぐ送信",
@@ -4665,11 +4666,10 @@
   "ece7c59acc26a52f": "差分を解決しています",
   "72ff7998c0bc5796": "ファイルをチェックアウトしています",
   "f999afca00c8768e": "停滞中",
-  "1c0b60942485e277": ["T3 Code の更新は ", ["organization"], " が管理しています。"],
-  "3790963245580be2": [
-    "T3 Code の更新は ",
+  "d43cebc8c101089f": [["organization"], " manages Harpia updates."],
+  "bf1a5b6aceb787e5": [
     ["organization"],
-    " が管理しています。インストールできるのは安定版のみです。"
+    " manages Harpia updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " により、スレッドは「要承認」に制限されています。"],
   "3d01047596ba4f86": [
@@ -4686,7 +4686,7 @@
     ["organization"],
     " のポリシーでは、他のデバイスからの接続は許可されていません。"
   ],
-  "9f63780fba436eaf": [["organization"], " のポリシーでは、T3 Connect は許可されていません。"],
+  "7840d1bf39168e58": [["organization"], "'s policy does not allow Harpia Connect."],
   "ce3cd163937e0408": [["organization"], " のポリシーでは、Webhook タスクは許可されていません。"],
   "dd55ffa14363ed2b": [
     ["organization"],
@@ -4712,7 +4712,7 @@
   "173fdc5b4643db9d": "このマシンにはインストールされていません。",
   "844111bf06abda7b": "Cookie を読み取るにはキーチェーンへのアクセスが必要です。",
   "5200d1e06ba2b6af": "キーチェーンに暗号化キーがありません。そのブラウザーに一度サインインしてから、再試行してください。",
-  "5ca851d41763ed6e": "システム設定 → プライバシーとセキュリティで T3 Code にフルディスクアクセスを許可してから、再試行してください。",
+  "323df701992d136a": "Give Harpia Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Cookie データベースを読み取れるように、先にブラウザーを終了してください。",
   "a9c9b92f663fa340": "このプラットフォームでは、このブラウザーからインポートできません。",
   "d8429a8868b599d8": "システムのキーリングにアクセスできませんでした。デスクトップのキーリングが実行中でロック解除されていることを確認してから、再試行してください。",
@@ -4860,276 +4860,6 @@
   "883d489d2c10e9c0": [["machine"], " への移動を承認"],
   "9438f05ee269d191": "拒否しました",
   "d507ee6caf81d7fd": "終了",
-  "cd1f04ec5213bc69": [["reason"], " としてクローズしました"],
-  "37e7b53aa3d58048": "クローズしました",
-  "1dde5015333c008e": "再オープンしました",
-  "5e7879b0689aad4c": ["ラベル ", ["label"], " を追加しました"],
-  "9ab86e201b2ca9e1": "ラベルを追加しました",
-  "37c363ef09a08a15": ["ラベル ", ["label"], " を削除しました"],
-  "01fbee32560fd36f": "ラベルを削除しました",
-  "c014d27805c34e8e": [["person"], " を担当者に割り当てました"],
-  "6e23c5cd99081fc7": "担当者を割り当てました",
-  "c07d95e14410bb8b": [["person"], " の割り当てを解除しました"],
-  "007d60ba5506e8a4": "担当者の割り当てを解除しました",
-  "ed297ef8e7dfae31": ["タイトルを「", ["title"], "」に変更しました"],
-  "64629676edaa5096": "タイトルを変更しました",
-  "701de6101d333379": [["source"], " から参照しました"],
-  "3a5a0fec59ad0d3d": "参照しました",
-  "89925bf629ed0b61": [["state"], " に移動しました"],
-  "1436d705d1050f37": "状態を変更しました",
-  "1076a1951e6b3b7a": "このトラッカーに書き込むには、ソース管理の書き込みスコープが必要です。",
-  "926484cbb3c88023": "この Issue はどのプロジェクトのスコープにも含まれないため、ここでは読み取り専用です。",
-  "9cc3c721b0c8d818": "リンク済みかどうかはまだ不明です",
-  "e4a5c813644623b8": "リンク済み",
-  "925784e5630d12ab": "このアプリはこのマシンに接続していません",
-  "e4e3a0e32860a38a": "そのマシンでのセッションではペアリングコードを作成できません",
-  "82410ee7e0b0a43f": "他のマシンから到達できるアドレスがありません",
-  "16dce40186d05bc8": [
-    ["target"],
-    " からは逆方向にリンクできません: そのマシンではリンクされた環境がオフです。"
-  ],
-  "84ba1ade86e347d3": [
-    ["target"],
-    " からは逆方向にリンクできません: そのマシンでのセッションではリンクを作成できません。"
-  ],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " からは逆方向にリンクできません: ",
-    ["source"],
-    " でのセッションではペアリングコードを作成できません。"
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " からは逆方向にリンクできません: このアプリには ",
-    ["source"],
-    " に到達できるアドレスがありません。"
-  ],
-  "4cc505ac3795d0e4": "到達不能",
-  "9734646e5b74dc5a": "ペアリングコードが拒否されました",
-  "b85b2b5b53c9a874": "別の環境が応答しました",
-  "8e4409d2062d8f3d": "そのマシンでペアリングコードを取得できませんでした",
-  "123b603bb41f3798": "リンクできませんでした",
-  "778771cda9fabf61": "マシン",
-  "0f383e3376d7de0b": [["target"], " へのアクセスを確認しています…"],
-  "375a5129f8602c27": [["target"], " はこのアプリでオフになっています。"],
-  "99cddd640ca89e9f": "オンにするとペアリングコードなしでリンクできます。",
-  "36f90da0385c22bf": [["target"], " に接続中…"],
-  "a225a064cdcfc41a": [["target"], " はまだこのデバイスを承認していません。"],
-  "9a0dec0467a9d35e": [["target"], " に接続できませんでした。"],
-  "308d0f4d21435be5": [["target"], " は T3 Code でオンラインではありません。"],
-  "8b02d3cdb4d6ac64": "そちらで T3 Code を起動して再接続すると、ペアリングコードなしでリンクできます。",
-  "3286abe604774ebb": "元のスレッドで回答を待っています",
-  "c2214771bde36125": "マシンをリンクしました",
-  "2cf067643b7be5e5": [["target"], " をリンクしました"],
-  "19b00cde38765136": ["マシンをリンクしました · ", ["access"]],
-  "e6555a3c44282e13": [["target"], " をリンクしました · ", ["access"]],
-  "20f581223726cde5": "リンクできませんでした: 相手の環境が拒否しました",
-  "d68415f421614d0b": ["リンクできませんでした: ", ["failure"]],
-  "008aed57fa05dfe6": "リクエストが終了しました",
-  "27fa584b3d179633": "リクエストに応答できませんでした。もう一度お試しください。",
-  "19f516bedbfd712b": [["via"], " 経由でこのスレッドを読み取れませんでした"],
-  "7f700cec3baf64a3": [
-    "リンクされたスレッドを読み取るには、",
-    ["via"],
-    " の更新が必要な可能性があります。"
-  ],
-  "7e59fcb08a09e02e": [["via"], " でリンクされた環境がオフになっています"],
-  "568fddcf0fabb55d": [
-    ["via"],
-    " の設定 → Labs でオンにすると、リンク先のマシンのスレッドを読み取れます。"
-  ],
-  "8c390d604223f58f": [["via"], " は ", ["label"], " にリンクされていません"],
-  "3a6f11d4be6c0bfe": [
-    "ここからスレッドを読み取るには、",
-    ["via"],
-    " の設定 → 接続で再度リンクしてください。"
-  ],
-  "47719334d5ef34c0": [["via"], " から ", ["label"], " へのリンクは期限切れです"],
-  "35cbc86f31fe3919": [
-    ["via"],
-    " の設定 → 接続で、新しいペアリングコードを使って再度リンクしてください。"
-  ],
-  "f77fafdba4d1a4d0": [["label"], " が読み取りを拒否しました"],
-  "0d6574bb41b3c877": ["このスレッドはもう ", ["label"], " にありません"],
-  "c60676440f8e2566": "そちらで削除された可能性があります。",
-  "0127d42a4267b052": [["label"], " の更新が必要です"],
-  "f1db5aba0c2017ff": [["label"], " が ", ["via"], " に応答していません"],
-  "961568ec31c542e9": [["first"], " と ", ["second"]],
-  "ece098da718ddc46": [["first"], "、", ["last"]],
-  "4a6cef2560bb9a7d": [["first"], "、", ["rest"]],
-  "ecc6d3027eee509d": "標準",
-  "4d4fa2e9cff279f9": [["label"], " オン"],
-  "c3ebf54d06929c29": [["label"], " オフ"],
-  "b1b6544a2908aef6": "課題",
-  "883cb1fd1467ce6f": "使用量",
-  "a4656c0da1840e7b": [
-    ["names"],
-    " を使うには ",
-    ["providerName"],
-    " ",
-    ["version"],
-    " 以降が必要ですが、Homebrew の claude-code cask には ",
-    ["latestVersion"],
-    " までしかありません。claude-code@latest cask に切り替えてください: ",
-    ["command"]
-  ],
-  "20538d70a2b66a9f": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": [
-          ["names"],
-          " を使用するには Codex CLI ",
-          ["version"],
-          " 以降が必要ですが、このインストールで更新できる最新バージョンは ",
-          ["latestVersion"],
-          " です。別の方法で Codex CLI をインストールするか、新しいリリースをお待ちください。"
-        ],
-        "other": [
-          ["names"],
-          " を使用するには ",
-          ["providerName"],
-          " ",
-          ["version"],
-          " 以降が必要ですが、このインストールで更新できる最新バージョンは ",
-          ["latestVersion"],
-          " です。別の方法で ",
-          ["providerName"],
-          " をインストールするか、新しいリリースをお待ちください。"
-        ]
-      }
-    ]
-  ],
-  "0cf800d9fc9b0151": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": [
-          ["names"],
-          " を使用するには、Codex CLI を ",
-          ["version"],
-          " 以降に更新してください。"
-        ],
-        "other": [
-          ["names"],
-          " を使用するには、",
-          ["providerName"],
-          " を ",
-          ["version"],
-          " 以降に更新してください。"
-        ]
-      }
-    ]
-  ],
-  "59f4536684883ae6": [
-    "この環境には ",
-    ["host"],
-    "/",
-    ["repository"],
-    " を読み取れるプロジェクトがありません。"
-  ],
-  "932382623564401f": "プルリクエストの完全な URL を貼り付けてください。このスレッドには番号を解決するためのリポジトリがありません。",
-  "5bff70a6466d1937": [
-    "完全な URL を貼り付けてください。このプロジェクトのホストには既知の ",
-    ["changeRequest"],
-    " URL がありません。"
-  ],
-  "9ce864da2f04844a": "いいね",
-  "2509339fe338e38f": "よくないね",
-  "4ab3f217246fe953": "笑い",
-  "6b82a3a8c225b8ea": "祝福",
-  "9bae66086b8f8021": "困惑",
-  "36169bf1500b6eec": "ハート",
-  "15c880499b66f931": "ロケット",
-  "4bfa5e884d46125d": "目",
-  "59601915851e1f9c": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["他 ", ["count"], " 人"]
-      }
-    ]
-  ],
-  "8627a289f40dea43": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 人"]
-      }
-    ]
-  ],
-  "ff4b7df4c8768bb9": [["names"], " がいいねでリアクションしました"],
-  "08c7ad8e62cb1049": [["names"], " がよくないねでリアクションしました"],
-  "c576ae38108ad78e": [["names"], " が笑いの絵文字でリアクションしました"],
-  "28b1dbe7f0bc5e45": [["names"], " が祝福の絵文字でリアクションしました"],
-  "1d9e702fc079d8e7": [["names"], " が困惑の絵文字でリアクションしました"],
-  "6202b53c1fd879cc": [["names"], " がハートの絵文字でリアクションしました"],
-  "3b19d691f2c79ea8": [["names"], " がロケットの絵文字でリアクションしました"],
-  "b54f5b24c2e54e66": [["names"], " が目の絵文字でリアクションしました"],
-  "282ea8ade30077e7": "あなた",
-  "f9365a94ba556723": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["label"], "、#", ["number"], " までのスタック ", ["count"], " 層"]
-      }
-    ]
-  ],
-  "fdd298e5952bda51": "キューに入れたメッセージを編集するには質問に回答してください",
-  "efe351f7ec99eea8": "この応答を読み上げられませんでした。",
-  "15dd6ee655517763": "読み上げを再開できませんでした。",
-  "84207cfdd492fd97": "コンテキストのみ、コードなし",
-  "ea21c65daf87e2cb": "このビューの名前を入力してください。",
-  "e904762129dd1de6": [["max"], " 文字以内で入力してください。"],
-  "171d2bd28d10fcc1": "この名前のビューはすでに存在します。",
-  "e72bf3694ce42fdd": "等しい",
-  "128f0ff976464016": "等しくない",
-  "5b87f053a6eade85": "いずれかに一致",
-  "6423fe9168b2edb6": "で始まる",
-  "05c1655392b7b6f4": "存在する",
-  "6c14f01f5493a9d3": ["フィルターは最大 ", ["max"], " 個までです。"],
-  "bfb70041503745f6": [
-    "フィルター ",
-    ["number"],
-    " には body、headers、query 配下のパスが必要です。"
-  ],
-  "997200b2ed842ff1": [
-    "フィルター ",
-    ["number"],
-    " には body、headers、query 配下のパスと、少なくとも 1 つの値が必要です。"
-  ],
-  "448bc0ed8f61f0f1": [
-    "フィルター ",
-    ["number"],
-    " には body、headers、query 配下のパスと値が必要です。"
-  ],
-  "ae5217891f33d8de": "Agent access for 24h",
-  "e2e8254c030c566c": "Hidden from agent",
-  "56bee13ecd65205d": "安全に保存され、エージェントには表示されません",
-  "8e204ff0a93b163a": "チャットには表示せず、このエージェントのコマンドが 24 時間読み取れる非公開ファイルに保存します",
-  "a378af4be3c2c500": "チャットには表示せず、このエージェントのコマンドが 24 時間読み取れる非公開ファイルに保存します",
-  "a5d0450a81e31cfa": "シークレットを貼り付け",
-  "5b9acf8a434c232e": "安全に保存し、非公開にしました",
-  "383ec0d25615ca90": [["example"], " のような 1Password の参照を使用してください。"],
-  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
-  "6e0ac92f285866e9": ["このサーバーでは利用できません: ", ["hint"]],
-  "a033a865a7861bfe": [["account"], " として認証済み · ", ["detail"]],
-  "c0012a8eed24d513": [["account"], " として認証済み"],
-  "2dd1b3ac133792fd": ["認証済み · ", ["detail"]],
-  "ba513bd51a61d626": "認証済み",
-  "c00323370f90cbca": ["利用可能です。", ["hint"]],
-  "42ea98e35c9634c1": [["provider"], " のホストはすべてオフになっています。"],
-  "b614bcadc63db44f": [
-    "このサーバーで認証されていません。サーバーホストで ",
-    ["tool"],
-    " ツールを使ってサインインするか、ここにトークンを保存してください。"
-  ],
-  "98ab3de98919a4ea": [["provider"], " を確認できませんでした。", ["detail"]],
   "449bdf8b5897d197": [
     [
       "count",
@@ -5472,8 +5202,8 @@
       }
     ]
   ],
-  "11c061e96344e9e6": "Checked T3 Vault status",
-  "4e3ec2a6ab1da885": "Tried to check T3 Vault status",
+  "55005a742372187a": "Checked Harpia Vault status",
+  "67baccc637bea3cf": "Tried to check Harpia Vault status",
   "bf4b53b27de3dc59": [
     [
       "count",
@@ -7161,6 +6891,276 @@
       }
     ]
   ],
+  "cd1f04ec5213bc69": [["reason"], " としてクローズしました"],
+  "37e7b53aa3d58048": "クローズしました",
+  "1dde5015333c008e": "再オープンしました",
+  "5e7879b0689aad4c": ["ラベル ", ["label"], " を追加しました"],
+  "9ab86e201b2ca9e1": "ラベルを追加しました",
+  "37c363ef09a08a15": ["ラベル ", ["label"], " を削除しました"],
+  "01fbee32560fd36f": "ラベルを削除しました",
+  "c014d27805c34e8e": [["person"], " を担当者に割り当てました"],
+  "6e23c5cd99081fc7": "担当者を割り当てました",
+  "c07d95e14410bb8b": [["person"], " の割り当てを解除しました"],
+  "007d60ba5506e8a4": "担当者の割り当てを解除しました",
+  "ed297ef8e7dfae31": ["タイトルを「", ["title"], "」に変更しました"],
+  "64629676edaa5096": "タイトルを変更しました",
+  "701de6101d333379": [["source"], " から参照しました"],
+  "3a5a0fec59ad0d3d": "参照しました",
+  "89925bf629ed0b61": [["state"], " に移動しました"],
+  "1436d705d1050f37": "状態を変更しました",
+  "1076a1951e6b3b7a": "このトラッカーに書き込むには、ソース管理の書き込みスコープが必要です。",
+  "926484cbb3c88023": "この Issue はどのプロジェクトのスコープにも含まれないため、ここでは読み取り専用です。",
+  "9cc3c721b0c8d818": "リンク済みかどうかはまだ不明です",
+  "e4a5c813644623b8": "リンク済み",
+  "925784e5630d12ab": "このアプリはこのマシンに接続していません",
+  "e4e3a0e32860a38a": "そのマシンでのセッションではペアリングコードを作成できません",
+  "82410ee7e0b0a43f": "他のマシンから到達できるアドレスがありません",
+  "16dce40186d05bc8": [
+    ["target"],
+    " からは逆方向にリンクできません: そのマシンではリンクされた環境がオフです。"
+  ],
+  "84ba1ade86e347d3": [
+    ["target"],
+    " からは逆方向にリンクできません: そのマシンでのセッションではリンクを作成できません。"
+  ],
+  "8568ddd1a91a3dc7": [
+    ["target"],
+    " からは逆方向にリンクできません: ",
+    ["source"],
+    " でのセッションではペアリングコードを作成できません。"
+  ],
+  "228db7a2da45aef5": [
+    ["target"],
+    " からは逆方向にリンクできません: このアプリには ",
+    ["source"],
+    " に到達できるアドレスがありません。"
+  ],
+  "4cc505ac3795d0e4": "到達不能",
+  "9734646e5b74dc5a": "ペアリングコードが拒否されました",
+  "b85b2b5b53c9a874": "別の環境が応答しました",
+  "8e4409d2062d8f3d": "そのマシンでペアリングコードを取得できませんでした",
+  "123b603bb41f3798": "リンクできませんでした",
+  "778771cda9fabf61": "マシン",
+  "0f383e3376d7de0b": [["target"], " へのアクセスを確認しています…"],
+  "375a5129f8602c27": [["target"], " はこのアプリでオフになっています。"],
+  "99cddd640ca89e9f": "オンにするとペアリングコードなしでリンクできます。",
+  "36f90da0385c22bf": [["target"], " に接続中…"],
+  "a225a064cdcfc41a": [["target"], " はまだこのデバイスを承認していません。"],
+  "9a0dec0467a9d35e": [["target"], " に接続できませんでした。"],
+  "20d15880ec727151": [["target"], " is not online in Harpia."],
+  "eefdbc1a7ad8a51d": "Start Harpia there, then reconnect to link without a pairing code.",
+  "3286abe604774ebb": "元のスレッドで回答を待っています",
+  "c2214771bde36125": "マシンをリンクしました",
+  "2cf067643b7be5e5": [["target"], " をリンクしました"],
+  "19b00cde38765136": ["マシンをリンクしました · ", ["access"]],
+  "e6555a3c44282e13": [["target"], " をリンクしました · ", ["access"]],
+  "20f581223726cde5": "リンクできませんでした: 相手の環境が拒否しました",
+  "d68415f421614d0b": ["リンクできませんでした: ", ["failure"]],
+  "008aed57fa05dfe6": "リクエストが終了しました",
+  "27fa584b3d179633": "リクエストに応答できませんでした。もう一度お試しください。",
+  "19f516bedbfd712b": [["via"], " 経由でこのスレッドを読み取れませんでした"],
+  "7f700cec3baf64a3": [
+    "リンクされたスレッドを読み取るには、",
+    ["via"],
+    " の更新が必要な可能性があります。"
+  ],
+  "7e59fcb08a09e02e": [["via"], " でリンクされた環境がオフになっています"],
+  "568fddcf0fabb55d": [
+    ["via"],
+    " の設定 → Labs でオンにすると、リンク先のマシンのスレッドを読み取れます。"
+  ],
+  "8c390d604223f58f": [["via"], " は ", ["label"], " にリンクされていません"],
+  "3a6f11d4be6c0bfe": [
+    "ここからスレッドを読み取るには、",
+    ["via"],
+    " の設定 → 接続で再度リンクしてください。"
+  ],
+  "47719334d5ef34c0": [["via"], " から ", ["label"], " へのリンクは期限切れです"],
+  "35cbc86f31fe3919": [
+    ["via"],
+    " の設定 → 接続で、新しいペアリングコードを使って再度リンクしてください。"
+  ],
+  "f77fafdba4d1a4d0": [["label"], " が読み取りを拒否しました"],
+  "0d6574bb41b3c877": ["このスレッドはもう ", ["label"], " にありません"],
+  "c60676440f8e2566": "そちらで削除された可能性があります。",
+  "0127d42a4267b052": [["label"], " の更新が必要です"],
+  "f1db5aba0c2017ff": [["label"], " が ", ["via"], " に応答していません"],
+  "961568ec31c542e9": [["first"], " と ", ["second"]],
+  "ece098da718ddc46": [["first"], "、", ["last"]],
+  "4a6cef2560bb9a7d": [["first"], "、", ["rest"]],
+  "ecc6d3027eee509d": "標準",
+  "4d4fa2e9cff279f9": [["label"], " オン"],
+  "c3ebf54d06929c29": [["label"], " オフ"],
+  "b1b6544a2908aef6": "課題",
+  "883cb1fd1467ce6f": "使用量",
+  "a4656c0da1840e7b": [
+    ["names"],
+    " を使うには ",
+    ["providerName"],
+    " ",
+    ["version"],
+    " 以降が必要ですが、Homebrew の claude-code cask には ",
+    ["latestVersion"],
+    " までしかありません。claude-code@latest cask に切り替えてください: ",
+    ["command"]
+  ],
+  "20538d70a2b66a9f": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": [
+          ["names"],
+          " を使用するには Codex CLI ",
+          ["version"],
+          " 以降が必要ですが、このインストールで更新できる最新バージョンは ",
+          ["latestVersion"],
+          " です。別の方法で Codex CLI をインストールするか、新しいリリースをお待ちください。"
+        ],
+        "other": [
+          ["names"],
+          " を使用するには ",
+          ["providerName"],
+          " ",
+          ["version"],
+          " 以降が必要ですが、このインストールで更新できる最新バージョンは ",
+          ["latestVersion"],
+          " です。別の方法で ",
+          ["providerName"],
+          " をインストールするか、新しいリリースをお待ちください。"
+        ]
+      }
+    ]
+  ],
+  "0cf800d9fc9b0151": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": [
+          ["names"],
+          " を使用するには、Codex CLI を ",
+          ["version"],
+          " 以降に更新してください。"
+        ],
+        "other": [
+          ["names"],
+          " を使用するには、",
+          ["providerName"],
+          " を ",
+          ["version"],
+          " 以降に更新してください。"
+        ]
+      }
+    ]
+  ],
+  "59f4536684883ae6": [
+    "この環境には ",
+    ["host"],
+    "/",
+    ["repository"],
+    " を読み取れるプロジェクトがありません。"
+  ],
+  "932382623564401f": "プルリクエストの完全な URL を貼り付けてください。このスレッドには番号を解決するためのリポジトリがありません。",
+  "5bff70a6466d1937": [
+    "完全な URL を貼り付けてください。このプロジェクトのホストには既知の ",
+    ["changeRequest"],
+    " URL がありません。"
+  ],
+  "9ce864da2f04844a": "いいね",
+  "2509339fe338e38f": "よくないね",
+  "4ab3f217246fe953": "笑い",
+  "6b82a3a8c225b8ea": "祝福",
+  "9bae66086b8f8021": "困惑",
+  "36169bf1500b6eec": "ハート",
+  "15c880499b66f931": "ロケット",
+  "4bfa5e884d46125d": "目",
+  "59601915851e1f9c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["他 ", ["count"], " 人"]
+      }
+    ]
+  ],
+  "8627a289f40dea43": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 人"]
+      }
+    ]
+  ],
+  "ff4b7df4c8768bb9": [["names"], " がいいねでリアクションしました"],
+  "08c7ad8e62cb1049": [["names"], " がよくないねでリアクションしました"],
+  "c576ae38108ad78e": [["names"], " が笑いの絵文字でリアクションしました"],
+  "28b1dbe7f0bc5e45": [["names"], " が祝福の絵文字でリアクションしました"],
+  "1d9e702fc079d8e7": [["names"], " が困惑の絵文字でリアクションしました"],
+  "6202b53c1fd879cc": [["names"], " がハートの絵文字でリアクションしました"],
+  "3b19d691f2c79ea8": [["names"], " がロケットの絵文字でリアクションしました"],
+  "b54f5b24c2e54e66": [["names"], " が目の絵文字でリアクションしました"],
+  "282ea8ade30077e7": "あなた",
+  "f9365a94ba556723": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["label"], "、#", ["number"], " までのスタック ", ["count"], " 層"]
+      }
+    ]
+  ],
+  "fdd298e5952bda51": "キューに入れたメッセージを編集するには質問に回答してください",
+  "efe351f7ec99eea8": "この応答を読み上げられませんでした。",
+  "15dd6ee655517763": "読み上げを再開できませんでした。",
+  "84207cfdd492fd97": "コンテキストのみ、コードなし",
+  "ea21c65daf87e2cb": "このビューの名前を入力してください。",
+  "e904762129dd1de6": [["max"], " 文字以内で入力してください。"],
+  "171d2bd28d10fcc1": "この名前のビューはすでに存在します。",
+  "e72bf3694ce42fdd": "等しい",
+  "128f0ff976464016": "等しくない",
+  "5b87f053a6eade85": "いずれかに一致",
+  "6423fe9168b2edb6": "で始まる",
+  "05c1655392b7b6f4": "存在する",
+  "6c14f01f5493a9d3": ["フィルターは最大 ", ["max"], " 個までです。"],
+  "bfb70041503745f6": [
+    "フィルター ",
+    ["number"],
+    " には body、headers、query 配下のパスが必要です。"
+  ],
+  "997200b2ed842ff1": [
+    "フィルター ",
+    ["number"],
+    " には body、headers、query 配下のパスと、少なくとも 1 つの値が必要です。"
+  ],
+  "448bc0ed8f61f0f1": [
+    "フィルター ",
+    ["number"],
+    " には body、headers、query 配下のパスと値が必要です。"
+  ],
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
+  "56bee13ecd65205d": "安全に保存され、エージェントには表示されません",
+  "8e204ff0a93b163a": "チャットには表示せず、このエージェントのコマンドが 24 時間読み取れる非公開ファイルに保存します",
+  "a378af4be3c2c500": "チャットには表示せず、このエージェントのコマンドが 24 時間読み取れる非公開ファイルに保存します",
+  "a5d0450a81e31cfa": "シークレットを貼り付け",
+  "5b9acf8a434c232e": "安全に保存し、非公開にしました",
+  "383ec0d25615ca90": [["example"], " のような 1Password の参照を使用してください。"],
+  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
+  "6e0ac92f285866e9": ["このサーバーでは利用できません: ", ["hint"]],
+  "a033a865a7861bfe": [["account"], " として認証済み · ", ["detail"]],
+  "c0012a8eed24d513": [["account"], " として認証済み"],
+  "2dd1b3ac133792fd": ["認証済み · ", ["detail"]],
+  "ba513bd51a61d626": "認証済み",
+  "c00323370f90cbca": ["利用可能です。", ["hint"]],
+  "42ea98e35c9634c1": [["provider"], " のホストはすべてオフになっています。"],
+  "b614bcadc63db44f": [
+    "このサーバーで認証されていません。サーバーホストで ",
+    ["tool"],
+    " ツールを使ってサインインするか、ここにトークンを保存してください。"
+  ],
+  "98ab3de98919a4ea": [["provider"], " を確認できませんでした。", ["detail"]],
   "5887433c45d03e78": "スレッドをコピーしました",
   "f8dd92a3549f906f": "スレッドをコピーできませんでした",
   "86dc00963b0c0848": "PR のリンクをコピーしました",
@@ -7187,9 +7187,9 @@
   "01072a167f10eb08": "圧縮しています…",
   "cd7b04b6cf312a8e": "キャッシュの期限切れ前に自動圧縮しました",
   "29996e99c60908c9": "送信前にコンテキストを圧縮しました",
-  "b4dc01021faf4127": "公開 URL を使うには、この環境を T3 Connect にリンクしてください。",
-  "c197c95f5ed66584": "このアドレスを呼び出せるのはこのコンピューターだけです。公開 URL を使うには T3 Connect をリンクしてください。",
-  "656bc2938fa43ab7": "この環境のアドレスに到達できる場所ならどこでも動作します (Tailscale や独自のプロキシ経由など)。公開 URL を使うには T3 Connect をリンクしてください。",
+  "cd0e530bc47a1b57": "Link this environment to Harpia Connect for a public URL.",
+  "33660a33dd2fc782": "Only this computer can call this address. Link Harpia Connect for a public URL.",
+  "9e4c43a2c71dae70": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link Harpia Connect for a public URL.",
   "50bf2c8a1914d74d": "このサーバーにはもう登録されていません",
   "ff740b9a85183f7a": "他のワークフローの一部として実行",
   "3a22d6e521b377c5": "手動で開始",
@@ -7224,7 +7224,7 @@
   ],
   "f2364cf2e915fb11": "WebSocket の認可証明を作成できませんでした。",
   "fa218ed09d743bea": "クラウドのサインインが変更されました。環境を認可するには、もう一度サインインしてください。",
-  "b333695edbedd54d": "T3 Connect のサインインが読み込まれるのを待っています。",
+  "3ee2d424b6ed4f13": "Waiting for the Harpia Connect sign-in to load.",
   "84d2e00915e85ac4": "環境の認可証明を作成できませんでした。",
   "bb92b468263bf828": "環境の認可キーを読み込めませんでした。",
   "10a08bee0ec77b65": "環境の資格情報の更新がタイムアウトしました。",
@@ -7233,51 +7233,47 @@
     ["host"],
     " に接続するには、アプリを更新するか、互換性のあるリリースを使用してください。"
   ],
-  "c74f5d4944999841": [
-    "このクライアントには新しいサーバーが必要です。接続するには ",
+  "7adc612ebc398de8": [
+    "This client requires a newer server. Update Harpia on ",
     ["host"],
-    " の T3 Code を更新してください。"
+    " to connect."
   ],
   "061db4286660c980": "このデバイスはオフラインです",
-  "7ada273df5553bca": "このデバイスは T3 Connect のサインイン情報を読み込み中です",
+  "8c5c56dc7101ff8a": "This device is still loading its Harpia Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " はこのデバイスの承認を待っています"],
-  "48914c27b7c236c1": [["host"], " の T3 Code は古いバージョンです"],
+  "5d195c65c205ef10": [["host"], " runs an older Harpia"],
   "1264a8595d7f54c0": "このデバイスの時計がずれています",
   "4b3c32488aeb6888": ["このデバイスの ", ["host"], " でのセッションが期限切れになりました"],
   "4f999b756625e3c9": ["このデバイスの ", ["host"], " へのアクセスが取り消されました"],
-  "2c0262f6931c8c4d": [["host"], " の T3 Code がこのデバイスのサインインを受け取れませんでした"],
-  "96b19540d3b0d48b": "T3 Connect がこのデバイスのサインイン証明を拒否しました",
-  "133b5b6c6db541b9": [["host"], " の T3 Code がこのデバイスのサインイン証明を拒否しました"],
-  "7f1fbbeca06af652": [["host"], " はあなたの T3 Connect アカウントにリンクされていません"],
-  "a74cb03733de05dd": "T3 Connect がエラーを返しました",
+  "2262b6e95fee34e4": ["Harpia on ", ["host"], " did not receive this device's sign-in"],
+  "db73b75b5dd1d8be": "Harpia Connect rejected this device's sign-in proof",
+  "3a715377ef786836": ["Harpia on ", ["host"], " rejected this device's sign-in proof"],
+  "2feddd8c06bd6edd": [["host"], " is not linked to your Harpia Connect account"],
+  "a7995988d08e08e3": "Harpia Connect returned an error",
   "9cb566bb725d2984": [["host"], " のトンネルはまだ設定中です"],
-  "57dea97fc7fb406f": [["host"], " で T3 Connect が有効になっていません"],
+  "3e0a4315757ad138": ["Harpia Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": [["host"], " のトンネルはオフラインです"],
-  "ff7dd3aab2eb7853": [
-    "トンネルは動作していますが、",
-    ["host"],
-    " の T3 Code が応答しませんでした"
-  ],
-  "d5e292bd317ce0f5": [["host"], " の T3 Code から予期しない応答がありました"],
+  "870f14cfcc2c469f": ["Tunnel works, but Harpia on ", ["host"], " did not answer"],
+  "3f0a5cafb73340c3": ["Harpia on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": [["host"], " のトンネルアドレスを解決できませんでした"],
   "e10f24b8aaffb6cc": [["host"], " のトンネルへの安全な接続に失敗しました"],
   "89afd6fd3f7e1da0": [["host"], " のトンネルが接続を拒否しました"],
   "b55a208cde6310e5": [["host"], " が時間内に応答しませんでした"],
   "0e7c41f9168ff3d4": "このデバイスは接続を準備できませんでした",
-  "232d79ff914c910d": "T3 Connect がこのデバイスのサインインを受け付けませんでした",
-  "c987a6d0235cc6c4": "このデバイスから T3 Connect に接続できません",
+  "c7891163aee3f715": "Harpia Connect did not accept this device's sign-in",
+  "880183e141b4c767": "This device can't reach Harpia Connect",
   "8f820ec6dbabefd2": ["このデバイスから ", ["host"], " のトンネルに接続できません"],
-  "5ec39810fe974f5c": ["T3 Connect が ", ["host"], " のトンネルに接続できませんでした"],
+  "d4cdc0c661c74501": ["Harpia Connect could not reach ", ["host"], "'s tunnel"],
   "99764ff16fb386f2": ["このデバイスには ", ["host"], " にアクセスする権限がありません"],
-  "51ae508ed80acee6": [["host"], " の T3 Code がこのデバイスを受け付けませんでした"],
-  "0bdc021cb93821d7": [["host"], " の T3 Code が応答しませんでした"],
+  "995871ff74237430": ["Harpia on ", ["host"], " did not accept this device"],
+  "875080db94a7cb76": ["Harpia on ", ["host"], " did not answer"],
   "bb54c41bcdcd711b": [
     ["host"],
     " で [設定] > [共有とアクセス] を確認するか、`t3 connect status` を実行してください。"
   ],
-  "b3fb340aca1c3cf1": "このデバイスをインターネットに接続してください。T3 Code は自動的に再接続します。",
-  "6c121f1343c70355": "しばらくお待ちください。T3 Code は自動的に再試行します。",
-  "50aa3d832d08ed63": "待機が続く場合は、このデバイスで T3 Code を再読み込みまたは再起動してください。",
+  "e30e2c61e4201d31": "Connect this device to the internet. Harpia reconnects on its own.",
+  "8b01d29c4e679fe9": "Wait a moment. Harpia retries on its own.",
+  "081d0dd03305007d": "If it keeps waiting, reload or restart Harpia on this device.",
   "d8acbd125d2486c5": [
     ["host"],
     " に接続済みのデバイスで [設定] > [共有とアクセス] を開き、",
@@ -7295,16 +7291,16 @@
     ["code"],
     "` を実行してください。"
   ],
-  "2cdb53a074eaf3e2": [["host"], " の T3 Code を更新してください。"],
+  "575ae0d83b8d7f7b": ["Update Harpia on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "このデバイスと ",
     ["host"],
     " で日付と時刻の自動設定をオンにしてから、再試行してください。"
   ],
-  "f121312ffb55e385": [
-    "このデバイスの ",
+  "910aad89f943cd8a": [
+    "This device's session on ",
     ["host"],
-    " でのセッションが期限切れになりました。再試行するか、T3 Connect からサインアウトして再度サインインしてください。"
+    " expired. Retry, or sign out of Harpia Connect and sign in again."
   ],
   "296de0abdaad2844": [
     "このデバイスの ",
@@ -7327,7 +7323,7 @@
     ["host"],
     " の新しいペアリングリンクでもう一度ペアリングしてください。"
   ],
-  "2e7dc4607c528a79": "再試行してください。失敗が続く場合は、T3 Connect からサインアウトして再度サインインしてください。",
+  "e572910caa29505e": "Retry. If it keeps failing, sign out of Harpia Connect and sign in again.",
   "16c7db717f07a9cc": [
     ["host"],
     " の前にあるリバースプロキシが Authorization ヘッダーを削除していないか確認するか、",
@@ -7339,39 +7335,37 @@
     ["host"],
     " の間にあるプロキシを確認するか、このデバイスをもう一度ペアリングしてください。"
   ],
-  "959db46811a67482": "このデバイスがホストと同じ T3 Connect アカウントにサインインしているか確認してください。",
-  "08623649139481e8": [
+  "6cce6066ae910883": "Check that this device is signed in to the same Harpia Connect account as the host.",
+  "8aa925f0d0941972": [
+    "On ",
     ["host"],
-    " で [設定] > [共有とアクセス] を開き、T3 Connect をオンにしてください。"
+    ", open Settings > Sharing & access and turn Harpia Connect on."
   ],
-  "5aa542d96a0586e4": "1 分ほどお待ちください。T3 Code は自動的に再試行します。",
-  "da20a85d67fc4a71": "数分お待ちください。T3 Code は自動的に再試行します。",
+  "4857f2d6b7abebb9": "Wait a minute. Harpia retries on its own.",
+  "0832fb7a83d0674c": "Wait a few minutes. Harpia retries on its own.",
   "e3f82d69d5f4af68": "失敗が続く場合は、診断情報をコピーして報告してください。",
-  "22c061bbf746d551": [
-    ["host"],
-    " がスリープしておらず、T3 Code が実行中であることを確認してください。"
-  ],
+  "5c21bf1e11e72d85": ["Make sure ", ["host"], " is awake and Harpia is running on it."],
   "39eb7a38b5f05efa": [
     ["host"],
     " の VPN や Tailscale の出口ノードがトンネル (ポート 7844) をブロックしている可能性があります。オフにするか、トンネルを許可してください。"
   ],
-  "3819e28f9f4791d8": [["host"], " で T3 Code を開くか再起動してください。"],
+  "26c993b89c8d9e7e": ["Open or restart Harpia on ", ["host"], "."],
   "9bf7e48e6694d2cf": [["host"], " がスリープしておらず、オンラインであることを確認してください。"],
-  "66be29976146fa46": "このデバイスで T3 Code を再起動してください。",
+  "cd815baf05a691e5": "Restart Harpia on this device.",
   "a06bdd94d9a766d7": [
     "失敗が続く場合は、このデバイスから ",
     ["host"],
     " を削除して追加し直してください。"
   ],
-  "a300aff809415eee": "T3 Connect からサインアウトして、もう一度サインインしてください。",
+  "f1c8de639ddcb84b": "Sign out of Harpia Connect and sign in again.",
   "e074b845dd506894": "このデバイスのインターネット接続を確認してください。",
-  "886730f4461ac81a": "このデバイスの VPN、ファイアウォール、広告ブロッカーが T3 Connect をブロックしている可能性があります。",
+  "2e54146124b063a9": "A VPN, firewall, or ad blocker on this device can block Harpia Connect.",
   "78e71c35396e1200": "このデバイスの VPN、ファイアウォール、DNS フィルターがトンネルをブロックしている可能性があります。",
   "1a91e028fcc66d25": "別のネットワークを試すか、Tailscale アドレスなどの直接ルートを追加してください。",
-  "cfce15ec99663778": [
-    "このデバイスの ",
+  "1e48f75b878be88f": [
+    "This device's sign-in to ",
     ["host"],
-    " へのサインインに必要なアクセス権がありません。再試行するか、T3 Connect からサインアウトして再度サインインしてください。"
+    " does not grant the required access. Retry, or sign out of Harpia Connect and sign in again."
   ],
   "be9c037310085460": [
     "このデバイスの ",
@@ -7380,9 +7374,10 @@
     ["host"],
     " のペアリングリンクでもう一度ペアリングしてください。"
   ],
-  "a424fe10a4cfed9d": [
+  "3b0af26b0593ae6c": [
+    "Harpia on ",
     ["host"],
-    " の T3 Code がこのデバイスのサインインを受け付けませんでした。再試行するか、T3 Connect からサインアウトして再度サインインしてください。"
+    " did not accept this device's sign-in. Retry, or sign out of Harpia Connect and sign in again."
   ],
   "a13e24621d73dee1": [
     "このデバイスの ",
@@ -7391,10 +7386,10 @@
     ["host"],
     " の新しいペアリングリンクでもう一度ペアリングしてください。"
   ],
-  "af6e26f55b8534f4": [["host"], " で T3 Code が実行中であることを確認してください。"],
+  "b86bc7996e163738": ["Make sure Harpia is running on ", ["host"], "."],
   "908211dc25baaa25": "再試行してください。失敗が続く場合は、診断情報をコピーしてください。",
   "febd60fc49e52e52": [["host"], " のトンネル"],
-  "77cf0dd437e97fc8": [["host"], " の T3 Code"],
+  "bb9206278d7d333e": ["Harpia on ", ["host"]],
   "19525502f7f9d83d": "原因",
   "142615b813f083e3": "HTTP ステータス",
   "5097e97ca9105f0b": "試行回数",
@@ -7408,12 +7403,12 @@
   "1a0b465bc6ae14a6": [["host"], " は保存されたどのルートでも応答しませんでした。"],
   "f5ab5f07f6647836": ["接続プロファイル ", ["connectionId"], " は利用できません。"],
   "1b71a62f4551088c": ["接続の資格情報 ", ["connectionId"], " は利用できません。"],
-  "14c3786a3f156c23": [
-    "このアドレスでは別の T3 Code が動作しています（",
-    ["expected"],
-    " ではなく ",
+  "b9264bb1ece4a7c5": [
+    "This address now runs a different Harpia install (",
     ["actual"],
-    "）。この接続を削除して、もう一度追加してください。"
+    ", not ",
+    ["expected"],
+    "). Remove this connection and add it again."
   ],
   "57b997ea239b01eb": "環境はこのリクエストの資格情報を受け取りませんでした。",
   "4e35f20768655e8d": "環境のセッションが期限切れになりました。",
@@ -7426,26 +7421,26 @@
   "c168c9fffdde7ad8": "環境が接続を認可できませんでした。",
   "306dc7a7b3d1ea18": [["host"], " が ", ["seconds"], " 秒間フリーズしました"],
   "3fefb8cc98706b0e": ["CPU が過負荷です (", ["cpuCount"], " コアで負荷 ", ["load"], ")。"],
-  "c8b5aa11f271a13f": [["host"], " の T3 Code はビジー状態で応答できませんでした。"],
+  "f662978e42a24e2f": ["Harpia on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "ペアリングの詳細が無効です。",
   "f0d1a3ad1f6a872f": [
     "そのアドレスは別のマシンである ",
     ["host"],
     " につながります。代わりに独立した環境として追加してください。"
   ],
-  "a00650204a67f954": "直接ペアリングできるのは T3 Connect が見つけたアドレスだけです。",
+  "404b7c83163f81c7": "Only an address Harpia Connect found can be paired directly.",
   "3706b4712aa54731": "直接ペアリングする前に、この環境に接続してください。",
-  "4d46008614db6682": "直接ペアリングする前に、T3 Connect 経由でこの環境に接続してください。",
-  "19ec7f443ee94399": "直接ペアリングするには、この環境の T3 Code を更新してください。",
+  "ca8e7c2f5f734bc1": "Connect to this environment through Harpia Connect before pairing directly.",
+  "e47a823b1cde55de": "Update Harpia on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["環境がペアリングコードを発行できませんでした: ", ["cause"]],
   "fdf05ae83a79abfe": "この環境はもう保存されていません。",
   "515cd49a93147b17": "このデバイスはペアリング要求に署名できませんでした。",
-  "392aee0f679754d8": "ペアリング中に T3 Connect からサインアウトしました。",
+  "c327ac7888fc7720": "You signed out of Harpia Connect while pairing.",
   "9e0bfb0117e752dd": "環境の URL が無効です。",
   "78b74c9039fcde9a": "編集できるのは保存済みのベアラー環境のみです。",
   "3aebd53b885b54da": "保存済みのベアラー資格情報は利用できません。",
-  "b621c5f18bf15dbe": [["host"], " の T3 Code は自動で更新できないため、手動で更新してください。"],
-  "eb5348123c451d7e": [["host"], " は互換性のある T3 Code のバージョンで復帰しませんでした。"],
+  "a7751743f2404da9": ["Update Harpia on ", ["host"], " manually; it cannot update itself."],
+  "94e54177a2aaa4a6": [["host"], " did not come back on a compatible Harpia version."],
   "967e098b5f1cd486": "利用可能",
   "e5178e2feb17b236": "接続しています...",
   "fc6c336587b4276a": "ホストでの承認を待っています",
@@ -7514,7 +7509,7 @@
   "4f334daae8d6f5fd": "このブラウザーはデバイスの WebRTC ストリームを受信できません。",
   "f1b60a28c714227b": "このブラウザーは Android のストリームをデコードできません (WebCodecs が利用できません)。",
   "65dacd78e64ee408": "このブラウザーはこのデバイスのストリームをデコードできません (WebCodecs が利用できません)。",
-  "d3136d981487784d": "DNS またはファイアウォールが T3 Connect をブロックしている可能性があります。別の Wi-Fi やモバイルデータなど、別のネットワークをお試しください。",
+  "45360cebadb93080": "Your DNS or firewall may be blocking Harpia Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "過負荷、スリープ中、またはネットワークから切断されている可能性があります。",
   "94bf1f38fc8b649e": [["host"], " は 60 秒以内にメッセージを確認しませんでした。"],
   "43f8b64a91308514": "Git URL",
@@ -7549,9 +7544,9 @@
   "c0f95819f7b40c4a": "リレーが認証済みリクエストを拒否しました。",
   "d97bd3895f42af39": "リレーが期限切れの環境リンク証明を拒否しました。",
   "ef1c3cc4ca798ef0": ["リレーが環境リンク証明を拒否しました (", ["reason"], ")。"],
-  "f1d9007e232392b0": "リレーにこの環境の有効なリンクがありません。T3 Connect から登録解除された場合は、そのマシンで再度リンクしてください。",
-  "8589743dd6d95593": "この環境の T3 Connect トンネルはまだ設定中です。",
-  "7ce2293d65777d54": "この環境はエージェントのアクティビティを公開するためだけにリンクされているため、接続を受け付けられません。そのコンピューターで [設定] > [共有とアクセス] を開き、T3 Connect をオンにしてください。",
+  "ee8438f3b0ea5263": "Relay has no active link for this environment. If it was deregistered from Harpia Connect, link it again on that machine.",
+  "9e289b5d70e20207": "The environment's Harpia Connect tunnel is still being set up.",
+  "2b119aad93363541": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Harpia Connect on.",
   "0185144978496216": ["リレーが環境への接続リクエストを拒否しました (", ["reason"], ")。"],
   "7862e9408c2e2094": "リレーが環境への接続リクエストを拒否しました。",
   "a7ae4d73f8f95762": ["リレーが環境のエンドポイントに到達できませんでした (", ["reason"], ")。"],
@@ -7569,14 +7564,14 @@
     ["reason"],
     ")。"
   ],
-  "9d908d3bc33e3492": [
-    "リレーがリンクを拒否しました: このアカウントのマネージドトンネルはすでに上限の ",
+  "0d0fd8d741a8cd4f": [
+    "Relay refused the link: this account already has its maximum of ",
     ["maxTunnels"],
-    " 個に達しています。環境のリンクを解除するか、Web 版またはデスクトップ版の T3 Connect アカウント設定で有料の T3 Chat アカウントをリンクしてください。Pro ではデフォルトの上限が ",
+    " managed tunnels. Unlink an environment, or link a paid T3 Chat account in your Harpia Connect account settings on web or desktop. Pro raises the default limit to ",
     ["pro"],
-    " 個、Premier では ",
+    " and Premier to ",
     ["premier"],
-    " 個に増えます。"
+    "."
   ],
   "393dd3ea657c1ffd": [
     "リレーがリンクを拒否しました: このアカウントのマネージドトンネルはすでに上限の ",
@@ -7598,7 +7593,7 @@
   "95690dfe04bff138": ["リレーで内部エラーが発生しました (", ["reason"], ")。"],
   "451052f59781a678": "リレーがリクエストを完了する前にタイムアウトしました (HTTP 504)。数分後にもう一度お試しください。失敗が続く場合は、報告時にトレース ID をコピーしてください。",
   "cd1b7f7fe4209f60": ["リレーが予期しない HTTP ", ["status"], " を返しました。"],
-  "9aaa21da01497d8d": "しばらくオフラインだったため、T3 Connect トンネルが削除されました。再接続するには、そのコンピューターで T3 Code を起動し、最新バージョンに更新してください。",
+  "6b31eef3940cbfc6": "Offline for a while, so its Harpia Connect tunnel was removed. Start Harpia on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "リレーの DPoP 証明キーを読み込めませんでした。",
   "9516251633488486": "リレーの DPoP アクセストークンの交換がタイムアウトしました。",
   "1860144bdea16f13": "リレーの環境一覧の取得がタイムアウトしました。",
@@ -7658,15 +7653,15 @@
   "732a89aba392f0e2": "リレーが予期しない DPoP アクセストークンのスコープを付与しました。",
   "5f452876d6f22e93": "リレートークンの DPoP 証明を作成できませんでした。",
   "5ccb5d6ac62fb4c4": "リレーリクエストの DPoP 証明を作成できませんでした。",
-  "6901989f53524711": "T3 Connect のセッショントークンを取得できませんでした。",
-  "33a1468c910c1c59": "T3 Connect のセッショントークンの取得がタイムアウトしました。",
-  "8d8c6560ae7c6983": "T3 Connect のセッショントークンは利用できません。",
-  "5dcd1920bf4390e5": "環境の登録を解除する前に T3 Connect にサインインしてください。",
-  "90eecee7de5a621f": "T3 Chat をリンクする前に T3 Connect にサインインしてください。",
-  "165d0f587b040a74": "T3 Chat のリンクを解除する前に T3 Connect にサインインしてください。",
-  "92ec6fee3f2afee1": "マシンを追加または拒否する前に T3 Connect にサインインしてください。",
-  "4ab74e5b04bcbbdb": "リレーのデータを読み込む前に T3 Connect にサインインしてください。",
-  "f50c2c167df8c59e": "T3 Connect のデータを読み込めませんでした。",
+  "400934170f1bbc61": "Could not obtain the Harpia Connect session token.",
+  "a93b964c5e6b0d16": "Timed out obtaining the Harpia Connect session token.",
+  "5bd398463b531a83": "The Harpia Connect session token is unavailable.",
+  "5f6edbc067cda85c": "Sign in to Harpia Connect before deregistering an environment.",
+  "4bbf22d1a2446592": "Sign in to Harpia Connect before linking T3 Chat.",
+  "5de37c6f895d7e48": "Sign in to Harpia Connect before unlinking T3 Chat.",
+  "025fff937e1fcc34": "Sign in to Harpia Connect before adding or rejecting a machine.",
+  "c824795427a9618b": "Sign in to Harpia Connect before loading relay data.",
+  "ff3234e4ab42df74": "Could not load Harpia Connect data.",
   "3d04fa76db44a4c8": ["この接続には ", ["scope"], " が必要です。"],
   "849d98121b8e81c5": [["host"], " は接続されていません。"],
   "0521142bfed308ba": [
@@ -7720,7 +7715,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["「", ["name"], "」は添付ファイルの上限 ", ["size"], " を超えています。"],
-  "7a852a806bf97a90": "このアカウントでは T3 Connect 経由でその環境に到達できませんでした。",
+  "389d075c349a9c82": "Could not reach that environment through Harpia Connect with this account.",
   "2cab5cc58b8bf952": "デバイスツールのバージョンはまだ確認されていません。",
   "faf9a54c3da0cfa0": "デバイスハブ",
   "dd60f32ec278b01d": "エージェントツール",
@@ -8007,14 +8002,14 @@
   "94e485621988ab44": ["パス: ", ["path"]],
   "ff56417bdb195448": ["環境: ", ["environment"]],
   "d4c2ae84e841347e": ["グループ化された ", ["count"], " 件のプロジェクトエントリを削除します。"],
-  "883dcb0264d65bf1": "それらのスレッドとアーカイブ済みのスレッドは T3 Code から削除されます。プロバイダーのセッションは保持されます。",
-  "f8991a490732b907": "アーカイブ済みのスレッドは T3 Code から削除されます。プロバイダーのセッションは保持されます。",
+  "c42e895d0eb311c5": "Those threads and any archived threads are deleted from Harpia. Provider sessions are kept.",
+  "df25f55448be20aa": "Any archived threads are deleted from Harpia. Provider sessions are kept.",
   "bebcd316dae945d9": "削除されるのはプロジェクトのエントリだけで、ディスク上のファイルは削除されません。",
   "35dbd4fa0d95b57e": "このグループ化されたプロジェクト内の他のエントリには影響しません。",
   "0e54bead1984a4c7": "この操作は元に戻せません。",
   "dfed99393c514126": "この環境のセッションは期限切れになりました。ページを再読み込みするか、このデバイスをもう一度ペアリングしてください。",
   "e86e515f1ecc08b7": "この環境のセッションは取り消されました。アクセスを復元するには、このデバイスをもう一度ペアリングしてください。",
-  "fc2ffe5f298d89fa": "この環境のセッションは無効になりました (invalid_credential)。ページを再読み込みするか、T3 Code を終了して開き直してください。",
+  "3005032cffe1832a": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Harpia.",
   "f35ed412353e4761": "環境が PR のリクエストに応答しませんでした。",
   "fbd8f6c6e68baa18": "環境が削除されました。",
   "d08ccb18ce9f350f": "環境の HTTP 接続の準備ができていません。",
@@ -8243,7 +8238,7 @@
   "86fd5e56fce46f08": "設定されたフック",
   "983f531acc51c3c2": "なぜこれを尋ねられているのですか？",
   "2f74dfe54d8347e3": "フルアクセスでは承認がスキップされますが、エージェント自身の設定にある確認ルールがこの操作に一致するため、確認が求められます。このプロンプトを止めるには、そのルールを削除するか対象を絞ってください。",
-  "ec72bcb7a2beb08b": "フルアクセスでは承認がスキップされますが、エージェントには設定でスキップできない独自の安全確認がいくつかあります (パスを検証できない削除など)。T3 Code ではオフにできないため、リクエスト内容を確認し、想定どおりであれば承認してください。",
+  "da6f86e67806321a": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Harpia can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -8453,113 +8448,6 @@
   "08a665e9d68c0120": "ライブ文字起こしに接続できませんでした。",
   "e5dd1bc7e06d05c5": "マイクの音声を送信できませんでした。",
   "2aa7bc5b038bc9b2": "ライブ文字起こしを完了できませんでした。",
-  "35bce3e0c031e2f9": "コンテキストの圧縮に失敗しました",
-  "e6f8df86f9a695b1": "コンテキストの圧縮を停止しました",
-  "652d49a870f94e28": ["コンテキストを圧縮しました (", ["before"], " → ", ["after"], " トークン)"],
-  "16c02d4e869171fd": "コンテキストを圧縮しました",
-  "72161971be7a78f6": "コマンドを実行中",
-  "0ab0a23e9ef2d537": "失敗したコマンド",
-  "f1a5c9265c6696b0": "拒否されたコマンド",
-  "0e2fac3a29f00795": "停止したコマンド",
-  "88a050751d858e0e": "コマンドを実行しました",
-  "c86bded629290a45": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "リンクされたプルリクエストを確認しました",
-        "other": ["リンクされたプルリクエストを ", ["count"], " 回確認しました"]
-      }
-    ]
-  ],
-  "79d29ded1c1edcd8": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 個のファイルを読み取りました"]
-      }
-    ]
-  ],
-  "edfda0363ba491fd": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 個のファイルを変更しました"]
-      }
-    ]
-  ],
-  "cb21c831f0c34e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 個のコマンドを実行しました"]
-      }
-    ]
-  ],
-  "77c48c3c35e9fdd6": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["Web を ", ["count"], " 回検索しました"]
-      }
-    ]
-  ],
-  "87c10abe82b4aaef": "ファイルを検索しました",
-  "7701f3e9568afec7": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["コードを ", ["count"], " 回検索しました"]
-      }
-    ]
-  ],
-  "cccc94379e723aa9": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 個のツールを使用しました"]
-      }
-    ]
-  ],
-  "5a7d7ce57f3fea7a": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 件の更新を受信しました"]
-      }
-    ]
-  ],
-  "55be5bf2ac6ed38e": [["first"], "、", ["second"]],
-  "b3b574a4fc90cc14": [["items"], "、", ["last"]],
-  "645318050ff9cf71": "思考",
-  "fa44b4c161a9e427": ["思考 (×", ["count"], ")"],
-  "db156f54150910d9": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": [["names"], " 連携を使用しました"],
-        "other": [["names"], " 連携を使用しました"]
-      }
-    ]
-  ],
-  "46b0d70b1b7b9425": [["names"], " を使用しました"],
-  "da4525efcb069c29": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["その他 ", ["count"], " 件の操作を実行しました"]
-      }
-    ]
-  ],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -10184,6 +10072,113 @@
       }
     ]
   ],
+  "35bce3e0c031e2f9": "コンテキストの圧縮に失敗しました",
+  "e6f8df86f9a695b1": "コンテキストの圧縮を停止しました",
+  "652d49a870f94e28": ["コンテキストを圧縮しました (", ["before"], " → ", ["after"], " トークン)"],
+  "16c02d4e869171fd": "コンテキストを圧縮しました",
+  "72161971be7a78f6": "コマンドを実行中",
+  "0ab0a23e9ef2d537": "失敗したコマンド",
+  "f1a5c9265c6696b0": "拒否されたコマンド",
+  "0e2fac3a29f00795": "停止したコマンド",
+  "88a050751d858e0e": "コマンドを実行しました",
+  "c86bded629290a45": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "リンクされたプルリクエストを確認しました",
+        "other": ["リンクされたプルリクエストを ", ["count"], " 回確認しました"]
+      }
+    ]
+  ],
+  "79d29ded1c1edcd8": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 個のファイルを読み取りました"]
+      }
+    ]
+  ],
+  "edfda0363ba491fd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 個のファイルを変更しました"]
+      }
+    ]
+  ],
+  "cb21c831f0c34e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 個のコマンドを実行しました"]
+      }
+    ]
+  ],
+  "77c48c3c35e9fdd6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["Web を ", ["count"], " 回検索しました"]
+      }
+    ]
+  ],
+  "87c10abe82b4aaef": "ファイルを検索しました",
+  "7701f3e9568afec7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["コードを ", ["count"], " 回検索しました"]
+      }
+    ]
+  ],
+  "cccc94379e723aa9": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 個のツールを使用しました"]
+      }
+    ]
+  ],
+  "5a7d7ce57f3fea7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件の更新を受信しました"]
+      }
+    ]
+  ],
+  "55be5bf2ac6ed38e": [["first"], "、", ["second"]],
+  "b3b574a4fc90cc14": [["items"], "、", ["last"]],
+  "645318050ff9cf71": "思考",
+  "fa44b4c161a9e427": ["思考 (×", ["count"], ")"],
+  "db156f54150910d9": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [["names"], " 連携を使用しました"],
+        "other": [["names"], " 連携を使用しました"]
+      }
+    ]
+  ],
+  "46b0d70b1b7b9425": [["names"], " を使用しました"],
+  "da4525efcb069c29": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["その他 ", ["count"], " 件の操作を実行しました"]
+      }
+    ]
+  ],
   "e9425ec49c42b470": "思考",
   "547f96861c267f10": "ファイルを読み取りました",
   "7e2c9d593ebbeb07": [["path"], " 他 ", ["count"], " 件"],
@@ -10264,9 +10259,9 @@
   "db5c97ba37b447fc": "リレーの表示",
   "ab1791be94df42b5": "マネージドリレーの接続状態を確認します。",
   "c4753af3e09f2b90": "リレーの管理",
-  "33b60e0f1fb5dd0a": "リレー設定を更新するか、T3 Connect のリンクを解除します。",
+  "c1df1f44336db9e5": "Update relay preferences or unlink Harpia Connect.",
   "131302c65dab486f": "リレーを設定（管理者）",
-  "e1b7c11173f4c01a": "T3 Connect と、信頼できるペアリング認証情報の発行元を設定または変更します。",
+  "5210680cfde6f970": "Set up or replace Harpia Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "このセッションの権限を表示するには、この環境に接続してください。",
   "e15223b5e89cdd51": "この環境はセッションを受け付けませんでした。再接続してもう一度お試しください。",
   "599f8a0035749616": "権限を確認できませんでした。自動的に再試行しています。",
@@ -10281,37 +10276,6 @@
   "099eef32a2cf82a1": "画像のテンプレート",
   "26916b8f5cd2d44b": "メールのテンプレート",
   "06b52c7c27f85367": "Slack のテンプレート",
-  "a9fc75232c0c5868": [["ms"], "ms"],
-  "e52d745db2bfc09c": [["minutes"], "分", ["seconds"], "秒"],
-  "69643c4709fff61e": [["hours"], "時間", ["minutes"], "分", ["seconds"], "秒"],
-  "49be54dbb30869ff": [["hours"], "時間", ["seconds"], "秒"],
-  "a0617ef433010e57": "PR",
-  "c58b93a7d1fc5b54": "Issue",
-  "bbb46141e6b2842e": "ID またはリンク",
-  "b6696b946a92478c": [["name"], " (セットアップ、対応済み時)"],
-  "28876a1af0f91aaf": [["name"], " (セットアップ)"],
-  "88cabe9d3d76aa3c": [["name"], " (対応済み時)"],
-  "1d532ae8b2574e59": [
-    "このプロンプトは ",
-    ["maxLength"],
-    " 文字を超えているため、T3 Code は開きませんでした。"
-  ],
-  "6c259b0d84925fb1": "このプロンプトには非表示の文字しか含まれていないため、悪意のあるものである可能性があります。T3 Code は開きませんでした。",
-  "5ce2e1997e265e92": "このリンクは T3 Code が読み取れないプルリクエストを指しています。",
-  "7e2a2a42f64ae9aa": "このリンクにはプロンプトがありません。",
-  "a1c2c8fb58478ef7": "このリンクは T3 Code が読み取れないリポジトリを指しています。",
-  "f6dd82054d2c8b75": [
-    "停止すると、",
-    ["environment"],
-    " が録音を OpenRouter に送信します。モデルを実行する事業者は OpenRouter が選びます。T3 はデータを保持しないよう求めていますが、OpenRouter アカウントの設定によっては安全のための保持が許可されている場合があります。"
-  ],
-  "3dddfb8a85fbfab9": [
-    "停止すると、",
-    ["environment"],
-    " が録音と、プロジェクト名を含む語彙のヒントを ",
-    ["provider"],
-    " に送信します。"
-  ],
   "dd12e4956281f080": "プルリクエストをリンク",
   "ed7f90b692b42cde": "プルリクエストをリンク",
   "766eecc1c2a407e8": "プルリクエストのリンクを解除",
@@ -10430,6 +10394,37 @@
   "80aef62df7099103": "HTML ページをプレビュー",
   "adc1435d48c7bf60": "HTML ページをレンダリング",
   "badd5d18a9ce67c5": "メッセージを送信",
+  "a9fc75232c0c5868": [["ms"], "ms"],
+  "e52d745db2bfc09c": [["minutes"], "分", ["seconds"], "秒"],
+  "69643c4709fff61e": [["hours"], "時間", ["minutes"], "分", ["seconds"], "秒"],
+  "49be54dbb30869ff": [["hours"], "時間", ["seconds"], "秒"],
+  "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Issue",
+  "bbb46141e6b2842e": "ID またはリンク",
+  "b6696b946a92478c": [["name"], " (セットアップ、対応済み時)"],
+  "28876a1af0f91aaf": [["name"], " (セットアップ)"],
+  "88cabe9d3d76aa3c": [["name"], " (対応済み時)"],
+  "a5598b0d86e28250": [
+    "This prompt is longer than ",
+    ["maxLength"],
+    " characters, so Harpia did not open it."
+  ],
+  "c52c5e1ef616c9a6": "This prompt had only hidden characters, so it may be malicious. Harpia did not open it.",
+  "a980ba7a083f3068": "This link names a pull request Harpia cannot read.",
+  "7e2a2a42f64ae9aa": "このリンクにはプロンプトがありません。",
+  "b1ff7c4bf0fade76": "This link names a repository Harpia cannot read.",
+  "f6dd82054d2c8b75": [
+    "停止すると、",
+    ["environment"],
+    " が録音を OpenRouter に送信します。モデルを実行する事業者は OpenRouter が選びます。T3 はデータを保持しないよう求めていますが、OpenRouter アカウントの設定によっては安全のための保持が許可されている場合があります。"
+  ],
+  "3dddfb8a85fbfab9": [
+    "停止すると、",
+    ["environment"],
+    " が録音と、プロジェクト名を含む語彙のヒントを ",
+    ["provider"],
+    " に送信します。"
+  ],
   "0a88f7770070aeed": ["ターミナル ", ["number"]],
   "c6fd2848c9e031cd": ["ライセンスのエントリ ", ["number"], " がオブジェクトではありません。"],
   "2b05c9878fcc5d2a": ["ライセンスのエントリ ", ["number"], " の形式が無効です。"],
@@ -10544,7 +10539,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "プレビュー",
   "72204cfcf2944f48": "稼働中のコーディング環境を操作するモバイルコントロール",
-  "4dff75c6cde64b6e": "T3 Code、スレッド",
+  "d3be5d9c8ef6be26": "Harpia, Threads",
   "fef8fba3d31d6e90": [["name"], " のアップロードを再試行"],
   "c487d01b5d9e8bf4": [["name"], " をアップロード中、", ["percent"], "%"],
   "b7fc3c8b11777d62": [["name"], " を開く"],
@@ -11131,7 +11126,7 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "T3 Code チームが接続の問題を修正するのに役立ちます。トレースには所要時間、エラーの種類、このアプリセッションの ID、アプリのバージョンが含まれ、スレッド、プロンプト、コードは含まれません。設定 > T3 Code について > 診断 で変更できます。",
+  "74f0c74e9a204eb0": "Helps the Harpia team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Harpia > Diagnostics.",
   "53d86c6c1d6bd54c": "マシンにこのコードが表示されている場合のみ追加してください。",
   "ed5a32eddd489a9d": "マシンの接続を待っています",
   "60886391b6fa0380": "このリクエストのキーが一致しません。拒否してください。",
@@ -11291,14 +11286,14 @@
   "7464b878a45eda77": "起動時のクラッシュの記録は、ストア版と TestFlight 版のビルドでのみ保存されます。",
   "b769ecfb64585798": "クラッシュレポート",
   "dc7bb245682702c3": "クラッシュレポートを送信",
-  "e98d7b1583b5057c": [
-    "アプリが ",
+  "cf88c74e82b71c7f": [
+    "When the app connects to a computer through ",
     ["product"],
-    " 経由でコンピューターに接続すると、各ステップの所要時間、エラーの種類、このアプリセッションの ID、アプリのバージョンを T3 Code チームに送信します。トレースにスレッド、プロンプト、コードは含まれません。"
+    ", it sends the Harpia team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "クラッシュログを読み込んでいます…",
   "4429ccae147b2b2f": "レポートを GitHub の Issue に貼り付けてください。アプリのバージョン、JavaScript のエラーメッセージ、コンポーネントスタックが含まれます。エラーメッセージにはアプリ内の値が含まれる場合があるため、共有する前に内容を確認してください。",
-  "58df920ec2681250": "アプリがクラッシュしたりエラーが発生したりすると、エラーメッセージ、スタックトレース、アプリのバージョン、デバイスのモデルと OS のバージョンを T3 Code チームに送信します。起動のたびに起動時間も送信します。レポートにはこのインストール固有のランダムな ID が含まれます。",
+  "0f2a094347e4b46b": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Harpia team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "差分を表示できませんでした",
   "9f5803fbf9c4c9f2": "差分ビューをもう一度読み込んでください。",
   "6303d25312581389": "差分を再試行",
@@ -11937,7 +11932,7 @@
   "7b7075fbefa09a51": ["ルート ", ["route"], " を削除"],
   "8b2c656056276495": "自動検出",
   "e5b172ccc7d67441": "直接ペアリング済み",
-  "58e50732a57c3e94": "T3 Connect からサインアウトするか、アカウントを切り替えると削除されます。",
+  "074f4fc221594628": "Removed when you sign out of Harpia Connect or switch accounts.",
   "3d4be11b053efa4a": ["ルート ", ["position"], " / ", ["count"]],
   "ebecc712208e02ad": [["address"], " · 自動検出"],
   "5a6ecd53c23f1ef1": [["address"], " · 直接ペアリング済み"],
@@ -12007,7 +12002,7 @@
   "06159fe223ae0433": "コードブロックをスキップ",
   "95be9183d2878d55": "プレビューを停止",
   "92d17671e6a4dff8": "プレビューを再生",
-  "184c28e16922152d": "T3 Code です。エージェントの応答を読み上げる準備ができました。",
+  "59c48de4be7ceaf0": "This is Harpia. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "選択した環境で実行されるため、返信は環境の外に出ずに読み上げられます。",
   "635dac88b4f0e978": [["name"], " のダウンロードをキャンセル"],
   "f3df412f1662e110": [["percent"], "% ダウンロード済み"],
@@ -12598,7 +12593,7 @@
     " アプリを読み込めません"
   ],
   "22061afc7cad5f74": "ブラウザーが開いたページのアドレス",
-  "6a8ce5846e51d3bd": ["T3 Code のエージェントで ", ["server"], " をオフにする"],
+  "5219dd5bdc3748f6": ["Turn off ", ["server"], " for agents in Harpia"],
   "8aecbd38f1facf71": "ブラウザーでアクセスを許可してください。その後、読み込まれない場合があるページが開きます。そのページのアドレスをコピーして、ここに貼り付けてください。",
   "4740c38b2edd194d": "読み取り専用です。これらのサブエージェントはメッセージを受け付けません。",
   "5a0125dd9241cdec": "読み込んでいます…",
@@ -13200,7 +13195,7 @@
   ],
   "1f8486f9b5a75976": "使用状況へのアクセスを保存できませんでした",
   "411d9136c9e0dae3": "エージェントの使用状況を表示しますか？",
-  "b8621dc367f22530": "T3 Code はシステム全体から各エージェントのこれらの情報を読み取ります。許可するエージェントを選んでください。",
+  "d8814a543944f984": "Harpia reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "エージェントごとに、Web 版またはデスクトップ版の「設定」→「プロバイダー」で変更できます。",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "許可",
@@ -13414,7 +13409,7 @@
   "7b24d6356be51736": "音声入力を開始",
   "6cd19936ba9f9f89": "音声入力を再試行",
   "136e886dfbe5951a": "ボイスレコーダーの準備ができていません。もう一度お試しください。",
-  "8aa3e3ac3bbc5255": "環境で文字起こしするには T3 Code を更新してください。",
+  "8d19d45d0b2c6fce": "Update Harpia to transcribe on an environment.",
   "60fbd9ca94b40a70": [["title"], " の理由"],
   "5609160185fd6322": [
     {

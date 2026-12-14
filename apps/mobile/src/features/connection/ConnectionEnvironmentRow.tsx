@@ -1,11 +1,11 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute, hostFreezeNotice } from "@t3tools/client-runtime/connection";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { hasSavedBearerRoute, hostFreezeNotice } from "@harpia/client-runtime/connection";
+import type { AtomCommandResult } from "@harpia/client-runtime/state/runtime";
+import { type EnvironmentId, resolveEnvironmentMachineKind } from "@harpia/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -260,7 +260,7 @@ export function ConnectionEnvironmentRow(props: {
           ) : null}
           {props.environment.isRelayManaged ? (
             <Text className="text-sm text-foreground-muted">
-              {gt`Managed by ${{ product: "T3 Connect" }}. Tunnel details update automatically.`}
+              {gt`Managed by ${{ product: "Harpia Connect" }}. Tunnel details update automatically.`}
             </Text>
           ) : (
             <ConnectionFormField

@@ -9,8 +9,8 @@ import {
   WorkflowRunStatus,
   type WorkflowRunSubject,
   WorkflowStep,
-} from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+} from "@harpia/contracts";
+import { splitsSurrogatePair } from "@harpia/shared/assistantCitations";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -565,7 +565,7 @@ export class WorkflowStore extends Context.Service<
      */
     readonly placesUnwoken: Effect.Effect<ReadonlyArray<PlaceRow>>;
   }
->()("t3/workflows/WorkflowStore") {}
+>()("harpia/workflows/WorkflowStore") {}
 
 /** A place in a pool as it was given: `state` is what it was before, `queued` or `returning`. */
 export interface PlaceRow {

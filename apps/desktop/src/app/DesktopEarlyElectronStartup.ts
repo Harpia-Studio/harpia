@@ -1,4 +1,4 @@
-import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import { fromLenientJson } from "@harpia/shared/schemaJson";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -61,7 +61,7 @@ function resolveEarlyDesktopSettingsPath(input: {
   readonly joinPath: JoinPath;
   readonly appVersion?: string;
 }): string {
-  const t3Home = Option.fromUndefinedOr(input.env.HARPIA_HOME ?? input.env.T3CODE_HOME);
+  const t3Home = Option.fromUndefinedOr(input.env.HARPIA_HOME);
   const isDevelopment = isDevelopmentEnvironment(input.env);
   const isPreview = !isDevelopment && isPreviewDesktopVersion(input.appVersion ?? "");
   const baseDir = resolveDesktopBaseDir({

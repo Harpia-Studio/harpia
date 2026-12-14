@@ -8,34 +8,34 @@ import {
   type ToolActivityIcon,
   type OrchestrationV2TurnItem,
   type ThreadId,
-} from "@t3tools/contracts";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+} from "@harpia/contracts";
+import type { ToolCallVisibility } from "@harpia/contracts/settings";
 import {
   resolveT3McpSummaryAction,
   resolveT3McpToolDefinition,
   type T3McpToolDefinition,
   type T3McpToolSummaryAction,
-} from "@t3tools/shared/t3McpToolPresentation";
-import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
-import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import { formatTokens } from "@t3tools/shared/usageFormat";
+} from "@harpia/shared/harpiaMcpToolPresentation";
+import { classifyMarkdownImageSource } from "@harpia/client-runtime/markdown-images";
+import { resolveMediaSource } from "@harpia/client-runtime/media-source";
+import { sourceControlClients } from "@harpia/client-runtime/source-control-clients";
+import { viewedImagePreviewPath } from "@harpia/shared/mediaPreview";
+import { formatTokens } from "@harpia/shared/usageFormat";
 import {
   classifyToolActivity,
   collectToolFilePaths,
   formatSearchToolLabel,
-} from "@t3tools/shared/toolActivity";
-import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
+} from "@harpia/shared/toolActivity";
+import { toolOutputIndicatesFailure } from "@harpia/shared/toolOutput";
 
 import {
   summarizeT3ToolCalls,
   t3ToolOutcomeLabel,
   t3ToolResultIndicatesFailure,
   type T3ToolSummaryCall,
-} from "@t3tools/client-runtime/t3ToolSummary";
+} from "@harpia/client-runtime/harpiaToolSummary";
 import { mFallback, msg, plural, part } from "gt-i18n";
-import { t3ToolSentence } from "./t3ToolSentences.ts";
+import { t3ToolSentence } from "./harpiaToolSentences.ts";
 import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
@@ -91,7 +91,7 @@ export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = m
 }
 
 export interface WorkLogPresentationEntry {
-  readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  readonly questionAnswer?: import("@harpia/contracts").UserInputAttachmentAnswerPayload;
   readonly id: string;
   readonly createdAt: string;
   readonly label: string;
@@ -221,7 +221,7 @@ function resolveT3McpToolPresentation(
       : null;
   const sentence = t3ToolSentence(definition.labels);
   const statusKey = t3ToolStatusKey(status);
-  // A tool added to the shared table after `t3ToolSentences.ts` was generated.
+  // A tool added to the shared table after `harpiaToolSentences.ts` was generated.
   const [action, running, completed] = definition.labels;
   const fallbackVerb =
     status === "inProgress"
@@ -771,7 +771,7 @@ function joinClauses(items: ReadonlyArray<string>, resolve: M): string {
   return resolve(msg`${{ items: items.slice(0, -1).join(", ") }}, and ${{ last: items.at(-1)! }}`);
 }
 
-function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
+function harpiaToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
   return {
     input: workEntryToolInput(entry),
     output: workEntryToolOutput(entry),
@@ -874,7 +874,7 @@ export function summarizeToolGroup(
   for (const entry of entries) {
     const t3Action = resolveT3McpSummaryAction(
       workEntryToolName(entry),
-      t3ToolSummaryCall(entry).input,
+      harpiaToolSummaryCall(entry).input,
     );
     if (entry.toolSource && t3Action === null) {
       sources.set(entry.toolSource.key, entry.toolSource);
@@ -891,7 +891,7 @@ export function summarizeToolGroup(
     count: group.entries.length,
     priority: summaryActionPriority(action),
     ...(group.t3Action
-      ? summarizeT3ToolCalls(group.t3Action, group.entries.map(t3ToolSummaryCall), resolve)
+      ? summarizeT3ToolCalls(group.t3Action, group.entries.map(harpiaToolSummaryCall), resolve)
       : {
           label: toolGroupActionLabel(
             group.action,

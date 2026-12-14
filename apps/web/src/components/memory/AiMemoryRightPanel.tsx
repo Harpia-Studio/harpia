@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@harpia/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, BrainIcon, RefreshCwIcon, SearchIcon, SettingsIcon } from "lucide-react";

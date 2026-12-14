@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
+import { ConnectionTransientError } from "@harpia/client-runtime/connection";
+import { IMAGE_ATTACHMENT_MAX_EDGE } from "@harpia/client-runtime/image-attachment-size";
 import {
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
-} from "@t3tools/client-runtime/state/attachment-uploads";
+} from "@harpia/client-runtime/state/attachment-uploads";
 import {
   clampFileAttachmentUploadBytes,
   createAttachmentEnvironmentAtoms,
@@ -13,10 +13,10 @@ import {
   fileAttachmentTooLargeMessage,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
-} from "@t3tools/client-runtime/state/attachments";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
+} from "@harpia/client-runtime/state/attachments";
+import { resolveAssetUrl } from "@harpia/client-runtime/state/assets";
+import { runAtomCommand } from "@harpia/client-runtime/state/runtime";
+import { nextPastedTextFileName } from "@harpia/client-runtime/text-paste";
 import {
   AuthOrchestrationOperateScope,
   type ChatFileAttachment,
@@ -28,7 +28,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   type ServerConfig,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

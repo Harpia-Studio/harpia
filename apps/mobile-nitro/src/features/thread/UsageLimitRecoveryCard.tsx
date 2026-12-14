@@ -1,14 +1,14 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
+import { runAtomCommand, squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
+import { limitRecoveryOwnsSnooze } from "@harpia/client-runtime/state/thread-execution";
+import type { EnvironmentId } from "@harpia/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-} from "@t3tools/shared/usageLimits";
+} from "@harpia/shared/usageLimits";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";

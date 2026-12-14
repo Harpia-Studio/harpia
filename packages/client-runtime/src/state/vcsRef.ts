@@ -1,8 +1,4 @@
-import type {
-  EnvironmentId,
-  VcsListRefsResult,
-  VcsRef as ContractVcsRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId, VcsListRefsResult, VcsRef as ContractVcsRef } from "@harpia/contracts";
 
 export interface VcsRefTarget {
   readonly environmentId: EnvironmentId | null;

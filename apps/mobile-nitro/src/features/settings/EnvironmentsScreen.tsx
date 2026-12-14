@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { hasRelayRoute } from "@t3tools/client-runtime/connection";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { hasRelayRoute } from "@harpia/client-runtime/connection";
+import { runAtomCommand } from "@harpia/client-runtime/state/runtime";
+import type { EnvironmentId } from "@harpia/contracts";
 import { Fragment, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -19,7 +19,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { CloudEnvironmentRows, ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
 
-/** apps/mobile's Environments page: this device's environments, then T3 Connect's. */
+/** apps/mobile's Environments page: this device's environments, then Harpia Connect's. */
 export function EnvironmentsScreen() {
   const theme = useTheme();
   const m = useMessages();

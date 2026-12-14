@@ -1,5 +1,5 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import type { DesktopUpdateState } from "@harpia/contracts";
+import { compareSemverVersions } from "@harpia/shared/semver";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -98,10 +98,10 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
         text:
           offer.percent === null
             ? m(
-                msg`Downloading ${{ version: offer.version }}. T3 Code restarts when the download is done.`,
+                msg`Downloading ${{ version: offer.version }}. Harpia restarts when the download is done.`,
               )
             : m(
-                msg`Downloading ${{ version: offer.version }} (${{ percent: String(Math.floor(offer.percent / 10) * 10) }}%). T3 Code restarts when the download is done.`,
+                msg`Downloading ${{ version: offer.version }} (${{ percent: String(Math.floor(offer.percent / 10) * 10) }}%). Harpia restarts when the download is done.`,
               ),
         action: "",
       };
@@ -114,7 +114,7 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
       return {
         text: m(
           msg(
-            "Your organization's managed policy stopped T3 Code from starting. Send the details below to your IT administrator.",
+            "Your organization's managed policy stopped Harpia from starting. Send the details below to your IT administrator.",
           ),
         ),
         action: "",

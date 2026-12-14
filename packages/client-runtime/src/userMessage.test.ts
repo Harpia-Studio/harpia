@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ComposerContextId, GuestMessageId } from "@t3tools/contracts";
+import { ComposerContextId, GuestMessageId } from "@harpia/contracts";
 
 import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
 

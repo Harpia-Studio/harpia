@@ -1,5 +1,5 @@
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { resolveModelShortName } from "@harpia/client-runtime/provider-clients";
+import { resolveProviderInstanceDisplayName } from "@harpia/client-runtime/state/provider-instance-display";
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
@@ -10,8 +10,8 @@ import {
   type ProviderOptionSelection,
   type RuntimeMode,
   type ServerConfig,
-} from "@t3tools/contracts";
-import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+} from "@harpia/contracts";
+import { getProviderOptionDescriptors } from "@harpia/shared/model";
 
 export type ModelOption = {
   readonly key: string;

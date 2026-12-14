@@ -5,14 +5,14 @@ import type {
   ProjectScript,
   ResolvedKeybindingsConfig,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { findTaskFolderForWorktree } from "@t3tools/client-runtime/state/filesystem";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { scopeProjectRef } from "@harpia/client-runtime/environment";
+import { findTaskFolderForWorktree } from "@harpia/client-runtime/state/filesystem";
+import { isScratchProject } from "@harpia/client-runtime/state/projects";
 
 import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
-import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
+import { useHarpiaProjectFileState } from "../../hooks/useHarpiaProjectFileScripts";
 import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
 import GitActionsControl from "../GitActionsControl";
@@ -106,7 +106,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
-  const t3File = useT3ProjectFileState(
+  const t3File = useHarpiaProjectFileState(
     props.environmentId,
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );

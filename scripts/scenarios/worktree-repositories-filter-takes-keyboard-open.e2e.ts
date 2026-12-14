@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
 
@@ -18,9 +18,9 @@ test(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        yield* fs.makeDirectory(path.join(T3_HOME, "workspaces"), { recursive: true });
+        yield* fs.makeDirectory(path.join(HARPIA_HOME, "workspaces"), { recursive: true });
         const parent = yield* fs.makeTempDirectory({
-          directory: path.join(T3_HOME, "workspaces"),
+          directory: path.join(HARPIA_HOME, "workspaces"),
           prefix: "w-",
         });
         const folder = path.join(parent, "services");
@@ -34,13 +34,13 @@ test(
           yield* git([...AUTHOR, "commit", "--quiet", "--message", "Initial commit"]);
         }
         yield* fs.writeFileString(
-          path.join(folder, "t3.json"),
+          path.join(folder, "harpia.json"),
           '{ "defaultThreadEnvMode": "worktree" }',
         );
         return folder;
       }),
     );
-    const added = await runPromise(makeState(T3_HOME).cli(["project", "add", folder]));
+    const added = await runPromise(makeState(HARPIA_HOME).cli(["project", "add", folder]));
     const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!projectId) throw new Error("The fixture project was not added.");
     t3.trackProject(projectId);

@@ -2,7 +2,7 @@ import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
 import {
   applyOrchestrationV2ThreadVisit,
   isQueuedProviderThreadPlaceholder,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import type {
   MessageId,
   OrchestrationV2DomainEvent,
@@ -12,18 +12,18 @@ import type {
   OrchestrationV2TurnItem,
   PlanId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import type * as DateTime from "effect/DateTime";
 import {
   restoreSubagentBodies,
   restoreTurnItemBodies,
   type DedupedBodySource,
-} from "@t3tools/shared/orchestrationV2DedupedBodies";
+} from "@harpia/shared/orchestrationV2DedupedBodies";
 import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
   withPreviousProviderTurnUsage,
-} from "@t3tools/shared/orchestrationV2Timeline";
+} from "@harpia/shared/orchestrationV2Timeline";
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;

@@ -10,10 +10,10 @@ const GLIBC_VERSION_PATTERN = /^\d+(?:\.\d+)+$/;
 const readelf = NodeUtil.promisify(NodeChildProcess.execFile);
 
 function resolveGlibcBuildCeiling(): string {
-  const configured = process.env.T3CODE_LINUX_GLIBC_CEILING?.trim();
+  const configured = process.env.HARPIA_LINUX_GLIBC_CEILING?.trim();
   if (!configured) return GLIBC_BUILD_CEILING;
   if (!GLIBC_VERSION_PATTERN.test(configured)) {
-    throw new Error(`Invalid T3CODE_LINUX_GLIBC_CEILING value: ${configured}`);
+    throw new Error(`Invalid HARPIA_LINUX_GLIBC_CEILING value: ${configured}`);
   }
   return configured;
 }

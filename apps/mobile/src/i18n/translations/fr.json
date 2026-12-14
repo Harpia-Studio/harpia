@@ -145,7 +145,7 @@
   "e5d6452f7cc33d19": "Enregistrer l’image",
   "206e7ded56e57bd0": "Enregistré dans Photos",
   "5d9ec13a4496fad2": "Impossible d’enregistrer l’image",
-  "3b4425712658dc07": "Autorisez T3 Code à ajouter des photos dans Réglages.",
+  "61c62ab0755c3c40": "Allow Harpia to add photos in Settings.",
   "2d73953823ca7484": [["position"], " sur ", ["total"]],
   "8250168b4848d840": "Accès à l’appareil photo requis",
   "9d66c6d090b00f0d": "L’accès à l’appareil photo a été refusé pour cette app. Ouvrez les Réglages pour l’activer.",
@@ -291,12 +291,12 @@
     ["reason"],
     " Tu peux toujours utiliser le navigateur diffusé pour cet onglet."
   ],
-  "dfeb121b3d5b58c6": ["Mettez à jour T3 Code sur ", ["environment"]],
+  "4b23240de56718e6": ["Update Harpia on ", ["environment"]],
   "75468727bc97f171": ["Non connecté à ", ["environment"]],
   "ef0966762e0bc8a2": ["Impossible d’atteindre ", ["host"]],
-  "af5b12bdf2165f3d": [
+  "bdad7d1f0a083ac4": [
     ["environment"],
-    " exécute une version de T3 Code qui ne peut pas ouvrir ses pages localhost sur cet appareil. Mettez-la à jour là-bas, puis réessayez."
+    " runs a version of Harpia that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     "Les pages du localhost de ",
@@ -353,43 +353,43 @@
       }
     ]
   ],
-  "dc169b011b0738a6": [
+  "32abaa9c2673e7f9": [
     ["device"],
-    " s’est connecté via ",
+    " connected through ",
     ["product"],
-    ". Si ce n’était pas vous, supprimez-le dans Paramètres → Accès de T3 Code sur cet ordinateur."
+    ". If this was not you, remove it in Settings → Access in Harpia on that computer."
   ],
-  "c8b9648b261cadc6": [
+  "091c1211a7ea2a71": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " appareil s’est connecté"],
-        "other": [["count"], " appareils se sont connectés"]
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
       }
     ],
-    " via ",
+    " connected through ",
     ["product"],
-    ". Si ce n’était pas vous, supprimez-les dans Paramètres → Accès de T3 Code sur cet ordinateur."
+    ". If this was not you, remove them in Settings → Access in Harpia on that computer."
   ],
-  "264a434905bff2fe": [
+  "7ee173fac3671053": [
     ["device"],
-    " s’est connecté via ",
+    " connected through ",
     ["product"],
-    ". Si ce n’était pas vous, supprimez-le dans Paramètres → Accès de T3 Code sur chaque ordinateur."
+    ". If this was not you, remove it in Settings → Access in Harpia on each computer."
   ],
-  "6d9f3fb9c7f97392": [
+  "9b53f526f61e764f": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " appareil s’est connecté"],
-        "other": [["count"], " appareils se sont connectés"]
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
       }
     ],
-    " via ",
+    " connected through ",
     ["product"],
-    ". Si ce n’était pas vous, supprimez-les dans Paramètres → Accès de T3 Code sur chaque ordinateur."
+    ". If this was not you, remove them in Settings → Access in Harpia on each computer."
   ],
   "1b724aa461039271": "Refuser",
   "24cb27df6ff1c9fc": "Approuver",
@@ -666,10 +666,9 @@
   "20de429f218cecde": [["name"], " est surchargé"],
   "cc68f10e6c5a1150": "Les agents attendent sans cesse que le système libère de la mémoire, ils peuvent donc cesser de répondre. Arrêter le plus gros agent aide les autres.",
   "86bfd4007360f1b2": "Les agents échouent une fois le disque plein. Supprimez les worktrees dont vous n’avez plus besoin.",
-  "54088d2b7b56b87b": [
-    "Il reste ",
+  "e6bd22edc3c4b236": [
     ["free"],
-    " là où T3 Code conserve ses données et ses worktrees. Les agents échouent une fois l’espace plein. Supprimez les worktrees dont vous n’avez plus besoin."
+    " left where Harpia keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "Le travail attend un processeur libre la plupart du temps, les agents et les builds sont donc lents.",
   "a6932d527b6e3772": "Le travail attend la plupart du temps des lectures et écritures disque, les agents sont donc lents.",
@@ -1114,7 +1113,7 @@
   "06f372b474ad4cc7": "Environnement hors ligne",
   "d499607681259951": "Reconnectez-vous pour charger les tickets.",
   "9d4dd7d1d3c2c1bf": "Tickets indisponibles",
-  "129754340233135d": "Mettez à jour le serveur T3 Code de l’environnement pour parcourir les tickets.",
+  "0803e686e85ed71b": "Update the environment's Harpia server to browse issues.",
   "a20baba0c6f9c47f": "Connecter un environnement",
   "6302509a41c43566": "Ajoutez un environnement dans Paramètres pour parcourir ses tickets.",
   "ee07a37a7d4fa36f": "Le chargement de la page suivante a échoué.",
@@ -2670,7 +2669,7 @@
   "67b629d0f2dcabdb": "À ma demande",
   "0c642bfe7530bfda": "À votre demande, un court rapport vous est présenté et vous l'envoyez si vous l'approuvez.",
   "7649181bd2173f19": "Automatique",
-  "1c3550ca6f3e631a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code.",
+  "f22fbd6a3afe2083": "Agents also report Harpia problems they hit on their own.",
   "dea49c81fa97b424": "Les fonctionnalités Labs ne sont pas stables",
   "73620f3c287e81a6": "Encore en développement",
   "0c4be7438a3bdded": "Ces fonctionnalités peuvent changer ou disparaître à chaque mise à jour.",
@@ -3034,7 +3033,7 @@
   "643ce90b70e3e880": "Worktrees",
   "bc8eac5a8919c85d": "Maintenance",
   "e6535d88f90039cc": "Hériter",
-  "750644884d474a34": "Utilise le t3.json du dépôt, ou le checkout actuel.",
+  "3578a6c3227967b3": "Use the repository's harpia.json, or the current checkout.",
   "5d846b3658d199c0": "Démarre les nouveaux fils dans l’espace de travail existant.",
   "8026905e4e0749c4": "Donne à chaque nouveau fil un checkout distinct.",
   "112aa42155af0019": "Demander avant les commandes et les modifications de fichiers.",
@@ -3045,7 +3044,7 @@
   "5289ecdc32c9f73d": "Affiche la réponse quand l’agent a terminé.",
   "edb858c509e59378": "Paragraphes terminés",
   "4049cded13bd35e9": "Affiche chaque paragraphe ou bloc de code dès qu’il est complet.",
-  "daf7725a67ee91fe": "Utilise le t3.json du dépôt, ou initialise de façon récursive.",
+  "c5cdaef32c6a20d8": "Use the repository's harpia.json, or initialize recursively.",
   "4f2415e4e64f745b": "Récursif",
   "ce56f2b3158d3b23": "Initialise aussi les sous-modules imbriqués.",
   "6da640c1bb806b85": "Niveau supérieur uniquement",
@@ -3150,7 +3149,7 @@
   "ed2b58aa84b4ca1c": "Empêcher la mise en veille pendant que les agents travaillent",
   "6422aaf10e826a7a": "Empêche l’ordinateur de se mettre en veille pendant que les agents travaillent. Fermer le capot d’un portable le met quand même en veille.",
   "b35682794f0edef1": "Connexions",
-  "e629567149ce1724": "Compte T3",
+  "283ed91bf5a84b63": "Harpia Account",
   "d29aa6295b2ed960": "se connecter",
   "15368ca423bc9cd5": "se déconnecter",
   "d84e696bb1658803": "identifiant",
@@ -4009,7 +4008,7 @@
   "5ac735f4140f3a07": ["Impossible d’envoyer le message en file d’attente. ", ["reason"]],
   "6d49600afc9dede2": "Aucun message en attente dans cette file.",
   "7ac271fd763812bc": "Message en file d’attente",
-  "202218c66cf95127": "Envoyé par T3 Code",
+  "ebcc91a248870542": "Sent by Harpia",
   "79dc8f0e03d92a29": "En cours de modification",
   "a4a5a4c55a65e00d": ["Actions pour le message en file d’attente ", ["number"]],
   "30acc752519ca54c": "Envoyer maintenant",
@@ -4870,10 +4869,10 @@
   "ece7c59acc26a52f": "Résolution des deltas",
   "72ff7998c0bc5796": "Extraction des fichiers",
   "f999afca00c8768e": "Bloqué",
-  "1c0b60942485e277": [["organization"], " gère les mises à jour de T3 Code."],
-  "3790963245580be2": [
+  "d43cebc8c101089f": [["organization"], " manages Harpia updates."],
+  "bf1a5b6aceb787e5": [
     ["organization"],
-    " gère les mises à jour de T3 Code. Seules les versions stables peuvent être installées."
+    " manages Harpia updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " limite les fils au mode Supervisé."],
   "3d01047596ba4f86": [
@@ -4891,7 +4890,7 @@
     ["organization"],
     " n’autorise pas la connexion depuis d’autres appareils."
   ],
-  "9f63780fba436eaf": ["La politique de ", ["organization"], " n’autorise pas T3 Connect."],
+  "7840d1bf39168e58": [["organization"], "'s policy does not allow Harpia Connect."],
   "ce3cd163937e0408": ["La politique de ", ["organization"], " n’autorise pas les tâches webhook."],
   "dd55ffa14363ed2b": [
     "La politique de ",
@@ -4920,7 +4919,7 @@
   "173fdc5b4643db9d": "Non installé sur cette machine.",
   "844111bf06abda7b": "Nécessite l’accès au Trousseau pour lire ses cookies.",
   "5200d1e06ba2b6af": "Aucune clé de chiffrement dans votre Trousseau. Connectez-vous une fois à ce navigateur, puis réessayez.",
-  "5ca851d41763ed6e": "Accordez à T3 Code l’accès complet au disque dans Réglages Système → Confidentialité et sécurité, puis réessayez.",
+  "323df701992d136a": "Give Harpia Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Quittez d’abord le navigateur pour que sa base de cookies puisse être lue.",
   "a9c9b92f663fa340": "L’import depuis ce navigateur n’est pas possible sur cette plateforme.",
   "d8429a8868b599d8": "Impossible d’accéder au trousseau du système. Vérifiez que le trousseau de votre bureau est lancé et déverrouillé, puis réessayez.",
@@ -5072,282 +5071,6 @@
   "883d489d2c10e9c0": ["Accepté pour ", ["machine"]],
   "9438f05ee269d191": "Refusé",
   "d507ee6caf81d7fd": "Fermé",
-  "cd1f04ec5213bc69": ["a fermé ce ticket comme ", ["reason"]],
-  "37e7b53aa3d58048": "a fermé ce ticket",
-  "1dde5015333c008e": "a rouvert ce ticket",
-  "5e7879b0689aad4c": ["a ajouté le libellé ", ["label"]],
-  "9ab86e201b2ca9e1": "a ajouté un libellé",
-  "37c363ef09a08a15": ["a retiré le libellé ", ["label"]],
-  "01fbee32560fd36f": "a retiré un libellé",
-  "c014d27805c34e8e": ["a assigné ", ["person"]],
-  "6e23c5cd99081fc7": "a assigné quelqu’un",
-  "c07d95e14410bb8b": ["a désassigné ", ["person"]],
-  "007d60ba5506e8a4": "a désassigné quelqu’un",
-  "ed297ef8e7dfae31": ["a renommé ce ticket en « ", ["title"], " »"],
-  "64629676edaa5096": "a renommé ce ticket",
-  "701de6101d333379": ["a référencé ce ticket depuis ", ["source"]],
-  "3a5a0fec59ad0d3d": "a référencé ce ticket",
-  "89925bf629ed0b61": ["a déplacé ce ticket vers ", ["state"]],
-  "1436d705d1050f37": "a modifié l’état",
-  "1076a1951e6b3b7a": "L’écriture dans ce gestionnaire de tickets nécessite l’autorisation d’écriture sur la gestion de versions.",
-  "926484cbb3c88023": "Ce ticket est hors du périmètre de chaque projet ; il est donc en lecture seule ici.",
-  "9cc3c721b0c8d818": "On ne sait pas encore si elle est associée",
-  "e4a5c813644623b8": "Déjà associée",
-  "925784e5630d12ab": "Cette app n’y est pas connectée",
-  "e4e3a0e32860a38a": "Votre session là-bas ne peut pas créer de codes d’appairage",
-  "82410ee7e0b0a43f": "Aucune adresse joignable par une autre machine",
-  "16dce40186d05bc8": [
-    ["target"],
-    " ne peut pas s’associer en retour : Environnements associés y est désactivé."
-  ],
-  "84ba1ade86e347d3": [
-    ["target"],
-    " ne peut pas s’associer en retour : votre session là-bas ne peut pas créer d’associations."
-  ],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " ne peut pas s’associer en retour : votre session sur ",
-    ["source"],
-    " ne peut pas créer de codes d’appairage."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " ne peut pas s’associer en retour : cette app n’a aucune adresse à laquelle ",
-    ["source"],
-    " est joignable."
-  ],
-  "4cc505ac3795d0e4": "Injoignable",
-  "9734646e5b74dc5a": "Code d’appairage refusé",
-  "b85b2b5b53c9a874": "Un autre environnement a répondu",
-  "8e4409d2062d8f3d": "Impossible d’obtenir un code d’appairage là-bas",
-  "123b603bb41f3798": "Association impossible",
-  "778771cda9fabf61": "une machine",
-  "0f383e3376d7de0b": ["Vérification de l’accès sur ", ["target"], "…"],
-  "375a5129f8602c27": [["target"], " est désactivé dans cette app."],
-  "99cddd640ca89e9f": "Activez-le pour associer sans code d’appairage.",
-  "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
-  "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
-  "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
-  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
-  "3286abe604774ebb": "En attente d’une réponse dans le fil d’origine",
-  "c2214771bde36125": "Machine associée",
-  "2cf067643b7be5e5": [["target"], " associé"],
-  "19b00cde38765136": ["Machine associée · ", ["access"]],
-  "e6555a3c44282e13": [["target"], " associé · ", ["access"]],
-  "20f581223726cde5": "Association impossible : l’autre environnement a refusé",
-  "d68415f421614d0b": ["Association impossible : ", ["failure"]],
-  "008aed57fa05dfe6": "Demande terminée",
-  "27fa584b3d179633": "Impossible de répondre à la demande. Réessayez.",
-  "19f516bedbfd712b": ["Impossible de lire ce fil via ", ["via"]],
-  "7f700cec3baf64a3": [
-    ["via"],
-    " a peut-être besoin d’une mise à jour pour lire les fils associés."
-  ],
-  "7e59fcb08a09e02e": ["Les environnements associés sont désactivés sur ", ["via"]],
-  "568fddcf0fabb55d": [
-    "Activez-les dans Paramètres → Labs de ",
-    ["via"],
-    " pour lire les fils des machines qui lui sont associées."
-  ],
-  "8c390d604223f58f": [["via"], " n’est plus associé à ", ["label"]],
-  "3a6f11d4be6c0bfe": [
-    "Associez-le à nouveau dans Paramètres → Connexions de ",
-    ["via"],
-    " pour lire ses fils d’ici."
-  ],
-  "47719334d5ef34c0": ["L’association de ", ["via"], " à ", ["label"], " a expiré"],
-  "35cbc86f31fe3919": [
-    "Associez-le à nouveau dans Paramètres → Connexions de ",
-    ["via"],
-    " avec un nouveau code d’appairage."
-  ],
-  "f77fafdba4d1a4d0": [["label"], " a refusé la lecture"],
-  "0d6574bb41b3c877": ["Ce fil n’est plus sur ", ["label"]],
-  "c60676440f8e2566": "Il a peut-être été supprimé là-bas.",
-  "0127d42a4267b052": [["label"], " a besoin d’une mise à jour"],
-  "f1db5aba0c2017ff": [["label"], " ne répond pas à ", ["via"]],
-  "961568ec31c542e9": [["first"], " et ", ["second"]],
-  "ece098da718ddc46": [["first"], " et ", ["last"]],
-  "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
-  "ecc6d3027eee509d": "Normal",
-  "4d4fa2e9cff279f9": [["label"], " activé"],
-  "c3ebf54d06929c29": [["label"], " désactivé"],
-  "b1b6544a2908aef6": "Tickets",
-  "883cb1fd1467ce6f": "Utilisation",
-  "a4656c0da1840e7b": [
-    ["names"],
-    " nécessite ",
-    ["providerName"],
-    " ",
-    ["version"],
-    " ou une version plus récente, mais le cask Homebrew claude-code ne propose que ",
-    ["latestVersion"],
-    ". Passe au cask claude-code@latest : ",
-    ["command"]
-  ],
-  "20538d70a2b66a9f": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": [
-          ["names"],
-          " nécessite la CLI Codex ",
-          ["version"],
-          " ou une version ultérieure, mais cette installation ne peut pas dépasser ",
-          ["latestVersion"],
-          ". Installez la CLI Codex autrement ou attendez une nouvelle version."
-        ],
-        "other": [
-          ["names"],
-          " nécessite ",
-          ["providerName"],
-          " ",
-          ["version"],
-          " ou une version ultérieure, mais cette installation ne peut pas dépasser ",
-          ["latestVersion"],
-          ". Installez ",
-          ["providerName"],
-          " autrement ou attendez une nouvelle version."
-        ]
-      }
-    ]
-  ],
-  "0cf800d9fc9b0151": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": [
-          "Mettez à jour la CLI Codex vers la version ",
-          ["version"],
-          " ou ultérieure pour utiliser ",
-          ["names"],
-          "."
-        ],
-        "other": [
-          "Mettez à jour ",
-          ["providerName"],
-          " vers la version ",
-          ["version"],
-          " ou ultérieure pour utiliser ",
-          ["names"],
-          "."
-        ]
-      }
-    ]
-  ],
-  "59f4536684883ae6": [
-    "Aucun projet de cet environnement ne peut lire ",
-    ["host"],
-    "/",
-    ["repository"],
-    "."
-  ],
-  "932382623564401f": "Collez l’URL complète de la pull request ; ce fil n’a pas de dépôt auquel rattacher le numéro.",
-  "5bff70a6466d1937": [
-    "Collez une URL complète ; l’hôte de ce projet n’a pas de format d’URL connu pour ",
-    ["changeRequest"],
-    "."
-  ],
-  "9ce864da2f04844a": "pouce levé",
-  "2509339fe338e38f": "pouce baissé",
-  "4ab3f217246fe953": "rire",
-  "6b82a3a8c225b8ea": "hourra",
-  "9bae66086b8f8021": "perplexe",
-  "36169bf1500b6eec": "cœur",
-  "15c880499b66f931": "fusée",
-  "4bfa5e884d46125d": "yeux",
-  "59601915851e1f9c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " autre"],
-        "other": [["count"], " autres"]
-      }
-    ]
-  ],
-  "8627a289f40dea43": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " personne"],
-        "other": [["count"], " personnes"]
-      }
-    ]
-  ],
-  "ff4b7df4c8768bb9": [["names"], " a réagi avec l’emoji pouce levé"],
-  "08c7ad8e62cb1049": [["names"], " a réagi avec l’emoji pouce baissé"],
-  "c576ae38108ad78e": [["names"], " a réagi avec l’emoji rire"],
-  "28b1dbe7f0bc5e45": [["names"], " a réagi avec l’emoji hourra"],
-  "1d9e702fc079d8e7": [["names"], " a réagi avec l’emoji perplexe"],
-  "6202b53c1fd879cc": [["names"], " a réagi avec l’emoji cœur"],
-  "3b19d691f2c79ea8": [["names"], " a réagi avec l’emoji fusée"],
-  "b54f5b24c2e54e66": [["names"], " a réagi avec l’emoji yeux"],
-  "282ea8ade30077e7": "Vous",
-  "f9365a94ba556723": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["label"], ", ", ["count"], " couche de pile jusqu’à #", ["number"]],
-        "other": [["label"], ", ", ["count"], " couches de pile jusqu’à #", ["number"]]
-      }
-    ]
-  ],
-  "fdd298e5952bda51": "Répondez à la question pour modifier les messages en file d’attente",
-  "efe351f7ec99eea8": "Impossible de lire cette réponse.",
-  "15dd6ee655517763": "Impossible de reprendre la lecture.",
-  "84207cfdd492fd97": "Contexte, sans code",
-  "ea21c65daf87e2cb": "Saisissez un nom pour cette vue.",
-  "e904762129dd1de6": ["Utilisez ", ["max"], " caractères au maximum."],
-  "171d2bd28d10fcc1": "Une vue portant ce nom existe déjà.",
-  "e72bf3694ce42fdd": "est égal à",
-  "128f0ff976464016": "est différent de",
-  "5b87f053a6eade85": "fait partie de",
-  "6423fe9168b2edb6": "commence par",
-  "05c1655392b7b6f4": "existe",
-  "6c14f01f5493a9d3": ["Utilisez au plus ", ["max"], " filtres."],
-  "bfb70041503745f6": [
-    "Le filtre ",
-    ["number"],
-    " a besoin d’un chemin sous body, headers ou query."
-  ],
-  "997200b2ed842ff1": [
-    "Le filtre ",
-    ["number"],
-    " a besoin d’un chemin sous body, headers ou query, et d’au moins une valeur."
-  ],
-  "448bc0ed8f61f0f1": [
-    "Le filtre ",
-    ["number"],
-    " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
-  ],
-  "ae5217891f33d8de": "Agent access for 24h",
-  "e2e8254c030c566c": "Hidden from agent",
-  "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
-  "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
-  "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
-  "a5d0450a81e31cfa": "Collez le secret",
-  "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
-  "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
-  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
-  "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
-  "a033a865a7861bfe": ["Authentifié en tant que ", ["account"], " · ", ["detail"]],
-  "c0012a8eed24d513": ["Authentifié en tant que ", ["account"]],
-  "2dd1b3ac133792fd": ["Authentifié · ", ["detail"]],
-  "ba513bd51a61d626": "Authentifié",
-  "c00323370f90cbca": ["Disponible. ", ["hint"]],
-  "42ea98e35c9634c1": ["Tous les hôtes ", ["provider"], " sont désactivés."],
-  "b614bcadc63db44f": [
-    "Non authentifié sur ce serveur. Connectez-vous avec l’outil ",
-    ["tool"],
-    " sur l’hôte du serveur ou enregistrez un jeton ici."
-  ],
-  "98ab3de98919a4ea": ["Impossible de vérifier ", ["provider"], ". ", ["detail"]],
   "449bdf8b5897d197": [
     [
       "count",
@@ -5728,8 +5451,8 @@
       }
     ]
   ],
-  "11c061e96344e9e6": "Checked T3 Vault status",
-  "4e3ec2a6ab1da885": "Tried to check T3 Vault status",
+  "55005a742372187a": "Checked Harpia Vault status",
+  "67baccc637bea3cf": "Tried to check Harpia Vault status",
   "bf4b53b27de3dc59": [
     [
       "count",
@@ -7658,6 +7381,282 @@
       }
     ]
   ],
+  "cd1f04ec5213bc69": ["a fermé ce ticket comme ", ["reason"]],
+  "37e7b53aa3d58048": "a fermé ce ticket",
+  "1dde5015333c008e": "a rouvert ce ticket",
+  "5e7879b0689aad4c": ["a ajouté le libellé ", ["label"]],
+  "9ab86e201b2ca9e1": "a ajouté un libellé",
+  "37c363ef09a08a15": ["a retiré le libellé ", ["label"]],
+  "01fbee32560fd36f": "a retiré un libellé",
+  "c014d27805c34e8e": ["a assigné ", ["person"]],
+  "6e23c5cd99081fc7": "a assigné quelqu’un",
+  "c07d95e14410bb8b": ["a désassigné ", ["person"]],
+  "007d60ba5506e8a4": "a désassigné quelqu’un",
+  "ed297ef8e7dfae31": ["a renommé ce ticket en « ", ["title"], " »"],
+  "64629676edaa5096": "a renommé ce ticket",
+  "701de6101d333379": ["a référencé ce ticket depuis ", ["source"]],
+  "3a5a0fec59ad0d3d": "a référencé ce ticket",
+  "89925bf629ed0b61": ["a déplacé ce ticket vers ", ["state"]],
+  "1436d705d1050f37": "a modifié l’état",
+  "1076a1951e6b3b7a": "L’écriture dans ce gestionnaire de tickets nécessite l’autorisation d’écriture sur la gestion de versions.",
+  "926484cbb3c88023": "Ce ticket est hors du périmètre de chaque projet ; il est donc en lecture seule ici.",
+  "9cc3c721b0c8d818": "On ne sait pas encore si elle est associée",
+  "e4a5c813644623b8": "Déjà associée",
+  "925784e5630d12ab": "Cette app n’y est pas connectée",
+  "e4e3a0e32860a38a": "Votre session là-bas ne peut pas créer de codes d’appairage",
+  "82410ee7e0b0a43f": "Aucune adresse joignable par une autre machine",
+  "16dce40186d05bc8": [
+    ["target"],
+    " ne peut pas s’associer en retour : Environnements associés y est désactivé."
+  ],
+  "84ba1ade86e347d3": [
+    ["target"],
+    " ne peut pas s’associer en retour : votre session là-bas ne peut pas créer d’associations."
+  ],
+  "8568ddd1a91a3dc7": [
+    ["target"],
+    " ne peut pas s’associer en retour : votre session sur ",
+    ["source"],
+    " ne peut pas créer de codes d’appairage."
+  ],
+  "228db7a2da45aef5": [
+    ["target"],
+    " ne peut pas s’associer en retour : cette app n’a aucune adresse à laquelle ",
+    ["source"],
+    " est joignable."
+  ],
+  "4cc505ac3795d0e4": "Injoignable",
+  "9734646e5b74dc5a": "Code d’appairage refusé",
+  "b85b2b5b53c9a874": "Un autre environnement a répondu",
+  "8e4409d2062d8f3d": "Impossible d’obtenir un code d’appairage là-bas",
+  "123b603bb41f3798": "Association impossible",
+  "778771cda9fabf61": "une machine",
+  "0f383e3376d7de0b": ["Vérification de l’accès sur ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " est désactivé dans cette app."],
+  "99cddd640ca89e9f": "Activez-le pour associer sans code d’appairage.",
+  "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
+  "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
+  "20d15880ec727151": [["target"], " is not online in Harpia."],
+  "eefdbc1a7ad8a51d": "Start Harpia there, then reconnect to link without a pairing code.",
+  "3286abe604774ebb": "En attente d’une réponse dans le fil d’origine",
+  "c2214771bde36125": "Machine associée",
+  "2cf067643b7be5e5": [["target"], " associé"],
+  "19b00cde38765136": ["Machine associée · ", ["access"]],
+  "e6555a3c44282e13": [["target"], " associé · ", ["access"]],
+  "20f581223726cde5": "Association impossible : l’autre environnement a refusé",
+  "d68415f421614d0b": ["Association impossible : ", ["failure"]],
+  "008aed57fa05dfe6": "Demande terminée",
+  "27fa584b3d179633": "Impossible de répondre à la demande. Réessayez.",
+  "19f516bedbfd712b": ["Impossible de lire ce fil via ", ["via"]],
+  "7f700cec3baf64a3": [
+    ["via"],
+    " a peut-être besoin d’une mise à jour pour lire les fils associés."
+  ],
+  "7e59fcb08a09e02e": ["Les environnements associés sont désactivés sur ", ["via"]],
+  "568fddcf0fabb55d": [
+    "Activez-les dans Paramètres → Labs de ",
+    ["via"],
+    " pour lire les fils des machines qui lui sont associées."
+  ],
+  "8c390d604223f58f": [["via"], " n’est plus associé à ", ["label"]],
+  "3a6f11d4be6c0bfe": [
+    "Associez-le à nouveau dans Paramètres → Connexions de ",
+    ["via"],
+    " pour lire ses fils d’ici."
+  ],
+  "47719334d5ef34c0": ["L’association de ", ["via"], " à ", ["label"], " a expiré"],
+  "35cbc86f31fe3919": [
+    "Associez-le à nouveau dans Paramètres → Connexions de ",
+    ["via"],
+    " avec un nouveau code d’appairage."
+  ],
+  "f77fafdba4d1a4d0": [["label"], " a refusé la lecture"],
+  "0d6574bb41b3c877": ["Ce fil n’est plus sur ", ["label"]],
+  "c60676440f8e2566": "Il a peut-être été supprimé là-bas.",
+  "0127d42a4267b052": [["label"], " a besoin d’une mise à jour"],
+  "f1db5aba0c2017ff": [["label"], " ne répond pas à ", ["via"]],
+  "961568ec31c542e9": [["first"], " et ", ["second"]],
+  "ece098da718ddc46": [["first"], " et ", ["last"]],
+  "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "ecc6d3027eee509d": "Normal",
+  "4d4fa2e9cff279f9": [["label"], " activé"],
+  "c3ebf54d06929c29": [["label"], " désactivé"],
+  "b1b6544a2908aef6": "Tickets",
+  "883cb1fd1467ce6f": "Utilisation",
+  "a4656c0da1840e7b": [
+    ["names"],
+    " nécessite ",
+    ["providerName"],
+    " ",
+    ["version"],
+    " ou une version plus récente, mais le cask Homebrew claude-code ne propose que ",
+    ["latestVersion"],
+    ". Passe au cask claude-code@latest : ",
+    ["command"]
+  ],
+  "20538d70a2b66a9f": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": [
+          ["names"],
+          " nécessite la CLI Codex ",
+          ["version"],
+          " ou une version ultérieure, mais cette installation ne peut pas dépasser ",
+          ["latestVersion"],
+          ". Installez la CLI Codex autrement ou attendez une nouvelle version."
+        ],
+        "other": [
+          ["names"],
+          " nécessite ",
+          ["providerName"],
+          " ",
+          ["version"],
+          " ou une version ultérieure, mais cette installation ne peut pas dépasser ",
+          ["latestVersion"],
+          ". Installez ",
+          ["providerName"],
+          " autrement ou attendez une nouvelle version."
+        ]
+      }
+    ]
+  ],
+  "0cf800d9fc9b0151": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": [
+          "Mettez à jour la CLI Codex vers la version ",
+          ["version"],
+          " ou ultérieure pour utiliser ",
+          ["names"],
+          "."
+        ],
+        "other": [
+          "Mettez à jour ",
+          ["providerName"],
+          " vers la version ",
+          ["version"],
+          " ou ultérieure pour utiliser ",
+          ["names"],
+          "."
+        ]
+      }
+    ]
+  ],
+  "59f4536684883ae6": [
+    "Aucun projet de cet environnement ne peut lire ",
+    ["host"],
+    "/",
+    ["repository"],
+    "."
+  ],
+  "932382623564401f": "Collez l’URL complète de la pull request ; ce fil n’a pas de dépôt auquel rattacher le numéro.",
+  "5bff70a6466d1937": [
+    "Collez une URL complète ; l’hôte de ce projet n’a pas de format d’URL connu pour ",
+    ["changeRequest"],
+    "."
+  ],
+  "9ce864da2f04844a": "pouce levé",
+  "2509339fe338e38f": "pouce baissé",
+  "4ab3f217246fe953": "rire",
+  "6b82a3a8c225b8ea": "hourra",
+  "9bae66086b8f8021": "perplexe",
+  "36169bf1500b6eec": "cœur",
+  "15c880499b66f931": "fusée",
+  "4bfa5e884d46125d": "yeux",
+  "59601915851e1f9c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " autre"],
+        "other": [["count"], " autres"]
+      }
+    ]
+  ],
+  "8627a289f40dea43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " personne"],
+        "other": [["count"], " personnes"]
+      }
+    ]
+  ],
+  "ff4b7df4c8768bb9": [["names"], " a réagi avec l’emoji pouce levé"],
+  "08c7ad8e62cb1049": [["names"], " a réagi avec l’emoji pouce baissé"],
+  "c576ae38108ad78e": [["names"], " a réagi avec l’emoji rire"],
+  "28b1dbe7f0bc5e45": [["names"], " a réagi avec l’emoji hourra"],
+  "1d9e702fc079d8e7": [["names"], " a réagi avec l’emoji perplexe"],
+  "6202b53c1fd879cc": [["names"], " a réagi avec l’emoji cœur"],
+  "3b19d691f2c79ea8": [["names"], " a réagi avec l’emoji fusée"],
+  "b54f5b24c2e54e66": [["names"], " a réagi avec l’emoji yeux"],
+  "282ea8ade30077e7": "Vous",
+  "f9365a94ba556723": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " couche de pile jusqu’à #", ["number"]],
+        "other": [["label"], ", ", ["count"], " couches de pile jusqu’à #", ["number"]]
+      }
+    ]
+  ],
+  "fdd298e5952bda51": "Répondez à la question pour modifier les messages en file d’attente",
+  "efe351f7ec99eea8": "Impossible de lire cette réponse.",
+  "15dd6ee655517763": "Impossible de reprendre la lecture.",
+  "84207cfdd492fd97": "Contexte, sans code",
+  "ea21c65daf87e2cb": "Saisissez un nom pour cette vue.",
+  "e904762129dd1de6": ["Utilisez ", ["max"], " caractères au maximum."],
+  "171d2bd28d10fcc1": "Une vue portant ce nom existe déjà.",
+  "e72bf3694ce42fdd": "est égal à",
+  "128f0ff976464016": "est différent de",
+  "5b87f053a6eade85": "fait partie de",
+  "6423fe9168b2edb6": "commence par",
+  "05c1655392b7b6f4": "existe",
+  "6c14f01f5493a9d3": ["Utilisez au plus ", ["max"], " filtres."],
+  "bfb70041503745f6": [
+    "Le filtre ",
+    ["number"],
+    " a besoin d’un chemin sous body, headers ou query."
+  ],
+  "997200b2ed842ff1": [
+    "Le filtre ",
+    ["number"],
+    " a besoin d’un chemin sous body, headers ou query, et d’au moins une valeur."
+  ],
+  "448bc0ed8f61f0f1": [
+    "Le filtre ",
+    ["number"],
+    " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
+  ],
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
+  "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
+  "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
+  "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
+  "a5d0450a81e31cfa": "Collez le secret",
+  "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
+  "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
+  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
+  "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
+  "a033a865a7861bfe": ["Authentifié en tant que ", ["account"], " · ", ["detail"]],
+  "c0012a8eed24d513": ["Authentifié en tant que ", ["account"]],
+  "2dd1b3ac133792fd": ["Authentifié · ", ["detail"]],
+  "ba513bd51a61d626": "Authentifié",
+  "c00323370f90cbca": ["Disponible. ", ["hint"]],
+  "42ea98e35c9634c1": ["Tous les hôtes ", ["provider"], " sont désactivés."],
+  "b614bcadc63db44f": [
+    "Non authentifié sur ce serveur. Connectez-vous avec l’outil ",
+    ["tool"],
+    " sur l’hôte du serveur ou enregistrez un jeton ici."
+  ],
+  "98ab3de98919a4ea": ["Impossible de vérifier ", ["provider"], ". ", ["detail"]],
   "5887433c45d03e78": "Fil copié",
   "f8dd92a3549f906f": "Échec de la copie du fil",
   "86dc00963b0c0848": "Lien de la PR copié",
@@ -7684,9 +7683,9 @@
   "01072a167f10eb08": "Compactage…",
   "cd7b04b6cf312a8e": "Compacté automatiquement avant l’expiration du cache",
   "29996e99c60908c9": "Contexte compacté avant l’envoi",
-  "b4dc01021faf4127": "Associez cet environnement à T3 Connect pour obtenir une URL publique.",
-  "c197c95f5ed66584": "Seul cet ordinateur peut appeler cette adresse. Associez T3 Connect pour obtenir une URL publique.",
-  "656bc2938fa43ab7": "Fonctionne partout où l’adresse de cet environnement est joignable, par exemple via Tailscale ou votre propre proxy. Associez T3 Connect pour obtenir une URL publique.",
+  "cd0e530bc47a1b57": "Link this environment to Harpia Connect for a public URL.",
+  "33660a33dd2fc782": "Only this computer can call this address. Link Harpia Connect for a public URL.",
+  "9e4c43a2c71dae70": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link Harpia Connect for a public URL.",
   "50bf2c8a1914d74d": "N’est plus enregistré sur ce serveur",
   "ff740b9a85183f7a": "S’exécute dans le cadre d’autres workflows",
   "3a22d6e521b377c5": "Démarré à la main",
@@ -7722,7 +7721,7 @@
   ],
   "f2364cf2e915fb11": "Impossible de créer la preuve d’autorisation WebSocket.",
   "fa218ed09d743bea": "Votre connexion cloud a changé. Reconnectez-vous pour autoriser l’environnement.",
-  "b333695edbedd54d": "En attente du chargement de la connexion T3 Connect.",
+  "3ee2d424b6ed4f13": "Waiting for the Harpia Connect sign-in to load.",
   "84d2e00915e85ac4": "Impossible de créer la preuve d’autorisation de l’environnement.",
   "bb92b468263bf828": "Impossible de charger la clé d’autorisation de l’environnement.",
   "10a08bee0ec77b65": "Délai dépassé lors du renouvellement des identifiants de l’environnement.",
@@ -7731,52 +7730,48 @@
     ["host"],
     "."
   ],
-  "c74f5d4944999841": [
-    "Ce client nécessite un serveur plus récent. Mettez à jour T3 Code sur ",
+  "7adc612ebc398de8": [
+    "This client requires a newer server. Update Harpia on ",
     ["host"],
-    " pour vous connecter."
+    " to connect."
   ],
   "061db4286660c980": "Cet appareil est hors ligne",
-  "7ada273df5553bca": "Cet appareil charge encore sa connexion T3 Connect",
+  "8c5c56dc7101ff8a": "This device is still loading its Harpia Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " attend que quelqu’un approuve cet appareil"],
-  "48914c27b7c236c1": [["host"], " utilise une ancienne version de T3 Code"],
+  "5d195c65c205ef10": [["host"], " runs an older Harpia"],
   "1264a8595d7f54c0": "L’horloge de cet appareil est décalée",
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
   "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
-  "2c0262f6931c8c4d": ["T3 Code sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
-  "96b19540d3b0d48b": "T3 Connect a rejeté la preuve de connexion de cet appareil",
-  "133b5b6c6db541b9": [
-    "T3 Code sur ",
-    ["host"],
-    " a rejeté la preuve de connexion de cet appareil"
-  ],
-  "7f1fbbeca06af652": [["host"], " n’est pas associé à votre compte T3 Connect"],
-  "a74cb03733de05dd": "T3 Connect a renvoyé une erreur",
+  "2262b6e95fee34e4": ["Harpia on ", ["host"], " did not receive this device's sign-in"],
+  "db73b75b5dd1d8be": "Harpia Connect rejected this device's sign-in proof",
+  "3a715377ef786836": ["Harpia on ", ["host"], " rejected this device's sign-in proof"],
+  "2feddd8c06bd6edd": [["host"], " is not linked to your Harpia Connect account"],
+  "a7995988d08e08e3": "Harpia Connect returned an error",
   "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
-  "57dea97fc7fb406f": ["T3 Connect n’est pas activé sur ", ["host"]],
+  "3e0a4315757ad138": ["Harpia Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": ["Le tunnel de ", ["host"], " est hors ligne"],
-  "ff7dd3aab2eb7853": ["Le tunnel fonctionne, mais T3 Code sur ", ["host"], " n’a pas répondu"],
-  "d5e292bd317ce0f5": ["T3 Code sur ", ["host"], " a envoyé une réponse inattendue"],
+  "870f14cfcc2c469f": ["Tunnel works, but Harpia on ", ["host"], " did not answer"],
+  "3f0a5cafb73340c3": ["Harpia on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": ["L’adresse du tunnel de ", ["host"], " n’a pas pu être résolue"],
   "e10f24b8aaffb6cc": ["La connexion sécurisée au tunnel de ", ["host"], " a échoué"],
   "89afd6fd3f7e1da0": ["Le tunnel de ", ["host"], " a refusé la connexion"],
   "b55a208cde6310e5": [["host"], " n’a pas répondu à temps"],
   "0e7c41f9168ff3d4": "Cet appareil n’a pas pu préparer la connexion",
-  "232d79ff914c910d": "T3 Connect n’a pas accepté la connexion de cet appareil",
-  "c987a6d0235cc6c4": "Cet appareil ne parvient pas à joindre T3 Connect",
+  "c7891163aee3f715": "Harpia Connect did not accept this device's sign-in",
+  "880183e141b4c767": "This device can't reach Harpia Connect",
   "8f820ec6dbabefd2": ["Cet appareil ne parvient pas à joindre le tunnel de ", ["host"]],
-  "5ec39810fe974f5c": ["T3 Connect n’a pas pu joindre le tunnel de ", ["host"]],
+  "d4cdc0c661c74501": ["Harpia Connect could not reach ", ["host"], "'s tunnel"],
   "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code sur ", ["host"], " n’a pas accepté cet appareil"],
-  "0bdc021cb93821d7": ["T3 Code sur ", ["host"], " n’a pas répondu"],
+  "995871ff74237430": ["Harpia on ", ["host"], " did not accept this device"],
+  "875080db94a7cb76": ["Harpia on ", ["host"], " did not answer"],
   "bb54c41bcdcd711b": [
     "Sur ",
     ["host"],
     ", vérifiez Paramètres > Partage et accès ou exécutez `t3 connect status`."
   ],
-  "b3fb340aca1c3cf1": "Connectez cet appareil à Internet. T3 Code se reconnecte tout seul.",
-  "6c121f1343c70355": "Patientez un instant. T3 Code réessaie tout seul.",
-  "50aa3d832d08ed63": "Si l’attente se prolonge, rechargez ou redémarrez T3 Code sur cet appareil.",
+  "e30e2c61e4201d31": "Connect this device to the internet. Harpia reconnects on its own.",
+  "8b01d29c4e679fe9": "Wait a moment. Harpia retries on its own.",
+  "081d0dd03305007d": "If it keeps waiting, reload or restart Harpia on this device.",
   "d8acbd125d2486c5": [
     "Sur un appareil déjà connecté à ",
     ["host"],
@@ -7796,16 +7791,16 @@
     ["host"],
     "."
   ],
-  "2cdb53a074eaf3e2": ["Mettez à jour T3 Code sur ", ["host"], "."],
+  "575ae0d83b8d7f7b": ["Update Harpia on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Activez la date et l’heure automatiques sur cet appareil et sur ",
     ["host"],
     ", puis réessayez."
   ],
-  "f121312ffb55e385": [
-    "La session de cet appareil sur ",
+  "910aad89f943cd8a": [
+    "This device's session on ",
     ["host"],
-    " a expiré. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
+    " expired. Retry, or sign out of Harpia Connect and sign in again."
   ],
   "296de0abdaad2844": [
     "La session de cet appareil sur ",
@@ -7828,7 +7823,7 @@
     ["host"],
     "."
   ],
-  "2e7dc4607c528a79": "Réessayez. Si l’échec persiste, déconnectez-vous de T3 Connect puis reconnectez-vous.",
+  "e572910caa29505e": "Retry. If it keeps failing, sign out of Harpia Connect and sign in again.",
   "16c7db717f07a9cc": [
     "Vérifiez si un proxy inverse devant ",
     ["host"],
@@ -7841,38 +7836,38 @@
     ["host"],
     ", ou appairez cet appareil à nouveau."
   ],
-  "959db46811a67482": "Vérifiez que cet appareil est connecté au même compte T3 Connect que l’hôte.",
-  "08623649139481e8": [
-    "Sur ",
+  "6cce6066ae910883": "Check that this device is signed in to the same Harpia Connect account as the host.",
+  "8aa925f0d0941972": [
+    "On ",
     ["host"],
-    ", ouvrez Paramètres > Partage et accès et activez T3 Connect."
+    ", open Settings > Sharing & access and turn Harpia Connect on."
   ],
-  "5aa542d96a0586e4": "Patientez une minute. T3 Code réessaie tout seul.",
-  "da20a85d67fc4a71": "Patientez quelques minutes. T3 Code réessaie tout seul.",
+  "4857f2d6b7abebb9": "Wait a minute. Harpia retries on its own.",
+  "0832fb7a83d0674c": "Wait a few minutes. Harpia retries on its own.",
   "e3f82d69d5f4af68": "Si l’échec persiste, copiez les diagnostics et signalez-le.",
-  "22c061bbf746d551": ["Vérifiez que ", ["host"], " est allumé et que T3 Code y est lancé."],
+  "5c21bf1e11e72d85": ["Make sure ", ["host"], " is awake and Harpia is running on it."],
   "39eb7a38b5f05efa": [
     "Un VPN ou un nœud de sortie Tailscale sur ",
     ["host"],
     " peut bloquer le tunnel (port 7844). Désactivez-le ou autorisez le tunnel."
   ],
-  "3819e28f9f4791d8": ["Ouvrez ou redémarrez T3 Code sur ", ["host"], "."],
+  "26c993b89c8d9e7e": ["Open or restart Harpia on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Vérifiez que ", ["host"], " est allumé et en ligne."],
-  "66be29976146fa46": "Redémarrez T3 Code sur cet appareil.",
+  "cd815baf05a691e5": "Restart Harpia on this device.",
   "a06bdd94d9a766d7": [
     "Si l’échec persiste, retirez ",
     ["host"],
     " de cet appareil puis ajoutez-le à nouveau."
   ],
-  "a300aff809415eee": "Déconnectez-vous de T3 Connect, puis reconnectez-vous.",
+  "f1c8de639ddcb84b": "Sign out of Harpia Connect and sign in again.",
   "e074b845dd506894": "Vérifiez la connexion Internet de cet appareil.",
-  "886730f4461ac81a": "Un VPN, un pare-feu ou un bloqueur de publicités sur cet appareil peut bloquer T3 Connect.",
+  "2e54146124b063a9": "A VPN, firewall, or ad blocker on this device can block Harpia Connect.",
   "78e71c35396e1200": "Un VPN, un pare-feu ou un filtre DNS sur cet appareil peut bloquer le tunnel.",
   "1a91e028fcc66d25": "Essayez un autre réseau, ou ajoutez une route directe comme une adresse Tailscale.",
-  "cfce15ec99663778": [
-    "La connexion de cet appareil à ",
+  "1e48f75b878be88f": [
+    "This device's sign-in to ",
     ["host"],
-    " n’accorde pas l’accès requis. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
+    " does not grant the required access. Retry, or sign out of Harpia Connect and sign in again."
   ],
   "be9c037310085460": [
     "La connexion de cet appareil à ",
@@ -7881,10 +7876,10 @@
     ["host"],
     " qui accorde les permissions nécessaires."
   ],
-  "a424fe10a4cfed9d": [
-    "T3 Code sur ",
+  "3b0af26b0593ae6c": [
+    "Harpia on ",
     ["host"],
-    " n’a pas accepté la connexion de cet appareil. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
+    " did not accept this device's sign-in. Retry, or sign out of Harpia Connect and sign in again."
   ],
   "a13e24621d73dee1": [
     "La connexion de cet appareil à ",
@@ -7893,10 +7888,10 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Vérifiez que T3 Code est lancé sur ", ["host"], "."],
+  "b86bc7996e163738": ["Make sure Harpia is running on ", ["host"], "."],
   "908211dc25baaa25": "Réessayez. Si l’échec persiste, copiez les diagnostics.",
   "febd60fc49e52e52": ["Tunnel de ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code sur ", ["host"]],
+  "bb9206278d7d333e": ["Harpia on ", ["host"]],
   "19525502f7f9d83d": "Cause",
   "142615b813f083e3": "Statut HTTP",
   "5097e97ca9105f0b": "Tentatives",
@@ -7914,12 +7909,12 @@
     ["connectionId"],
     " ne sont pas disponibles."
   ],
-  "14c3786a3f156c23": [
-    "Cette adresse exécute désormais une autre installation de T3 Code (",
+  "b9264bb1ece4a7c5": [
+    "This address now runs a different Harpia install (",
     ["actual"],
-    ", et non ",
+    ", not ",
     ["expected"],
-    "). Supprimez cette connexion et ajoutez-la à nouveau."
+    "). Remove this connection and add it again."
   ],
   "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
   "4e35f20768655e8d": "La session de l’environnement a expiré.",
@@ -7945,30 +7940,26 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["T3 Code sur ", ["host"], " était trop occupé pour répondre."],
+  "f662978e42a24e2f": ["Harpia on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "Les informations d’appairage ne sont pas valides.",
   "f0d1a3ad1f6a872f": [
     "Cette adresse mène à ",
     ["host"],
     ", une autre machine. Ajoutez-la plutôt comme environnement distinct."
   ],
-  "a00650204a67f954": "Seule une adresse trouvée par T3 Connect peut être associée directement.",
+  "404b7c83163f81c7": "Only an address Harpia Connect found can be paired directly.",
   "3706b4712aa54731": "Connectez-vous à cet environnement avant de l’associer directement.",
-  "4d46008614db6682": "Connectez-vous à cet environnement via T3 Connect avant de l’associer directement.",
-  "19ec7f443ee94399": "Mettez à jour T3 Code sur cet environnement pour l’associer directement.",
+  "ca8e7c2f5f734bc1": "Connect to this environment through Harpia Connect before pairing directly.",
+  "e47a823b1cde55de": "Update Harpia on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["L’environnement n’a pas pu émettre de code d’association : ", ["cause"]],
   "fdf05ae83a79abfe": "Cet environnement n’est plus enregistré.",
   "515cd49a93147b17": "Cet appareil n’a pas pu signer la demande d’association.",
-  "392aee0f679754d8": "Vous vous êtes déconnecté de T3 Connect pendant l’association.",
+  "c327ac7888fc7720": "You signed out of Harpia Connect while pairing.",
   "9e0bfb0117e752dd": "L’URL de l’environnement n’est pas valide.",
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
-  "b621c5f18bf15dbe": [
-    "Mettez à jour T3 Code sur ",
-    ["host"],
-    " manuellement ; il ne peut pas se mettre à jour seul."
-  ],
-  "eb5348123c451d7e": [["host"], " n’est pas revenu sur une version compatible de T3 Code."],
+  "a7751743f2404da9": ["Update Harpia on ", ["host"], " manually; it cannot update itself."],
+  "94e54177a2aaa4a6": [["host"], " did not come back on a compatible Harpia version."],
   "967e098b5f1cd486": "Disponible",
   "e5178e2feb17b236": "Connexion...",
   "fc6c336587b4276a": "En attente d’approbation sur l’hôte",
@@ -8037,7 +8028,7 @@
   "4f334daae8d6f5fd": "Ce navigateur ne peut pas recevoir le flux WebRTC de l’appareil.",
   "f1b60a28c714227b": "Ce navigateur ne peut pas décoder le flux Android (WebCodecs indisponible).",
   "65dacd78e64ee408": "Ce navigateur ne peut pas décoder le flux de cet appareil (WebCodecs indisponible).",
-  "d3136d981487784d": "Votre DNS ou votre pare-feu bloque peut-être T3 Connect. Essayez un autre réseau, comme un autre Wi-Fi ou les données mobiles.",
+  "45360cebadb93080": "Your DNS or firewall may be blocking Harpia Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "Il est peut-être surchargé, en veille ou hors réseau.",
   "94bf1f38fc8b649e": [["host"], " n’a pas confirmé le message dans les 60 secondes."],
   "43f8b64a91308514": "URL Git",
@@ -8076,9 +8067,9 @@
     ["reason"],
     ")."
   ],
-  "f1d9007e232392b0": "Le relais n’a aucune association active pour cet environnement. S’il a été désinscrit de T3 Connect, associez-le à nouveau sur cette machine.",
-  "8589743dd6d95593": "Le tunnel T3 Connect de l’environnement est encore en cours de configuration.",
-  "7ce2293d65777d54": "Cet environnement est associé uniquement pour publier l’activité des agents ; il ne peut donc pas accepter de connexions. Sur cet ordinateur, ouvrez Paramètres > Partage et accès et activez T3 Connect.",
+  "ee8438f3b0ea5263": "Relay has no active link for this environment. If it was deregistered from Harpia Connect, link it again on that machine.",
+  "9e289b5d70e20207": "The environment's Harpia Connect tunnel is still being set up.",
+  "2b119aad93363541": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Harpia Connect on.",
   "0185144978496216": [
     "Le relais a rejeté la demande de connexion à l’environnement (",
     ["reason"],
@@ -8104,12 +8095,12 @@
     ["reason"],
     ")."
   ],
-  "9d908d3bc33e3492": [
-    "Le relais a refusé l’association : ce compte a déjà atteint son maximum de ",
+  "0d0fd8d741a8cd4f": [
+    "Relay refused the link: this account already has its maximum of ",
     ["maxTunnels"],
-    " tunnels gérés. Dissociez un environnement, ou associez un compte T3 Chat payant dans les paramètres de votre compte T3 Connect sur le web ou sur desktop. Pro relève la limite par défaut à ",
+    " managed tunnels. Unlink an environment, or link a paid T3 Chat account in your Harpia Connect account settings on web or desktop. Pro raises the default limit to ",
     ["pro"],
-    " et Premier à ",
+    " and Premier to ",
     ["premier"],
     "."
   ],
@@ -8133,7 +8124,7 @@
   "95690dfe04bff138": ["Le relais a rencontré une erreur interne (", ["reason"], ")."],
   "451052f59781a678": "Le relais a expiré avant de terminer la requête (HTTP 504). Réessayez dans quelques minutes. Si l’échec persiste, copiez l’ID de trace lorsque vous le signalez.",
   "cd1b7f7fe4209f60": ["Le relais a renvoyé un HTTP ", ["status"], " inattendu."],
-  "9aaa21da01497d8d": "Hors ligne depuis un moment, son tunnel T3 Connect a donc été supprimé. Lancez T3 Code sur cet ordinateur et mettez-le à jour vers la dernière version pour vous reconnecter.",
+  "6b31eef3940cbfc6": "Offline for a while, so its Harpia Connect tunnel was removed. Start Harpia on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "Impossible de charger la clé de preuve DPoP du relais.",
   "9516251633488486": "Délai dépassé pour l’échange du jeton d’accès DPoP du relais.",
   "1860144bdea16f13": "Délai dépassé pour la liste des environnements du relais.",
@@ -8193,15 +8184,15 @@
   "732a89aba392f0e2": "Le relais a accordé des portées inattendues au jeton d’accès DPoP.",
   "5f452876d6f22e93": "Impossible de créer la preuve DPoP du jeton du relais.",
   "5ccb5d6ac62fb4c4": "Impossible de créer la preuve DPoP de la requête au relais.",
-  "6901989f53524711": "Impossible d’obtenir le jeton de session T3 Connect.",
-  "33a1468c910c1c59": "Délai dépassé pour l’obtention du jeton de session T3 Connect.",
-  "8d8c6560ae7c6983": "Le jeton de session T3 Connect n’est pas disponible.",
-  "5dcd1920bf4390e5": "Connectez-vous à T3 Connect avant de désinscrire un environnement.",
-  "90eecee7de5a621f": "Connectez-vous à T3 Connect avant d’associer T3 Chat.",
-  "165d0f587b040a74": "Connectez-vous à T3 Connect avant de dissocier T3 Chat.",
-  "92ec6fee3f2afee1": "Connectez-vous à T3 Connect avant d'ajouter ou de refuser une machine.",
-  "4ab74e5b04bcbbdb": "Connectez-vous à T3 Connect avant de charger les données du relais.",
-  "f50c2c167df8c59e": "Impossible de charger les données T3 Connect.",
+  "400934170f1bbc61": "Could not obtain the Harpia Connect session token.",
+  "a93b964c5e6b0d16": "Timed out obtaining the Harpia Connect session token.",
+  "5bd398463b531a83": "The Harpia Connect session token is unavailable.",
+  "5f6edbc067cda85c": "Sign in to Harpia Connect before deregistering an environment.",
+  "4bbf22d1a2446592": "Sign in to Harpia Connect before linking T3 Chat.",
+  "5de37c6f895d7e48": "Sign in to Harpia Connect before unlinking T3 Chat.",
+  "025fff937e1fcc34": "Sign in to Harpia Connect before adding or rejecting a machine.",
+  "c824795427a9618b": "Sign in to Harpia Connect before loading relay data.",
+  "ff3234e4ab42df74": "Could not load Harpia Connect data.",
   "3d04fa76db44a4c8": ["Cette connexion nécessite ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " n’est pas connecté."],
   "0521142bfed308ba": [
@@ -8256,7 +8247,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["« ", ["name"], " » dépasse la limite de ", ["size"], " par pièce jointe."],
-  "7a852a806bf97a90": "Impossible de joindre cet environnement via T3 Connect avec ce compte.",
+  "389d075c349a9c82": "Could not reach that environment through Harpia Connect with this account.",
   "2cab5cc58b8bf952": "Les versions des outils d’appareil n’ont pas été vérifiées.",
   "faf9a54c3da0cfa0": "Hub d’appareils",
   "dd60f32ec278b01d": "Outils de l’agent",
@@ -8529,14 +8520,14 @@
   "94e485621988ab44": ["Chemin : ", ["path"]],
   "ff56417bdb195448": ["Environnement : ", ["environment"]],
   "d4c2ae84e841347e": ["Cela retire ", ["count"], " entrées de projet regroupées."],
-  "883dcb0264d65bf1": "Ces fils et tous les fils archivés sont supprimés de T3 Code. Les sessions du fournisseur sont conservées.",
-  "f8991a490732b907": "Tous les fils archivés sont supprimés de T3 Code. Les sessions du fournisseur sont conservées.",
+  "c42e895d0eb311c5": "Those threads and any archived threads are deleted from Harpia. Provider sessions are kept.",
+  "df25f55448be20aa": "Any archived threads are deleted from Harpia. Provider sessions are kept.",
   "bebcd316dae945d9": "Cela retire uniquement les entrées de projet, pas les fichiers sur le disque.",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
   "0e54bead1984a4c7": "Cette action est irréversible.",
   "dfed99393c514126": "Cette session d’environnement a expiré. Actualisez la page ou appairez cet appareil à nouveau.",
   "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
-  "fc2ffe5f298d89fa": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez T3 Code.",
+  "3005032cffe1832a": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Harpia.",
   "f35ed412353e4761": "L’environnement n’a pas répondu à la requête de PR.",
   "fbd8f6c6e68baa18": "L’environnement a été supprimé.",
   "d08ccb18ce9f350f": "La connexion HTTP de l’environnement n’est pas prête.",
@@ -8769,7 +8760,7 @@
   "86fd5e56fce46f08": "Hook configuré",
   "983f531acc51c3c2": "Pourquoi cette question ?",
   "2f74dfe54d8347e3": "L’accès complet ignore les approbations, mais une règle « ask » dans les paramètres de l’agent correspond à cette action ; il demande donc quand même. Supprimez ou restreignez cette règle pour ne plus voir ces demandes.",
-  "ec72bcb7a2beb08b": "L’accès complet ignore les approbations, mais l’agent s’arrête quand même pour quelques contrôles de sécurité qui lui sont propres et qu’aucun paramètre ne peut ignorer, comme une suppression dont il ne peut pas vérifier le chemin. T3 Code ne peut pas les désactiver ; vérifiez donc la demande et approuvez-la si elle correspond à ce que vous attendez.",
+  "da6f86e67806321a": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Harpia can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -9001,121 +8992,6 @@
   "08a665e9d68c0120": "Impossible de se connecter à la transcription en direct.",
   "e5dd1bc7e06d05c5": "Impossible d’envoyer l’audio du microphone.",
   "2aa7bc5b038bc9b2": "Impossible de terminer la transcription en direct.",
-  "35bce3e0c031e2f9": "Échec du compactage du contexte",
-  "e6f8df86f9a695b1": "Compactage du contexte arrêté",
-  "652d49a870f94e28": ["Contexte compacté de ", ["before"], " → ", ["after"], " tokens"],
-  "16c02d4e869171fd": "Contexte compacté",
-  "72161971be7a78f6": "Exécution de la commande",
-  "0ab0a23e9ef2d537": "Commande en échec",
-  "f1a5c9265c6696b0": "Commande refusée",
-  "0e2fac3a29f00795": "Commande arrêtée",
-  "88a050751d858e0e": "Commande exécutée",
-  "c86bded629290a45": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Pull requests associées vérifiées",
-        "other": ["Pull requests associées vérifiées ", ["count"], " fois"]
-      }
-    ]
-  ],
-  "79d29ded1c1edcd8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fichier lu"],
-        "other": [["count"], " fichiers lus"]
-      }
-    ]
-  ],
-  "edfda0363ba491fd": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fichier modifié"],
-        "other": [["count"], " fichiers modifiés"]
-      }
-    ]
-  ],
-  "cb21c831f0c34e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " commande exécutée"],
-        "other": [["count"], " commandes exécutées"]
-      }
-    ]
-  ],
-  "77c48c3c35e9fdd6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Recherche web effectuée ", ["count"], " fois"],
-        "other": ["Recherche web effectuée ", ["count"], " fois"]
-      }
-    ]
-  ],
-  "87c10abe82b4aaef": "Fichiers recherchés",
-  "7701f3e9568afec7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Recherche dans le code effectuée ", ["count"], " fois"],
-        "other": ["Recherche dans le code effectuée ", ["count"], " fois"]
-      }
-    ]
-  ],
-  "cccc94379e723aa9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " outil utilisé"],
-        "other": [["count"], " outils utilisés"]
-      }
-    ]
-  ],
-  "5a7d7ce57f3fea7a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mise à jour reçue"],
-        "other": [["count"], " mises à jour reçues"]
-      }
-    ]
-  ],
-  "55be5bf2ac6ed38e": [["first"], " et ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " et ", ["last"]],
-  "645318050ff9cf71": "Réflexion",
-  "fa44b4c161a9e427": ["Réflexion (×", ["count"], ")"],
-  "db156f54150910d9": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": ["Intégration ", ["names"], " utilisée"],
-        "other": ["Intégrations ", ["names"], " utilisées"]
-      }
-    ]
-  ],
-  "46b0d70b1b7b9425": [["names"], " utilisé"],
-  "da4525efcb069c29": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " autre action effectuée"],
-        "other": [["count"], " autres actions effectuées"]
-      }
-    ]
-  ],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -10740,6 +10616,121 @@
       }
     ]
   ],
+  "35bce3e0c031e2f9": "Échec du compactage du contexte",
+  "e6f8df86f9a695b1": "Compactage du contexte arrêté",
+  "652d49a870f94e28": ["Contexte compacté de ", ["before"], " → ", ["after"], " tokens"],
+  "16c02d4e869171fd": "Contexte compacté",
+  "72161971be7a78f6": "Exécution de la commande",
+  "0ab0a23e9ef2d537": "Commande en échec",
+  "f1a5c9265c6696b0": "Commande refusée",
+  "0e2fac3a29f00795": "Commande arrêtée",
+  "88a050751d858e0e": "Commande exécutée",
+  "c86bded629290a45": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Pull requests associées vérifiées",
+        "other": ["Pull requests associées vérifiées ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "79d29ded1c1edcd8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier lu"],
+        "other": [["count"], " fichiers lus"]
+      }
+    ]
+  ],
+  "edfda0363ba491fd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier modifié"],
+        "other": [["count"], " fichiers modifiés"]
+      }
+    ]
+  ],
+  "cb21c831f0c34e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commande exécutée"],
+        "other": [["count"], " commandes exécutées"]
+      }
+    ]
+  ],
+  "77c48c3c35e9fdd6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Recherche web effectuée ", ["count"], " fois"],
+        "other": ["Recherche web effectuée ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "87c10abe82b4aaef": "Fichiers recherchés",
+  "7701f3e9568afec7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Recherche dans le code effectuée ", ["count"], " fois"],
+        "other": ["Recherche dans le code effectuée ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "cccc94379e723aa9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " outil utilisé"],
+        "other": [["count"], " outils utilisés"]
+      }
+    ]
+  ],
+  "5a7d7ce57f3fea7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mise à jour reçue"],
+        "other": [["count"], " mises à jour reçues"]
+      }
+    ]
+  ],
+  "55be5bf2ac6ed38e": [["first"], " et ", ["second"]],
+  "b3b574a4fc90cc14": [["items"], " et ", ["last"]],
+  "645318050ff9cf71": "Réflexion",
+  "fa44b4c161a9e427": ["Réflexion (×", ["count"], ")"],
+  "db156f54150910d9": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": ["Intégration ", ["names"], " utilisée"],
+        "other": ["Intégrations ", ["names"], " utilisées"]
+      }
+    ]
+  ],
+  "46b0d70b1b7b9425": [["names"], " utilisé"],
+  "da4525efcb069c29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " autre action effectuée"],
+        "other": [["count"], " autres actions effectuées"]
+      }
+    ]
+  ],
   "e9425ec49c42b470": "Réflexion",
   "547f96861c267f10": "Fichier lu",
   "7e2c9d593ebbeb07": [["path"], " et ", ["count"], " de plus"],
@@ -10820,9 +10811,9 @@
   "db5c97ba37b447fc": "Voir le relais",
   "ab1791be94df42b5": "Inspecter la connectivité du relais géré.",
   "c4753af3e09f2b90": "Gérer le relais",
-  "33b60e0f1fb5dd0a": "Modifier les préférences du relais ou dissocier T3 Connect.",
+  "c1df1f44336db9e5": "Update relay preferences or unlink Harpia Connect.",
   "131302c65dab486f": "Configurer le relais (admin)",
-  "e1b7c11173f4c01a": "Configurer ou remplacer T3 Connect, y compris son émetteur de confiance d’identifiants d’appairage.",
+  "5210680cfde6f970": "Set up or replace Harpia Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "Connectez-vous à cet environnement pour voir les autorisations de cette session.",
   "e15223b5e89cdd51": "Cet environnement n’a pas accepté votre session. Reconnectez-vous pour réessayer.",
   "599f8a0035749616": "Impossible de vérifier vos autorisations. Nouvelle tentative automatique.",
@@ -10837,37 +10828,6 @@
   "099eef32a2cf82a1": "Modèle d’image",
   "26916b8f5cd2d44b": "Modèle d’e-mail",
   "06b52c7c27f85367": "Modèle Slack",
-  "a9fc75232c0c5868": [["ms"], " ms"],
-  "e52d745db2bfc09c": [["minutes"], " min ", ["seconds"], " s"],
-  "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
-  "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
-  "a0617ef433010e57": "PR",
-  "c58b93a7d1fc5b54": "Ticket",
-  "bbb46141e6b2842e": "ID ou lien",
-  "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
-  "28876a1af0f91aaf": [["name"], " (configuration)"],
-  "88cabe9d3d76aa3c": [["name"], " (à la clôture)"],
-  "1d532ae8b2574e59": [
-    "Ce prompt dépasse ",
-    ["maxLength"],
-    " caractères, T3 Code ne l’a donc pas ouvert."
-  ],
-  "6c259b0d84925fb1": "Ce prompt ne contenait que des caractères masqués, il est peut-être malveillant. T3 Code ne l’a pas ouvert.",
-  "5ce2e1997e265e92": "Ce lien désigne une pull request que T3 Code ne peut pas lire.",
-  "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
-  "a1c2c8fb58478ef7": "Ce lien désigne un dépôt que T3 Code ne peut pas lire.",
-  "f6dd82054d2c8b75": [
-    "Une fois l’enregistrement arrêté, ",
-    ["environment"],
-    " l’envoie à OpenRouter. OpenRouter choisit qui exécute votre modèle. T3 demande une conservation nulle des données ; votre compte OpenRouter peut autoriser une conservation à des fins de sécurité."
-  ],
-  "3dddfb8a85fbfab9": [
-    "Une fois l’enregistrement arrêté, ",
-    ["environment"],
-    " envoie votre enregistrement et des indications de vocabulaire, y compris les noms de projets, à ",
-    ["provider"],
-    "."
-  ],
   "dd12e4956281f080": "Associer une pull request",
   "ed7f90b692b42cde": "Associer des pull requests",
   "766eecc1c2a407e8": "Dissocier une pull request",
@@ -10986,6 +10946,37 @@
   "80aef62df7099103": "Prévisualiser une page HTML",
   "adc1435d48c7bf60": "Rendre une page HTML",
   "badd5d18a9ce67c5": "Envoyer un message",
+  "a9fc75232c0c5868": [["ms"], " ms"],
+  "e52d745db2bfc09c": [["minutes"], " min ", ["seconds"], " s"],
+  "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
+  "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
+  "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Ticket",
+  "bbb46141e6b2842e": "ID ou lien",
+  "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
+  "28876a1af0f91aaf": [["name"], " (configuration)"],
+  "88cabe9d3d76aa3c": [["name"], " (à la clôture)"],
+  "a5598b0d86e28250": [
+    "This prompt is longer than ",
+    ["maxLength"],
+    " characters, so Harpia did not open it."
+  ],
+  "c52c5e1ef616c9a6": "This prompt had only hidden characters, so it may be malicious. Harpia did not open it.",
+  "a980ba7a083f3068": "This link names a pull request Harpia cannot read.",
+  "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
+  "b1ff7c4bf0fade76": "This link names a repository Harpia cannot read.",
+  "f6dd82054d2c8b75": [
+    "Une fois l’enregistrement arrêté, ",
+    ["environment"],
+    " l’envoie à OpenRouter. OpenRouter choisit qui exécute votre modèle. T3 demande une conservation nulle des données ; votre compte OpenRouter peut autoriser une conservation à des fins de sécurité."
+  ],
+  "3dddfb8a85fbfab9": [
+    "Une fois l’enregistrement arrêté, ",
+    ["environment"],
+    " envoie votre enregistrement et des indications de vocabulaire, y compris les noms de projets, à ",
+    ["provider"],
+    "."
+  ],
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "c6fd2848c9e031cd": ["L’entrée de licence ", ["number"], " n’est pas un objet."],
   "2b05c9878fcc5d2a": ["L’entrée de licence ", ["number"], " a une forme non valide."],
@@ -11113,7 +11104,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
   "72204cfcf2944f48": "Surface de contrôle mobile pour vos environnements de développement actifs",
-  "4dff75c6cde64b6e": "T3 Code, Conversations",
+  "d3be5d9c8ef6be26": "Harpia, Threads",
   "fef8fba3d31d6e90": ["Relancer l’envoi de ", ["name"]],
   "c487d01b5d9e8bf4": ["Envoi de ", ["name"], ", ", ["percent"], " %"],
   "b7fc3c8b11777d62": ["Ouvrir ", ["name"]],
@@ -11807,7 +11798,7 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "Aide l’équipe T3 Code à résoudre les problèmes de connexion. Les traces contiennent des durées, des types d’erreur, un identifiant de cette session de l’app et la version de l’app, jamais vos fils, prompts ni votre code. Modifiable dans Réglages > À propos de T3 Code > Diagnostic.",
+  "74f0c74e9a204eb0": "Helps the Harpia team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Harpia > Diagnostics.",
   "53d86c6c1d6bd54c": "Ajoutez-la uniquement si la machine affiche ce code.",
   "ed5a32eddd489a9d": "En attente de la connexion de la machine",
   "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
@@ -11977,14 +11968,14 @@
   "7464b878a45eda77": "Les plantages au démarrage ne sont enregistrés que dans les builds de l’App Store et de TestFlight.",
   "b769ecfb64585798": "Rapports de plantage",
   "dc7bb245682702c3": "Envoyer les rapports de plantage",
-  "e98d7b1583b5057c": [
-    "Quand l’app se connecte à un ordinateur via ",
+  "cf88c74e82b71c7f": [
+    "When the app connects to a computer through ",
     ["product"],
-    ", elle envoie à l’équipe T3 Code la durée de chaque étape, le type d’erreur, un identifiant de cette session de l’app et la version de l’app. Les traces n’incluent jamais vos fils, prompts ni votre code."
+    ", it sends the Harpia team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "Lecture du journal des plantages…",
   "4429ccae147b2b2f": "Collez le rapport dans une issue GitHub. Il contient la version de l’app, le message d’erreur JavaScript et la pile des composants. Les messages d’erreur peuvent citer des valeurs de l’app, relisez-le donc avant de le partager.",
-  "58df920ec2681250": "Quand l’app plante ou rencontre une erreur, elle envoie à l’équipe T3 Code le message d’erreur, la trace de pile, la version de l’app, ainsi que le modèle et la version du système de l’appareil. Chaque lancement envoie aussi les temps de démarrage. Les rapports portent un ID aléatoire propre à cette installation.",
+  "0f2a094347e4b46b": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Harpia team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "Impossible d’afficher le diff",
   "9f5803fbf9c4c9f2": "Essayez de recharger la vue du diff.",
   "6303d25312581389": "Recharger le diff",
@@ -12687,7 +12678,7 @@
   "7b7075fbefa09a51": ["Supprimer la route ", ["route"]],
   "8b2c656056276495": "Trouvée automatiquement",
   "e5b172ccc7d67441": "Associé directement",
-  "58e50732a57c3e94": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
+  "074f4fc221594628": "Removed when you sign out of Harpia Connect or switch accounts.",
   "3d4be11b053efa4a": ["Route ", ["position"], " sur ", ["count"]],
   "ebecc712208e02ad": [["address"], " · trouvée automatiquement"],
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
@@ -12758,7 +12749,7 @@
   "06159fe223ae0433": "Ignorer les blocs de code",
   "95be9183d2878d55": "Arrêter l’aperçu",
   "92d17671e6a4dff8": "Lire l’aperçu",
-  "184c28e16922152d": "Voici T3 Code. La réponse de votre agent est prête à être lue à voix haute.",
+  "59c48de4be7ceaf0": "This is Harpia. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "S’exécute sur l’environnement sélectionné : les réponses sont lues sans le quitter.",
   "635dac88b4f0e978": ["Annuler le téléchargement de ", ["name"]],
   "f3df412f1662e110": [["percent"], " % téléchargé"],
@@ -13362,7 +13353,7 @@
     }
   ],
   "22061afc7cad5f74": "Adresse de la page ouverte par votre navigateur",
-  "6a8ce5846e51d3bd": ["Désactiver ", ["server"], " pour les agents dans T3 Code"],
+  "5219dd5bdc3748f6": ["Turn off ", ["server"], " for agents in Harpia"],
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "4740c38b2edd194d": "Lecture seule. Ces sous-agents ne peuvent pas recevoir de messages.",
   "5a0125dd9241cdec": "Chargement…",
@@ -13990,7 +13981,7 @@
   ],
   "1f8486f9b5a75976": "Impossible d'enregistrer l'accès à l'utilisation",
   "411d9136c9e0dae3": "Afficher l’utilisation des agents ?",
-  "b8621dc367f22530": "T3 Code lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
+  "d8814a543944f984": "Harpia reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "Vous pouvez modifier ce choix pour chaque agent dans Réglages → Fournisseurs, sur le web ou l'ordinateur.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Autoriser",
@@ -14216,7 +14207,7 @@
   "7b24d6356be51736": "Démarrer la dictée",
   "6cd19936ba9f9f89": "Relancer la dictée",
   "136e886dfbe5951a": "L’enregistreur vocal n’est pas prêt. Réessayez.",
-  "8aa3e3ac3bbc5255": "Mettez à jour T3 Code pour transcrire dans un environnement.",
+  "8d19d45d0b2c6fce": "Update Harpia to transcribe on an environment.",
   "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
   "5609160185fd6322": [
     "question posée",

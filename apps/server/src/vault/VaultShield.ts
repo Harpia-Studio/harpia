@@ -1,4 +1,4 @@
-import type { VaultCheckShieldPathResult, VaultShieldConfig } from "@t3tools/contracts";
+import type { VaultCheckShieldPathResult, VaultShieldConfig } from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

@@ -1,8 +1,8 @@
 import type {
   EnvironmentConnectionPhase,
   EnvironmentServerConfig,
-} from "@t3tools/client-runtime/connection";
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+} from "@harpia/client-runtime/connection";
+import { supportsSharedSettingsSync } from "@harpia/client-runtime/state/shared-settings";
 import {
   isManagedSettingPath,
   isNullableProjectSettingsOverride,
@@ -14,11 +14,11 @@ import {
   type ProjectScopedServerSettingKey,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
-} from "@t3tools/shared/projectSettings";
+} from "@harpia/shared/projectSettings";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";

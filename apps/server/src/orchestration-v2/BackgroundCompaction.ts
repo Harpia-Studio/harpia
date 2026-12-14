@@ -11,9 +11,9 @@ import {
   type ProviderThreadId,
   type ServerSettings,
   type ThreadId,
-} from "@t3tools/contracts";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@harpia/contracts";
+import { modelSelectionsEqual } from "@harpia/shared/model";
+import type * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
 
 // Codex starts its own background compaction at 65% of its compaction point
 // (model_async_compact_threshold_percent), so other harnesses start there too.

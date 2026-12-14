@@ -120,7 +120,7 @@ function DocumentPreview(props: {
         gt`A compatible viewer must be installed. Check your connection and try again.`,
       );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the attachment in an external viewer and aborts the open on cleanup
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- opens the attachment in an external viewer and aborts the open on cleanup
   useEffect(() => {
     const controller = new AbortController();
     const input = {

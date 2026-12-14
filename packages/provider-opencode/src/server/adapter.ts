@@ -9,10 +9,10 @@ import type {
   Todo as OpenCodeTodo,
   ToolPart,
 } from "@opencode-ai/sdk/v2";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { getModelSelectionStringOptionValue, trimMessageText } from "@t3tools/shared/model";
-import { causeErrorTag } from "@t3tools/shared/observability";
+import * as HostProcess from "@harpia/shared/HostProcess";
+import * as KeyedLock from "@harpia/shared/KeyedLock";
+import { getModelSelectionStringOptionValue, trimMessageText } from "@harpia/shared/model";
+import { causeErrorTag } from "@harpia/shared/observability";
 import {
   type AgentFeedbackMode,
   defaultInstanceIdForDriver,
@@ -40,7 +40,7 @@ import {
   type RuntimeRequestId,
   type ThreadId,
   settingsSecretLiteral,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
@@ -60,35 +60,35 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { brokenVersionDetail } from "@harpia/provider-core/server/compatibility";
+import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
+import { mcpToolPresentation } from "@harpia/provider-core/server/mcpToolPresentation";
+import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@harpia/provider-core/server/ProviderEventLoggers";
 import {
   structuralProtocolMethod,
   summarizeNativeProtocolPayload,
-} from "@t3tools/provider-core/server/nativeProtocolLogging";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+} from "@harpia/provider-core/server/nativeProtocolLogging";
+import { mergeProviderInstanceEnvironment } from "@harpia/provider-core/server/instanceEnvironment";
+import { t3OrchestrationSystemPrompt } from "@harpia/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@harpia/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@harpia/provider-core/server/ProviderContinuationRequests";
+import { makeProviderFailure } from "@harpia/provider-core/server/failure";
+import { turnScopedSelectionTransition } from "@harpia/provider-core/server/selectionTransition";
+import { providerMessageTextWithAttachmentPaths } from "@harpia/provider-core/server/attachmentPrompt";
+import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t3tools/provider-core/server/adapterDriver";
+} from "@harpia/provider-core/server/adapterDriver";
 import {
   makeSubagentChildThread,
   subagentThreadTitle,
-} from "@t3tools/provider-core/server/subagentProjection";
+} from "@harpia/provider-core/server/subagentProjection";
 import { openCodeCommandFailed, openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
 
 export const OPENCODE_PROVIDER = ProviderDriverKind.make("opencode");
@@ -956,7 +956,7 @@ function permissionRuleEquals(
  * has this permission, and an `ask` is neither forwarded to grandchildren nor an allow config adds.
  */
 const OPENCODE_CHILD_RULES_MARKER = {
-  permission: "t3code/child-rules",
+  permission: "harpia/child-rules",
   pattern: "*",
   action: "ask",
 } as const;
@@ -1330,7 +1330,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         if (hasT3Mcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
-              name: "t3-code",
+              name: "harpia",
               config: {
                 type: "remote",
                 url: mcpSession.endpoint,

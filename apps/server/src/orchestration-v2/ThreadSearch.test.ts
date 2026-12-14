@@ -12,7 +12,7 @@ import {
   IssueTrackerKind,
   type ThreadIssueLink,
   type ThreadLinkedPullRequest,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -802,7 +802,7 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
                 scope: "pingdotgg/t3code",
                 key: "41",
                 projectId: project,
-                url: "https://github.com/pingdotgg/t3code/issues/41",
+                url: "https://github.com/pingdotgg/harpia/issues/41",
                 source: "manual",
                 linkedAt: DateTime.formatIso(old),
                 displayKey: "#41",

@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, ThreadId } from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -44,7 +44,7 @@ const emptyRun = { run: undefined, steps: [], references: [] } as never;
 const call = (input: Record<string, unknown>) =>
   Effect.gen(function* () {
     const toolkit = yield* WorkflowToolkit;
-    return yield* toolkit.handle("t3_workflow", input as never).pipe(
+    return yield* toolkit.handle("harpia_workflow", input as never).pipe(
       Stream.unwrap,
       Stream.runCollect,
       Effect.map((parts) => parts.at(-1)?.result),
@@ -158,7 +158,7 @@ it.effect(
         const answer = (invocation: McpInvocationContext.McpInvocationScope) =>
           server
             .callTool({
-              name: "t3_workflow",
+              name: "harpia_workflow",
               arguments: {
                 action: "signal",
                 runId: "run-1",
@@ -210,8 +210,8 @@ it.effect(
         ),
       );
       expect(result.refusals).toEqual([
-        "Tool 't3_workflow' not found",
-        "Tool 't3_workflow' not found",
+        "Tool 'harpia_workflow' not found",
+        "Tool 'harpia_workflow' not found",
       ]);
       expect(result.sent).toBe(false);
       expect(named).toEqual(["t3 CLI"]);

@@ -103,7 +103,7 @@ export function runLauncher(
   const home = NodeFS.mkdtempSync(NodePath.join(root, "packages/ssh/.ssh-launcher-test-"));
   try {
     const bin = NodePath.join(home, "bin");
-    const runtime = NodePath.join(home, ".t3/runtime");
+    const runtime = NodePath.join(home, ".harpia/runtime");
     NodeFS.mkdirSync(bin);
     NodeFS.mkdirSync(runtime, { recursive: true });
     const markerPath = NodePath.join(runtime, "desktop-update-in-progress");
@@ -201,7 +201,7 @@ if [ -n "$TEST_SERVER_UID$TEST_SERVER_RUID" ] && [ "$*" = "-o ruid= -o uid= -p $
 fi
 PATH=/usr/bin:/bin exec ps "$@"`,
     );
-    const sshLaunchDir = NodePath.join(home, ".t3/ssh-launch");
+    const sshLaunchDir = NodePath.join(home, ".harpia/ssh-launch");
     if (options.launchLocks) {
       NodeFS.mkdirSync(sshLaunchDir, { recursive: true });
       if (options.launchLocks.lock !== undefined)
@@ -213,7 +213,7 @@ PATH=/usr/bin:/bin exec ps "$@"`,
         );
     }
     if (options.recordedKind) {
-      const state = NodePath.join(home, ".t3/ssh-launch/test-target");
+      const state = NodePath.join(home, ".harpia/ssh-launch/test-target");
       NodeFS.mkdirSync(state, { recursive: true });
       NodeFS.writeFileSync(NodePath.join(state, "pid"), String(process.pid));
       NodeFS.writeFileSync(NodePath.join(state, "port"), "5999");
@@ -224,7 +224,7 @@ PATH=/usr/bin:/bin exec ps "$@"`,
     }
     if (options.archive) {
       executable("node", 'printf "unexpected host node invocation\\n" >&2; exit 1');
-      const version = NodePath.join(home, ".t3/runtime/versions/1.2.3");
+      const version = NodePath.join(home, ".harpia/runtime/versions/1.2.3");
       NodeFS.mkdirSync(version, { recursive: true });
       NodeFS.writeFileSync(NodePath.join(version, ".install-complete"), "1.2.3");
       NodeFS.writeFileSync(

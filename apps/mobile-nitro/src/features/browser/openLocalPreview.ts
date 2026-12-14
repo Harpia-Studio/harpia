@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@harpia/contracts";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import type { DetailRoutes } from "../../routes.ts";

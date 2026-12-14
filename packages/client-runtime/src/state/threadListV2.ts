@@ -8,9 +8,9 @@ import {
   threadGroups,
   threadHasVisiblePullRequest,
 } from "./threadGroups.ts";
-import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@harpia/contracts";
+import type { SnoozePresetSetting } from "@harpia/contracts/settings";
+import { foldSearchQuery } from "@harpia/shared/paletteSearch";
 import * as Schema from "effect/Schema";
 import { mFallback, msg, type M } from "gt-i18n";
 

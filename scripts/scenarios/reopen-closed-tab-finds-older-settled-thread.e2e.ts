@@ -1,10 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { CommandId, ThreadId } from "@t3tools/contracts";
+import { CommandId, ThreadId } from "@harpia/contracts";
 import { expect } from "e2e";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 // A shell keeps an environment's 25 newest settled threads; older ones are paged in.
@@ -14,7 +14,7 @@ const uuid = Effect.flatMap(SecureRandom.SecureRandom, (random) => random.uuidV4
 
 const settle = Effect.fn("scenario.settle")(
   function* (origin: string, threadIds: ReadonlyArray<string>) {
-    const client = yield* rpcClient(T3_HOME, origin);
+    const client = yield* rpcClient(HARPIA_HOME, origin);
     for (const threadId of threadIds) {
       yield* client["orchestration.dispatchCommand"]({
         type: "thread.settle",
@@ -62,7 +62,7 @@ test(
     await browser.evaluate(
       () =>
         new Promise<null>((resolve, reject) => {
-          const open = indexedDB.open("t3code:connection-runtime");
+          const open = indexedDB.open("harpia:connection-runtime");
           open.onerror = () => reject(open.error);
           open.onsuccess = () => {
             const tx = open.result.transaction("shell", "readwrite");

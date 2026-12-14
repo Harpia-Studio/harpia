@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure, VaultOperationError } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, VaultOperationError } from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -58,14 +58,14 @@ const requireVaultService = Effect.fn("VaultMcpHandlers.requireVaultService")(fu
   if (Option.isNone(vault)) {
     return yield* new VaultOperationError({
       code: "crypto_error",
-      detail: "T3 Vault service is not initialized on this server.",
+      detail: "Harpia Vault service is not initialized on this server.",
     });
   }
   return vault.value;
 });
 
 const handlers = {
-  t3_vault_status: McpToolAccess.readsAsCaller(() =>
+  harpia_vault_status: McpToolAccess.readsAsCaller(() =>
     Effect.gen(function* () {
       const ctx = yield* resolveCallerThreadContext();
       const vault = yield* requireVaultService();
@@ -75,10 +75,10 @@ const handlers = {
       });
     }),
   ),
-  t3_vault_run_cli: McpToolAccess.actsAsCaller((input) =>
+  harpia_vault_run_cli: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const ctx = yield* resolveCallerThreadContext();
-      yield* requireFullAccessForExecution(ctx.runtimeMode, "t3_vault_run_cli");
+      yield* requireFullAccessForExecution(ctx.runtimeMode, "harpia_vault_run_cli");
       const vault = yield* requireVaultService();
       const folderPath = input.folderPath ?? ctx.folderPath;
       const cwd = input.cwd ?? ctx.folderPath;
@@ -93,10 +93,10 @@ const handlers = {
       );
     }),
   ),
-  t3_vault_http: McpToolAccess.actsAsCaller((input) =>
+  harpia_vault_http: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const ctx = yield* resolveCallerThreadContext();
-      yield* requireFullAccessForExecution(ctx.runtimeMode, "t3_vault_http");
+      yield* requireFullAccessForExecution(ctx.runtimeMode, "harpia_vault_http");
       const vault = yield* requireVaultService();
       const folderPath = input.folderPath ?? ctx.folderPath;
       return yield* vault.executeHttp(
@@ -109,10 +109,10 @@ const handlers = {
       );
     }),
   ),
-  t3_vault_run_with_secrets: McpToolAccess.actsAsCaller((input) =>
+  harpia_vault_run_with_secrets: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const ctx = yield* resolveCallerThreadContext();
-      yield* requireFullAccessForExecution(ctx.runtimeMode, "t3_vault_run_with_secrets");
+      yield* requireFullAccessForExecution(ctx.runtimeMode, "harpia_vault_run_with_secrets");
       const vault = yield* requireVaultService();
       const folderPath = input.folderPath ?? ctx.folderPath;
       const cwd = input.cwd ?? ctx.folderPath;
@@ -127,10 +127,10 @@ const handlers = {
       );
     }),
   ),
-  t3_vault_sudo: McpToolAccess.actsAsCaller((input) =>
+  harpia_vault_sudo: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const ctx = yield* resolveCallerThreadContext();
-      yield* requireFullAccessForExecution(ctx.runtimeMode, "t3_vault_sudo");
+      yield* requireFullAccessForExecution(ctx.runtimeMode, "harpia_vault_sudo");
       const vault = yield* requireVaultService();
       const cwd = input.cwd ?? ctx.folderPath;
       return yield* vault.executeSudo(

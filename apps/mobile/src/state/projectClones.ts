@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedProjectKey, scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { parseScopedProjectKey, scopedProjectKey } from "@harpia/client-runtime/environment";
 import type {
   EnvironmentId,
   ProjectCloneSnapshot,
   ProjectId,
   ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./atom-registry";

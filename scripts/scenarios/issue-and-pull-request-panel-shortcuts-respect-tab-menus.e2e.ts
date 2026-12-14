@@ -3,7 +3,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -13,7 +13,7 @@ test(
     const workspaceRoot = await t3.project("demo");
     const projectId = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(HARPIA_HOME, app.baseUrl);
         yield* client["server.upsertKeybinding"]({ key: "alt+w", command: "rightPanel.close" });
         const item = yield* client["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
         if (item._tag !== "Some" || item.value.kind !== "snapshot") throw new Error("No snapshot");

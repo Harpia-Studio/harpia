@@ -1,12 +1,12 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { projectCloneProgressSummary } from "@t3tools/client-runtime/contract-labels";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
+import { projectCloneProgressSummary } from "@harpia/client-runtime/contract-labels";
 import {
   type AtomCommandResult,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t3tools/contracts";
+} from "@harpia/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@harpia/client-runtime/state/shell";
+import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@harpia/contracts";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 

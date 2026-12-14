@@ -1,4 +1,4 @@
-import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import { countThreadSearchOccurrences } from "@harpia/shared/threadSearch";
 import { expect, it } from "vite-plus/test";
 import { renderedMarkdownText } from "./ChunkedMarkdown";
 

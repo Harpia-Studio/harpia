@@ -6,7 +6,7 @@ import {
   type VaultCliProvider,
   VaultProfileSlug,
   type VaultScope,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
@@ -409,7 +409,7 @@ function VaultCliProfileDialog({
               <Textarea
                 id="vault-cli-mapping"
                 rows={3}
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- Env mapping syntax example.
+                // oxlint-disable-next-line harpia/no-untranslated-copy -- Env mapping syntax example.
                 placeholder="GH_TOKEN=GH_TOKEN"
                 value={envMappingText}
                 onChange={(event) => setEnvMappingText(event.target.value)}
@@ -426,7 +426,7 @@ function VaultCliProfileDialog({
                 placeholder={
                   existing && existing.inlineSecretKeys.length > 0
                     ? gt`Existing keys: ${{ keys: existing.inlineSecretKeys.join(", ") }}`
-                    : // oxlint-disable-next-line t3code/no-untranslated-copy -- Inline credential syntax example.
+                    : // oxlint-disable-next-line harpia/no-untranslated-copy -- Inline credential syntax example.
                       "API_TOKEN=secret_value"
                 }
                 value={inlineSecretsText}
@@ -441,7 +441,7 @@ function VaultCliProfileDialog({
                 </Label>
                 <Input
                   id="vault-cli-subcmds"
-                  // oxlint-disable-next-line t3code/no-untranslated-copy -- CLI subcommand names example.
+                  // oxlint-disable-next-line harpia/no-untranslated-copy -- CLI subcommand names example.
                   placeholder="s3, sts, ecs"
                   value={allowedSubcommands}
                   onChange={(event) => setAllowedSubcommands(event.target.value)}

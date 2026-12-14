@@ -2,7 +2,7 @@ import {
   isFileDiffCollapsed,
   withFileDiffFold,
   type FileDiffFoldChoices,
-} from "@t3tools/client-runtime/pull-request-diff-fold";
+} from "@harpia/client-runtime/pull-request-diff-fold";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -10,18 +10,18 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestAnchorRange,
   resolvePullRequestReviewAnchor,
-} from "@t3tools/shared/pullRequestAnchor";
+} from "@harpia/shared/pullRequestAnchor";
 import { T, useGT, useMessages, Var, plural, part, select } from "gt-react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { Chip } from "../../components/ui/Chip";
 import { pullRequestTabOffset } from "./pullRequestTabScroll";
-import { guideFocusedRows, type GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
+import { guideFocusedRows, type GuideDiffFocus } from "@harpia/client-runtime/review-guide-tour";
 import { PullRequestGuideContent } from "./guide/PullRequestGuideScreen";
 import { useReviewGuidesEnabled } from "./guide/useReviewGuide";
 import {
   filterPullRequestActivity,
   type ActivityFilter,
-} from "@t3tools/client-runtime/pull-request-activity-filter";
+} from "@harpia/client-runtime/pull-request-activity-filter";
 import { PullRequestActivityFilters } from "./PullRequestActivityFilters";
 import { usePullRequestActivityFilter } from "./usePullRequestActivityFilter";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -53,7 +53,7 @@ import {
   pullRequestDiffInitialPosition,
 } from "./pullRequestDiffDebug";
 import { usePullRequestDiffHighlightFiles } from "./usePullRequestDiffHighlightFiles";
-import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { isTestChangedFile } from "@harpia/shared/changedFileKind";
 import {
   useFocusEffect,
   useNavigation,
@@ -62,13 +62,13 @@ import {
 } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@harpia/client-runtime/state/runtime";
 import {
   pullRequestReviewKey,
   reviewDraftReplacement,
-} from "@t3tools/client-runtime/pull-request-review-drafts";
-import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+} from "@harpia/client-runtime/pull-request-review-drafts";
+import { pullRequestReferenceHostTarget } from "@harpia/client-runtime/change-request-links";
+import { scopeProjectRef } from "@harpia/client-runtime/environment";
 import {
   EnvironmentId,
   ProjectId,
@@ -76,7 +76,7 @@ import {
   type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { PullRequestOverviewLoading } from "./PullRequestOverviewLoading";
 import { copyPullRequestLink, sharePullRequestLink } from "./pullRequestLink";
 import { pullRequestStatus } from "./pullRequestStatus";
@@ -155,7 +155,7 @@ import { PullRequestStackCard } from "./PullRequestStackCard";
 import { usePullRequestStack, type PullRequestStackState } from "./usePullRequestStack";
 import { usePullRequestEnvironmentFallback } from "./usePullRequestEnvironmentFallback";
 import { subscribePullRequestFileJump } from "./pullRequestFileJump";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@harpia/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 
@@ -521,7 +521,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       selectSection("overview");
     }
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a link selects its native PR section or diff even when the route is reused
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- a link selects its native PR section or diff even when the route is reused
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- URL navigation selects the PR section and makes its target visible
     followLink();
@@ -561,7 +561,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     }
   });
   const targetThreadId = activityContent.targetThread?.id;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the requested activity once its asynchronous rows arrive
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- reveals the requested activity once its asynchronous rows arrive
   useEffect(() => {
     revealActivity();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reruns when activity resolves the URL target, even a thread the filter hides
@@ -1261,7 +1261,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   });
   // Subscribed for the whole screen, so a pick made while the diff is still loading is kept for
   // the first draw.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to pull request file jump requests for the screen's lifetime
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- subscribes to pull request file jump requests for the screen's lifetime
   useEffect(() => subscribePullRequestFileJump(routeKey, (path) => jumpToFile(path)), [routeKey]);
   const { nativeReviewDiffStyle } = useAppearanceCodeSurface();
   const { themeAppearance, appearance, setCodeWordBreak } = useAppearancePreferences();
@@ -1276,7 +1276,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     canHighlight: true,
   });
   const [NativeDiffView] = useState(() => resolveNativeReviewDiffView());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the next page of the paged diff query until the jump target file has loaded
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- requests the next page of the paged diff query until the jump target file has loaded
   useEffect(() => {
     if (!targetFile) loadMore();
   }, [targetFile, loadMore]);

@@ -1,24 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
-import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
-import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@harpia/contracts";
+import { offersLinkedEnvironments } from "@harpia/client-runtime/link-request";
+import { resolveLinkedThreadOpen } from "@harpia/client-runtime/linked-thread";
+import { formatFilePathForClipboard } from "@harpia/client-runtime/media-actions";
+import { executeAtomQuery } from "@harpia/client-runtime/state/runtime";
+import { renderCodexInlineDirectivesAsMarkdown } from "@harpia/shared/codexMarkdownDirectives";
+import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@harpia/shared/fileLinks";
+import { hostPreviewMimeTypeFromExtension } from "@harpia/shared/filePreview";
 import {
   fileBasename,
   isAbsolutePath,
   resolveWorkspaceFilePath,
   workspaceRelativeFilePath,
-} from "@t3tools/shared/path";
+} from "@harpia/shared/path";
 import {
   hostedThreadLink,
   parseThreadLinkHref,
   type ThreadLink,
   threadLinkCandidates,
-} from "@t3tools/shared/threadLinks";
+} from "@harpia/shared/threadLinks";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -254,7 +254,7 @@ export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, lin
   );
 }
 
-// The environment's own server serves T3 Code, so its thread routes open in the app.
+// The environment's own server serves Harpia, so its thread routes open in the app.
 function readEnvironmentAppOrigins(environmentId: EnvironmentId): ReadonlyArray<string> {
   const connection = appAtomRegistry.get(
     environmentSession.preparedConnectionValueAtom(environmentId),

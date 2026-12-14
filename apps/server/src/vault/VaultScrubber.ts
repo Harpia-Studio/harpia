@@ -1,4 +1,4 @@
-import type { EnvSanitizationTier } from "@t3tools/contracts";
+import type { EnvSanitizationTier } from "@harpia/contracts";
 
 export interface ScrubTarget {
   readonly name: string;
@@ -19,7 +19,7 @@ const STANDARD_SENSITIVE_ENV_PATTERNS: ReadonlyArray<RegExp> = [
   /(?:^|_)(SECRET|TOKEN|API_KEY|APIKEY|PRIVATE_KEY|PASSWORD|PASSWD|CREDENTIALS|AUTH_TOKEN|ACCESS_KEY)(?:$|_)/i,
   /^DATABASE_URL$/i,
   /^REDIS_URL$/i,
-  /^T3CODE_VAULT_MASTER_KEY$/i,
+  /^HARPIA_VAULT_MASTER_KEY$/i,
 ];
 
 const STRICT_ALLOWED_ENV_KEYS = new Set([
@@ -103,7 +103,7 @@ export function sanitizeChildEnv(
   const result: Record<string, string> = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) continue;
-    if (key === "T3CODE_VAULT_MASTER_KEY") continue;
+    if (key === "HARPIA_VAULT_MASTER_KEY") continue;
     if (tier === "off") {
       result[key] = value;
       continue;

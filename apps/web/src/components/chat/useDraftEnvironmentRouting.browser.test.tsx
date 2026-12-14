@@ -1,25 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
+import type { EnvironmentProject } from "@harpia/client-runtime/state/shell";
+import { PrimaryConnectionTarget } from "@harpia/client-runtime/connection";
+import { chooseLoadBalancedEnvironment } from "@harpia/client-runtime/load-balancing";
 import * as Option from "effect/Option";
-import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts";
+import type { VcsListRefsInput, VcsRef } from "@harpia/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import type { EnvironmentPresentation } from "../../state/environments";
-import type { ProjectReadFileResult, ServerProvider } from "@t3tools/contracts";
+import type { ProjectReadFileResult, ServerProvider } from "@harpia/contracts";
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import { createModelSelection } from "@t3tools/shared/model";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+} from "@harpia/client-runtime/environment";
+import { createModelSelection } from "@harpia/shared/model";
+import { DEFAULT_UNIFIED_SETTINGS } from "@harpia/contracts/settings";
 import {
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -136,7 +136,7 @@ vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
 
 function projectFileResult(contents: string) {
   return AsyncResult.success<ProjectReadFileResult>({
-    relativePath: "t3.json",
+    relativePath: "harpia.json",
     byteLength: new TextEncoder().encode(contents).byteLength,
     contents,
     truncated: false,

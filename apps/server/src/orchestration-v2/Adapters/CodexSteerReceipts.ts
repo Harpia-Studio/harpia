@@ -1,5 +1,5 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderDriverKind } from "@harpia/contracts";
+import type * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
 
 export type CodexSteerUpdate = Extract<
   ProviderAdapter.ProviderAdapterV2Event,

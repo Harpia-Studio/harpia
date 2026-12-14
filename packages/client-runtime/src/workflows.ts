@@ -14,13 +14,13 @@ import {
   type WorkflowRunSubject,
   type WorkflowStep,
   type WorkflowSummary,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { graphemeCutIndex } from "@t3tools/shared/String";
-import { parseUrl } from "@t3tools/shared/url";
+import { markdownLinkDestinationScanner } from "@harpia/shared/markdownLinks";
+import { formatDuration } from "@harpia/shared/orchestrationTimingCopy";
+import { graphemeCutIndex } from "@harpia/shared/String";
+import { parseUrl } from "@harpia/shared/url";
 
 export interface WorkflowQuestionChoice {
   readonly value: string;

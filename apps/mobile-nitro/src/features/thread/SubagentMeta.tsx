@@ -1,17 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@harpia/client-runtime/environment";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
-} from "@t3tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
-import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
-import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
-import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+} from "@harpia/client-runtime/state/provider-instance-display";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
+import { resolveSubagentMetadata } from "@harpia/client-runtime/state/subagent-display";
+import { isActiveSubagentStatus } from "@harpia/client-runtime/state/subagentRuntime";
+import { formatSubagentEffort } from "@harpia/client-runtime/state/thread-execution";
+import type { EnvironmentId, OrchestrationV2Subagent } from "@harpia/contracts";
+import { deriveSubagentElapsedMs } from "@harpia/shared/orchestrationTiming";
+import { formatDuration } from "@harpia/shared/orchestrationTimingCopy";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useMemo } from "react";

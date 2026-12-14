@@ -6,7 +6,7 @@ import type {
   PolicyDecision,
   PolicyRule,
   PolicyScope,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { T, useGT } from "gt-react";
 import {
   CheckIcon,

@@ -4,10 +4,10 @@ import type {
   OrchestrationV2ThreadShell,
   OrchestrationProjectShell,
   ServerProvider,
-} from "@t3tools/contracts";
-import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import { fileDisplayName } from "@t3tools/shared/path";
-import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
+} from "@harpia/contracts";
+import { formatModelSlugName, resolveSelectableModel } from "@harpia/shared/model";
+import { fileDisplayName } from "@harpia/shared/path";
+import { graphemeCutIndex, trimCutPrefix } from "@harpia/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
 import { mFallback, msg, plural, part } from "gt-i18n";

@@ -2,9 +2,9 @@ import {
   ProjectId,
   type ThreadPullRequestLink,
   type ThreadPullRequestSnapshot,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
+import { threadSearchPullRequests } from "@harpia/shared/threadPullRequests";
 
 import {
   applyThreadPullRequestLinkUpdate,
@@ -57,7 +57,7 @@ function link(
     host: "github.com",
     repository: "pingdotgg/t3code",
     number,
-    url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+    url: `https://github.com/pingdotgg/harpia/pull/${number}`,
     source: "manual",
     linkedAt: `2026-01-01T00:00:${String(number).padStart(2, "0")}.000Z`,
     snapshot: null,
@@ -102,7 +102,7 @@ describe("resolveThreadCurrentPullRequest", () => {
       kind: "native" as const,
       id: "s1",
       number: 1,
-      url: "https://github.com/pingdotgg/t3code/stacks/1",
+      url: "https://github.com/pingdotgg/harpia/stacks/1",
       base: "main",
       layers: [
         { number: 10, headBranch: "a", state: "open" as const },
@@ -139,7 +139,7 @@ describe("resolveThreadPullRequestChains", () => {
       kind: "native" as const,
       id: "s1",
       number: 1,
-      url: "https://github.com/pingdotgg/t3code/stacks/1",
+      url: "https://github.com/pingdotgg/harpia/stacks/1",
       base: "main",
       layers: [
         { number: 5, headBranch: "a", state: "merged" as const },
@@ -204,9 +204,9 @@ describe("chain selection and badge state", () => {
 describe("threadSearchPullRequests", () => {
   const branchPullRequest = {
     projectId: ProjectId.make("project"),
-    repository: "PingDotGG/T3Code",
+    repository: "PingDotGG/Harpia",
     number: 42,
-    url: "https://github.com/pingdotgg/t3code/pull/42",
+    url: "https://github.com/pingdotgg/harpia/pull/42",
   };
 
   it("drops a branch PR that duplicates a titled link", () => {
@@ -224,7 +224,7 @@ describe("threadSearchPullRequests", () => {
       {
         number: 42,
         title: "Fix login crash",
-        references: ["pingdotgg/t3code#42", "https://github.com/pingdotgg/t3code/pull/42"],
+        references: ["pingdotgg/t3code#42", "https://github.com/pingdotgg/harpia/pull/42"],
       },
     ]);
   });
@@ -253,7 +253,7 @@ describe("threadPullRequestSearchTerms", () => {
     });
     expect(terms).toContain("#12");
     expect(terms).toContain("pingdotgg/t3code#12");
-    expect(terms).toContain("https://github.com/pingdotgg/t3code/pull/12");
+    expect(terms).toContain("https://github.com/pingdotgg/harpia/pull/12");
     expect(terms).toContain("Fix login");
     expect(terms).toContain("#34");
     expect(terms.join(" ")).not.toContain("56");
@@ -342,7 +342,7 @@ describe("selectInlineLinkedPullRequests", () => {
 
     const plan = selectInlineLinkedPullRequests(
       allLinks,
-      "https://github.com/pingdotgg/t3code/pull/11/",
+      "https://github.com/pingdotgg/harpia/pull/11/",
       "open_pr",
     );
     expect(plan.inline.map((line) => line.link.number)).toEqual([11, 10, 12]);
@@ -390,9 +390,9 @@ describe("selectInlineLinkedPullRequests", () => {
         .quickActionDuplicatesLinkedPr,
     ).toBe(true);
     for (const url of [
-      "https://github.example.com/pingdotgg/t3code/pull/10",
+      "https://github.example.com/pingdotgg/harpia/pull/10",
       "https://github.com/other/repo/pull/10",
-      "https://github.com/pingdotgg/t3code/pull/11",
+      "https://github.com/pingdotgg/harpia/pull/11",
     ]) {
       expect(
         selectInlineLinkedPullRequests([suffixed], url, "open_pr").quickActionDuplicatesLinkedPr,

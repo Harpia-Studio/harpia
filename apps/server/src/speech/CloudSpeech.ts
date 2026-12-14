@@ -5,7 +5,7 @@ import {
   type SpeechSynthesisRequest,
   type SpeechSynthesisCatalog,
   type SpeechSynthesisWord,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import {
   CloudSpeechApiKey,
   CloudSpeechError,
@@ -19,10 +19,10 @@ import {
   type CloudSpeechProvider,
   EnvironmentSpeechTranscriptionResult,
   type SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { splitReadAloudSpans } from "@t3tools/shared/read-aloud";
-import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+} from "@harpia/contracts";
+import * as SecretResolver from "@harpia/secret-provider-core/server/SecretResolver";
+import { splitReadAloudSpans } from "@harpia/shared/read-aloud";
+import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@harpia/shared/speech";
 import * as Context from "effect/Context";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
@@ -320,7 +320,7 @@ export class CloudSpeech extends Context.Service<
       model?: string | undefined,
     ) => Effect.Effect<string, CloudSpeechError | SpeechInvalidAudioError | ServerSettingsError>;
   }
->()("t3/speech/CloudSpeech") {}
+>()("harpia/speech/CloudSpeech") {}
 
 export const layer = Layer.effect(
   CloudSpeech,

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { run } from "./shell.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
@@ -12,16 +12,16 @@ test(
   "A new draft keeps its selected models when it moves to another machine",
   WEB,
   async ({ t3, app, screen, browser }) => {
-    const primary = makeState(T3_HOME);
+    const primary = makeState(HARPIA_HOME);
     const second = makeState(SECOND_HOME);
     // Machines share a project through its repository, which needs a remote to be named by.
     const workspace = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        yield* fs.makeDirectory(path.join(T3_HOME, "workspaces"), { recursive: true });
+        yield* fs.makeDirectory(path.join(HARPIA_HOME, "workspaces"), { recursive: true });
         const directory = yield* fs.makeTempDirectory({
-          directory: path.join(T3_HOME, "workspaces"),
+          directory: path.join(HARPIA_HOME, "workspaces"),
           prefix: "demo-",
         });
         yield* fs.writeFileString(path.join(directory, "README.md"), "");

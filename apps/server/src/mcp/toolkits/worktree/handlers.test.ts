@@ -1,4 +1,4 @@
-// `t3_worktree_handoff` through its real access declaration, the real WorktreeMcpService and the
+// `harpia_worktree_handoff` through its real access declaration, the real WorktreeMcpService and the
 // real TaskFolders over real Git; only the orchestrator, the project record and the setup-script
 // runner are stand-ins.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -13,7 +13,7 @@ import {
   type RuntimeMode,
   ThreadId,
   type WorktreeMcpHandoffResult,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -197,7 +197,7 @@ const handoffFrom = <A, E>(
     );
     return yield* test({
       handoff: toolkit
-        .handle("t3_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
+        .handle("harpia_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
         .pipe(
           Stream.unwrap,
           Stream.runCollect,
@@ -209,7 +209,7 @@ const handoffFrom = <A, E>(
         ),
       writeLayout: fileSystem
         .writeFileString(
-          path.join(project, "t3.json"),
+          path.join(project, "harpia.json"),
           JSON.stringify({
             worktreeLayout: {
               create: `touch "${marker}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
@@ -224,7 +224,7 @@ const handoffFrom = <A, E>(
 };
 
 it.live.each(belowFullAccess)(
-  "t3_worktree_handoff from a $runtimeMode/$interactionMode thread leaves an approved layout command unrun",
+  "harpia_worktree_handoff from a $runtimeMode/$interactionMode thread leaves an approved layout command unrun",
   (modes) =>
     handoffFrom(modes, ({ handoff, writeLayout, layoutRan, setupScriptRuns }) =>
       Effect.gen(function* () {
@@ -242,7 +242,7 @@ it.live.each(belowFullAccess)(
 );
 
 it.live.each(belowFullAccess)(
-  "t3_worktree_handoff from a $runtimeMode/$interactionMode thread leaves the setup script unrun",
+  "harpia_worktree_handoff from a $runtimeMode/$interactionMode thread leaves the setup script unrun",
   (modes) =>
     handoffFrom(modes, ({ handoff, setupScriptRuns }) =>
       Effect.gen(function* () {
@@ -256,7 +256,7 @@ it.live.each(belowFullAccess)(
     ),
 );
 
-it.live("t3_worktree_handoff from a Full access thread runs an approved layout command", () =>
+it.live("harpia_worktree_handoff from a Full access thread runs an approved layout command", () =>
   handoffFrom(
     { runtimeMode: "full-access", interactionMode: "default" },
     ({ handoff, writeLayout, layoutRan, setupScriptRuns }) =>
@@ -280,7 +280,7 @@ const limitedToAuto: ManagedPolicySummary = {
 };
 
 it.live(
-  "t3_worktree_handoff from a Full access thread above the administrator's limit leaves an approved layout command unrun",
+  "harpia_worktree_handoff from a Full access thread above the administrator's limit leaves an approved layout command unrun",
   () =>
     handoffFrom(
       fullAccess,
@@ -301,7 +301,7 @@ it.live(
     ),
 );
 
-it.live("t3_worktree_handoff neither runs nor approves a layout command nobody approved", () =>
+it.live("harpia_worktree_handoff neither runs nor approves a layout command nobody approved", () =>
   handoffFrom(
     { runtimeMode: "full-access", interactionMode: "default" },
     ({ handoff, writeLayout, layoutRan }) =>

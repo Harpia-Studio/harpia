@@ -1,6 +1,6 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { splitMarkdown } from "@t3tools/shared/markdownChunks";
-import { readAloudText } from "@t3tools/shared/read-aloud";
+import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@harpia/contracts";
+import { splitMarkdown } from "@harpia/shared/markdownChunks";
+import { readAloudText } from "@harpia/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -11,7 +11,7 @@ import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
 import { useRightPanelStore } from "../rightPanelStore";
-import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import { setMarkdownTaskChecked } from "@harpia/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
 
@@ -75,7 +75,7 @@ vi.mock(import("../state/server"), async (original) => {
   };
 });
 vi.mock(import("../state/session"), async (original) => {
-  const { AuthStandardClientScopes } = await import("@t3tools/contracts");
+  const { AuthStandardClientScopes } = await import("@harpia/contracts");
   const granted = new Set<string>(AuthStandardClientScopes);
   const hasScope = (environmentId: unknown, scope: string) =>
     environmentId !== null && granted.has(scope);
@@ -162,7 +162,7 @@ const readAloudMath = vi.hoisted(() => ({
   words: undefined as ((tex: string) => string | undefined) | undefined,
 }));
 vi.mock(import("../speech/readAloud"), async () => {
-  const { createReadAloudController } = await import("@t3tools/client-runtime/read-aloud");
+  const { createReadAloudController } = await import("@harpia/client-runtime/read-aloud");
   return {
     warmReadAloud: () => {},
     readAloudController: createReadAloudController(
@@ -513,7 +513,7 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
     <ChatMarkdown
       cwd={undefined}
       text={[
-        "- [Hosted](https://app.t3.codes/threads/env-1/thread-1)",
+        "- [Hosted](https://app.getharpia.dev/threads/env-1/thread-1)",
         `- [Short](${origin}/env-1/thread-1)`,
         `- [Canonical](${origin}/threads/env-1/thread-1)`,
         `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,
@@ -641,7 +641,7 @@ describe("ChatMarkdown favicon privacy", () => {
     }
     await rerender(markdown("https://example.com"));
     expect(container.querySelectorAll("img")).toHaveLength(1);
-    await rerender(markdown("https://github.com/pingdotgg/t3code/pull/1"));
+    await rerender(markdown("https://github.com/pingdotgg/harpia/pull/1"));
     expect(container.querySelectorAll("img")).toHaveLength(0);
     expect(container.querySelector("a svg")).not.toBeNull();
   });

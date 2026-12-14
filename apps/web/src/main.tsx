@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { finishBootSplash, updateBootSplashStage } from "@harpia/brand";
 
 import "@fontsource-variable/inter";
 import "./index.css";
@@ -11,6 +12,9 @@ import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
+
+const bootStartedAt = typeof performance !== "undefined" ? performance.now() : 0;
+updateBootSplashStage(1, "Connecting core...", 0.52);
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
@@ -47,6 +51,7 @@ export const startup = Promise.all([
   .then(([ManagedAuthShell]) => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.
     if (chunkLoadState.reloadScheduled) return;
+    updateBootSplashStage(1, "Starting workspace...", 0.88);
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
         {ManagedAuthShell && clerkPublishableKey ? (
@@ -56,6 +61,13 @@ export const startup = Promise.all([
         )}
       </React.StrictMode>,
     );
+    const elapsedMs = typeof performance !== "undefined" ? performance.now() - bootStartedAt : 850;
+    const remainingMs = Math.max(0, 850 - elapsedMs);
+    window.setTimeout(() => {
+      window.requestAnimationFrame(() => {
+        finishBootSplash("Ready");
+      });
+    }, remainingMs);
   })
   .catch((error: unknown) => {
     if (chunkLoadState.reloadScheduled) return;

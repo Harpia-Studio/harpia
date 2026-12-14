@@ -1,4 +1,4 @@
-import type { VaultSudoCommandClass } from "@t3tools/contracts";
+import type { VaultSudoCommandClass } from "@harpia/contracts";
 
 const ALWAYS_BLOCKED_BINARIES = new Set([
   "sh",

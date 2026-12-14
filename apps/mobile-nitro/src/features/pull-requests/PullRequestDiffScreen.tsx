@@ -2,8 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   pullRequestReviewKey,
   reviewDraftReplacement,
-} from "@t3tools/client-runtime/pull-request-review-drafts";
-import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+} from "@harpia/client-runtime/pull-request-review-drafts";
+import { isTestChangedFile } from "@harpia/shared/changedFileKind";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -35,7 +35,7 @@ import {
   withoutTestFiles,
 } from "./pullRequestDiff.ts";
 import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
-import { guideFocusedRows } from "@t3tools/client-runtime/review-guide-tour";
+import { guideFocusedRows } from "@harpia/client-runtime/review-guide-tour";
 import { annotatePullRequestDiff, reviewPosition } from "./pullRequestDiffComments.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 

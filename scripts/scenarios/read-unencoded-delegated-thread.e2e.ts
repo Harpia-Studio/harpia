@@ -1,9 +1,9 @@
-import { CommandId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { CommandId, ProviderInstanceId, ThreadId } from "@harpia/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
@@ -11,7 +11,7 @@ const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
   baseUrl: string,
   threadId: string,
 ) {
-  const { cli } = makeState(T3_HOME);
+  const { cli } = makeState(HARPIA_HOME);
   const { stdout } = yield* cli([
     "auth",
     "session",
@@ -55,7 +55,7 @@ const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
   return yield* send({
     id: 2,
     method: "tools/call",
-    params: { name: "t3_thread_read", arguments: { threadId } },
+    params: { name: "harpia_thread_read", arguments: { threadId } },
   });
 }, Effect.provide(FetchHttpClient.layer));
 
@@ -66,7 +66,7 @@ test("MCP reads a delegated thread copied with raw colons", WEB, async ({ t3, ap
     `thread:delegated-task:${encodeURIComponent("command:mcp:scenario:delegate-task:1")}`,
   );
   await runPromise(
-    Effect.flatMap(rpcClient(T3_HOME, app.baseUrl ?? ""), (client) =>
+    Effect.flatMap(rpcClient(HARPIA_HOME, app.baseUrl ?? ""), (client) =>
       Effect.gen(function* () {
         const { projects } = yield* client["orchestration.getArchivedShellSnapshot"]({});
         const projectId = projects.find((entry) => entry.workspaceRoot === project)?.id;

@@ -14,7 +14,7 @@ import {
   WorktreeMcpRenameBranchResult,
   WorktreeMcpStatusResult,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Schema from "effect/Schema";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -31,9 +31,9 @@ const dependencies = [
 
 const WorktreeToolFailure = Schema.Union([WorktreeMcpFailure, OrchestratorMcpFailure]);
 
-const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
+const WorktreeHandoffTool = Tool.make("harpia_worktree_handoff", {
   description:
-    "Move THIS thread into a new git worktree on a new branch. Runs the setup script by default. A separate agent in a worktree: `t3_thread_launch` with `workspaceStrategy`. Call last in your turn. The move ends the live session. `continuationPrompt` resumes work there next turn. Without it, the thread waits. The worktree stays after the thread is deleted. Fails if this thread has a worktree.",
+    "Move THIS thread into a new git worktree on a new branch. Runs the setup script by default. A separate agent in a worktree: `harpia_thread_launch` with `workspaceStrategy`. Call last in your turn. The move ends the live session. `continuationPrompt` resumes work there next turn. Without it, the thread waits. The worktree stays after the thread is deleted. Fails if this thread has a worktree.",
   parameters: WorktreeMcpHandoffInput,
   success: WorktreeMcpHandoffResult,
   failure: WorktreeToolFailure,
@@ -47,9 +47,9 @@ const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const WorktreeStatusTool = Tool.make("t3_worktree_status", {
+const WorktreeStatusTool = Tool.make("harpia_worktree_status", {
   description:
-    "Report this thread's worktree: attached or not, path, branch, project root, `startFromOrigin` default, and (for multi-repo workspaces) attached and available repositories. Check before `t3_worktree_handoff`, `t3_worktree_add_repo`, or `t3_worktree_remove_repo`.",
+    "Report this thread's worktree: attached or not, path, branch, project root, `startFromOrigin` default, and (for multi-repo workspaces) attached and available repositories. Check before `harpia_worktree_handoff`, `harpia_worktree_add_repo`, or `harpia_worktree_remove_repo`.",
   // No `parameters`: Tool.make defaults to Tool.EmptyParams, which serializes
   // to a top-level `type: "object"` JSON Schema. An explicit empty
   // Schema.Struct({}) serializes to `anyOf: [object, array]`, which is not a
@@ -66,7 +66,7 @@ const WorktreeStatusTool = Tool.make("t3_worktree_status", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const WorktreeAddRepoTool = Tool.make("t3_worktree_add_repo", {
+const WorktreeAddRepoTool = Tool.make("harpia_worktree_add_repo", {
   description:
     "Add a tracked Git repository to THIS thread's multi-repository worktree on the thread's branch. Runs the project setup script when the thread is in Full access.",
   parameters: WorktreeMcpAddRepositoryInput,
@@ -82,7 +82,7 @@ const WorktreeAddRepoTool = Tool.make("t3_worktree_add_repo", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const WorktreeRemoveRepoTool = Tool.make("t3_worktree_remove_repo", {
+const WorktreeRemoveRepoTool = Tool.make("harpia_worktree_remove_repo", {
   description:
     "Remove a repository worktree from THIS thread's multi-repository worktree. Runs the project settle script beforehand when in Full access. Always refuses when commits are not merged into the default branch; refuses uncommitted edits unless `force: true`.",
   parameters: WorktreeMcpRemoveRepositoryInput,
@@ -98,7 +98,7 @@ const WorktreeRemoveRepoTool = Tool.make("t3_worktree_remove_repo", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const WorktreeRenameBranchTool = Tool.make("t3_worktree_rename_branch", {
+const WorktreeRenameBranchTool = Tool.make("harpia_worktree_rename_branch", {
   description:
     "Rename THIS thread's worktree branch atomically across all attached repository worktrees.",
   parameters: WorktreeMcpRenameBranchInput,
@@ -114,7 +114,7 @@ const WorktreeRenameBranchTool = Tool.make("t3_worktree_rename_branch", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const WorktreeListTool = Tool.make("t3_worktree_list", {
+const WorktreeListTool = Tool.make("harpia_worktree_list", {
   description:
     "List branch refs and checkout paths for a thread's workspace. Omit `threadId` for this thread. Detached worktrees with no branch are left out.",
   parameters: Schema.Struct({

@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@harpia/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 

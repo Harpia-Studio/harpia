@@ -2,7 +2,7 @@ import { expect } from "e2e";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { run } from "./shell.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
@@ -13,7 +13,7 @@ test(
   async ({ t3, app, screen, browser }) => {
     const repository = {
       ".git/config": '[remote "origin"]\n\turl = https://github.com/scenario/demo.git\n',
-      "t3.json": JSON.stringify({ defaultThreadEnvMode: "worktree" }),
+      "harpia.json": JSON.stringify({ defaultThreadEnvMode: "worktree" }),
     };
     await t3.project("demo", repository);
     const configure = (home: string, origin: string) =>
@@ -30,7 +30,7 @@ test(
           }),
         ),
       );
-    await configure(T3_HOME, app.baseUrl ?? "");
+    await configure(HARPIA_HOME, app.baseUrl ?? "");
     const second = makeState(SECOND_HOME);
     const server = startSecondServer(app.baseUrl ?? "");
     try {

@@ -1,6 +1,6 @@
-import type { PullRequestReviewCommentDraft } from "@t3tools/contracts";
+import type { PullRequestReviewCommentDraft } from "@harpia/contracts";
 import * as Schema from "effect/Schema";
-import { PullRequestReviewCommentDraft as CommentSchema } from "@t3tools/contracts";
+import { PullRequestReviewCommentDraft as CommentSchema } from "@harpia/contracts";
 
 export type PendingReviewComment = PullRequestReviewCommentDraft & {
   readonly id: string;

@@ -1,4 +1,4 @@
-// Starts real T3 Code dev environments for staging a launch video: fresh homes, fictional
+// Starts real Harpia dev environments for staging a launch video: fresh homes, fictional
 // machine labels, the free replay agent, no paid provider. Import from a staging script.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -43,7 +43,7 @@ const identityEnv = (home) => {
   const { label, machine } = JSON.parse(
     NodeFS.readFileSync(NodePath.join(home, "identity.json"), "utf8"),
   );
-  return { T3CODE_ENVIRONMENT_LABEL: label, T3CODE_ENVIRONMENT_MACHINE_KIND: machine };
+  return { HARPIA_ENVIRONMENT_LABEL: label, HARPIA_ENVIRONMENT_MACHINE_KIND: machine };
 };
 
 /**
@@ -142,8 +142,8 @@ export async function startEnvironment(
           FAKE_CLAUDE_LOG: NodePath.join(home, "fake-claude.log"),
         }
       : {}),
-    T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
-    T3CODE_PORT_OFFSET: String(webPort - BASE_WEB_PORT),
+    HARPIA_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
+    HARPIA_PORT_OFFSET: String(webPort - BASE_WEB_PORT),
     ...env,
   };
   const runner = (mode, extra) => [
@@ -163,8 +163,8 @@ export async function startEnvironment(
     runner("dev:server", ["--host", host]),
     {
       ...baseEnv,
-      T3CODE_DEV_ALLOWED_ORIGINS: [webOrigin, ...allowedOrigins].join(","),
-      T3CODE_DEV_AUTH_TOKEN: token,
+      HARPIA_DEV_ALLOWED_ORIGINS: [webOrigin, ...allowedOrigins].join(","),
+      HARPIA_DEV_AUTH_TOKEN: token,
     },
     log,
   );
@@ -188,7 +188,7 @@ export async function startEnvironment(
     processes.push(spawn(runner("dev:web", ["--", "--host", "127.0.0.1"]), baseEnv, log));
     for (let i = 0; ; i++) {
       try {
-        if ((await fetch(`${webOrigin}/.well-known/t3/environment`)).ok) break;
+        if ((await fetch(`${webOrigin}/.well-known/harpia/environment`)).ok) break;
       } catch {}
       if (i > 300) throw new Error(`web client for ${home} never answered; see ${log}`);
       await new Promise((r) => setTimeout(r, 500));
@@ -196,7 +196,7 @@ export async function startEnvironment(
   }
   const reachableHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
   const origin = `http://${reachableHost.includes(":") ? `[${reachableHost}]` : reachableHost}:${serverPort}`;
-  const descriptor = await (await fetch(`${origin}/.well-known/t3/environment`)).json();
+  const descriptor = await (await fetch(`${origin}/.well-known/harpia/environment`)).json();
   return {
     home,
     origin,
@@ -291,9 +291,9 @@ export async function openBrowser({ width = 1440, height = 720, args = [] } = {}
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: "dark" });
   await context.addInitScript(() => {
     // "none" is what a release build shows: no dev or nightly artwork.
-    if (!localStorage.getItem("t3code:client-settings:v1")) {
+    if (!localStorage.getItem("harpia:client-settings:v1")) {
       localStorage.setItem(
-        "t3code:client-settings:v1",
+        "harpia:client-settings:v1",
         JSON.stringify({ environmentIdentificationMode: "none" }),
       );
     }

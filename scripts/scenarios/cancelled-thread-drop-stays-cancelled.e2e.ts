@@ -3,7 +3,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -12,11 +12,11 @@ test(
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
     await t3.thread({ project, title: "Drop destination", messages: ["Destination message"] });
-    const file = `${T3_HOME}/workflows/drop-test.ts`;
+    const file = `${HARPIA_HOME}/workflows/drop-test.ts`;
     await runPromise(
       FileSystem.FileSystem.use((fs) =>
         fs
-          .makeDirectory(`${T3_HOME}/workflows`, { recursive: true })
+          .makeDirectory(`${HARPIA_HOME}/workflows`, { recursive: true })
           .pipe(
             Effect.andThen(
               fs.writeFileString(
@@ -33,7 +33,7 @@ test(
     };
     const previous = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(HARPIA_HOME, app.baseUrl);
         const { workflowsEnabled } = yield* client["server.getSettings"]({});
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
         return workflowsEnabled;
@@ -43,7 +43,7 @@ test(
       [Symbol.asyncDispose]: () =>
         runPromise(
           Effect.gen(function* () {
-            const client = yield* rpcClient(T3_HOME, app.baseUrl);
+            const client = yield* rpcClient(HARPIA_HOME, app.baseUrl);
             yield* client["server.updateSettings"]({ patch: { workflowsEnabled: previous } });
           }).pipe(Effect.scoped),
         ),

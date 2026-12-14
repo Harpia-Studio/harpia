@@ -1,8 +1,8 @@
 import {
   makeThreadRequestsResolvedAnnouncer,
   userInputDraftKey,
-} from "@t3tools/client-runtime/state/thread-requests";
-import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+} from "@harpia/client-runtime/state/thread-requests";
+import { scopedThreadKey, scopeProjectRef } from "@harpia/client-runtime/environment";
 import {
   ApprovalRequestId,
   EnvironmentId,
@@ -10,8 +10,8 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+} from "@harpia/contracts";
+import { threadContextRecord } from "@harpia/shared/composerContextReferences";
 import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   addPreparingComposerImages,

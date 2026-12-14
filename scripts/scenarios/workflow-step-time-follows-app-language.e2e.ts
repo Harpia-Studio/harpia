@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const DEFINITION = `export default T3.workflow("slow-step", { version: 1, payload: Schema.Struct({}) },
@@ -15,13 +15,13 @@ const DEFINITION = `export default T3.workflow("slow-step", { version: 1, payloa
 test("A workflow step time uses the German decimal separator", WEB, async ({ t3, app, screen }) => {
   const definition = await runPromise(
     Effect.gen(function* () {
-      return (yield* Path.Path).join(T3_HOME, "workflows", "slow-step.ts");
+      return (yield* Path.Path).join(HARPIA_HOME, "workflows", "slow-step.ts");
     }),
   );
   const workflowsOn = (on: boolean) =>
     runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: on } });
       }).pipe(Effect.scoped),
     );
@@ -43,7 +43,7 @@ test("A workflow step time uses the German decimal separator", WEB, async ({ t3,
     await screen.getByLabel("Sprache", { exact: true }).waitFor();
 
     const started = await runPromise(
-      makeState(T3_HOME).cli(["workflow", "start", "slow-step", "--key", "one", "--json"]),
+      makeState(HARPIA_HOME).cli(["workflow", "start", "slow-step", "--key", "one", "--json"]),
     );
     const { run } = JSON.parse(started.stdout);
     await t3.open(`/workflows?run=${run.runId}`);

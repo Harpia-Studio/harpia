@@ -1,11 +1,11 @@
 import { describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type RuntimeMode, ThreadId } from "@t3tools/contracts";
-import { AcpScript, makeAcpContractDriver } from "@t3tools/provider-acp/testing";
-import { FxSettings } from "@t3tools/provider-fx/settings";
-import { FX_DRIVER_KIND, makeFxAdapterV2 } from "@t3tools/provider-fx/testing";
-import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { ProviderInstanceId, type RuntimeMode, ThreadId } from "@harpia/contracts";
+import { AcpScript, makeAcpContractDriver } from "@harpia/provider-acp/testing";
+import { FxSettings } from "@harpia/provider-fx/settings";
+import { FX_DRIVER_KIND, makeFxAdapterV2 } from "@harpia/provider-fx/testing";
+import * as AdapterContract from "@harpia/provider-testing/adapterContract";
+import * as AdapterHarness from "@harpia/provider-testing/adapterHarness";
+import { resolveSelfInvocation } from "@harpia/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

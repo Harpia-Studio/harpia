@@ -2,8 +2,8 @@ import { T, useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
-import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { managedRelaySessionAtom } from "@harpia/client-runtime/relay";
+import type { EnvironmentId } from "@harpia/contracts";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -165,7 +165,7 @@ export function SettingsEnvironmentsRouteScreen() {
           </View>
         ) : null}
 
-        {/* Its empty state would claim nothing is connected while saved T3 Connect rows are listed below. */}
+        {/* Its empty state would claim nothing is connected while saved Harpia Connect rows are listed below. */}
         {unpinnedLocalEnvironments.length > 0 ||
         (pinnedEnvironments.length === 0 && connectedCloudEnvironments.length === 0) ? (
           <View collapsable={false} className={pinnedEnvironments.length > 0 ? "gap-3" : undefined}>

@@ -225,8 +225,8 @@ const CHANNEL_TARGETS = [
     svg: "assets/brand/harpia-icon-prod.svg",
     dir: "assets/prod",
     prefix: "black",
-    webPrefix: "t3-black-web",
-    winIco: "t3-black-windows.ico",
+    webPrefix: "harpia-web",
+    winIco: "harpia-windows.ico",
   },
   {
     svg: "assets/brand/harpia-icon-preview.svg",
@@ -263,27 +263,27 @@ for (const ch of CHANNEL_TARGETS) {
 
 // Web public icons from prod channel
 NodeFS.copyFileSync(
-  NodePath.resolve(ROOT, "assets/prod/t3-black-web-icon-512x512.png"),
+  NodePath.resolve(ROOT, "assets/prod/harpia-web-icon-512x512.png"),
   NodePath.resolve(ROOT, "apps/web/public/icon-512x512.png"),
 );
 NodeFS.copyFileSync(
-  NodePath.resolve(ROOT, "assets/prod/t3-black-web-icon-192x192.png"),
+  NodePath.resolve(ROOT, "assets/prod/harpia-web-icon-192x192.png"),
   NodePath.resolve(ROOT, "apps/web/public/icon-192x192.png"),
 );
 NodeFS.copyFileSync(
-  NodePath.resolve(ROOT, "assets/prod/t3-black-web-apple-touch-180.png"),
+  NodePath.resolve(ROOT, "assets/prod/harpia-web-apple-touch-180.png"),
   NodePath.resolve(ROOT, "apps/web/public/apple-touch-icon.png"),
 );
 NodeFS.copyFileSync(
-  NodePath.resolve(ROOT, "assets/prod/t3-black-web-favicon-32x32.png"),
+  NodePath.resolve(ROOT, "assets/prod/harpia-web-favicon-32x32.png"),
   NodePath.resolve(ROOT, "apps/web/public/favicon-32x32.png"),
 );
 NodeFS.copyFileSync(
-  NodePath.resolve(ROOT, "assets/prod/t3-black-web-favicon-16x16.png"),
+  NodePath.resolve(ROOT, "assets/prod/harpia-web-favicon-16x16.png"),
   NodePath.resolve(ROOT, "apps/web/public/favicon-16x16.png"),
 );
 NodeFS.copyFileSync(
-  NodePath.resolve(ROOT, "assets/prod/t3-black-web-favicon.ico"),
+  NodePath.resolve(ROOT, "assets/prod/harpia-web-favicon.ico"),
   NodePath.resolve(ROOT, "apps/web/public/favicon.ico"),
 );
 

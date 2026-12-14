@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, type OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type OrchestrationV2ThreadShell, ThreadId } from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -24,7 +24,7 @@ const client: McpInvocationContext.McpInvocationScope = {
 };
 
 const linksHint =
-  "Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
+  "Thread ids belong to one environment: for a thread on a linked one, find it with `harpia_environment_links` and pass its `environmentId` to a tool that takes one.";
 
 const readBare = (
   existing: ReadonlyArray<OrchestrationV2ThreadShell | ThreadId>,
@@ -96,6 +96,6 @@ it.effect("tells callers when an environmentId was passed as threadId", () =>
     expect(error.code).toBe("thread_not_found");
     expect(error.message).toContain("this environment's id, not a thread id");
     expect(error.message).toContain("t3-thread://v2/<environmentId>/<threadId>");
-    expect(error.message).not.toContain("t3_environment_links");
+    expect(error.message).not.toContain("harpia_environment_links");
   }),
 );

@@ -1,6 +1,6 @@
-import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
-import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
-import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
+import { resolveChangeRequestLinkTarget } from "@harpia/client-runtime/change-request-links";
+import { parsePullRequestReference } from "@harpia/client-runtime/pull-request-link-input";
+import { parsePullRequestAnchor } from "@harpia/shared/pullRequestAnchor";
 import { Keyboard } from "react-native";
 
 import { appAtomRegistry } from "../../state/atom-registry";

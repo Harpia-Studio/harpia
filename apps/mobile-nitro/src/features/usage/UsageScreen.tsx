@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
-import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
-import { type EnvironmentId, type UsageProviderKind } from "@t3tools/contracts";
+import { toggleUsageProvider } from "@harpia/client-runtime/state/usage";
+import { usageProgress } from "@harpia/client-runtime/state/usage-progress";
+import { type EnvironmentId, type UsageProviderKind } from "@harpia/contracts";
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -12,16 +12,16 @@ import {
   formatTokens,
   formatUsd,
   makeWindow,
-} from "@t3tools/shared/usageFormat";
-import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
-import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
-import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
+} from "@harpia/shared/usageFormat";
+import { usageSourceMessages } from "@harpia/shared/usageFormatCopy";
+import { CHATGPT_USAGE_URL } from "@harpia/shared/usageLimits";
+import { collectExternalUsageLinks } from "@harpia/shared/usageLimitsCopy";
 import {
   isModelCostUnknown,
   splitOutputTokens,
   type DailyTotals,
   type MergedUsage,
-} from "@t3tools/shared/usageMerge";
+} from "@harpia/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";

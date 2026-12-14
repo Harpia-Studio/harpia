@@ -1,11 +1,11 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
+import type { EnvironmentProject } from "@harpia/client-runtime/state/shell";
+import type { EnvironmentId } from "@harpia/contracts";
+import { isProjectFaviconFallbackUrl } from "@harpia/shared/projectFavicon";
 import {
   type FaviconColorScheme,
   resolveSvgColorScheme,
-} from "@t3tools/shared/projectFaviconColorScheme";
-import { projectMonogram } from "@t3tools/shared/projectMonogram";
+} from "@harpia/shared/projectFaviconColorScheme";
+import { projectMonogram } from "@harpia/shared/projectMonogram";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -1,11 +1,11 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@harpia/contracts";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -18,8 +18,8 @@ test(
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const timestamp = DateTime.formatIso(yield* DateTime.now);
-        const piSessions = path.join(T3_HOME, "pi-history");
-        const codexHome = path.join(T3_HOME, "usage-codex");
+        const piSessions = path.join(HARPIA_HOME, "pi-history");
+        const codexHome = path.join(HARPIA_HOME, "usage-codex");
         const codexSessions = path.join(codexHome, "sessions");
         const jsonLines = (entries: readonly unknown[]) =>
           entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
@@ -58,8 +58,8 @@ test(
             },
           ]),
         );
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
-        const binaryPath = path.join(T3_HOME, "bin", "no-model");
+        const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
+        const binaryPath = path.join(HARPIA_HOME, "bin", "no-model");
         yield* client["server.updateSettings"]({
           patch: {},
           providerInstanceMutation: {

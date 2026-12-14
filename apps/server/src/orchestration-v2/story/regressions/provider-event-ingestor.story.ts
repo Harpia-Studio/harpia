@@ -5,8 +5,8 @@ import {
   MessageId,
   type OrchestrationV2ThreadProjection,
   ProviderInstanceId,
-} from "@t3tools/contracts";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+} from "@harpia/contracts";
+import { toolOutputImages } from "@harpia/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -107,7 +107,7 @@ describe("Regressions: Provider Event Ingestion", () => {
             id: "screenshot",
             type: "dynamic_tool",
             status: "completed",
-            toolName: "mcp__t3-code__device_screenshot",
+            toolName: "mcp__harpia__device_screenshot",
             input: {},
             output: {
               content: [

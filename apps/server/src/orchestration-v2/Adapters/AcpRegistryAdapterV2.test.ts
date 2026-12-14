@@ -7,19 +7,19 @@ import {
   type ModelSelection,
   type ProviderUserInputAnswers,
   type RuntimeMode,
-} from "@t3tools/contracts";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+} from "@harpia/contracts";
+import * as AcpRegistryRuntimeCoordinator from "@harpia/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as AcpRegistrySupport from "@harpia/provider-acp-registry/server/AcpRegistrySupport";
 import {
   AcpRegistryAdapterV2Driver,
   AcpRegistryDriver,
-} from "@t3tools/provider-acp-registry/server";
+} from "@harpia/provider-acp-registry/server";
 import {
   ACP_REGISTRY_PROVIDER,
   makeAcpRegistryAdapterV2,
   type AcpRegistryLiveConfiguration,
-} from "@t3tools/provider-acp-registry/testing";
-import { ACP_SESSION_MODE_OPTION_ID } from "@t3tools/provider-acp/server/sessionConfig";
+} from "@harpia/provider-acp-registry/testing";
+import { ACP_SESSION_MODE_OPTION_ID } from "@harpia/provider-acp/server/sessionConfig";
 import {
   acpRequestError,
   acpTransportError,
@@ -28,17 +28,17 @@ import {
   type FakeAcpRuntimeAttachment,
   type FakeAcpRuntimeController,
   type FakeAcpRuntimeOptions,
-} from "@t3tools/provider-acp/testing";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
-import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@harpia/provider-acp/testing";
+import { makeProviderFailure } from "@harpia/provider-core/server/failure";
+import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
+import { t3AcpPromptWithInstructions } from "@harpia/provider-core/server/orchestrationInstructions";
+import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
+import type { ProviderContinuationRequest } from "@harpia/provider-core/server/ProviderContinuationRequests";
+import * as ProviderEventLoggers from "@harpia/provider-core/server/ProviderEventLoggers";
+import { buildRuntimeInstructions } from "@harpia/provider-core/server/runtimeInstructions";
+import * as AdapterHarness from "@harpia/provider-testing/adapterHarness";
+import { resolveSelfInvocation, selfInvocationArgs } from "@harpia/shared/nodeRuntime";
+import { pendingBackgroundTurnItems } from "@harpia/shared/orchestrationV2PendingBackgroundWork";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -1024,7 +1024,7 @@ describe("AcpRegistryAdapterV2", () => {
       const http = (authorization: string, exposure: string) => [
         {
           type: "http",
-          name: "t3-code",
+          name: "harpia",
           url: endpoint,
           headers: [
             { name: "Authorization", value: authorization },
@@ -1034,7 +1034,7 @@ describe("AcpRegistryAdapterV2", () => {
       ];
       const stdio = (authorization: string, proxy: boolean) => [
         {
-          name: "t3-code",
+          name: "harpia",
           command: selfInvocation.command,
           args: [...selfInvocationArgs(selfInvocation, ["acp-mcp-bridge"])],
           env: [
@@ -1049,7 +1049,7 @@ describe("AcpRegistryAdapterV2", () => {
       const copilot = yield* inspectTransport({ agentId: "github-copilot-cli" });
       assert.deepEqual(copilot.initial.httpMcpServers, http("Bearer opened-token", "deferred"));
       assert.deepEqual(copilot.initial.acpMcpServers, [
-        { type: "acp", name: "t3-code", serverId: "t3-code" },
+        { type: "acp", name: "harpia", serverId: "harpia" },
       ]);
       assert.deepEqual(copilot.initial.mcpServers, stdio("Bearer opened-token", false));
       assert.deepEqual(
@@ -1058,7 +1058,7 @@ describe("AcpRegistryAdapterV2", () => {
       );
       assert.deepEqual(copilot.loadActivation?.mcpServers, stdio("Bearer rotated-token", false));
       assert.equal(
-        copilot.initial.processEnvironment?.T3CODE_THREAD_ID,
+        copilot.initial.processEnvironment?.HARPIA_THREAD_ID,
         "thread-acp-registry-mcp-transport",
       );
       assert.equal(copilot.initial.processEnvironment?.T3_ACP_MCP_ENDPOINT, endpoint);
@@ -2088,7 +2088,7 @@ describe("AcpRegistryAdapterV2", () => {
                 i.type === "dynamic_tool" &&
                 i.nativeItemRef?.nativeId === "agent-1:session:grandchild:tool:terminal-tool" &&
                 i.threadId === resumedRow?.childThreadId &&
-                i.toolName === "t3-code.orchestrator_capabilities",
+                i.toolName === "harpia.orchestrator_capabilities",
             ),
         );
         assert.isTrue(yield* reg.harness.session.hasPendingBackgroundWork!);

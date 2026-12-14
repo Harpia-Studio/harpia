@@ -3,7 +3,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { environmentId, makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
@@ -38,7 +38,7 @@ test(
       const { credential } = decodeCredential(await pairing.json());
       await runPromise(
         Effect.gen(function* () {
-          const primary = yield* rpcClient(T3_HOME, origin);
+          const primary = yield* rpcClient(HARPIA_HOME, origin);
           yield* primary["peerLinks.link"]({
             url: host,
             pairingCode: credential,
@@ -65,7 +65,7 @@ test(
           if (location.pathname !== `/${via}/${parentId}`) return;
           const id = `linked-thread:${encodeURIComponent(via)}:${encodeURIComponent(linked)}:${encodeURIComponent(childId)}`;
           localStorage.setItem(
-            "t3code:right-panel-state:v2",
+            "harpia:right-panel-state:v2",
             JSON.stringify({
               version: 16,
               state: {

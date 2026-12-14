@@ -2,8 +2,8 @@ import {
   AuthSettingsWriteScope,
   type EnvironmentId,
   SourceControlProviderKind,
-} from "@t3tools/contracts";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+} from "@harpia/contracts";
+import { runAtomCommand } from "@harpia/client-runtime/state/runtime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -34,8 +34,8 @@ import { sourceControlEnvironment } from "../state/sourceControl";
 import { toastManager } from "./ui/toast";
 
 // Separate keys so a count written by another tab can never undo a dismissal.
-const SENT_KEY = "t3code:github-star-prompt:sent";
-const DISMISSED_KEY = "t3code:github-star-prompt:dismissed";
+const SENT_KEY = "harpia:github-star-prompt:sent";
+const DISMISSED_KEY = "harpia:github-star-prompt:dismissed";
 const REPOSITORY = "Harpia-Studio/harpia";
 const PROMPTS_BEFORE_ASKING = 5;
 const IDLE_MS = 30_000;
@@ -181,7 +181,7 @@ function showStarPrompt(environmentId: EnvironmentId) {
       toastManager.update(id, {
         type: "success",
         title: m(msg("Thanks for the star!")),
-        description: m(msg("It really helps T3 Code grow.")),
+        description: m(msg("It really helps Harpia grow.")),
         timeout: 5_000,
         actionProps: undefined,
         data: {},
@@ -198,7 +198,7 @@ function showStarPrompt(environmentId: EnvironmentId) {
     });
   };
   const id = toastManager.add({
-    title: m(msg("Enjoying T3 Code?")),
+    title: m(msg("Enjoying Harpia?")),
     description: m(msg("Give us a star on GitHub to let us know!")),
     timeout: 0,
     onClose: () => {

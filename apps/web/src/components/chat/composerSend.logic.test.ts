@@ -1,8 +1,8 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@harpia/contracts";
+import { scopeThreadRef } from "@harpia/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { threadContextRecord } from "@harpia/shared/composerContextReferences";
 import { composerDraftContentChanged, multipleModelSendBlock } from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");

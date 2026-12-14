@@ -18,18 +18,18 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type ProviderOptionSelection,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+} from "@harpia/contracts";
+import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
-} from "@t3tools/provider-core/server/mcpSession";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+} from "@harpia/provider-core/server/mcpSession";
+import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
+import * as ProviderContinuationRequests from "@harpia/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
+import * as AdapterHarness from "@harpia/provider-testing/adapterHarness";
+import { toolOutputImages } from "@harpia/shared/toolOutput";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1047,7 +1047,7 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
           });
           return added;
         });
-        assert.deepEqual(yield* register("mcp-owned", true), ["t3-code", "reports"]);
+        assert.deepEqual(yield* register("mcp-owned", true), ["harpia", "reports"]);
         assert.deepEqual(yield* register("mcp-ext", false), []);
 
         const enabled = yield* Ref.make(true);

@@ -1,4 +1,4 @@
-import { createVaultEnvironmentAtoms } from "@t3tools/client-runtime/state/vault";
+import { createVaultEnvironmentAtoms } from "@harpia/client-runtime/state/vault";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 

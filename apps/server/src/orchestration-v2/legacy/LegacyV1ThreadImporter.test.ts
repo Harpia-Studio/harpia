@@ -4,7 +4,7 @@ import {
   EventId,
   type OrchestrationMessageContext,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -325,7 +325,7 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
           '2026-01-04T00:00:00.000Z',
           '2026-01-02T00:00:00.000Z',
           'm',
-          '{"projectId":"project:legacy-import","repository":"pingdotgg/t3code","number":9000,"url":"https://github.com/pingdotgg/t3code/pull/9000"}',
+          '{"projectId":"project:legacy-import","repository":"pingdotgg/t3code","number":9000,"url":"https://github.com/pingdotgg/harpia/pull/9000"}',
           NULL
         )
       `;
@@ -417,11 +417,11 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
           thread_id, host, repository, number, url, source, linked_at, snapshot_json
         ) VALUES
           (${threadId}, 'github.com', 'pingdotgg/t3code', 9002,
-            'https://github.com/pingdotgg/t3code/pull/9002', 'created',
+            'https://github.com/pingdotgg/harpia/pull/9002', 'created',
             '2026-01-03T00:00:00.000Z',
             '{"state":"open","title":"Second PR","headBranch":"feature-two","baseBranch":"main","isDraft":false,"updatedAt":"2026-01-03T00:00:00.000Z","syncedAt":"2026-01-03T00:00:00.000Z"}'),
           (${threadId}, 'github.com', 'pingdotgg/t3code', 9003,
-            'https://github.com/pingdotgg/t3code/pull/9003', 'manual',
+            'https://github.com/pingdotgg/harpia/pull/9003', 'manual',
             '2026-01-04T00:00:00.000Z', NULL)
       `;
 
@@ -675,8 +675,8 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
           '2026-01-01T00:00:00.000Z',
           '2026-01-02T00:00:00.000Z',
           'm',
-          '{"projectId":"project:legacy-metadata-upgrade","repository":"pingdotgg/t3code","number":9000,"url":"https://github.com/pingdotgg/t3code/pull/9000"}',
-          '{"projectId":"project:legacy-metadata-upgrade","repository":"pingdotgg/t3code","number":9001,"url":"https://github.com/pingdotgg/t3code/pull/9001"}',
+          '{"projectId":"project:legacy-metadata-upgrade","repository":"pingdotgg/t3code","number":9000,"url":"https://github.com/pingdotgg/harpia/pull/9000"}',
+          '{"projectId":"project:legacy-metadata-upgrade","repository":"pingdotgg/t3code","number":9001,"url":"https://github.com/pingdotgg/harpia/pull/9001"}',
           'az'
         )
       `;

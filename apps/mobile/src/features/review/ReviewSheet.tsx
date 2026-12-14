@@ -1,7 +1,7 @@
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import type { EnvironmentId, ThreadId } from "@harpia/contracts";
+import { formatDiffCount } from "@harpia/client-runtime/diff-count";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AppBar } from "../../components/ui/AppBar";
@@ -595,7 +595,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   });
   const { collapsedFileIds, toggleExpandedFile, toggleViewedFile, viewedFileIds } = fileVisibility;
   const [quotedToastCount, setQuotedToastCount] = useState(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-dismisses the quote confirmation toast after a short delay
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- auto-dismisses the quote confirmation toast after a short delay
   useEffect(() => {
     if (quotedToastCount === 0) return;
     const timer = setTimeout(() => setQuotedToastCount(0), 2200);

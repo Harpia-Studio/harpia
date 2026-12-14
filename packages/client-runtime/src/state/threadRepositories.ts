@@ -4,7 +4,7 @@ import {
   repositoryRewindCheckpoint,
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
   type TaskFolder,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import type {
   CheckpointScopeId,
   OrchestrationV2Checkpoint,
@@ -15,9 +15,9 @@ import type {
   ThreadTurnRepositoryDiff,
   VcsStatusResult,
   WorkspaceFolder,
-} from "@t3tools/contracts";
-import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
-import { fileBasename, isAbsolutePath } from "@t3tools/shared/path";
+} from "@harpia/contracts";
+import { quoteGitPatchPath, unquoteGitPatchPath } from "@harpia/shared/gitPatchPath";
+import { fileBasename, isAbsolutePath } from "@harpia/shared/path";
 
 type ChangedFiles = OrchestrationV2Checkpoint["files"];
 
@@ -633,7 +633,7 @@ export interface WorktreeRepositoryChoice {
   readonly name: string;
   /** The folder from the project folder, `/`-separated, when it sits inside it. */
   readonly relativePath?: string;
-  /** Pre-selected by `defaultWorktreeRepositories` in the project's `t3.json`. */
+  /** Pre-selected by `defaultWorktreeRepositories` in the project's `harpia.json`. */
   readonly defaultSelected?: boolean;
 }
 
@@ -681,7 +681,7 @@ export interface WorktreeRepositorySelection {
 
 /**
  * Which repositories a new worktree thread takes. Without a choice it mirrors the server:
- * repositories marked `defaultSelected` by `t3.json`, or all of them up to
+ * repositories marked `defaultSelected` by `harpia.json`, or all of them up to
  * `TASK_FOLDER_DEFAULT_REPOSITORIES_MAX`, and none above. Chosen paths the project no longer
  * tracks are dropped once its folders are known.
  */
@@ -832,7 +832,7 @@ function patchInFolder(patch: string, folder: string): string {
       }
       const binary = BINARY_FILES.exec(line);
       return binary
-        ? // oxlint-disable-next-line t3code/no-untranslated-copy -- a line of Git patch text, parsed as a diff
+        ? // oxlint-disable-next-line harpia/no-untranslated-copy -- a line of Git patch text, parsed as a diff
           `Binary files ${pathInFolder(binary[1]!, folder, "a/")} and ${pathInFolder(binary[2]!, folder, "b/")} differ`
         : line;
     })

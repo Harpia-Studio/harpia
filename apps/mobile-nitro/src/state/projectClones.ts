@@ -1,5 +1,5 @@
-import { parseScopedProjectKey, scopedProjectKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectCloneSnapshot, ProjectId } from "@t3tools/contracts";
+import { parseScopedProjectKey, scopedProjectKey } from "@harpia/client-runtime/environment";
+import type { EnvironmentId, ProjectCloneSnapshot, ProjectId } from "@harpia/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./registry.ts";

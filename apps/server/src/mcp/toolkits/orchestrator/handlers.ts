@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@harpia/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -55,7 +55,7 @@ const handlers = {
       return yield* service.cancelTask(scope, input);
     }),
   ),
-  t3_workflow_stop: McpToolAccess.writesThreads(
+  harpia_workflow_stop: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     (input) =>
       Effect.gen(function* () {
@@ -173,7 +173,7 @@ const handlers = {
       return yield* service.createThreads(scope, input);
     }),
   ),
-  t3_thread_list: McpToolAccess.afterForwarding(
+  harpia_thread_list: McpToolAccess.afterForwarding(
     McpToolAccess.readsHistory((input) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -186,7 +186,7 @@ const handlers = {
         hidden ? { ...listed, threads: listed.threads.map(withoutGroup) } : listed,
       ),
   ),
-  t3_thread_read: McpToolAccess.afterForwarding(
+  harpia_thread_read: McpToolAccess.afterForwarding(
     McpToolAccess.readsHistory((input) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -199,7 +199,7 @@ const handlers = {
         hidden ? { ...read, thread: withoutGroup(read.thread) } : read,
       ),
   ),
-  t3_thread_update: McpToolAccess.writesThreads(
+  harpia_thread_update: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     (input) =>
       Effect.gen(function* () {
@@ -208,7 +208,7 @@ const handlers = {
         return yield* service.update(scope, input);
       }),
   ),
-  t3_thread_send: McpToolAccess.afterForwarding(
+  harpia_thread_send: McpToolAccess.afterForwarding(
     McpToolAccess.writesThreads(
       (input) => [input.threadId],
       (input) =>
@@ -226,14 +226,14 @@ const handlers = {
         return yield* remote.followUp(scope, environmentId, input, sent);
       }),
   ),
-  t3_thread_wait: McpToolAccess.reads((input) =>
+  harpia_thread_wait: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.waitForThread(scope, input);
     }),
   ),
-  t3_thread_handoff: McpToolAccess.writesThreads(
+  harpia_thread_handoff: McpToolAccess.writesThreads(
     () => [],
     (input) =>
       Effect.gen(function* () {
@@ -270,7 +270,7 @@ const handlers = {
         };
       }),
   ),
-  t3_environment_links: McpToolAccess.reads(() =>
+  harpia_environment_links: McpToolAccess.reads(() =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const forwarding = yield* PeerForwarding.PeerForwarding;
@@ -279,14 +279,14 @@ const handlers = {
   ),
   // A link lets every agent here reach the other environment, so it is an
   // environment setting: full access, and never for linked work.
-  t3_environment_link: McpToolAccess.writesEnvironment((input) =>
+  harpia_environment_link: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const requests = yield* PeerLinkRequests.PeerLinkRequests;
       return yield* requests.request(scope, input);
     }),
   ),
-  t3_environment_unlink: McpToolAccess.writesEnvironment(({ environmentId }) =>
+  harpia_environment_unlink: McpToolAccess.writesEnvironment(({ environmentId }) =>
     Effect.gen(function* () {
       const links = yield* PeerLinks.PeerLinks;
       const result = yield* links
@@ -300,7 +300,7 @@ const handlers = {
       return { environmentId, ...result };
     }),
   ),
-  t3_thread_interrupt: McpToolAccess.writesThreads(
+  harpia_thread_interrupt: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     (input) =>
       Effect.gen(function* () {
@@ -309,7 +309,7 @@ const handlers = {
         return yield* service.interruptThread(scope, input);
       }),
   ),
-  t3_thread_force_stop: McpToolAccess.writesThreads(
+  harpia_thread_force_stop: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     (input) =>
       Effect.gen(function* () {

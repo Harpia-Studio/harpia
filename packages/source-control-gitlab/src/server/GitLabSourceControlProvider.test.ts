@@ -1,8 +1,8 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
-import { refineUnknownRemoteProvider } from "@t3tools/source-control-core/server/discovery";
-import { processOutput } from "@t3tools/source-control-testing/TestSourceControlHost";
+import { SourceControlProviderKind } from "@harpia/contracts";
+import { normalizeGitRemoteUrl } from "@harpia/shared/git";
+import { SpawnExecutableResolution } from "@harpia/shared/shell";
+import { refineUnknownRemoteProvider } from "@harpia/source-control-core/server/discovery";
+import { processOutput } from "@harpia/source-control-testing/TestSourceControlHost";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,7 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { ChildProcessSpawner } from "effect/process";
 
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as TestSourceControlHost from "@harpia/source-control-testing/TestSourceControlHost";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
 import { definition } from "../shared/definition.ts";
@@ -208,7 +208,7 @@ it.effect.each(["read", "decode"] as const)(
 );
 
 it.effect.each([
-  { headSelector: "octocat:feature/fix", source: undefined, sourceProject: "octocat/t3code" },
+  { headSelector: "octocat:feature/fix", source: undefined, sourceProject: "octocat/harpia" },
 ])("creates a fork MR from $sourceProject into the current project", (testCase) =>
   Effect.gen(function* () {
     const requests: ReadonlyArray<string>[] = [];
@@ -217,7 +217,7 @@ it.effect.each([
         run: (input) => {
           requests.push(input.args);
           if (input.args[1] === "projects/:fullpath") {
-            return Effect.succeed(processOutput(JSON.stringify({ id: 100, path: "t3code" })));
+            return Effect.succeed(processOutput(JSON.stringify({ id: 100, path: "harpia" })));
           }
           assert.deepStrictEqual(input.args, [
             "api",

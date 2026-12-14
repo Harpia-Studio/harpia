@@ -10,7 +10,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   WorktreeMcpHandoffInput,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -388,7 +388,7 @@ const runHandoff = (
 
 const decodeHandoffInput = Schema.decodeUnknownEffect(WorktreeMcpHandoffInput);
 
-describe("t3_worktree_handoff", () => {
+describe("harpia_worktree_handoff", () => {
   // regression: #22971 a separate send let the detach settle the run before its follow-up existed
   it.effect("commits the continuation with the thread binding", () => {
     const harness = makeHarness();
@@ -545,7 +545,7 @@ describe("t3_worktree_handoff", () => {
   });
 });
 
-describe("t3_worktree_status", () => {
+describe("harpia_worktree_status", () => {
   // regression: #51676 status returned the recorded branch after the agent switched it in the shell
   it.effect("reports the branch Git has checked out in the thread's worktree", () => {
     const harness = makeHarness({
@@ -628,7 +628,7 @@ describe("t3_worktree_status", () => {
   });
 });
 
-describe("t3_worktree_add_repo and t3_worktree_remove_repo", () => {
+describe("harpia_worktree_add_repo and harpia_worktree_remove_repo", () => {
   it.effect("resolves repository names and adds/removes worktrees with Full access checks", () => {
     const addCalls: Array<Parameters<TaskFolders.TaskFolders["Service"]["addRepository"]>[0]> = [];
     const removeCalls: Array<
@@ -725,7 +725,7 @@ describe("t3_worktree_add_repo and t3_worktree_remove_repo", () => {
   });
 
   it.effect(
-    "renames branch atomically across a multi-repo task folder via t3_worktree_rename_branch",
+    "renames branch atomically across a multi-repo task folder via harpia_worktree_rename_branch",
     () => {
       const renameCalls: Array<Parameters<TaskFolders.TaskFolders["Service"]["renameBranch"]>[0]> =
         [];
@@ -788,7 +788,7 @@ describe("t3_worktree_add_repo and t3_worktree_remove_repo", () => {
     },
   );
 
-  it.effect("resolves repository names passed to t3_worktree_handoff", () => {
+  it.effect("resolves repository names passed to harpia_worktree_handoff", () => {
     const planCalls: Array<Parameters<TaskFolders.TaskFolders["Service"]["plan"]>[0]> = [];
     const harness = makeHarness({
       taskFolders: {

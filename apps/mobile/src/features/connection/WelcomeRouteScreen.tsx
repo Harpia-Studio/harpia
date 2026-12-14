@@ -17,7 +17,7 @@ export function WelcomeRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
+  const signIn = gt`Sign in to ${{ product: "Harpia Connect" }}`;
   const pair = gt`Connect locally instead`;
   const focused = useIsFocused();
   const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
@@ -26,7 +26,7 @@ export function WelcomeRouteScreen() {
     (catalog) => catalog.entries.size > 0,
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clerk and pairing finish outside this screen. Leave any link or subsequent setup sheet in control.
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- Clerk and pairing finish outside this screen. Leave any link or subsequent setup sheet in control.
   useEffect(() => {
     if (focused) {
       if (isSignedIn || paired) navigation.goBack();
@@ -69,7 +69,7 @@ export function WelcomeRouteScreen() {
             className="text-center font-t3-bold text-white"
             style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25 }}
           >
-            {gt`Welcome to ${{ product: "T3 Code" }}`}
+            {gt`Welcome to ${{ product: "Harpia" }}`}
           </Text>
           <Text
             className="mt-3 max-w-[246px] text-center"

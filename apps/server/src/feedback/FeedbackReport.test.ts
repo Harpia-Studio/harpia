@@ -28,9 +28,9 @@ describe("resolveFeedbackSubject", () => {
     for (const [name, subject] of [
       ["mcp_t3-code_tool_search", "tool_search"],
       ["t3-code_t3_feedback", "t3_feedback"],
-      ["t3-code-direct.tool_call", "tool_call"],
+      ["harpia-direct.tool_call", "tool_call"],
       ["mcp_t3-code_not_a_tool", "general"],
-      ["t3-code-thread_1_not_a_tool", "general"],
+      ["harpia-thread_1_not_a_tool", "general"],
     ] as const) {
       expect(resolveFeedbackSubject(name, tools), name).toBe(subject);
     }

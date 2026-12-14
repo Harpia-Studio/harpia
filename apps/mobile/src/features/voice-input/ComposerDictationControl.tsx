@@ -1,4 +1,4 @@
-import type { VoiceInputErrorCode, VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { VoiceInputErrorCode, VoiceInputState } from "@harpia/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
@@ -231,7 +231,7 @@ export function ComposerDictationError(props: {
   const heardNothing = props.error !== null && props.code === "no-speech";
   const { session } = useAtomValue(voiceInputAtom);
   const note = heardNothing ? props.error : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notify the session and VoiceOver when the note first becomes visible
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- notify the session and VoiceOver when the note first becomes visible
   useEffect(() => {
     if (note === null || !session.showSilenceNote()) return;
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.

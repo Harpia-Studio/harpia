@@ -1,6 +1,6 @@
 import type { InteractionUpdate } from "@cursor/sdk";
-import { ProviderInstanceId } from "@t3tools/contracts";
-import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
+import { ProviderInstanceId } from "@harpia/contracts";
+import * as AdapterContract from "@harpia/provider-testing/adapterContract";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 

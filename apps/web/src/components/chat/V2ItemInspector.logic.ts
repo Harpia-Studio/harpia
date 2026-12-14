@@ -1,7 +1,7 @@
-import type { OrchestrationV2FileChangeDetail, OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { turnItemHasDetail } from "@t3tools/client-runtime/work-log/item-detail";
-import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
+import type { OrchestrationV2FileChangeDetail, OrchestrationV2TurnItem } from "@harpia/contracts";
+import { turnItemHasDetail } from "@harpia/client-runtime/work-log/item-detail";
+import { isHostPath, resolveWorkspaceFilePath } from "@harpia/shared/path";
+import { collectToolFilePaths } from "@harpia/shared/toolActivity";
 
 export function fileReadNotFoundText(
   item: OrchestrationV2TurnItem,

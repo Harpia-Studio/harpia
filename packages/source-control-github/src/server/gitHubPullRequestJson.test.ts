@@ -49,7 +49,7 @@ const row = (fields: Record<string, unknown>) => ({
   id: "PR_1",
   number: 1,
   title: "Add the pull requests page",
-  url: "https://github.com/pingdotgg/t3code/pull/1",
+  url: "https://github.com/pingdotgg/harpia/pull/1",
   author: null,
   headRefName: "feat/page",
   baseRefName: "main",
@@ -356,7 +356,7 @@ describe("pull request detail decoding", () => {
           pullRequest: {
             number: 7,
             title: "Detail",
-            url: "https://github.com/pingdotgg/t3code/pull/7",
+            url: "https://github.com/pingdotgg/harpia/pull/7",
             body: "Body",
             state: "OPEN",
             isDraft: false,
@@ -425,7 +425,7 @@ describe("pull request detail decoding", () => {
         isCrossRepository: true,
         viewerDidAuthor: true,
         headRepositoryOwner: { __typename: "User", login: "octocat" },
-        headRepository: { nameWithOwner: "octocat/t3code", viewerPermission: "ADMIN" },
+        headRepository: { nameWithOwner: "octocat/harpia", viewerPermission: "ADMIN" },
         headRef: { id: "REF_7" },
         ...overrides,
       });

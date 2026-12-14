@@ -6,15 +6,15 @@ import {
   type KeybindingWhenNode,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   duplicateSymbolLetterKey,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
-} from "@t3tools/shared/keybindings";
-import { foldSearchText } from "@t3tools/shared/path";
+} from "@harpia/shared/keybindings";
+import { foldSearchText } from "@harpia/shared/path";
 import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";

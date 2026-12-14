@@ -5,14 +5,14 @@ import {
   type SpeechSynthesisCatalog,
   type SpeechSynthesisModelInstall,
   type SpeechSynthesisRequest,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import {
   AUDIO_CPP_ESPEAK_DATA,
   AUDIO_CPP_VERSION,
   audioCppRuntime,
   type AudioCppRuntime,
-} from "@t3tools/audio-cpp";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@harpia/audio-cpp";
+import * as HostProcess from "@harpia/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1222,7 +1222,7 @@ export class LocalSpeechSynthesis extends Context.Service<
       request: Parameters<LocalAlignmentModel["align"]>[0],
     ) => Effect.Effect<Awaited<ReturnType<LocalAlignmentModel["align"]>>, SpeechSynthesisError>;
   }
->()("t3/speech/LocalSpeechSynthesis") {}
+>()("harpia/speech/LocalSpeechSynthesis") {}
 
 // Meta's MMS-300M forced aligner (CC BY-NC 4.0), quantized to Q4_K by audio.cpp's converter.
 const SPEECH_ALIGNER_FILE: SpeechModelStore.ModelFile = {
@@ -1456,7 +1456,7 @@ const make = Effect.gen(function* () {
 
   const findModel = (modelId: string) =>
     Effect.fromNullishOr(LOCAL_SYNTHESIS_MODELS.find((model) => model.id === modelId)).pipe(
-      // oxlint-disable-next-line t3code/require-error-cause -- the NoSuchElement from fromNullishOr carries no detail
+      // oxlint-disable-next-line harpia/require-error-cause -- the NoSuchElement from fromNullishOr carries no detail
       Effect.mapError(() => new LocalSynthesisUnknownModel()),
     );
   const findFiles = (modelId: string) =>

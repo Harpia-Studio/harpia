@@ -1,4 +1,4 @@
-import { READ_ALOUD_SPEEDS, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { READ_ALOUD_SPEEDS, type EnvironmentId, type ThreadId } from "@harpia/contracts";
 import { useGT } from "gt-react-native";
 import { memo, useEffect, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
@@ -75,7 +75,7 @@ function ReadAloudBarControls(props: {
   const away = useSyncExternalStore(subscribeReadAloudAway, getReadAloudAway);
   const levels = useSharedValue(SILENT_LEVELS);
   const silent = useSharedValue(SILENT_LEVELS);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the playback's loudness to the waveform's shared value, which moves the bars without re-rendering
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- feeds the playback's loudness to the waveform's shared value, which moves the bars without re-rendering
   useEffect(() => {
     let history = SILENT_LEVELS;
     return readAloudController.subscribeLevel((level) => {

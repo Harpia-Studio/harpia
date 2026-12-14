@@ -2,7 +2,7 @@ import ActivityKit
 import Foundation
 import SwiftUI
 
-/// Matches the relay APNs `content-state: { name, props }` schema used by T3 Connect.
+/// Matches the relay APNs `content-state: { name, props }` schema used by Harpia Connect.
 public struct LiveActivityAttributes: ActivityAttributes {
   public var url: String?
 
@@ -22,7 +22,7 @@ public struct LiveActivityAttributes: ActivityAttributes {
 }
 
 enum WidgetAppGroup {
-  static let suiteName = "group.com.t3tools.nitrotrial"
+  static let suiteName = "group.dev.getharpia.nitrotrial"
 
   static var urlScheme: String {
     (Bundle.main.object(forInfoDictionaryKey: "APP_URL_SCHEME") as? String)?

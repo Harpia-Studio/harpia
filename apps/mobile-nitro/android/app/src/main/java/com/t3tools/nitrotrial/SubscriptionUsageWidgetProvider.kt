@@ -1,4 +1,4 @@
-package com.t3tools.nitrotrial
+package dev.getharpia.nitrotrial
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager

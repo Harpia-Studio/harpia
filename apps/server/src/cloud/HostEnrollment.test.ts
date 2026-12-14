@@ -1,9 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { RelayHostRequestStatus } from "@t3tools/contracts/relay";
-import { decodeRelayJwt, RELAY_HOST_REQUEST_TYP, verifyRelayJwt } from "@t3tools/shared/relayJwt";
+import type { EnvironmentId } from "@harpia/contracts";
+import type { RelayHostRequestStatus } from "@harpia/contracts/relay";
+import { decodeRelayJwt, RELAY_HOST_REQUEST_TYP, verifyRelayJwt } from "@harpia/shared/relayJwt";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

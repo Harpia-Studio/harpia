@@ -1,5 +1,5 @@
-// oxlint-disable t3code/no-untranslated-copy -- CLI provider preset names are proper product brands (AWS, GitHub, Stripe, etc.).
-import type { VaultCliProvider } from "@t3tools/contracts";
+// oxlint-disable harpia/no-untranslated-copy -- CLI provider preset names are proper product brands (AWS, GitHub, Stripe, etc.).
+import type { VaultCliProvider } from "@harpia/contracts";
 
 export interface VaultCliPresetInfo {
   readonly provider: VaultCliProvider;

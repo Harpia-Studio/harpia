@@ -18,16 +18,16 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   OrchestrationV2UserInputQuestion,
-} from "@t3tools/contracts";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { handoffBudget } from "@t3tools/provider-core/server/handoffBudget";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { compactDynamicToolOutput, toolOutputImages } from "@t3tools/shared/toolOutput";
+} from "@harpia/contracts";
+import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
+import type * as ProviderContinuationRequests from "@harpia/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
+import { handoffBudget } from "@harpia/provider-core/server/handoffBudget";
+import * as AdapterHarness from "@harpia/provider-testing/adapterHarness";
+import { AgentScope } from "@harpia/shared/AgentScope";
+import * as HostProcess from "@harpia/shared/HostProcess";
+import { compactDynamicToolOutput, toolOutputImages } from "@harpia/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -706,7 +706,7 @@ describe("PiAdapterV2", () => {
         Effect.provideService(AgentScope, {
           ...AgentScope.defaultValue(),
           wrap: ({ command, args }) =>
-            Effect.succeed({ command, args, unit: "t3code-pi-test.scope" }),
+            Effect.succeed({ command, args, unit: "harpia-pi-test.scope" }),
           stop: (unit) =>
             Effect.sync(() => void stopped.push({ unit, processReleased })).pipe(
               Effect.andThen(Deferred.succeed(scopeStopped, undefined)),
@@ -715,7 +715,7 @@ describe("PiAdapterV2", () => {
         }),
       );
       assert.deepStrictEqual(stopped, [
-        { unit: "t3code-pi-test.scope", processReleased: exit === "session" },
+        { unit: "harpia-pi-test.scope", processReleased: exit === "session" },
       ]);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -758,7 +758,7 @@ describe("PiAdapterV2", () => {
         T3_MCP_URL: "http://127.0.0.1:43123/mcp",
         T3_MCP_BEARER_TOKEN: "secret-pi-token",
         T3_PI_RUNTIME_MODE: "full-access",
-        T3CODE_THREAD_ID: THREAD_ID,
+        HARPIA_THREAD_ID: THREAD_ID,
       });
     }),
   );
@@ -1516,7 +1516,7 @@ describe("PiAdapterV2", () => {
         { type: "text", text: "first" },
         { type: "text", text: "second" },
       ];
-      const preview = { server: "t3-code", tool: "preview_snapshot" };
+      const preview = { server: "harpia", tool: "preview_snapshot" };
       const cases = [
         [
           "read",
@@ -1530,7 +1530,7 @@ describe("PiAdapterV2", () => {
           { content, structuredContent: structured },
         ],
         [
-          "mcp__t3-code__preview_snapshot",
+          "mcp__harpia__preview_snapshot",
           {
             content,
             structuredContent: { content, structuredContent: { threadId: "child-thread" } },
@@ -1549,7 +1549,7 @@ describe("PiAdapterV2", () => {
           { content, structuredContent: { content: ["domain content"], ready: true } },
         ],
         [
-          "mcp__t3-code__preview_snapshot",
+          "mcp__harpia__preview_snapshot",
           { content: twoText, structuredContent: { content: twoText }, details: preview },
           { content: twoText },
         ],
@@ -1668,7 +1668,7 @@ describe("PiAdapterV2", () => {
         const bridge = yield* Effect.promise(() =>
           loadMcpBridge({ modern: true, result: { content, structuredContent: metadata } }),
         );
-        const tool = bridge.tools.find((entry) => entry.name === "mcp__t3-code__preview_snapshot")!;
+        const tool = bridge.tools.find((entry) => entry.name === "mcp__harpia__preview_snapshot")!;
         const result = yield* Effect.promise(() => tool.execute("screenshot", {}));
         assert.deepEqual(result.structuredContent, { content, structuredContent: metadata });
 

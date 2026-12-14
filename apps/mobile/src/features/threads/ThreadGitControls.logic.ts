@@ -1,11 +1,11 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@harpia/client-runtime/source-control-clients";
 import {
   linkedPullRequestMenuIcon as resolveLinkedPullRequestMenuIcon,
   MAX_LINKED_PR_SUBTITLE_LENGTH,
   truncateEnd,
-} from "@t3tools/client-runtime/thread-pull-requests";
-import type { ThreadPullRequestLink, VcsStatusResult } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+} from "@harpia/client-runtime/thread-pull-requests";
+import type { ThreadPullRequestLink, VcsStatusResult } from "@harpia/contracts";
+import { splitsSurrogatePair } from "@harpia/shared/assistantCitations";
 import { msg, part, plural } from "gt-react-native";
 
 import type { AppSymbolName, SFSymbol } from "../../components/ui/AppSymbol";

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection } from "@harpia/contracts";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 
 import { Provider, Story, Thread } from "../Story.ts";

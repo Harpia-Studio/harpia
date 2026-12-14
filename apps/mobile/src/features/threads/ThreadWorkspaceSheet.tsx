@@ -1,10 +1,10 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
+import { scopeProjectRef } from "@harpia/client-runtime/environment";
+import { threadCanStartHandoff } from "@harpia/client-runtime/state/peerLinks";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
+import { squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId, ThreadId } from "@harpia/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";

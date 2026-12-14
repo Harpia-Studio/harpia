@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
-import type { ThreadListV2GroupHeading } from "@t3tools/client-runtime/state/thread-list";
+import { toggleThreadGroupCollapse } from "@harpia/client-runtime/state/thread-groups";
+import type { ThreadListV2GroupHeading } from "@harpia/client-runtime/state/thread-list";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
 

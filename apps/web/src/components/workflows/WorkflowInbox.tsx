@@ -5,7 +5,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@harpia/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -16,8 +16,8 @@ import {
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
   withWorkflowRun,
-} from "@t3tools/client-runtime/workflows";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@harpia/client-runtime/workflows";
+import { scopeThreadRef } from "@harpia/client-runtime/environment";
 import {
   EnvironmentId,
   ThreadId,
@@ -25,7 +25,7 @@ import {
   type WorkflowRunSubject,
   WorkflowRequestError,
   type WorkflowStep,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -894,7 +894,7 @@ export function WorkflowInbox({
           : null,
     );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document keys and focus for the list's shortcuts and their hints
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- subscribes to document keys and focus for the list's shortcuts and their hints
   useEffect(() => {
     // Focus that leaves for another element is told by that element's focusin.
     const later = (event: FocusEvent) => {
@@ -909,7 +909,7 @@ export function WorkflowInbox({
       document.removeEventListener("focusout", later);
     };
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns DOM focus to what opened a layer once the layer has closed and that element is no longer inert or hidden
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- returns DOM focus to what opened a layer once the layer has closed and that element is no longer inert or hidden
   useEffect(() => {
     const target = refocusUnderLinked.current;
     if (target === null || target.closest("[inert],[hidden]") !== null) return;
@@ -931,7 +931,7 @@ export function WorkflowInbox({
       void list.current.scrollIndexIntoView({ index: currentIndex, animated: false });
     }
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the DOM scroller only when the picked row changes
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- moves the DOM scroller only when the picked row changes
   useEffect(scrollToPick);
   const handleListLoad = () => {
     listLoaded.current = true;

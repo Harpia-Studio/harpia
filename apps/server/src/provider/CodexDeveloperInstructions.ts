@@ -1,12 +1,12 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
+import type { AgentFeedbackMode } from "@harpia/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { buildRuntimeInstructions } from "@harpia/provider-core/server/runtimeInstructions";
 
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   t3CodeOrchestrationSections,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
+} from "@harpia/provider-core/server/orchestrationInstructions";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
@@ -50,15 +50,15 @@ export function buildCodexAdditionalContext(
     ...Object.fromEntries(
       t3CodeOrchestrationSections(availability.nativeSubagents, { themeRouting: true }).map(
         (section, index) => [
-          `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
+          `harpia_orchestration_${String(index + 1).padStart(2, "0")}`,
           { kind: "application" as const, value: section },
         ],
       ),
     ),
-    t3_code_runtime: {
+    harpia_runtime: {
       kind: "application",
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
     },
-    ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
+    ...(tools ? { harpia_tools: { kind: "application", value: tools } } : {}),
   };
 }

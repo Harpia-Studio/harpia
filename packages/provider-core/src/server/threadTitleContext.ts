@@ -3,9 +3,9 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
-} from "@t3tools/contracts";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+} from "@harpia/contracts";
+import { assistantCitationsToPlainText } from "@harpia/shared/assistantCitations";
+import { isAttachmentOnlyBootstrapPrompt } from "@harpia/shared/composerContextReferences";
 
 export type ThreadTitleMessage = {
   readonly role: "user" | "assistant" | "system" | "reasoning";

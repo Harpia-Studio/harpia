@@ -7,20 +7,20 @@ import {
   type McpAppCallToolResult,
   type McpAppHost,
   type McpAppHostContext,
-} from "@t3tools/client-runtime/mcp-apps";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import { type EnvironmentId, ThreadId, type TurnItemId } from "@t3tools/contracts";
+} from "@harpia/client-runtime/mcp-apps";
+import { runAtomCommand, squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
+import { turnItemDetailRevision } from "@harpia/client-runtime/work-log/item-detail";
+import { type EnvironmentId, ThreadId, type TurnItemId } from "@harpia/contracts";
 import {
   clampMcpAppHeight,
   mcpAppAllowAttribute,
   mcpAppFileName,
   mcpAppReferencesEqual,
   type McpAppReference,
-} from "@t3tools/shared/mcpApp";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
+} from "@harpia/shared/mcpApp";
+import { parseThreadLinkHref } from "@harpia/shared/threadLinks";
+import { mcpAppFromToolItem } from "@harpia/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { AsyncResult } from "effect/reactivity";
@@ -48,7 +48,7 @@ import { openThreadLink } from "./MessageMarkdown.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
-const PRODUCT_NAME = "T3 Code";
+const PRODUCT_NAME = "Harpia";
 const INLINE_MAX_HEIGHT = 420;
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
@@ -299,7 +299,7 @@ export function McpAppFrame(props: {
         platform: "mobile",
         locale: Intl.DateTimeFormat().resolvedOptions().locale,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        userAgent: `t3-code/${hostVersion()}`,
+        userAgent: `harpia/${hostVersion()}`,
         deviceCapabilities: { touch: true, hover: false },
         safeAreaInsets: isFullscreen
           ? { top: 0, right: insets.right, bottom: 0, left: insets.left }

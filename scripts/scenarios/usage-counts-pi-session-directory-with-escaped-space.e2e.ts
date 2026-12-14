@@ -1,11 +1,11 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@harpia/contracts";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -17,8 +17,8 @@ test(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const sessionDir = path.join(T3_HOME, "pi-history ");
-        const controlDir = path.join(T3_HOME, "pi-terminal-history");
+        const sessionDir = path.join(HARPIA_HOME, "pi-history ");
+        const controlDir = path.join(HARPIA_HOME, "pi-terminal-history");
         const timestamp = DateTime.formatIso(yield* DateTime.now);
         for (const [dir, model] of [
           [sessionDir, "claude-sonnet-4-5"],
@@ -46,7 +46,7 @@ test(
               .join("\n") + "\n",
           );
         }
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({
           patch: {},
           providerInstanceMutation: {
@@ -57,7 +57,7 @@ test(
               enabled: true,
               usageAccess: "allowed",
               config: {
-                binaryPath: path.join(T3_HOME, "bin", "no-model"),
+                binaryPath: path.join(HARPIA_HOME, "bin", "no-model"),
                 launchArgs: "--session-dir " + sessionDir.replaceAll(" ", "\\ "),
               },
               environment: [

@@ -24,10 +24,10 @@ import {
   parsePermissionRequest,
   parseSessionUpdateEvent,
   withTrackedPermissionToolCall,
-} from "@t3tools/provider-acp/server/runtimeModel";
-import { acpToolCallDiffPatch } from "@t3tools/provider-acp/server/adapter";
-import { acpChangedPathsOfToolCall } from "@t3tools/provider-acp/server/clientPolicy";
-import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/shared/toolOutput";
+} from "@harpia/provider-acp/server/runtimeModel";
+import { acpToolCallDiffPatch } from "@harpia/provider-acp/server/adapter";
+import { acpChangedPathsOfToolCall } from "@harpia/provider-acp/server/clientPolicy";
+import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@harpia/shared/toolOutput";
 
 const isSessionNotification = Schema.is(AcpWireSchema.SessionNotification);
 
@@ -1093,7 +1093,7 @@ describe("Antigravity served reads", () => {
             kind: "execute",
             status: "in_progress",
             rawInput: {
-              ServerName: "t3-code",
+              ServerName: "harpia",
               ToolName: "tool_call",
               Arguments: {
                 name: "send_to_user",
@@ -1106,7 +1106,7 @@ describe("Antigravity served reads", () => {
       ).toolCall,
     );
     expect(callMcpProxiedT3Call.data.rawInput).toEqual({
-      ServerName: "t3-code",
+      ServerName: "harpia",
       ToolName: "tool_call",
       Arguments: {
         name: "send_to_user",

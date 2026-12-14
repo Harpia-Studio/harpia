@@ -27,7 +27,7 @@ import {
   type PolicyUpdatePeerGuardInput,
   type PolicyUpsertRuleInput,
   ProjectPolicyError,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { DEFAULT_PEER_GUARD_CONFIG, evaluateProjectPolicy } from "./ProjectPolicyEngine.ts";
@@ -37,11 +37,11 @@ const APPROVAL_TTL_MS = 15 * 60 * 1000;
 const MAX_APPROVALS = 100;
 const MAX_AUDIT_ENTRIES = 200;
 
-export const T3_POLICY_GUARD_HOOK_MARKER = "# T3-CODE-POLICY-GUARD-HOOK-V1";
+export const T3_POLICY_GUARD_HOOK_MARKER = "# HARPIA-POLICY-GUARD-HOOK-V1";
 
 const T3_PRE_PUSH_HOOK_SCRIPT = `#!/bin/sh
 ${T3_POLICY_GUARD_HOOK_MARKER}
-# Managed by T3 Code Project Policy & Guardrails.
+# Managed by Harpia Project Policy & Guardrails.
 # Set T3_ALLOW_PROTECTED_PUSH=1 to intentionally bypass for a single push.
 if [ "\${T3_ALLOW_PROTECTED_PUSH:-0}" = "1" ]; then
   exit 0
@@ -173,7 +173,7 @@ export interface ProjectPolicyServiceShape {
 export class ProjectPolicyService extends Context.Service<
   ProjectPolicyService,
   ProjectPolicyServiceShape
->()("t3/policy/ProjectPolicyService") {}
+>()("harpia/policy/ProjectPolicyService") {}
 
 const make = Effect.gen(function* () {
   const secretStore = yield* ServerSecretStore.ServerSecretStore;

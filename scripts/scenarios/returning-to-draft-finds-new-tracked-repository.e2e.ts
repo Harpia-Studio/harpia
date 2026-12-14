@@ -3,7 +3,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
 
@@ -28,7 +28,15 @@ test(
       ),
     );
     const added = await runPromise(
-      makeState(T3_HOME).cli(["project", "add", workspace, "--track", tracked, "--title", "demo"]),
+      makeState(HARPIA_HOME).cli([
+        "project",
+        "add",
+        workspace,
+        "--track",
+        tracked,
+        "--title",
+        "demo",
+      ]),
     );
     const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!projectId) throw new Error("The scenario project was not added");

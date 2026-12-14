@@ -1,4 +1,4 @@
-import { DEFAULT_CLIENT_SETTINGS, type DesktopSnapShotState } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type DesktopSnapShotState } from "@harpia/contracts";
 import { expect, it } from "vite-plus/test";
 import {
   captureSetupInitialStep,

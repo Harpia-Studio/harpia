@@ -8,20 +8,20 @@ import {
   threadRepositorySections,
   type ThreadRepositorySection,
   type ThreadRepositorySections as RepositorySections,
-} from "@t3tools/client-runtime/state/thread-repositories";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+} from "@harpia/client-runtime/state/thread-repositories";
+import { formatDiffCount } from "@harpia/client-runtime/diff-count";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { foldSearchText } from "@t3tools/shared/path";
+} from "@harpia/client-runtime/state/runtime";
+import { foldSearchText } from "@harpia/shared/path";
 import type {
   EnvironmentId,
   ProjectId,
   ScopedThreadRef,
   TaskFolder,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ChevronDownIcon,

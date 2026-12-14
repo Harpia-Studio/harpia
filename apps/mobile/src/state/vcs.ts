@@ -1,7 +1,7 @@
 import {
   createVcsActionManager,
   createVcsEnvironmentAtoms,
-} from "@t3tools/client-runtime/state/vcs";
+} from "@harpia/client-runtime/state/vcs";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 

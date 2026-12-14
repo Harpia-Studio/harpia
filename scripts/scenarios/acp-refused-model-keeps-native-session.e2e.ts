@@ -6,7 +6,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 // The agent drops "model-a" from its model list after its first reply, as an agent that lost its
@@ -69,7 +69,7 @@ test(
     const project = await t3.project("demo");
     const script = NodePath.join(project, "refusing-acp.mjs");
     const onlineFlag = NodePath.join(project, "online.flag");
-    const settingsPath = NodePath.join(T3_HOME, "userdata/settings.json");
+    const settingsPath = NodePath.join(HARPIA_HOME, "userdata/settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
     const settings = JSON.parse(originalSettings);
     await NodeFSP.writeFile(script, ACP);
@@ -84,7 +84,7 @@ test(
       // The settings watcher registers the agent asynchronously; start once the server lists it.
       await runPromise(
         Effect.gen(function* () {
-          const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+          const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
           yield* client.subscribeServerConfig({}).pipe(
             Stream.filter((event) =>
               (event.type === "snapshot"
@@ -98,7 +98,7 @@ test(
           );
         }).pipe(Effect.scoped),
       );
-      const { cli } = makeState(T3_HOME);
+      const { cli } = makeState(HARPIA_HOME);
       type Run = { threadId: string; status: string; reply: string | null; error: string | null };
       const refusedModel = (run: Run) =>
         run.status === "failed" && (run.error ?? "").includes('did not accept the model "model-a"');

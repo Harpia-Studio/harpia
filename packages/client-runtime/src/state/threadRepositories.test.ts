@@ -8,7 +8,7 @@ import {
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
   type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -359,7 +359,7 @@ describe("worktree repository selection", () => {
     });
   });
 
-  it("pre-selects defaultSelected repositories from t3.json even when a project tracks more than 8", () => {
+  it("pre-selects defaultSelected repositories from harpia.json even when a project tracks more than 8", () => {
     const manyFolders = Array.from({ length: 12 }, (_, index) => ({
       path: `/work/wrapper/repo-${index + 1}`,
       name: `repo-${index + 1}`,

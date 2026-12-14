@@ -4,8 +4,8 @@ import type {
   PullRequestMergeMethod,
   PullRequestRef,
   PullRequestUpdateMethod,
-} from "@t3tools/contracts";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+} from "@harpia/contracts";
+import { squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
 import {
   CheckIcon,
   ChevronDownIcon,

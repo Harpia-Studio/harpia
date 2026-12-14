@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { SpeechPcm } from "@t3tools/shared/speech";
+import type { SpeechPcm } from "@harpia/shared/speech";
 
 import { createEnvironmentTranscriber } from "./environmentTranscriber.ts";
 

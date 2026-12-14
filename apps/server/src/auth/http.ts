@@ -21,10 +21,10 @@ import {
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   mcpClientScopes,
-} from "@t3tools/contracts";
-import type { AuthEnvironmentScope, DpopFailureReason } from "@t3tools/contracts";
-import { parseOAuthScope } from "@t3tools/shared/oauthScope";
-import { causeErrorTag } from "@t3tools/shared/observability";
+} from "@harpia/contracts";
+import type { AuthEnvironmentScope, DpopFailureReason } from "@harpia/contracts";
+import { parseOAuthScope } from "@harpia/shared/oauthScope";
+import { causeErrorTag } from "@harpia/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";

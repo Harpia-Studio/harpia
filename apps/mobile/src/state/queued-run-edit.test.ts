@@ -8,7 +8,7 @@ import {
   type ChatAttachment,
   type ComposerContextRecord,
   type OrchestrationMessageContext,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { appAtomRegistry } from "./atom-registry";
 import {
   beginQueuedRunEdit,

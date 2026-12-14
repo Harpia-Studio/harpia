@@ -1,6 +1,6 @@
-import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
-import { diffChangeMarker, findDiffExcerpt } from "@t3tools/shared/diffExcerpt";
-import { isFileReviewSectionId } from "@t3tools/shared/reviewCommentFormat";
+import { cutLineNoteStart } from "@harpia/shared/diffCutLines";
+import { diffChangeMarker, findDiffExcerpt } from "@harpia/shared/diffExcerpt";
+import { isFileReviewSectionId } from "@harpia/shared/reviewCommentFormat";
 import type {
   NativeReviewDiffFile,
   NativeReviewDiffRow,

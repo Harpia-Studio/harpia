@@ -17,17 +17,17 @@ import {
   isRelayLearnedRoute,
   pendingRouteOrder,
   signsInThroughConnect,
-} from "@t3tools/client-runtime/connection";
-import { type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+} from "@harpia/client-runtime/connection";
+import { type EnvironmentId, sessionGrantsScope } from "@harpia/contracts";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@harpia/client-runtime/state/runtime";
 import {
   AUTH_SCOPE_OPTIONS,
   sessionPermissionsUnavailableMessage,
-} from "@t3tools/shared/authScopeOptions";
+} from "@harpia/shared/authScopeOptions";
 import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { useState } from "react";
@@ -340,7 +340,7 @@ function RouteRow(props: {
           isLearned(route) ? gt`Found automatically` : null,
           isPairedOverConnect(route) ? gt`Paired directly` : null,
           isPairedOverConnect(route)
-            ? gt`Removed when you sign out of T3 Connect or switch accounts.`
+            ? gt`Removed when you sign out of Harpia Connect or switch accounts.`
             : null,
           props.inUse ? gt`In use` : null,
           props.refused ? gt`Sign-in refused` : null,

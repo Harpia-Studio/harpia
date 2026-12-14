@@ -5,7 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@harpia/shared/HostProcess";
 import { it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -16,7 +16,7 @@ import {
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -872,7 +872,7 @@ it.effect(
           input: {},
         });
 
-        expect(headlessTab.profileWarning).toContain("no T3 Code window");
+        expect(headlessTab.profileWarning).toContain("no Harpia window");
         expect(desktopTab.profileWarning).toBeUndefined();
 
         const events = yield* (yield* Manager.PreviewManager).subscribeEvents;
@@ -885,7 +885,7 @@ it.effect(
           operation: "status",
           input: {},
         });
-        expect(popup.profileWarning).toContain("no T3 Code window");
+        expect(popup.profileWarning).toContain("no Harpia window");
       }),
     ).pipe(Effect.provide(layer)),
 );

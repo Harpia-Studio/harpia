@@ -5,10 +5,10 @@ import type {
   ProviderApprovalPushHooks,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
-import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
-import { stableStringify } from "@t3tools/shared/relaySigning";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+} from "@harpia/contracts";
+import type { HtmlRenderReference } from "@harpia/shared/htmlRender";
+import { stableStringify } from "@harpia/shared/relaySigning";
+import { resolveT3McpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -173,7 +173,7 @@ export class McpProviderSessions extends Context.Service<
       id: string,
     ) => Effect.Effect<KeptApprovalRequest | undefined>;
   }
->()("@t3tools/provider-core/server/McpProviderSessions") {}
+>()("@harpia/provider-core/server/McpProviderSessions") {}
 
 interface PageInput {
   readonly html?: unknown;

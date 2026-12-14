@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
+import { hasFeatureFlag } from "@harpia/client-runtime/state/server";
+import { AuthEnvironmentMaintainScope } from "@harpia/contracts";
 
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";

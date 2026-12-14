@@ -19,15 +19,15 @@ import {
   type WorkspaceLayoutCommandsResult,
   type WorkspaceTaskFoldersEvent,
   type WorktreeLayoutCommandKind,
-  T3_PROJECT_FILE_NAME,
-} from "@t3tools/contracts";
-import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@t3tools/shared/git";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
+  HARPIA_PROJECT_FILE_NAME,
+} from "@harpia/contracts";
+import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@harpia/shared/path";
+import { resolveProjectSettings } from "@harpia/shared/projectSettings";
+import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@harpia/shared/git";
+import * as HostProcess from "@harpia/shared/HostProcess";
+import { windowsSystem32Path } from "@harpia/shared/windowsSystem";
+import * as KeyedLock from "@harpia/shared/KeyedLock";
+import { parseHarpiaProjectFile } from "@harpia/shared/harpiaProjectFile";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -113,7 +113,7 @@ export const requireSomeRepository = (
       operation: "plan",
       detail:
         tracked > TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
-          ? `The project tracks ${tracked} repositories, more than the ${TASK_FOLDER_DEFAULT_REPOSITORIES_MAX} a worktree gets by default, so the worktree would hold none of them. Select repositories or configure defaultWorktreeRepositories in ${T3_PROJECT_FILE_NAME}.`
+          ? `The project tracks ${tracked} repositories, more than the ${TASK_FOLDER_DEFAULT_REPOSITORIES_MAX} a worktree gets by default, so the worktree would hold none of them. Select repositories or configure defaultWorktreeRepositories in ${HARPIA_PROJECT_FILE_NAME}.`
           : "None of the project's repositories can get a worktree, so the worktree would hold none of them.",
     }),
   );
@@ -295,12 +295,12 @@ export class TaskFolders extends Context.Service<
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
     }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
-    /** The project's layout commands as its `t3.json` holds them now, and whether each is approved. */
+    /** The project's layout commands as its `harpia.json` holds them now, and whether each is approved. */
     readonly layoutCommands: (
       projectId: ProjectId,
     ) => Effect.Effect<WorkspaceLayoutCommandsResult, TaskFolderError>;
   }
->()("t3/workspace/TaskFolders") {}
+>()("harpia/workspace/TaskFolders") {}
 
 const isTaskFolderError = Schema.is(TaskFolderError);
 
@@ -375,7 +375,7 @@ interface ClearedLayoutCommand {
 }
 
 const layoutRefusedDetail = (refusal: string) =>
-  `This project lays out its worktrees with its own command (worktreeLayout in ${T3_PROJECT_FILE_NAME}), ${refusal}`;
+  `This project lays out its worktrees with its own command (worktreeLayout in ${HARPIA_PROJECT_FILE_NAME}), ${refusal}`;
 
 /**
  * The bindings whose path is `worktreePath` or inside it, as written or once both sides are
@@ -529,10 +529,10 @@ const make = Effect.gen(function* () {
     (cause: unknown): TaskFolderError =>
       new TaskFolderError({ operation, detail: `${prefix}: ${failureDetail(cause)}`, cause });
 
-  // A project that lays its own thread folder out says so in its `t3.json`.
+  // A project that lays its own thread folder out says so in its `harpia.json`.
   const projectFile = (projectRoot: string) =>
-    fileSystem.readFileString(path.join(projectRoot, T3_PROJECT_FILE_NAME)).pipe(
-      Effect.map(parseT3ProjectFile),
+    fileSystem.readFileString(path.join(projectRoot, HARPIA_PROJECT_FILE_NAME)).pipe(
+      Effect.map(parseHarpiaProjectFile),
       Effect.orElseSucceed(() => null),
     );
   const worktreeLayout = (projectRoot: string) =>
@@ -781,7 +781,7 @@ const make = Effect.gen(function* () {
         { concurrency: REPOSITORY_CONCURRENCY },
       );
     let repositories: ReadonlyArray<ProjectTrackedFolder>;
-    // Only an unconfigured default selection has optional ones: a repository someone or t3.json named must get its worktree.
+    // Only an unconfigured default selection has optional ones: a repository someone or harpia.json named must get its worktree.
     let optionalRepositories: ReadonlyArray<string> = [];
     const explicitRepositories = input.repositories !== undefined;
     if (input.repositories === undefined) {
@@ -1859,8 +1859,8 @@ const make = Effect.gen(function* () {
           worktreePath: added.projectPath,
           trigger: "setup",
           extraEnv: {
-            T3CODE_WORKTREE_ADDED_REPO: added.folderName,
-            T3CODE_WORKTREE_BRANCH: added.branch,
+            HARPIA_WORKTREE_ADDED_REPO: added.folderName,
+            HARPIA_WORKTREE_BRANCH: added.branch,
           },
           observeCompletion: {},
         })
@@ -2033,7 +2033,7 @@ const make = Effect.gen(function* () {
             return yield* refuse(
               allowForceUnmerged
                 ? `${reason} Merge first, or remove with force to discard them.`
-                : `${reason} Merge into ${unmerged.baseRef ?? "the default branch"} first, or remove it manually from the T3 Code UI.`,
+                : `${reason} Merge into ${unmerged.baseRef ?? "the default branch"} first, or remove it manually from the Harpia UI.`,
             );
           }
         }
@@ -2073,8 +2073,8 @@ const make = Effect.gen(function* () {
           worktreePath: prepared.projectPath,
           trigger: "settle",
           extraEnv: {
-            T3CODE_WORKTREE_REMOVED_REPO: prepared.targetName,
-            T3CODE_WORKTREE_BRANCH: prepared.branch,
+            HARPIA_WORKTREE_REMOVED_REPO: prepared.targetName,
+            HARPIA_WORKTREE_BRANCH: prepared.branch,
           },
           observeCompletion: {},
         })

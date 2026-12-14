@@ -4,15 +4,15 @@ import {
   type EnvironmentId,
   type ProviderThreadId,
   type ThreadId,
-} from "@t3tools/contracts";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
-import { isT3McpServer } from "@t3tools/shared/agentTools";
+} from "@harpia/contracts";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
+import { writeAgentMcpServerOff } from "@harpia/client-runtime/state/server";
+import { isT3McpServer } from "@harpia/shared/agentTools";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@harpia/client-runtime/state/runtime";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -192,7 +192,7 @@ export function McpSignInSheet(props: {
         {canDismiss && settings != null && ownServer ? (
           <Button
             label={gt`Turn off`}
-            accessibilityLabel={gt`Turn off ${{ server }} for agents in T3 Code`}
+            accessibilityLabel={gt`Turn off ${{ server }} for agents in Harpia`}
             tone="secondary"
             disabled={busy}
             onPress={async () => {

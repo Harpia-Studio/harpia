@@ -4,7 +4,7 @@ import {
   TaskFolderError,
   TaskFolderRepository,
   type WorkspaceTaskFoldersEvent,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Stream from "effect/Stream";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@harpia/shared/nodeSqliteClient";
 
 /**
  * The record of each task folder. Reads live here so the services that only need to know where a
@@ -34,7 +34,7 @@ export class TaskFolderStore extends Context.Service<
     /** Emits the active task folders on subscribe and after every store write. */
     readonly stream: Stream.Stream<WorkspaceTaskFoldersEvent, TaskFolderError>;
   }
->()("t3/workspace/TaskFolderStore") {}
+>()("harpia/workspace/TaskFolderStore") {}
 
 const TaskFolderRow = Schema.Struct({
   root: Schema.String,

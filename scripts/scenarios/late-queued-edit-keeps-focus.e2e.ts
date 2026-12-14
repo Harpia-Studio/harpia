@@ -1,9 +1,9 @@
 /// <reference lib="dom" />
-import type { RuntimeMode } from "@t3tools/contracts";
+import type { RuntimeMode } from "@harpia/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 declare global {
@@ -23,7 +23,7 @@ test(
     const setRuntimeMode = (mode: RuntimeMode) =>
       runPromise(
         Effect.gen(function* () {
-          const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+          const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
           const previous = (yield* client["server.getSettings"]({})).defaultRuntimeMode;
           yield* client["server.updateSettings"]({ patch: { defaultRuntimeMode: mode } });
           return previous;
@@ -40,7 +40,7 @@ test(
         model: "approval",
       });
       await t3.thread({ project, title: "Other work", messages: ["Second thread prompt"] });
-      const { cli } = makeState(T3_HOME);
+      const { cli } = makeState(HARPIA_HOME);
       await runPromise(cli(["thread", "send", source.threadId, "Queued message"]));
 
       await browser.addInitScript(() => {

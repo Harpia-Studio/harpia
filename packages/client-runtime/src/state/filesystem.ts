@@ -5,11 +5,11 @@ import {
   WS_METHODS,
   sessionGrantsScope,
   type SessionGrantInput,
-} from "@t3tools/contracts";
-import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
+} from "@harpia/contracts";
+import { isSameOrInsideProjectPath } from "@harpia/shared/path";
 import { request } from "../rpc/client.ts";
-import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
-import { graphemeCutIndex } from "@t3tools/shared/String";
+import { scoreQueryMatch } from "@harpia/shared/searchRanking";
+import { graphemeCutIndex } from "@harpia/shared/String";
 import { Atom } from "effect/reactivity";
 
 import { mFallback, msg } from "gt-i18n";
@@ -333,7 +333,7 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       label: "environment-data:workspace:remove-task-folder-repository",
       tag: WS_METHODS.workspaceRemoveTaskFolderRepository,
     }),
-    /** A project's `worktreeLayout` commands as its `t3.json` holds them now, and whether each is approved. */
+    /** A project's `worktreeLayout` commands as its `harpia.json` holds them now, and whether each is approved. */
     layoutCommands: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:workspace:layout-commands",
       tag: WS_METHODS.workspaceLayoutCommands,

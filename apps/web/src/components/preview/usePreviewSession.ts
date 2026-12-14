@@ -3,14 +3,14 @@ import {
   parseScopedThreadKey,
   scopeThreadRef,
   scopedThreadKey,
-} from "@t3tools/client-runtime/environment";
+} from "@harpia/client-runtime/environment";
 import {
   type EnvironmentId,
   type PreviewEvent,
   type PreviewListResult,
   type ScopedThreadRef,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 

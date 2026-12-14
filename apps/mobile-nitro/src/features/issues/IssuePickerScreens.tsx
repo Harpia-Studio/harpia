@@ -3,9 +3,9 @@ import {
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
   matchingIssueLabels,
-} from "@t3tools/client-runtime/issue-selection";
-import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
-import { foldSearchText } from "@t3tools/shared/path";
+} from "@harpia/client-runtime/issue-selection";
+import { isSelected, toggleSelection } from "@harpia/client-runtime/pull-request-selection";
+import { foldSearchText } from "@harpia/shared/path";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";

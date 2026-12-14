@@ -1,8 +1,4 @@
-import {
-  suggestMcpServerName,
-  type AgentMcpServer,
-  type McpServerConfig,
-} from "@t3tools/contracts";
+import { suggestMcpServerName, type AgentMcpServer, type McpServerConfig } from "@harpia/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { isAgentMcpServerInT3 } from "./toolsSettings.logic";
@@ -21,7 +17,7 @@ describe("isAgentMcpServerInT3", () => {
   it("recognizes the numbered name an import picks for a long or reserved name", () => {
     for (const [name, taken] of [
       ["a".repeat(60), new Set(["a".repeat(48)])],
-      ["t3-code", new Set(["t3-code-2"])],
+      ["harpia", new Set(["harpia-2"])],
     ] as const) {
       const server = agentServer(name);
       const imported = suggestMcpServerName(name, taken);

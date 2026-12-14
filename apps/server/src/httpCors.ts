@@ -1,4 +1,4 @@
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@harpia/contracts";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
 export const browserApiCorsAllowedHeaders = [
@@ -15,9 +15,9 @@ export const browserApiCorsAllowedHeaders = [
 export const browserApiCorsExposedHeaders = ["etag"] as const;
 
 export const DESKTOP_RENDERER_ORIGINS = [
-  "t3code://app",
-  "t3code-preview://app",
-  "t3code-dev://app",
+  "harpia://app",
+  "harpia-preview://app",
+  "harpia-dev://app",
 ] as const;
 
 /** MCP refuses every browser Origin with 403, so the browser CORS layer must not answer for it. */

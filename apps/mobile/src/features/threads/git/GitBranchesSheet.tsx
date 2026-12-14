@@ -1,5 +1,5 @@
-import { trimAsciiWhitespace } from "@t3tools/contracts";
-import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
+import { trimAsciiWhitespace } from "@harpia/contracts";
+import { sanitizeFeatureBranchName } from "@harpia/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useState } from "react";

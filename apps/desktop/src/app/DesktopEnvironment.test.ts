@@ -13,9 +13,9 @@ const defaultInput = {
   platform: "darwin",
   processArch: "arm64",
   appVersion: "0.0.22",
-  appPath: "/Applications/T3 Code.app/Contents/Resources/app.asar",
+  appPath: "/Applications/Harpia.app/Contents/Resources/app.asar",
   isPackaged: false,
-  resourcesPath: "/Applications/T3 Code.app/Contents/Resources",
+  resourcesPath: "/Applications/Harpia.app/Contents/Resources",
   runningUnderArm64Translation: false,
 } satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
 
@@ -88,7 +88,7 @@ describe("DesktopEnvironment", () => {
           isPackaged: true,
           appVersion: "0.1.16-preview.20261213.1",
         },
-        { T3CODE_HOME: "/custom/preview-home" },
+        { HARPIA_HOME: "/custom/preview-home" },
       );
       const nightly = yield* makeEnvironment({
         isPackaged: true,

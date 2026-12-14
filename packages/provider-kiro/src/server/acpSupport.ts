@@ -1,5 +1,5 @@
 import type * as EffectAcpSchema from "effect-acp/compat";
-import type { ProviderApprovalOption, RuntimeMode } from "@t3tools/contracts";
+import type { ProviderApprovalOption, RuntimeMode } from "@harpia/contracts";
 import type { KiroSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -13,13 +13,13 @@ import {
   unknownRecord,
   type AcpPermissionDisposition,
   type AcpRuntimePolicy,
-} from "@t3tools/provider-acp/server/clientPolicy";
-import type { AcpApprovalPresentation } from "@t3tools/provider-acp/server/adapter";
+} from "@harpia/provider-acp/server/clientPolicy";
+import type { AcpApprovalPresentation } from "@harpia/provider-acp/server/adapter";
 import {
   extractPermissionFilePaths,
   type AcpPermissionRequest,
-} from "@t3tools/provider-acp/server/runtimeModel";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+} from "@harpia/provider-acp/server/runtimeModel";
+import * as AcpSessionRuntime from "@harpia/provider-acp/server/AcpSessionRuntime";
 
 /**
  * Kiro's default engine is a v2 server this driver does not speak, so V3 is

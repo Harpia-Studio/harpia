@@ -1,7 +1,7 @@
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { writeFakeCli } from "@harpia/provider-testing/fakeCli";
 import { expect } from "e2e";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
 
@@ -11,7 +11,7 @@ test(
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("monorepo", {
       "package/README.md": "The package is a project inside the monorepo.\n",
-      "package/t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
+      "package/harpia.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const nested = `${project}/package`;
     const upstream = `${project}-upstream.git`;
@@ -54,7 +54,7 @@ test(
       target_branch: "main",
     };
     writeFakeCli({
-      directory: `${T3_HOME}/bin`,
+      directory: `${HARPIA_HOME}/bin`,
       name: "glab",
       source: `
         const [command, subcommand] = process.argv.slice(2);
@@ -63,7 +63,7 @@ test(
       `,
     });
     const added = await runPromise(
-      makeState(T3_HOME).cli(["project", "add", nested, "--title", "Nested package"]),
+      makeState(HARPIA_HOME).cli(["project", "add", nested, "--title", "Nested package"]),
     );
     const nestedProjectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!nestedProjectId) throw new Error("The nested project was not added.");
@@ -72,7 +72,7 @@ test(
     // Repository grouping folds the nested project into the monorepo's picker row.
     await browser.addInitScript(() => {
       localStorage.setItem(
-        "t3code:client-settings:v1",
+        "harpia:client-settings:v1",
         JSON.stringify({ sidebarProjectGroupingMode: "separate" }),
       );
     });

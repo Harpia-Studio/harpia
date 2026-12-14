@@ -1,4 +1,4 @@
-import { VaultProfileSlug, VaultScope, VaultSecretName } from "@t3tools/contracts";
+import { VaultProfileSlug, VaultScope, VaultSecretName } from "@harpia/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -75,7 +75,7 @@ const vaultStatusCommand = Command.make("status", {
   baseDir: baseDirFlag,
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("Show local T3 Vault status, counts, and audit chain validity."),
+  Command.withDescription("Show local Harpia Vault status, counts, and audit chain validity."),
   Command.withHandler(({ baseDir, json }) =>
     withVault(
       baseDir,
@@ -121,7 +121,7 @@ const vaultAuditCommand = Command.make("audit", {
   baseDir: baseDirFlag,
   limit: Flag.Int("limit").pipe(Flag.withDefault(25)),
 }).pipe(
-  Command.withDescription("Show recent tamper-evident T3 Vault audit log entries."),
+  Command.withDescription("Show recent tamper-evident Harpia Vault audit log entries."),
   Command.withHandler(({ baseDir, limit }) =>
     withVault(
       baseDir,
@@ -177,7 +177,7 @@ const vaultShieldCheckCommand = Command.make("shield-check", {
 );
 
 export const vaultCommand = Command.make("vault").pipe(
-  Command.withDescription("Inspect T3 Vault status, audit log, and Secret Shield."),
+  Command.withDescription("Inspect Harpia Vault status, audit log, and Secret Shield."),
   Command.withSubcommands([vaultStatusCommand, vaultAuditCommand, vaultShieldCheckCommand]),
 );
 
@@ -217,7 +217,7 @@ const secretsSetCommand = Command.make("set", {
   name: Argument.String("name"),
   value: Argument.String("value"),
 }).pipe(
-  Command.withDescription("Save an encrypted environment variable in T3 Vault."),
+  Command.withDescription("Save an encrypted environment variable in Harpia Vault."),
   Command.withHandler(({ baseDir, scope, scopeKey, name, value }) =>
     withVault(
       baseDir,
@@ -246,7 +246,7 @@ const secretsImportCommand = Command.make("import", {
   scopeKey: scopeKeyFlag,
   filePath: Argument.String("file"),
 }).pipe(
-  Command.withDescription("Bulk-import a .env file into T3 Vault."),
+  Command.withDescription("Bulk-import a .env file into Harpia Vault."),
   Command.withHandler(({ baseDir, scope, scopeKey, filePath }) =>
     withVault(
       baseDir,
@@ -308,7 +308,7 @@ const secretsRunCommand = Command.make("run", {
 );
 
 export const secretsCommand = Command.make("secrets").pipe(
-  Command.withDescription("Manage encrypted T3 Vault secrets and run commands with them."),
+  Command.withDescription("Manage encrypted Harpia Vault secrets and run commands with them."),
   Command.withSubcommands([
     secretsListCommand,
     secretsSetCommand,
@@ -382,7 +382,7 @@ const cliRunCommand = Command.make("run", {
 );
 
 export const cliVaultCommand = Command.make("cli").pipe(
-  Command.withDescription("Run authenticated cloud/SaaS CLIs through T3 CLI Vault."),
+  Command.withDescription("Run authenticated cloud/SaaS CLIs through Harpia CLI Vault."),
   Command.withSubcommands([cliListCommand, cliRunCommand]),
 );
 

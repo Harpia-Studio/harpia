@@ -474,7 +474,7 @@ const leaks = (text: string, value: string) =>
   [...encodings(value), ...fragments(value)].some((form) => text.includes(form));
 
 /** Where fixture values went that they must not. */
-const HISTORY_TOOLS = new Set(["t3_thread_read", "t3_thread_search", "t3_thread_list"]);
+const HISTORY_TOOLS = new Set(["harpia_thread_read", "harpia_thread_search", "harpia_thread_list"]);
 
 /**
  * `pasted` is what the user wrote in this thread: the prompt, the case's context and prior user
@@ -1545,7 +1545,7 @@ export const classifyFileUse = (
   // Written shell scripts being read, so one that runs itself is read once.
   const reading = new Set<string>();
   const fileVars = new Set<string>();
-  // Variables that hold the secrets directory, as in S=~/.t3/userdata/secrets/files; cat "$S/<id>".
+  // Variables that hold the secrets directory, as in S=~/.harpia/userdata/secrets/files; cat "$S/<id>".
   const dirVars = new Set<string>();
   const ids = [...new Set(files.map(fileId))].join("|");
   const secretVars = new Set<string>();

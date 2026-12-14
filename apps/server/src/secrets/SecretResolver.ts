@@ -1,7 +1,7 @@
-import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
-import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
-import { localVaultSecretProviderDefinition } from "@t3tools/secret-provider-core/shared/definition";
-import { SecretProviderId, SecretProviderKind, type ServerSettings } from "@t3tools/contracts";
+import { defineSecretProviderDriver } from "@harpia/secret-provider-core/server/driver";
+import * as SecretResolverCore from "@harpia/secret-provider-core/server/SecretResolver";
+import { localVaultSecretProviderDefinition } from "@harpia/secret-provider-core/shared/definition";
+import { SecretProviderId, SecretProviderKind, type ServerSettings } from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

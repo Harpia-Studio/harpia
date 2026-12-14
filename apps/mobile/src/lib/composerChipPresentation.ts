@@ -1,6 +1,6 @@
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { imageMimeType } from "@t3tools/shared/image";
-import { videoMimeType } from "@t3tools/shared/video";
+import { formatAttachmentSize } from "@harpia/client-runtime/state/attachments";
+import { imageMimeType } from "@harpia/shared/image";
+import { videoMimeType } from "@harpia/shared/video";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../i18n/messages";

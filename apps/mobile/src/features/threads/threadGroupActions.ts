@@ -1,12 +1,12 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
+import { runAtomCommand } from "@harpia/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
 import {
   listedThreadGroups,
   threadGroupEditTargets,
   threadGroupName,
-} from "@t3tools/client-runtime/state/thread-groups";
-import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
+} from "@harpia/client-runtime/state/thread-groups";
+import { AuthOrchestrationOperateScope, type ThreadGroup } from "@harpia/contracts";
 import * as Cause from "effect/Cause";
 import { msg, part, plural } from "gt-react-native";
 

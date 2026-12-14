@@ -1,4 +1,4 @@
-import type { EnvironmentId, OrchestrationV2ThreadTranscript } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ThreadTranscript } from "@harpia/contracts";
 import * as DateTime from "effect/DateTime";
 
 export function threadTranscriptHeader(

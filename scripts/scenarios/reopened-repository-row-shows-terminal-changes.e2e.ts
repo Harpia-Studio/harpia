@@ -3,7 +3,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
 
@@ -42,7 +42,7 @@ test(
       );
 
       const added = await runPromise(
-        makeState(T3_HOME).cli([
+        makeState(HARPIA_HOME).cli([
           "project",
           "add",
           project,

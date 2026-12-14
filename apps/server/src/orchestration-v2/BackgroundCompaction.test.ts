@@ -16,7 +16,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

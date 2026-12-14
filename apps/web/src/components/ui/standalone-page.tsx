@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { T3Wordmark } from "../T3Wordmark";
+import { HarpiaWordmark } from "../HarpiaWordmark";
 
 export function StandalonePage({ children }: { readonly children: ReactNode }) {
   return (
@@ -23,10 +23,8 @@ export function StandalonePageHeader({
   return (
     <>
       <div className="flex items-center justify-between gap-3 text-muted-foreground">
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
         <span className="flex items-center gap-1.5" role="img" aria-label="Harpia">
-          <T3Wordmark className="size-5 shrink-0 text-foreground" aria-hidden />
-          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+          <HarpiaWordmark className="size-5 shrink-0 text-foreground" aria-hidden />
           <span className="text-lg font-semibold tracking-tight text-foreground">Harpia</span>
         </span>
         {context ? <span className="text-sm">{context}</span> : null}

@@ -3,7 +3,7 @@ import type {
   VaultAuditEntry,
   VaultGrant,
   VaultGrantTargetType,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, Var } from "gt-react";
 import {

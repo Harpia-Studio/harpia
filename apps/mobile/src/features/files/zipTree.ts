@@ -1,4 +1,4 @@
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldSearchText } from "@harpia/shared/path";
 import { msg, plural, part as gtPart } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";

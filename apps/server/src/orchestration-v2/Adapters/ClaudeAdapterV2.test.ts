@@ -44,23 +44,23 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+} from "@harpia/contracts";
+import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
+import type * as ProviderContinuationRequests from "@harpia/provider-core/server/ProviderContinuationRequests";
+import * as ProviderEventLoggers from "@harpia/provider-core/server/ProviderEventLoggers";
+import { makeProviderFailure } from "@harpia/provider-core/server/failure";
+import type * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { mcpAppFromToolItem, toolOutputImages } from "@t3tools/shared/toolOutput";
+} from "@harpia/provider-core/server/orchestrationInstructions";
+import * as AdapterHarness from "@harpia/provider-testing/adapterHarness";
+import * as HostProcess from "@harpia/shared/HostProcess";
+import { formatClaudeResumeCompactionQuestion } from "@harpia/shared/claudeCompaction";
+import { backgroundWorkHoldsCompletion } from "@harpia/shared/orchestrationV2PendingBackgroundWork";
+import { mcpAppFromToolItem, toolOutputImages } from "@harpia/shared/toolOutput";
 import { Tool } from "effect/ai";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -723,7 +723,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
   });
 
   const T3_MCP_SERVERS = {
-    "t3-code": {
+    harpia: {
       type: "http",
       url: "http://127.0.0.1:43123/mcp",
       headers: { Authorization: "Bearer secret-claude-token" },
@@ -731,7 +731,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     },
   } as const;
 
-  it("pre-approves only read-only t3-code tools in a read-only sandbox and matches toolkit annotations", () => {
+  it("pre-approves only read-only harpia tools in a read-only sandbox and matches toolkit annotations", () => {
     const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp-read-only"));
     const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
       mcpSession,
@@ -759,10 +759,10 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       ...Object.values(MessageToolkit.tools),
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
-      .map((tool) => `mcp__t3-code__${tool.name}`)
+      .map((tool) => `mcp__harpia__${tool.name}`)
       .sort();
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
-    assert.include(readOnlyToolNames, "mcp__t3-code__t3_background_wait");
+    assert.include(readOnlyToolNames, "mcp__harpia__t3_background_wait");
     assert.deepEqual(
       [...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort(),
       readOnlyToolNames,
@@ -811,7 +811,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
   });
 
-  it("adds user servers and skill switches next to t3-code, and reopens when they change", () => {
+  it("adds user servers and skill switches next to harpia, and reopens when they change", () => {
     const threadId = ThreadId.make("thread-claude-user-tools");
     const mcpSession = makeMcpSession(threadId, {
       tools: {
@@ -908,7 +908,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     assert.equal(systemPrompt.preset, "claude_code");
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
-    assert.notInclude(systemPrompt.append ?? "", "## T3 Code devices");
+    assert.notInclude(systemPrompt.append ?? "", "## Harpia devices");
 
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
@@ -935,7 +935,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
         resume: false,
         cwd: "/workspace",
         ...(input.mcp
-          ? { mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
+          ? { mcpServers: { harpia: { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
           : {}),
         deviceToolsAvailable: input.deviceToolsAvailable,
         browserToolsAvailable: input.browserToolsAvailable ?? false,
@@ -1229,7 +1229,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
             resume: false,
             cwd: null,
             environment: { PATH: "/usr/bin" },
-            mcpServers: { "t3-code": t3McpServer },
+            mcpServers: { harpia: t3McpServer },
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: spawn,
@@ -1238,7 +1238,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       yield* session.close;
       assert.deepInclude(controlRequests, {
         subtype: "mcp_set_servers",
-        servers: { "t3-code": t3McpServer },
+        servers: { harpia: t3McpServer },
       });
       assert.deepInclude(
         controlRequests.find((r) => Reflect.get(r, "subtype") === "initialize"),
@@ -4668,7 +4668,7 @@ describe("ClaudeAdapterV2 MCP apps, startup status & elicitations", () => {
         }).pipe(Effect.provide(layerAdapterTest)),
     );
 
-    it.effect("shows T3 Code's own recorded approval without server name and asks every time", () =>
+    it.effect("shows Harpia's own recorded approval without server name and asks every time", () =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         yield* h.startTurn("Push branch.");
@@ -4676,7 +4676,7 @@ describe("ClaudeAdapterV2 MCP apps, startup status & elicitations", () => {
         const message = "Push tools and run this repository's hook file .husky/pre-push?";
         const pushHooks = { branch: "tools", files: [".husky/pre-push"], commands: [] };
         const own: ElicitationRequest = {
-          serverName: "t3-code",
+          serverName: "harpia",
           message,
           mode: "form",
           requestedSchema: { type: "object", properties: {} },
@@ -4704,7 +4704,7 @@ describe("ClaudeAdapterV2 MCP apps, startup status & elicitations", () => {
         });
         assert.notProperty(card1.turnItem, "appName");
 
-        // Even if a client answers acceptForSession, T3 Code asks again next time.
+        // Even if a client answers acceptForSession, Harpia asks again next time.
         yield* h.runtime.respondToRuntimeRequest({
           requestId: req1.id,
           decision: "acceptForSession",
@@ -4727,16 +4727,16 @@ describe("ClaudeAdapterV2 MCP apps, startup status & elicitations", () => {
           approved: false,
         });
 
-        // Unregistered server or unrecorded t3-code prompt shows server name without pushHooks.
+        // Unregistered server or unrecorded harpia prompt shows server name without pushHooks.
         const foreign = yield* h.claude
-          .requestElicitation({ ...own, serverName: "deploys", displayName: "T3 Code" })
+          .requestElicitation({ ...own, serverName: "deploys", displayName: "Harpia" })
           .pipe(Effect.forkScoped);
         const req3 = yield* h.harness.awaitRequest((r) => r.id !== req1.id && r.id !== req2.id);
         const card3 = yield* h.harness.awaitEventOf(
           "turn_item.updated",
-          (e) => e.turnItem.type === "approval_request" && e.turnItem.appName === "T3 Code",
+          (e) => e.turnItem.type === "approval_request" && e.turnItem.appName === "Harpia",
         );
-        assert.deepInclude(card3.turnItem, { prompt: message, appName: "T3 Code" });
+        assert.deepInclude(card3.turnItem, { prompt: message, appName: "Harpia" });
         assert.notProperty(card3.turnItem, "pushHooks");
         yield* h.runtime.respondToRuntimeRequest({ requestId: req3.id, decision: "decline" });
         yield* Fiber.join(foreign);
@@ -4751,7 +4751,7 @@ describe("ClaudeAdapterV2 MCP apps, startup status & elicitations", () => {
           "turn_item.updated",
           (e) => e.turnItem.type === "approval_request" && e.turnItem.prompt === "Push tools?",
         );
-        assert.deepInclude(card4.turnItem, { prompt: "Push tools?", appName: "t3-code" });
+        assert.deepInclude(card4.turnItem, { prompt: "Push tools?", appName: "harpia" });
         assert.notProperty(card4.turnItem, "pushHooks");
         yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
         yield* Fiber.join(unrecorded);

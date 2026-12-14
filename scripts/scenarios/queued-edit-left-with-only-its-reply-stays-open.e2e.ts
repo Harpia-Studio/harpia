@@ -1,6 +1,6 @@
 import { expect } from "e2e";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -42,7 +42,7 @@ test(
     await composer.press("ControlOrMeta+Enter");
 
     // A CLI round trip outlasts the save Enter would send, so the app has settled when it returns.
-    await runPromise(makeState(T3_HOME).cli(["thread", "show", thread.threadId]));
+    await runPromise(makeState(HARPIA_HOME).cli(["thread", "show", thread.threadId]));
     await app.screenshot("after-enter");
     await expect(screen.getByText("Replying to", { exact: false })).toBeVisible();
     await expect(update).toBeVisible();

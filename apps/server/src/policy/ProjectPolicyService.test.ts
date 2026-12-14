@@ -1,4 +1,4 @@
-import { PolicyApprovalId, PolicyRuleId } from "@t3tools/contracts";
+import { PolicyApprovalId, PolicyRuleId } from "@harpia/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";

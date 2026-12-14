@@ -1,5 +1,5 @@
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { supportsSharedSettingsSync } from "@harpia/client-runtime/state/shared-settings";
+import { runAtomCommand, squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
   BranchNamingMode,
@@ -15,7 +15,7 @@ import {
   type ServerSettingsPatch,
   type ThreadEnvMode,
   type WorktreeSubmodules,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -88,7 +88,7 @@ const WORKSPACE_CHOICES: ReadonlyArray<Choice<ThreadEnvMode | null>> = [
   {
     value: null,
     title: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's t3.json, or the current checkout."),
+    description: msg("Use the repository's harpia.json, or the current checkout."),
   },
   {
     value: "local",
@@ -142,7 +142,7 @@ const SUBMODULE_CHOICES: ReadonlyArray<Choice<WorktreeSubmodules | null>> = [
   {
     value: null,
     title: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's t3.json, or initialize recursively."),
+    description: msg("Use the repository's harpia.json, or initialize recursively."),
   },
   {
     value: "recursive",

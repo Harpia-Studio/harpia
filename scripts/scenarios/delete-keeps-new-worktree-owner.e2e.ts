@@ -1,12 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { CommandId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { CommandId, ProviderInstanceId, ThreadId } from "@harpia/contracts";
 import { expect } from "e2e";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
@@ -21,7 +21,7 @@ test(
     const project = await t3.project("demo");
     await t3.thread({ project, title: "Other work", messages: ["Start"] });
     const started = await runPromise(
-      makeState(T3_HOME).cli([
+      makeState(HARPIA_HOME).cli([
         "thread",
         "start",
         project,
@@ -57,7 +57,7 @@ test(
 
     const newOwner = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
         const projection = yield* client["orchestration.getThreadProjection"]({
           threadId: ThreadId.make(threadId),
         });

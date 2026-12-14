@@ -4,7 +4,7 @@ import type {
   VaultShieldConfig,
   VaultShieldMode,
   VaultSudoConfig,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, Var } from "gt-react";
 import { LockIcon, UnlockIcon } from "lucide-react";
@@ -101,7 +101,7 @@ export function VaultProtectionSection({
       <SettingsSection {...setting("vault-shield")}>
         <SettingsRow
           title={gt`Shield enforcement mode`}
-          description={gt`Controls how T3 Code guards sensitive files and scrubs agent subprocess output.`}
+          description={gt`Controls how Harpia guards sensitive files and scrubs agent subprocess output.`}
           control={
             <div className="w-40">
               <Select
@@ -222,7 +222,7 @@ export function VaultProtectionSection({
             <div className="flex w-72 max-w-full items-center gap-1.5">
               <Input
                 disabled={readOnly}
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- Glob pattern syntax example.
+                // oxlint-disable-next-line harpia/no-untranslated-copy -- Glob pattern syntax example.
                 placeholder="*.pem, *.key"
                 value={displayedPatterns}
                 onChange={(event) => setPatternsDraft(event.target.value)}
@@ -358,7 +358,7 @@ export function VaultProtectionSection({
             <div className="flex w-72 max-w-full items-center gap-1.5">
               <Input
                 disabled={readOnly}
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- CLI binary names example.
+                // oxlint-disable-next-line harpia/no-untranslated-copy -- CLI binary names example.
                 placeholder="dpkg, systemctl, apt-get"
                 value={displayedAllowedCmds}
                 onChange={(event) => setAllowedCmdsDraft(event.target.value)}

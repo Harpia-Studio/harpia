@@ -3,7 +3,7 @@ import {
   ChatAttachmentId,
   ChatFileAttachment,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 

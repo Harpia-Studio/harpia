@@ -1,24 +1,24 @@
-import type { ThreadPullRequestLink } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import type { ThreadPullRequestLink } from "@harpia/contracts";
+import { splitsSurrogatePair } from "@harpia/shared/assistantCitations";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
   type PullRequestListLine,
-} from "@t3tools/source-control-core/shared/threadPullRequests";
+} from "@harpia/source-control-core/shared/threadPullRequests";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 export {
   threadPullRequestSearchTerms,
   visibleThreadPullRequests,
-} from "@t3tools/shared/threadPullRequests";
+} from "@harpia/shared/threadPullRequests";
 export {
   pullRequestListLines,
   type PullRequestListLine,
   type ThreadCurrentPullRequest,
   type ThreadPullRequestBadge,
   type ThreadPullRequestChain,
-} from "@t3tools/source-control-core/shared/threadPullRequests";
+} from "@harpia/source-control-core/shared/threadPullRequests";
 
 export const {
   normalizeThreadPullRequestKey,

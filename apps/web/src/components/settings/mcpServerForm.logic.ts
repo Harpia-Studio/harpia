@@ -3,7 +3,7 @@ import {
   type McpServerConfig,
   type McpServerTransport,
   type McpServerVariable,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Schema from "effect/Schema";
 
 import { isWebUrl } from "../../browser/webUrl";

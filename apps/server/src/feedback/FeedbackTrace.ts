@@ -1,4 +1,4 @@
-import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "@harpia/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { FEEDBACK_TRACE_TURNS, type FeedbackTrace, resolveT3ToolName } from "./FeedbackReport.ts";
@@ -31,13 +31,13 @@ type Entry = FeedbackTrace["entries"][number];
 
 const toolName = (
   item: OrchestrationV2TurnItem,
-  t3Tools: ReadonlyArray<string>,
+  harpiaTools: ReadonlyArray<string>,
   namesBuiltIns: boolean,
 ): string => {
   if (item.type === "command_execution") return "shell";
   if (item.type !== "dynamic_tool") return item.type;
   const name = item.toolName ?? "";
-  const t3 = resolveT3ToolName(name, t3Tools);
+  const t3 = resolveT3ToolName(name, harpiaTools);
   if (t3 !== undefined) return t3;
   return namesBuiltIns &&
     item.toolSource?.kind !== "integration" &&
@@ -72,7 +72,7 @@ export const buildFeedbackTrace = (input: {
   readonly turns: number;
   readonly withText: boolean;
   readonly sensitive: ReadonlyArray<string>;
-  readonly t3Tools: ReadonlyArray<string>;
+  readonly harpiaTools: ReadonlyArray<string>;
   readonly driverOf: (run: OrchestrationV2Run) => string | undefined;
   readonly submittingRunId: OrchestrationV2Run["id"];
 }): FeedbackTrace => {
@@ -88,7 +88,7 @@ export const buildFeedbackTrace = (input: {
     item.runId === input.submittingRunId &&
     item.type === "dynamic_tool" &&
     outcome(item) === "unfinished" &&
-    resolveT3ToolName(item.toolName ?? "", input.t3Tools) === "t3_feedback";
+    resolveT3ToolName(item.toolName ?? "", input.harpiaTools) === "t3_feedback";
   // Asked for more turns than the window holds, in a thread long enough to have them.
   let truncated = input.turns > window && started.length >= window;
   const entries = input.items
@@ -119,7 +119,11 @@ export const buildFeedbackTrace = (input: {
       return {
         turn,
         type: "tool",
-        tool: toolName(item, input.t3Tools, NAMES_BUILT_IN_TOOLS.has(input.driverOf(run) ?? "")),
+        tool: toolName(
+          item,
+          input.harpiaTools,
+          NAMES_BUILT_IN_TOOLS.has(input.driverOf(run) ?? ""),
+        ),
         outcome: outcome(item),
         ...(started !== null && completed !== null
           ? {

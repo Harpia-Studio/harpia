@@ -1,5 +1,5 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import type { ProviderDriverKind } from "@harpia/contracts";
+import { resolveModelShortName } from "@harpia/client-runtime/provider-clients";
 
 export type ModelEsque = {
   slug: string;

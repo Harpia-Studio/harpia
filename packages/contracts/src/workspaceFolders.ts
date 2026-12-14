@@ -14,7 +14,7 @@ export const WorkspaceFolder = Schema.Struct({
   discovered: Schema.optional(Schema.Boolean),
   /** False for a `git` folder with no commit yet, which a worktree has nothing to check out of. */
   hasCommits: Schema.optional(Schema.Boolean),
-  /** True when the project's `t3.json` lists this folder in `defaultWorktreeRepositories`. */
+  /** True when the project's `harpia.json` lists this folder in `defaultWorktreeRepositories`. */
   defaultSelected: Schema.optional(Schema.Boolean),
 });
 export type WorkspaceFolder = typeof WorkspaceFolder.Type;
@@ -127,7 +127,7 @@ export type WorkspaceRemoveTaskFolderRepositoryInput =
 export const WorktreeLayoutCommandKind = Schema.Literals(["create", "remove"]);
 export type WorktreeLayoutCommandKind = typeof WorktreeLayoutCommandKind.Type;
 
-/** One of a project's `worktreeLayout` commands, as its `t3.json` holds it now. */
+/** One of a project's `worktreeLayout` commands, as its `harpia.json` holds it now. */
 export const WorktreeLayoutCommand = Schema.Struct({
   kind: WorktreeLayoutCommandKind,
   command: Schema.String,

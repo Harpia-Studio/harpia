@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/source-control-definitions",
+  "name": "@harpia/source-control-definitions",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,14 +9,14 @@
     }
   },
   "dependencies": {
-    "@t3tools/source-control-azure-devops": "workspace:*",
-    "@t3tools/source-control-bitbucket": "workspace:*",
-    "@t3tools/source-control-core": "workspace:*",
-    "@t3tools/source-control-cursor-origin": "workspace:*",
-    "@t3tools/source-control-forgejo": "workspace:*",
-    "@t3tools/source-control-gitcafe": "workspace:*",
-    "@t3tools/source-control-github": "workspace:*",
-    "@t3tools/source-control-gitlab": "workspace:*",
-    "@t3tools/source-control-tanstack-source": "workspace:*"
+    "@harpia/source-control-azure-devops": "workspace:*",
+    "@harpia/source-control-bitbucket": "workspace:*",
+    "@harpia/source-control-core": "workspace:*",
+    "@harpia/source-control-cursor-origin": "workspace:*",
+    "@harpia/source-control-forgejo": "workspace:*",
+    "@harpia/source-control-gitcafe": "workspace:*",
+    "@harpia/source-control-github": "workspace:*",
+    "@harpia/source-control-gitlab": "workspace:*",
+    "@harpia/source-control-tanstack-source": "workspace:*"
   }
 }

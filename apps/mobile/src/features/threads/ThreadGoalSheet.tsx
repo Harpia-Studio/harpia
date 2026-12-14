@@ -1,4 +1,4 @@
-import type { ProviderGoalPresentation } from "@t3tools/client-runtime/state/thread-execution";
+import type { ProviderGoalPresentation } from "@harpia/client-runtime/state/thread-execution";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 

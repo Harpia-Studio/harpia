@@ -1,8 +1,8 @@
 Pod::Spec.new do |s|
   s.name = 'T3VoiceTranscription'
   s.version = '1.0.0'
-  s.summary = 'Local recording conversion for T3 Code dictation.'
-  s.author = 'T3 Tools'
+  s.summary = 'Local recording conversion for Harpia dictation.'
+  s.author = 'Harpia Studio'
   s.homepage = 'https://t3tools.com'
   s.platform = :ios, '18.0'
   s.source = { :path => '.' }

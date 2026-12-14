@@ -9,7 +9,7 @@ import {
   VaultRunCliInput,
   VaultRunCommandResult,
   VaultRunWithSecretsInput,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 
@@ -25,7 +25,7 @@ const dependencies = [
 
 const VaultToolFailure = Schema.Union([VaultOperationError, OrchestratorMcpFailure]);
 
-const VaultStatusTool = Tool.make("t3_vault_status", {
+const VaultStatusTool = Tool.make("harpia_vault_status", {
   description:
     "List scoped vault env secret names, API keys, CLI profiles, Secret Shield mode, and Managed Sudo state for this thread. Never returns secret values.",
   success: VaultMcpStatusResult,
@@ -33,14 +33,14 @@ const VaultStatusTool = Tool.make("t3_vault_status", {
   failureMode: "return",
   dependencies,
 })
-  .annotate(Tool.Title, "Inspect T3 Vault status")
+  .annotate(Tool.Title, "Inspect Harpia Vault status")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const VaultRunCliTool = Tool.make("t3_vault_run_cli", {
+const VaultRunCliTool = Tool.make("harpia_vault_run_cli", {
   description:
     "Run a configured CLI Vault profile with sealed credentials injected only into the child process and output scrubbed.",
   parameters: VaultRunCliInput,
@@ -56,7 +56,7 @@ const VaultRunCliTool = Tool.make("t3_vault_run_cli", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const VaultHttpTool = Tool.make("t3_vault_http", {
+const VaultHttpTool = Tool.make("harpia_vault_http", {
   description:
     "Send an HTTP request through the T3 API Keys Gateway. The server injects auth for allowed hosts without exposing keys and scrubs the response.",
   parameters: VaultExecuteHttpInput,
@@ -72,7 +72,7 @@ const VaultHttpTool = Tool.make("t3_vault_http", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const VaultRunWithSecretsTool = Tool.make("t3_vault_run_with_secrets", {
+const VaultRunWithSecretsTool = Tool.make("harpia_vault_run_with_secrets", {
   description:
     "Run a command with this thread's scoped vault env vars injected only into the child process and stdout/stderr scrubbed.",
   parameters: VaultRunWithSecretsInput,
@@ -88,7 +88,7 @@ const VaultRunWithSecretsTool = Tool.make("t3_vault_run_with_secrets", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const VaultSudoTool = Tool.make("t3_vault_sudo", {
+const VaultSudoTool = Tool.make("harpia_vault_sudo", {
   description:
     "Run a non-destructive command through Managed Sudo when enabled and unlocked in Settings -> Secrets.",
   parameters: VaultExecuteSudoInput,

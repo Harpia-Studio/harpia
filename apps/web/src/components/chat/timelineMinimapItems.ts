@@ -2,13 +2,13 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
   splitsSurrogatePair,
-} from "@t3tools/shared/assistantCitations";
-import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+} from "@harpia/shared/assistantCitations";
+import { GITHUB_ALERT_MARKER } from "@harpia/shared/markdownGithubAlerts";
+import { parseThreadLinkHref } from "@harpia/shared/threadLinks";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+} from "@harpia/shared/composerContextReferences";
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";

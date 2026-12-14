@@ -1,18 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  makeQueuedRunEditStore,
-  makeQueuedRunsAtom,
-} from "@t3tools/client-runtime/queued-run-edit";
-import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import { makeQueuedRunEditStore, makeQueuedRunsAtom } from "@harpia/client-runtime/queued-run-edit";
+import { resumeThread } from "@harpia/client-runtime/state/resume-thread";
+import { runAtomCommand } from "@harpia/client-runtime/state/runtime";
+import { threadRuntimeIsActive } from "@harpia/client-runtime/state/shell";
 import {
   canResumeThread,
   deriveResumableRunId,
   deriveThreadRuntime,
   threadRuntimeHasInterruptibleRun,
-} from "@t3tools/client-runtime/state/thread-execution";
-import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
+} from "@harpia/client-runtime/state/thread-execution";
+import { runStopRequested } from "@harpia/client-runtime/state/thread-workflows";
 import {
   type ChatAttachment,
   type ComposerContextRecord,
@@ -23,9 +20,9 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { trimMessageText } from "@t3tools/shared/model";
+} from "@harpia/contracts";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@harpia/shared/composerContextReferences";
+import { trimMessageText } from "@harpia/shared/model";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 

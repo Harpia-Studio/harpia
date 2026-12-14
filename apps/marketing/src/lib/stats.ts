@@ -2,9 +2,9 @@ const formatStars = (stars: number) =>
   stars < 1000 ? String(stars) : `${Math.floor(stars / 1000)}k+`;
 
 // Runs at build time, so each deploy picks up the current count.
-// Release builds pass T3CODE_GITHUB_STARS because Vercel's shared IPs get rate limited.
+// Release builds pass HARPIA_GITHUB_STARS because Vercel's shared IPs get rate limited.
 async function fetchGithubStars(): Promise<string> {
-  const releaseStars = Number(process.env.T3CODE_GITHUB_STARS);
+  const releaseStars = Number(process.env.HARPIA_GITHUB_STARS);
   if (Number.isInteger(releaseStars) && releaseStars > 0) return formatStars(releaseStars);
   const token = process.env.GITHUB_TOKEN;
   try {

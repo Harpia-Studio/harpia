@@ -9,7 +9,7 @@ import {
   type ClientSettings,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -147,7 +147,7 @@ vi.mock("../state/server", () => ({
   },
 }));
 vi.mock("../state/session", async () => {
-  const { sessionGrantsScope } = await import("@t3tools/contracts");
+  const { sessionGrantsScope } = await import("@harpia/contracts");
   return {
     environmentSession: {
       sessionStateAtom: (environmentId: EnvironmentId) => getSessionAtom(environmentId),
@@ -196,7 +196,7 @@ vi.mock("../hooks/useSettings", () => ({
   },
 }));
 vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: sourceControlCommands }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@harpia/client-runtime/state/runtime", () => ({
   runAtomCommand: async (
     _registry: unknown,
     command: unknown,
@@ -231,7 +231,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 
 const environmentId = EnvironmentId.make("environment-1");
 const IDLE_MS = 30_000;
-const DISMISSED_KEY = "t3code:github-star-prompt:dismissed";
+const DISMISSED_KEY = "harpia:github-star-prompt:dismissed";
 
 function setEnvironment(id: EnvironmentId, state: Partial<MockEnvState> = {}) {
   const next: MockEnvState = {
@@ -324,7 +324,7 @@ function setup({
   clientSettingsState.listeners.clear();
   clientSettingsState.hydrationListeners.clear();
 
-  const store = new Map<string, string>([["t3code:github-star-prompt:sent", String(sent)]]);
+  const store = new Map<string, string>([["harpia:github-star-prompt:sent", String(sent)]]);
   if (localDismissed) store.set(DISMISSED_KEY, "true");
   vi.stubGlobal("document", {
     hasFocus: () => page.focused,

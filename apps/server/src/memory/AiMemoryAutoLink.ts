@@ -1,4 +1,4 @@
-import type { AiMemoryLinkSource, AiMemoryRepoLink } from "@t3tools/contracts";
+import type { AiMemoryLinkSource, AiMemoryRepoLink } from "@harpia/contracts";
 
 export interface ParsedAiMemoryToml {
   readonly workspace: string | null;

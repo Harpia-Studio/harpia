@@ -1,9 +1,9 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@harpia/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -11,11 +11,11 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("failed-checkout", {
-      "t3.json": JSON.stringify({ worktreeSparsePatternsPath: "missing-patterns.txt" }),
+      "harpia.json": JSON.stringify({ worktreeSparsePatternsPath: "missing-patterns.txt" }),
     });
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(HARPIA_HOME, app.baseUrl);
         yield* client.subscribeServerConfig({}).pipe(
           Stream.filter((event) => {
             const providers =
@@ -35,7 +35,7 @@ test(
       }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
     );
     const { stdout } = await runPromise(
-      makeState(T3_HOME).cli(
+      makeState(HARPIA_HOME).cli(
         [
           "thread",
           "start",
@@ -56,7 +56,7 @@ test(
     const thread = JSON.parse(stdout) as { threadId: string };
     const snapshot = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(HARPIA_HOME, app.baseUrl);
         return yield* client
           .subscribeWorktreeSetup({ threadId: ThreadId.make(thread.threadId) })
           .pipe(Stream.runHead);

@@ -3,10 +3,10 @@ import { StackActions, useIsFocused, useNavigation } from "@react-navigation/nat
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
-import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+} from "@harpia/client-runtime/state/runtime";
+import { environmentTurnedOff } from "@harpia/client-runtime/state/connections";
+import { threadAwaitsAdoption } from "@harpia/client-runtime/state/peerLinks";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
@@ -122,7 +122,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     followTried.add(moved.environmentId);
     void connection.connect();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a move the server reports takes the screen to the thread it continues as, pairing over the network first
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- a move the server reports takes the screen to the thread it continues as, pairing over the network first
   useEffect(() => {
     if (movedId !== undefined) follow(connectedThere, screenFocused, turnedOff);
   }, [movedId, connectedThere, screenFocused, turnedOff]);

@@ -47,7 +47,7 @@ import {
   type VaultUpsertApiKeyInput,
   type VaultUpsertCliProfileInput,
   type VaultUpsertSecretInput,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -589,7 +589,7 @@ export class VaultService extends Context.Service<
     /** Resolves a `vault://<name>` or `vault://<scope>/<name>` reference for SecretResolver. */
     readonly resolveReference: (reference: string) => Effect.Effect<string | undefined>;
   }
->()("t3/vault/VaultService") {}
+>()("harpia/vault/VaultService") {}
 
 const make = Effect.gen(function* () {
   const secretStore = yield* ServerSecretStore.ServerSecretStore;

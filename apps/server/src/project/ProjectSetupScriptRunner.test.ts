@@ -10,8 +10,8 @@ import {
   type TerminalEvent,
   type TerminalOpenInput,
   type TerminalSessionSnapshot,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@harpia/contracts";
+import * as HostProcess from "@harpia/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -223,7 +223,7 @@ describe("ProjectSetupScriptRunner", () => {
       yield* runner.runForThread({
         threadId: "thread-1",
         worktreePath: "/worktrees/workspace/feat-multi-root",
-        extraEnv: { T3CODE_WORKTREE_ADDED_REPO: "frontend" },
+        extraEnv: { HARPIA_WORKTREE_ADDED_REPO: "frontend" },
         project: {
           id: ProjectId.make("project-1"),
           workspaceRoot: "/workspace",
@@ -240,13 +240,13 @@ describe("ProjectSetupScriptRunner", () => {
       });
       const env = openedEnvs[0];
       assert.isDefined(env);
-      assert.equal(env?.T3CODE_PROJECT_ROOT, "/workspace");
-      assert.equal(env?.T3CODE_WORKTREE_PATH, "/worktrees/workspace/feat-multi-root");
-      assert.equal(env?.T3CODE_WORKTREE_ROOT, "/worktrees/workspace/feat-multi-root");
-      assert.equal(env?.T3CODE_WORKTREE_BRANCH, "feat/multi-root");
-      assert.equal(env?.T3CODE_WORKTREE_ADDED_REPO, "frontend");
+      assert.equal(env?.HARPIA_PROJECT_ROOT, "/workspace");
+      assert.equal(env?.HARPIA_WORKTREE_PATH, "/worktrees/workspace/feat-multi-root");
+      assert.equal(env?.HARPIA_WORKTREE_ROOT, "/worktrees/workspace/feat-multi-root");
+      assert.equal(env?.HARPIA_WORKTREE_BRANCH, "feat/multi-root");
+      assert.equal(env?.HARPIA_WORKTREE_ADDED_REPO, "frontend");
       assert.equal(
-        env?.T3CODE_WORKTREE_REPOS,
+        env?.HARPIA_WORKTREE_REPOS,
         JSON.stringify([
           {
             name: "backend",

@@ -5,7 +5,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderReplayTranscript,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,8 +13,8 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
+import { checkpointWorkspace } from "@harpia/provider-testing/replayWorkspace";
 import {
   AcpRegistryOrchestratorReplayHarness,
   layerAcpRegistryProviderAdapterRegistryReplay,
@@ -28,7 +28,7 @@ import {
   readReplayFixtureTranscript,
   runReplayFixture,
 } from "./ProviderReplayFixtures.ts";
-import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
+import { makeProviderReplayGate } from "@harpia/provider-testing/replayGate";
 import { layerProviderReplay, layerWithRegistry } from "./ProviderReplayHarness.ts";
 import { materializeReplayTranscriptRuntimeInstructions } from "./ReplayRuntimeInstructions.ts";
 

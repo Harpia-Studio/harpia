@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import type { ScopedThreadRef } from "@harpia/contracts";
+import { isFileQuoteReviewComment } from "@harpia/shared/reviewCommentFormat";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 

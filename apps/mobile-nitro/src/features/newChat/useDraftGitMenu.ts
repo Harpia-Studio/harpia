@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { runAtomCommand } from "@harpia/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@harpia/client-runtime/state/shell";
 import {
   requiresDefaultBranchConfirmation,
   resolveQuickAction,
   vcsActionLabelText,
-} from "@t3tools/client-runtime/state/vcs";
-import { AuthSourceControlWriteScope, type VcsStatusResult } from "@t3tools/contracts";
+} from "@harpia/client-runtime/state/vcs";
+import { AuthSourceControlWriteScope, type VcsStatusResult } from "@harpia/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";

@@ -17,7 +17,7 @@ import {
   type AiMemorySnapshot,
   type AiMemoryUpdateConfigInput,
   SecretReference,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -33,7 +33,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@harpia/secret-provider-core/server/SecretResolver";
 import { resolveRepoLink } from "./AiMemoryAutoLink.ts";
 
 const STORE_KEY = "ai-memory-v1";
@@ -41,7 +41,7 @@ const TOOL_TIMEOUT = Duration.seconds(15);
 const MAX_MULTI_ROOT_SCAN = 32;
 const SKIPPED_DIRS = new Set([
   ".git",
-  ".t3",
+  ".harpia",
   "node_modules",
   "dist",
   "build",
@@ -221,7 +221,7 @@ export interface AiMemoryServiceShape {
 }
 
 export class AiMemoryService extends Context.Service<AiMemoryService, AiMemoryServiceShape>()(
-  "t3/memory/AiMemoryService",
+  "harpia/memory/AiMemoryService",
 ) {}
 
 const make = Effect.gen(function* () {

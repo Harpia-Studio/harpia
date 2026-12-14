@@ -2,11 +2,11 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@harpia/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { APP_DIR, T3_HOME } from "../e2e.config.ts";
+import { APP_DIR, HARPIA_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const prompt = { kind: "request", method: "session/prompt" };
@@ -61,7 +61,7 @@ test(
     const instanceId = ProviderInstanceId.make("devReplay");
     const original = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
         const settings = yield* client["server.getSettings"]({});
         const instance = settings.providerInstances[instanceId];
         if (instance === undefined) throw new Error("Replay provider is missing");
@@ -71,7 +71,7 @@ test(
     const setReplay = (instance: typeof original) =>
       runPromise(
         Effect.gen(function* () {
-          const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+          const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
           yield* client["server.updateSettings"]({
             patch: {},
             providerInstanceMutation: { operation: "upsert", instanceId, instance },

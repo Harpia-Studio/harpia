@@ -1,10 +1,10 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { AuthClientPresentationMetadata, EnvironmentId } from "@t3tools/contracts";
+} from "@harpia/client-runtime/state/runtime";
+import type { AuthClientPresentationMetadata, EnvironmentId } from "@harpia/contracts";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
@@ -25,8 +25,8 @@ function nitroClientMetadata(): AuthClientPresentationMetadata {
   const osMajorVersion = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
   const deviceModel = build.deviceName.trim();
   return {
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
-    label: "T3 Code Mobile",
+    // oxlint-disable-next-line harpia/no-untranslated-copy -- product name
+    label: "Harpia Mobile",
     deviceType: "mobile",
     ...(Platform.OS === "ios"
       ? { os: "iOS" as const }

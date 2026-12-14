@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@harpia/contracts";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
@@ -323,7 +323,7 @@ describe("buildThreadActionItems", () => {
   });
 });
 
-it.each(["#10839", "https://github.com/pingdotgg/t3code/pull/10839"])(
+it.each(["#10839", "https://github.com/pingdotgg/harpia/pull/10839"])(
   "finds linked threads from PR query %s",
   (query) => {
     const items = buildThreadActionItems({
@@ -335,7 +335,7 @@ it.each(["#10839", "https://github.com/pingdotgg/t3code/pull/10839"])(
               host: "github.com",
               repository: "pingdotgg/t3code",
               number: 10839,
-              url: "https://github.com/pingdotgg/t3code/pull/10839",
+              url: "https://github.com/pingdotgg/harpia/pull/10839",
               source: "manual",
               linkedAt: "2026-09-08T00:00:00Z",
               snapshot: null,

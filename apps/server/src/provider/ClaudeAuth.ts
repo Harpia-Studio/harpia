@@ -2,12 +2,12 @@ import {
   type ProviderAuthMethod,
   type ProviderInstanceId,
   ProviderSetupError,
-} from "@t3tools/contracts";
-import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
-import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@harpia/contracts";
+import type { ProviderAuthController } from "@harpia/provider-core/server/auth";
+import { collectUint8StreamText } from "@harpia/provider-core/server/collectStreamText";
+import * as ProviderAuthFlow from "@harpia/provider-core/server/providerAuthFlow";
+import * as HostProcess from "@harpia/shared/HostProcess";
+import { resolveSpawnCommand } from "@harpia/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,7 +23,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 /**
  * Sign-in runs the unmodified `claude auth login` and only passes the one-time code from claude.ai
- * to its stdin. T3 Code never reads, stores, or sends Claude's credentials: success is the CLI's
+ * to its stdin. Harpia never reads, stores, or sends Claude's credentials: success is the CLI's
  * exit code plus `claude auth status`.
  */
 const CLAUDE_AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [

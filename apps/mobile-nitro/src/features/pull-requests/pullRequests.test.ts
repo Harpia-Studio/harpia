@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
-} from "@t3tools/client-runtime/pull-request-list";
+} from "@harpia/client-runtime/pull-request-list";
 import {
   EnvironmentId,
   ProjectId,
@@ -11,7 +11,7 @@ import {
   type PullRequestListEntry,
   type PullRequestListResult,
   SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { mFallback } from "gt-i18n";
 
 import {

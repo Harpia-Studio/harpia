@@ -14,11 +14,11 @@
       (() => {
         const LIGHT_BACKGROUND = "#ffffff";
         const DARK_BACKGROUND = "#000000";
-        const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
-        const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
-        const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
-        const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
-        const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
+        const CUSTOM_THEMES_STORAGE_KEY = "harpia:themes:v1";
+        const ENVIRONMENT_THEMES_STORAGE_KEY = "harpia:environment-themes:v1";
+        const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "harpia:theme-follow-system";
+        const THEME_APPEARANCE_MODE_STORAGE_KEY = "harpia:theme-appearance-mode";
+        const THEME_HALVES_STORAGE_KEY = "harpia:theme-halves:v1";
         const SPLASH_COLORS = {
           light: {
             background: "#ffffff",
@@ -219,7 +219,7 @@
         };
 
         try {
-          const storedTheme = window.localStorage.getItem("t3code:theme");
+          const storedTheme = window.localStorage.getItem("harpia:theme");
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           const LEGACY_THEME_IDS = {
             "t3-chat-dark": "t3-chat",
@@ -709,9 +709,12 @@
           if (!migrationLabel.isConnected) return;
           try {
             const progress = await readMigrationProgress();
-            migrationLabel.textContent = progress
+            const text = progress
               ? `Upgrading database (${progress.current} of ${progress.total})`
               : "";
+            migrationLabel.textContent = text;
+            const splashStatus = document.querySelector("#harpia-boot-splash .hb-status");
+            if (splashStatus && text) splashStatus.textContent = text;
           } catch {
             migrationLabel.textContent = "";
           }

@@ -1,4 +1,4 @@
-import { createWakaTimeEnvironmentAtoms } from "@t3tools/client-runtime/state/wakatime";
+import { createWakaTimeEnvironmentAtoms } from "@harpia/client-runtime/state/wakatime";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 

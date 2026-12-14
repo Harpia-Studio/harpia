@@ -1,8 +1,5 @@
-import {
-  PULL_REQUEST_CHANGE_BATCH_LIMIT,
-  type PullRequestLabelCandidate,
-} from "@t3tools/contracts";
-import { foldSearchText } from "@t3tools/shared/path";
+import { PULL_REQUEST_CHANGE_BATCH_LIMIT, type PullRequestLabelCandidate } from "@harpia/contracts";
+import { foldSearchText } from "@harpia/shared/path";
 
 /** Picks that differ from the host, keyed by candidate. Nothing is sent until the picker closes. */
 export type SelectionDraft<T> = ReadonlyMap<

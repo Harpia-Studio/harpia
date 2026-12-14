@@ -1,8 +1,8 @@
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-} from "@t3tools/contracts";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+} from "@harpia/contracts";
+import { expandAssistantCitationsForProvider } from "@harpia/shared/assistantCitations";
 
 export function assistantCitationDraftWithinLimit(text: string): boolean {
   return (

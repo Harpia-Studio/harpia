@@ -1,5 +1,5 @@
-import { hostRequestCode } from "@t3tools/shared/hostRequest";
-import * as RelayClient from "@t3tools/shared/relayClient";
+import { hostRequestCode } from "@harpia/shared/hostRequest";
+import * as RelayClient from "@harpia/shared/relayClient";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,7 +18,7 @@ import { resolveHostCliHint } from "./invocation.ts";
 import * as CliService from "./service.ts";
 
 const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
-const ALREADY_LINKED = "This machine is already linked to T3 Connect. Nothing changed.";
+const ALREADY_LINKED = "This machine is already linked to Harpia Connect. Nothing changed.";
 const ALREADY_LINKED_JSON = JSON.stringify({ status: "already_linked", message: ALREADY_LINKED });
 
 const jsonFlag = Flag.Boolean("json").pipe(
@@ -94,7 +94,7 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
   readonly address: string;
   readonly json: boolean;
 }) {
-  if (!hasCloudPublicConfig) return yield* fail("T3 Connect is unavailable in this build.");
+  if (!hasCloudPublicConfig) return yield* fail("Harpia Connect is unavailable in this build.");
   yield* requireConnectAllowed;
   const address = flags.address.trim();
   if (!ADDRESS_PATTERN.test(address)) return yield* fail("Enter a valid email address.");
@@ -132,7 +132,7 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
           `  Verification code  ${codeOf(record)}`,
           `  Expires            ${record.expiresAt}`,
           "",
-          "On a device signed in to that account, open T3 Connect, check that the code matches, and add the machine.",
+          "On a device signed in to that account, open Harpia Connect, check that the code matches, and add the machine.",
           "It connects by itself after approval, even after a restart. This command can exit now.",
           service,
           `Check: \`${statusCommand}\``,
@@ -143,7 +143,7 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
 const requireRecord = HostEnrollment.readLocalHostRequest.pipe(
   Effect.filterOrElse(
     (record): record is HostEnrollment.LocalHostRequest => record !== null,
-    () => fail("No T3 Connect request on this machine."),
+    () => fail("No Harpia Connect request on this machine."),
   ),
 );
 
@@ -158,7 +158,7 @@ const describeStatus = (record: HostEnrollment.LocalHostRequest) => {
         ? `Approved. Linking failed and will retry: ${record.lastError}`
         : "Approved. Linking now.";
     case "linked":
-      return "Linked. This machine is on T3 Connect.";
+      return "Linked. This machine is on Harpia Connect.";
     case "cancelled":
       return record.lastError ? `Cancelled. ${record.lastError}` : "Cancelled.";
     case "rejected":
@@ -174,7 +174,7 @@ const requestStatusCommand = Command.make("status", {
   ...projectLocationFlags,
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("Show this machine's T3 Connect request."),
+  Command.withDescription("Show this machine's Harpia Connect request."),
   Command.withHandler((flags) =>
     runCloudCommand(
       flags,
@@ -189,7 +189,7 @@ const requestStatusCommand = Command.make("status", {
           flags.json
             ? toJson(record)
             : [
-                `T3 Connect request for ${record.maskedAddress}`,
+                `Harpia Connect request for ${record.maskedAddress}`,
                 `  Status             ${describeStatus(record)}`,
                 `  Verification code  ${codeOf(record)}`,
                 `  Expires            ${record.expiresAt}`,
@@ -205,7 +205,7 @@ const requestCancelCommand = Command.make("cancel", {
   ...projectLocationFlags,
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("Cancel this machine's T3 Connect request."),
+  Command.withDescription("Cancel this machine's Harpia Connect request."),
   Command.withHandler((flags) =>
     runCloudCommand(
       flags,

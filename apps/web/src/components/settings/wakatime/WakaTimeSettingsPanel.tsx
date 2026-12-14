@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, WakaTimeAuthMode, WakaTimeRelayProject } from "@t3tools/contracts";
+import type { EnvironmentId, WakaTimeAuthMode, WakaTimeRelayProject } from "@harpia/contracts";
 import { T, useGT } from "gt-react";
 import { ClockIcon, PlugZapIcon, RefreshCwIcon, SendIcon } from "lucide-react";
 import { useState } from "react";

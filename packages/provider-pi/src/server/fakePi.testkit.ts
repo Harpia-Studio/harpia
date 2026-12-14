@@ -1,6 +1,6 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ProviderInstanceId } from "@harpia/contracts";
+import * as ProviderContinuationRequests from "@harpia/provider-core/server/ProviderContinuationRequests";
+import * as HostProcess from "@harpia/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

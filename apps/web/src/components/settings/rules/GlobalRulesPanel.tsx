@@ -3,7 +3,7 @@ import type {
   EnvironmentId,
   GlobalRulesTargetId,
   GlobalRulesTargetStatus,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { T, useGT } from "gt-react";
 import { RefreshCwIcon, RotateCcwIcon, SaveIcon, UploadCloudIcon } from "lucide-react";
 import { useState } from "react";
@@ -27,7 +27,7 @@ import { toastManager } from "../../ui/toast";
 import { SettingsRow, SettingsSection } from "../settingsLayout";
 import { useSearchableSetting } from "../settingsSearch";
 
-const DRAFT_STORAGE_PREFIX = "t3code:global-rules-draft:";
+const DRAFT_STORAGE_PREFIX = "harpia:global-rules-draft:";
 
 function readStoredDraft(environmentId: EnvironmentId): string | null {
   try {

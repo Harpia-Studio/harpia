@@ -5,8 +5,8 @@ import {
   patchPullRequestListEntries,
   pullRequestPendingEditsAtom,
   withObservedPullRequestMergeability,
-} from "@t3tools/client-runtime/state/pull-requests";
-import type { EnvironmentId, PullRequestListInput, PullRequestRef } from "@t3tools/contracts";
+} from "@harpia/client-runtime/state/pull-requests";
+import type { EnvironmentId, PullRequestListInput, PullRequestRef } from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";

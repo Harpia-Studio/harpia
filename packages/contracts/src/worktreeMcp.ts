@@ -102,7 +102,7 @@ export const WorktreeMcpStatusResult = Schema.Struct({
   branch: Schema.NullOr(GitRefName),
   projectWorkspaceRoot: TrimmedNonEmptyString,
   defaultStartFromOrigin: Schema.Boolean.annotate({
-    description: "`startFromOrigin` default for `t3_worktree_handoff`.",
+    description: "`startFromOrigin` default for `harpia_worktree_handoff`.",
   }),
   repositories: Schema.optional(
     Schema.Array(WorktreeMcpRepositoryInfo).annotate({
@@ -112,7 +112,7 @@ export const WorktreeMcpStatusResult = Schema.Struct({
   availableRepositories: Schema.optional(
     Schema.Array(WorktreeMcpAvailableRepositoryInfo).annotate({
       description:
-        "Tracked Git repositories in this project that can be passed to `t3_worktree_handoff` or `t3_worktree_add_repo`.",
+        "Tracked Git repositories in this project that can be passed to `harpia_worktree_handoff` or `harpia_worktree_add_repo`.",
     }),
   ),
 });

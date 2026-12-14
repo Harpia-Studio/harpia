@@ -1,5 +1,5 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import { ProjectId, type VcsStatusResult } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@harpia/contracts";
+import { ProjectId, type VcsStatusResult } from "@harpia/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
@@ -21,7 +21,7 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
     pr: {
       number: 42,
       title: "PR branch",
-      url: "https://github.com/pingdotgg/t3code/pull/42",
+      url: "https://github.com/pingdotgg/harpia/pull/42",
       baseRef: "main",
       headRef: "feature/current",
       state: "open",
@@ -34,7 +34,7 @@ function mergedFeaturePr(): NonNullable<VcsStatusResult["pr"]> {
   return {
     number: 42,
     title: "Feature PR",
-    url: "https://github.com/pingdotgg/t3code/pull/42",
+    url: "https://github.com/pingdotgg/harpia/pull/42",
     baseRef: "main",
     headRef: "feature/current",
     state: "merged",
@@ -48,7 +48,7 @@ describe("resolveDisplayedThreadPr", () => {
     projectId: ProjectId.make("project-1"),
     repository: "pingdotgg/t3code",
     number: 42,
-    url: "https://github.com/pingdotgg/t3code/pull/42",
+    url: "https://github.com/pingdotgg/harpia/pull/42",
   };
   const provider = {
     kind: SourceControlProviderKind.make("github"),
@@ -109,7 +109,7 @@ describe("resolveDisplayedThreadPr", () => {
     const mainPr = {
       number: 99,
       title: "Unrelated main PR",
-      url: "https://github.com/pingdotgg/t3code/pull/99",
+      url: "https://github.com/pingdotgg/harpia/pull/99",
       baseRef: "develop",
       headRef: "main",
       state: "merged" as const,

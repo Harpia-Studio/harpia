@@ -1,12 +1,12 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { ThreadPullRequestLink } from "@t3tools/contracts";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
+import type { ThreadPullRequestLink } from "@harpia/contracts";
+import { sourceControlClients } from "@harpia/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import {
   openFirstPullRequestListLines,
   threadPullRequestKeyOf,
   type PullRequestListLine,
-} from "@t3tools/client-runtime/thread-pull-requests";
+} from "@harpia/client-runtime/thread-pull-requests";
 import { useGT, useMessages, select, part, plural } from "gt-react-native";
 import { memo, useMemo } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";

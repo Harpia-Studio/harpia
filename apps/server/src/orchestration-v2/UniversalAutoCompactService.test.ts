@@ -4,7 +4,7 @@ import {
   ProviderInstanceId,
   resolveAutoCompactThresholdTokens,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { makeClaudeQueryOptions } from "./Adapters/ClaudeAdapterV2.ts";

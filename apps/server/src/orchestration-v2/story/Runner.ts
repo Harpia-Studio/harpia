@@ -7,8 +7,8 @@ import {
   ProjectId,
   ProviderInstanceId,
   type ThreadId,
-} from "@t3tools/contracts";
-import * as Quiescence from "@t3tools/shared/Quiescence";
+} from "@harpia/contracts";
+import * as Quiescence from "@harpia/shared/Quiescence";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

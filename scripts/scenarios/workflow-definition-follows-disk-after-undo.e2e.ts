@@ -3,17 +3,17 @@ import { afterEach, expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
-const FILE = `${T3_HOME}/workflows/notes.ts`;
+const FILE = `${HARPIA_HOME}/workflows/notes.ts`;
 let workflowsEnabled: boolean | undefined;
 afterEach(({ app }) =>
   runPromise(
     Effect.gen(function* () {
       yield* (yield* FileSystem.FileSystem).remove(FILE, { force: true });
       if (workflowsEnabled === undefined) return;
-      const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+      const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
       yield* client["server.updateSettings"]({ patch: { workflowsEnabled } });
       workflowsEnabled = undefined;
     }).pipe(Effect.scoped),
@@ -37,13 +37,13 @@ test(
       );
     await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) =>
-        fs.makeDirectory(`${T3_HOME}/workflows`, { recursive: true }),
+        fs.makeDirectory(`${HARPIA_HOME}/workflows`, { recursive: true }),
       ),
     );
     await write("Original notes");
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
         workflowsEnabled = (yield* client["server.getSettings"]({})).workflowsEnabled;
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
       }).pipe(Effect.scoped),

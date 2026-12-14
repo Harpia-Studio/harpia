@@ -6,7 +6,7 @@ import {
   type VaultSecretKind,
   type VaultSecretMetadata,
   VaultSecretName,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, Var } from "gt-react";
 import { CopyIcon, EyeIcon, EyeOffIcon, PlusIcon, Trash2Icon, UploadIcon } from "lucide-react";
@@ -403,7 +403,7 @@ function VaultSecretDialog({
               </Label>
               <Input
                 id="vault-secret-name"
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- Env variable identifier example.
+                // oxlint-disable-next-line harpia/no-untranslated-copy -- Env variable identifier example.
                 placeholder="DATABASE_URL"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
@@ -781,7 +781,7 @@ function VaultImportDotEnvDialog({
               <Textarea
                 id="vault-import-content"
                 rows={7}
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- Dotenv syntax example.
+                // oxlint-disable-next-line harpia/no-untranslated-copy -- Dotenv syntax example.
                 placeholder={"DATABASE_URL=postgres://...\nSTRIPE_SECRET_KEY=sk_live_..."}
                 value={content}
                 onChange={(event) => setContent(event.target.value)}

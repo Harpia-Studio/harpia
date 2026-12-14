@@ -2,7 +2,7 @@ import {
   READ_ALOUD_LEVEL_INTERVAL_MS,
   readAloudLevel,
   smoothReadAloudLevel,
-} from "@t3tools/shared/read-aloud";
+} from "@harpia/shared/read-aloud";
 
 const SAMPLES = 1024;
 

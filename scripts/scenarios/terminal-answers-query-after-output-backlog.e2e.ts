@@ -1,12 +1,12 @@
 /// <reference lib="dom" />
-import { DEFAULT_TERMINAL_ID, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_TERMINAL_ID, ThreadId } from "@harpia/contracts";
 import { expect } from "e2e";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { HARPIA_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const PROBE = String.raw`import { writeFileSync } from "node:fs";
@@ -47,7 +47,7 @@ test(
     const cwd = await t3.project("demo", { "probe.mjs": PROBE });
     const thread = await t3.thread({ project: cwd, title: "Terminal output", messages: ["hello"] });
     const terminal = { threadId: ThreadId.make(thread.threadId), terminalId: DEFAULT_TERMINAL_ID };
-    const connect = rpcClient(T3_HOME, app.baseUrl ?? "");
+    const connect = rpcClient(HARPIA_HOME, app.baseUrl ?? "");
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -58,7 +58,7 @@ test(
         );
         yield* fs.chmod(shell, 0o755);
         const client = yield* connect;
-        yield* client["terminal.open"]({ ...terminal, cwd, env: { T3CODE_TERMINAL_SHELL: shell } });
+        yield* client["terminal.open"]({ ...terminal, cwd, env: { HARPIA_TERMINAL_SHELL: shell } });
       }).pipe(Effect.scoped),
     );
 

@@ -4,7 +4,7 @@ import type {
   AiMemoryProviderKind,
   EnvironmentId,
   ProjectId,
-} from "@t3tools/contracts";
+} from "@harpia/contracts";
 import { T, useGT } from "gt-react";
 import { BrainIcon, PlugZapIcon, RefreshCwIcon, RotateCcwIcon } from "lucide-react";
 import { useState } from "react";

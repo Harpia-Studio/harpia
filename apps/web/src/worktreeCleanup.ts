@@ -1,4 +1,4 @@
-import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
+import { isSameOrInsideProjectPath } from "@harpia/shared/path";
 
 import type { Project, ThreadShell } from "./types";
 

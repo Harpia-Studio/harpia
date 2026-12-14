@@ -1,5 +1,5 @@
-import { parseGoalCommand } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { parseGoalCommand } from "@harpia/contracts";
+import { splitsSurrogatePair } from "@harpia/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import * as JsonSchema from "effect/JsonSchema";
 import * as Result from "effect/Result";

@@ -1,4 +1,4 @@
-import * as NetService from "@t3tools/shared/Net";
+import * as NetService from "@harpia/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -147,7 +147,7 @@ function layerPool(
           runningUnderArm64Translation: false,
         }).pipe(
           Layer.provide(
-            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ T3CODE_HOME: "/test-home" })),
+            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ HARPIA_HOME: "/test-home" })),
           ),
           Layer.orDie,
         ),

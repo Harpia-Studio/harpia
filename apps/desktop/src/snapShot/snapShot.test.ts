@@ -1,4 +1,4 @@
-import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+import { parseKeybindingShortcut } from "@harpia/shared/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

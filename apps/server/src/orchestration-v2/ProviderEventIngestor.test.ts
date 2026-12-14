@@ -11,8 +11,8 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2PlanArtifact,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+} from "@harpia/contracts";
+import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
