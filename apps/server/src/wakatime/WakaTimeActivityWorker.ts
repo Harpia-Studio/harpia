@@ -18,6 +18,11 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import { resolveWakaTimeTarget } from "./WakaTimeProjectResolver.ts";
+import {
+  type WakaTimeActiveProjectContext,
+  evaluateActivePriority,
+  resolvePriorityTier,
+} from "./WakaTimeRelay.ts";
 import * as WakaTimeService from "./WakaTimeService.ts";
 
 const SCHEDULER_TICK = Duration.seconds(30);
@@ -121,6 +126,7 @@ export const make = Effect.gen(function* () {
     yield* wakatime.recordHeartbeat({
       entity: target.entity,
       project: target.project,
+      ...(target.workspaceProject !== null ? { workspaceProject: target.workspaceProject } : {}),
       ...(target.projectRootCount !== null ? { projectRootCount: target.projectRootCount } : {}),
       ...(thread.branch === null ? {} : { branch: thread.branch }),
       ...(target.language === null ? {} : { language: target.language }),
@@ -130,26 +136,8 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const runPeriodicTick = Effect.fn("WakaTimeActivityWorker.runPeriodicTick")(function* () {
-    const snapshot = yield* wakatime.getSnapshot();
-    if (!snapshot.config.enabled) {
-      yield* wakatime.setActiveProjects([]);
-      return;
-    }
-
-    // 1. Always retry any queued offline heartbeats on every 30s tick.
-    if (snapshot.status.pendingQueueCount > 0) {
-      yield* wakatime
-        .flushQueue()
-        .pipe(
-          Effect.catch((cause) =>
-            Effect.logDebug("WakaTime periodic queue flush skipped", { cause }),
-          ),
-        );
-    }
-
-    // 2. Emit solid heartbeats for open, non-settled chats (and track active repo list).
-    if (snapshot.config.trackOpenChats) {
+  const collectActiveOpenChats = Effect.fn("WakaTimeActivityWorker.collectActiveOpenChats")(
+    function* () {
       const nowMs = yield* Clock.currentTimeMillis;
       const [activeThreads, allProjects] = yield* Effect.all([
         projections.listActiveThreads().pipe(Effect.orElseSucceed(() => [])),
@@ -172,8 +160,14 @@ export const make = Effect.gen(function* () {
         return true;
       });
 
-      const activeRepoNames: Array<string> = [];
-      const seenTargets = new Set<string>();
+      const resolved: Array<{
+        readonly entity: string;
+        readonly project: string;
+        readonly workspaceProject: string | null;
+        readonly projectRootCount: number | null;
+        readonly branch: string | null;
+        readonly language: string | null;
+      }> = [];
 
       for (const entry of unsettledThreads) {
         const shell = yield* projections
@@ -191,20 +185,86 @@ export const make = Effect.gen(function* () {
         });
         if (!target || !target.project) continue;
 
-        activeRepoNames.push(target.project);
-        const dedupTarget = `${target.project}\0${target.entity}`;
+        resolved.push({
+          entity: target.entity,
+          project: target.project,
+          workspaceProject: target.workspaceProject,
+          projectRootCount: target.projectRootCount,
+          branch: shell.branch,
+          language: target.language,
+        });
+      }
+
+      return resolved;
+    },
+  );
+
+  const syncActiveContexts = Effect.fn("WakaTimeActivityWorker.syncActiveContexts")(function* () {
+    const snapshot = yield* wakatime.getSnapshot();
+    if (!snapshot.config.enabled) {
+      yield* wakatime.setActiveProjects([]);
+      return;
+    }
+    const openChats = yield* collectActiveOpenChats();
+    const contexts: Array<WakaTimeActiveProjectContext> = openChats.map((chat) => ({
+      project: chat.project,
+      workspaceProject: chat.workspaceProject,
+    }));
+    yield* wakatime.setActiveProjects(contexts);
+  });
+
+  const runPeriodicTick = Effect.fn("WakaTimeActivityWorker.runPeriodicTick")(function* () {
+    const snapshot = yield* wakatime.getSnapshot();
+    if (!snapshot.config.enabled) {
+      yield* wakatime.setActiveProjects([]);
+      return;
+    }
+
+    // 1. Always retry any queued offline heartbeats on every 30s tick.
+    if (snapshot.status.pendingQueueCount > 0) {
+      yield* wakatime
+        .flushQueue()
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logDebug("WakaTime periodic queue flush skipped", { cause }),
+          ),
+        );
+    }
+
+    // 2. Refresh active open-chat contexts so priority suppression is always accurate.
+    const openChats = yield* collectActiveOpenChats();
+    const activeContexts: Array<WakaTimeActiveProjectContext> = openChats.map((chat) => ({
+      project: chat.project,
+      workspaceProject: chat.workspaceProject,
+    }));
+    yield* wakatime.setActiveProjects(activeContexts);
+
+    // 3. Emit solid heartbeats for open, non-settled chats (filtered by active priority tier).
+    if (snapshot.config.trackOpenChats) {
+      const priorityRules = snapshot.config.priorityProjects;
+      const priorityEval = evaluateActivePriority(priorityRules, activeContexts);
+      const seenTargets = new Set<string>();
+
+      for (const chat of openChats) {
+        if (priorityEval.winningTier !== null) {
+          const tier = resolvePriorityTier(priorityRules, [chat.project, chat.workspaceProject]);
+          if (tier === null || tier.tier > priorityEval.winningTier) {
+            continue;
+          }
+        }
+
+        const dedupTarget = `${chat.project}\0${chat.entity}`;
         if (seenTargets.has(dedupTarget)) continue;
         seenTargets.add(dedupTarget);
 
         yield* wakatime
           .recordHeartbeat({
-            entity: target.entity,
-            project: target.project,
-            ...(target.projectRootCount !== null
-              ? { projectRootCount: target.projectRootCount }
-              : {}),
-            ...(shell.branch === null ? {} : { branch: shell.branch }),
-            ...(target.language === null ? {} : { language: target.language }),
+            entity: chat.entity,
+            project: chat.project,
+            ...(chat.workspaceProject !== null ? { workspaceProject: chat.workspaceProject } : {}),
+            ...(chat.projectRootCount !== null ? { projectRootCount: chat.projectRootCount } : {}),
+            ...(chat.branch === null ? {} : { branch: chat.branch }),
+            ...(chat.language === null ? {} : { language: chat.language }),
             category: "ai coding",
             isWrite: false,
             source: "active_chat",
@@ -215,13 +275,9 @@ export const make = Effect.gen(function* () {
             ),
           );
       }
-
-      yield* wakatime.setActiveProjects(activeRepoNames);
-    } else {
-      yield* wakatime.setActiveProjects([]);
     }
 
-    // 3. Periodically refresh today's coding total (service enforces 2-minute TTL cache).
+    // 4. Periodically refresh today's coding total (service enforces 2-minute TTL cache).
     if (snapshot.config.hasCredential) {
       yield* wakatime
         .refreshToday({ force: false })
@@ -234,6 +290,19 @@ export const make = Effect.gen(function* () {
   const handleDomainEvent = Effect.fn("WakaTimeActivityWorker.handleDomainEvent")(function* (
     event: OrchestrationV2DomainEvent,
   ) {
+    if (
+      event.type === "thread.created" ||
+      event.type === "thread.archived" ||
+      event.type === "thread.unarchived" ||
+      event.type === "thread.deleted" ||
+      event.type === "thread.settled" ||
+      event.type === "thread.unsettled" ||
+      event.type === "thread.snoozed" ||
+      event.type === "thread.unsnoozed"
+    ) {
+      yield* syncActiveContexts();
+      return;
+    }
     if (event.type === "turn-item.updated") {
       if (event.payload.type === "file_change") {
         const paths = new Set<string>();

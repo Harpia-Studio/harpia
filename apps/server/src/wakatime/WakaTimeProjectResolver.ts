@@ -11,6 +11,8 @@ import { normalizeWakaTimeApiUrl } from "./WakaTimeRelay.ts";
 export interface ResolvedWakaTimeTarget {
   /** Strictly a real repository or workspace folder name (never a worktree slug or UUID). */
   readonly project: string | null;
+  /** Parent Harpia project workspace folder name (e.g. `bidchex-repos`), when available. */
+  readonly workspaceProject: string | null;
   /** Real filesystem path sent as WakaTime `entity`. */
   readonly entity: string;
   /** Number of path segments in the resolved repo/folder root for WakaTime `project_root_count`. */
@@ -236,12 +238,14 @@ export function resolveWakaTimeTarget(input: {
   }
 
   const language = detectLanguageFromPath(resolvedEntity);
+  const workspaceProject = projectRoot ? safeBasename(projectRoot) : null;
 
   // 1. Check for a Git repo on the most specific path (resolves both sub-repos and worktrees).
   const entityGit = findNearestGitRepo(effectiveEntity);
   if (entityGit) {
     return {
       project: entityGit.repoName,
+      workspaceProject,
       entity: effectiveEntity,
       projectRootCount: countPathSegments(entityGit.localRoot),
       language,
@@ -261,6 +265,7 @@ export function resolveWakaTimeTarget(input: {
         if (childGit) {
           return {
             project: childGit.repoName,
+            workspaceProject,
             entity: resolvedEntity,
             projectRootCount: countPathSegments(childGit.localRoot),
             language,
@@ -273,6 +278,7 @@ export function resolveWakaTimeTarget(input: {
           if (originalChildGit) {
             return {
               project: originalChildGit.repoName,
+              workspaceProject,
               entity: resolvedEntity,
               projectRootCount: countPathSegments(candidateChild),
               language,
@@ -290,6 +296,7 @@ export function resolveWakaTimeTarget(input: {
     if (projectGit) {
       return {
         project: projectGit.repoName,
+        workspaceProject,
         entity: effectiveEntity,
         projectRootCount: countPathSegments(worktreeRoot ?? projectGit.localRoot),
         language,
@@ -301,6 +308,7 @@ export function resolveWakaTimeTarget(input: {
     const folderName = safeBasename(projectRoot);
     return {
       project: folderName,
+      workspaceProject,
       entity: effectiveEntity,
       projectRootCount: countPathSegments(worktreeRoot ?? projectRoot),
       language,
@@ -310,6 +318,7 @@ export function resolveWakaTimeTarget(input: {
   // 5. No projectWorkspaceRoot provided; last resort is basename of the worktree/entity dir.
   return {
     project: safeBasename(worktreeRoot ?? NodePath.dirname(effectiveEntity)),
+    workspaceProject,
     entity: effectiveEntity,
     projectRootCount: worktreeRoot ? countPathSegments(worktreeRoot) : null,
     language,

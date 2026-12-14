@@ -36,12 +36,16 @@ export const ThreadDetailsWakaTime = memo(function ThreadDetailsWakaTime({
   const { config, status } = snapshot;
   const todayLabel = status.todayText ?? gt`0m`;
   const activeRepos = status.activeProjects.length > 0 ? status.activeProjects.join(", ") : null;
+  const suppressedRepos =
+    status.suppressedProjects.length > 0 ? status.suppressedProjects.join(", ") : null;
   const tooltipParts = [
     gt`WakaTime today: ${todayLabel}`,
     ...(!config.hasOAuthToken && status.todayText === null
       ? [gt`Add OAuth token in Settings to show hours`]
       : []),
+    ...(status.activePriorityRule ? [gt`Priority: ${status.activePriorityRule}`] : []),
     ...(activeRepos ? [gt`Tracking: ${activeRepos}`] : []),
+    ...(suppressedRepos ? [gt`Paused: ${suppressedRepos}`] : []),
     ...(status.pendingQueueCount > 0 ? [gt`Queued: ${status.pendingQueueCount}`] : []),
   ];
 

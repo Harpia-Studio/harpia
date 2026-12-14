@@ -39,6 +39,15 @@ const statusCommand = Command.make("status", projectLocationFlags).pipe(
       yield* Console.log(`Credential configured: ${snapshot.config.hasCredential ? "yes" : "no"}`);
       yield* Console.log(`Pending offline queue: ${snapshot.status.pendingQueueCount}`);
       yield* Console.log(`Relay mode: ${snapshot.config.relayEnabled ? "enabled" : "disabled"}`);
+      if (snapshot.config.priorityProjects.length > 0) {
+        yield* Console.log(`Priority projects: ${snapshot.config.priorityProjects.join(" > ")}`);
+      }
+      if (snapshot.status.activePriorityRule !== null) {
+        yield* Console.log(`Active priority lock: ${snapshot.status.activePriorityRule}`);
+      }
+      if (snapshot.status.suppressedProjects.length > 0) {
+        yield* Console.log(`Suppressed projects: ${snapshot.status.suppressedProjects.join(", ")}`);
+      }
       if (snapshot.status.activeRelayProject !== null) {
         yield* Console.log(`Active Relay project: ${snapshot.status.activeRelayProject}`);
       }

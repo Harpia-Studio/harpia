@@ -3,6 +3,8 @@ import type { EnvironmentId, WakaTimeHeartbeatSource } from "@harpia/contracts";
 import { T, useGT } from "gt-react";
 import {
   ActivityIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ClockIcon,
@@ -10,6 +12,7 @@ import {
   ExternalLinkIcon,
   KeyRoundIcon,
   PlugZapIcon,
+  PlusIcon,
   RefreshCwIcon,
   SendIcon,
   ShieldCheckIcon,
@@ -70,6 +73,7 @@ export function WakaTimeSettingsPanel({
 
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [oauthTokenDraft, setOauthTokenDraft] = useState("");
+  const [priorityRuleDraft, setPriorityRuleDraft] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [apiUrlDraft, setApiUrlDraft] = useState<string | null>(null);
   const [secretRefDraft, setSecretRefDraft] = useState<string | null>(null);
@@ -290,6 +294,57 @@ export function WakaTimeSettingsPanel({
   const hasDirtyAdvanced =
     apiUrlDraft !== null || secretRefDraft !== null || intervalDraft !== null;
 
+  const priorityProjects = config?.priorityProjects ?? [];
+  const availableWorkspaceProjects = [
+    ...new Set(
+      projects
+        .map((project) => fileBasename(project.workspaceRoot))
+        .filter((name) => name.trim().length > 0),
+    ),
+  ].filter((name) => !priorityProjects.some((rule) => rule.toLowerCase() === name.toLowerCase()));
+
+  const savePriorityProjects = (nextRules: ReadonlyArray<string>) => {
+    setSaving(true);
+    void updateConfig({
+      environmentId,
+      input: { priorityProjects: [...nextRules] },
+    }).then((result) => {
+      setSaving(false);
+      if (result._tag !== "Success") {
+        toastManager.add({
+          type: "error",
+          title: gt`Failed to update project priority`,
+          description: formatEnvironmentQueryError(result.cause),
+        });
+      }
+    });
+  };
+
+  const handleAddPriorityRule = (rawRule: string) => {
+    const trimmed = rawRule.trim();
+    if (trimmed.length === 0) return;
+    if (priorityProjects.some((rule) => rule.toLowerCase() === trimmed.toLowerCase())) {
+      setPriorityRuleDraft("");
+      return;
+    }
+    setPriorityRuleDraft("");
+    savePriorityProjects([...priorityProjects, trimmed]);
+  };
+
+  const handleMovePriorityRule = (index: number, delta: -1 | 1) => {
+    const targetIndex = index + delta;
+    if (targetIndex < 0 || targetIndex >= priorityProjects.length) return;
+    const next = [...priorityProjects];
+    const [moved] = next.splice(index, 1);
+    if (!moved) return;
+    next.splice(targetIndex, 0, moved);
+    savePriorityProjects(next);
+  };
+
+  const handleRemovePriorityRule = (index: number) => {
+    savePriorityProjects(priorityProjects.filter((_, idx) => idx !== index));
+  };
+
   return (
     <>
       <SettingsSection
@@ -356,7 +411,9 @@ export function WakaTimeSettingsPanel({
             description={
               status.lastError ??
               (status.activeProjects.length > 0
-                ? gt`Tracking repositories: ${status.activeProjects.join(", ")}`
+                ? status.suppressedProjects.length > 0
+                  ? gt`Tracking: ${status.activeProjects.join(", ")} · Paused by priority: ${status.suppressedProjects.join(", ")}`
+                  : gt`Tracking repositories: ${status.activeProjects.join(", ")}`
                 : config?.hasCredential && !config.hasOAuthToken
                   ? gt`API key ready for sending heartbeats. Add a Personal OAuth token below to display today's hours.`
                   : config?.hasCredential
@@ -365,6 +422,9 @@ export function WakaTimeSettingsPanel({
             }
             control={
               <div className="flex flex-wrap items-center gap-1.5">
+                {status.activePriorityRule ? (
+                  <Badge variant="info">{gt`Priority: ${status.activePriorityRule}`}</Badge>
+                ) : null}
                 {status.todayText ? (
                   <Badge variant="outline">
                     <ClockIcon className="size-3" />
@@ -655,6 +715,126 @@ export function WakaTimeSettingsPanel({
             />
           }
         />
+      </SettingsSection>
+
+      <SettingsSection
+        {...searchableSetting("wakatime-priority")}
+        title={gt`Project Priority`}
+        description={gt`When multiple projects are open at once, only the highest-priority active tier sends heartbeats. Sub-repos keep their own names and lower-priority projects resume automatically once higher-priority chats are settled.`}
+      >
+        <SettingsRow
+          title={gt`Add priority rule`}
+          description={gt`Matches either a parent workspace folder (e.g. bidchex-repos) or a repository pattern (e.g. bidchex-*). Top rule wins.`}
+          control={
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                className="w-48"
+                value={priorityRuleDraft}
+                disabled={!canEdit || !config || saving}
+                onChange={(event) => setPriorityRuleDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    handleAddPriorityRule(priorityRuleDraft);
+                  }
+                }}
+                placeholder={gt`bidchex-repos or bidchex-*`}
+              />
+              <Button
+                size="xs"
+                disabled={!canEdit || !config || saving || priorityRuleDraft.trim().length === 0}
+                onClick={() => handleAddPriorityRule(priorityRuleDraft)}
+              >
+                <PlusIcon className="size-3.5" />
+                <T>Add</T>
+              </Button>
+            </div>
+          }
+        />
+
+        {availableWorkspaceProjects.length > 0 ? (
+          <SettingsRow
+            title={gt`Quick-add workspace`}
+            description={gt`Click any registered workspace to add it to the priority list.`}
+            control={
+              <div className="flex flex-wrap items-center gap-1.5">
+                {availableWorkspaceProjects.map((name) => (
+                  <Button
+                    key={name}
+                    size="xs"
+                    variant="outline"
+                    disabled={!canEdit || !config || saving}
+                    onClick={() => handleAddPriorityRule(name)}
+                  >
+                    <PlusIcon className="size-3" />
+                    {name}
+                  </Button>
+                ))}
+              </div>
+            }
+          />
+        ) : null}
+
+        {priorityProjects.length > 0 ? (
+          priorityProjects.map((rule, index) => {
+            const isActiveRule =
+              status?.activePriorityRule !== null &&
+              status?.activePriorityRule?.toLowerCase() === rule.toLowerCase();
+            return (
+              <SettingsRow
+                key={rule}
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline">#{index + 1}</Badge>
+                    <span className="font-mono text-xs">{rule}</span>
+                    {isActiveRule ? <Badge variant="success">{gt`Active lock`}</Badge> : null}
+                  </span>
+                }
+                description={
+                  index === 0
+                    ? gt`Highest priority. Suppresses all other projects whenever active.`
+                    : gt`Active only when higher-priority rules have no open chats.`
+                }
+                control={
+                  <div className="flex items-center gap-1">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={!canEdit || saving || index === 0}
+                      aria-label={gt`Move priority up`}
+                      onClick={() => handleMovePriorityRule(index, -1)}
+                    >
+                      <ArrowUpIcon className="size-3.5" />
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={!canEdit || saving || index === priorityProjects.length - 1}
+                      aria-label={gt`Move priority down`}
+                      onClick={() => handleMovePriorityRule(index, 1)}
+                    >
+                      <ArrowDownIcon className="size-3.5" />
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={!canEdit || saving}
+                      aria-label={gt`Remove priority rule`}
+                      onClick={() => handleRemovePriorityRule(index)}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                    </Button>
+                  </div>
+                }
+              />
+            );
+          })
+        ) : (
+          <SettingsRow
+            title={gt`No priority rules configured`}
+            description={gt`All active projects send heartbeats equally. Add your main workspace above so side projects never steal its WakaTime hours.`}
+          />
+        )}
       </SettingsSection>
 
       <SettingsSection

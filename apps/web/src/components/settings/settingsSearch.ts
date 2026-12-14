@@ -863,6 +863,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("wakatime open chats settled ai agent repository project name worktree")],
   },
   {
+    id: "wakatime-priority",
+    title: msg("Project Priority"),
+    to: "/settings/wakatime",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("wakatime project priority multi-project lock suppress wildcard focus company repo"),
+    ],
+  },
+  {
     id: "wakatime-recent",
     title: msg("Recent Heartbeats"),
     to: "/settings/wakatime",

@@ -31,9 +31,13 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { readLocalWakaTimeConfig } from "./WakaTimeProjectResolver.ts";
 import {
   DEFAULT_WAKATIME_API_URL,
+  type WakaTimeActiveProjectContext,
   encodeUtf8Base64,
+  evaluateActivePriority,
   formatCodingDuration,
+  normalizePriorityProjects,
   normalizeWakaTimeApiUrl,
+  resolvePriorityTier,
   selectRelayProject,
 } from "./WakaTimeRelay.ts";
 
@@ -77,6 +81,7 @@ const PersistedWakaTimeState = Schema.Struct({
   relayEnabled: Schema.Boolean,
   relayProjects: Schema.Array(WakaTimeRelayProject),
   relayRotationMinutes: Schema.Int,
+  priorityProjects: Schema.optionalKey(Schema.Array(Schema.String)),
   queue: Schema.Array(QueuedHeartbeat),
   lastHeartbeatAt: Schema.NullOr(Schema.String),
   lastFlushAt: Schema.NullOr(Schema.String),
@@ -106,6 +111,7 @@ const EMPTY_STATE: PersistedWakaTimeState = {
   relayEnabled: false,
   relayProjects: [],
   relayRotationMinutes: 30,
+  priorityProjects: [],
   queue: [],
   lastHeartbeatAt: null,
   lastFlushAt: null,
@@ -236,6 +242,7 @@ const toPublicConfig = (state: PersistedWakaTimeState): WakaTimeConfig => ({
   relayEnabled: state.relayEnabled,
   relayProjects: state.relayProjects,
   relayRotationMinutes: state.relayRotationMinutes,
+  priorityProjects: normalizePriorityProjects(state.priorityProjects ?? []),
 });
 
 export interface WakaTimeServiceShape {
@@ -251,7 +258,9 @@ export interface WakaTimeServiceShape {
   readonly refreshToday: (
     input?: WakaTimeRefreshTodayInput,
   ) => Effect.Effect<WakaTimeStatus, WakaTimeError>;
-  readonly setActiveProjects: (projects: ReadonlyArray<string>) => Effect.Effect<void>;
+  readonly setActiveProjects: (
+    projects: ReadonlyArray<string | WakaTimeActiveProjectContext>,
+  ) => Effect.Effect<void>;
 }
 
 export class WakaTimeService extends Context.Service<WakaTimeService, WakaTimeServiceShape>()(
@@ -270,7 +279,7 @@ const make = Effect.gen(function* () {
   let todayText: string | null = null;
   let todayFetchedAtMs: number | null = null;
   let sentCountSession = 0;
-  let activeProjects: ReadonlyArray<string> = [];
+  let activeContexts: ReadonlyArray<WakaTimeActiveProjectContext> = [];
   let recentHeartbeats: Array<WakaTimeRecentHeartbeat> = [];
   const lastDedupByKey = new Map<string, number>();
 
@@ -369,6 +378,8 @@ const make = Effect.gen(function* () {
     const activeRelay = state.relayEnabled
       ? selectRelayProject(state.relayProjects, state.relayRotationMinutes, nowMs)
       : null;
+    const priorityRules = normalizePriorityProjects(state.priorityProjects ?? []);
+    const priorityEval = evaluateActivePriority(priorityRules, activeContexts);
     return {
       enabled: state.enabled,
       connected,
@@ -380,7 +391,9 @@ const make = Effect.gen(function* () {
       todaySeconds,
       todayText,
       activeRelayProject: activeRelay?.name ?? null,
-      activeProjects: [...activeProjects],
+      activePriorityRule: priorityEval.activePriorityRule,
+      activeProjects: [...priorityEval.activeProjects],
+      suppressedProjects: [...priorityEval.suppressedProjects],
       recentHeartbeats: [...recentHeartbeats],
     };
   };
@@ -694,6 +707,10 @@ const make = Effect.gen(function* () {
           relayEnabled: input.relayEnabled ?? state.relayEnabled,
           relayProjects: input.relayProjects ?? state.relayProjects,
           relayRotationMinutes: input.relayRotationMinutes ?? state.relayRotationMinutes,
+          priorityProjects:
+            input.priorityProjects !== undefined
+              ? [...normalizePriorityProjects(input.priorityProjects)]
+              : (state.priorityProjects ?? []),
         };
         yield* writeState(nextState);
         if (connectionChanged) {
@@ -775,6 +792,19 @@ const make = Effect.gen(function* () {
           ? selectRelayProject(state.relayProjects, state.relayRotationMinutes, nowMs)
           : null;
         const effectiveProject = activeRelay?.name ?? (input.project?.trim() || null);
+        const priorityRules = normalizePriorityProjects(state.priorityProjects ?? []);
+        if (input.source !== "manual" && priorityRules.length > 0) {
+          const priorityEval = evaluateActivePriority(priorityRules, activeContexts);
+          if (priorityEval.winningTier !== null) {
+            const incomingTier = resolvePriorityTier(priorityRules, [
+              effectiveProject,
+              input.workspaceProject,
+            ]);
+            if (incomingTier === null || incomingTier.tier > priorityEval.winningTier) {
+              return buildStatus(state, nowMs);
+            }
+          }
+        }
         const branch = input.branch?.trim() || null;
         const dedupKey = `${input.entity}\0${effectiveProject ?? ""}\0${branch ?? ""}`;
         const lastSentMs = lastDedupByKey.get(dedupKey);
@@ -882,10 +912,23 @@ const make = Effect.gen(function* () {
   });
 
   const setActiveProjects = Effect.fn("WakaTimeService.setActiveProjects")(function* (
-    projects: ReadonlyArray<string>,
+    projects: ReadonlyArray<string | WakaTimeActiveProjectContext>,
   ) {
     yield* Effect.sync(() => {
-      activeProjects = [...new Set(projects.filter((name) => name.trim().length > 0))];
+      const normalized: Array<WakaTimeActiveProjectContext> = [];
+      const seen = new Set<string>();
+      for (const item of projects) {
+        const ctx: WakaTimeActiveProjectContext =
+          typeof item === "string" ? { project: item } : item;
+        const project = ctx.project.trim();
+        if (project.length === 0) continue;
+        const workspaceProject = ctx.workspaceProject?.trim() || null;
+        const key = `${project}\0${workspaceProject ?? ""}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        normalized.push({ project, workspaceProject });
+      }
+      activeContexts = normalized;
     });
   });
 

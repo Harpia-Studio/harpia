@@ -54,6 +54,7 @@ export const WakaTimeConfig = Schema.Struct({
   relayEnabled: Schema.Boolean,
   relayProjects: Schema.Array(WakaTimeRelayProject),
   relayRotationMinutes: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 120 })),
+  priorityProjects: Schema.Array(TrimmedNonEmptyString),
 });
 export type WakaTimeConfig = typeof WakaTimeConfig.Type;
 
@@ -68,7 +69,9 @@ export const WakaTimeStatus = Schema.Struct({
   todaySeconds: Schema.NullOr(Schema.Number),
   todayText: Schema.NullOr(Schema.String),
   activeRelayProject: Schema.NullOr(Schema.String),
+  activePriorityRule: Schema.NullOr(Schema.String),
   activeProjects: Schema.Array(Schema.String),
+  suppressedProjects: Schema.Array(Schema.String),
   recentHeartbeats: Schema.Array(WakaTimeRecentHeartbeat),
 });
 export type WakaTimeStatus = typeof WakaTimeStatus.Type;
@@ -99,12 +102,14 @@ export const WakaTimeUpdateConfigInput = Schema.Struct({
   relayRotationMinutes: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 120 })),
   ),
+  priorityProjects: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type WakaTimeUpdateConfigInput = typeof WakaTimeUpdateConfigInput.Type;
 
 export const WakaTimeRecordHeartbeatInput = Schema.Struct({
   entity: TrimmedNonEmptyString,
   project: Schema.optionalKey(Schema.String),
+  workspaceProject: Schema.optionalKey(Schema.String),
   projectRootCount: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 64 })),
   ),

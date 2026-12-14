@@ -29,7 +29,9 @@ import {
 } from "./WakaTimeProjectResolver.ts";
 import {
   encodeUtf8Base64,
+  evaluateActivePriority,
   formatCodingDuration,
+  matchesPriorityRule,
   normalizeWakaTimeApiUrl,
   selectRelayProject,
 } from "./WakaTimeRelay.ts";
@@ -450,6 +452,7 @@ describe("WakaTimeActivityWorker", () => {
                   relayEnabled: false,
                   relayProjects: [],
                   relayRotationMinutes: 30,
+                  priorityProjects: [],
                 },
                 status: {
                   enabled: true,
@@ -462,7 +465,9 @@ describe("WakaTimeActivityWorker", () => {
                   todaySeconds: null,
                   todayText: null,
                   activeRelayProject: null,
+                  activePriorityRule: null,
                   activeProjects: [...activeProjects],
+                  suppressedProjects: [],
                   recentHeartbeats: [],
                 },
                 localConfig: {
@@ -493,7 +498,9 @@ describe("WakaTimeActivityWorker", () => {
                   todaySeconds: null,
                   todayText: null,
                   activeRelayProject: null,
+                  activePriorityRule: null,
                   activeProjects: [...activeProjects],
+                  suppressedProjects: [],
                   recentHeartbeats: [],
                 };
               }),
@@ -511,12 +518,16 @@ describe("WakaTimeActivityWorker", () => {
                 todaySeconds: 3600,
                 todayText: "1 hr",
                 activeRelayProject: null,
+                activePriorityRule: null,
                 activeProjects: [...activeProjects],
+                suppressedProjects: [],
                 recentHeartbeats: [],
               }),
             setActiveProjects: (projects) =>
               Effect.sync(() => {
-                activeProjects = [...projects];
+                activeProjects = projects.map((item) =>
+                  typeof item === "string" ? item : item.project,
+                );
               }),
           });
 
@@ -666,6 +677,166 @@ describe("WakaTimeActivityWorker", () => {
           expect(recorded[2]?.project).toBe("bidchex-backend");
           expect(recorded[2]?.source).toBe("active_chat");
           expect(activeProjects).toEqual(["bidchex-backend"]);
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
+});
+
+describe("WakaTime project priority", () => {
+  it("matches exact workspace names, wildcards, and suppresses lower-priority projects", () => {
+    expect(matchesPriorityRule("bidchex-repos", ["bidchex-backend", "bidchex-repos"])).toBe(true);
+    expect(matchesPriorityRule("bidchex-*", ["bidchex-frontend", null])).toBe(true);
+    expect(matchesPriorityRule("bidchex-repos", ["harpia", "harpia"])).toBe(false);
+
+    const evalWithBidchex = evaluateActivePriority(
+      ["bidchex-repos", "harpia"],
+      [
+        { project: "bidchex-backend", workspaceProject: "bidchex-repos" },
+        { project: "bidchex-frontend", workspaceProject: "bidchex-repos" },
+        { project: "harpia", workspaceProject: "harpia" },
+      ],
+    );
+    expect(evalWithBidchex.winningTier).toBe(0);
+    expect(evalWithBidchex.activePriorityRule).toBe("bidchex-repos");
+    expect(evalWithBidchex.activeProjects).toEqual(["bidchex-backend", "bidchex-frontend"]);
+    expect(evalWithBidchex.suppressedProjects).toEqual(["harpia"]);
+
+    // Once BidChex closes, Harpia becomes the active tier automatically.
+    const evalAfterClose = evaluateActivePriority(
+      ["bidchex-repos", "harpia"],
+      [{ project: "harpia", workspaceProject: "harpia" }],
+    );
+    expect(evalAfterClose.winningTier).toBe(1);
+    expect(evalAfterClose.activePriorityRule).toBe("harpia");
+    expect(evalAfterClose.activeProjects).toEqual(["harpia"]);
+    expect(evalAfterClose.suppressedProjects).toEqual([]);
+  });
+
+  it.effect(
+    "suppresses lower-priority heartbeats in WakaTimeService while preserving sub-repo names and resuming automatically",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-wt-prio-" });
+          const receivedHeartbeats: Array<Record<string, unknown>> = [];
+
+          const server = yield* Effect.acquireRelease(
+            Effect.callback<NodeHttp.Server>((resume) => {
+              const srv = NodeHttp.createServer((req, res) => {
+                const chunks: Array<Buffer> = [];
+                req.on("data", (chunk: Buffer) => chunks.push(chunk));
+                req.on("end", () => {
+                  const body = Buffer.concat(chunks).toString("utf8");
+                  const parsed = JSON.parse(body) as Array<Record<string, unknown>>;
+                  receivedHeartbeats.push(...parsed);
+                  res.writeHead(202, { "content-type": "application/json" });
+                  res.end(
+                    JSON.stringify({
+                      responses: parsed.map(() => [{ data: { id: "hb" } }, 201]),
+                    }),
+                  );
+                });
+              });
+              srv.listen(0, "127.0.0.1", () => resume(Effect.succeed(srv)));
+            }),
+            (srv) => Effect.sync(() => srv.close()),
+          );
+
+          const addr = server.address();
+          const port = typeof addr === "object" && addr !== null ? addr.port : 0;
+
+          yield* Effect.gen(function* () {
+            const service = yield* WakaTimeService.WakaTimeService;
+            yield* service.updateConfig({
+              enabled: true,
+              apiUrl: `http://127.0.0.1:${port}/api/v1`,
+              credential: "waka_test_key",
+              priorityProjects: ["bidchex-repos"],
+            });
+
+            // Both bidchex-repos (sub-repos) and harpia are open simultaneously.
+            yield* service.setActiveProjects([
+              { project: "bidchex-backend", workspaceProject: "bidchex-repos" },
+              { project: "bidchex-frontend", workspaceProject: "bidchex-repos" },
+              { project: "harpia", workspaceProject: "harpia" },
+            ]);
+
+            // 1. Sub-repos inside bidchex-repos are sent with their real repo names.
+            yield* service.recordHeartbeat({
+              entity: "/repos/bidchex-repos/bidchex-backend/src/a.ts",
+              project: "bidchex-backend",
+              workspaceProject: "bidchex-repos",
+              source: "file",
+              isWrite: true,
+            });
+            yield* service.recordHeartbeat({
+              entity: "/repos/bidchex-repos/bidchex-frontend/src/b.ts",
+              project: "bidchex-frontend",
+              workspaceProject: "bidchex-repos",
+              source: "file",
+              isWrite: true,
+            });
+
+            // 2. Harpia agent & active_chat heartbeats are suppressed while bidchex-repos is open.
+            yield* service.recordHeartbeat({
+              entity: "/repos/harpia/apps/server/src/ws.ts",
+              project: "harpia",
+              workspaceProject: "harpia",
+              source: "agent",
+              isWrite: true,
+            });
+            yield* service.recordHeartbeat({
+              entity: "/repos/harpia/apps/web/src/App.tsx",
+              project: "harpia",
+              workspaceProject: "harpia",
+              source: "active_chat",
+              isWrite: false,
+            });
+
+            expect(receivedHeartbeats.map((hb) => hb.project)).toEqual([
+              "bidchex-backend",
+              "bidchex-frontend",
+            ]);
+
+            const lockedSnapshot = yield* service.getSnapshot();
+            expect(lockedSnapshot.status.activePriorityRule).toBe("bidchex-repos");
+            expect(lockedSnapshot.status.activeProjects).toEqual([
+              "bidchex-backend",
+              "bidchex-frontend",
+            ]);
+            expect(lockedSnapshot.status.suppressedProjects).toEqual(["harpia"]);
+
+            // 3. Manual test heartbeat always works regardless of priority lock.
+            yield* service.recordHeartbeat({
+              entity: "/repos/harpia/test.ts",
+              project: "harpia",
+              workspaceProject: "harpia",
+              source: "manual",
+              isWrite: true,
+            });
+            expect(receivedHeartbeats.map((hb) => hb.project)).toEqual([
+              "bidchex-backend",
+              "bidchex-frontend",
+              "harpia",
+            ]);
+
+            // 4. Once bidchex-repos chats are settled, harpia resumes automatically.
+            yield* service.setActiveProjects([{ project: "harpia", workspaceProject: "harpia" }]);
+            yield* service.recordHeartbeat({
+              entity: "/repos/harpia/apps/server/src/ws.ts",
+              project: "harpia",
+              workspaceProject: "harpia",
+              source: "agent",
+              isWrite: true,
+            });
+            expect(receivedHeartbeats.map((hb) => hb.project)).toEqual([
+              "bidchex-backend",
+              "bidchex-frontend",
+              "harpia",
+              "harpia",
+            ]);
+          }).pipe(Effect.provide(makeTestLayer(baseDir)));
         }).pipe(Effect.provide(NodeServices.layer)),
       ),
   );
