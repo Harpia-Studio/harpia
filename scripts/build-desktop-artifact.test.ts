@@ -348,18 +348,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
-      assert.equal(preview.appId, "com.t3tools.t3code.preview");
-      assert.equal(preview.productName, "T3 Code (Preview)");
-      assert.equal(previewChannel.appId, "com.t3tools.t3code.preview");
-      assert.equal(previewChannel.productName, "T3 Code (Preview)");
-      assert.equal(release.appId, "com.t3tools.t3code");
+      assert.equal(preview.appId, "dev.getharpia.harpia.preview");
+      assert.equal(preview.productName, "Harpia (Preview)");
+      assert.equal(previewChannel.appId, "dev.getharpia.harpia.preview");
+      assert.equal(previewChannel.productName, "Harpia (Preview)");
+      assert.equal(release.appId, "dev.getharpia.harpia");
       assert.deepStrictEqual(
         (preview.dmg as { background: string }).background,
         "dmg/dmg-background-nightly.png",
       );
       assert.deepStrictEqual(
         (preview.mac as { protocols: Array<{ schemes: string[] }> }).protocols[0]?.schemes,
-        ["t3code-preview"],
+        ["harpia-preview"],
       );
       const linuxPreview = yield* createBuildConfig(
         "linux",
@@ -370,24 +370,24 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
         undefined,
       );
-      assert.equal(linuxPreview.appId, "com.t3tools.t3code.preview");
+      assert.equal(linuxPreview.appId, "dev.getharpia.harpia.preview");
       assert.equal(
         (linuxPreview.linux as { executableName: string }).executableName,
-        "t3code-preview",
+        "harpia-preview",
       );
       assert.equal(
         (linuxPreview.linux as { desktop: { entry: { StartupWMClass: string } } }).desktop.entry
           .StartupWMClass,
-        "com.t3tools.T3Code.Preview",
+        "dev.getharpia.Harpia.Preview",
       );
       assert.deepStrictEqual(
         (linuxPreview.linux as { protocols: Array<{ schemes: string[] }> }).protocols[0]?.schemes,
-        ["t3code-preview"],
+        ["harpia-preview"],
       );
-      assert.equal((linuxPreview.deb as { packageName?: string }).packageName, "t3code-preview");
+      assert.equal((linuxPreview.deb as { packageName?: string }).packageName, "harpia-preview");
       assert.isFalse(
         (linuxPreview.deb as { fpm: string[] }).fpm.some((entry) =>
-          entry.includes("com.t3tools.t3code.metainfo.xml"),
+          entry.includes("dev.getharpia.harpia.metainfo.xml"),
         ),
       );
       assert.deepStrictEqual(release.publish, [
@@ -939,7 +939,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
 
     assert.deepStrictEqual(configuration, {
-      appId: "com.t3tools.t3code",
+      appId: "dev.getharpia.harpia",
       teamId: "ABC1234567",
       rpDomains: ["example.clerk.accounts.dev"],
       provisioningProfilePath: "/tmp/t3code.provisionprofile",
@@ -962,7 +962,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "clerk.example.com",
       "example.clerk.accounts.dev",
     ]);
-    assert.include(entitlements, "<string>ABC1234567.com.t3tools.t3code</string>");
+    assert.include(entitlements, "<string>ABC1234567.dev.getharpia.harpia</string>");
     assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
     assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
     assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");

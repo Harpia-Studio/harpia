@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.getharpia.harpia</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>Harpia</name>
+  <summary>Secure, local-first Agent Development Environment (ADE)</summary>
+  <developer id="dev.getharpia">
+    <name>Harpia Studio</name>
+  </developer>
+  <description>
+    <p>
+      Harpia is an open-source, local-first Agent Development Environment (ADE) for
+      orchestrating parallel AI coding agents across isolated Git worktrees with
+      built-in Vault, Policy Guardrails, AI Memory, and remote/mobile control.
+    </p>
+  </description>
+  <launchable type="desktop-id">harpia.desktop</launchable>
+  <icon type="stock">harpia</icon>
+  <provides>
+    <binary>harpia</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://getharpia.dev</url>
+  <url type="bugtracker">https://github.com/Harpia-Studio/harpia/issues</url>
+  <url type="vcs-browser">https://github.com/Harpia-Studio/harpia</url>
+</component>

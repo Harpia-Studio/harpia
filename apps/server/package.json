@@ -1,13 +1,14 @@
 {
   "name": "t3",
   "version": "0.1.16",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/pingdotgg/t3code",
+    "url": "https://github.com/Harpia-Studio/harpia",
     "directory": "apps/server"
   },
   "bin": {
+    "harpia": "./dist/bin.mjs",
     "t3": "./dist/bin.mjs"
   },
   "files": [

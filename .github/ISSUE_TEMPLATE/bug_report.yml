@@ -1,119 +1,87 @@
-name: Bug report
-description: Report broken behavior, regressions, crashes, or reliability issues.
+name: Bug Report
+description: Report a bug or unexpected behavior in Harpia Studio
 title: "[Bug]: "
-labels:
-  - bug
-  - needs-triage
+labels: ["bug", "triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Use this form for broken behavior, regressions, crashes, or reliability problems.
-        Feature requests belong in [Discussions](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-        Search existing issues first and keep the report focused on one problem.
+        Thanks for taking the time to report a bug! Please fill out the details below so we can reproduce and fix it quickly.
 
-  - type: checkboxes
-    id: checks
+  - type: textarea
+    id: description
     attributes:
-      label: Before submitting
-      options:
-        - label: I searched existing issues and did not find a duplicate.
-          required: true
-        - label: I included enough detail to reproduce or investigate the problem.
-          required: true
-
-  - type: dropdown
-    id: area
-    attributes:
-      label: Area
-      description: Which part of the project is affected?
-      options:
-        - apps/web
-        - apps/server
-        - apps/desktop
-        - apps/mobile
-        - packages/contracts or packages/shared
-        - Build, CI, or release tooling
-        - Docs
-        - Not sure
+      label: What happened?
+      description: A clear and concise description of the bug.
+      placeholder: Describe what went wrong...
     validations:
       required: true
 
   - type: textarea
-    id: steps
+    id: reproduction
     attributes:
-      label: Steps to reproduce
-      description: Provide a minimal, deterministic repro.
+      label: Steps to Reproduce
+      description: Minimal steps to reproduce the issue.
       placeholder: |
-        1. Start the app with ...
-        2. Open ...
-        3. Disconnect the network
-        4. Reconnect and send another prompt
+        1. Open Harpia on a git repository
+        2. Create a thread/worktree with agent '...'
+        3. Run '...'
+        4. Observe error
     validations:
       required: true
 
   - type: textarea
     id: expected
     attributes:
-      label: Expected behavior
-      placeholder: The thread should resume normally and accept the new message.
-    validations:
-      required: true
-
-  - type: textarea
-    id: actual
-    attributes:
-      label: Actual behavior
-      placeholder: The composer clears, no new turn starts, and the session stays in a pending state.
+      label: Expected Behavior
+      description: What did you expect to happen?
     validations:
       required: true
 
   - type: dropdown
-    id: impact
+    id: component
     attributes:
-      label: Impact
-      description: How bad is this in practice?
+      label: Affected Area
       options:
-        - Blocks work completely
-        - Major degradation or frequent failure
-        - Minor bug or occasional failure
-        - Cosmetic issue
+        - Desktop App (Electron)
+        - Web UI (React / Vite)
+        - Mobile App (iOS / Android)
+        - Server / Worktrees / Orchestration
+        - Vault & Secrets / Policy Gate
+        - AI Memory / WakaTime / Global Rules
+        - Agent Integration (Claude / Codex / Gemini / Antigravity / etc.)
+        - CLI (harpia)
+        - Remote / Tunnel / SSH
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux
+        - Windows
+        - iOS / Android
     validations:
       required: true
 
   - type: input
     id: version
     attributes:
-      label: Version or commit
-      description: Release version, commit SHA, or branch name if known.
-      placeholder: main @ abc1234
-
-  - type: input
-    id: environment
-    attributes:
-      label: Environment
-      description: OS, browser or desktop app version, Node/Bun version, provider/model if relevant.
-      placeholder: macOS 15.3, Chrome 135, Bun 1.3.9, Codex app-server ...
+      label: Harpia Version / Commit SHA
+      placeholder: e.g., 0.1.16 or main@abc1234
+    validations:
+      required: false
 
   - type: textarea
     id: logs
     attributes:
-      label: Logs or stack traces
-      description: Paste the most relevant output only. Redact secrets.
+      label: Relevant Logs or Screenshots
+      description: Paste any terminal logs, crash traces, or drag-and-drop screenshots.
       render: shell
-
-  - type: upload
-    id: attachments
-    attributes:
-      label: Screenshots, recordings, or supporting files
-      description: Upload screenshots, short recordings, repro archives, or log files. Redact secrets before uploading.
     validations:
       required: false
-      accept: ".png,.jpg,.jpeg,.gif,.webp,.svg,.mp4,.mov,.webm,.log,.txt,.json,.zip"
-
-  - type: textarea
-    id: workaround
-    attributes:
-      label: Workaround
-      description: If you found a temporary workaround, include it.
-      placeholder: Restarting the provider session clears the stuck state.

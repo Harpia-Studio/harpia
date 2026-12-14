@@ -2813,10 +2813,29 @@ export function AboutSettingsPanel() {
 
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow
+          title={gt`Attribution`}
+          description={gt`Harpia is an independent, unofficial fork based on the MIT-licensed T3 Code source code (Copyright (c) 2026 T3 Tools Inc.) and is not affiliated with or endorsed by T3 Tools, Inc.`}
+          control={
+            <Button
+              render={
+                <a
+                  href="https://github.com/Harpia-Studio/harpia"
+                  target="_blank"
+                  rel="noreferrer noopener"
+                />
+              }
+              size="sm"
+              variant="outline"
+            >
+              <T>GitHub</T>
+            </Button>
+          }
+        />
+        <SettingsRow
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
+              ? gt`How we handle your data in Harpia.`
               : gt`How we handle your data. ${{ telemetryOff }}`
           }
           control={
@@ -2831,7 +2850,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by Harpia.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

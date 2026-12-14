@@ -41,11 +41,11 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     if (!input.isDevelopment && input.isPreview) {
-      return path.join(input.appDataDirectory, "t3code-preview");
+      return path.join(input.appDataDirectory, "harpia-preview");
     }
     const names = input.isDevelopment
-      ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
-      : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
+      ? { current: "harpia-dev", legacy: "Harpia (Dev)" }
+      : { current: "harpia", legacy: "Harpia" };
     const destinationPath = path.join(input.appDataDirectory, names.current);
     const legacyPath = path.join(input.appDataDirectory, names.legacy);
     const inspect = (resourcePath: string) =>

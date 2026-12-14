@@ -46,14 +46,14 @@ describe("DesktopEarlyElectronStartup", () => {
       joinPath,
       appVersion: "0.1.16-preview.20261213.1",
       readFileString: (path) => {
-        assert.equal(path, "/home/user/.t3-preview/userdata/desktop-settings.json");
+        assert.equal(path, "/home/user/.harpia-preview/userdata/desktop-settings.json");
         return JSON.stringify({ linuxPasswordStore: "gnome-libsecret" });
       },
     });
 
     assert.equal(options.isDevelopment, false);
     assert.equal(options.isPreview, true);
-    assert.equal(options.linuxDesktopEntryName, "com.t3tools.T3Code.Preview.desktop");
+    assert.equal(options.linuxDesktopEntryName, "dev.getharpia.Harpia.Preview.desktop");
     assert.equal(options.passwordStore, "gnome-libsecret");
   });
 

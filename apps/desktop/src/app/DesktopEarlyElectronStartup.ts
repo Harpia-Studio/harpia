@@ -35,10 +35,10 @@ export interface EarlyLinuxElectronOptions {
 
 export const resolveLinuxDesktopEntryName = (isDevelopment: boolean, isPreview = false): string =>
   isDevelopment
-    ? "com.t3tools.T3Code.Development.desktop"
+    ? "dev.getharpia.Harpia.Development.desktop"
     : isPreview
-      ? "com.t3tools.T3Code.Preview.desktop"
-      : "com.t3tools.T3Code.desktop";
+      ? "dev.getharpia.Harpia.Preview.desktop"
+      : "dev.getharpia.Harpia.desktop";
 
 const trimNonEmpty = (value: string | undefined): string | null => {
   const trimmed = value?.trim();
@@ -61,7 +61,7 @@ function resolveEarlyDesktopSettingsPath(input: {
   readonly joinPath: JoinPath;
   readonly appVersion?: string;
 }): string {
-  const t3Home = Option.fromUndefinedOr(input.env.T3CODE_HOME);
+  const t3Home = Option.fromUndefinedOr(input.env.HARPIA_HOME ?? input.env.T3CODE_HOME);
   const isDevelopment = isDevelopmentEnvironment(input.env);
   const isPreview = !isDevelopment && isPreviewDesktopVersion(input.appVersion ?? "");
   const baseDir = resolveDesktopBaseDir({

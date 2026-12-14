@@ -87,7 +87,7 @@ export class DesktopEnvironment extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
-const APP_BASE_NAME = "T3 Code";
+const APP_BASE_NAME = "Harpia";
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
@@ -239,10 +239,10 @@ const make = Effect.fn("desktop.environment.make")(function* (
     displayName,
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
       isDevelopment
-        ? "com.t3tools.t3code.dev"
+        ? "dev.getharpia.harpia.dev"
         : isPreview
-          ? "com.t3tools.t3code.preview"
-          : "com.t3tools.t3code",
+          ? "dev.getharpia.harpia.preview"
+          : "dev.getharpia.harpia",
     ),
     linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment, isPreview),
     linuxApplicationsDir,

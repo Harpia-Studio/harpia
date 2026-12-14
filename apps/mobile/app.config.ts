@@ -73,27 +73,27 @@ const RELEASE_ASSETS = {
 
 const VARIANT_CONFIG = {
   development: {
-    appName: "T3 Code Dev",
-    scheme: "t3code-dev",
-    iosBundleIdentifier: "com.t3tools.t3code.dev",
-    androidPackage: "com.t3tools.t3code.dev",
-    relyingParty: "clerk.t3.codes",
+    appName: "Harpia Dev",
+    scheme: "harpia-dev",
+    iosBundleIdentifier: "dev.getharpia.harpia.dev",
+    androidPackage: "dev.getharpia.harpia.dev",
+    relyingParty: "getharpia.dev",
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
-    appName: "T3 Code Preview",
-    scheme: "t3code-preview",
-    iosBundleIdentifier: "com.t3tools.t3code.preview",
-    androidPackage: "com.t3tools.t3code.preview",
-    relyingParty: "clerk.t3.codes",
+    appName: "Harpia Preview",
+    scheme: "harpia-preview",
+    iosBundleIdentifier: "dev.getharpia.harpia.preview",
+    androidPackage: "dev.getharpia.harpia.preview",
+    relyingParty: "getharpia.dev",
     assets: PREVIEW_ASSETS,
   },
   production: {
-    appName: "T3 Code",
-    scheme: "t3code",
-    iosBundleIdentifier: "com.t3tools.t3code",
-    androidPackage: "com.t3tools.t3code",
-    relyingParty: "clerk.t3.codes",
+    appName: "Harpia",
+    scheme: "harpia",
+    iosBundleIdentifier: "dev.getharpia.harpia",
+    androidPackage: "dev.getharpia.harpia",
+    relyingParty: "getharpia.dev",
     assets: RELEASE_ASSETS,
   },
 } as const;
@@ -113,7 +113,7 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
-const HOSTED_APP_HOST = "app.t3.codes";
+const HOSTED_APP_HOST = "app.getharpia.dev";
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;
@@ -502,7 +502,7 @@ const config: ExpoConfig = {
       observe: { endpointUrl: observeEndpointUrl },
     },
   },
-  owner: "pingdotgg",
+  owner: "harpia-studio",
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,

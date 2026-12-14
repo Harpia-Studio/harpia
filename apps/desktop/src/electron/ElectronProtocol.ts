@@ -16,9 +16,9 @@ import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
 import { proxyRequest } from "./FrontendServer.ts";
 
 export const DESKTOP_HOST = "app";
-const DESKTOP_PRODUCTION_SCHEME = "t3code";
-const DESKTOP_PREVIEW_SCHEME = "t3code-preview";
-const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
+const DESKTOP_PRODUCTION_SCHEME = "harpia";
+const DESKTOP_PREVIEW_SCHEME = "harpia-preview";
+const DESKTOP_DEVELOPMENT_SCHEME = "harpia-dev";
 
 export type DesktopSchemeTarget =
   | boolean

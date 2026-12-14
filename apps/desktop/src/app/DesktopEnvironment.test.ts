@@ -68,8 +68,8 @@ describe("DesktopEnvironment", () => {
       );
       const production = yield* makeEnvironment();
 
-      assert.equal(development.stateDir, "/Users/alice/.t3/dev");
-      assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(development.stateDir, "/Users/alice/.harpia/dev");
+      assert.equal(production.stateDir, "/Users/alice/.harpia/userdata");
     }),
   );
 
@@ -97,22 +97,22 @@ describe("DesktopEnvironment", () => {
 
       assert.equal(preview.isPreview, true);
       assert.equal(preview.branding.stageLabel, "Preview");
-      assert.equal(preview.displayName, "T3 Code (Preview)");
-      assert.equal(preview.baseDir, "/Users/alice/.t3-preview");
-      assert.equal(preview.stateDir, "/Users/alice/.t3-preview/userdata");
-      assert.equal(preview.appUserModelId, "com.t3tools.t3code.preview");
-      assert.equal(preview.linuxDesktopEntryName, "com.t3tools.T3Code.Preview.desktop");
+      assert.equal(preview.displayName, "Harpia (Preview)");
+      assert.equal(preview.baseDir, "/Users/alice/.harpia-preview");
+      assert.equal(preview.stateDir, "/Users/alice/.harpia-preview/userdata");
+      assert.equal(preview.appUserModelId, "dev.getharpia.harpia.preview");
+      assert.equal(preview.linuxDesktopEntryName, "dev.getharpia.Harpia.Preview.desktop");
 
       assert.equal(prPreview.isPreview, true);
-      assert.equal(prPreview.baseDir, "/Users/alice/.t3-preview");
+      assert.equal(prPreview.baseDir, "/Users/alice/.harpia-preview");
       assert.equal(explicitHomePreview.baseDir, "/custom/preview-home");
       assert.equal(explicitHomePreview.stateDir, "/custom/preview-home/userdata");
 
       assert.equal(nightly.isPreview, false);
       assert.equal(nightly.branding.stageLabel, "Nightly");
-      assert.equal(nightly.baseDir, "/Users/alice/.t3");
-      assert.equal(nightly.appUserModelId, "com.t3tools.t3code");
-      assert.equal(nightly.linuxDesktopEntryName, "com.t3tools.T3Code.desktop");
+      assert.equal(nightly.baseDir, "/Users/alice/.harpia");
+      assert.equal(nightly.appUserModelId, "dev.getharpia.harpia");
+      assert.equal(nightly.linuxDesktopEntryName, "dev.getharpia.Harpia.desktop");
     }),
   );
 });

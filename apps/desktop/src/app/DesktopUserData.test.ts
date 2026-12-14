@@ -6,17 +6,17 @@ import * as Path from "effect/Path";
 
 import { clearStaleGpuCaches, resolveUserDataPath } from "./DesktopUserData.ts";
 
-it.effect.each(["t3code", "T3 Code (Alpha)"])(
+it.effect.each(["t3code", "Harpia"])(
   "preserves Windows credential keys from %s without copying browser databases",
   (sourceName) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-profile-" });
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-profile-" });
       const source = path.join(directory, sourceName);
-      const destination = path.join(directory, "t3code-v2");
+      const destination = path.join(directory, "harpia");
       const state = '{"os_crypt":{"encrypted_key":"test-encrypted-key"}}';
-      yield* fs.makeDirectory(path.join(directory, "T3 Code (Alpha)"), { recursive: true });
+      yield* fs.makeDirectory(path.join(directory, "Harpia"), { recursive: true });
       yield* fs.makeDirectory(path.join(source, "IndexedDB"), { recursive: true });
       yield* fs.writeFileString(path.join(source, "Local State"), state);
       yield* fs.writeFileString(path.join(source, "IndexedDB", "LOCK"), "V1 owns this database");
@@ -41,13 +41,13 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("uses a separate t3code-preview profile without copying production Local State", () =>
+it.effect("uses a separate harpia-preview profile without copying production Local State", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-profile-" });
-    yield* fs.makeDirectory(path.join(directory, "t3code"), { recursive: true });
-    yield* fs.writeFileString(path.join(directory, "t3code", "Local State"), "prod-state");
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-preview-profile-" });
+    yield* fs.makeDirectory(path.join(directory, "harpia"), { recursive: true });
+    yield* fs.writeFileString(path.join(directory, "harpia", "Local State"), "prod-state");
 
     const linuxPath = yield* resolveUserDataPath({
       appDataDirectory: directory,
@@ -62,8 +62,8 @@ it.effect("uses a separate t3code-preview profile without copying production Loc
       platform: "win32",
     });
 
-    assert.equal(linuxPath, path.join(directory, "t3code-preview"));
-    assert.equal(windowsPath, path.join(directory, "t3code-preview"));
+    assert.equal(linuxPath, path.join(directory, "harpia-preview"));
+    assert.equal(windowsPath, path.join(directory, "harpia-preview"));
     assert.isFalse(yield* fs.exists(path.join(windowsPath, "Local State")));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

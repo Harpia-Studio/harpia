@@ -17,7 +17,7 @@ export function resolveDesktopBaseDir(input: {
   readonly isPreview?: boolean;
 }): string {
   return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    input.joinPath(input.homeDirectory, input.isPreview ? ".t3-preview" : ".t3"),
+    input.joinPath(input.homeDirectory, input.isPreview ? ".harpia-preview" : ".harpia"),
   );
 }
 
