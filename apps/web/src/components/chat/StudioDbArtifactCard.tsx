@@ -60,15 +60,20 @@ interface ErdController {
   readonly resetView: () => void;
 }
 
-function estimateCardHeight(table: DbTableSpec, diff?: DbTableDiff): number {
-  const rowCount =
+function estimateCardHeight(table: DbTableSpec, diff?: DbTableDiff, changedOnly = false): number {
+  let rowCount =
     diff && diff.columnDiffs.length > 0 ? diff.columnDiffs.length : table.columns.length;
+  if (changedOnly && diff && diff.columnDiffs.length > 0) {
+    const changedCols = diff.columnDiffs.filter((cd) => cd.kind !== "unchanged").length;
+    rowCount = changedCols > 0 ? changedCols + (changedCols < rowCount ? 1 : 0) : rowCount;
+  }
   return HEADER_HEIGHT + Math.max(1, rowCount) * ROW_HEIGHT + 14;
 }
 
 function computeInitialLayout(
   tables: ReadonlyArray<DbTableSpec>,
   diffByTable: ReadonlyMap<string, DbTableDiff>,
+  changedOnly = false,
 ): Record<string, TablePosition> {
   const colsPerRow = Math.max(2, Math.min(5, Math.ceil(Math.sqrt(tables.length))));
   const positions: Record<string, TablePosition> = {};
@@ -95,7 +100,9 @@ function computeInitialLayout(
     const y = colHeights[bestCol] ?? 28;
     positions[table.name] = { x, y };
     colHeights[bestCol] =
-      y + estimateCardHeight(table, diffByTable.get(table.name.toLowerCase())) + ROW_GAP;
+      y +
+      estimateCardHeight(table, diffByTable.get(table.name.toLowerCase()), changedOnly) +
+      ROW_GAP;
   }
 
   return positions;
@@ -156,9 +163,13 @@ function diffRowBgClass(kind: DbDiffKind | undefined): string {
 function buildDisplayColumns(
   table: DbTableSpec,
   tableDiff?: DbTableDiff,
-): ReadonlyArray<DisplayColumn> {
+  changedOnly = false,
+): {
+  readonly columns: ReadonlyArray<DisplayColumn>;
+  readonly hiddenUnchanged: number;
+} {
   if (tableDiff && tableDiff.columnDiffs.length > 0) {
-    return tableDiff.columnDiffs.map((cd) => {
+    const all = tableDiff.columnDiffs.map((cd) => {
       const col = cd.after ?? cd.before!;
       return {
         name: col.name,
@@ -170,15 +181,25 @@ function buildDisplayColumns(
         diffKind: cd.kind,
       };
     });
+    if (changedOnly) {
+      const changed = all.filter((c) => c.diffKind !== "unchanged");
+      if (changed.length > 0) {
+        return { columns: changed, hiddenUnchanged: all.length - changed.length };
+      }
+    }
+    return { columns: all, hiddenUnchanged: 0 };
   }
-  return table.columns.map((col) => ({
-    name: col.name,
-    dataType: col.dataType,
-    primaryKey: col.primaryKey,
-    unique: col.unique,
-    nullable: col.nullable,
-    isFk: col.references !== null,
-  }));
+  return {
+    columns: table.columns.map((col) => ({
+      name: col.name,
+      dataType: col.dataType,
+      primaryKey: col.primaryKey,
+      unique: col.unique,
+      nullable: col.nullable,
+      isFk: col.references !== null,
+    })),
+    hiddenUnchanged: 0,
+  };
 }
 
 /**
@@ -189,6 +210,7 @@ function ErdCanvas(props: {
   readonly heightClass: string;
   readonly visibleTables: ReadonlyArray<DbTableSpec>;
   readonly diffByTable: ReadonlyMap<string, DbTableDiff>;
+  readonly changedOnly: boolean;
   readonly initialPositions: Readonly<Record<string, TablePosition>>;
   readonly onRegisterController: (ctrl: ErdController | null) => void;
   readonly onZoomDisplay: (label: string) => void;
@@ -197,6 +219,7 @@ function ErdCanvas(props: {
     heightClass,
     visibleTables,
     diffByTable,
+    changedOnly,
     initialPositions,
     onRegisterController,
     onZoomDisplay,
@@ -622,7 +645,11 @@ function ErdCanvas(props: {
         {visibleTables.map((table) => {
           const pos = initialPositions[table.name] ?? { x: 24, y: 24 };
           const tableDiff = diffByTable.get(table.name.toLowerCase());
-          const displayColumns = buildDisplayColumns(table, tableDiff);
+          const { columns: displayColumns, hiddenUnchanged } = buildDisplayColumns(
+            table,
+            tableDiff,
+            changedOnly,
+          );
 
           return (
             <div
@@ -695,6 +722,11 @@ function ErdCanvas(props: {
                     </span>
                   </div>
                 ))}
+                {hiddenUnchanged > 0 ? (
+                  <div className="px-2.5 py-1 text-center font-mono text-3xs text-muted-foreground/75">
+                    +{hiddenUnchanged} unchanged
+                  </div>
+                ) : null}
               </div>
             </div>
           );
@@ -750,7 +782,7 @@ export function StudioDbArtifactCard(props: {
   const panelZoomLabelRef = useRef<HTMLSpanElement | null>(null);
   const dialogZoomLabelRef = useRef<HTMLSpanElement | null>(null);
 
-  const initialPositions = computeInitialLayout(allTables, diffByTable);
+  const initialPositions = computeInitialLayout(allTables, diffByTable, changedOnly);
 
   // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- notifies timeline scroll-pin when fullscreen dialog opens or closes
   useEffect(() => {
@@ -830,10 +862,11 @@ export function StudioDbArtifactCard(props: {
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1.5">
           {tab === "erd" ? (
             <>
               <Input
+                size="sm"
                 className="w-32"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
@@ -968,6 +1001,7 @@ export function StudioDbArtifactCard(props: {
         heightClass={heightClass}
         visibleTables={visibleTables}
         diffByTable={diffByTable}
+        changedOnly={changedOnly}
         initialPositions={initialPositions}
         onRegisterController={(ctrl) => {
           if (inDialog) dialogControllerRef.current = ctrl;
@@ -1003,7 +1037,9 @@ export function StudioDbArtifactCard(props: {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant="outline">{gt`${allTables.length} tables`}</Badge>
+            <Badge variant="outline">
+              {allTables.length === 1 ? gt`1 table` : gt`${allTables.length} tables`}
+            </Badge>
             {manifest.diff ? (
               <>
                 {manifest.diff.addedTables > 0 ? (
