@@ -10,6 +10,7 @@ import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   previewRecordingIdFromToolItem,
+  studioArtifactFromToolItem,
 } from "@harpia/shared/toolOutput";
 
 import {
@@ -139,14 +140,22 @@ export function threadHtmlRenderAttachmentIds(
   const segment = toSafeThreadAttachmentSegment(threadId);
   if (segment === null) return [];
   return Array.from(items).flatMap((item) => {
-    const attachmentId =
+    const studioArtifact = studioArtifactFromToolItem(item);
+    const ids: Array<string> = [];
+    if (studioArtifact !== undefined) {
+      ids.push(studioArtifact.manifestAttachmentId);
+      if (studioArtifact.variantAttachmentIds !== undefined) {
+        ids.push(...studioArtifact.variantAttachmentIds);
+      }
+    }
+    const singleAttachmentId =
       htmlRenderFromToolItem(item)?.attachmentId ??
       mcpAppFromToolItem(item)?.attachmentId ??
       previewRecordingIdFromToolItem(item);
-    return attachmentId !== undefined &&
-      parseThreadSegmentFromAttachmentId(attachmentId) === segment
-      ? [attachmentId]
-      : [];
+    if (singleAttachmentId !== undefined) {
+      ids.push(singleAttachmentId);
+    }
+    return ids.filter((id) => parseThreadSegmentFromAttachmentId(id) === segment);
   });
 }
 

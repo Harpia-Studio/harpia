@@ -23,10 +23,12 @@ import { formatReadToolLabel, formatSearchToolLabel } from "@harpia/shared/toolA
 import type { HtmlRenderReference } from "@harpia/shared/htmlRender";
 import { turnItemDetailRevision } from "@harpia/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@harpia/shared/mcpApp";
+import type { StudioArtifactReference } from "@harpia/shared/studioArtifact";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
+  studioArtifactFromToolItem,
 } from "@harpia/shared/toolOutput";
 import {
   contextCompactionLabel,
@@ -125,6 +127,13 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly htmlRender: HtmlRenderReference;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "studio-artifact";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly studioArtifact: StudioArtifactReference;
     }
   | {
       readonly id: string;
@@ -746,6 +755,23 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         createdAt,
         historyOrdinal: item.ordinal,
         proposedPlan,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
+    const studioArtifact =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? studioArtifactFromToolItem(item)
+        : undefined;
+    if (studioArtifact !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "studio-artifact",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        studioArtifact,
         ...attemptMetadata,
       });
       continue;

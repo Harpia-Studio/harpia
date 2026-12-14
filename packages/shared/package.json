@@ -208,6 +208,10 @@
       "types": "./src/htmlRender.ts",
       "import": "./src/htmlRender.ts"
     },
+    "./studioArtifact": {
+      "types": "./src/studioArtifact.ts",
+      "import": "./src/studioArtifact.ts"
+    },
     "./favicon": {
       "types": "./src/favicon.ts",
       "import": "./src/favicon.ts"

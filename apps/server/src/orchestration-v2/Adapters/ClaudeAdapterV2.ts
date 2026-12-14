@@ -3213,6 +3213,11 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__harpia__harpia_theme_read",
   "mcp__harpia__html_preview",
   "mcp__harpia__html_render",
+  "mcp__harpia__studio_ui_inspect",
+  "mcp__harpia__studio_ui_lint",
+  "mcp__harpia__studio_ui_render",
+  "mcp__harpia__studio_db_introspect",
+  "mcp__harpia__studio_db_diagram",
   "mcp__harpia__send_to_user",
   "mcp__harpia__t3_submit_output",
 ];

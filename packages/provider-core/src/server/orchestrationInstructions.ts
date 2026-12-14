@@ -35,6 +35,8 @@ ${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once 
   `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
+- For creating, modifying, or comparing mobile/web UI screens without launching an emulator: call \`studio_ui_inspect\` on the real screen first, then \`studio_ui_render\` to show an interactive inline UI Studio artifact (Baseline + surgical \`regionPatches\` or divergent variants, realistic mock states, and Break-UI) directly in chat.
+- For designing, changing, or reviewing database tables and migrations: call \`studio_db_diagram\` (with \`path\` + \`beforeRef\` for existing repos, or \`schema\` for proposed designs) to show an interactive ERD, Before/After diff, migration risks, and SQL preview inline in chat.
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 
@@ -70,7 +72,7 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
 );
 
 const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `harpia_thread_*`, `harpia_project_*`, `harpia_worktree_*`, `harpia_vault_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
+  "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `studio_ui_*`, `studio_db_*`, `harpia_thread_*`, `harpia_project_*`, `harpia_worktree_*`, `harpia_vault_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.

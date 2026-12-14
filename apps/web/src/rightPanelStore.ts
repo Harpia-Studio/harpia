@@ -4,6 +4,7 @@ import {
   scopeThreadRef,
 } from "@harpia/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@harpia/contracts";
+import type { StudioArtifactReference } from "@harpia/shared/studioArtifact";
 import { msg } from "gt-react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -32,6 +33,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-requests",
   "subagents",
   "memory",
+  "studio",
   "issue",
   "thread",
   "linked-thread",
@@ -97,6 +99,11 @@ export type RightPanelSurface =
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "subagents"; kind: "subagents" }
   | { id: "memory"; kind: "memory" }
+  | {
+      id: `studio:${string}`;
+      kind: "studio";
+      artifact: StudioArtifactReference;
+    }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.
@@ -212,7 +219,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "studio"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -239,6 +253,7 @@ interface RightPanelStoreState {
     keepSource?: boolean,
   ) => void;
   openAttachment: (ref: ScopedThreadRef, attachment: ChatFileAttachment) => void;
+  openStudio: (ref: ScopedThreadRef, artifact: StudioArtifactReference) => void;
   openPullRequest: (
     ref: ScopedThreadRef,
     target: {
@@ -339,6 +354,7 @@ const singletonSurface = (
     | "terminal"
     | "pull-request"
     | "issue"
+    | "studio"
     | "thread"
     | "linked-thread"
     | "workflow-run"
@@ -359,6 +375,12 @@ const singletonSurface = (
       return { id: "device", kind };
   }
 };
+
+const studioSurface = (artifact: StudioArtifactReference): RightPanelSurface => ({
+  id: `studio:${artifact.artifactId}`,
+  kind: "studio",
+  artifact,
+});
 
 const browserSurface = (tabId: string | null): RightPanelSurface =>
   tabId
@@ -1365,6 +1387,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               attachmentSurface(attachment),
             );
           }),
+        ),
+      openStudio: (ref, artifact) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, studioSurface(artifact)),
+          ),
         ),
       openTerminal: (ref, terminalId) =>
         set((state) =>

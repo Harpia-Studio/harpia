@@ -84,10 +84,12 @@ import { formatDuration } from "@harpia/shared/orchestrationTimingCopy";
 import { truncate } from "@harpia/shared/String";
 import type { HtmlRenderReference } from "@harpia/shared/htmlRender";
 import type { McpAppReference } from "@harpia/shared/mcpApp";
+import type { StudioArtifactReference } from "@harpia/shared/studioArtifact";
 import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
+  studioArtifactFromToolItem,
   mcpAppFromToolItem,
 } from "@harpia/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
@@ -196,6 +198,13 @@ type RawThreadFeedEntry = (
       readonly render: HtmlRenderReference;
     }
   | {
+      readonly type: "studio-artifact";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly artifact: StudioArtifactReference;
+    }
+  | {
       readonly type: "sent-message";
       readonly id: string;
       readonly createdAt: string;
@@ -229,7 +238,10 @@ export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | und
 }
 
 type ThreadFeedEntryContent =
-  | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
+  | Extract<
+      RawThreadFeedEntry,
+      { type: "message" | "html-render" | "studio-artifact" | "sent-message" | "mcp-app" }
+    >
   | {
       readonly type: "activity-group";
       readonly agentToggle?: {
@@ -1454,6 +1466,7 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
   }
   return entry.type === "activity-group" ||
     entry.type === "html-render" ||
+    entry.type === "studio-artifact" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app"
     ? (entry.runId ?? runlessKey)
@@ -1895,6 +1908,7 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
 function staysOutOfFold(entry: ThreadFeedEntry): boolean {
   return (
     entry.type === "html-render" ||
+    entry.type === "studio-artifact" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app" ||
     (entry.type === "activity-group" &&
@@ -3312,6 +3326,24 @@ export function buildThreadFeed(
       continue;
     }
     const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
+    const studioArtifact =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? studioArtifactFromToolItem(item)
+        : undefined;
+    if (studioArtifact) {
+      const entry: RawThreadFeedEntry = {
+        type: "studio-artifact",
+        id: `studio-artifact:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        historyEndOrdinal: item.ordinal,
+        createdAt,
+        runId: item.runId,
+        artifact: studioArtifact,
+      };
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      entries.push(entry);
+      entryRows.push(index);
+      continue;
+    }
     const render =
       item.type === "dynamic_tool" && item.status === "completed"
         ? htmlRenderFromToolItem(item)

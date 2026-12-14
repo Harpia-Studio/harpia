@@ -532,6 +532,14 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
+  studio_ui_inspect: tool(["Inspect", "Inspecting", "Inspected", "a UI screen"], "html-preview"),
+  studio_ui_render: tool(["Render", "Rendering", "Rendered", "a UI Studio preview"], "html-render"),
+  studio_ui_lint: tool(["Lint", "Linting", "Linted", "UI craft"], "html-preview"),
+  studio_db_introspect: tool(
+    ["Introspect", "Introspecting", "Introspected", "a database schema"],
+    "html-preview",
+  ),
+  studio_db_diagram: tool(["Render", "Rendering", "Rendered", "a database diagram"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
 };
 

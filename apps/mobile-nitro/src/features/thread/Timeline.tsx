@@ -1664,6 +1664,29 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
       return <HtmlRenderEntry entry={entry} />;
+    case "studio-artifact": {
+      const firstVariantId = entry.artifact.variantAttachmentIds?.[0];
+      if (entry.artifact.domain === "ui" && firstVariantId) {
+        return (
+          <HtmlRenderEntry
+            entry={{
+              ...entry,
+              type: "html-render",
+              render: {
+                attachmentId: firstVariantId,
+                title: entry.artifact.title,
+                height: 620,
+              },
+            }}
+          />
+        );
+      }
+      return (
+        <SentMessageEntry
+          text={`**${entry.artifact.domain === "db" ? "DB Schema" : "UI Studio"}:** ${entry.artifact.title}`}
+        />
+      );
+    }
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }

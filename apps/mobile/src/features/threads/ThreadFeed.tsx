@@ -2310,6 +2310,33 @@ function renderFeedEntry(
     );
   }
 
+  if (entry.type === "studio-artifact") {
+    const firstVariantId = entry.artifact.variantAttachmentIds?.[0];
+    if (entry.artifact.domain === "ui" && firstVariantId) {
+      return (
+        <ThreadHtmlRender
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          render={{
+            attachmentId: firstVariantId,
+            title: entry.artifact.title,
+            height: 620,
+          }}
+          frameWidth={props.contentWidth}
+          iconColor={iconSubtleColor}
+        />
+      );
+    }
+    return (
+      <View className="mb-2 rounded-xl border border-border bg-card px-3 py-2.5">
+        <Text className="text-xs font-semibold text-foreground">{entry.artifact.title}</Text>
+        {entry.artifact.subtitle ? (
+          <Text className="mt-0.5 text-xs text-muted-foreground">{entry.artifact.subtitle}</Text>
+        ) : null}
+      </View>
+    );
+  }
+
   if (entry.type === "sent-message") {
     return (
       <View className="mb-1 px-1">

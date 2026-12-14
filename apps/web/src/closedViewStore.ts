@@ -68,6 +68,11 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
     case "subagents":
     case "memory":
       return surface.id === surface.kind;
+    case "studio":
+      return (
+        surface.id.startsWith("studio:") &&
+        typeof surface.artifact?.manifestAttachmentId === "string"
+      );
     case "preview":
       return surface.resourceId === null || typeof surface.resourceId === "string";
     case "file":

@@ -53,6 +53,7 @@ import {
   Bot,
   Brain,
   CircleDotIcon,
+  Database,
   Smartphone,
   ChevronDown,
   ChevronLeft,
@@ -60,6 +61,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  Layers,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -689,6 +691,8 @@ function surfaceTitle(
       return resolve(msg("Subagents"));
     case "memory":
       return resolve(msg("AI Memory"));
+    case "studio":
+      return surface.artifact.title;
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -808,6 +812,12 @@ function SurfaceIcon({
       );
     case "memory":
       return <Brain className="size-3 shrink-0" />;
+    case "studio":
+      return surface.artifact.domain === "db" ? (
+        <Database className="size-3 shrink-0" />
+      ) : (
+        <Layers className="size-3 shrink-0" />
+      );
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":

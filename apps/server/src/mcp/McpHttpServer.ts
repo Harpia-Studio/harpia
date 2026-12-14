@@ -128,6 +128,10 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
+import * as StudioHandlers from "./toolkits/studio/handlers.ts";
+import { StudioToolkit } from "./toolkits/studio/tools.ts";
+import * as DbDiagramService from "../studio/DbDiagramService.ts";
+import * as UiStudioService from "../studio/UiStudioService.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@harpia/shared/observability";
@@ -1556,6 +1560,11 @@ export const layerHtmlToolkit = Layer.mergeAll(
   imageToolRegistration(registerHtmlPreview(), HtmlHandlers.layerPreview),
 ).pipe(Layer.provide(HtmlRender.layer));
 
+const layerStudioToolkit = toolkitRegistration(StudioToolkit, StudioHandlers.layer).pipe(
+  Layer.provide(UiStudioService.layer.pipe(Layer.provide(HtmlRender.layer))),
+  Layer.provide(DbDiagramService.layer),
+);
+
 const layerPreviewStandardToolkitRegistration = toolkitRegistration(
   PreviewStandardToolkit,
   PreviewHandlers.layerStandard,
@@ -1692,6 +1701,7 @@ export const layerTools = Layer.mergeAll(
   layerIssuesToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
+  layerStudioToolkit,
   layerMessageToolkit,
 );
 

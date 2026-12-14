@@ -20,6 +20,7 @@ import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
+import { StudioArtifactFrame } from "./StudioArtifactRow";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -401,6 +402,24 @@ export function HtmlRenderTimelineRow({
         htmlRender={row.htmlRender}
         threadRef={ctx.threadRef ?? undefined}
         onFullscreenChange={onFullscreenChange}
+      />
+    </div>
+  );
+}
+
+export function StudioArtifactTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "studio-artifact" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+
+  return (
+    <div className="min-w-0 px-1">
+      <StudioArtifactFrame
+        key={row.studioArtifact.manifestAttachmentId}
+        threadRef={ctx.threadRef ?? undefined}
+        artifact={row.studioArtifact}
       />
     </div>
   );

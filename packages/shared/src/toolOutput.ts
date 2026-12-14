@@ -15,6 +15,12 @@ import {
   readMcpAppReference,
   type McpAppReference,
 } from "./mcpApp.ts";
+import {
+  readStudioArtifactReference,
+  STUDIO_ARTIFACT_OUTPUT_KEY,
+  STUDIO_ARTIFACT_TOOL_NAMES,
+  type StudioArtifactReference,
+} from "./studioArtifact.ts";
 import { resolveT3McpToolId } from "./harpiaMcpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
@@ -52,6 +58,7 @@ interface CompactToolOutput {
   scheduledTaskId?: string;
   status?: "rolled_back";
   htmlRender?: HtmlRenderReference;
+  [STUDIO_ARTIFACT_OUTPUT_KEY]?: StudioArtifactReference;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
   thread?: { threadId: string; title?: string; link?: string };
   threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
@@ -194,6 +201,8 @@ export function compactDynamicToolOutput(
     }
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
+    const studioArtifact = readStudioArtifactReference(data[STUDIO_ARTIFACT_OUTPUT_KEY]);
+    if (studioArtifact !== undefined) output[STUDIO_ARTIFACT_OUTPUT_KEY] = studioArtifact;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
     if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
     const thread = Predicate.isObject(data.thread) ? data.thread : undefined;
@@ -273,6 +282,34 @@ export function htmlRenderFromToolItem(item: {
   }
   const output = compactDynamicToolOutput(item.output);
   return output?.isError ? undefined : output?.htmlRender;
+}
+
+export function studioArtifactFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly input?: unknown;
+  readonly output?: unknown;
+}): StudioArtifactReference | undefined {
+  const resolved = resolveT3McpToolId(item.toolName);
+  const isToolCallProxy =
+    resolved === "tool_call" ||
+    (typeof item.toolName === "string" && /(?:^|[._])tool_call$/i.test(item.toolName));
+  const proxiedName =
+    isToolCallProxy && Predicate.isObject(item.input) && typeof item.input.name === "string"
+      ? resolveT3McpToolId(item.input.name)
+      : null;
+  const effectiveTool = proxiedName ?? resolved;
+  if (
+    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
+    !isToolCallProxy &&
+    (effectiveTool === null || !STUDIO_ARTIFACT_TOOL_NAMES.has(effectiveTool))
+  ) {
+    return undefined;
+  }
+  if (isToolCallProxy && proxiedName !== null && !STUDIO_ARTIFACT_TOOL_NAMES.has(proxiedName)) {
+    return undefined;
+  }
+  const output = compactDynamicToolOutput(item.output);
+  return output?.isError ? undefined : output?.[STUDIO_ARTIFACT_OUTPUT_KEY];
 }
 
 /** The text `send_to_user` showed the user, which clients render as the agent's own words. */

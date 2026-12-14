@@ -17,6 +17,7 @@ import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import { AiMemoryRightPanel } from "../memory/AiMemoryRightPanel";
+import { StudioRightPanel } from "./StudioRightPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
@@ -268,6 +269,14 @@ export function RightPanelSurfaceContent(props: {
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "memory":
       return <AiMemoryRightPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+    case "studio":
+      return (
+        <StudioRightPanel
+          key={surface.artifact.manifestAttachmentId}
+          environmentId={props.environmentId}
+          artifact={surface.artifact}
+        />
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
