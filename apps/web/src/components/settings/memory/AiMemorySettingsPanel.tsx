@@ -344,7 +344,7 @@ export function AiMemorySettingsPanel({
         {...searchableSetting("ai-memory")}
         title={gt`AI Memory (Akita)`}
         description={gt`Connect persistent cross-session project memory via Akita CLI or remote HTTP endpoint, with multi-root auto-linking.`}
-        titleAction={
+        headerAction={
           <div className="flex items-center gap-2">
             {config?.provider === "disabled" ? (
               <Button size="xs" disabled={!canEdit || saving} onClick={handleQuickSetupAkita}>

@@ -18,18 +18,18 @@ Ao transformar itens deste backlog em planos e PRs (via branch isolada a partir 
 
 ## Visão Geral
 
-| ID         | Status / Prioridade | Feature                                                                          | Encaixe nativo no T3 Code                                                                |
-| :--------- | :-----------------: | :------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
-| `PSTER-01` |    **Concluído**    | **Multi-Root Workspaces**                                                        | Entregue no PR #2 (`feat/multi-root-workspaces`).                                        |
-| `PSTER-02` |    **Concluído**    | **Secrets & Vault** (Env Vars, API Keys, CLI Vault, Secret Shield, Managed Sudo) | Entregue no PR #3 (`feat/secrets-vault`).                                                |
-| `PSTER-03` |    **Concluído**    | **Project Policy & Guardrails** (Policy Gate, Peer Guard & Governança Crítica)   | Entregue no PR #4 (`feat/project-policy-guardrails`).                                    |
-| `PSTER-04` |    **Concluído**    | **Global Rules (`~/.agents/AGENTS.md` Sync)**                                    | Entregue no PR #5 (`feat/global-rules-sync`).                                            |
-| `PSTER-05` |  **P2 (Próximo)**   | **AI Memory (Akita)**                                                            | Provider plugável + painel na sidebar direita + auto-link multi-root/remoto.             |
-| `PSTER-06` |       **P2**        | **Universal Auto-Compact & Startup Status**                                      | Unifica `autoCompactThreshold` e `startupPhase` já parciais nos adapters/client-runtime. |
-| `PSTER-07` |       **P2**        | **Hour Tracking / WakaTime**                                                     | Serviço de heartbeats offline + modo Relay multi-repo + status bar.                      |
-| `PSTER-08` | **P2/P3 (Design)**  | **Post-Quantum Hybrid Crypto & Sealed Audit Log**                                | Estudo e design de envelope PQC + audit log encadeado em TypeScript/Node sobre o Vault.  |
-| `PSTER-09` |   **P3 (Épico)**    | **Native UI Studio & Database Diagrams**                                         | Workbench sobre `preview` / `htmlRender` / MCP + introspecção offline de schemas.        |
-| `PSTER-10` |  **P3 (Avaliar)**   | **Collaborative Spatial Review** (canal do `PSTER-09`)                           | Avaliar construção sobre T3 Connect / relay / guest shares em vez de hub paralelo.       |
+| ID         | Status / Prioridade | Feature                                                                          | Encaixe nativo no T3 Code                                                               |
+| :--------- | :-----------------: | :------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- |
+| `PSTER-01` |    **Concluído**    | **Multi-Root Workspaces**                                                        | Entregue no PR #2 (`feat/multi-root-workspaces`).                                       |
+| `PSTER-02` |    **Concluído**    | **Secrets & Vault** (Env Vars, API Keys, CLI Vault, Secret Shield, Managed Sudo) | Entregue no PR #3 (`feat/secrets-vault`).                                               |
+| `PSTER-03` |    **Concluído**    | **Project Policy & Guardrails** (Policy Gate, Peer Guard & Governança Crítica)   | Entregue no PR #4 (`feat/project-policy-guardrails`).                                   |
+| `PSTER-04` |    **Concluído**    | **Global Rules (`~/.agents/AGENTS.md` Sync)**                                    | Entregue no PR #5 (`feat/global-rules-sync`).                                           |
+| `PSTER-05` |    **Concluído**    | **AI Memory (Akita)**                                                            | Entregue no PR #6 (`feat/ai-memory-akita`).                                             |
+| `PSTER-06` |    **Concluído**    | **Universal Auto-Compact & Startup Status**                                      | Entregue no PR #7 (`feat/universal-auto-compact-startup`).                              |
+| `PSTER-07` |    **Concluído**    | **Hour Tracking / WakaTime**                                                     | Entregue no PR #8 (`feat/wakatime-hour-tracking`).                                      |
+| `PSTER-08` | **P2/P3 (Próximo)** | **Post-Quantum Hybrid Crypto & Sealed Audit Log**                                | Estudo e design de envelope PQC + audit log encadeado em TypeScript/Node sobre o Vault. |
+| `PSTER-09` |   **P3 (Épico)**    | **Native UI Studio & Database Diagrams**                                         | Workbench sobre `preview` / `htmlRender` / MCP + introspecção offline de schemas.       |
+| `PSTER-10` |  **P3 (Avaliar)**   | **Collaborative Spatial Review** (canal do `PSTER-09`)                           | Avaliar construção sobre T3 Connect / relay / guest shares em vez de hub paralelo.      |
 
 ---
 
@@ -75,35 +75,29 @@ Ao transformar itens deste backlog em planos e PRs (via branch isolada a partir 
   - Detecção de edição externa (`conflict`) via SHA-256 sem sobrescrita silenciosa, criação automática de backup `.t3-backup` ao forçar sync, restauração de backup com proteção de symlinks e preservação nativa de symlinks apontando para a fonte canônica.
   - Editor Markdown em `Settings -> General` com proteção de rascunho não salvo em `localStorage` e diálogo de descarte, toggles por provider, status badges e CLI `t3 rules` (`status`, `show`, `sync`, `restore`).
 
----
-
-## P2 — Memória, Runtime & Qualidade de Vida (Próximo)
-
 ### `PSTER-05` — AI Memory (Akita Provider & Multi-Root Auto-Link)
 
-- **Objetivo:** Integrar memória persistente externa por projeto (provider inicial: Akita) diretamente na interface do T3 Code, inclusive para workspaces multi-root e servidores remotos.
-- **Delta no T3 Code:**
-  - Arquitetura plugável de AI Memory com setup em 1 clique, teste de conexão e credenciais guardadas via `PSTER-02` (Vault).
-  - Auto-link por `.ai-memory.toml`, `git remote` e pasta, com suporte a multi-root, servidores remotos e WSL.
-  - Painel dedicado na sidebar direita + configuração em `Settings`.
-- **Superfícies:** `packages/contracts`, `apps/server`, `packages/client-runtime`, `apps/web`, `apps/mobile`.
+- **Status:** Concluído e mergeado em `pster-main` (Draft PR #6: `feat/ai-memory-akita`).
+- **Entregue:**
+  - Contratos `aiMemory.*`, `AiMemoryService` (providers `disabled`, `akita_cli` via `ChildProcessSpawner`, `akita_http` via `HttpClient` com suporte a `vault://`/`op://` e token cifrado em `ServerSecretStore`, bloqueio de redirects 3xx) e CLI `t3 memory` (`status`, `link`, `query`).
+  - Auto-link determinístico em `AiMemoryAutoLink` (`.ai-memory.toml` > `.git/config` preferindo `upstream` sobre `origin` > nome da pasta, com suporte a multi-root até 32 sub-repositórios, worktrees, WSL/Windows e overrides manuais por projeto).
+  - Setup em 1 clique + teste de conexão + gestão de links em `Settings -> Tools` e painel nativo `AI Memory` na sidebar direita (`Open AI Memory` na Command Palette) para busca por raiz, sub-repo ou escopo global.
 
 ### `PSTER-06` — Universal Auto-Compact & Startup Status
 
-- **Objetivo:** Tornar configurável o threshold de auto-compactação para **todos os agentes suportados** (por host, local e remoto) e padronizar o estado visual `Starting <Agent>…` durante spawn e handshake.
-- **O que o T3 Code já tem:** `autoCompactThreshold` já existe em [contextWindow.ts](packages/client-runtime/src/state/contextWindow.ts), `autoCompactWindow` no Claude, `autoCompactionEnabled` no Pi, e `startupPhase` em [threadExecution.ts](packages/client-runtime/src/state/threadExecution.ts) (Cursor, Pi, Muse, Claude).
-- **Delta no T3 Code:**
-  - Expor threshold configurável em Settings (por ambiente/host) e propagar para todos os adapters suportados.
-  - Garantir emissão consistente de `startupPhase` em todos os providers (incluindo ACP/Antigravity e Codex) antes de entrar em _Waiting_.
-- **Superfícies:** `packages/contracts`, `packages/provider-*`, `apps/server/src/orchestration-v2/Adapters`, `packages/client-runtime`, `apps/web`, `apps/mobile`, `apps/mobile-nitro`.
+- **Status:** Concluído e mergeado em `pster-main` (Draft PR #7: `feat/universal-auto-compact-startup`).
+- **Entregue:**
+  - Settings por host `autoCompactEnabled` e `autoCompactThresholdPercent` (`50..98` ou padrão do provider) em `Settings -> Providers`, com `resolveAutoCompactThresholdTokens` refletindo na barra de contexto de todos os providers.
+  - Delegação nativa sem conflito: **Claude Code** recebe `DISABLE_AUTO_COMPACT=1` ou `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (respeitando `autoCompactWindow`, env explícito do usuário e `--settings <arquivo>`, sem disparar `/compact` externo); **Codex** recebe `model_auto_compact_token_limit: 0` quando desabilitado; **Gemini CLI / Antigravity / Kiro / Pi / OpenCode / Cursor / Muse** usam `UniversalAutoCompactService` com detecção de `/compact` e `/compress` (Gemini CLI suportado nativamente no `AcpAdapterV2`) e proteções anti-loop (uso obsoleto, crescimento mínimo de +8%/10k tokens e cooldown de 2 turnos quando `afterTokenCount` é omitido).
+  - Padronização de `startupPhase` (`launch` / `connecting` / `handshake` / `initializing`) no `AcpAdapterV2` e `CodexAdapterV2` (`thread/start`) + documentação arquitetural em `docs/internals/03_providers.md`.
 
-### `PSTER-07` — Hour Tracking / WakaTime
+### `PSTER-07` — Hour Tracking / WakaTime & Relay
 
-- **Objetivo:** Registrar automaticamente tempo ativo de desenvolvimento (usuário e agentes) no WakaTime, com resiliência offline e visualização rápida na barra de status.
-- **Delta no T3 Code:**
-  - Serviço de heartbeats com fila durável offline e health check.
-  - Modo Relay (seleção de projetos, intervalos dinâmicos, rotação e pesos) para ambientes multi-root/remotos + OAuth pessoal para exibir horas do dia na UI.
-- **Superfícies:** `packages/contracts`, `apps/server`, `packages/client-runtime`, `apps/web`.
+- **Status:** Concluído e mergeado em `pster-main` (Draft PR #8: `feat/wakatime-hour-tracking`).
+- **Entregue:**
+  - Serviço `WakaTimeService` com fila durável offline de até 500 heartbeats em `ServerSecretStore`, deduplicação configurável (30–300s), envio em lote (`heartbeats.bulk`), suporte a API Key (Basic), OAuth Bearer e `vault://`/`op://`, proteção contra redirect 3xx e cache de 5 min para `status_bar/today`.
+  - Modo Relay determinístico com rotação ponderada por projeto para workspaces multi-root/remotos, `WakaTimeActivityWorker` registrando `ai coding` automaticamente nos turnos de agentes e CLI `t3 wakatime` (`status`, `heartbeat`, `flush`, `today`).
+  - Configuração completa em `Settings -> Tools` e chip compacto de status na sidebar inferior quando ativo.
 
 ---
 

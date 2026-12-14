@@ -171,7 +171,7 @@ export function WakaTimeSettingsPanel({
         {...searchableSetting("wakatime-tracking")}
         title={gt`Hour Tracking (WakaTime)`}
         description={gt`Automatically record coding and AI agent activity with a durable offline heartbeat queue and status bar summary.`}
-        titleAction={
+        headerAction={
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="xs"

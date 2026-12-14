@@ -9,7 +9,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { wakatimeEnvironment } from "../../state/wakatime";
 import { Badge } from "../ui/badge";
-import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export const SidebarWakaTimeStatus = memo(function SidebarWakaTimeStatus() {
   const gt = useGT();
@@ -45,20 +45,32 @@ export const SidebarWakaTimeStatus = memo(function SidebarWakaTimeStatus() {
   ];
 
   return (
-    <SidebarMenuItem>
-      <SidebarMenuButton
-        size="sm"
-        tooltip={tooltipParts.join(" | ")}
-        onClick={() => {
-          void navigate({ to: "/settings/tools" });
-        }}
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            onClick={() => {
+              void navigate({ to: "/settings/tools" });
+            }}
+            className="flex w-full items-center justify-between gap-2 rounded-md border border-border/70 bg-accent/40 px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent"
+          />
+        }
       >
-        <ClockIcon className="size-3.5 shrink-0" />
-        <span className="truncate text-xs">{label}</span>
-        {status.pendingQueueCount > 0 ? (
-          <Badge variant="warning">{status.pendingQueueCount}</Badge>
-        ) : null}
-      </SidebarMenuButton>
-    </SidebarMenuItem>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ClockIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate font-medium">{label}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1">
+          {status.activeRelayProject ? (
+            <Badge variant="outline">{status.activeRelayProject}</Badge>
+          ) : null}
+          {status.pendingQueueCount > 0 ? (
+            <Badge variant="warning">{status.pendingQueueCount}</Badge>
+          ) : null}
+        </span>
+      </TooltipTrigger>
+      <TooltipPopup>{tooltipParts.join(" | ")}</TooltipPopup>
+    </Tooltip>
   );
 });
