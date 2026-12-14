@@ -46,6 +46,7 @@ import {
   type DeviceToolPaths,
   ensureAgentDevice,
   ensureDeviceHub,
+  ensurePrivateDirectoryChain,
   isAgentDeviceInstalled,
   isDeviceHubInstalled,
   deviceToolVersions,
@@ -85,6 +86,7 @@ const decodeAgentDeviceFailure = Schema.decodeUnknownOption(
       error: Schema.Struct({
         details: Schema.Struct({
           reason: Schema.String,
+          component: Schema.optional(Schema.String),
           inspection: Schema.optional(Schema.Struct({ reason: Schema.String })),
         }),
       }),
@@ -429,6 +431,11 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     return `${Option.getOrUndefined(info.value.mtime)?.getTime()}:${info.value.size}`;
   });
 
+  const ensurePrivateAgentDeviceStateDir = ensurePrivateDirectoryChain(
+    config.baseDir,
+    agentDeviceStateDir(path, config.stateDir),
+  ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
+
   const spawnHub = Effect.fn("LocalDeviceHost.spawnHub")(function* (
     hubTool: DeviceToolPaths,
     nodePath: string,
@@ -436,9 +443,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   ): Effect.fn.Return<HubProcess, DeviceHost.DeviceHostError> {
     yield* reapStaleHub;
     const stamp = yield* emulatorStamp;
-    yield* fs
-      .makeDirectory(agentDeviceStateDir(path, config.stateDir), { recursive: true })
-      .pipe(Effect.ignore);
+    yield* ensurePrivateAgentDeviceStateDir;
     // The hub records its token in this folder, kept with the rest of the server's state.
     const hubStateDir = path.join(config.stateDir, "device", "hub");
     yield* fs.makeDirectory(hubStateDir, { recursive: true, mode: 0o700 }).pipe(Effect.ignore);
@@ -611,8 +616,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     | DeviceHost.DeviceHostTimeoutError
     | DeviceHost.AgentDeviceStartError
   > {
-    const stateDir = agentDeviceStateDir(path, config.stateDir);
-    yield* fs.makeDirectory(stateDir, { recursive: true }).pipe(Effect.ignore);
+    const stateDir = yield* ensurePrivateAgentDeviceStateDir;
     const existing = yield* readDaemonFile().pipe(Effect.option);
     const daemonEnvironment: NodeJS.ProcessEnv = {
       ...(yield* currentHostEnvironment),
@@ -706,12 +710,17 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             : "daemon_registration_unproven"
           : details?.reason === "daemon_retirement_unconfirmed"
             ? "daemon_retirement_unconfirmed"
-            : "command_failed";
+            : details?.reason === "daemon_state_root_unsafe"
+              ? "daemon_state_root_unsafe"
+              : "command_failed";
       return yield* new DeviceHost.AgentDeviceStartError({
         hostId,
         stateDir,
         exitCode: result.code === null ? null : Number(result.code),
         reason,
+        ...(reason === "daemon_state_root_unsafe" && details?.component
+          ? { unsafeComponent: details.component }
+          : {}),
         cause: result,
       });
     }

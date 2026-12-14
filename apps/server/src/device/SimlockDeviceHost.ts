@@ -37,6 +37,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { writeAgentDeviceConfig } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
+import { ensurePrivateDirectoryChain } from "./DeviceToolchain.ts";
 
 const CATALOG_TTL_MS = 60_000;
 const REQUEST_TIMEOUT = Duration.seconds(15);
@@ -565,6 +566,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     const suffix = (yield* Random.nextIntBetween(0, 0xffffff)).toString(16).padStart(6, "0");
     const session = `t3-${suffix}`;
     const dir = path.join(hostDir, suffix);
+    yield* ensurePrivateDirectoryChain(server.baseDir, dir).pipe(Effect.provide(services));
     const configPath = path.join(dir, "agent-device.json");
     const agentToken = yield* currentToken;
     yield* writeAgentDeviceConfig(configPath, {

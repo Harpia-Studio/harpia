@@ -468,4 +468,93 @@ describe("ProjectPolicyService", () => {
         }).pipe(Effect.provide(NodeServices.layer)),
       ),
   );
+
+  it.effect("signs policy state with PQC hybrid signature and fails closed on disk tampering", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-pqc-" });
+        const layer = makeTestLayer(tempDir);
+        yield* Effect.gen(function* () {
+          const service = yield* ProjectPolicyService.ProjectPolicyService;
+          const secretStore = yield* ServerSecretStore.ServerSecretStore;
+
+          const snap = yield* service.upsertRule({
+            name: "Block force push",
+            scope: "global",
+            scopeKey: null,
+            actionKind: "git_mutation",
+            pattern: "git push --force*",
+            decision: "deny",
+            priority: 100,
+          });
+          expect(snap.integrity?.signed).toBe(true);
+          expect(snap.integrity?.valid).toBe(true);
+          expect(snap.integrity?.signingAlg).toBe("ed25519+ml-dsa-65");
+
+          // Tamper with stored policy on disk (flip decision deny -> allow without re-signing)
+          const raw = yield* secretStore.get("project-policy-v1");
+          if (raw._tag === "None") throw new Error("Expected stored policy");
+          const envelope = JSON.parse(new TextDecoder().decode(raw.value)) as {
+            payload: string;
+          };
+          envelope.payload = envelope.payload.replace('"decision":"deny"', '"decision":"allow"');
+          yield* secretStore.set(
+            "project-policy-v1",
+            new TextEncoder().encode(JSON.stringify(envelope)),
+          );
+
+          const tamperedSnap = yield* service.getSnapshot();
+          expect(tamperedSnap.integrity?.valid).toBe(false);
+          expect(tamperedSnap.integrity?.tamperedReason).toContain("signature verification failed");
+
+          // Fail-closed: evaluation must deny any action when tampered
+          const evalResult = yield* service.evaluateAction({
+            actionKind: "file_write",
+            target: "README.md",
+            actor: "agent",
+          });
+          expect(evalResult.decision).toBe("deny");
+          expect(evalResult.matchedRuleName).toBe("Integrity Guard");
+
+          // Fail-closed: mutations must refuse to overwrite/re-seal tampered state
+          const mutateExit = yield* Effect.exit(
+            service.upsertRule({
+              name: "Should fail while tampered",
+              scope: "global",
+              scopeKey: null,
+              actionKind: "file_write",
+              pattern: "*",
+              decision: "allow",
+              priority: 10,
+            }),
+          );
+          expect(mutateExit._tag).toBe("Failure");
+
+          // Downgrade attack: stripping SignedPolicyEnvelope to raw unsigned JSON must also fail closed
+          const unsignedPayload = JSON.stringify({
+            version: 1,
+            rules: [],
+            peerGuard: {
+              enabled: false,
+              blockPrivilegeEscalation: false,
+              blockDestructiveGitDelegation: false,
+              requireApprovalForRemotePeer: false,
+              protectedSettingPrefixes: ["policy."],
+            },
+            approvals: [],
+            audit: [],
+          });
+          yield* secretStore.set("project-policy-v1", new TextEncoder().encode(unsignedPayload));
+          const unsignedEval = yield* service.evaluateAction({
+            actionKind: "file_write",
+            target: "README.md",
+            actor: "agent",
+          });
+          expect(unsignedEval.decision).toBe("deny");
+          expect(unsignedEval.matchedRuleName).toBe("Integrity Guard");
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+  );
 });

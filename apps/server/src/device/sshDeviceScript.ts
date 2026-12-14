@@ -38,6 +38,14 @@ const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
 const root = path.join(os.homedir(), '.harpia', 'device');
 const state = path.join(root, 'hosts', owner);
+const ensurePrivateStateDir = () => {
+  fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    for (const dir of [path.join(os.homedir(), '.harpia'), root, path.join(root, 'hosts'), state]) {
+      try { fs.chmodSync(dir, 0o700); } catch {}
+    }
+  }
+};
 const run = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', timeout: 30000, ...options });
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const write = (file, value) => { const tmp = file + '.' + process.pid; fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 }); fs.renameSync(tmp, file); };
@@ -162,7 +170,7 @@ async function install(name, version, entry) {
     if (run('npm', ['--version']).status !== 0) throw Error('npm is missing from the non-interactive SSH PATH.');
     console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions() })); return;
   }
-  fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+  ensurePrivateStateDir();
   // Serialize starts and stops for this environment/host owner, including agent startup.
   const hostLock = path.join(state, 'runtime.lock');
   const releaseHost = await acquireLock(hostLock);
@@ -194,7 +202,7 @@ async function install(name, version, entry) {
     fs.rmSync(daemonFile, { force: true });
   }
   if (!ios && !android) throw Error(platforms.map(p => p.reason).join(' '));
-  fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+  ensurePrivateStateDir();
   const hubEntry = await install('expo-device-hub', hubVersion, 'dist/server/cli.mjs');
   // Only a Mac can list Apple simulators. Recording the filter replaces hubs started without it.
   const hubPlatform = process.platform === 'darwin' ? undefined : 'android';

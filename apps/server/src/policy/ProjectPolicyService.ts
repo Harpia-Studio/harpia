@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
+  HybridSignature,
   PeerGuardConfig,
   PolicyApprovalId,
   PolicyApprovalRequest,
@@ -21,15 +22,19 @@ import {
   type PolicyEvaluationResult,
   type PolicyGuardHookInput,
   type PolicyGuardHookStatus,
+  type PolicyIntegrityStatus,
   PolicyRule,
   PolicyRuleId,
   type PolicySnapshot,
   type PolicyUpdatePeerGuardInput,
   type PolicyUpsertRuleInput,
   ProjectPolicyError,
+  SecuritySigningAlgorithm,
 } from "@harpia/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { KeyringService } from "../security/KeyringService.ts";
+import { SealedAuditService } from "../security/SealedAuditService.ts";
 import { DEFAULT_PEER_GUARD_CONFIG, evaluateProjectPolicy } from "./ProjectPolicyEngine.ts";
 
 const STORE_KEY = "project-policy-v1";
@@ -79,6 +84,20 @@ const PersistedPolicyState = Schema.Struct({
 });
 type PersistedPolicyState = typeof PersistedPolicyState.Type;
 
+const SignedPolicyEnvelope = Schema.Struct({
+  v: Schema.Literal(2),
+  payload: Schema.String,
+  keyId: Schema.String,
+  signingAlg: SecuritySigningAlgorithm,
+  signature: HybridSignature,
+});
+type SignedPolicyEnvelope = typeof SignedPolicyEnvelope.Type;
+
+const decodeSignedEnvelope = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(SignedPolicyEnvelope),
+);
+const encodeSignedEnvelope = Schema.encodeEffect(Schema.fromJsonString(SignedPolicyEnvelope));
+
 const decodePersistedState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(PersistedPolicyState),
 );
@@ -126,7 +145,11 @@ const expireStaleApprovals = (
     return entry;
   });
 
-const buildSnapshot = (state: PersistedPolicyState, nowMs: number): PolicySnapshot => {
+const buildSnapshot = (
+  state: PersistedPolicyState,
+  nowMs: number,
+  integrity: PolicyIntegrityStatus,
+): PolicySnapshot => {
   const refreshed = expireStaleApprovals(state.approvals, nowMs);
   const pendingApprovals = refreshed
     .filter((item) => item.status === "pending")
@@ -142,6 +165,7 @@ const buildSnapshot = (state: PersistedPolicyState, nowMs: number): PolicySnapsh
     pendingApprovals,
     recentApprovals,
     recentAudit: state.audit.slice(0, 50),
+    integrity,
   };
 };
 
@@ -161,6 +185,7 @@ export interface ProjectPolicyServiceShape {
   ) => Effect.Effect<PolicyEvaluationResult, ProjectPolicyError>;
   readonly decideApproval: (
     input: PolicyDecideApprovalInput,
+    decidedBy?: string,
   ) => Effect.Effect<PolicySnapshot, ProjectPolicyError>;
   readonly checkGuardHook: (
     input: PolicyGuardHookInput,
@@ -182,7 +207,25 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const lock = Semaphore.makeUnsafe(1);
 
-  const readState = Effect.fn("ProjectPolicyService.readState")(function* () {
+  const ambientKeyring = yield* Effect.serviceOption(KeyringService);
+  const keyring = Option.isSome(ambientKeyring)
+    ? ambientKeyring.value
+    : yield* KeyringService.make.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectPolicyError({
+              code: "storage_error",
+              detail: `Unable to initialize security keyring: ${cause.message}`,
+            }),
+        ),
+      );
+
+  const ambientSealedAudit = yield* Effect.serviceOption(SealedAuditService);
+  const sealedAudit = Option.isSome(ambientSealedAudit)
+    ? ambientSealedAudit.value
+    : yield* SealedAuditService.make.pipe(Effect.provideService(KeyringService, keyring));
+
+  const readStateWithIntegrity = Effect.fn("ProjectPolicyService.readState")(function* () {
     const raw = yield* secretStore.get(STORE_KEY).pipe(
       Effect.mapError(
         (cause) =>
@@ -193,10 +236,68 @@ const make = Effect.gen(function* () {
       ),
     );
     if (Option.isNone(raw)) {
-      return EMPTY_STATE;
+      const status = yield* keyring.getStatus().pipe(Effect.orElseSucceed(() => null));
+      return {
+        state: EMPTY_STATE,
+        integrity: {
+          signed: true,
+          valid: true,
+          keyId: status?.activeKeyId ?? null,
+          signingAlg: status?.signingAlgorithm ?? null,
+        } satisfies PolicyIntegrityStatus,
+      };
     }
     const text = new TextDecoder().decode(raw.value);
-    return yield* decodePersistedState(text).pipe(
+    const signedAttempt = yield* decodeSignedEnvelope(text).pipe(Effect.option);
+    if (Option.isSome(signedAttempt)) {
+      const env = signedAttempt.value;
+      const sigOk = yield* keyring
+        .verify(env.keyId, "policy-state", env.payload, env.signingAlg, env.signature)
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!sigOk) {
+        const reason =
+          "Policy state hybrid signature verification failed (possible disk tampering).";
+        yield* sealedAudit.appendBestEffort({
+          domain: "policy",
+          actor: "system",
+          action: "policy.integrity.tampered",
+          targetType: "policy_state",
+          targetName: STORE_KEY,
+          outcome: "denied",
+          detail: reason,
+        });
+        return {
+          state: EMPTY_STATE,
+          integrity: {
+            signed: true,
+            valid: false,
+            keyId: env.keyId,
+            signingAlg: env.signingAlg,
+            tamperedReason: reason,
+          } satisfies PolicyIntegrityStatus,
+        };
+      }
+      const state = yield* decodePersistedState(env.payload).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectPolicyError({
+              code: "storage_error",
+              detail: `Signed project policy payload is corrupted: ${String(cause)}`,
+            }),
+        ),
+      );
+      return {
+        state,
+        integrity: {
+          signed: true,
+          valid: true,
+          keyId: env.keyId,
+          signingAlg: env.signingAlg,
+        } satisfies PolicyIntegrityStatus,
+      };
+    }
+
+    const legacyState = yield* decodePersistedState(text).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("Corrupted project policy state in secret store", { cause }),
       ),
@@ -208,6 +309,27 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    const unsignedReason =
+      "Stored project policy state is unsigned (possible downgrade or tampering).";
+    yield* sealedAudit.appendBestEffort({
+      domain: "policy",
+      actor: "system",
+      action: "policy.integrity.unsigned",
+      targetType: "policy_state",
+      targetName: STORE_KEY,
+      outcome: "denied",
+      detail: unsignedReason,
+    });
+    return {
+      state: legacyState,
+      integrity: {
+        signed: false,
+        valid: false,
+        keyId: null,
+        signingAlg: null,
+        tamperedReason: unsignedReason,
+      } satisfies PolicyIntegrityStatus,
+    };
   });
 
   const writeState = Effect.fn("ProjectPolicyService.writeState")(function* (
@@ -225,7 +347,32 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    yield* secretStore.set(STORE_KEY, new TextEncoder().encode(serialized)).pipe(
+    const signed = yield* keyring.sign("policy-state", serialized).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Unable to sign project policy state: ${cause.message}`,
+          }),
+      ),
+    );
+    const envelope: SignedPolicyEnvelope = {
+      v: 2,
+      payload: serialized,
+      keyId: signed.keyId,
+      signingAlg: signed.signingAlg,
+      signature: signed.signature,
+    };
+    const encodedEnvelope = yield* encodeSignedEnvelope(envelope).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Unable to encode signed policy envelope: ${String(cause)}`,
+          }),
+      ),
+    );
+    yield* secretStore.set(STORE_KEY, new TextEncoder().encode(encodedEnvelope)).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectPolicyError({
@@ -234,6 +381,12 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    return {
+      signed: true,
+      valid: true,
+      keyId: signed.keyId,
+      signingAlg: signed.signingAlg,
+    } satisfies PolicyIntegrityStatus;
   });
 
   const resolveGitHooksDir = Effect.fn("ProjectPolicyService.resolveGitHooksDir")(function* (
@@ -310,9 +463,9 @@ const make = Effect.gen(function* () {
   const getSnapshot = Effect.fn("ProjectPolicyService.getSnapshot")(function* () {
     return yield* lock.withPermits(1)(
       Effect.gen(function* () {
-        const state = yield* readState();
+        const { state, integrity } = yield* readStateWithIntegrity();
         const nowMs = yield* Clock.currentTimeMillis;
-        return buildSnapshot(state, nowMs);
+        return buildSnapshot(state, nowMs, integrity);
       }),
     );
   });
@@ -330,7 +483,15 @@ const make = Effect.gen(function* () {
 
     return yield* lock.withPermits(1)(
       Effect.gen(function* () {
-        const state = yield* readState();
+        const { state, integrity: currentIntegrity } = yield* readStateWithIntegrity();
+        if (!currentIntegrity.valid) {
+          return yield* new ProjectPolicyError({
+            code: "integrity_error",
+            detail:
+              currentIntegrity.tamperedReason ??
+              "Policy state integrity check failed. Refusing to mutate tampered policy.",
+          });
+        }
         const nowMs = yield* Clock.currentTimeMillis;
         const nowIso = isoFromMillis(nowMs);
         const existingIndex =
@@ -362,8 +523,17 @@ const make = Effect.gen(function* () {
           ...state,
           rules: nextRules,
         };
-        yield* writeState(nextState);
-        return buildSnapshot(nextState, nowMs);
+        const integrity = yield* writeState(nextState);
+        yield* sealedAudit.appendBestEffort({
+          domain: "policy",
+          actor: "user",
+          action: "policy.rule.upserted",
+          targetType: nextRule.actionKind,
+          targetName: nextRule.name,
+          outcome: "allowed",
+          detail: `${nextRule.scope} ${nextRule.decision} pattern="${nextRule.pattern}"`,
+        });
+        return buildSnapshot(nextState, nowMs, integrity);
       }),
     );
   });
@@ -373,10 +543,18 @@ const make = Effect.gen(function* () {
   ) {
     return yield* lock.withPermits(1)(
       Effect.gen(function* () {
-        const state = yield* readState();
+        const { state, integrity: currentIntegrity } = yield* readStateWithIntegrity();
+        if (!currentIntegrity.valid) {
+          return yield* new ProjectPolicyError({
+            code: "integrity_error",
+            detail:
+              currentIntegrity.tamperedReason ??
+              "Policy state integrity check failed. Refusing to mutate tampered policy.",
+          });
+        }
         const nowMs = yield* Clock.currentTimeMillis;
-        const exists = state.rules.some((rule) => rule.id === input.id);
-        if (!exists) {
+        const existingRule = state.rules.find((rule) => rule.id === input.id);
+        if (!existingRule) {
           return yield* new ProjectPolicyError({
             code: "not_found",
             detail: `Policy rule "${input.id}" was not found.`,
@@ -386,8 +564,17 @@ const make = Effect.gen(function* () {
           ...state,
           rules: state.rules.filter((rule) => rule.id !== input.id),
         };
-        yield* writeState(nextState);
-        return buildSnapshot(nextState, nowMs);
+        const integrity = yield* writeState(nextState);
+        yield* sealedAudit.appendBestEffort({
+          domain: "policy",
+          actor: "user",
+          action: "policy.rule.deleted",
+          targetType: existingRule.actionKind,
+          targetName: existingRule.name,
+          outcome: "allowed",
+          detail: `Deleted rule ${existingRule.id}`,
+        });
+        return buildSnapshot(nextState, nowMs, integrity);
       }),
     );
   });
@@ -397,7 +584,15 @@ const make = Effect.gen(function* () {
   ) {
     return yield* lock.withPermits(1)(
       Effect.gen(function* () {
-        const state = yield* readState();
+        const { state, integrity: currentIntegrity } = yield* readStateWithIntegrity();
+        if (!currentIntegrity.valid) {
+          return yield* new ProjectPolicyError({
+            code: "integrity_error",
+            detail:
+              currentIntegrity.tamperedReason ??
+              "Policy state integrity check failed. Refusing to mutate tampered policy.",
+          });
+        }
         const nowMs = yield* Clock.currentTimeMillis;
         const nextPrefixes =
           input.protectedSettingPrefixes === undefined
@@ -428,8 +623,17 @@ const make = Effect.gen(function* () {
           ...state,
           peerGuard: nextPeerGuard,
         };
-        yield* writeState(nextState);
-        return buildSnapshot(nextState, nowMs);
+        const integrity = yield* writeState(nextState);
+        yield* sealedAudit.appendBestEffort({
+          domain: "policy",
+          actor: "user",
+          action: "policy.peer_guard.updated",
+          targetType: "peer_guard",
+          targetName: "peer_guard",
+          outcome: "allowed",
+          detail: `enabled=${String(nextPeerGuard.enabled)} remoteApproval=${String(nextPeerGuard.requireApprovalForRemotePeer)}`,
+        });
+        return buildSnapshot(nextState, nowMs, integrity);
       }),
     );
   });
@@ -439,7 +643,19 @@ const make = Effect.gen(function* () {
   ) {
     return yield* lock.withPermits(1)(
       Effect.gen(function* () {
-        const state = yield* readState();
+        const { state, integrity } = yield* readStateWithIntegrity();
+        if (!integrity.valid) {
+          return {
+            decision: "deny",
+            matchedRuleId: null,
+            matchedRuleName: "Integrity Guard",
+            reason:
+              integrity.tamperedReason ??
+              "Policy state integrity check failed. Review and re-seal policy before allowing actions.",
+            approvalId: null,
+            approvedByGrant: false,
+          } satisfies PolicyEvaluationResult;
+        }
         const nowMs = yield* Clock.currentTimeMillis;
         const nowIso = isoFromMillis(nowMs);
         const actor = input.actor ?? "agent";
@@ -545,6 +761,17 @@ const make = Effect.gen(function* () {
           audit: [auditEntry, ...state.audit].slice(0, MAX_AUDIT_ENTRIES),
         };
         yield* writeState(nextState);
+        yield* sealedAudit.appendBestEffort({
+          domain: "policy",
+          actor,
+          threadId: threadId ?? undefined,
+          action: "policy.action.evaluated",
+          targetType: input.actionKind,
+          targetName: input.target,
+          outcome:
+            finalDecision === "allow" ? (approvedByGrant ? "approved" : "allowed") : "denied",
+          detail: finalReason,
+        });
 
         return {
           decision: finalDecision,
@@ -560,10 +787,19 @@ const make = Effect.gen(function* () {
 
   const decideApproval = Effect.fn("ProjectPolicyService.decideApproval")(function* (
     input: PolicyDecideApprovalInput,
+    decidedBy = "user",
   ) {
     return yield* lock.withPermits(1)(
       Effect.gen(function* () {
-        const state = yield* readState();
+        const { state, integrity: currentIntegrity } = yield* readStateWithIntegrity();
+        if (!currentIntegrity.valid) {
+          return yield* new ProjectPolicyError({
+            code: "integrity_error",
+            detail:
+              currentIntegrity.tamperedReason ??
+              "Policy state integrity check failed. Refusing to mutate tampered policy.",
+          });
+        }
         const nowMs = yield* Clock.currentTimeMillis;
         const nowIso = isoFromMillis(nowMs);
         const refreshed = expireStaleApprovals(state.approvals, nowMs);
@@ -586,7 +822,7 @@ const make = Effect.gen(function* () {
           ...existing,
           status: input.decision,
           decidedAt: nowIso,
-          decidedBy: "user",
+          decidedBy,
           // Extend grant window from decision time so the agent has a clean window to retry.
           expiresAt:
             input.decision === "approved"
@@ -609,8 +845,8 @@ const make = Effect.gen(function* () {
           matchedRuleName: "Approval Queue",
           reason:
             input.decision === "approved"
-              ? `User approved request ${existing.id}.`
-              : `User denied request ${existing.id}.`,
+              ? `${decidedBy} approved request ${existing.id}.`
+              : `${decidedBy} denied request ${existing.id}.`,
         };
 
         const nextState: PersistedPolicyState = {
@@ -618,8 +854,18 @@ const make = Effect.gen(function* () {
           approvals: nextApprovals,
           audit: [auditEntry, ...state.audit].slice(0, MAX_AUDIT_ENTRIES),
         };
-        yield* writeState(nextState);
-        return buildSnapshot(nextState, nowMs);
+        const integrity = yield* writeState(nextState);
+        yield* sealedAudit.appendBestEffort({
+          domain: "policy",
+          actor: decidedBy,
+          threadId: existing.threadId ?? undefined,
+          action: "policy.approval.decided",
+          targetType: existing.actionKind,
+          targetName: existing.target,
+          outcome: input.decision === "approved" ? "approved" : "denied",
+          detail: auditEntry.reason,
+        });
+        return buildSnapshot(nextState, nowMs, integrity);
       }),
     );
   });
@@ -714,6 +960,15 @@ const make = Effect.gen(function* () {
       ),
     );
     yield* fs.chmod(hookPath, 0o755).pipe(Effect.ignore);
+    yield* sealedAudit.appendBestEffort({
+      domain: "policy",
+      actor: "user",
+      action: "policy.guard_hook.installed",
+      targetType: "git_hook",
+      targetName: resolvedRepo,
+      outcome: "allowed",
+      detail: `Installed pre-push guard hook at ${hookPath}`,
+    });
 
     return {
       repoPath: resolvedRepo,

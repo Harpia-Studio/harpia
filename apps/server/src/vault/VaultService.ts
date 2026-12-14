@@ -32,6 +32,7 @@ import {
   type VaultRevealSecretInput,
   type VaultRevealSecretResult,
   type VaultRevokeGrantInput,
+  type VaultRotateKeyResult,
   type VaultRunCliInput,
   type VaultRunCommandResult,
   type VaultRunWithSecretsInput,
@@ -64,14 +65,13 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { KeyringService } from "../security/KeyringService.ts";
+import { SealedAuditService } from "../security/SealedAuditService.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { parseDotEnv } from "./dotenvParser.ts";
 import {
   computeAuditHash,
-  decryptAesGcm,
-  encryptAesGcm,
   maskSecretPreview,
-  resolveMasterKey,
   VaultEncryptedEnvelope,
   zeroize,
 } from "./VaultCrypto.ts";
@@ -586,6 +586,9 @@ export class VaultService extends Context.Service<
     readonly listAudit: (
       input: VaultListAuditInput,
     ) => Effect.Effect<VaultListAuditResult, VaultOperationError>;
+    readonly rotateKey: (
+      actor?: VaultActorContext,
+    ) => Effect.Effect<VaultRotateKeyResult, VaultOperationError>;
     /** Resolves a `vault://<name>` or `vault://<scope>/<name>` reference for SecretResolver. */
     readonly resolveReference: (reference: string) => Effect.Effect<string | undefined>;
   }
@@ -602,13 +605,15 @@ const make = Effect.gen(function* () {
     ? ambientHttpClient.value
     : yield* Effect.provide(HttpClient.HttpClient, FetchHttpClient.layer);
 
-  const resolvedMaster = yield* resolveMasterKey(secretStore).pipe(
-    Effect.mapError((cause) =>
-      vaultError("crypto_error", `Unable to initialize vault master key: ${String(cause)}`),
-    ),
-  );
-  const masterKey = resolvedMaster.key;
-  const keyBackend = resolvedMaster.backend;
+  const ambientKeyring = yield* Effect.serviceOption(KeyringService);
+  const keyring = Option.isSome(ambientKeyring) ? ambientKeyring.value : yield* KeyringService.make;
+
+  const ambientSealedAudit = yield* Effect.serviceOption(SealedAuditService);
+  const sealedAudit = Option.isSome(ambientSealedAudit)
+    ? ambientSealedAudit.value
+    : yield* SealedAuditService.make.pipe(Effect.provideService(KeyringService, keyring));
+
+  const keyBackend = keyring.keyBackend;
 
   const lock = yield* Semaphore.make(1);
 
@@ -748,6 +753,16 @@ const make = Effect.gen(function* () {
           vaultError("crypto_error", `Failed writing audit log: ${cause.message}`),
         ),
       );
+    yield* sealedAudit.appendBestEffort({
+      domain: "vault",
+      actor: input.actor,
+      threadId: input.threadId,
+      action: input.action,
+      targetType: input.targetType,
+      targetName: input.targetName,
+      outcome: input.outcome,
+      detail: input.detail,
+    });
     return nextEntry;
   });
 
@@ -757,22 +772,12 @@ const make = Effect.gen(function* () {
   const decryptRecordValue = (
     envelope: VaultEncryptedEnvelope,
     aad: string,
-  ): Effect.Effect<string, VaultOperationError> =>
-    Effect.try({
-      try: () => decryptAesGcm(masterKey, envelope, aad),
-      catch: (cause) =>
-        vaultError("crypto_error", `Unable to decrypt vault secret: ${String(cause)}`),
-    });
+  ): Effect.Effect<string, VaultOperationError> => keyring.decrypt(envelope, aad);
 
   const encryptRecordValue = (
     plaintext: string,
     aad: string,
-  ): Effect.Effect<VaultEncryptedEnvelope, VaultOperationError> =>
-    Effect.try({
-      try: () => encryptAesGcm(masterKey, plaintext, aad),
-      catch: (cause) =>
-        vaultError("crypto_error", `Unable to encrypt vault secret: ${String(cause)}`),
-    });
+  ): Effect.Effect<VaultEncryptedEnvelope, VaultOperationError> => keyring.encrypt(plaintext, aad);
 
   const normalizeFolderContext = Effect.fn("VaultService.normalizeFolderContext")(function* (
     folderPath: string | undefined,
@@ -974,8 +979,21 @@ const make = Effect.gen(function* () {
             (grant) => grant.consumedAt === null && Date.parse(grant.expiresAt) > nowMs,
           );
           const sudo = yield* toSudoConfig(state.sudo);
+          const cryptoStatus = yield* keyring.getStatus();
+          const sealedVerification = yield* sealedAudit.verify().pipe(
+            Effect.orElseSucceed(() => ({
+              valid: false,
+              totalEntries: 0,
+              verifiedEntries: 0,
+              pqcSigned: false,
+              hasCheckpoint: false,
+              activeKeyId: cryptoStatus.activeKeyId,
+              failureReason: "Sealed audit log could not be read or verified.",
+            })),
+          );
           return {
             keyBackend,
+            crypto: cryptoStatus,
             secrets: state.secrets.map(toSecretMetadata),
             apiKeys: state.apiKeys.map(toApiKeyMetadata),
             cliProfiles: state.cliProfiles.map(toCliProfileMetadata),
@@ -984,7 +1002,7 @@ const make = Effect.gen(function* () {
             grants: activeGrants,
             audit: {
               totalEntries: audit.entries.length,
-              chainValid: verifyAuditChain(audit.entries),
+              chainValid: verifyAuditChain(audit.entries) && sealedVerification.valid,
               latestEntries: audit.entries.slice(-50).toReversed(),
             },
           } satisfies VaultSnapshot;
@@ -2305,9 +2323,13 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const audit = yield* readAuditUnlocked();
           const limit = input.limit ?? 100;
+          const sealedOk = yield* sealedAudit.verify().pipe(
+            Effect.map((v) => v.valid),
+            Effect.orElseSucceed(() => false),
+          );
           return {
             totalEntries: audit.entries.length,
-            chainValid: verifyAuditChain(audit.entries),
+            chainValid: verifyAuditChain(audit.entries) && sealedOk,
             entries: audit.entries.slice(-limit).toReversed(),
           } satisfies VaultListAuditResult;
         }),
@@ -2350,6 +2372,78 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => undefined));
   });
 
+  const rotateKey: VaultService["Service"]["rotateKey"] = Effect.fn("VaultService.rotateKey")(
+    function* (actor) {
+      return yield* lock.withPermit(
+        Effect.gen(function* () {
+          const state = yield* readStateUnlocked();
+          const rotated = yield* keyring.rotateKey();
+          let reencryptedCount = 0;
+
+          const nextSecrets: Array<StoredSecretRecord> = [];
+          for (const secret of state.secrets) {
+            const aad = `t3-vault:v1:secret:${secret.id}`;
+            const plain = yield* decryptRecordValue(secret.envelope, aad);
+            const nextEnvelope = yield* encryptRecordValue(plain, aad);
+            nextSecrets.push({ ...secret, envelope: nextEnvelope, updatedAt: rotated.rotatedAt });
+            reencryptedCount += 1;
+          }
+
+          const nextApiKeys: Array<StoredApiKeyRecord> = [];
+          for (const apiKey of state.apiKeys) {
+            const aad = `t3-vault:v1:api_key:${apiKey.id}`;
+            const plain = yield* decryptRecordValue(apiKey.envelope, aad);
+            const nextEnvelope = yield* encryptRecordValue(plain, aad);
+            nextApiKeys.push({ ...apiKey, envelope: nextEnvelope, updatedAt: rotated.rotatedAt });
+            reencryptedCount += 1;
+          }
+
+          const nextCliProfiles: Array<StoredCliProfileRecord> = [];
+          for (const profile of state.cliProfiles) {
+            const nextInline: Record<string, VaultEncryptedEnvelope> = {};
+            for (const [k, env] of Object.entries(profile.inlineEnvelopes)) {
+              const aad = `t3-vault:v1:cli:${profile.id}:${k}`;
+              const plain = yield* decryptRecordValue(env, aad);
+              nextInline[k] = yield* encryptRecordValue(plain, aad);
+              reencryptedCount += 1;
+            }
+            nextCliProfiles.push({
+              ...profile,
+              inlineEnvelopes: nextInline,
+              updatedAt: rotated.rotatedAt,
+            });
+          }
+
+          yield* writeStateUnlocked({
+            ...state,
+            secrets: nextSecrets,
+            apiKeys: nextApiKeys,
+            cliProfiles: nextCliProfiles,
+          });
+
+          yield* appendAuditUnlocked({
+            actor: actor?.actor ?? "user",
+            threadId: actor?.threadId,
+            action: "vault.key.rotated",
+            targetType: "keyring",
+            targetName: rotated.newKeyId,
+            scope: "global",
+            outcome: "allowed",
+            detail: `Rotated from ${rotated.previousKeyId} to ${rotated.newKeyId} (${reencryptedCount} records re-encrypted with ${rotated.suite})`,
+          });
+
+          return {
+            previousKeyId: rotated.previousKeyId,
+            newKeyId: rotated.newKeyId,
+            reencryptedCount,
+            suite: rotated.suite,
+            rotatedAt: rotated.rotatedAt,
+          } satisfies VaultRotateKeyResult;
+        }),
+      );
+    },
+  );
+
   return VaultService.of({
     keyBackend,
     getSnapshot,
@@ -2373,6 +2467,7 @@ const make = Effect.gen(function* () {
     createGrant,
     revokeGrant,
     listAudit,
+    rotateKey,
     resolveReference,
   });
 });

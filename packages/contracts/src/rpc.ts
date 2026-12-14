@@ -586,6 +586,8 @@ import {
   VaultRevealSecretInput,
   VaultRevealSecretResult,
   VaultRevokeGrantInput,
+  VaultRotateKeyInput,
+  VaultRotateKeyResult,
   VaultRunCliInput,
   VaultRunCommandResult,
   VaultRunWithSecretsInput,
@@ -602,6 +604,14 @@ import {
   VaultApiKeyMetadata,
   VaultCliProfileMetadata,
 } from "./vault.ts";
+import {
+  SealedAuditBundle,
+  SealedAuditVerification,
+  SecurityExportAuditLogInput,
+  SecurityGetAuditLogInput,
+  SecurityGetAuditLogResult,
+  SecurityVerifyAuditLogInput,
+} from "./security.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -765,6 +775,10 @@ export const WS_METHODS = {
   vaultCreateGrant: "vault.createGrant",
   vaultRevokeGrant: "vault.revokeGrant",
   vaultListAudit: "vault.listAudit",
+  vaultRotateKey: "vault.rotateKey",
+  securityGetAuditLog: "security.getAuditLog",
+  securityVerifyAuditLog: "security.verifyAuditLog",
+  securityExportAuditLog: "security.exportAuditLog",
   policyGetSnapshot: "policy.getSnapshot",
   policyUpsertRule: "policy.upsertRule",
   policyDeleteRule: "policy.deleteRule",
@@ -1438,6 +1452,30 @@ const WsVaultRevokeGrantRpc = Rpc.make(WS_METHODS.vaultRevokeGrant, {
 const WsVaultListAuditRpc = Rpc.make(WS_METHODS.vaultListAudit, {
   payload: VaultListAuditInput,
   success: VaultListAuditResult,
+  error: VaultRpcError,
+});
+
+const WsVaultRotateKeyRpc = Rpc.make(WS_METHODS.vaultRotateKey, {
+  payload: VaultRotateKeyInput,
+  success: VaultRotateKeyResult,
+  error: VaultRpcError,
+});
+
+const WsSecurityGetAuditLogRpc = Rpc.make(WS_METHODS.securityGetAuditLog, {
+  payload: SecurityGetAuditLogInput,
+  success: SecurityGetAuditLogResult,
+  error: VaultRpcError,
+});
+
+const WsSecurityVerifyAuditLogRpc = Rpc.make(WS_METHODS.securityVerifyAuditLog, {
+  payload: SecurityVerifyAuditLogInput,
+  success: SealedAuditVerification,
+  error: VaultRpcError,
+});
+
+const WsSecurityExportAuditLogRpc = Rpc.make(WS_METHODS.securityExportAuditLog, {
+  payload: SecurityExportAuditLogInput,
+  success: SealedAuditBundle,
   error: VaultRpcError,
 });
 
@@ -3226,6 +3264,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsVaultCreateGrantRpc,
   WsVaultRevokeGrantRpc,
   WsVaultListAuditRpc,
+  WsVaultRotateKeyRpc,
+  WsSecurityGetAuditLogRpc,
+  WsSecurityVerifyAuditLogRpc,
+  WsSecurityExportAuditLogRpc,
   WsPolicyGetSnapshotRpc,
   WsPolicyUpsertRuleRpc,
   WsPolicyDeleteRuleRpc,

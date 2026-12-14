@@ -1,4 +1,5 @@
 import type { DeviceToolVersions } from "@harpia/contracts";
+import * as HostProcess from "@harpia/shared/HostProcess";
 // npm exposes entry files before extraction completes; their presence does not prove a usable tree.
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -83,6 +84,35 @@ const deviceToolchainPaths = (path: Path.Path, baseDir: string): DeviceToolchain
 
 export const agentDeviceStateDir = (path: Path.Path, stateDir: string): string =>
   path.join(stateDir, "device", "agent-device");
+
+/**
+ * Creates `targetDir` and restricts every directory from `rootDir` through `targetDir`
+ * to 0o700 on POSIX so `agent-device` accepts the state root under a 0002 umask.
+ */
+export const ensurePrivateDirectoryChain = Effect.fn("DeviceToolchain.ensurePrivateDirectoryChain")(
+  function* (rootDir: string, targetDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const hostPlatform = yield* HostProcess.Platform;
+    yield* fs.makeDirectory(targetDir, { recursive: true, mode: 0o700 }).pipe(Effect.ignore);
+    if (hostPlatform === "win32") return targetDir;
+    const resolvedRoot = path.resolve(rootDir);
+    let current = path.resolve(targetDir);
+    const dirs: Array<string> = [];
+    while (true) {
+      dirs.push(current);
+      if (current === resolvedRoot) break;
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      if (!parent.startsWith(resolvedRoot + path.sep) && parent !== resolvedRoot) break;
+      current = parent;
+    }
+    for (const dir of dirs) {
+      yield* fs.chmod(dir, 0o700).pipe(Effect.ignore);
+    }
+    return targetDir;
+  },
+);
 
 const isInstalled = Effect.fn("DeviceToolchain.isInstalled")(function* (
   fs: FileSystem.FileSystem,

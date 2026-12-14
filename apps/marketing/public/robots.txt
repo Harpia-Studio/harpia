@@ -1,5 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://getharpia.dev/sitemap.xml
-Sitemap: https://getharpia.dev/docs/sitemap.xml

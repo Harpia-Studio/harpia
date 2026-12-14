@@ -172,11 +172,14 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
   const searchableSetting = useSearchableSetting();
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
 
-  const canEdit = useAtomValue(projectPolicyEnvironment.upsertRule.permissionAtom(environmentId));
+  const hasEditPermission = useAtomValue(
+    projectPolicyEnvironment.upsertRule.permissionAtom(environmentId),
+  );
 
   const snapshotQuery = useEnvironmentQuery(
     projectPolicyEnvironment.snapshot({ environmentId, input: {} }),
   );
+  const canEdit = hasEditPermission && snapshotQuery.data?.integrity?.valid !== false;
   const upsertRule = useAtomCommand(projectPolicyEnvironment.upsertRule, { reportFailure: false });
   const deleteRule = useAtomCommand(projectPolicyEnvironment.deleteRule, { reportFailure: false });
   const updatePeerGuard = useAtomCommand(projectPolicyEnvironment.updatePeerGuard, {
@@ -438,6 +441,24 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
         description={gt`Enforce action rules, Peer Guard checks, approval gates, and Git pre-push hooks across agents.`}
         titleAction={
           <div className="flex items-center gap-2">
+            {snapshot?.integrity ? (
+              <Badge
+                size="sm"
+                variant={
+                  !snapshot.integrity.valid
+                    ? "destructive"
+                    : snapshot.integrity.signed
+                      ? "success"
+                      : "secondary"
+                }
+              >
+                {!snapshot.integrity.valid
+                  ? gt`Tampered (Fail-Closed)`
+                  : snapshot.integrity.signed
+                    ? gt`Signed (${{ alg: snapshot.integrity.signingAlg ?? "hybrid" }})`
+                    : gt`Unsigned (legacy)`}
+              </Badge>
+            ) : null}
             <Button
               size="xs"
               variant="outline"
@@ -447,13 +468,23 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
               <RefreshCwIcon className="size-3.5" />
               <T>Refresh</T>
             </Button>
-            <Button size="xs" onClick={openNewRuleDialog} disabled={!canEdit}>
+            <Button
+              size="xs"
+              onClick={openNewRuleDialog}
+              disabled={!canEdit || snapshot?.integrity?.valid === false}
+            >
               <PlusIcon className="size-3.5" />
               <T>Add rule</T>
             </Button>
           </div>
         }
       >
+        {snapshot?.integrity?.valid === false ? (
+          <div className="mx-4 mb-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {snapshot.integrity.tamperedReason ??
+              gt`Policy state integrity verification failed. Actions are denied (fail-closed) until resolved.`}
+          </div>
+        ) : null}
         {snapshotQuery.error ? (
           <SettingsRow title={gt`Unable to load policy`} description={snapshotQuery.error} />
         ) : null}

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { SecurityCryptoStatus, SecurityCryptoSuite } from "./security.ts";
 
 export const VaultSecretId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
   Schema.brand("VaultSecretId"),
@@ -209,6 +210,7 @@ export type VaultAuditSummary = typeof VaultAuditSummary.Type;
 
 export const VaultSnapshot = Schema.Struct({
   keyBackend: VaultMasterKeyBackend,
+  crypto: Schema.optionalKey(SecurityCryptoStatus),
   secrets: Schema.Array(VaultSecretMetadata),
   apiKeys: Schema.Array(VaultApiKeyMetadata),
   cliProfiles: Schema.Array(VaultCliProfileMetadata),
@@ -218,6 +220,18 @@ export const VaultSnapshot = Schema.Struct({
   audit: VaultAuditSummary,
 });
 export type VaultSnapshot = typeof VaultSnapshot.Type;
+
+export const VaultRotateKeyInput = Schema.Struct({});
+export type VaultRotateKeyInput = typeof VaultRotateKeyInput.Type;
+
+export const VaultRotateKeyResult = Schema.Struct({
+  previousKeyId: Schema.String,
+  newKeyId: Schema.String,
+  reencryptedCount: Schema.Int,
+  suite: SecurityCryptoSuite,
+  rotatedAt: Schema.String,
+});
+export type VaultRotateKeyResult = typeof VaultRotateKeyResult.Type;
 
 export const VaultGetSnapshotInput = Schema.Struct({});
 export type VaultGetSnapshotInput = typeof VaultGetSnapshotInput.Type;

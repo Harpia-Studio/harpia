@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { PolicyIntegrityStatus } from "./security.ts";
 
 export const PolicyRuleId = TrimmedNonEmptyString.pipe(Schema.brand("PolicyRuleId"));
 export type PolicyRuleId = typeof PolicyRuleId.Type;
@@ -94,6 +95,7 @@ export const PolicySnapshot = Schema.Struct({
   pendingApprovals: Schema.Array(PolicyApprovalRequest),
   recentApprovals: Schema.Array(PolicyApprovalRequest),
   recentAudit: Schema.Array(PolicyAuditEntry),
+  integrity: Schema.optionalKey(PolicyIntegrityStatus),
 });
 export type PolicySnapshot = typeof PolicySnapshot.Type;
 
@@ -177,6 +179,7 @@ export const ProjectPolicyErrorCode = Schema.Literals([
   "storage_error",
   "hook_conflict",
   "policy_denied",
+  "integrity_error",
 ]);
 export type ProjectPolicyErrorCode = typeof ProjectPolicyErrorCode.Type;
 

@@ -99,5 +99,22 @@ export function createVaultEnvironmentAtoms<R, E>(
       tag: WS_METHODS.vaultRevokeGrant,
       onSuccess: (target, registry) => refreshSnapshot(target, registry),
     }),
+    rotateKey: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:vault:rotate-key",
+      tag: WS_METHODS.vaultRotateKey,
+      onSuccess: (target, registry) => refreshSnapshot(target, registry),
+    }),
+    getSealedAudit: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:security:get-audit-log",
+      tag: WS_METHODS.securityGetAuditLog,
+    }),
+    verifySealedAudit: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:security:verify-audit-log",
+      tag: WS_METHODS.securityVerifyAuditLog,
+    }),
+    exportSealedAudit: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:security:export-audit-log",
+      tag: WS_METHODS.securityExportAuditLog,
+    }),
   };
 }

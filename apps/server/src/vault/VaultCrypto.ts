@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { HybridEncryptedEnvelopeV2 } from "../security/HarpiaCrypto.ts";
 
 const ENVELOPE_VERSION = 1;
 const IV_LENGTH_BYTES = 12;
@@ -14,13 +15,19 @@ const AUTH_TAG_LENGTH_BYTES = 16;
 const MASTER_KEY_BYTES = 32;
 const MASTER_KEY_STORE_NAME = "vault-master-key";
 
-export const VaultEncryptedEnvelope = Schema.Struct({
+export const VaultEncryptedEnvelopeV1 = Schema.Struct({
   v: Schema.Literal(ENVELOPE_VERSION),
   alg: Schema.Literal("aes-256-gcm"),
   iv: Schema.String,
   tag: Schema.String,
   ciphertext: Schema.String,
 });
+export type VaultEncryptedEnvelopeV1 = typeof VaultEncryptedEnvelopeV1.Type;
+
+export const VaultEncryptedEnvelope = Schema.Union([
+  VaultEncryptedEnvelopeV1,
+  HybridEncryptedEnvelopeV2,
+]);
 export type VaultEncryptedEnvelope = typeof VaultEncryptedEnvelope.Type;
 
 export const VaultEnvelopeJson = Schema.fromJsonString(VaultEncryptedEnvelope);
@@ -40,7 +47,7 @@ export function encryptAesGcm(
   key: Uint8Array,
   plaintext: string,
   aad: string,
-): VaultEncryptedEnvelope {
+): VaultEncryptedEnvelopeV1 {
   if (key.byteLength !== MASTER_KEY_BYTES) {
     throw new Error(`Vault master key must be ${MASTER_KEY_BYTES} bytes.`);
   }
@@ -67,7 +74,7 @@ export function encryptAesGcm(
 
 export function decryptAesGcm(
   key: Uint8Array,
-  envelope: VaultEncryptedEnvelope,
+  envelope: VaultEncryptedEnvelopeV1,
   aad: string,
 ): string {
   if (key.byteLength !== MASTER_KEY_BYTES) {

@@ -100,6 +100,14 @@ const vaultStatusCommand = Command.make("status", {
           return;
         }
         yield* Console.log(`Key backend:    ${snapshot.keyBackend}`);
+        if (snapshot.crypto) {
+          yield* Console.log(
+            `Crypto suite:   ${snapshot.crypto.suite} (${snapshot.crypto.kemAlgorithm} / ${snapshot.crypto.signingAlgorithm})`,
+          );
+          yield* Console.log(
+            `Active key:     ${snapshot.crypto.activeKeyId} (keyring=${snapshot.crypto.keyringSize})`,
+          );
+        }
         yield* Console.log(`Env secrets:    ${snapshot.secrets.length}`);
         yield* Console.log(`API keys:       ${snapshot.apiKeys.length}`);
         yield* Console.log(`CLI profiles:   ${snapshot.cliProfiles.length}`);
@@ -136,6 +144,27 @@ const vaultAuditCommand = Command.make("audit", {
             `${entry.timestamp} [${entry.outcome}] (${entry.actor}) ${entry.action} ${entry.targetType}:${entry.targetName}${entry.detail ? `: ${entry.detail}` : ""}`,
           );
         }
+      }),
+    ),
+  ),
+);
+
+const vaultRotateKeyCommand = Command.make("rotate-key", {
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Rotate the active Post-Quantum Hybrid keypair and re-encrypt all Vault records.",
+  ),
+  Command.withHandler(({ baseDir }) =>
+    withVault(
+      baseDir,
+      Effect.gen(function* () {
+        const vault = yield* VaultService.VaultService;
+        const result = yield* vault.rotateKey({ actor: "cli" });
+        yield* Console.log(`Rotated key:    ${result.previousKeyId} -> ${result.newKeyId}`);
+        yield* Console.log(`Crypto suite:   ${result.suite}`);
+        yield* Console.log(`Re-encrypted:   ${result.reencryptedCount} record(s)`);
+        yield* Console.log(`Rotated at:     ${result.rotatedAt}`);
       }),
     ),
   ),
@@ -178,7 +207,12 @@ const vaultShieldCheckCommand = Command.make("shield-check", {
 
 export const vaultCommand = Command.make("vault").pipe(
   Command.withDescription("Inspect Harpia Vault status, audit log, and Secret Shield."),
-  Command.withSubcommands([vaultStatusCommand, vaultAuditCommand, vaultShieldCheckCommand]),
+  Command.withSubcommands([
+    vaultStatusCommand,
+    vaultAuditCommand,
+    vaultRotateKeyCommand,
+    vaultShieldCheckCommand,
+  ]),
 );
 
 const secretsListCommand = Command.make("list", {

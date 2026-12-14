@@ -32,6 +32,7 @@ export * from "./server.ts";
 export * from "./settings.ts";
 export * from "./managedPolicy.ts";
 export * from "./projectPolicy.ts";
+export * from "./security.ts";
 export * from "./globalRules.ts";
 export * from "./aiMemory.ts";
 export * from "./agentTools.ts";

@@ -103,6 +103,8 @@ import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitio
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
+import { KeyringService } from "./security/KeyringService.ts";
+import { SealedAuditService } from "./security/SealedAuditService.ts";
 import * as VaultService from "./vault/VaultService.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
@@ -890,6 +892,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(SecretCheck.layer),
     Layer.provideMerge(SecretResolver.layer),
     Layer.provideMerge(VaultService.layer),
+    Layer.provideMerge(ProjectPolicyService.layer),
+    Layer.provideMerge(SealedAuditService.layer),
+    Layer.provideMerge(KeyringService.layer),
     // Above the settings it writes when a theme is applied.
     Layer.provideMerge(EnvironmentTheme.layer),
     Layer.provideMerge(layerServerSettings),
@@ -981,7 +986,6 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
   // Layers memoize by reference, so this is the same policy the settings layer reads.
   Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(ManagedPolicy.layer))),
-  Layer.provideMerge(ProjectPolicyService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(GlobalRulesService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(AiMemoryService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(layerWakaTimeService),

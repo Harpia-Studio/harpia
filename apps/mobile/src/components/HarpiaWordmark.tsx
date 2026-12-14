@@ -1,65 +1,116 @@
+import {
+  ARTBOARD,
+  BRAND_COLORS,
+  HARPIA_WORDMARK,
+  MARK_PALETTES,
+  MARK_SHAPES,
+  SILHOUETTE_BACKING,
+  polyPoints,
+  type MarkPalette,
+  type MarkShape,
+} from "@harpia/brand";
 import type { ColorValue } from "react-native";
-import Svg, { Path, Polygon } from "react-native-svg";
-import { withUniwind } from "uniwind";
+import Svg, { G, Path, Polygon } from "react-native-svg";
 
-const ThemedPath = withUniwind(Path);
-const ThemedPolygon = withUniwind(Polygon);
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+
+const EAGLE_VIEWBOX = "155 95 690 800";
+const EAGLE_ASPECT_RATIO = 690 / 800;
+
+function fillForShape(
+  shape: MarkShape,
+  palette: MarkPalette,
+): { fill: string; fillOpacity?: number } {
+  if (shape.role === "secondary") {
+    return { fill: palette.secondary, fillOpacity: palette.secondaryOpacity };
+  }
+  if (shape.role === "accent") {
+    return { fill: palette.accent };
+  }
+  return { fill: palette.primary };
+}
 
 export function HarpiaWordmark(props: {
   readonly height: number;
   readonly color?: ColorValue;
   readonly colorClassName?: string;
+  readonly monochrome?: boolean;
+  readonly backing?: boolean;
+  readonly fullArtboard?: boolean;
 }) {
-  const aspectRatio = 710 / 815;
+  const { themeAppearance } = useAppearancePreferences();
+  const useMonochrome = props.monochrome === true;
+
+  const palette: MarkPalette =
+    themeAppearance === "dark"
+      ? {
+          ...MARK_PALETTES.dark,
+          background: null,
+          backing: null,
+        }
+      : {
+          ...MARK_PALETTES.transparent,
+          backing: BRAND_COLORS.charcoal,
+        };
+
+  const showBacking = !useMonochrome && (props.backing ?? palette.backing !== null);
+  const backingColor = palette.backing ?? BRAND_COLORS.charcoal;
+  const monoColor = typeof props.color === "string" ? props.color : palette.primary;
+
+  const viewBox = props.fullArtboard ? `0 0 ${ARTBOARD.size} ${ARTBOARD.size}` : EAGLE_VIEWBOX;
+  const width = props.fullArtboard ? props.height : Math.round(props.height * EAGLE_ASPECT_RATIO);
+
+  return (
+    <Svg accessibilityLabel="Harpia" height={props.height} width={width} viewBox={viewBox}>
+      {showBacking ? <Polygon points={polyPoints(SILHOUETTE_BACKING)} fill={backingColor} /> : null}
+      <G>
+        {MARK_SHAPES.map((shape) => {
+          const style = useMonochrome
+            ? {
+                fill: monoColor,
+                fillOpacity: shape.role === "secondary" ? 0.58 : 1,
+              }
+            : fillForShape(shape, palette);
+          return shape.kind === "polygon" ? (
+            <Polygon
+              key={shape.id}
+              points={polyPoints(shape.points)}
+              fill={style.fill}
+              fillOpacity={style.fillOpacity}
+            />
+          ) : (
+            <Path
+              key={shape.id}
+              d={shape.d}
+              fill={style.fill}
+              fillOpacity={style.fillOpacity}
+              fillRule={shape.fillRule}
+            />
+          );
+        })}
+      </G>
+    </Svg>
+  );
+}
+
+export function HarpiaWordmarkLetters(props: { readonly height: number; readonly color: string }) {
+  const aspect = HARPIA_WORDMARK.width / HARPIA_WORDMARK.height;
   return (
     <Svg
-      accessibilityLabel="Harpia"
+      accessibilityLabel="HARPIA"
       height={props.height}
-      width={props.height * aspectRatio}
-      viewBox="145 90 710 815"
+      width={Math.round(props.height * aspect)}
+      viewBox={`0 0 ${HARPIA_WORDMARK.width} ${HARPIA_WORDMARK.height}`}
     >
-      <ThemedPolygon
-        points="234,104 388,355 372,370 259,261 224,196"
-        color={props.color}
-        colorClassName={props.colorClassName}
-        fill="currentColor"
-      />
-      <ThemedPolygon
-        points="776,196 741,261 628,370 612,355 766,104"
-        color={props.color}
-        colorClassName={props.colorClassName}
-        fill="currentColor"
-      />
-      <ThemedPolygon
-        points="175,202 360,381 344,396 306,377 242,336 191,284"
-        color={props.color}
-        colorClassName={props.colorClassName}
-        fill="currentColor"
-      />
-      <ThemedPolygon
-        points="809,284 758,336 694,377 656,396 640,381 825,202"
-        color={props.color}
-        colorClassName={props.colorClassName}
-        fill="currentColor"
-      />
-      <ThemedPolygon
-        points="500,306 435,319 460,396 404,368 352,418 324,403 346,449 454,513 500,482 546,513 654,449 676,403 648,418 596,368 540,396 565,319"
-        color={props.color}
-        colorClassName={props.colorClassName}
-        fill="currentColor"
-      />
-      <ThemedPath
-        d="M 500,501 L 463,526 L 448,576 L 395,587 L 447,601 L 476,632 L 500,704 L 524,632 L 553,601 L 605,587 L 552,576 L 537,526 Z"
-        color={props.color}
-        colorClassName={props.colorClassName}
-        fill="currentColor"
-      />
-      <ThemedPolygon
-        points="500,814 414,711 412,750 427,803 500,886 573,803 588,750 586,711"
-        color={props.color}
-        colorClassName={props.colorClassName}
-        fill="currentColor"
-      />
+      <G fill={props.color}>
+        {HARPIA_WORDMARK.glyphs.map((item) => (
+          <G key={`${item.char}-${item.x}`} x={item.x} y={0}>
+            {item.glyph.paths.map((d) => (
+              <Path key={d} d={d} fill={props.color} />
+            ))}
+          </G>
+        ))}
+      </G>
     </Svg>
   );
 }

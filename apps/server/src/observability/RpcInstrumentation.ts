@@ -336,6 +336,10 @@ const RPC_AGGREGATES = {
   [WS_METHODS.wakatimeRecordHeartbeat]: "wakatime",
   [WS_METHODS.wakatimeFlushQueue]: "wakatime",
   [WS_METHODS.wakatimeRefreshToday]: "wakatime",
+  [WS_METHODS.vaultRotateKey]: "vault",
+  [WS_METHODS.securityGetAuditLog]: "security",
+  [WS_METHODS.securityVerifyAuditLog]: "security",
+  [WS_METHODS.securityExportAuditLog]: "security",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

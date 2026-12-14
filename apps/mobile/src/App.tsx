@@ -57,6 +57,7 @@ import { appAtomRegistry } from "./state/atom-registry";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
 import { environmentThreadShells, foregroundReturnsAtom, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
+import { BootSplashIntro } from "./components/BootSplashIntro";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { consumeInitialAppURL, restoreDraftLinkState, shouldHandleAppLink } from "./lib/appLinking";
 import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
@@ -254,7 +255,7 @@ disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.ho
 // read, or a list that does not lay out, from holding the splash screen.
 const SPLASH_WAIT_MS = 1_500;
 
-function ConnectLaunch() {
+function ConnectLaunch({ onSplashHidden }: { readonly onSplashHidden: () => void }) {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const empty = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) =>
     catalog.isReady ? catalog.entries.size === 0 : undefined,
@@ -276,13 +277,15 @@ function ConnectLaunch() {
     });
   }, [pending, empty, isSignedIn]);
 
-  return <SplashScreenCoordinator welcomePending={pending} />;
+  return <SplashScreenCoordinator welcomePending={pending} onSplashHidden={onSplashHidden} />;
 }
 
 function SplashScreenCoordinator({
   welcomePending = false,
+  onSplashHidden,
 }: {
   readonly welcomePending?: boolean;
+  readonly onSplashHidden: () => void;
 }) {
   const { isReady } = useAppearancePreferences();
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
@@ -310,7 +313,8 @@ function SplashScreenCoordinator({
     hidden.current = true;
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomePending]);
+    onSplashHidden();
+  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomePending, onSplashHidden]);
 
   return null;
 }
@@ -345,6 +349,7 @@ export default function App() {
 function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+  const [splashHidden, setSplashHidden] = useState(false);
 
   // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -356,7 +361,11 @@ function AppContent() {
 
   return (
     <>
-      {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
+      {hasCloudPublicConfig() ? (
+        <ConnectLaunch onSplashHidden={() => setSplashHidden(true)} />
+      ) : (
+        <SplashScreenCoordinator onSplashHidden={() => setSplashHidden(true)} />
+      )}
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
       <ConnectDeviceApprovalCoordinator />
@@ -385,6 +394,7 @@ function AppContent() {
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>
             <OverlayPortalHost />
+            <BootSplashIntro ready={splashHidden} />
           </SafeAreaProvider>
         </KeyboardProvider>
       </GestureHandlerRootView>

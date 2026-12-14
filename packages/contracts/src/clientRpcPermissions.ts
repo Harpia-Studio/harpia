@@ -137,6 +137,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.vaultExecuteSudo]: AuthProvidersManageScope,
   [WS_METHODS.vaultCreateGrant]: AuthProvidersManageScope,
   [WS_METHODS.vaultRevokeGrant]: AuthProvidersManageScope,
+  [WS_METHODS.vaultRotateKey]: AuthProvidersManageScope,
+  [WS_METHODS.securityGetAuditLog]: AuthProvidersManageScope,
+  [WS_METHODS.securityVerifyAuditLog]: AuthProvidersManageScope,
+  [WS_METHODS.securityExportAuditLog]: AuthProvidersManageScope,
   // Project Policy mutations and approvals govern agent permissions and guard hooks.
   [WS_METHODS.policyUpsertRule]: AuthProvidersManageScope,
   [WS_METHODS.policyDeleteRule]: AuthProvidersManageScope,
@@ -211,6 +215,7 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.vaultExecuteSudo ||
     method === WS_METHODS.vaultCreateGrant ||
     method === WS_METHODS.vaultRevokeGrant ||
+    method === WS_METHODS.vaultRotateKey ||
     method === WS_METHODS.policyUpsertRule ||
     method === WS_METHODS.policyDeleteRule ||
     method === WS_METHODS.policyUpdatePeerGuard ||

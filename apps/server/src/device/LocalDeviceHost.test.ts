@@ -240,6 +240,63 @@ describe("AgentDevice startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("tightens group-writable state directory ancestors before starting agent-device", () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { host, baseDir, stateDir } = yield* agentFixture((dir) =>
+        fs
+          .writeFileString(
+            `${dir}/daemon.json`,
+            JSON.stringify({
+              httpPort: 12345,
+              token: "test-token",
+              version: AGENT_DEVICE_VERSION,
+            }),
+          )
+          .pipe(Effect.orDie, Effect.as(processOutput(0))),
+      );
+      const dirs = [baseDir, path.join(baseDir, "userdata"), path.dirname(stateDir), stateDir];
+      for (const dir of dirs) {
+        yield* fs.chmod(dir, 0o775);
+      }
+      yield* host.ensureAgentReady(() => Effect.void);
+      for (const dir of dirs) {
+        const info = yield* fs.stat(dir);
+        expect(info.mode & 0o777).toBe(0o700);
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("surfaces unsafe state root component from agent-device failures", () =>
+    Effect.gen(function* () {
+      const result = processOutput(
+        1,
+        JSON.stringify({
+          success: false,
+          error: {
+            code: "COMMAND_FAILED",
+            details: {
+              reason: "daemon_state_root_unsafe",
+              component: "/home/tester/.harpia",
+            },
+          },
+        }),
+      );
+      const { host } = yield* agentFixture(() => Effect.succeed(result));
+      const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "AgentDeviceStartError",
+        reason: "daemon_state_root_unsafe",
+        unsafeComponent: "/home/tester/.harpia",
+        exitCode: 1,
+      });
+      expect(error.message).toContain("/home/tester/.harpia");
+      expect(error.message).toContain("chmod 700");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   // regression: #51442 a registration without a start time left the client waiting forever
   it.effect("reports an unproven daemon registration when startup times out on it", () =>
     Effect.gen(function* () {

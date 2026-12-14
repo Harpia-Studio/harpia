@@ -236,6 +236,7 @@ import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErr
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import { VaultOperationError } from "@harpia/contracts";
+import { SealedAuditService } from "./security/SealedAuditService.ts";
 import * as VaultService from "./vault/VaultService.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -2291,6 +2292,7 @@ export const layerWsRpc = (
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const optionalVaultService = yield* Effect.serviceOption(VaultService.VaultService);
+      const optionalSealedAudit = yield* Effect.serviceOption(SealedAuditService);
       const withVaultService = <A>(
         run: (vault: VaultService.VaultService["Service"]) => Effect.Effect<A, VaultOperationError>,
       ): Effect.Effect<A, VaultOperationError> =>
@@ -2300,6 +2302,17 @@ export const layerWsRpc = (
               new VaultOperationError({
                 code: "crypto_error",
                 detail: "Harpia Vault service is not initialized on this server.",
+              }),
+            );
+      const withSealedAudit = <A>(
+        run: (audit: SealedAuditService["Service"]) => Effect.Effect<A, VaultOperationError>,
+      ): Effect.Effect<A, VaultOperationError> =>
+        Option.isSome(optionalSealedAudit)
+          ? run(optionalSealedAudit.value)
+          : Effect.fail(
+              new VaultOperationError({
+                code: "crypto_error",
+                detail: "Harpia Sealed Audit service is not initialized on this server.",
               }),
             );
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
@@ -3855,6 +3868,36 @@ export const layerWsRpc = (
             sparseResult,
             settingsDefaultsDigest,
           }) {
+            const touchedKeys = Object.entries(patch)
+              .filter(([, value]) => value !== undefined)
+              .map(([key]) => key);
+            const isNonOwnerActor = !currentSession.scopes.includes(AuthProvidersManageScope);
+            if (isNonOwnerActor && Option.isSome(projectPolicyOption) && touchedKeys.length > 0) {
+              for (const key of touchedKeys) {
+                const evaluation = yield* projectPolicyOption.value
+                  .evaluateAction({
+                    actionKind: "critical_setting",
+                    target: key,
+                    actor: "peer",
+                    queueApprovalOnAsk: true,
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new EnvironmentAuthorizationError({
+                          message: `Critical Settings Guard failed closed: ${cause.message}`,
+                          requiredScope: AuthProvidersManageScope,
+                        }),
+                    ),
+                  );
+                if (evaluation.decision !== "allow") {
+                  return yield* new EnvironmentAuthorizationError({
+                    message: evaluation.reason,
+                    requiredScope: AuthProvidersManageScope,
+                  });
+                }
+              }
+            }
             const deviceHosts = patch.deviceHosts
               ? yield* remoteSshDeviceHosts(patch.deviceHosts).pipe(
                   Effect.provide(deviceHostContext),
@@ -3864,6 +3907,17 @@ export const layerWsRpc = (
             const settings = yield* providerInstanceMutation === undefined
               ? serverSettings.updateSettings(nextPatch)
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
+            if (Option.isSome(optionalSealedAudit) && touchedKeys.length > 0) {
+              yield* optionalSealedAudit.value.appendBestEffort({
+                domain: "auth",
+                actor: isNonOwnerActor ? "peer" : "user",
+                sessionId: currentSessionId,
+                action: "settings.updated",
+                targetType: "settings",
+                targetName: touchedKeys.join(", "),
+                outcome: "allowed",
+              });
+            }
             const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
@@ -3910,6 +3964,11 @@ export const layerWsRpc = (
         [WS_METHODS.vaultRevokeGrant]: (input) =>
           withVaultService((v) => v.revokeGrant(input, { actor: "user" })),
         [WS_METHODS.vaultListAudit]: (input) => withVaultService((v) => v.listAudit(input)),
+        [WS_METHODS.vaultRotateKey]: () => withVaultService((v) => v.rotateKey({ actor: "user" })),
+        [WS_METHODS.securityGetAuditLog]: (input) =>
+          withSealedAudit((a) => a.list({ domain: input.domain, limit: input.limit })),
+        [WS_METHODS.securityVerifyAuditLog]: () => withSealedAudit((a) => a.verify()),
+        [WS_METHODS.securityExportAuditLog]: () => withSealedAudit((a) => a.exportBundle()),
         [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
           TraceDiagnostics.readTraceDiagnostics({
             traceFilePath: config.serverTracePath,
@@ -4921,7 +4980,12 @@ export const layerWsRpc = (
         [WS_METHODS.policyEvaluateAction]: (input) =>
           Effect.flatMap(requireProjectPolicy(), (service) => service.evaluateAction(input)),
         [WS_METHODS.policyDecideApproval]: (input) =>
-          Effect.flatMap(requireProjectPolicy(), (service) => service.decideApproval(input)),
+          Effect.flatMap(requireProjectPolicy(), (service) =>
+            service.decideApproval(
+              input,
+              currentSessionId ? `session:${currentSessionId}` : "user",
+            ),
+          ),
         [WS_METHODS.policyCheckGuardHook]: (input) =>
           Effect.flatMap(requireProjectPolicy(), (service) => service.checkGuardHook(input)),
         [WS_METHODS.policyInstallGuardHook]: (input) =>

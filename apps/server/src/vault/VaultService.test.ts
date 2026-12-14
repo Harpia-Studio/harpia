@@ -813,4 +813,35 @@ if (sub === "status") {
       }),
     ),
   );
+
+  it.effect("rotates PQC hybrid keys and re-encrypts all vault records cleanly", () =>
+    withTempBaseDir((baseDir) =>
+      Effect.gen(function* () {
+        const vault = yield* VaultService.VaultService;
+        const before = yield* vault.getSnapshot();
+        assert.strictEqual(before.crypto?.suite, "hybrid-pqc-v2");
+        assert.strictEqual(before.crypto?.kemAlgorithm, "x25519+ml-kem-768");
+        assert.strictEqual(before.crypto?.signingAlgorithm, "ed25519+ml-dsa-65");
+
+        const created = yield* vault.upsertSecret({
+          name: VaultSecretName.make("ROTATE_ME"),
+          value: "super-secret-before-rotation",
+          scope: "global",
+        });
+
+        const rotated = yield* vault.rotateKey({ actor: "user" });
+        assert.notStrictEqual(rotated.previousKeyId, rotated.newKeyId);
+        assert.strictEqual(rotated.reencryptedCount, 1);
+        assert.strictEqual(rotated.suite, "hybrid-pqc-v2");
+
+        const revealed = yield* vault.revealSecret({ id: created.id });
+        assert.strictEqual(revealed.value, "super-secret-before-rotation");
+
+        const after = yield* vault.getSnapshot();
+        assert.strictEqual(after.crypto?.activeKeyId, rotated.newKeyId);
+        assert.strictEqual(after.crypto?.keyringSize, 2);
+        assert.strictEqual(after.audit.chainValid, true);
+      }).pipe(Effect.provide(makeVaultLayer(baseDir))),
+    ),
+  );
 });
