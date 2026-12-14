@@ -1,14 +1,16 @@
-import type {
-  ModelSelection,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurnTokenUsage,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ThreadId,
+import {
+  resolveAutoCompactThresholdTokens,
+  type ModelSelection,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurnTokenUsage,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type ProviderInstanceId,
+  type ProviderSessionId,
+  type ProviderThreadId,
+  type ServerSettings,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -48,13 +50,23 @@ export interface PreparedBackgroundCompaction extends BackgroundCompactionSource
 export function shouldPrepareBackgroundCompaction(
   usage: OrchestrationV2ProviderTurnTokenUsage | undefined,
   sessionThreshold?: number,
+  autoCompactSettings?: Pick<
+    ServerSettings,
+    "autoCompactEnabled" | "autoCompactThresholdPercent"
+  > | null,
 ): boolean {
-  const threshold = usage?.autoCompactThreshold ?? sessionThreshold;
-  return (
-    usage !== undefined &&
-    threshold !== undefined &&
-    usage.usedTokens >= BACKGROUND_COMPACTION_START_RATIO * threshold
-  );
+  if (usage === undefined) return false;
+  const providerThreshold = usage.autoCompactThreshold ?? sessionThreshold ?? null;
+  const threshold =
+    autoCompactSettings == null
+      ? providerThreshold
+      : resolveAutoCompactThresholdTokens({
+          maxTokens: usage.maxTokens ?? null,
+          providerThreshold,
+          autoCompactEnabled: autoCompactSettings.autoCompactEnabled,
+          autoCompactThresholdPercent: autoCompactSettings.autoCompactThresholdPercent,
+        });
+  return threshold !== null && usage.usedTokens >= BACKGROUND_COMPACTION_START_RATIO * threshold;
 }
 
 /** The domain event shows the session moved on from what the compaction was made from. */

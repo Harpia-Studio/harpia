@@ -104,6 +104,16 @@ export const SidebarProjectGroupingMode = Schema.Literals([
 ]);
 export type SidebarProjectGroupingMode = typeof SidebarProjectGroupingMode.Type;
 const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "repository";
+const MIN_AUTO_COMPACT_THRESHOLD_PERCENT = 50;
+const MAX_AUTO_COMPACT_THRESHOLD_PERCENT = 98;
+export const AutoCompactThresholdPercent = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_AUTO_COMPACT_THRESHOLD_PERCENT,
+    maximum: MAX_AUTO_COMPACT_THRESHOLD_PERCENT,
+  }),
+);
+export type AutoCompactThresholdPercent = typeof AutoCompactThresholdPercent.Type;
+
 export const MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 1;
 export const MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 90;
 export const SidebarAutoSettleAfterDays = Schema.Number.check(
@@ -1560,6 +1570,12 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
+  /** Whether automatic context compaction is enabled across all providers on this host. */
+  autoCompactEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Optional universal auto-compact threshold (% of model context window) overriding provider defaults. */
+  autoCompactThresholdPercent: Schema.NullOr(AutoCompactThresholdPercent).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   snoozePresets: SnoozePresetSettings.pipe(
@@ -2112,6 +2128,41 @@ export const resolveIdleCompaction = (
   return override === "default" ? globalIdleCompaction(settings) : override;
 };
 
+/**
+ * Resolves the effective auto-compact token threshold for any provider given the host's
+ * universal auto-compaction settings and the provider's own reported threshold.
+ */
+export const resolveAutoCompactThresholdTokens = (input: {
+  readonly maxTokens: number | null;
+  readonly providerThreshold: number | null;
+  readonly autoCompactEnabled: boolean;
+  readonly autoCompactThresholdPercent: number | null;
+}): number | null => {
+  if (!input.autoCompactEnabled) {
+    return null;
+  }
+  const providerThreshold =
+    input.providerThreshold !== null &&
+    Number.isFinite(input.providerThreshold) &&
+    input.providerThreshold > 0
+      ? Math.round(input.providerThreshold)
+      : null;
+  if (
+    input.autoCompactThresholdPercent !== null &&
+    Number.isFinite(input.autoCompactThresholdPercent) &&
+    input.maxTokens !== null &&
+    Number.isFinite(input.maxTokens) &&
+    input.maxTokens > 0
+  ) {
+    const clampedPercent = Math.min(
+      MAX_AUTO_COMPACT_THRESHOLD_PERCENT,
+      Math.max(MIN_AUTO_COMPACT_THRESHOLD_PERCENT, Math.round(input.autoCompactThresholdPercent)),
+    );
+    return Math.max(1, Math.floor((input.maxTokens * clampedPercent) / 100));
+  }
+  return providerThreshold;
+};
+
 export const ServerSettingsOperation = Schema.Literals([
   "normalize",
   "check-exists",
@@ -2293,6 +2344,8 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   compactIdleThreads: Schema.optionalKey(LegacyCompactIdleThreads),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
+  autoCompactEnabled: Schema.optionalKey(Schema.Boolean),
+  autoCompactThresholdPercent: Schema.optionalKey(Schema.NullOr(AutoCompactThresholdPercent)),
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),

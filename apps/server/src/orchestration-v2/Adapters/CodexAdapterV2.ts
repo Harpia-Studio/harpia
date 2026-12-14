@@ -2913,6 +2913,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // starting counts its MCP servers.
         const appThreadByNativeThread = new Map<string, ThreadId>();
         const startingMcpServers = new Map<string, Set<string>>();
+        const startingThreads = new Set<ThreadId>();
         const resumingThreads = new Set<ThreadId>();
         let reportedStartupPhase:
           | { readonly phase: string; readonly threadId: ThreadId }
@@ -2920,6 +2921,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const currentStartupPhase = () => {
           const resuming = [...resumingThreads].at(-1);
           if (resuming !== undefined) return { phase: "resume", threadId: resuming };
+          const starting = [...startingThreads].at(-1);
+          if (starting !== undefined) return { phase: "connecting", threadId: starting };
           for (const nativeThreadId of [...startingMcpServers.keys()].reverse()) {
             const threadId = appThreadByNativeThread.get(nativeThreadId);
             if (threadId !== undefined) return { phase: "mcp", threadId };
@@ -2949,6 +2952,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             providerSession: withStartupPhase({ ...session, updatedAt: yield* DateTime.now }),
           });
         });
+        const reportingStart = <A, E, R>(threadId: ThreadId, start: Effect.Effect<A, E, R>) =>
+          Effect.sync(() => {
+            startingThreads.add(threadId);
+          }).pipe(
+            Effect.andThen(reportStartupPhase()),
+            Effect.andThen(start),
+            Effect.ensuring(
+              Effect.suspend(() => {
+                startingThreads.delete(threadId);
+                return reportStartupPhase();
+              }),
+            ),
+          );
         const reportingResume = <A, E, R>(threadId: ThreadId, resume: Effect.Effect<A, E, R>) =>
           Effect.sync(() => {
             resumingThreads.add(threadId);
@@ -9467,28 +9483,31 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ]),
               ),
               Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) =>
-                client
-                  .request("thread/start", {
-                    ...codexThreadRuntimeParams({
-                      backgroundCompaction,
-                      threadId: threadInput.threadId,
-                      mcpSession,
-                      mcpServerNames,
-                      modelSelection: threadInput.modelSelection,
-                      runtimePolicy: threadInput.runtimePolicy,
-                      reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                    }),
-                    threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                      ? "subagent"
-                      : "user",
-                  })
-                  .pipe(
-                    Effect.tap((response) =>
-                      Effect.sync(() => {
-                        recordLoad(response.thread.id, mcpServerNames, backgroundCompaction);
+                reportingStart(
+                  threadInput.threadId,
+                  client
+                    .request("thread/start", {
+                      ...codexThreadRuntimeParams({
+                        backgroundCompaction,
+                        threadId: threadInput.threadId,
+                        mcpSession,
+                        mcpServerNames,
+                        modelSelection: threadInput.modelSelection,
+                        runtimePolicy: threadInput.runtimePolicy,
+                        reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
                       }),
+                      threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                        ? "subagent"
+                        : "user",
+                    })
+                    .pipe(
+                      Effect.tap((response) =>
+                        Effect.sync(() => {
+                          recordLoad(response.thread.id, mcpServerNames, backgroundCompaction);
+                        }),
+                      ),
                     ),
-                  ),
+                ),
               ),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);

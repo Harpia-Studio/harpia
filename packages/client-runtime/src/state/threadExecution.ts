@@ -147,7 +147,10 @@ function providerStartingPhase(phase: string | undefined, provider: string) {
     case "resume":
       return msg`Resuming ${{ provider }} session`;
     case "connecting":
+    case "handshake":
       return msg`Connecting to ${{ provider }}`;
+    case "initializing":
+      return msg`Initializing ${{ provider }}`;
     default:
       return msg`Starting ${{ provider }}`;
   }

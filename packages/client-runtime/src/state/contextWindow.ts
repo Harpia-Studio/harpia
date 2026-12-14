@@ -1,4 +1,5 @@
 import {
+  resolveAutoCompactThresholdTokens,
   resolveIdleCompaction,
   type ModelSelection,
   type OrchestrationV2ProviderTurn,
@@ -142,13 +143,44 @@ function compactionSnapshot(
   };
 }
 
+export type UniversalAutoCompactSettings = Pick<
+  ServerSettings,
+  "autoCompactEnabled" | "autoCompactThresholdPercent"
+>;
+
 export function deriveLatestContextWindowSnapshot(
   entries: ReadonlyArray<{
     readonly item: ThreadStructureTurnItem;
   }>,
   liveUsage?: OrchestrationV2ProviderTurnTokenUsage | null,
   providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage" | "updatedAt"> | null,
+  autoCompactSettings?: UniversalAutoCompactSettings | null,
 ): ContextWindowSnapshot | null {
+  const applyAutoCompactSettings = (
+    maxTokens: number | null,
+    providerThreshold: number | null,
+    providerCompactsAutomatically: boolean | null,
+  ) => {
+    if (autoCompactSettings == null) {
+      return {
+        compactsAutomatically: providerCompactsAutomatically,
+        autoCompactThreshold: providerThreshold,
+      };
+    }
+    const autoCompactThreshold = resolveAutoCompactThresholdTokens({
+      maxTokens,
+      providerThreshold,
+      autoCompactEnabled: autoCompactSettings.autoCompactEnabled,
+      autoCompactThresholdPercent: autoCompactSettings.autoCompactThresholdPercent,
+    });
+    return {
+      compactsAutomatically: autoCompactSettings.autoCompactEnabled
+        ? autoCompactThreshold !== null || providerCompactsAutomatically === true
+        : false,
+      autoCompactThreshold,
+    };
+  };
+
   const latestCompletedCompaction = entries.findLast(
     (entry): entry is { readonly item: CompactionItem } =>
       entry.item.type === "compaction" &&
@@ -165,11 +197,14 @@ export function deriveLatestContextWindowSnapshot(
     // Usage reported before the compaction describes the context it just discarded; usage at
     // the same instant is the provider's own post-compaction report.
     if (usageUpdatedAt === null || Date.parse(compactedAt) > Date.parse(usageUpdatedAt)) {
-      return compactionSnapshot(
-        latestCompletedCompaction,
-        liveUsage?.maxTokens ?? asFiniteNumber(providerThread?.contextUsage?.maxTokens),
-        compactedAt,
-      );
+      const maxTokens =
+        liveUsage?.maxTokens ?? asFiniteNumber(providerThread?.contextUsage?.maxTokens);
+      const base = compactionSnapshot(latestCompletedCompaction, maxTokens, compactedAt);
+      if (base === null) return null;
+      return {
+        ...base,
+        ...applyAutoCompactSettings(maxTokens, null, base.compactsAutomatically ?? null),
+      };
     }
   }
 
@@ -199,8 +234,7 @@ export function deriveLatestContextWindowSnapshot(
       lastReasoningOutputTokens: null,
       toolUses: null,
       durationMs: null,
-      compactsAutomatically: true,
-      autoCompactThreshold: liveUsage.autoCompactThreshold ?? null,
+      ...applyAutoCompactSettings(maxTokens, liveUsage.autoCompactThreshold ?? null, true),
       cost: null,
       updatedAt: liveUsage.updatedAt,
     };
@@ -234,9 +268,12 @@ export function deriveLatestContextWindowSnapshot(
       lastReasoningOutputTokens: asFiniteNumber(providerUsage.lastReasoningOutputTokens),
       toolUses: asFiniteNumber(providerUsage.toolUses),
       durationMs: asFiniteNumber(providerUsage.durationMs),
-      compactsAutomatically: providerUsage.compactsAutomatically ?? null,
       cost: providerUsage.cost ?? null,
-      autoCompactThreshold: providerUsage.autoCompactThreshold ?? null,
+      ...applyAutoCompactSettings(
+        maxTokens,
+        providerUsage.autoCompactThreshold ?? null,
+        providerUsage.compactsAutomatically ?? null,
+      ),
       updatedAt: DateTime.formatIso(providerUsageUpdatedAt),
     };
   }

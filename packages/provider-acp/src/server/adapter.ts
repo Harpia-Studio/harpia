@@ -10322,13 +10322,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // replacing it ends the agent's terminals, and with them any dev server it started.
         const startFreshSession = Effect.fnUntraced(function* (threadId: ThreadId | null) {
           if (threadId !== runtimeThreadId || (yield* Ref.get(runtimeRestartRequired))) {
+            yield* reportStartupPhase("launch");
             return yield* startReplacementAcpRuntime(threadId, (candidate) =>
               commitReplacementSession(threadId, candidate),
-            );
+            ).pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
           }
-          const started = yield* runtime.newSession(
-            acpMcpActivation(yield* readMcpContext(threadId)),
-          );
+          yield* reportStartupPhase("connecting");
+          const started = yield* runtime
+            .newSession(acpMcpActivation(yield* readMcpContext(threadId)))
+            .pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
           yield* cancelPendingRuntimeRequests();
           yield* commitReplacementSession(threadId, started);
           return started;

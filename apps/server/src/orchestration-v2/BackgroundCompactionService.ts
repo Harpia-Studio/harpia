@@ -178,8 +178,15 @@ export const make = Effect.gen(function* () {
   const compactions = yield* BackgroundCompactions;
   const settings = yield* ServerSettings.ServerSettingsService;
   const enabled = settings.getSettings.pipe(
-    Effect.map((current) => current.backgroundCompactionEnabled),
+    Effect.map((current) => current.backgroundCompactionEnabled && current.autoCompactEnabled),
     Effect.orElseSucceed(() => false),
+  );
+  const autoCompactConfig = settings.getSettings.pipe(
+    Effect.map((current) => ({
+      autoCompactEnabled: current.autoCompactEnabled,
+      autoCompactThresholdPercent: current.autoCompactThresholdPercent,
+    })),
+    Effect.orElseSucceed(() => null),
   );
 
   const prepare = Effect.fn("BackgroundCompactionService.prepare")(
@@ -426,6 +433,7 @@ export const make = Effect.gen(function* () {
       )
         return;
       const usage = event.payload.tokenUsage;
+      const currentAutoCompact = yield* autoCompactConfig;
       if (
         !shouldPrepareBackgroundCompaction(
           usage,
@@ -434,6 +442,7 @@ export const make = Effect.gen(function* () {
                 Effect.orElseSucceed(() => undefined),
               )
             : undefined,
+          currentAutoCompact,
         )
       )
         return;
@@ -474,10 +483,13 @@ export const make = Effect.gen(function* () {
     yield* forkParked(Stream.runForEach(events, onEvent));
     yield* forkParked(
       settings.streamChanges.pipe(
-        Stream.map((current) => current.backgroundCompactionEnabled),
+        Stream.map(
+          (current) =>
+            `${current.backgroundCompactionEnabled && current.autoCompactEnabled}:${current.autoCompactThresholdPercent ?? "default"}`,
+        ),
         Stream.changes,
-        Stream.filter((on) => !on),
-        Stream.runForEach(() => drop(() => true, "turned off")),
+        Stream.drop(1),
+        Stream.runForEach(() => drop(() => true, "compaction settings changed")),
       ),
     );
   });

@@ -178,6 +178,28 @@ describe("latestProviderTurnTokenUsage", () => {
       }),
     ).toBe(true);
   });
+
+  it("applies universal auto-compact threshold percent and disable switch across providers", () => {
+    const usage = {
+      usedTokens: 120_000,
+      maxTokens: 200_000,
+      updatedAt: "2026-12-13T12:00:00.000Z",
+    };
+
+    const custom = deriveLatestContextWindowSnapshot([], usage, null, {
+      autoCompactEnabled: true,
+      autoCompactThresholdPercent: 80,
+    });
+    expect(custom?.autoCompactThreshold).toBe(160_000);
+    expect(custom?.compactsAutomatically).toBe(true);
+
+    const disabled = deriveLatestContextWindowSnapshot([], usage, null, {
+      autoCompactEnabled: false,
+      autoCompactThresholdPercent: 80,
+    });
+    expect(disabled?.autoCompactThreshold).toBeNull();
+    expect(disabled?.compactsAutomatically).toBe(false);
+  });
 });
 
 describe("formatContextWindowTokens", () => {

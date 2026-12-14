@@ -86,6 +86,9 @@ function formatValue(
       : resolve(msg({ context: "setting value" })`Off`);
   }
   if (typeof value === "number") {
+    if (key === "autoCompactThresholdPercent") {
+      return `${value}%`;
+    }
     return key === "sidebarAutoSettleAfterDays"
       ? resolve(
           msg`${plural(
