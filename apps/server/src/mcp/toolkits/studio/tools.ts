@@ -158,6 +158,12 @@ const StudioDbIntrospectTool = Tool.make(STUDIO_DB_INTROSPECT_TOOL_NAME, {
     format: Schema.optional(DbSourceFormat),
     gitRef: Schema.optional(Schema.String),
     repoRoot: Schema.optional(Schema.String),
+    tables: Schema.optional(
+      Schema.Array(Schema.String).annotate({
+        description:
+          "Optional table name/glob/substring filters (e.g. ['bids', '*payment*']) to scope large schemas.",
+      }),
+    ),
   }),
   success: DbSchemaSpec,
   failure: OrchestratorMcpFailure,
@@ -186,6 +192,12 @@ const StudioDbDiagramTool = Tool.make(STUDIO_DB_DIAGRAM_TOOL_NAME, {
     format: Schema.optional(DbSourceFormat),
     beforeRef: Schema.optional(Schema.String),
     afterRef: Schema.optional(Schema.String),
+    tables: Schema.optional(
+      Schema.Array(Schema.String).annotate({
+        description:
+          "Optional table name/glob/substring filters (e.g. ['bids', '*payment*']) to scope large repos in one call.",
+      }),
+    ),
     schema: Schema.optional(DbSchemaSpec),
     beforeSchema: Schema.optional(DbSchemaSpec),
   }),

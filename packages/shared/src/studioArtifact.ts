@@ -89,8 +89,9 @@ window.addEventListener("message",function(ev){
   else if(msg.method==="${STUDIO_BRIDGE_METHODS.replay}")window.dispatchEvent(new CustomEvent("harpia:replay"));
 });
 })();</script><style id="harpia-studio-reset">
-html{padding:0 !important;margin:0 !important;width:100% !important;height:100% !important;min-height:100% !important;background:transparent !important;overflow-x:hidden !important;scrollbar-width:none;}
-html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;}
+*{scrollbar-width:none !important;}
+*::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important;}
+html{padding:0 !important;margin:0 !important;width:100% !important;height:100% !important;min-height:100% !important;background:transparent !important;overflow-x:hidden !important;}
 body{margin:0 !important;padding:0 !important;width:100% !important;min-height:100% !important;display:flex !important;flex-direction:column !important;}
 body > div:first-of-type,body > main:first-of-type,body > section:first-of-type,body > #app,body > #root{flex:1 0 auto !important;min-height:100% !important;max-width:100% !important;}
 .harpia-diff-highlight [data-harpia-changed-region="true"],

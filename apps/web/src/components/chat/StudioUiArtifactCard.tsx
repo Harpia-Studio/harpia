@@ -52,8 +52,9 @@ type DeviceFrameKind =
   | "desktop";
 
 const STUDIO_RUNTIME_RESET_STYLE = `<style id="harpia-studio-reset">
-html{padding:0 !important;margin:0 !important;width:100% !important;height:100% !important;min-height:100% !important;background:transparent !important;overflow-x:hidden !important;scrollbar-width:none;}
-html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;}
+*{scrollbar-width:none !important;}
+*::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important;}
+html{padding:0 !important;margin:0 !important;width:100% !important;height:100% !important;min-height:100% !important;background:transparent !important;overflow-x:hidden !important;}
 body{margin:0 !important;padding:0 !important;width:100% !important;min-height:100% !important;display:flex !important;flex-direction:column !important;}
 body > div:first-of-type,body > main:first-of-type,body > section:first-of-type,body > #app,body > #root{flex:1 0 auto !important;min-height:100% !important;max-width:100% !important;}
 </style>`;
@@ -82,7 +83,7 @@ function writeCachedSrcDoc(attachmentId: string, html: string): void {
 
 function normalizeStudioPreviewHtml(html: string): string {
   let out = html;
-  if (!out.includes("harpia-studio-reset")) {
+  if (!out.includes("*::-webkit-scrollbar")) {
     out = /<\/head>/i.test(out)
       ? out.replace(/<\/head>/i, `${STUDIO_RUNTIME_RESET_STYLE}</head>`)
       : `${out}${STUDIO_RUNTIME_RESET_STYLE}`;

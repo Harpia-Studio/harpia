@@ -91,6 +91,7 @@ const handlers = {
           ...(input.format !== undefined ? { format: input.format } : {}),
           gitRef: input.gitRef ?? null,
           repoRoot: input.repoRoot ?? null,
+          ...(input.tables !== undefined ? { tables: input.tables } : {}),
         })
         .pipe(Effect.mapError(toStudioFailure));
     }),
@@ -112,6 +113,7 @@ const handlers = {
           ...(input.format !== undefined ? { format: input.format } : {}),
           beforeRef: input.beforeRef ?? null,
           afterRef: input.afterRef ?? null,
+          ...(input.tables !== undefined ? { tables: input.tables } : {}),
           ...(input.schema !== undefined ? { schema: input.schema } : {}),
           ...(input.beforeSchema !== undefined ? { beforeSchema: input.beforeSchema } : {}),
         })

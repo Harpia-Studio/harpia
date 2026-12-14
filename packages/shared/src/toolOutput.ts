@@ -351,8 +351,17 @@ export function compactT3McpToolOutput(
   value: unknown,
 ): Record<string, unknown> | undefined {
   const resolved = resolveT3McpToolId(toolName);
-  if (resolved === null) return undefined;
-  const compact = compactDynamicToolOutput(value, resolved);
+  const isToolCallProxy =
+    resolved === "tool_call" ||
+    (typeof toolName === "string" && /(?:^|[._])tool_call$/i.test(toolName));
+  if (resolved === null && !isToolCallProxy) return undefined;
+  const compact = compactDynamicToolOutput(value, resolved ?? undefined);
+  if (isToolCallProxy && resolved === null) {
+    if (compact?.[STUDIO_ARTIFACT_OUTPUT_KEY] === undefined && compact?.htmlRender === undefined) {
+      return undefined;
+    }
+    return { ...compact };
+  }
   if (resolved === "preview_recording_stop" && !compact?.isError) {
     const recordingId = previewRecordingIdFromToolItem({ toolName: resolved, output: value });
     if (recordingId !== undefined) {

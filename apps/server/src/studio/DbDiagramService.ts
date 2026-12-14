@@ -42,6 +42,7 @@ export interface StudioDbPublishInput {
   readonly format?: DbSourceFormat;
   readonly beforeRef?: string | null;
   readonly afterRef?: string | null;
+  readonly tables?: ReadonlyArray<string>;
   readonly schema?: DbSchemaSpec;
   readonly beforeSchema?: DbSchemaSpec;
 }
@@ -57,10 +58,34 @@ export interface DbDiagramServiceShape {
     readonly format?: DbSourceFormat;
     readonly gitRef?: string | null;
     readonly repoRoot?: string | null;
+    readonly tables?: ReadonlyArray<string>;
   }) => Effect.Effect<DbSchemaSpec, StudioDbError>;
   readonly publishDiagram: (
     input: StudioDbPublishInput,
   ) => Effect.Effect<StudioDbPublishResult, StudioDbError>;
+}
+
+function matchesTableFilter(tableName: string, patterns: ReadonlyArray<string>): boolean {
+  const lower = tableName.toLowerCase();
+  for (const raw of patterns) {
+    const pattern = raw.trim().toLowerCase();
+    if (!pattern) continue;
+    if (pattern.includes("*")) {
+      const regex = new RegExp(
+        `^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`,
+      );
+      if (regex.test(lower)) return true;
+    } else if (lower === pattern || lower.includes(pattern)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function filterSchemaTables(schema: DbSchemaSpec, tables?: ReadonlyArray<string>): DbSchemaSpec {
+  if (!tables || tables.length === 0) return schema;
+  const filtered = schema.tables.filter((t) => matchesTableFilter(t.name, tables));
+  return { ...schema, tables: filtered };
 }
 
 export class DbDiagramService extends Context.Service<DbDiagramService, DbDiagramServiceShape>()(
@@ -76,6 +101,7 @@ const make = Effect.gen(function* () {
     readonly format?: DbSourceFormat;
     readonly gitRef?: string | null;
     readonly repoRoot?: string | null;
+    readonly tables?: ReadonlyArray<string>;
   }) {
     if (input.path.trim().length === 0) {
       return yield* new StudioDbError({
@@ -83,7 +109,7 @@ const make = Effect.gen(function* () {
         detail: "path is required to introspect a database schema.",
       });
     }
-    return yield* Effect.try({
+    const raw = yield* Effect.try({
       try: () => introspectDirectoryOrGitRef(input),
       catch: (cause) =>
         new StudioDbError({
@@ -91,6 +117,7 @@ const make = Effect.gen(function* () {
           detail: `Failed to introspect database schema: ${String(cause)}`,
         }),
     });
+    return filterSchemaTables(raw, input.tables);
   });
 
   const publishDiagram = Effect.fn("DbDiagramService.publishDiagram")(function* (
@@ -98,28 +125,31 @@ const make = Effect.gen(function* () {
   ) {
     const format: DbSourceFormat = input.format ?? "auto";
     const afterSchema: DbSchemaSpec =
-      input.schema ??
-      (input.path
-        ? yield* introspect({
-            path: input.path,
-            format,
-            gitRef: input.afterRef ?? null,
-            repoRoot: input.repoRoot ?? null,
-          })
-        : yield* new StudioDbError({
-            code: "invalid_request",
-            detail: "Provide either a workspace path or an explicit schema object.",
-          }));
+      input.schema !== undefined
+        ? filterSchemaTables(input.schema, input.tables)
+        : input.path
+          ? yield* introspect({
+              path: input.path,
+              format,
+              gitRef: input.afterRef ?? null,
+              repoRoot: input.repoRoot ?? null,
+              ...(input.tables !== undefined ? { tables: input.tables } : {}),
+            })
+          : yield* new StudioDbError({
+              code: "invalid_request",
+              detail: "Provide either a workspace path or an explicit schema object.",
+            });
 
     let diff: DbSchemaDiff | null = null;
     if (input.beforeSchema) {
-      diff = diffDbSchemas(input.beforeSchema, afterSchema);
+      diff = diffDbSchemas(filterSchemaTables(input.beforeSchema, input.tables), afterSchema);
     } else if (input.beforeRef && input.beforeRef.trim().length > 0 && input.path) {
       const beforeSchema = yield* introspect({
         path: input.path,
         format,
         gitRef: input.beforeRef.trim(),
         repoRoot: input.repoRoot ?? null,
+        ...(input.tables !== undefined ? { tables: input.tables } : {}),
       });
       diff = diffDbSchemas(beforeSchema, afterSchema);
     }
