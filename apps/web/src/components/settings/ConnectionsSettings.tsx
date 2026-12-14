@@ -45,7 +45,6 @@ import {
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { ProjectPolicyPanel } from "./policy/ProjectPolicyPanel";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting } from "./settingsSearch";
@@ -1852,14 +1851,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   );
 
   if (showsAccess) {
-    return (
-      <SettingsPageContainer>
-        {primarySettings}
-        {accessEnvironmentId !== null ? (
-          <ProjectPolicyPanel environmentId={accessEnvironmentId} />
-        ) : null}
-      </SettingsPageContainer>
-    );
+    return <SettingsPageContainer>{primarySettings}</SettingsPageContainer>;
   }
 
   return (

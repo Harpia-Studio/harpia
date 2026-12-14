@@ -51,7 +51,7 @@ export const SidebarWakaTimeStatus = memo(function SidebarWakaTimeStatus() {
           <button
             type="button"
             onClick={() => {
-              void navigate({ to: "/settings/tools" });
+              void navigate({ to: "/settings/wakatime" });
             }}
             className="flex w-full items-center justify-between gap-2 rounded-md border border-border/70 bg-accent/40 px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent"
           />

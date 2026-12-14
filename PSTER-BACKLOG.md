@@ -13,6 +13,7 @@ Ao transformar itens deste backlog em planos e PRs (via branch isolada a partir 
 - **Serviços Effect no servidor:** regras de negócio vivem em serviços Effect (`Effect.fn("Service.operation")`) com handlers de transporte finos; capacidades acionáveis por humanos ficam acessíveis via CLI/MCP/scheduled tasks quando fizer sentido.
 - **Remote-ready & permissões:** mutações de cliente usam `createEnvironmentRpcCommand` e `CLIENT_GUARDED_RPC_SCOPES`; tudo deve funcionar localmente, via Tailscale/remoto e via T3 Connect (incluindo servidores headless sem interface gráfica).
 - **Superfícies & i18n:** verificar impacto em Web, Desktop, Mobile (`apps/mobile` e `apps/mobile-nitro`), command palette/keybindings e traduções (`apps/{web,mobile}/src/i18n/translations`).
+- **Configurações (UI):** toda feature autoral nova que tiver painel de configuração deve ganhar **sua própria página dedicada** dentro do grupo **Harpia Features** na barra lateral do modal de Settings (acima de `Agents`) — sem misturar features diferentes na mesma página nem alterar as telas nativas do upstream.
 
 ---
 

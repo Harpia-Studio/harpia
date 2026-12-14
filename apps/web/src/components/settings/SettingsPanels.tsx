@@ -132,7 +132,6 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { GlobalRulesPanel } from "./rules/GlobalRulesPanel";
 import { useSearchableSetting } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
@@ -908,13 +907,6 @@ export function GeneralSettingsPanel() {
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const { environment, connectedEnvironments } = useSettingsScope();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const rulesEnvironmentId =
-    environment?.environmentId ??
-    primaryEnvironmentId ??
-    connectedEnvironments[0]?.environmentId ??
-    null;
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
@@ -1319,7 +1311,6 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
-      {rulesEnvironmentId !== null ? <GlobalRulesPanel environmentId={rulesEnvironmentId} /> : null}
     </SettingsPageContainer>
   );
 }

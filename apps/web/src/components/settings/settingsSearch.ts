@@ -27,6 +27,11 @@ export type SettingsPath =
   | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
+  | "/settings/vault"
+  | "/settings/project-policy"
+  | "/settings/global-rules"
+  | "/settings/ai-memory"
+  | "/settings/wakatime"
   | "/settings/providers"
   | "/settings/tools"
   | "/settings/threads"
@@ -109,6 +114,11 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
+  "/settings/vault": msg("Vault & Secrets"),
+  "/settings/project-policy": msg("Project Policy"),
+  "/settings/global-rules": msg("Global Rules"),
+  "/settings/ai-memory": msg("AI Memory"),
+  "/settings/wakatime": msg("WakaTime"),
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
@@ -153,6 +163,16 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/keybindings",
       "/settings/voice",
       "/settings/snap-shot",
+    ],
+  },
+  {
+    heading: msg("Harpia Features"),
+    paths: [
+      "/settings/vault",
+      "/settings/project-policy",
+      "/settings/global-rules",
+      "/settings/ai-memory",
+      "/settings/wakatime",
     ],
   },
   {
@@ -204,8 +224,8 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
 const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
   "11": navGroupsWithout(new Set()),
   "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set()),
-  "00": navGroupsWithout(new Set(["/settings/tools"])),
+  "01": navGroupsWithout(new Set(["/settings/secrets"])),
+  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
 };
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -829,14 +849,14 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "wakatime-tracking",
     title: msg("Hour Tracking (WakaTime)"),
-    to: "/settings/tools",
+    to: "/settings/wakatime",
     scope: "environment-defaults",
     searchTerms: [msg("wakatime wakapi hours time tracking heartbeat offline queue oauth api key")],
   },
   {
     id: "wakatime-relay",
     title: msg("WakaTime Relay Mode"),
-    to: "/settings/tools",
+    to: "/settings/wakatime",
     scope: "environment-defaults",
     searchTerms: [msg("wakatime relay multi root rotation weights projects")],
   },
@@ -1099,7 +1119,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "global-rules",
     title: msg("Global agent rules"),
-    to: "/settings/general",
+    to: "/settings/global-rules",
     targetId: "global-rules",
     searchTerms: [
       msg("agents.md claude.md gemini.md global rules instructions markdown sync backup"),
@@ -1108,7 +1128,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "global-rules-targets",
     title: msg("Provider rule targets"),
-    to: "/settings/general",
+    to: "/settings/global-rules",
     targetId: "global-rules-targets",
     searchTerms: [msg("claude codex cursor antigravity opencode kiro pi symlink conflict restore")],
   },
@@ -1327,14 +1347,14 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "ai-memory",
     title: msg("AI Memory (Akita)"),
-    to: "/settings/tools",
+    to: "/settings/ai-memory",
     targetId: "ai-memory",
     searchTerms: [msg("akita ai memory wiki knowledge persistent context cli http endpoint token")],
   },
   {
     id: "ai-memory-links",
     title: msg("Project memory links"),
-    to: "/settings/tools",
+    to: "/settings/ai-memory",
     targetId: "ai-memory-links",
     searchTerms: [msg("ai-memory.toml auto-link git remote multi-root workspace project slug")],
   },
@@ -1706,7 +1726,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "policy-guardrails",
     title: msg("Project policy & guardrails"),
-    to: "/settings/access",
+    to: "/settings/project-policy",
     targetId: "policy-guardrails",
     searchTerms: [
       msg("policy guardrails rules allow ask deny approvals peer guard pre-push git hook security"),
@@ -1715,14 +1735,14 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "policy-approvals",
     title: msg("Policy approvals"),
-    to: "/settings/access",
+    to: "/settings/project-policy",
     targetId: "policy-approvals",
     searchTerms: [msg("pending approval requests grant deny policy gate")],
   },
   {
     id: "policy-rules",
     title: msg("Policy rules"),
-    to: "/settings/access",
+    to: "/settings/project-policy",
     targetId: "policy-rules",
     searchTerms: [
       msg("glob pattern rule file write shell exec git mutation network critical setting"),
@@ -1731,7 +1751,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "policy-peer-guard",
     title: msg("Peer Guard & critical settings"),
-    to: "/settings/access",
+    to: "/settings/project-policy",
     targetId: "policy-peer-guard",
     searchTerms: [
       msg(
@@ -1742,7 +1762,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "policy-hooks",
     title: msg("Git pre-push guard hooks"),
-    to: "/settings/access",
+    to: "/settings/project-policy",
     targetId: "policy-hooks",
     searchTerms: [msg("pre-push git hook protected branch force push guard")],
   },
@@ -1781,49 +1801,49 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "vault-overview",
     title: msg("T3 Vault"),
-    to: "/settings/secrets",
+    to: "/settings/vault",
     searchTerms: [msg("vault encrypted secrets key backend aes gcm")],
   },
   {
     id: "vault-secrets",
     title: msg("Environment variables"),
-    to: "/settings/secrets",
+    to: "/settings/vault",
     searchTerms: [msg("env dotenv secret global project folder import")],
   },
   {
     id: "vault-api-keys",
     title: msg("API Keys Gateway"),
-    to: "/settings/secrets",
+    to: "/settings/vault",
     searchTerms: [msg("http proxy bearer header basic query host allowlist api key")],
   },
   {
     id: "vault-cli-profiles",
     title: msg("CLI Vault"),
-    to: "/settings/secrets",
+    to: "/settings/vault",
     searchTerms: [msg("aws gh gcloud sentry twilio stripe eas vercel supabase kubectl docker cli")],
   },
   {
     id: "vault-shield",
     title: msg("Agent Secret Shield"),
-    to: "/settings/secrets",
+    to: "/settings/vault",
     searchTerms: [msg("shield scrub sanitize dotenv ssh key protect")],
   },
   {
     id: "vault-sudo",
     title: msg("Managed Sudo"),
-    to: "/settings/secrets",
+    to: "/settings/vault",
     searchTerms: [msg("sudo password ttl unlock lock root")],
   },
   {
     id: "vault-grants",
     title: msg("Temporary grants"),
-    to: "/settings/secrets",
+    to: "/settings/vault",
     searchTerms: [msg("grant approval temporary single use ttl")],
   },
   {
     id: "vault-audit",
     title: msg("Vault audit log"),
-    to: "/settings/secrets",
+    to: "/settings/vault",
     searchTerms: [msg("audit chain sha256 tamper log history")],
   },
   {
@@ -1862,6 +1882,11 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/chat": null,
   "/settings/diffs": null,
   "/settings/snap-shot": null,
+  "/settings/vault": null,
+  "/settings/project-policy": null,
+  "/settings/global-rules": null,
+  "/settings/ai-memory": null,
+  "/settings/wakatime": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/threads": null,

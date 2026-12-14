@@ -118,9 +118,9 @@ export function AiMemoryRightPanel({ threadRef }: { readonly threadRef: ScopedTh
             </T>
           </p>
         </div>
-        <Button size="xs" variant="outline" render={<Link to="/settings/tools" />}>
+        <Button size="xs" variant="outline" render={<Link to="/settings/ai-memory" />}>
           <SettingsIcon className="size-3.5" />
-          <T>Open Tools settings</T>
+          <T>Open AI Memory settings</T>
         </Button>
       </div>
     );

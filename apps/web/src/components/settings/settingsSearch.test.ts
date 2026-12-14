@@ -102,6 +102,21 @@ describe("searchSettings", () => {
     }
   });
 
+  it("places Harpia Features directly above Agents with dedicated pages regardless of Labs flags", () => {
+    const groups = settingsNavGroups(false, false);
+    const harpiaIndex = groups.findIndex((group) => group.heading === "Harpia Features");
+    const agentsIndex = groups.findIndex((group) => group.heading === "Agents");
+    expect(harpiaIndex).toBeGreaterThan(-1);
+    expect(agentsIndex).toBe(harpiaIndex + 1);
+    expect(groups[harpiaIndex]?.paths).toEqual([
+      "/settings/vault",
+      "/settings/project-policy",
+      "/settings/global-rules",
+      "/settings/ai-memory",
+      "/settings/wakatime",
+    ]);
+  });
+
   it("finds settings by the section heading they sit under", () => {
     const ids = (query: string) => searchSettings(query).map((item) => item.id);
     expect(ids("creation")).toEqual(
