@@ -4,6 +4,34 @@ import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 export const WakaTimeAuthMode = Schema.Literals(["api_key", "oauth_bearer"]);
 export type WakaTimeAuthMode = typeof WakaTimeAuthMode.Type;
 
+export const WakaTimeHeartbeatSource = Schema.Literals(["agent", "file", "active_chat", "manual"]);
+export type WakaTimeHeartbeatSource = typeof WakaTimeHeartbeatSource.Type;
+
+export const WakaTimeHeartbeatDeliveryStatus = Schema.Literals(["sent", "queued", "error"]);
+export type WakaTimeHeartbeatDeliveryStatus = typeof WakaTimeHeartbeatDeliveryStatus.Type;
+
+export const WakaTimeRecentHeartbeat = Schema.Struct({
+  time: Schema.String,
+  project: Schema.NullOr(Schema.String),
+  entity: Schema.String,
+  branch: Schema.NullOr(Schema.String),
+  language: Schema.NullOr(Schema.String),
+  category: Schema.String,
+  isWrite: Schema.Boolean,
+  source: WakaTimeHeartbeatSource,
+  status: WakaTimeHeartbeatDeliveryStatus,
+});
+export type WakaTimeRecentHeartbeat = typeof WakaTimeRecentHeartbeat.Type;
+
+export const WakaTimeLocalConfig = Schema.Struct({
+  found: Schema.Boolean,
+  path: Schema.String,
+  hasApiKey: Schema.Boolean,
+  maskedApiKey: Schema.NullOr(Schema.String),
+  apiUrl: Schema.NullOr(Schema.String),
+});
+export type WakaTimeLocalConfig = typeof WakaTimeLocalConfig.Type;
+
 export const WakaTimeRelayProject = Schema.Struct({
   projectId: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
@@ -17,9 +45,12 @@ export const WakaTimeConfig = Schema.Struct({
   apiUrl: Schema.String,
   authMode: WakaTimeAuthMode,
   hasCredential: Schema.Boolean,
+  hasOAuthToken: Schema.Boolean,
   credentialSecretRef: Schema.NullOr(Schema.String),
   trackAgentActivity: Schema.Boolean,
-  heartbeatIntervalSeconds: Schema.Int.check(Schema.isBetween({ minimum: 30, maximum: 300 })),
+  trackOpenChats: Schema.Boolean,
+  showInDetailsPanel: Schema.Boolean,
+  heartbeatIntervalSeconds: Schema.Int.check(Schema.isBetween({ minimum: 15, maximum: 300 })),
   relayEnabled: Schema.Boolean,
   relayProjects: Schema.Array(WakaTimeRelayProject),
   relayRotationMinutes: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 120 })),
@@ -30,18 +61,22 @@ export const WakaTimeStatus = Schema.Struct({
   enabled: Schema.Boolean,
   connected: Schema.Boolean,
   pendingQueueCount: Schema.Int,
+  sentCountSession: Schema.Int,
   lastHeartbeatAt: Schema.NullOr(Schema.String),
   lastFlushAt: Schema.NullOr(Schema.String),
   lastError: Schema.NullOr(Schema.String),
   todaySeconds: Schema.NullOr(Schema.Number),
   todayText: Schema.NullOr(Schema.String),
   activeRelayProject: Schema.NullOr(Schema.String),
+  activeProjects: Schema.Array(Schema.String),
+  recentHeartbeats: Schema.Array(WakaTimeRecentHeartbeat),
 });
 export type WakaTimeStatus = typeof WakaTimeStatus.Type;
 
 export const WakaTimeSnapshot = Schema.Struct({
   config: WakaTimeConfig,
   status: WakaTimeStatus,
+  localConfig: WakaTimeLocalConfig,
 });
 export type WakaTimeSnapshot = typeof WakaTimeSnapshot.Type;
 
@@ -50,10 +85,14 @@ export const WakaTimeUpdateConfigInput = Schema.Struct({
   apiUrl: Schema.optionalKey(Schema.String),
   authMode: Schema.optionalKey(WakaTimeAuthMode),
   credential: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  oauthToken: Schema.optionalKey(Schema.NullOr(Schema.String)),
   credentialSecretRef: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  importFromLocalConfig: Schema.optionalKey(Schema.Boolean),
   trackAgentActivity: Schema.optionalKey(Schema.Boolean),
+  trackOpenChats: Schema.optionalKey(Schema.Boolean),
+  showInDetailsPanel: Schema.optionalKey(Schema.Boolean),
   heartbeatIntervalSeconds: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 30, maximum: 300 })),
+    Schema.Int.check(Schema.isBetween({ minimum: 15, maximum: 300 })),
   ),
   relayEnabled: Schema.optionalKey(Schema.Boolean),
   relayProjects: Schema.optionalKey(Schema.Array(WakaTimeRelayProject)),
@@ -66,12 +105,16 @@ export type WakaTimeUpdateConfigInput = typeof WakaTimeUpdateConfigInput.Type;
 export const WakaTimeRecordHeartbeatInput = Schema.Struct({
   entity: TrimmedNonEmptyString,
   project: Schema.optionalKey(Schema.String),
+  projectRootCount: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 64 })),
+  ),
   branch: Schema.optionalKey(Schema.String),
   language: Schema.optionalKey(Schema.String),
   category: Schema.optionalKey(
     Schema.Literals(["coding", "ai coding", "debugging", "building", "code reviewing"]),
   ),
   isWrite: Schema.optionalKey(Schema.Boolean),
+  source: Schema.optionalKey(WakaTimeHeartbeatSource),
 });
 export type WakaTimeRecordHeartbeatInput = typeof WakaTimeRecordHeartbeatInput.Type;
 

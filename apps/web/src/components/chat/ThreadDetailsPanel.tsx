@@ -26,6 +26,7 @@ import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
+import { ThreadDetailsWakaTime } from "./ThreadDetailsWakaTime";
 import {
   ThreadDetailsContext,
   ThreadDetailsUsage,
@@ -314,6 +315,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           servers:
             density === "full" && !props.draftId && visible.servers ? (
               <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
+            ) : null,
+          wakatime:
+            density === "full" && visible.wakatime ? (
+              <ThreadDetailsWakaTime environmentId={props.environmentId} />
             ) : null,
           automations:
             density === "full" && !props.draftId && visible.automations ? (

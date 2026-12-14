@@ -4,6 +4,9 @@ import {
   type WakaTimeConfig,
   WakaTimeError,
   type WakaTimeFlushResult,
+  type WakaTimeHeartbeatDeliveryStatus,
+  WakaTimeHeartbeatSource,
+  type WakaTimeRecentHeartbeat,
   type WakaTimeRecordHeartbeatInput,
   type WakaTimeRefreshTodayInput,
   WakaTimeRelayProject,
@@ -25,6 +28,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { readLocalWakaTimeConfig } from "./WakaTimeProjectResolver.ts";
 import {
   DEFAULT_WAKATIME_API_URL,
   encodeUtf8Base64,
@@ -35,21 +39,26 @@ import {
 
 const STORE_KEY = "wakatime-v1";
 const HTTP_TIMEOUT = Duration.seconds(12);
-const MAX_QUEUED_HEARTBEATS = 500;
+const MAX_QUEUED_HEARTBEATS = 1_000;
+const MAX_RECENT_HEARTBEATS = 20;
 const FLUSH_BATCH_SIZE = 25;
-const TODAY_CACHE_TTL_MS = 5 * 60_000;
-const USER_AGENT = "harpia-wakatime/1.0";
+const TODAY_CACHE_TTL_MS = 2 * 60_000;
+const WRITE_BURST_MS = 2_000;
+const DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
+const USER_AGENT = "harpia/0.1.16 harpia-wakatime/2.0";
 
 const QueuedHeartbeat = Schema.Struct({
   entity: Schema.String,
   type: Schema.Literal("file"),
   time: Schema.Number,
   project: Schema.NullOr(Schema.String),
+  project_root_count: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   branch: Schema.NullOr(Schema.String),
   language: Schema.NullOr(Schema.String),
   category: Schema.String,
   is_write: Schema.Boolean,
   plugin: Schema.String,
+  source: Schema.optionalKey(WakaTimeHeartbeatSource),
 });
 type QueuedHeartbeat = typeof QueuedHeartbeat.Type;
 
@@ -59,8 +68,11 @@ const PersistedWakaTimeState = Schema.Struct({
   apiUrl: Schema.String,
   authMode: WakaTimeAuthMode,
   credential: Schema.NullOr(Schema.String),
+  oauthToken: Schema.optionalKey(Schema.NullOr(Schema.String)),
   credentialSecretRef: Schema.NullOr(Schema.String),
   trackAgentActivity: Schema.Boolean,
+  trackOpenChats: Schema.optionalKey(Schema.Boolean),
+  showInDetailsPanel: Schema.optionalKey(Schema.Boolean),
   heartbeatIntervalSeconds: Schema.Int,
   relayEnabled: Schema.Boolean,
   relayProjects: Schema.Array(WakaTimeRelayProject),
@@ -85,9 +97,12 @@ const EMPTY_STATE: PersistedWakaTimeState = {
   apiUrl: DEFAULT_WAKATIME_API_URL,
   authMode: "api_key",
   credential: null,
+  oauthToken: null,
   credentialSecretRef: null,
   trackAgentActivity: true,
-  heartbeatIntervalSeconds: 120,
+  trackOpenChats: true,
+  showInDetailsPanel: true,
+  heartbeatIntervalSeconds: DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
   relayEnabled: false,
   relayProjects: [],
   relayRotationMinutes: 30,
@@ -119,10 +134,86 @@ function extractTodaySummary(raw: unknown): {
   const grandTotal = asRecord(data?.grand_total) ?? data;
   const totalSeconds =
     asNumber(grandTotal?.total_seconds) ?? asNumber(grandTotal?.totalSeconds) ?? null;
+  const rawText = asString(grandTotal?.text);
   const text =
-    asString(grandTotal?.text) ??
-    (totalSeconds !== null ? formatCodingDuration(totalSeconds) : null);
+    rawText && rawText.trim().length > 0
+      ? rawText.trim()
+      : totalSeconds !== null
+        ? formatCodingDuration(totalSeconds)
+        : null;
   return { todaySeconds: totalSeconds, todayText: text };
+}
+
+function toWireHeartbeat(entry: QueuedHeartbeat): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    entity: entry.entity,
+    type: entry.type,
+    time: entry.time,
+    category: entry.category,
+    is_write: entry.is_write,
+    plugin: entry.plugin,
+  };
+  if (entry.project !== null && entry.project.length > 0) {
+    payload.project = entry.project;
+  }
+  if (
+    entry.project_root_count !== undefined &&
+    entry.project_root_count !== null &&
+    entry.project_root_count > 0
+  ) {
+    payload.project_root_count = entry.project_root_count;
+  }
+  if (entry.branch !== null && entry.branch.length > 0) {
+    payload.branch = entry.branch;
+  }
+  if (entry.language !== null && entry.language.length > 0) {
+    payload.language = entry.language;
+  }
+  return payload;
+}
+
+/**
+ * Inspects WakaTime's `/users/current/heartbeats.bulk` response payload (`{ responses: [[body, code], ...] }`)
+ * so individual 4xx invalid items are isolated while 429/5xx entries stay queued for retry.
+ */
+function partitionBulkResponses(
+  batch: ReadonlyArray<QueuedHeartbeat>,
+  rawResponse: unknown,
+): {
+  readonly accepted: ReadonlyArray<QueuedHeartbeat>;
+  readonly retryable: ReadonlyArray<QueuedHeartbeat>;
+  readonly dropped: ReadonlyArray<QueuedHeartbeat>;
+  readonly errorDetail: string | null;
+} {
+  const root = asRecord(rawResponse);
+  const responses = Array.isArray(root?.responses) ? root.responses : null;
+  if (!responses || responses.length !== batch.length) {
+    return { accepted: batch, retryable: [], dropped: [], errorDetail: null };
+  }
+
+  const accepted: QueuedHeartbeat[] = [];
+  const retryable: QueuedHeartbeat[] = [];
+  const dropped: QueuedHeartbeat[] = [];
+  let errorDetail: string | null = null;
+
+  for (let idx = 0; idx < batch.length; idx += 1) {
+    const entry = batch[idx]!;
+    const item = responses[idx];
+    const statusCode = Array.isArray(item) ? asNumber(item[1]) : null;
+    if (statusCode === null || (statusCode >= 200 && statusCode < 300)) {
+      accepted.push(entry);
+    } else if (statusCode === 429 || statusCode >= 500) {
+      retryable.push(entry);
+      errorDetail ??= `WakaTime returned HTTP ${statusCode} for a heartbeat (queued for retry).`;
+    } else {
+      dropped.push(entry);
+      const itemBody = Array.isArray(item) ? asRecord(item[0]) : null;
+      const reason = asString(itemBody?.error) ?? `HTTP ${statusCode}`;
+      errorDetail ??= `WakaTime rejected a heartbeat (${reason}).`;
+    }
+  }
+
+  return { accepted, retryable, dropped, errorDetail };
 }
 
 const toPublicConfig = (state: PersistedWakaTimeState): WakaTimeConfig => ({
@@ -132,9 +223,16 @@ const toPublicConfig = (state: PersistedWakaTimeState): WakaTimeConfig => ({
   hasCredential:
     (state.credential !== null && state.credential.trim().length > 0) ||
     (state.credentialSecretRef !== null && state.credentialSecretRef.trim().length > 0),
+  hasOAuthToken:
+    (state.oauthToken !== undefined &&
+      state.oauthToken !== null &&
+      state.oauthToken.trim().length > 0) ||
+    Boolean(process.env.WAKATIME_OAUTH_TOKEN?.trim()),
   credentialSecretRef: state.credentialSecretRef,
   trackAgentActivity: state.trackAgentActivity,
-  heartbeatIntervalSeconds: state.heartbeatIntervalSeconds,
+  trackOpenChats: state.trackOpenChats ?? true,
+  showInDetailsPanel: state.showInDetailsPanel ?? true,
+  heartbeatIntervalSeconds: Math.min(300, Math.max(15, state.heartbeatIntervalSeconds)),
   relayEnabled: state.relayEnabled,
   relayProjects: state.relayProjects,
   relayRotationMinutes: state.relayRotationMinutes,
@@ -153,6 +251,7 @@ export interface WakaTimeServiceShape {
   readonly refreshToday: (
     input?: WakaTimeRefreshTodayInput,
   ) => Effect.Effect<WakaTimeStatus, WakaTimeError>;
+  readonly setActiveProjects: (projects: ReadonlyArray<string>) => Effect.Effect<void>;
 }
 
 export class WakaTimeService extends Context.Service<WakaTimeService, WakaTimeServiceShape>()(
@@ -170,7 +269,29 @@ const make = Effect.gen(function* () {
   let todaySeconds: number | null = null;
   let todayText: string | null = null;
   let todayFetchedAtMs: number | null = null;
+  let sentCountSession = 0;
+  let activeProjects: ReadonlyArray<string> = [];
+  let recentHeartbeats: Array<WakaTimeRecentHeartbeat> = [];
   const lastDedupByKey = new Map<string, number>();
+
+  const pushRecentHeartbeat = (
+    entry: QueuedHeartbeat,
+    status: WakaTimeHeartbeatDeliveryStatus,
+  ): void => {
+    const timeIso = DateTime.formatIso(DateTime.makeUnsafe(Math.round(entry.time * 1000)));
+    const record: WakaTimeRecentHeartbeat = {
+      time: timeIso,
+      project: entry.project,
+      entity: entry.entity,
+      branch: entry.branch,
+      language: entry.language,
+      category: entry.category,
+      isWrite: entry.is_write,
+      source: entry.source ?? "manual",
+      status,
+    };
+    recentHeartbeats = [record, ...recentHeartbeats].slice(0, MAX_RECENT_HEARTBEATS);
+  };
 
   const readState = Effect.fn("WakaTimeService.readState")(function* () {
     const raw = yield* secretStore.get(STORE_KEY).pipe(
@@ -252,29 +373,75 @@ const make = Effect.gen(function* () {
       enabled: state.enabled,
       connected,
       pendingQueueCount: state.queue.length,
+      sentCountSession,
       lastHeartbeatAt: state.lastHeartbeatAt,
       lastFlushAt: state.lastFlushAt,
       lastError,
       todaySeconds,
       todayText,
       activeRelayProject: activeRelay?.name ?? null,
+      activeProjects: [...activeProjects],
+      recentHeartbeats: [...recentHeartbeats],
     };
   };
+
+  const resolveOAuthToken = (state: PersistedWakaTimeState): string | null => {
+    const stored = state.oauthToken?.trim();
+    if (stored && stored.length > 0) return stored;
+    const envToken = process.env.WAKATIME_OAUTH_TOKEN?.trim();
+    return envToken && envToken.length > 0 ? envToken : null;
+  };
+
+  const resolveAuthHeader = Effect.fn("WakaTimeService.resolveAuthHeader")(function* (
+    state: PersistedWakaTimeState,
+    purpose: "write" | "read",
+  ) {
+    const oauthToken = resolveOAuthToken(state);
+    const apiCredential = yield* resolveCredential(state);
+
+    if (purpose === "read") {
+      if (oauthToken !== null) {
+        return { header: `Bearer ${oauthToken}`, usedOAuth: true };
+      }
+      if (apiCredential !== null) {
+        return {
+          header: authHeaderFor(state.authMode, apiCredential),
+          usedOAuth: state.authMode === "oauth_bearer",
+        };
+      }
+      return null;
+    }
+
+    if (apiCredential !== null) {
+      return {
+        header: authHeaderFor(state.authMode, apiCredential),
+        usedOAuth: state.authMode === "oauth_bearer",
+      };
+    }
+    if (oauthToken !== null) {
+      return { header: `Bearer ${oauthToken}`, usedOAuth: true };
+    }
+    return null;
+  });
 
   const executeWakaTimeRequest = Effect.fn("WakaTimeService.executeWakaTimeRequest")(function* (
     state: PersistedWakaTimeState,
     request: HttpClientRequest.HttpClientRequest,
+    purpose: "write" | "read",
   ) {
-    const credential = yield* resolveCredential(state);
-    if (credential === null) {
+    const resolvedAuth = yield* resolveAuthHeader(state, purpose);
+    if (resolvedAuth === null) {
       return yield* new WakaTimeError({
         code: "auth_error",
-        detail: "WakaTime API key or OAuth token is not configured.",
+        detail:
+          purpose === "read"
+            ? "Add a Personal OAuth token from wakatime.com/oauth to read today's hours."
+            : "WakaTime API key is not configured.",
       });
     }
 
     const authed = request.pipe(
-      HttpClientRequest.setHeader("authorization", authHeaderFor(state.authMode, credential)),
+      HttpClientRequest.setHeader("authorization", resolvedAuth.header),
       HttpClientRequest.setHeader("accept", "application/json"),
       HttpClientRequest.setHeader("user-agent", USER_AGENT),
     );
@@ -316,7 +483,7 @@ const make = Effect.gen(function* () {
     if (response.status === 401 || response.status === 403) {
       return yield* new WakaTimeError({
         code: "auth_error",
-        detail: `WakaTime rejected credentials (HTTP ${response.status}).`,
+        detail: `WakaTime rejected credentials (HTTP ${response.status}). Check your API key or OAuth token.`,
       });
     }
     if (response.status < 200 || response.status >= 300) {
@@ -344,11 +511,14 @@ const make = Effect.gen(function* () {
     }
 
     let remaining = [...initialState.queue];
+    let retryBuffer: Array<QueuedHeartbeat> = [];
     let sentCount = 0;
+    let queueChanged = false;
 
     while (remaining.length > 0) {
       const batch = remaining.slice(0, FLUSH_BATCH_SIZE);
-      const bodyJson = yield* encodeUnknownJson(batch).pipe(
+      const wireBatch = batch.map(toWireHeartbeat);
+      const bodyJson = yield* encodeUnknownJson(wireBatch).pipe(
         Effect.tapError((cause) => Effect.logDebug("Failed to encode WakaTime batch", { cause })),
         Effect.mapError(
           (cause) =>
@@ -362,26 +532,52 @@ const make = Effect.gen(function* () {
         `${initialState.apiUrl}/users/current/heartbeats.bulk`,
       ).pipe(HttpClientRequest.bodyText(bodyJson, "application/json"));
 
-      const outcome = yield* executeWakaTimeRequest(initialState, request).pipe(Effect.result);
+      const outcome = yield* executeWakaTimeRequest(initialState, request, "write").pipe(
+        Effect.result,
+      );
       if (outcome._tag === "Failure") {
         connected = false;
         lastError = outcome.failure.detail;
+        for (const entry of batch) {
+          pushRecentHeartbeat(entry, "queued");
+        }
         break;
       }
 
+      const partitioned = partitionBulkResponses(batch, outcome.success);
       connected = true;
-      lastError = null;
-      sentCount += batch.length;
+      lastError = partitioned.errorDetail;
+      sentCount += partitioned.accepted.length;
+      sentCountSession += partitioned.accepted.length;
+
+      for (const entry of partitioned.accepted) {
+        pushRecentHeartbeat(entry, "sent");
+      }
+      for (const entry of partitioned.retryable) {
+        pushRecentHeartbeat(entry, "queued");
+      }
+      for (const entry of partitioned.dropped) {
+        pushRecentHeartbeat(entry, "error");
+      }
+
+      retryBuffer.push(...partitioned.retryable);
       remaining = remaining.slice(batch.length);
+      if (partitioned.accepted.length > 0 || partitioned.dropped.length > 0) {
+        queueChanged = true;
+      }
+      if (partitioned.retryable.length > 0) {
+        break;
+      }
     }
 
+    const finalQueue = [...retryBuffer, ...remaining];
     const nowIso = DateTime.formatIso(yield* DateTime.now);
     const nextState: PersistedWakaTimeState = {
       ...initialState,
-      queue: remaining,
+      queue: finalQueue,
       lastFlushAt: sentCount > 0 ? nowIso : initialState.lastFlushAt,
     };
-    if (sentCount > 0) {
+    if (queueChanged) {
       yield* writeState(nextState);
     }
     return {
@@ -395,9 +591,11 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const state = yield* readState();
         const nowMs = yield* Clock.currentTimeMillis;
+        const localConfig = readLocalWakaTimeConfig().publicInfo;
         return {
           config: toPublicConfig(state),
           status: buildStatus(state, nowMs),
+          localConfig,
         } satisfies WakaTimeSnapshot;
       }),
     );
@@ -409,8 +607,24 @@ const make = Effect.gen(function* () {
     return yield* lock.withPermits(1)(
       Effect.gen(function* () {
         const state = yield* readState();
+        const local = readLocalWakaTimeConfig();
 
-        let nextApiUrl = state.apiUrl;
+        let importedApiKey: string | undefined;
+        let importedApiUrl: string | undefined;
+        if (input.importFromLocalConfig === true) {
+          if (!local.publicInfo.found || !local.apiKey) {
+            return yield* new WakaTimeError({
+              code: "invalid_request",
+              detail: `No api_key found in ${local.publicInfo.path}.`,
+            });
+          }
+          importedApiKey = local.apiKey;
+          if (local.publicInfo.apiUrl) {
+            importedApiUrl = local.publicInfo.apiUrl;
+          }
+        }
+
+        let nextApiUrl = importedApiUrl ?? state.apiUrl;
         if (input.apiUrl !== undefined) {
           const normalized = normalizeWakaTimeApiUrl(input.apiUrl);
           if (normalized === null) {
@@ -423,7 +637,7 @@ const make = Effect.gen(function* () {
           nextApiUrl = normalized;
         }
 
-        let nextSecretRef = state.credentialSecretRef;
+        let nextSecretRef = importedApiKey !== undefined ? null : state.credentialSecretRef;
         if (input.credentialSecretRef !== undefined) {
           if (input.credentialSecretRef === null || input.credentialSecretRef.trim().length === 0) {
             nextSecretRef = null;
@@ -439,20 +653,42 @@ const make = Effect.gen(function* () {
           }
         }
 
+        const nextCredential =
+          importedApiKey !== undefined
+            ? importedApiKey
+            : input.credential === undefined
+              ? state.credential
+              : input.credential;
+
+        const nextAuthMode =
+          importedApiKey !== undefined ? "api_key" : (input.authMode ?? state.authMode);
+
+        const nextOAuthToken =
+          input.oauthToken === undefined ? (state.oauthToken ?? null) : input.oauthToken;
+
         const connectionChanged =
           nextApiUrl !== state.apiUrl ||
-          (input.authMode !== undefined && input.authMode !== state.authMode) ||
-          input.credential !== undefined ||
+          nextAuthMode !== state.authMode ||
+          nextCredential !== state.credential ||
+          nextOAuthToken !== (state.oauthToken ?? null) ||
           nextSecretRef !== state.credentialSecretRef;
 
         const nextState: PersistedWakaTimeState = {
           ...state,
-          enabled: input.enabled ?? state.enabled,
+          enabled:
+            input.enabled !== undefined
+              ? input.enabled
+              : importedApiKey !== undefined
+                ? true
+                : state.enabled,
           apiUrl: nextApiUrl,
-          authMode: input.authMode ?? state.authMode,
-          credential: input.credential === undefined ? state.credential : input.credential,
+          authMode: nextAuthMode,
+          credential: nextCredential,
+          oauthToken: nextOAuthToken,
           credentialSecretRef: nextSecretRef,
           trackAgentActivity: input.trackAgentActivity ?? state.trackAgentActivity,
+          trackOpenChats: input.trackOpenChats ?? state.trackOpenChats ?? true,
+          showInDetailsPanel: input.showInDetailsPanel ?? state.showInDetailsPanel ?? true,
           heartbeatIntervalSeconds:
             input.heartbeatIntervalSeconds ?? state.heartbeatIntervalSeconds,
           relayEnabled: input.relayEnabled ?? state.relayEnabled,
@@ -471,6 +707,7 @@ const make = Effect.gen(function* () {
         return {
           config: toPublicConfig(nextState),
           status: buildStatus(nextState, nowMs),
+          localConfig: local.publicInfo,
         } satisfies WakaTimeSnapshot;
       }),
     );
@@ -481,8 +718,19 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const state = yield* readState();
         const request = HttpClientRequest.get(`${state.apiUrl}/users/current/status_bar/today`);
-        const outcome = yield* executeWakaTimeRequest(state, request).pipe(Effect.result);
+        const outcome = yield* executeWakaTimeRequest(state, request, "read").pipe(Effect.result);
         if (outcome._tag === "Failure") {
+          const hasApiKey = (yield* resolveCredential(state)) !== null;
+          const hasOAuth = resolveOAuthToken(state) !== null;
+          if (outcome.failure.code === "auth_error" && hasApiKey && !hasOAuth) {
+            return {
+              ok: false,
+              message:
+                "WakaTime API keys are write-only on some accounts. Add a Personal OAuth token from wakatime.com/oauth to read today's hours, or click Send test heartbeat to verify your API key.",
+              todaySeconds: null,
+              todayText: null,
+            } satisfies WakaTimeTestConnectionResult;
+          }
           connected = false;
           lastError = outcome.failure.detail;
           return {
@@ -526,17 +774,18 @@ const make = Effect.gen(function* () {
         const activeRelay = state.relayEnabled
           ? selectRelayProject(state.relayProjects, state.relayRotationMinutes, nowMs)
           : null;
-        const effectiveProject = activeRelay?.name ?? input.project?.trim() ?? null;
+        const effectiveProject = activeRelay?.name ?? (input.project?.trim() || null);
         const branch = input.branch?.trim() || null;
         const dedupKey = `${input.entity}\0${effectiveProject ?? ""}\0${branch ?? ""}`;
         const lastSentMs = lastDedupByKey.get(dedupKey);
-        const intervalMs = state.heartbeatIntervalSeconds * 1000;
-        if (input.isWrite !== true && lastSentMs !== undefined && nowMs - lastSentMs < intervalMs) {
+        const intervalMs = Math.max(15, state.heartbeatIntervalSeconds) * 1000;
+        const minGapMs = input.isWrite === true ? WRITE_BURST_MS : intervalMs;
+        if (lastSentMs !== undefined && nowMs - lastSentMs < minGapMs) {
           return buildStatus(state, nowMs);
         }
 
         lastDedupByKey.set(dedupKey, nowMs);
-        if (lastDedupByKey.size > 256) {
+        if (lastDedupByKey.size > 512) {
           const oldestKey = lastDedupByKey.keys().next().value;
           if (oldestKey !== undefined) lastDedupByKey.delete(oldestKey);
         }
@@ -546,11 +795,15 @@ const make = Effect.gen(function* () {
           type: "file",
           time: nowMs / 1000,
           project: effectiveProject,
+          ...(input.projectRootCount !== undefined
+            ? { project_root_count: input.projectRootCount }
+            : {}),
           branch,
           language: input.language?.trim() || null,
           category: input.category ?? "coding",
           is_write: input.isWrite === true,
           plugin: USER_AGENT,
+          source: input.source ?? "manual",
         };
 
         const nextQueue = [...state.queue, entry];
@@ -605,10 +858,15 @@ const make = Effect.gen(function* () {
         }
 
         const request = HttpClientRequest.get(`${state.apiUrl}/users/current/status_bar/today`);
-        const outcome = yield* executeWakaTimeRequest(state, request).pipe(Effect.result);
+        const outcome = yield* executeWakaTimeRequest(state, request, "read").pipe(Effect.result);
         if (outcome._tag === "Failure") {
-          connected = false;
-          lastError = outcome.failure.detail;
+          const hasApiKey = (yield* resolveCredential(state)) !== null;
+          const hasOAuth = resolveOAuthToken(state) !== null;
+          // Do not mark write-only API key heartbeats as broken when OAuth token is simply absent.
+          if (!(outcome.failure.code === "auth_error" && hasApiKey && !hasOAuth)) {
+            connected = false;
+            lastError = outcome.failure.detail;
+          }
           return buildStatus(state, nowMs);
         }
 
@@ -623,6 +881,14 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const setActiveProjects = Effect.fn("WakaTimeService.setActiveProjects")(function* (
+    projects: ReadonlyArray<string>,
+  ) {
+    yield* Effect.sync(() => {
+      activeProjects = [...new Set(projects.filter((name) => name.trim().length > 0))];
+    });
+  });
+
   return WakaTimeService.of({
     getSnapshot,
     updateConfig,
@@ -630,6 +896,7 @@ const make = Effect.gen(function* () {
     recordHeartbeat,
     flushQueue,
     refreshToday,
+    setActiveProjects,
   });
 });
 

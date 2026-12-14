@@ -1,57 +1,315 @@
-import type { ThreadId } from "@harpia/contracts";
+import type {
+  OrchestrationV2DomainEvent,
+  ProjectId,
+  ThreadId,
+  WakaTimeHeartbeatSource,
+  WakaTimeRecordHeartbeatInput,
+} from "@harpia/contracts";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
+import { resolveWakaTimeTarget } from "./WakaTimeProjectResolver.ts";
 import * as WakaTimeService from "./WakaTimeService.ts";
 
-/**
- * Emits throttled WakaTime `ai coding` heartbeats when agent runs start or finish,
- * while WakaTime tracking and `trackAgentActivity` are enabled.
- */
+const SCHEDULER_TICK = Duration.seconds(30);
+const LAST_ENTITY_TTL_MS = 60 * 60_000;
+
+interface ThreadLastEntity {
+  readonly entity: string;
+  readonly project: string | null;
+  readonly projectRootCount: number | null;
+  readonly language: string | null;
+  readonly updatedAtMs: number;
+}
+
+/** Emits repo-accurate WakaTime heartbeats on agent events and 30s ticks for active non-settled chats. */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
   const wakatime = yield* WakaTimeService.WakaTimeService;
 
-  const handleRunActivity = Effect.fn("WakaTimeActivityWorker.handleRunActivity")(function* (
+  const lastEntityByThread = new Map<ThreadId, ThreadLastEntity>();
+
+  const rememberThreadEntity = (
     threadId: ThreadId,
-    isWrite: boolean,
+    entry: Omit<ThreadLastEntity, "updatedAtMs">,
+    nowMs: number,
+  ): void => {
+    lastEntityByThread.set(threadId, { ...entry, updatedAtMs: nowMs });
+    if (lastEntityByThread.size > 256) {
+      const oldest = lastEntityByThread.keys().next().value;
+      if (oldest !== undefined) lastEntityByThread.delete(oldest);
+    }
+  };
+
+  const getRecentThreadEntity = (threadId: ThreadId, nowMs: number): ThreadLastEntity | null => {
+    const existing = lastEntityByThread.get(threadId);
+    if (!existing) return null;
+    if (nowMs - existing.updatedAtMs > LAST_ENTITY_TTL_MS) {
+      lastEntityByThread.delete(threadId);
+      return null;
+    }
+    return existing;
+  };
+
+  const resolveProjectRoot = Effect.fn("WakaTimeActivityWorker.resolveProjectRoot")(function* (
+    projectId: ProjectId,
   ) {
+    const project = yield* projectStore
+      .get(projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    return Option.isSome(project) ? project.value.workspaceRoot : null;
+  });
+
+  const emitForThread = Effect.fn("WakaTimeActivityWorker.emitForThread")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly entityPath?: string | null;
+    readonly category: WakaTimeRecordHeartbeatInput["category"];
+    readonly isWrite: boolean;
+    readonly source: WakaTimeHeartbeatSource;
+  }) {
     const snapshot = yield* wakatime.getSnapshot();
-    if (!snapshot.config.enabled || !snapshot.config.trackAgentActivity) {
+    if (!snapshot.config.enabled) return;
+    if (
+      (input.source === "agent" || input.source === "file") &&
+      !snapshot.config.trackAgentActivity
+    ) {
       return;
     }
-    const thread = yield* projections.getThread(threadId);
-    const entity = thread.worktreePath ?? `thread:${thread.id}`;
-    yield* wakatime.recordHeartbeat({
-      entity,
-      project: thread.projectId,
-      ...(thread.branch === null ? {} : { branch: thread.branch }),
-      category: "ai coding",
-      isWrite,
+
+    const thread = yield* projections
+      .findThread(input.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (!thread || thread.archivedAt !== null) return;
+
+    const projectWorkspaceRoot = yield* resolveProjectRoot(thread.projectId);
+    const nowMs = yield* Clock.currentTimeMillis;
+
+    const explicitEntity = input.entityPath?.trim() || null;
+    const remembered = explicitEntity ? null : getRecentThreadEntity(input.threadId, nowMs);
+
+    const target = resolveWakaTimeTarget({
+      entityPath: explicitEntity ?? remembered?.entity ?? null,
+      worktreePath: thread.worktreePath,
+      projectWorkspaceRoot,
     });
+    if (!target || !target.project) return;
+
+    if (explicitEntity) {
+      rememberThreadEntity(
+        input.threadId,
+        {
+          entity: target.entity,
+          project: target.project,
+          projectRootCount: target.projectRootCount,
+          language: target.language,
+        },
+        nowMs,
+      );
+    }
+
+    yield* wakatime.recordHeartbeat({
+      entity: target.entity,
+      project: target.project,
+      ...(target.projectRootCount !== null ? { projectRootCount: target.projectRootCount } : {}),
+      ...(thread.branch === null ? {} : { branch: thread.branch }),
+      ...(target.language === null ? {} : { language: target.language }),
+      ...(input.category === undefined ? {} : { category: input.category }),
+      isWrite: input.isWrite,
+      source: input.source,
+    });
+  });
+
+  const runPeriodicTick = Effect.fn("WakaTimeActivityWorker.runPeriodicTick")(function* () {
+    const snapshot = yield* wakatime.getSnapshot();
+    if (!snapshot.config.enabled) {
+      yield* wakatime.setActiveProjects([]);
+      return;
+    }
+
+    // 1. Always retry any queued offline heartbeats on every 30s tick.
+    if (snapshot.status.pendingQueueCount > 0) {
+      yield* wakatime
+        .flushQueue()
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logDebug("WakaTime periodic queue flush skipped", { cause }),
+          ),
+        );
+    }
+
+    // 2. Emit solid heartbeats for open, non-settled chats (and track active repo list).
+    if (snapshot.config.trackOpenChats) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const [activeThreads, allProjects] = yield* Effect.all([
+        projections.listActiveThreads().pipe(Effect.orElseSucceed(() => [])),
+        projectStore.list().pipe(Effect.orElseSucceed(() => [])),
+      ]);
+
+      const workspaceByProjectId = new Map<ProjectId, string>();
+      for (const project of allProjects) {
+        workspaceByProjectId.set(project.projectId, project.workspaceRoot);
+      }
+
+      const unsettledThreads = activeThreads.filter((entry) => {
+        if (entry.lineage?.relationshipToParent === "subagent") return false;
+        if (entry.settledOverride === "settled") return false;
+        if (entry.settledAt !== null) return false;
+        if (entry.snoozedUntil !== null && entry.snoozedUntil !== undefined) {
+          const snoozeMs = DateTime.toEpochMillis(entry.snoozedUntil);
+          if (Number.isFinite(snoozeMs) && snoozeMs > nowMs) return false;
+        }
+        return true;
+      });
+
+      const activeRepoNames: Array<string> = [];
+      const seenTargets = new Set<string>();
+
+      for (const entry of unsettledThreads) {
+        const shell = yield* projections
+          .getThreadShell(entry.id)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (!shell || shell.archivedAt !== null) continue;
+        if (shell.settledOverride === "settled" || shell.settledAt !== null) continue;
+
+        const projectWorkspaceRoot = workspaceByProjectId.get(shell.projectId) ?? null;
+        const remembered = getRecentThreadEntity(shell.id, nowMs);
+        const target = resolveWakaTimeTarget({
+          entityPath: remembered?.entity ?? null,
+          worktreePath: shell.worktreePath,
+          projectWorkspaceRoot,
+        });
+        if (!target || !target.project) continue;
+
+        activeRepoNames.push(target.project);
+        const dedupTarget = `${target.project}\0${target.entity}`;
+        if (seenTargets.has(dedupTarget)) continue;
+        seenTargets.add(dedupTarget);
+
+        yield* wakatime
+          .recordHeartbeat({
+            entity: target.entity,
+            project: target.project,
+            ...(target.projectRootCount !== null
+              ? { projectRootCount: target.projectRootCount }
+              : {}),
+            ...(shell.branch === null ? {} : { branch: shell.branch }),
+            ...(target.language === null ? {} : { language: target.language }),
+            category: "ai coding",
+            isWrite: false,
+            source: "active_chat",
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logDebug("WakaTime open-chat heartbeat skipped", { cause }),
+            ),
+          );
+      }
+
+      yield* wakatime.setActiveProjects(activeRepoNames);
+    } else {
+      yield* wakatime.setActiveProjects([]);
+    }
+
+    // 3. Periodically refresh today's coding total (service enforces 2-minute TTL cache).
+    if (snapshot.config.hasCredential) {
+      yield* wakatime
+        .refreshToday({ force: false })
+        .pipe(
+          Effect.catch((cause) => Effect.logDebug("WakaTime today refresh skipped", { cause })),
+        );
+    }
+  });
+
+  const handleDomainEvent = Effect.fn("WakaTimeActivityWorker.handleDomainEvent")(function* (
+    event: OrchestrationV2DomainEvent,
+  ) {
+    if (event.type === "turn-item.updated") {
+      if (event.payload.type === "file_change") {
+        const paths = new Set<string>();
+        if (event.payload.fileName.trim().length > 0) {
+          paths.add(event.payload.fileName.trim());
+        }
+        for (const change of event.payload.changes ?? []) {
+          if (change.path.trim().length > 0) {
+            paths.add(change.path.trim());
+          }
+        }
+        for (const filePath of paths) {
+          yield* emitForThread({
+            threadId: event.threadId,
+            entityPath: filePath,
+            category: "ai coding",
+            isWrite: true,
+            source: "file",
+          });
+        }
+        return;
+      }
+
+      if (event.payload.type === "command_execution") {
+        yield* emitForThread({
+          threadId: event.threadId,
+          category: "building",
+          isWrite: false,
+          source: "agent",
+        });
+        return;
+      }
+      return;
+    }
+
+    if (
+      event.type === "run.updated" &&
+      (event.payload.status === "running" || event.payload.status === "completed")
+    ) {
+      yield* emitForThread({
+        threadId: event.threadId,
+        category: "ai coding",
+        isWrite: event.payload.status === "completed",
+        source: "agent",
+      });
+      return;
+    }
+
+    if (event.type === "message.updated" && event.payload.role === "user") {
+      yield* emitForThread({
+        threadId: event.threadId,
+        category: "ai coding",
+        isWrite: false,
+        source: "active_chat",
+      });
+    }
   });
 
   const start = Effect.fn("WakaTimeActivityWorker.start")(function* () {
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
-        if (
-          event.type !== "run.updated" ||
-          (event.payload.status !== "running" && event.payload.status !== "completed")
-        ) {
-          return Effect.void;
-        }
-        return handleRunActivity(event.threadId, event.payload.status === "completed").pipe(
+      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+        handleDomainEvent(event).pipe(
           Effect.catch((cause) =>
             Effect.logDebug("WakaTime activity heartbeat skipped", { cause }),
           ),
-        );
-      }),
+        ),
+      ),
+    );
+
+    yield* forkParked(
+      runPeriodicTick().pipe(
+        Effect.catch((cause) => Effect.logDebug("WakaTime periodic tick failed", { cause })),
+        Effect.repeat(Schedule.spaced(SCHEDULER_TICK)),
+      ),
     );
   });
 
-  return { start };
+  return { start, runPeriodicTick, handleDomainEvent };
 });

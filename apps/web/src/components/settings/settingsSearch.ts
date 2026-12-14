@@ -848,17 +848,33 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "wakatime-tracking",
-    title: msg("Hour Tracking (WakaTime)"),
+    title: msg("WakaTime"),
     to: "/settings/wakatime",
     scope: "environment-defaults",
-    searchTerms: [msg("wakatime wakapi hours time tracking heartbeat offline queue oauth api key")],
+    searchTerms: [
+      msg("wakatime wakapi hours time tracking heartbeat offline queue oauth api key cfg"),
+    ],
   },
   {
-    id: "wakatime-relay",
-    title: msg("WakaTime Relay Mode"),
+    id: "wakatime-behavior",
+    title: msg("Tracking Rules"),
     to: "/settings/wakatime",
     scope: "environment-defaults",
-    searchTerms: [msg("wakatime relay multi root rotation weights projects")],
+    searchTerms: [msg("wakatime open chats settled ai agent repository project name worktree")],
+  },
+  {
+    id: "wakatime-recent",
+    title: msg("Recent Heartbeats"),
+    to: "/settings/wakatime",
+    scope: "environment-defaults",
+    searchTerms: [msg("wakatime recent heartbeats log history status sent queued")],
+  },
+  {
+    id: "wakatime-advanced",
+    title: msg("Advanced"),
+    to: "/settings/wakatime",
+    scope: "environment-defaults",
+    searchTerms: [msg("wakatime wakapi api url interval vault secret reference")],
   },
   {
     id: "auto-settle-merged-threads",

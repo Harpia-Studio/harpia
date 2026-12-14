@@ -735,7 +735,11 @@ const layerWakaTimeService = WakaTimeService.layer.pipe(Layer.provide(ServerSecr
 
 const layerWakaTimeActivityWorker = Layer.effectDiscard(
   WakaTimeActivityWorker.make.pipe(Effect.flatMap((service) => service.start())),
-).pipe(Layer.provide(ProjectionStoreV2.layer), Layer.provide(layerWakaTimeService));
+).pipe(
+  Layer.provide(ProjectionStoreV2.layer),
+  Layer.provide(ProjectStore.layer),
+  Layer.provide(layerWakaTimeService),
+);
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
   Effect.gen(function* () {
