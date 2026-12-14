@@ -51,6 +51,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { AiMemorySettingsPanel } from "./memory/AiMemorySettingsPanel";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   classifyMcpServerGroup,
@@ -298,6 +299,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         />
       ) : null}
       {servers.dialog}
+      <AiMemorySettingsPanel environmentId={environmentId} />
     </SettingsPageContainer>
   );
 }

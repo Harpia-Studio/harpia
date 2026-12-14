@@ -378,6 +378,10 @@
       "types": "./src/state/globalRules.ts",
       "default": "./src/state/globalRules.ts"
     },
+    "./state/ai-memory": {
+      "types": "./src/state/aiMemory.ts",
+      "default": "./src/state/aiMemory.ts"
+    },
     "./state/environmentHttpAuth": {
       "types": "./src/state/environmentHttpAuth.ts",
       "default": "./src/state/environmentHttpAuth.ts"

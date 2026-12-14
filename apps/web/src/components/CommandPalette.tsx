@@ -65,6 +65,7 @@ import {
   AppWindowIcon,
   ArrowLeftIcon,
   BotIcon,
+  BrainIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -1830,6 +1831,16 @@ function OpenCommandPaletteDialog(props: {
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "subagents");
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:open-thread-ai-memory",
+      searchTerms: ["memory", "akita", "wiki", "knowledge", "context", "panel"],
+      title: gt`Open AI Memory`,
+      icon: <BrainIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "memory");
       },
     });
   }

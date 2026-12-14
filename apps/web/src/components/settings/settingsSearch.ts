@@ -1297,6 +1297,20 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "ai-memory",
+    title: msg("AI Memory (Akita)"),
+    to: "/settings/tools",
+    targetId: "ai-memory",
+    searchTerms: [msg("akita ai memory wiki knowledge persistent context cli http endpoint token")],
+  },
+  {
+    id: "ai-memory-links",
+    title: msg("Project memory links"),
+    to: "/settings/tools",
+    targetId: "ai-memory-links",
+    searchTerms: [msg("ai-memory.toml auto-link git remote multi-root workspace project slug")],
+  },
+  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "/settings/browser",

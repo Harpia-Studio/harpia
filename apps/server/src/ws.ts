@@ -24,6 +24,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ProjectPolicyService from "./policy/ProjectPolicyService.ts";
 import * as GlobalRulesService from "./rules/GlobalRulesService.ts";
+import * as AiMemoryService from "./memory/AiMemoryService.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
@@ -108,6 +109,7 @@ import {
   ProjectMutationError,
   ProjectPolicyError,
   GlobalRulesError,
+  AiMemoryError,
   ProviderUploadFeedbackError,
   ProviderSetupError,
   RelayClientInstallFailedError,
@@ -2235,6 +2237,18 @@ export const layerWsRpc = (
               new GlobalRulesError({
                 code: "storage_error",
                 detail: "Global rules service is not available on this server.",
+              }),
+          ),
+        );
+      const aiMemoryOption = yield* Effect.serviceOption(AiMemoryService.AiMemoryService);
+      const requireAiMemory = () =>
+        Effect.fromOption(aiMemoryOption).pipe(
+          Effect.tapError((cause) => Effect.logDebug("AiMemoryService is not provided", { cause })),
+          Effect.mapError(
+            () =>
+              new AiMemoryError({
+                code: "storage_error",
+                detail: "AI Memory service is not available on this server.",
               }),
           ),
         );
@@ -4899,6 +4913,22 @@ export const layerWsRpc = (
           Effect.flatMap(requireGlobalRules(), (service) => service.updatePreferences(input)),
         [WS_METHODS.globalRulesRestoreBackup]: (input) =>
           Effect.flatMap(requireGlobalRules(), (service) => service.restoreBackup(input)),
+        [WS_METHODS.aiMemoryGetSnapshot]: () =>
+          Effect.flatMap(requireAiMemory(), (service) => service.getSnapshot()),
+        [WS_METHODS.aiMemoryUpdateConfig]: (input) =>
+          Effect.flatMap(requireAiMemory(), (service) => service.updateConfig(input)),
+        [WS_METHODS.aiMemoryTestConnection]: () =>
+          Effect.flatMap(requireAiMemory(), (service) => service.testConnection()),
+        [WS_METHODS.aiMemorySetProjectLink]: (input) =>
+          Effect.flatMap(requireAiMemory(), (service) => service.setProjectLink(input)),
+        [WS_METHODS.aiMemoryResolveProjectLink]: (input) =>
+          Effect.flatMap(requireAiMemory(), (service) => service.resolveProjectLink(input)),
+        [WS_METHODS.aiMemoryQuery]: (input) =>
+          Effect.flatMap(requireAiMemory(), (service) => service.query(input)),
+        [WS_METHODS.aiMemoryRecent]: (input) =>
+          Effect.flatMap(requireAiMemory(), (service) => service.recent(input)),
+        [WS_METHODS.aiMemoryReadPage]: (input) =>
+          Effect.flatMap(requireAiMemory(), (service) => service.readPage(input)),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
@@ -4936,6 +4966,7 @@ export const layer = Layer.unwrap(
       ProjectPolicyService.ProjectPolicyService,
     );
     const globalRulesOption = yield* Effect.serviceOption(GlobalRulesService.GlobalRulesService);
+    const aiMemoryOption = yield* Effect.serviceOption(AiMemoryService.AiMemoryService);
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -5068,6 +5099,9 @@ export const layer = Layer.unwrap(
                     : Layer.empty,
                   Option.isSome(globalRulesOption)
                     ? Layer.succeed(GlobalRulesService.GlobalRulesService, globalRulesOption.value)
+                    : Layer.empty,
+                  Option.isSome(aiMemoryOption)
+                    ? Layer.succeed(AiMemoryService.AiMemoryService, aiMemoryOption.value)
                     : Layer.empty,
                 ),
               ),

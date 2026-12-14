@@ -145,6 +145,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.globalRulesSyncTargets]: AuthProvidersManageScope,
   [WS_METHODS.globalRulesUpdatePreferences]: AuthProvidersManageScope,
   [WS_METHODS.globalRulesRestoreBackup]: AuthProvidersManageScope,
+  // AI Memory configuration changes external provider endpoints, CLI binaries, or credentials.
+  [WS_METHODS.aiMemoryUpdateConfig]: AuthProvidersManageScope,
+  [WS_METHODS.aiMemoryTestConnection]: AuthProvidersManageScope,
+  [WS_METHODS.aiMemorySetProjectLink]: AuthProvidersManageScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
@@ -207,7 +211,10 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.globalRulesSaveContent ||
     method === WS_METHODS.globalRulesSyncTargets ||
     method === WS_METHODS.globalRulesUpdatePreferences ||
-    method === WS_METHODS.globalRulesRestoreBackup
+    method === WS_METHODS.globalRulesRestoreBackup ||
+    method === WS_METHODS.aiMemoryUpdateConfig ||
+    method === WS_METHODS.aiMemoryTestConnection ||
+    method === WS_METHODS.aiMemorySetProjectLink
   ) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }

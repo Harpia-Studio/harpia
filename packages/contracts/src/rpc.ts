@@ -27,6 +27,20 @@ import {
   GlobalRulesUpdatePreferencesInput,
 } from "./globalRules.ts";
 import {
+  AiMemoryConnectionStatus,
+  AiMemoryError,
+  AiMemoryPage,
+  AiMemoryProjectLink,
+  AiMemoryQueryInput,
+  AiMemoryQueryResult,
+  AiMemoryReadPageInput,
+  AiMemoryRecentInput,
+  AiMemoryResolveProjectLinkInput,
+  AiMemorySetProjectLinkInput,
+  AiMemorySnapshot,
+  AiMemoryUpdateConfigInput,
+} from "./aiMemory.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -754,6 +768,14 @@ export const WS_METHODS = {
   globalRulesSyncTargets: "globalRules.syncTargets",
   globalRulesUpdatePreferences: "globalRules.updatePreferences",
   globalRulesRestoreBackup: "globalRules.restoreBackup",
+  aiMemoryGetSnapshot: "aiMemory.getSnapshot",
+  aiMemoryUpdateConfig: "aiMemory.updateConfig",
+  aiMemoryTestConnection: "aiMemory.testConnection",
+  aiMemorySetProjectLink: "aiMemory.setProjectLink",
+  aiMemoryResolveProjectLink: "aiMemory.resolveProjectLink",
+  aiMemoryQuery: "aiMemory.query",
+  aiMemoryRecent: "aiMemory.recent",
+  aiMemoryReadPage: "aiMemory.readPage",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -1479,6 +1501,54 @@ const WsGlobalRulesRestoreBackupRpc = Rpc.make(WS_METHODS.globalRulesRestoreBack
   payload: GlobalRulesRestoreBackupInput,
   success: GlobalRulesSnapshot,
   error: Schema.Union([GlobalRulesError, EnvironmentAuthorizationError]),
+});
+
+const WsAiMemoryGetSnapshotRpc = Rpc.make(WS_METHODS.aiMemoryGetSnapshot, {
+  payload: Schema.Struct({}),
+  success: AiMemorySnapshot,
+  error: Schema.Union([AiMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsAiMemoryUpdateConfigRpc = Rpc.make(WS_METHODS.aiMemoryUpdateConfig, {
+  payload: AiMemoryUpdateConfigInput,
+  success: AiMemorySnapshot,
+  error: Schema.Union([AiMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsAiMemoryTestConnectionRpc = Rpc.make(WS_METHODS.aiMemoryTestConnection, {
+  payload: Schema.Struct({}),
+  success: AiMemoryConnectionStatus,
+  error: Schema.Union([AiMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsAiMemorySetProjectLinkRpc = Rpc.make(WS_METHODS.aiMemorySetProjectLink, {
+  payload: AiMemorySetProjectLinkInput,
+  success: AiMemorySnapshot,
+  error: Schema.Union([AiMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsAiMemoryResolveProjectLinkRpc = Rpc.make(WS_METHODS.aiMemoryResolveProjectLink, {
+  payload: AiMemoryResolveProjectLinkInput,
+  success: AiMemoryProjectLink,
+  error: Schema.Union([AiMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsAiMemoryQueryRpc = Rpc.make(WS_METHODS.aiMemoryQuery, {
+  payload: AiMemoryQueryInput,
+  success: AiMemoryQueryResult,
+  error: Schema.Union([AiMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsAiMemoryRecentRpc = Rpc.make(WS_METHODS.aiMemoryRecent, {
+  payload: AiMemoryRecentInput,
+  success: AiMemoryQueryResult,
+  error: Schema.Union([AiMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsAiMemoryReadPageRpc = Rpc.make(WS_METHODS.aiMemoryReadPage, {
+  payload: AiMemoryReadPageInput,
+  success: AiMemoryPage,
+  error: Schema.Union([AiMemoryError, EnvironmentAuthorizationError]),
 });
 
 const WsServerSearchAcpRegistryRpc = Rpc.make(WS_METHODS.serverSearchAcpRegistry, {
@@ -3115,6 +3185,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsGlobalRulesSyncTargetsRpc,
   WsGlobalRulesUpdatePreferencesRpc,
   WsGlobalRulesRestoreBackupRpc,
+  WsAiMemoryGetSnapshotRpc,
+  WsAiMemoryUpdateConfigRpc,
+  WsAiMemoryTestConnectionRpc,
+  WsAiMemorySetProjectLinkRpc,
+  WsAiMemoryResolveProjectLinkRpc,
+  WsAiMemoryQueryRpc,
+  WsAiMemoryRecentRpc,
+  WsAiMemoryReadPageRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,
