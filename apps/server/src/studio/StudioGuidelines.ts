@@ -12,7 +12,7 @@ const BUILTIN_UI_GUIDELINES = [
   "- For existing screens, wrap editable regions in `<!-- @harpia-region:ID -->...<!-- @/harpia-region:ID -->` and pass `allowedRegions` + `regionPatches` so untouched regions never drift.",
   "- Provide domain-authentic mock fixture data and interactive states (`default`, `empty`, `error`, `offline`). Avoid Lorem ipsum or generic placeholders.",
   "- Use `<svg><use href='#ic-<name>'/></svg>` for icons; Harpia extracts real SVG sprites offline from `node_modules`.",
-  "- Never use CSS viewport-height units (`vh`/`dvh`/`svh`). Use fixed frame height or flex scroll containers.",
+  "- Never use CSS viewport-height units (`vh`/`dvh`/`svh`) or `100vw` / `overflow-x: hidden`. Use `width: 100%`, `overflow-x: clip`, and flex scroll containers so sticky headers never break.",
   "- Avoid AI slop: no inert `href='#'`, no `transition: all`, no decorative `animate-ping`, no unprompted purple/indigo gradients.",
 ].join("\n");
 

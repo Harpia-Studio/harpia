@@ -54,7 +54,7 @@ type DeviceFrameKind =
 const STUDIO_RUNTIME_RESET_STYLE = `<style id="harpia-studio-reset">
 *{scrollbar-width:none !important;}
 *::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important;}
-html{padding:0 !important;margin:0 !important;width:100% !important;height:100% !important;min-height:100% !important;background:transparent !important;overflow-x:hidden !important;}
+html{padding:0 !important;margin:0 !important;width:100% !important;height:100% !important;min-height:100% !important;background:transparent !important;overflow-x:clip !important;}
 body{margin:0 !important;padding:0 !important;width:100% !important;min-height:100% !important;display:flex !important;flex-direction:column !important;}
 body > div:first-of-type,body > main:first-of-type,body > section:first-of-type,body > #app,body > #root{flex:1 0 auto !important;min-height:100% !important;max-width:100% !important;}
 </style>`;
@@ -704,19 +704,45 @@ export function StudioUiArtifactCard(props: {
     </div>
   );
 
+  const groupedLintIssues = (() => {
+    const map = new Map<
+      string,
+      {
+        readonly rule: string;
+        readonly severity: "error" | "warning" | "info";
+        readonly message: string;
+        count: number;
+      }
+    >();
+    for (const issue of manifest.lint.issues) {
+      const key = `${issue.rule}\0${issue.message}`;
+      const existing = map.get(key);
+      if (existing) existing.count += 1;
+      else
+        map.set(key, {
+          rule: issue.rule,
+          severity: issue.severity,
+          message: issue.message,
+          count: 1,
+        });
+    }
+    return [...map.values()];
+  })();
+
   const renderLintDrawer = () =>
     showLint ? (
       <div className="max-h-36 shrink-0 overflow-y-auto border-b border-border bg-muted/20 px-3 py-2 text-xs">
-        {manifest.lint.issues.length === 0 ? (
+        {groupedLintIssues.length === 0 ? (
           <p className="text-muted-foreground">
             <T>Zero anti-slop or craft issues detected across all variants.</T>
           </p>
         ) : (
           <ul className="space-y-1">
-            {manifest.lint.issues.slice(0, 12).map((issue, idx) => (
-              <li key={`${issue.rule}-${issue.line ?? idx}`} className="flex items-start gap-2">
+            {groupedLintIssues.slice(0, 12).map((issue) => (
+              <li key={`${issue.rule}-${issue.message}`} className="flex items-start gap-2">
                 <Badge variant={issue.severity === "error" ? "error" : "warning"}>
                   {issue.rule}
+                  {issue.count > 1 ? ` ×${issue.count}` : ""}
                 </Badge>
                 <span className="text-foreground">{issue.message}</span>
               </li>
@@ -847,20 +873,22 @@ export function StudioUiArtifactCard(props: {
       </div>
 
       <Dialog open={fullscreen} onOpenChange={setFullscreen}>
-        <DialogPopup variant="media" className="w-[94vw] max-w-[1400px]">
-          <div className="flex items-center justify-between border-b border-border px-4 py-2">
-            <div className="flex items-center gap-2">
-              <Badge variant="outline">{gt`UI Studio`}</Badge>
-              <span className="text-sm font-semibold">{manifest.title}</span>
-              <Badge variant="secondary">r{manifest.revision}</Badge>
+        <DialogPopup variant="media" showCloseButton={false} className="w-[94vw] max-w-[1440px]">
+          <div className="flex h-[88vh] w-full flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-border bg-background px-4 py-2">
+              <div className="flex items-center gap-2">
+                <Badge variant="outline">{gt`UI Studio`}</Badge>
+                <span className="text-sm font-semibold">{manifest.title}</span>
+                <Badge variant="secondary">r{manifest.revision}</Badge>
+              </div>
+              <DialogClose render={<Button size="xs" variant="ghost" aria-label={gt`Close`} />}>
+                <XIcon className="size-4" />
+              </DialogClose>
             </div>
-            <DialogClose render={<Button size="xs" variant="ghost" aria-label={gt`Close`} />}>
-              <XIcon className="size-4" />
-            </DialogClose>
+            {renderSingleToolbar(true)}
+            {renderLintDrawer()}
+            <div className="flex min-h-0 flex-1 flex-col">{renderStage(1280, 740, false)}</div>
           </div>
-          {renderSingleToolbar(true)}
-          {renderLintDrawer()}
-          <div className="flex h-[78vh] min-h-0 flex-col">{renderStage(1280, 740, false)}</div>
         </DialogPopup>
       </Dialog>
     </>

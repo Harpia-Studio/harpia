@@ -1026,19 +1026,21 @@ export function StudioDbArtifactCard(props: {
       </div>
 
       <Dialog open={fullscreen} onOpenChange={setFullscreen}>
-        <DialogPopup variant="media" className="w-[94vw] max-w-[1440px]">
-          <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-            <div className="flex items-center gap-2">
-              <Badge variant="outline">{gt`DB Schema`}</Badge>
-              <span className="text-sm font-semibold">{manifest.title}</span>
-              <Badge variant="secondary">{manifest.sourceFormat}</Badge>
+        <DialogPopup variant="media" showCloseButton={false} className="w-[94vw] max-w-[1440px]">
+          <div className="flex h-[88vh] w-full flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-border bg-background px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <Badge variant="outline">{gt`DB Schema`}</Badge>
+                <span className="text-sm font-semibold">{manifest.title}</span>
+                <Badge variant="secondary">{manifest.sourceFormat}</Badge>
+              </div>
+              <DialogClose render={<Button size="xs" variant="ghost" aria-label={gt`Close`} />}>
+                <XIcon className="size-4" />
+              </DialogClose>
             </div>
-            <DialogClose render={<Button size="xs" variant="ghost" aria-label={gt`Close`} />}>
-              <XIcon className="size-4" />
-            </DialogClose>
+            {renderToolbar(true)}
+            {renderContent("min-h-0 flex-1", true)}
           </div>
-          {renderToolbar(true)}
-          {renderContent("h-[76vh]", true)}
         </DialogPopup>
       </Dialog>
     </>

@@ -70,6 +70,15 @@ const handlers = {
         })
         .pipe(Effect.mapError(toStudioFailure));
 
+      const lintDetails =
+        result.manifest.lint.issues.length > 0
+          ? ` Lint findings (${result.manifest.lint.issues.length}): ${[
+              ...new Set(result.manifest.lint.issues.map((i) => `${i.rule}: ${i.message}`)),
+            ]
+              .slice(0, 4)
+              .join("; ")}. Fix these in the next revision if relevant.`
+          : "";
+
       return {
         [STUDIO_ARTIFACT_OUTPUT_KEY]: result.reference,
         lintSummary: {
@@ -77,8 +86,7 @@ const handlers = {
           warningCount: result.manifest.lint.warningCount,
         },
         extractedIcons: [...result.manifest.extractedIcons],
-        message:
-          "Interactive UI Studio artifact shown inline in the chat thread. Ask the user which variant or adjustment they prefer.",
+        message: `Interactive UI Studio artifact shown inline in the chat thread. Ask the user which variant or adjustment they prefer.${lintDetails}`,
       };
     }),
   ),
