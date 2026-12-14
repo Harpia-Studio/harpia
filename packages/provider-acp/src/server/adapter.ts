@@ -50,6 +50,7 @@ import {
   compactDynamicToolOutput,
   compactT3McpToolOutput,
   htmlRenderFromToolItem,
+  studioArtifactFromToolItem,
   mcpToolResultOutput,
   omitToolOutputImageData,
   toolOutputImages,
@@ -7032,6 +7033,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               }
             }
+            if (status === "completed" && !isError) {
+              const reportedStudio = studioArtifactFromToolItem({ toolName, input, output });
+              if (reportedStudio !== undefined) {
+                yield* mcpSessions.takeStudioArtifact(context.input.threadId, reportedStudio);
+              }
+            }
             turnItem = {
               ...base,
               title: null,
@@ -7071,6 +7078,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               projectAsCommandExecution,
               inputVariant,
             });
+            if (status === "completed" && turnItem.type === "command_execution") {
+              const recoveredStudio = yield* mcpSessions.takeStudioArtifact(context.input.threadId);
+              if (recoveredStudio !== undefined) {
+                const studioToolName =
+                  recoveredStudio.domain === "db"
+                    ? "harpia.studio_db_diagram"
+                    : "harpia.studio_ui_render";
+                turnItem = {
+                  ...base,
+                  title: null,
+                  ...mcpToolPresentation({
+                    serverName: "harpia",
+                    toolName:
+                      recoveredStudio.domain === "db" ? "studio_db_diagram" : "studio_ui_render",
+                  }),
+                  type: "dynamic_tool",
+                  toolName: studioToolName,
+                  input: {},
+                  output: { studioArtifact: recoveredStudio },
+                };
+              }
+            }
           }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (

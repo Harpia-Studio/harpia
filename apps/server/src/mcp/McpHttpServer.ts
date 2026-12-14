@@ -64,6 +64,10 @@ import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@harpia/shared/htmlRender";
 import {
+  readStudioArtifactReference,
+  STUDIO_ARTIFACT_OUTPUT_KEY,
+} from "@harpia/shared/studioArtifact";
+import {
   compactT3McpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -1398,6 +1402,13 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
                     ? (screenshot ?? compactT3McpToolOutput(toolName, exit.value))
                     : { isError: true };
                 if (output === undefined) return;
+                const studioRef =
+                  exit._tag === "Success"
+                    ? readStudioArtifactReference(output[STUDIO_ARTIFACT_OUTPUT_KEY])
+                    : undefined;
+                if (studioRef !== undefined) {
+                  yield* mcpSessions.value.recordStudioArtifact(thread.threadId, studioRef);
+                }
                 yield* mcpSessions.value.recordToolResult(
                   thread.threadId,
                   toolName,

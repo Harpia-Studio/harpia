@@ -7,6 +7,7 @@ import type {
   ThreadId,
 } from "@harpia/contracts";
 import type { HtmlRenderReference } from "@harpia/shared/htmlRender";
+import type { StudioArtifactReference } from "@harpia/shared/studioArtifact";
 import { stableStringify } from "@harpia/shared/relaySigning";
 import { resolveT3McpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
 import * as Context from "effect/Context";
@@ -113,6 +114,14 @@ export class McpProviderSessions extends Context.Service<
       input: PageInput,
       reported?: HtmlRenderReference,
     ) => Effect.Effect<HtmlRenderReference | undefined>;
+    readonly recordStudioArtifact: (
+      threadId: ThreadId,
+      reference: StudioArtifactReference,
+    ) => Effect.Effect<void>;
+    readonly takeStudioArtifact: (
+      threadId: ThreadId,
+      reported?: StudioArtifactReference,
+    ) => Effect.Effect<StudioArtifactReference | undefined>;
     readonly toolResultEpoch: (threadId: ThreadId) => Effect.Effect<number>;
     readonly recordToolResult: (
       threadId: ThreadId,
@@ -280,6 +289,7 @@ const clearThreadToolResults = (state: ToolResultState, threadId: ThreadId): Too
 interface ThreadStoreState {
   readonly sessions: ReadonlyMap<ThreadId, McpProviderSessionConfig>;
   readonly htmlRenders: ReadonlyMap<ThreadId, ReadonlyArray<KeptHtmlRender>>;
+  readonly studioArtifacts: ReadonlyMap<ThreadId, ReadonlyArray<StudioArtifactReference>>;
   readonly toolResultState: ToolResultState;
   readonly approvalRequests: ReadonlyMap<ThreadId, ReadonlyArray<KeptApprovalRequest>>;
 }
@@ -289,6 +299,7 @@ const make = Effect.gen(function* () {
   const store = yield* Ref.make<ThreadStoreState>({
     sessions: new Map(),
     htmlRenders: new Map(),
+    studioArtifacts: new Map(),
     toolResultState: { entries: new Map(), epochs: new Map() },
     approvalRequests: new Map(),
   });
@@ -363,6 +374,7 @@ const make = Effect.gen(function* () {
         return {
           sessions,
           htmlRenders: withoutThread(current.htmlRenders, config.threadId),
+          studioArtifacts: withoutThread(current.studioArtifacts, config.threadId),
           toolResultState: clearThreadToolResults(current.toolResultState, config.threadId),
           approvalRequests: withoutThread(current.approvalRequests, config.threadId),
         };
@@ -375,6 +387,7 @@ const make = Effect.gen(function* () {
       return Ref.update(store, (current) => ({
         sessions: withoutThread(current.sessions, threadId),
         htmlRenders: withoutThread(current.htmlRenders, threadId),
+        studioArtifacts: withoutThread(current.studioArtifacts, threadId),
         toolResultState: clearThreadToolResults(current.toolResultState, threadId),
         approvalRequests: withoutThread(current.approvalRequests, threadId),
       }));
@@ -421,6 +434,40 @@ const make = Effect.gen(function* () {
               ? withoutThread(current.htmlRenders, threadId)
               : new Map(current.htmlRenders).set(threadId, rest);
           return [kept[index]!.reference, { ...current, htmlRenders }];
+        });
+      },
+    ),
+    recordStudioArtifact: Effect.fn("McpProviderSessions.recordStudioArtifact")(
+      function (threadId, reference) {
+        return Ref.update(store, (current) => ({
+          ...current,
+          studioArtifacts: new Map(current.studioArtifacts).set(
+            threadId,
+            [...(current.studioArtifacts.get(threadId) ?? []), reference].slice(
+              -MAX_KEPT_HTML_RENDERS,
+            ),
+          ),
+        }));
+      },
+    ),
+    takeStudioArtifact: Effect.fn("McpProviderSessions.takeStudioArtifact")(
+      function (threadId, reported) {
+        return Ref.modify(store, (current) => {
+          const kept = current.studioArtifacts.get(threadId) ?? [];
+          if (kept.length === 0) return [undefined, current];
+          const index =
+            reported === undefined
+              ? 0
+              : kept.findIndex(
+                  (candidate) => candidate.manifestAttachmentId === reported.manifestAttachmentId,
+                );
+          if (index === -1) return [undefined, current];
+          const rest = kept.filter((_, keptIndex) => keptIndex !== index);
+          const studioArtifacts =
+            rest.length === 0
+              ? withoutThread(current.studioArtifacts, threadId)
+              : new Map(current.studioArtifacts).set(threadId, rest);
+          return [kept[index]!, { ...current, studioArtifacts }];
         });
       },
     ),
