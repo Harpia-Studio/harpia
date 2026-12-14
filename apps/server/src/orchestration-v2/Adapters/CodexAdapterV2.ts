@@ -1869,7 +1869,7 @@ function codexMcpServerNames(mcpServers: unknown): CodexMcpServerNames {
   };
 }
 
-function codexThreadRuntimeParams(input: {
+export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly mcpServerNames?: CodexMcpServerNames;
@@ -1877,6 +1877,7 @@ function codexThreadRuntimeParams(input: {
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly reasoningEffort?: string | undefined;
   readonly backgroundCompaction: boolean;
+  readonly autoCompactEnabled?: boolean;
 }): {
   readonly cwd?: string;
   readonly model?: string;
@@ -1920,7 +1921,11 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
-      ...(input.backgroundCompaction ? CODEX_BACKGROUND_COMPACTION_CONFIG : {}),
+      ...(input.autoCompactEnabled === false
+        ? { model_auto_compact_token_limit: 0 }
+        : input.backgroundCompaction
+          ? CODEX_BACKGROUND_COMPACTION_CONFIG
+          : {}),
       ...(input.reasoningEffort === undefined
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
@@ -2439,6 +2444,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
+        const autoCompactPolicy =
+          input.autoCompact ?? Effect.succeed({ enabled: true, thresholdPercent: null } as const);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
@@ -8853,6 +8860,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
+                  autoCompactEnabled: (yield* autoCompactPolicy).enabled,
                   threadId: turnInput.threadId,
                   mcpSession,
                   mcpServerNames,
@@ -9297,12 +9305,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   Effect.flatMap(readMcpServerNames),
                 ),
                 backgroundCompactionEnabled,
+                autoCompactPolicy,
               ]).pipe(
-                Effect.flatMap(([mcpSession, mcpServerNames, backgroundCompaction]) =>
+                Effect.flatMap(([mcpSession, mcpServerNames, backgroundCompaction, autoCompact]) =>
                   resumeNativeThread(threadId, mcpServerNames, {
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
                       backgroundCompaction,
+                      autoCompactEnabled: autoCompact.enabled,
                       threadId: providerThread.appThreadId,
                       mcpSession,
                       mcpServerNames,
@@ -9481,34 +9491,37 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   readMcpServerNames(threadInput.runtimePolicy.cwd),
                   adapterOptions.models ?? Effect.succeed([]),
                   backgroundCompactionEnabled,
+                  autoCompactPolicy,
                 ]),
               ),
-              Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) =>
-                reportingStart(
-                  threadInput.threadId,
-                  client
-                    .request("thread/start", {
-                      ...codexThreadRuntimeParams({
-                        backgroundCompaction,
-                        threadId: threadInput.threadId,
-                        mcpSession,
-                        mcpServerNames,
-                        modelSelection: threadInput.modelSelection,
-                        runtimePolicy: threadInput.runtimePolicy,
-                        reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                      }),
-                      threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                        ? "subagent"
-                        : "user",
-                    })
-                    .pipe(
-                      Effect.tap((response) =>
-                        Effect.sync(() => {
-                          recordLoad(response.thread.id, mcpServerNames, backgroundCompaction);
+              Effect.flatMap(
+                ([mcpSession, mcpServerNames, models, backgroundCompaction, autoCompact]) =>
+                  reportingStart(
+                    threadInput.threadId,
+                    client
+                      .request("thread/start", {
+                        ...codexThreadRuntimeParams({
+                          backgroundCompaction,
+                          autoCompactEnabled: autoCompact.enabled,
+                          threadId: threadInput.threadId,
+                          mcpSession,
+                          mcpServerNames,
+                          modelSelection: threadInput.modelSelection,
+                          runtimePolicy: threadInput.runtimePolicy,
+                          reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
                         }),
+                        threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                          ? "subagent"
+                          : "user",
+                      })
+                      .pipe(
+                        Effect.tap((response) =>
+                          Effect.sync(() => {
+                            recordLoad(response.thread.id, mcpServerNames, backgroundCompaction);
+                          }),
+                        ),
                       ),
-                    ),
-                ),
+                  ),
               ),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
@@ -9544,10 +9557,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const asyncCompaction = yield* backgroundCompactionEnabled;
+              const autoCompact = yield* autoCompactPolicy;
               const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
+                  autoCompactEnabled: autoCompact.enabled,
                   threadId: appThreadId,
                   mcpSession: yield* readMcpSession(appThreadId),
                   mcpServerNames,
@@ -10785,10 +10800,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (!loaded) {
                 const mcpServerNames = yield* readMcpServerNames(cwd);
                 const asyncCompaction = yield* backgroundCompactionEnabled;
+                const autoCompact = yield* autoCompactPolicy;
                 yield* resumeNativeThread(threadId, mcpServerNames, {
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
                     backgroundCompaction: asyncCompaction,
+                    autoCompactEnabled: autoCompact.enabled,
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     mcpServerNames,
@@ -10838,12 +10855,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const boundary = yield* resolveCodexForkBoundary(threadInput);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
+              const forkAutoCompact = yield* autoCompactPolicy;
               const fork = client.request("thread/fork", {
                 threadId,
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: forkBackgroundCompaction,
+                  autoCompactEnabled: forkAutoCompact.enabled,
                   threadId: threadInput.targetThreadId,
                   mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
                   mcpServerNames,

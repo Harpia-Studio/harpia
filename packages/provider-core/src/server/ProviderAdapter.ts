@@ -569,6 +569,11 @@ export const ProviderAdapterV2Error = Schema.Union([
 ]);
 export type ProviderAdapterV2Error = typeof ProviderAdapterV2Error.Type;
 
+export interface ProviderAutoCompactPolicy {
+  readonly enabled: boolean;
+  readonly thresholdPercent: number | null;
+}
+
 export interface ProviderAdapterV2OpenSessionInput {
   readonly threadId: ThreadId;
   readonly providerSessionId: ProviderSessionId;
@@ -578,6 +583,8 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly promptSuggestions?: Effect.Effect<boolean>;
   /** Labs flag, read live: compact a thread's context beside the turn, where the provider can. */
   readonly backgroundCompaction?: Effect.Effect<boolean>;
+  /** Host auto-compaction settings, read live so native providers honor them without conflict. */
+  readonly autoCompact?: Effect.Effect<ProviderAutoCompactPolicy>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;

@@ -2833,6 +2833,7 @@ export function makeClaudeQueryOptions(input: {
   readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"];
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
+  readonly autoCompact?: ProviderAdapter.ProviderAutoCompactPolicy;
   readonly promptSuggestions?: boolean;
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
@@ -2912,12 +2913,35 @@ export function makeClaudeQueryOptions(input: {
     input.settings?.autoCompactWindow === undefined || input.settings.autoCompactWindow.length === 0
       ? undefined
       : input.settings.autoCompactWindow;
+  const hostAutoCompactDisabled = input.autoCompact?.enabled === false;
+  const existingEnv =
+    typeof querySettings === "object" && querySettings !== null ? querySettings.env : undefined;
+  const userHasExplicitCompactEnv =
+    existingEnv?.DISABLE_AUTO_COMPACT !== undefined ||
+    existingEnv?.DISABLE_COMPACT !== undefined ||
+    existingEnv?.CLAUDE_CODE_AUTO_COMPACT_WINDOW !== undefined ||
+    existingEnv?.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE !== undefined ||
+    input.environment?.DISABLE_AUTO_COMPACT !== undefined ||
+    input.environment?.DISABLE_COMPACT !== undefined ||
+    input.environment?.CLAUDE_CODE_AUTO_COMPACT_WINDOW !== undefined ||
+    input.environment?.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE !== undefined;
+  const hostAutoCompactPctOverride =
+    !hostAutoCompactDisabled &&
+    autoCompactWindow === undefined &&
+    !userHasExplicitCompactEnv &&
+    input.autoCompact?.thresholdPercent != null
+      ? String(input.autoCompact.thresholdPercent)
+      : undefined;
   const compactQuerySettings =
-    autoCompactWindow === undefined
+    typeof querySettings === "string" ||
+    (autoCompactWindow === undefined && !hostAutoCompactDisabled)
       ? querySettings
       : ({
           ...(typeof querySettings === "object" && querySettings !== null ? querySettings : {}),
-          autoCompactWindow: Number(autoCompactWindow),
+          ...(autoCompactWindow === undefined
+            ? {}
+            : { autoCompactWindow: Number(autoCompactWindow) }),
+          ...(hostAutoCompactDisabled ? { autoCompactEnabled: false } : {}),
         } as ClaudeSdkSettings);
   // Claude Code expands a bare alias to its own model, so a custom model with an alias's name
   // pins the alias to itself.
@@ -2932,7 +2956,9 @@ export function makeClaudeQueryOptions(input: {
   const effectiveQuerySettings =
     (input.toolSearchOverride === undefined &&
       aliasOverrideEnv === undefined &&
-      autoCompactWindow === undefined) ||
+      autoCompactWindow === undefined &&
+      !hostAutoCompactDisabled &&
+      hostAutoCompactPctOverride === undefined) ||
     typeof compactQuerySettings === "string"
       ? compactQuerySettings
       : ({
@@ -2944,6 +2970,10 @@ export function makeClaudeQueryOptions(input: {
             ...(autoCompactWindow === undefined
               ? {}
               : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: autoCompactWindow }),
+            ...(hostAutoCompactDisabled ? { DISABLE_AUTO_COMPACT: "1" } : {}),
+            ...(hostAutoCompactPctOverride === undefined
+              ? {}
+              : { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: hostAutoCompactPctOverride }),
             ...(input.toolSearchOverride === undefined
               ? {}
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
@@ -2952,10 +2982,23 @@ export function makeClaudeQueryOptions(input: {
   const browserInstructions =
     input.mcpServers !== undefined && input.browserToolsAvailable === true;
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
-  const environment =
+  const baseEnvironment =
     input.claudeInChrome === true && browserInstructions && input.environment !== undefined
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
       : input.environment;
+  // When --settings points to a file path, effectiveQuerySettings stays a string, so pass
+  // host auto-compact env vars through the child process environment instead.
+  const environment =
+    typeof compactQuerySettings === "string" &&
+    (hostAutoCompactDisabled || hostAutoCompactPctOverride !== undefined)
+      ? {
+          ...baseEnvironment,
+          ...(hostAutoCompactDisabled ? { DISABLE_AUTO_COMPACT: "1" } : {}),
+          ...(hostAutoCompactPctOverride === undefined
+            ? {}
+            : { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: hostAutoCompactPctOverride }),
+        }
+      : baseEnvironment;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
@@ -7055,6 +7098,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
+        const autoCompactPolicy =
+          input.autoCompact ?? Effect.succeed({ enabled: true, thresholdPercent: null } as const);
         const sessionScope = yield* Effect.scope;
         const now = yield* DateTime.now;
         const session = providerSession({
@@ -15595,6 +15640,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { workspace: turnInput.runtimePolicy.workspace }),
             attachmentsDir,
             settings: adapterOptions.settings,
+            autoCompact: yield* autoCompactPolicy,
             // Delegated threads have no one typing, so they never ask for suggestions.
             promptSuggestions:
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
@@ -16071,11 +16117,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               querySession.nativeThreadId,
               turnInput.appThread.title,
             );
-            const autoCompactWindow = yield* resolveAutoCompactWindow(
-              querySession.settingsCwd,
-              turnInput.modelSelection,
-              querySession.launchArgSettings,
-            );
+            const currentAutoCompact = yield* autoCompactPolicy;
+            const autoCompactWindow = currentAutoCompact.enabled
+              ? yield* resolveAutoCompactWindow(
+                  querySession.settingsCwd,
+                  turnInput.modelSelection,
+                  querySession.launchArgSettings,
+                )
+              : "";
             const context: ActiveClaudeTurnContext = {
               input:
                 querySession.nativeThreadId === nativeThreadId

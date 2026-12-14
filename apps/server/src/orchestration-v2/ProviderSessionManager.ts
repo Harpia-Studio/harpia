@@ -575,9 +575,21 @@ export const layerWithOptions = (
       const backgroundCompactionEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
         : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.backgroundCompactionEnabled),
+            Effect.map(
+              (settings) => settings.backgroundCompactionEnabled && settings.autoCompactEnabled,
+            ),
             Effect.orElseSucceed(() => false),
           );
+      const autoCompactPolicy: Effect.Effect<ProviderAdapter.ProviderAutoCompactPolicy> =
+        Option.isNone(serverSettings)
+          ? Effect.succeed({ enabled: true, thresholdPercent: null })
+          : serverSettings.value.getSettings.pipe(
+              Effect.map((settings) => ({
+                enabled: settings.autoCompactEnabled,
+                thresholdPercent: settings.autoCompactThresholdPercent,
+              })),
+              Effect.orElseSucceed(() => ({ enabled: true, thresholdPercent: null })),
+            );
       // Read per turn, so the feedback instruction follows the setting without a restart.
       const agentFeedbackMode = Option.isNone(serverSettings)
         ? Effect.succeed("off" as const)
@@ -3607,6 +3619,7 @@ export const layerWithOptions = (
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestions: promptSuggestionsEnabled,
                     backgroundCompaction: backgroundCompactionEnabled,
+                    autoCompact: autoCompactPolicy,
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),

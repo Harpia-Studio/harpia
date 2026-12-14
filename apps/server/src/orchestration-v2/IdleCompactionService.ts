@@ -70,6 +70,7 @@ export const make = Effect.gen(function* () {
         const mode = resolveIdleCompaction(current, thread.providerInstanceId);
         if (
           !claudeInstance ||
+          !current.autoCompactEnabled ||
           mode === "off" ||
           !resolveProjectProviderInstanceEnabled(
             current,
@@ -110,6 +111,7 @@ export const make = Effect.gen(function* () {
         );
         const recordsMode = resolveIdleCompaction(current, records.thread.providerInstanceId);
         if (
+          !current.autoCompactEnabled ||
           recordsMode === "off" ||
           (recordsMode !== "beforeCacheExpires" && nextRunMs === null) ||
           !resolveProjectProviderInstanceEnabled(

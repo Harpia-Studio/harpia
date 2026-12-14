@@ -1189,12 +1189,15 @@ function forkFromTurnMetaFor(input: {
 }
 
 function isCompactionMessage(message: ProviderAdapter.ProviderAdapterV2TurnMessage): boolean {
-  return message.text.trim() === "/compact" && message.attachments.length === 0;
+  const trimmed = message.text.trim();
+  return (trimmed === "/compact" || trimmed === "/compress") && message.attachments.length === 0;
 }
 
-/** `/compact`, optionally followed by preservation instructions that some agents accept. */
+/** `/compact` or `/compress` (Gemini CLI), optionally followed by preservation instructions. */
 function isCompactCommand(message: ProviderAdapter.ProviderAdapterV2TurnMessage): boolean {
-  return /^\/compact(?:\s|$)/.test(message.text.trim()) && message.attachments.length === 0;
+  return (
+    /^\/(?:compact|compress)(?:\s|$)/.test(message.text.trim()) && message.attachments.length === 0
+  );
 }
 
 function negotiatedCapabilities(
@@ -12287,12 +12290,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     Effect.map(Option.flatten),
                   )
                 : Option.none<ReadonlySet<string>>();
+            const requestedCompactCommand = turnInput.message.text.trim().slice(1);
             if (
               isCompactionMessage(turnInput.message) &&
               ((flavor.compactViaAdvertisedCommand === true &&
-                !Option.exists(sessionCommandNames, (names) => names.has("compact"))) ||
+                !Option.exists(sessionCommandNames, (names) =>
+                  names.has(requestedCompactCommand),
+                )) ||
                 (flavor.compactSession !== undefined &&
-                  (compactionSetup === null ||
+                  (requestedCompactCommand !== "compact" ||
+                    compactionSetup === null ||
                     !flavor.compactSession.supported(compactionSetup.initializeResult))))
             ) {
               return yield* new ProviderAdapter.ProviderCompactionUnsupportedError({

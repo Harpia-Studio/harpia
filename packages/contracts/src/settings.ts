@@ -2158,7 +2158,8 @@ export const resolveAutoCompactThresholdTokens = (input: {
       MAX_AUTO_COMPACT_THRESHOLD_PERCENT,
       Math.max(MIN_AUTO_COMPACT_THRESHOLD_PERCENT, Math.round(input.autoCompactThresholdPercent)),
     );
-    return Math.max(1, Math.floor((input.maxTokens * clampedPercent) / 100));
+    const computed = Math.max(1, Math.floor((input.maxTokens * clampedPercent) / 100));
+    return providerThreshold !== null ? Math.min(computed, providerThreshold) : computed;
   }
   return providerThreshold;
 };

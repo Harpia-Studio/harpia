@@ -5,7 +5,9 @@ import {
   resolveProjectProviderInstanceEnabled,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurnTokenUsage,
+  type ProviderDriverKind,
   type RunId,
+  type ServerProvider,
   type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -20,16 +22,49 @@ import * as ServerSettingsModule from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
-const COMPACT_COMMAND_PATTERN = /^\/compact(?:\s|$)/i;
-const UNIVERSAL_AUTO_COMPACT_TEXT = "/compact";
+const COMPACT_COMMAND_PATTERN = /^\/(?:compact|compress)(?:\s|$)/i;
+const MIN_POST_COMPACTION_GROWTH_TOKENS = 10_000;
+const POST_COMPACTION_GROWTH_RATIO = 0.08;
+
+/**
+ * Resolves the native slash command used to compact context on a provider:
+ * - `/compact` for Antigravity, Codex, Kiro, Pi, OpenCode, Cursor, Muse, and standard ACP agents.
+ * - `/compress` for Gemini CLI (ACP), whose documented context compression command is `/compress`.
+ * - `null` when the provider advertises neither (never send `/compact` as raw chat text).
+ */
+export function resolveCompactionCommand(
+  slashCommands: ReadonlyArray<Pick<ServerProvider["slashCommands"][number], "name">>,
+): "/compact" | "/compress" | null {
+  if (slashCommands.some((command) => command.name === "compact")) {
+    return "/compact";
+  }
+  if (slashCommands.some((command) => command.name === "compress")) {
+    return "/compress";
+  }
+  return null;
+}
+
+/**
+ * Drivers that natively honor the host's universal percentage threshold inside their own runtime
+ * (via env vars or session config) and therefore must NOT receive a competing post-turn `/compact`.
+ *
+ * Claude Code natively consumes `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` and `DISABLE_AUTO_COMPACT`
+ * (and coordinates with `IdleCompactionService` and `BackgroundCompactionService`).
+ */
+export function providerOwnsNativeThresholdAutoCompact(driver: ProviderDriverKind): boolean {
+  return driver === "claudeAgent";
+}
 
 export function shouldTriggerUniversalAutoCompact(input: {
+  readonly driver: ProviderDriverKind;
   readonly settings: Pick<ServerSettings, "autoCompactEnabled" | "autoCompactThresholdPercent">;
-  readonly providerSupportsCompact: boolean;
+  readonly compactionCommand: "/compact" | "/compress" | null;
   readonly isCompactRun: boolean;
   readonly alreadyCompactedInRun: boolean;
   readonly hasPendingWork: boolean;
   readonly latestCompactionAt?: string | null | undefined;
+  readonly latestCompactionAfterTokens?: number | null | undefined;
+  readonly completedRunsSinceLastCompaction?: number | undefined;
   readonly tokenUsage:
     | Pick<
         OrchestrationV2ProviderTurnTokenUsage,
@@ -46,18 +81,20 @@ export function shouldTriggerUniversalAutoCompact(input: {
     | undefined;
 }): {
   readonly shouldCompact: boolean;
+  readonly commandText: "/compact" | "/compress" | null;
   readonly thresholdTokens: number | null;
   readonly usedTokens: number | null;
 } {
   if (
+    providerOwnsNativeThresholdAutoCompact(input.driver) ||
     !input.settings.autoCompactEnabled ||
     input.settings.autoCompactThresholdPercent === null ||
-    !input.providerSupportsCompact ||
+    input.compactionCommand === null ||
     input.isCompactRun ||
     input.alreadyCompactedInRun ||
     input.hasPendingWork
   ) {
-    return { shouldCompact: false, thresholdTokens: null, usedTokens: null };
+    return { shouldCompact: false, commandText: null, thresholdTokens: null, usedTokens: null };
   }
 
   if (
@@ -65,7 +102,7 @@ export function shouldTriggerUniversalAutoCompact(input: {
     input.tokenUsage?.updatedAt != null &&
     Date.parse(input.latestCompactionAt) > Date.parse(input.tokenUsage.updatedAt)
   ) {
-    return { shouldCompact: false, thresholdTokens: null, usedTokens: null };
+    return { shouldCompact: false, commandText: null, thresholdTokens: null, usedTokens: null };
   }
 
   const usedTokens =
@@ -78,7 +115,7 @@ export function shouldTriggerUniversalAutoCompact(input: {
     null;
 
   if (usedTokens === null || !Number.isFinite(usedTokens) || usedTokens <= 0) {
-    return { shouldCompact: false, thresholdTokens: null, usedTokens: null };
+    return { shouldCompact: false, commandText: null, thresholdTokens: null, usedTokens: null };
   }
 
   const thresholdTokens = resolveAutoCompactThresholdTokens({
@@ -89,15 +126,48 @@ export function shouldTriggerUniversalAutoCompact(input: {
   });
 
   if (thresholdTokens === null || usedTokens < thresholdTokens) {
-    return { shouldCompact: false, thresholdTokens, usedTokens };
+    return { shouldCompact: false, commandText: null, thresholdTokens, usedTokens };
   }
 
-  return { shouldCompact: true, thresholdTokens, usedTokens };
+  // Anti-oscillation cooldown: if a prior compaction left context near/above threshold,
+  // wait for meaningful token growth before compacting again (protects Gemini / ACP sessions).
+  if (
+    input.latestCompactionAfterTokens != null &&
+    Number.isFinite(input.latestCompactionAfterTokens) &&
+    input.latestCompactionAfterTokens >= 0
+  ) {
+    const requiredGrowth = Math.max(
+      MIN_POST_COMPACTION_GROWTH_TOKENS,
+      maxTokens !== null && Number.isFinite(maxTokens) && maxTokens > 0
+        ? Math.floor(maxTokens * POST_COMPACTION_GROWTH_RATIO)
+        : 0,
+    );
+    if (usedTokens < input.latestCompactionAfterTokens + requiredGrowth) {
+      return { shouldCompact: false, commandText: null, thresholdTokens, usedTokens };
+    }
+  } else if (
+    input.latestCompactionAt != null &&
+    input.completedRunsSinceLastCompaction !== undefined &&
+    input.completedRunsSinceLastCompaction < 2
+  ) {
+    // When an ACP agent (e.g. Gemini CLI) omits `afterTokenCount` on compaction items,
+    // require at least 2 completed user runs after compaction before triggering again.
+    return { shouldCompact: false, commandText: null, thresholdTokens, usedTokens };
+  }
+
+  return {
+    shouldCompact: true,
+    commandText: input.compactionCommand,
+    thresholdTokens,
+    usedTokens,
+  };
 }
 
 /**
- * Triggers automatic `/compact` after a completed run on any `/compact`-capable provider
- * when the host's universal `autoCompactThresholdPercent` is reached.
+ * Triggers automatic `/compact` (or `/compress` for Gemini CLI) after a completed run on
+ * providers that do not natively apply the host's percentage threshold in-process.
+ * Claude Code is explicitly delegated to native `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` /
+ * `DISABLE_AUTO_COMPACT` so it never conflicts with native or cache-aware compaction.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -127,9 +197,12 @@ export const make = Effect.gen(function* () {
       const provider = providers.find(
         (candidate) => candidate.instanceId === thread.providerInstanceId,
       );
-      const providerSupportsCompact =
-        provider?.slashCommands.some((command) => command.name === "compact") ?? false;
-      if (!providerSupportsCompact) {
+      if (provider === undefined || providerOwnsNativeThresholdAutoCompact(provider.driver)) {
+        return;
+      }
+
+      const compactionCommand = resolveCompactionCommand(provider.slashCommands);
+      if (compactionCommand === null) {
         return;
       }
 
@@ -146,7 +219,7 @@ export const make = Effect.gen(function* () {
         ],
         {
           messageRunIds: [completedRun.id],
-          runStatuses: ["preparing", "starting", "running"],
+          runStatuses: ["preparing", "starting", "running", "completed"],
           includeLatestRun: true,
           providerThreadIds: [thread.activeProviderThreadId],
           providerTurnThreadIds: [thread.activeProviderThreadId],
@@ -205,33 +278,63 @@ export const make = Effect.gen(function* () {
         return latest;
       }, undefined);
 
-      const latestCompactionAt = records.turnItems.reduce<string | null>((latest, item) => {
-        if (item.type !== "compaction" || item.status !== "completed") return latest;
+      const latestCompaction = records.turnItems.reduce<{
+        readonly at: string;
+        readonly afterTokens: number | null;
+      } | null>((latest, item) => {
+        if (
+          item.type !== "compaction" ||
+          item.status !== "completed" ||
+          (item.providerThreadId !== null &&
+            item.providerThreadId !== thread.activeProviderThreadId)
+        ) {
+          return latest;
+        }
         const iso = DateTime.formatIso(item.completedAt ?? item.updatedAt);
-        if (latest === null || Date.parse(iso) > Date.parse(latest)) {
-          return iso;
+        if (latest === null || Date.parse(iso) > Date.parse(latest.at)) {
+          return {
+            at: iso,
+            afterTokens: item.afterTokenCount ?? null,
+          };
         }
         return latest;
       }, null);
 
+      const latestCompactionMs = latestCompaction === null ? null : Date.parse(latestCompaction.at);
+      const completedRunsSinceLastCompaction =
+        latestCompactionMs === null
+          ? undefined
+          : records.runs.filter(
+              (candidate) =>
+                candidate.status === "completed" &&
+                candidate.providerThreadId === thread.activeProviderThreadId &&
+                candidate.completedAt !== null &&
+                DateTime.toEpochMillis(candidate.completedAt) > latestCompactionMs,
+            ).length;
+
       const decision = shouldTriggerUniversalAutoCompact({
+        driver: provider.driver,
         settings: current,
-        providerSupportsCompact,
+        compactionCommand,
         isCompactRun,
         alreadyCompactedInRun,
         hasPendingWork,
-        latestCompactionAt,
+        latestCompactionAt: latestCompaction?.at ?? null,
+        latestCompactionAfterTokens: latestCompaction?.afterTokens ?? null,
+        completedRunsSinceLastCompaction,
         tokenUsage: latestTurnUsage,
         providerThreadContextUsage: activeProviderThread?.contextUsage ?? null,
       });
-      if (!decision.shouldCompact) {
+      if (!decision.shouldCompact || decision.commandText === null) {
         return;
       }
 
       yield* Effect.logInfo("universal auto-compaction triggered", {
         threadId,
         runId: completedRun.id,
+        driver: provider.driver,
         providerInstanceId: thread.providerInstanceId,
+        commandText: decision.commandText,
         usedTokens: decision.usedTokens,
         thresholdTokens: decision.thresholdTokens,
         thresholdPercent: current.autoCompactThresholdPercent,
@@ -242,7 +345,7 @@ export const make = Effect.gen(function* () {
         commandId: CommandId.make(`server:universal-auto-compact:${threadId}:${completedRun.id}`),
         messageId: MessageId.make(`universal-auto-compact:${threadId}:${completedRun.id}`),
         threadId,
-        text: UNIVERSAL_AUTO_COMPACT_TEXT,
+        text: decision.commandText,
         attachments: [],
         createdBy: "agent",
         creationSource: "server",

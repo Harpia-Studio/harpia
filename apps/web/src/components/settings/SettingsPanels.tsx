@@ -2029,7 +2029,7 @@ function ScopedUniversalAutoCompactRows() {
         settingKeys={["autoCompactEnabled"]}
         mixed={mixedEnabled}
         {...setting("auto-compact-enabled")}
-        description={gt`Automatically compact conversation context across all supported agents when usage reaches the compaction threshold.`}
+        description={gt`Automatically compact conversation context across supported agents. Delegates natively to Claude Code and Codex, and triggers /compact or /compress after runs for Gemini, Antigravity, Kiro, Pi, and OpenCode.`}
         resetAction={
           settings.autoCompactEnabled !== DEFAULT_UNIFIED_SETTINGS.autoCompactEnabled ? (
             <SettingResetButton
@@ -2055,7 +2055,7 @@ function ScopedUniversalAutoCompactRows() {
         settingKeys={["autoCompactThresholdPercent"]}
         mixed={mixedThreshold}
         {...setting("auto-compact-threshold")}
-        description={gt`Context window percentage at which any agent supporting /compact triggers automatic compaction on this host.`}
+        description={gt`Context window percentage for auto-compaction on this host. Claude Code uses CLAUDE_AUTOCOMPACT_PCT_OVERRIDE natively (unless per-instance autoCompactWindow is set); other compatible agents trigger /compact or /compress once usage reaches this threshold.`}
         resetAction={
           settings.autoCompactThresholdPercent !==
           DEFAULT_UNIFIED_SETTINGS.autoCompactThresholdPercent ? (
