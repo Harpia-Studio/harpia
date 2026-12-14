@@ -1,4 +1,5 @@
 import { doctorCommand } from "./cli/doctor.ts";
+import { wakatimeCommand } from "./cli/wakatime.ts";
 import { policyCommand } from "./cli/policy.ts";
 import { rulesCommand } from "./cli/rules.ts";
 import { memoryCommand } from "./cli/memory.ts";
@@ -133,6 +134,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       themeCommand,
       traceCommand,
       doctorCommand,
+      wakatimeCommand,
       policyCommand,
       rulesCommand,
       memoryCommand,

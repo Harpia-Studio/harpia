@@ -41,6 +41,16 @@ import {
   AiMemoryUpdateConfigInput,
 } from "./aiMemory.ts";
 import {
+  WakaTimeError,
+  WakaTimeFlushResult,
+  WakaTimeRecordHeartbeatInput,
+  WakaTimeRefreshTodayInput,
+  WakaTimeSnapshot,
+  WakaTimeStatus,
+  WakaTimeTestConnectionResult,
+  WakaTimeUpdateConfigInput,
+} from "./wakatime.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -776,6 +786,12 @@ export const WS_METHODS = {
   aiMemoryQuery: "aiMemory.query",
   aiMemoryRecent: "aiMemory.recent",
   aiMemoryReadPage: "aiMemory.readPage",
+  wakatimeGetSnapshot: "wakatime.getSnapshot",
+  wakatimeUpdateConfig: "wakatime.updateConfig",
+  wakatimeTestConnection: "wakatime.testConnection",
+  wakatimeRecordHeartbeat: "wakatime.recordHeartbeat",
+  wakatimeFlushQueue: "wakatime.flushQueue",
+  wakatimeRefreshToday: "wakatime.refreshToday",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -1549,6 +1565,44 @@ const WsAiMemoryReadPageRpc = Rpc.make(WS_METHODS.aiMemoryReadPage, {
   payload: AiMemoryReadPageInput,
   success: AiMemoryPage,
   error: Schema.Union([AiMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WakaTimeRpcError = Schema.Union([WakaTimeError, EnvironmentAuthorizationError]);
+
+const WsWakaTimeGetSnapshotRpc = Rpc.make(WS_METHODS.wakatimeGetSnapshot, {
+  payload: Schema.Struct({}),
+  success: WakaTimeSnapshot,
+  error: WakaTimeRpcError,
+});
+
+const WsWakaTimeUpdateConfigRpc = Rpc.make(WS_METHODS.wakatimeUpdateConfig, {
+  payload: WakaTimeUpdateConfigInput,
+  success: WakaTimeSnapshot,
+  error: WakaTimeRpcError,
+});
+
+const WsWakaTimeTestConnectionRpc = Rpc.make(WS_METHODS.wakatimeTestConnection, {
+  payload: Schema.Struct({}),
+  success: WakaTimeTestConnectionResult,
+  error: WakaTimeRpcError,
+});
+
+const WsWakaTimeRecordHeartbeatRpc = Rpc.make(WS_METHODS.wakatimeRecordHeartbeat, {
+  payload: WakaTimeRecordHeartbeatInput,
+  success: WakaTimeStatus,
+  error: WakaTimeRpcError,
+});
+
+const WsWakaTimeFlushQueueRpc = Rpc.make(WS_METHODS.wakatimeFlushQueue, {
+  payload: Schema.Struct({}),
+  success: WakaTimeFlushResult,
+  error: WakaTimeRpcError,
+});
+
+const WsWakaTimeRefreshTodayRpc = Rpc.make(WS_METHODS.wakatimeRefreshToday, {
+  payload: WakaTimeRefreshTodayInput,
+  success: WakaTimeStatus,
+  error: WakaTimeRpcError,
 });
 
 const WsServerSearchAcpRegistryRpc = Rpc.make(WS_METHODS.serverSearchAcpRegistry, {
@@ -3193,6 +3247,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsAiMemoryQueryRpc,
   WsAiMemoryRecentRpc,
   WsAiMemoryReadPageRpc,
+  WsWakaTimeGetSnapshotRpc,
+  WsWakaTimeUpdateConfigRpc,
+  WsWakaTimeTestConnectionRpc,
+  WsWakaTimeRecordHeartbeatRpc,
+  WsWakaTimeFlushQueueRpc,
+  WsWakaTimeRefreshTodayRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,

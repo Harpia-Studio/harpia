@@ -152,6 +152,8 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectPolicyService from "./policy/ProjectPolicyService.ts";
 import * as GlobalRulesService from "./rules/GlobalRulesService.ts";
 import * as AiMemoryService from "./memory/AiMemoryService.ts";
+import * as WakaTimeActivityWorker from "./wakatime/WakaTimeActivityWorker.ts";
+import * as WakaTimeService from "./wakatime/WakaTimeService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
@@ -729,6 +731,11 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
 const layerUniversalAutoCompactWorker = Layer.effectDiscard(
   UniversalAutoCompactService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
+const layerWakaTimeService = WakaTimeService.layer.pipe(Layer.provide(ServerSecretStore.layer));
+
+const layerWakaTimeActivityWorker = Layer.effectDiscard(
+  WakaTimeActivityWorker.make.pipe(Effect.flatMap((service) => service.start())),
+).pipe(Layer.provide(ProjectionStoreV2.layer), Layer.provide(layerWakaTimeService));
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -795,6 +802,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
   layerUniversalAutoCompactWorker,
+  layerWakaTimeActivityWorker,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
@@ -972,6 +980,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(ProjectPolicyService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(GlobalRulesService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(AiMemoryService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+  Layer.provideMerge(layerWakaTimeService),
   Layer.provideMerge(layerExternalLauncher),
   Layer.provideMerge(RemoteOpenTargets.layer),
   Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
