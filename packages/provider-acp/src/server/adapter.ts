@@ -11103,6 +11103,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* terminalizeOpenRunOwnedItems(context, {
               terminalizeSubagents: directStopQuarantine,
             });
+          } else if (
+            settledStatus === "failed" &&
+            (yield* Ref.get(pendingRuntimeRequests)).size > 0
+          ) {
+            // Harpia dismisses open native requests on a failed turn; cancel them and recycle the
+            // runtime so the agent is not left waiting for a response that can no longer arrive.
+            yield* cancelPendingRuntimeRequests();
+            yield* requireRuntimeRestart;
           }
           if (directStopQuarantine) {
             yield* Effect.forEach(context.subagents.values(), stopSubagentTranscriptFollower, {
@@ -12822,6 +12830,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                 });
               }
+              if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) {
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
+              }
               const generation = yield* Ref.get(runtimeCallbackGeneration);
               const checkPromptOutcome =
                 flavor.watchPromptOutcome === undefined
@@ -13496,7 +13511,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerRunUnsupportedError"
+                  cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,

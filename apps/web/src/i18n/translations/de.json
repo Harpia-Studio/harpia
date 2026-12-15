@@ -19115,10 +19115,26 @@
   "15b7382dc5f2914e": ["Failed to update ", ["skill"]],
   "15b64f72ceba27e9": ["Failed to remove ", ["skill"]],
   "f056b097fe9a0bf0": ["Removed ", ["skill"]],
-  "5f18292c9e7befa4": "Filter repositories, plugins, and skills…",
-  "c1039eb62a878b46": "Filter repositories, plugins, and skills",
+  "953f443e4b8e2df4": "Filter view",
+  "e297b439fa7761c9": "Search repositories, plugins, or skills…",
+  "07e57a5e8e6b5477": "Search repositories, plugins, or skills",
   "0f3b7d6deeba9b7a": "Plugin repositories & marketplaces",
+  "c3a7eae9e78d2012": "Plugin repositories",
   "b0d8f62659f7cef9": "Individual skills",
+  "65e567c56c76f7dd": [
+    ["active"],
+    "/",
+    ["total"],
+    " active · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ]
+  ],
   "d2cc03b58c626dcc": ["Remove ", ["source"]],
   "de7f446026fe37da": [
     [
@@ -19151,35 +19167,34 @@
     ]
   ],
   "c37bc749441a21a1": ["Enable ", ["plugin"]],
+  "6b27c62579387ada": ["Uninstall ", ["plugin"]],
   "ee8a50baafe9ff65": ["Enable ", ["skill"]],
   "7b767b1256cca8b8": ["Remove ", ["skill"]],
-  "17c6798b1da9df83": [
-    "Plugins and skills sync to your local agent folders (",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "~/.agents/skills"
-    },
-    ",",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "~/.claude/skills"
-    },
-    ") and respect per-skill switches."
-  ],
+  "3ba4fc30557d305b": "Manage plugin repositories and individual skills synced to your local coding agents.",
   "8ec0442c1c7acd4b": "Add skill",
   "f846a63491c23e8a": "Add plugin or repo",
-  "606bd5af7267558d": "Sync targets:",
+  "6a06ad3d10f6eab0": [
+    "Plugins (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "a377b7d96092b193": [
+    "Skills (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "7a2da71c70e01459": "Loading plugins and skills…",
   "10ff5838f8b4b9e3": "Couldn't load plugins and skills",
-  "c4efd31681a50d13": "Add GitHub repositories, marketplaces, or local plugin folders to install plugins and sync their skills.",
   "e895c886a4c4a08c": "No matching repositories or plugins",
   "941ec93a0574d6d8": "No plugin repositories yet",
   "d9a2797d4ed15e39": "Try a different filter term.",
   "1cfdde84180c78a8": "Add a GitHub repo or local folder to browse and install plugins.",
-  "64adb4352d378356": "Manage standalone skills stored by Harpia and inspect skills discovered from local agent directories.",
   "eefa0564ca0510af": "Managed skills",
   "31f8b65477563667": "No matching managed skills",
   "c6b925e1c30c030a": "No managed skills yet",
@@ -19187,14 +19202,15 @@
   "8f4a322af4bc11e1": "Discovered skills",
   "10ead6e59f43ecd3": "No matching discovered skills",
   "ca86d3f2092a4929": "No discovered skills found",
-  "bb81e418969adbf4": [
+  "902b723096dab5e0": [
     "Skills found in ",
     {
       "t": "code",
       "i": 1,
       "c": "~/.agents/skills"
     },
-    ", ",
+    ",",
+    " ",
     {
       "t": "code",
       "i": 2,
@@ -19208,15 +19224,14 @@
     },
     ", or reported by providers appear here."
   ],
+  "d278314aaacf5b5e": "Syncing to:",
   "1b483159a62f8f71": "Marketplace",
   "5d82d13879e4e570": "Plugin",
   "4ebad3a0708124a9": "Skills",
-  "6ed5964a43ecd762": "Detected locally",
   "24ff6e2760fd26d8": "Sync",
   "cde55202e1ea39ab": "Install all",
   "b858e90bae7c5f7e": "Remove?",
   "27ecfa2ac57a9ec1": "No plugins found in this source.",
-  "cc0e82d6578ff61e": "Uninstall",
   "b848773fd942cc02": "Install",
   "a9a80d7e4fb398b9": "Not installed",
   "7babd7b80f2a9567": "scripts",

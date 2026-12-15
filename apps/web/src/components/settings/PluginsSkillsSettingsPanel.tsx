@@ -7,7 +7,7 @@ import type {
   PluginSourceSummary,
 } from "@harpia/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { part, plural, T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   BookOpenIcon,
   ChevronDownIcon,
@@ -16,7 +16,6 @@ import {
   EyeIcon,
   FolderGit2Icon,
   FolderIcon,
-  GitCommitHorizontalIcon,
   PackageIcon,
   PencilIcon,
   PlusIcon,
@@ -126,6 +125,7 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
   });
 
   const [searchText, setSearchText] = useState("");
+  const [activeTab, setActiveTab] = useState<"all" | "repos" | "skills">("all");
   const [addSourceSessionId, setAddSourceSessionId] = useState<number | null>(null);
   const [skillDialog, setSkillDialog] = useState<{
     readonly target: SkillDialogTarget;
@@ -133,8 +133,9 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
   } | null>(null);
   const nextSessionIdRef = useRef(0);
 
+  const [expandedSources, setExpandedSources] = useState<ReadonlySet<string>>(() => new Set());
   const [expandedPlugins, setExpandedPlugins] = useState<ReadonlySet<string>>(() => new Set());
-  const [discoveredExpanded, setDiscoveredExpanded] = useState(true);
+  const [discoveredExpanded, setDiscoveredExpanded] = useState(false);
   const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [armedRemoveKey, setArmedRemoveKey] = useState<string | null>(null);
   const removeTimerRef = useRef<number | null>(null);
@@ -191,6 +192,18 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
   const openSkillDialog = (target: SkillDialogTarget) => {
     nextSessionIdRef.current += 1;
     setSkillDialog({ target, sessionId: nextSessionIdRef.current });
+  };
+
+  const toggleSourceExpanded = (sourceId: string) => {
+    setExpandedSources((current) => {
+      const next = new Set(current);
+      if (next.has(sourceId)) {
+        next.delete(sourceId);
+      } else {
+        next.add(sourceId);
+      }
+      return next;
+    });
   };
 
   const togglePluginSkillsExpanded = (pluginKey: string) => {
@@ -498,6 +511,9 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
   const filteredDiscoveredSkills = (overview?.discoveredSkills ?? []).filter((skill) =>
     filterSkill(skill, normalizedSearch),
   );
+  const totalSkillCount = filteredStandaloneSkills.length + filteredDiscoveredSkills.length;
+  const showReposSection = activeTab === "all" || activeTab === "repos";
+  const showSkillsSection = activeTab === "all" || activeTab === "skills";
 
   return (
     <SettingsPageContainer>
@@ -506,8 +522,7 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
         title={gt`Plugins & skills`}
         description={
           <T>
-            Plugins and skills sync to your local agent folders (<code>~/.agents/skills</code>,{" "}
-            <code>~/.claude/skills</code>) and respect per-skill switches.
+            Manage plugin repositories and individual skills synced to your local coding agents.
           </T>
         }
         headerAction={
@@ -525,8 +540,58 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
           ) : null
         }
       >
-        <div className="grid gap-3 px-3 py-3 sm:px-4">
-          <div className="relative flex items-center">
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:px-4">
+          <div
+            role="tablist"
+            aria-label={gt`Filter view`}
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/50 p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "all"}
+              onClick={() => setActiveTab("all")}
+              className={
+                activeTab === "all"
+                  ? "cursor-pointer rounded-md bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-2xs"
+                  : "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              }
+            >
+              <T>All</T>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "repos"}
+              onClick={() => setActiveTab("repos")}
+              className={
+                activeTab === "repos"
+                  ? "cursor-pointer rounded-md bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-2xs"
+                  : "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              }
+            >
+              <T>
+                Plugins (<Var>{filteredSources.length}</Var>)
+              </T>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "skills"}
+              onClick={() => setActiveTab("skills")}
+              className={
+                activeTab === "skills"
+                  ? "cursor-pointer rounded-md bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-2xs"
+                  : "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              }
+            >
+              <T>
+                Skills (<Var>{totalSkillCount}</Var>)
+              </T>
+            </button>
+          </div>
+
+          <div className="relative flex min-w-48 flex-1 items-center">
             <SearchIcon
               aria-hidden
               className="pointer-events-none absolute start-2.5 z-10 size-3.5 text-muted-foreground"
@@ -536,45 +601,12 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
                 type="search"
                 size="sm"
                 value={searchText}
-                placeholder={gt`Filter repositories, plugins, and skills…`}
-                aria-label={gt`Filter repositories, plugins, and skills`}
+                placeholder={gt`Search repositories, plugins, or skills…`}
+                aria-label={gt`Search repositories, plugins, or skills`}
                 onChange={(event) => setSearchText(event.target.value)}
               />
             </div>
           </div>
-
-          {overview && overview.agentTargets.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground/80">
-                <T>Sync targets:</T>
-              </span>
-              {overview.agentTargets.map((target) => (
-                <SharedTooltipTrigger
-                  key={`${target.agent}:${target.path}`}
-                  label={target.path}
-                  render={
-                    <span
-                      tabIndex={0}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/30 px-2 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    />
-                  }
-                >
-                  <span
-                    aria-hidden
-                    className={
-                      target.active
-                        ? "size-1.5 shrink-0 rounded-full bg-success"
-                        : "size-1.5 shrink-0 rounded-full bg-muted-foreground/40"
-                    }
-                  />
-                  <span className="font-medium text-foreground">{target.agent}</span>
-                  <span className="max-w-44 truncate font-mono text-2xs text-muted-foreground">
-                    {target.path}
-                  </span>
-                </SharedTooltipTrigger>
-              ))}
-            </div>
-          ) : null}
         </div>
       </SettingsSection>
 
@@ -606,211 +638,222 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
         </SettingsSection>
       ) : (
         <>
-          <SettingsSection
-            id="plugin-sources"
-            title={gt`Plugin repositories & marketplaces`}
-            description={
-              <T>
-                Add GitHub repositories, marketplaces, or local plugin folders to install plugins
-                and sync their skills.
-              </T>
-            }
-          >
-            {filteredSources.length === 0 ? (
-              <SettingsRow
-                title={
-                  normalizedSearch ? (
-                    <T>No matching repositories or plugins</T>
-                  ) : (
-                    <T>No plugin repositories yet</T>
-                  )
-                }
-                description={
-                  normalizedSearch ? (
-                    <T>Try a different filter term.</T>
-                  ) : (
-                    <T>Add a GitHub repo or local folder to browse and install plugins.</T>
-                  )
-                }
-                control={
-                  !normalizedSearch && canManage ? (
-                    <Button size="sm" variant="outline" onClick={openAddSourceDialog}>
-                      <PlusIcon aria-hidden />
-                      <T>Add plugin or repo</T>
-                    </Button>
-                  ) : null
-                }
-              />
-            ) : (
-              filteredSources.map((source) => (
-                <PluginSourceCard
-                  key={source.id}
-                  source={source}
-                  canManage={canManage}
-                  busyKeys={busyKeys}
-                  armedRemoveKey={armedRemoveKey}
-                  expandedPlugins={expandedPlugins}
-                  onSync={() => void handleSyncSource(source)}
-                  onInstallAll={() => void handleInstallAll(source)}
-                  onArmRemove={() => armRemove(`source:${source.id}`)}
-                  onConfirmRemove={() => void handleRemoveSource(source)}
-                  onInstallPlugin={(plugin) => void handleInstallPlugin(source, plugin)}
-                  onUninstallPlugin={(plugin) => void handleUninstallPlugin(source, plugin)}
-                  onTogglePlugin={(plugin, enabled) =>
-                    void handleTogglePlugin(source, plugin, enabled)
-                  }
-                  onToggleSkillsExpanded={togglePluginSkillsExpanded}
-                  onInspectSkill={(skill) =>
-                    openSkillDialog({ mode: "view", name: skill.name, path: skill.path })
-                  }
-                />
-              ))
-            )}
-          </SettingsSection>
-
-          <SettingsSection
-            id="individual-skills"
-            title={gt`Individual skills`}
-            description={
-              <T>
-                Manage standalone skills stored by Harpia and inspect skills discovered from local
-                agent directories.
-              </T>
-            }
-          >
-            <div className="divide-y divide-border/60">
-              <div className="px-3 py-2.5 sm:px-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    <T>Managed skills</T>
-                  </h3>
-                  <Badge size="sm" variant="secondary">
-                    {filteredStandaloneSkills.length}
-                  </Badge>
-                </div>
-              </div>
-
-              {filteredStandaloneSkills.length === 0 ? (
+          {showReposSection ? (
+            <SettingsSection id="plugin-sources" title={gt`Plugin repositories`}>
+              {filteredSources.length === 0 ? (
                 <SettingsRow
                   title={
                     normalizedSearch ? (
-                      <T>No matching managed skills</T>
+                      <T>No matching repositories or plugins</T>
                     ) : (
-                      <T>No managed skills yet</T>
+                      <T>No plugin repositories yet</T>
                     )
                   }
                   description={
                     normalizedSearch ? (
                       <T>Try a different filter term.</T>
                     ) : (
-                      <T>Create a custom SKILL.md or import one from a local folder or GitHub.</T>
+                      <T>Add a GitHub repo or local folder to browse and install plugins.</T>
                     )
                   }
                   control={
                     !normalizedSearch && canManage ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => openSkillDialog({ mode: "add" })}
-                      >
-                        <BookOpenIcon aria-hidden />
-                        <T>Add skill</T>
+                      <Button size="sm" variant="outline" onClick={openAddSourceDialog}>
+                        <PlusIcon aria-hidden />
+                        <T>Add plugin or repo</T>
                       </Button>
                     ) : null
                   }
                 />
               ) : (
-                filteredStandaloneSkills.map((skill) => {
-                  const busy = busyKeys.has(`skill:${skill.name}`);
-                  const removeArmed = armedRemoveKey === `skill:${skill.name}`;
-                  return (
-                    <SkillEntryRow
-                      key={`managed:${skill.name}`}
-                      skill={skill}
-                      managed
-                      canManage={canManage}
-                      busy={busy}
-                      removeArmed={removeArmed}
-                      onToggle={(enabled) => void handleToggleSkill(skill, enabled)}
-                      onView={() =>
-                        openSkillDialog({ mode: "view", name: skill.name, path: skill.path })
-                      }
-                      onEdit={() =>
-                        openSkillDialog({
-                          mode: "view",
-                          name: skill.name,
-                          path: skill.path,
-                          startEditing: true,
-                        })
-                      }
-                      onArmRemove={() => armRemove(`skill:${skill.name}`)}
-                      onConfirmRemove={() => void handleRemoveSkill(skill)}
-                    />
-                  );
-                })
+                filteredSources.map((source) => (
+                  <PluginSourceCard
+                    key={source.id}
+                    source={source}
+                    canManage={canManage}
+                    busyKeys={busyKeys}
+                    armedRemoveKey={armedRemoveKey}
+                    expanded={normalizedSearch.length > 0 || expandedSources.has(source.id)}
+                    expandedPlugins={expandedPlugins}
+                    onToggleExpanded={() => toggleSourceExpanded(source.id)}
+                    onSync={() => void handleSyncSource(source)}
+                    onInstallAll={() => void handleInstallAll(source)}
+                    onArmRemove={() => armRemove(`source:${source.id}`)}
+                    onConfirmRemove={() => void handleRemoveSource(source)}
+                    onInstallPlugin={(plugin) => void handleInstallPlugin(source, plugin)}
+                    onUninstallPlugin={(plugin) => void handleUninstallPlugin(source, plugin)}
+                    onTogglePlugin={(plugin, enabled) =>
+                      void handleTogglePlugin(source, plugin, enabled)
+                    }
+                    onToggleSkillsExpanded={togglePluginSkillsExpanded}
+                    onInspectSkill={(skill) =>
+                      openSkillDialog({ mode: "view", name: skill.name, path: skill.path })
+                    }
+                  />
+                ))
               )}
+            </SettingsSection>
+          ) : null}
 
-              <div className="px-3 py-2.5 sm:px-4">
-                <button
-                  type="button"
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 text-start"
-                  aria-expanded={normalizedSearch ? true : discoveredExpanded}
-                  onClick={() => setDiscoveredExpanded((current) => !current)}
-                >
-                  <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    {normalizedSearch || discoveredExpanded ? (
-                      <ChevronDownIcon aria-hidden className="size-3.5" />
-                    ) : (
-                      <ChevronRightIcon aria-hidden className="size-3.5" />
-                    )}
-                    <T>Discovered skills</T>
-                  </span>
-                  <Badge size="sm" variant="outline">
-                    {filteredDiscoveredSkills.length}
-                  </Badge>
-                </button>
-              </div>
+          {showSkillsSection ? (
+            <SettingsSection id="individual-skills" title={gt`Individual skills`}>
+              <div className="divide-y divide-border/60">
+                <div className="px-3 py-2.5 sm:px-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      <T>Managed skills</T>
+                    </h3>
+                    <Badge size="sm" variant="secondary">
+                      {filteredStandaloneSkills.length}
+                    </Badge>
+                  </div>
+                </div>
 
-              {normalizedSearch || discoveredExpanded ? (
-                filteredDiscoveredSkills.length === 0 ? (
+                {filteredStandaloneSkills.length === 0 ? (
                   <SettingsRow
                     title={
                       normalizedSearch ? (
-                        <T>No matching discovered skills</T>
+                        <T>No matching managed skills</T>
                       ) : (
-                        <T>No discovered skills found</T>
+                        <T>No managed skills yet</T>
                       )
                     }
                     description={
-                      <T>
-                        Skills found in <code>~/.agents/skills</code>, <code>~/.claude/skills</code>
-                        , <code>~/.gemini/config/skills</code>, or reported by providers appear
-                        here.
-                      </T>
+                      normalizedSearch ? (
+                        <T>Try a different filter term.</T>
+                      ) : (
+                        <T>Create a custom SKILL.md or import one from a local folder or GitHub.</T>
+                      )
+                    }
+                    control={
+                      !normalizedSearch && canManage ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openSkillDialog({ mode: "add" })}
+                        >
+                          <BookOpenIcon aria-hidden />
+                          <T>Add skill</T>
+                        </Button>
+                      ) : null
                     }
                   />
                 ) : (
-                  filteredDiscoveredSkills.map((skill) => {
+                  filteredStandaloneSkills.map((skill) => {
                     const busy = busyKeys.has(`skill:${skill.name}`);
+                    const removeArmed = armedRemoveKey === `skill:${skill.name}`;
                     return (
                       <SkillEntryRow
-                        key={`discovered:${skill.name}:${skill.path}`}
+                        key={`managed:${skill.name}`}
                         skill={skill}
-                        managed={false}
+                        managed
                         canManage={canManage}
                         busy={busy}
-                        removeArmed={false}
+                        removeArmed={removeArmed}
                         onToggle={(enabled) => void handleToggleSkill(skill, enabled)}
                         onView={() =>
                           openSkillDialog({ mode: "view", name: skill.name, path: skill.path })
                         }
+                        onEdit={() =>
+                          openSkillDialog({
+                            mode: "view",
+                            name: skill.name,
+                            path: skill.path,
+                            startEditing: true,
+                          })
+                        }
+                        onArmRemove={() => armRemove(`skill:${skill.name}`)}
+                        onConfirmRemove={() => void handleRemoveSkill(skill)}
                       />
                     );
                   })
-                )
-              ) : null}
-            </div>
-          </SettingsSection>
+                )}
+
+                <div className="px-3 py-2.5 sm:px-4">
+                  <button
+                    type="button"
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 text-start"
+                    aria-expanded={normalizedSearch ? true : discoveredExpanded}
+                    onClick={() => setDiscoveredExpanded((current) => !current)}
+                  >
+                    <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      {normalizedSearch || discoveredExpanded ? (
+                        <ChevronDownIcon aria-hidden className="size-3.5" />
+                      ) : (
+                        <ChevronRightIcon aria-hidden className="size-3.5" />
+                      )}
+                      <T>Discovered skills</T>
+                    </span>
+                    <Badge size="sm" variant="outline">
+                      {filteredDiscoveredSkills.length}
+                    </Badge>
+                  </button>
+                </div>
+
+                {normalizedSearch || discoveredExpanded ? (
+                  filteredDiscoveredSkills.length === 0 ? (
+                    <SettingsRow
+                      title={
+                        normalizedSearch ? (
+                          <T>No matching discovered skills</T>
+                        ) : (
+                          <T>No discovered skills found</T>
+                        )
+                      }
+                      description={
+                        <T>
+                          Skills found in <code>~/.agents/skills</code>,{" "}
+                          <code>~/.claude/skills</code>, <code>~/.gemini/config/skills</code>, or
+                          reported by providers appear here.
+                        </T>
+                      }
+                    />
+                  ) : (
+                    filteredDiscoveredSkills.map((skill) => {
+                      const busy = busyKeys.has(`skill:${skill.name}`);
+                      return (
+                        <SkillEntryRow
+                          key={`discovered:${skill.name}:${skill.path}`}
+                          skill={skill}
+                          managed={false}
+                          canManage={canManage}
+                          busy={busy}
+                          removeArmed={false}
+                          onToggle={(enabled) => void handleToggleSkill(skill, enabled)}
+                          onView={() =>
+                            openSkillDialog({ mode: "view", name: skill.name, path: skill.path })
+                          }
+                        />
+                      );
+                    })
+                  )
+                ) : null}
+              </div>
+            </SettingsSection>
+          ) : null}
+
+          {overview.agentTargets.length > 0 ? (
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground">
+              <T>Syncing to:</T>
+              {overview.agentTargets.map((target) => (
+                <span
+                  key={`${target.agent}:${target.path}`}
+                  className="inline-flex items-center gap-1.5"
+                >
+                  <span
+                    aria-hidden
+                    className={
+                      target.active
+                        ? "size-1.5 shrink-0 rounded-full bg-success"
+                        : "size-1.5 shrink-0 rounded-full bg-muted-foreground/40"
+                    }
+                  />
+                  <span>{target.agent}</span>
+                  <code className="font-mono text-2xs">{target.path}</code>
+                </span>
+              ))}
+            </p>
+          ) : null}
         </>
       )}
 
@@ -855,7 +898,9 @@ function PluginSourceCard({
   canManage,
   busyKeys,
   armedRemoveKey,
+  expanded,
   expandedPlugins,
+  onToggleExpanded,
   onSync,
   onInstallAll,
   onArmRemove,
@@ -870,7 +915,9 @@ function PluginSourceCard({
   readonly canManage: boolean;
   readonly busyKeys: ReadonlySet<string>;
   readonly armedRemoveKey: string | null;
+  readonly expanded: boolean;
   readonly expandedPlugins: ReadonlySet<string>;
+  readonly onToggleExpanded: () => void;
   readonly onSync: () => void;
   readonly onInstallAll: () => void;
   readonly onArmRemove: () => void;
@@ -888,43 +935,60 @@ function PluginSourceCard({
   const addingSource = busyKeys.has(`add-source:${source.id}`);
   const sourceBusy = syncing || installingAll || removing || addingSource;
   const removeArmed = armedRemoveKey === `source:${source.id}`;
+  const activeCount = source.plugins.filter((plugin) => plugin.installed && plugin.enabled).length;
   const uninstalledCount = source.plugins.filter((plugin) => !plugin.installed).length;
+  const totalSkills = source.plugins.reduce((sum, plugin) => sum + plugin.skills.length, 0);
   const shortSha = source.commitSha ? source.commitSha.slice(0, 7) : null;
 
   return (
     <div className="divide-y divide-border/50">
-      <div className="flex flex-wrap items-start justify-between gap-3 px-3 py-3 sm:px-4">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {source.kind === "git" ? (
-              <FolderGit2Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            ) : (
-              <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            )}
-            <h3 className="text-sm font-semibold text-foreground">{source.name}</h3>
-            <Badge size="sm" variant="secondary">
-              {repoTypeLabel(source.repoType)}
-            </Badge>
-            {!source.managed ? (
-              <Badge size="sm" variant="info">
-                <T>Detected locally</T>
+      <div className="flex items-center justify-between gap-3 px-3 py-2.5 sm:px-4">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={onToggleExpanded}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-start"
+        >
+          {expanded ? (
+            <ChevronDownIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          )}
+          {source.kind === "git" ? (
+            <FolderGit2Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-sm font-medium text-foreground">{source.name}</span>
+              <Badge size="sm" variant="secondary">
+                {repoTypeLabel(source.repoType)}
               </Badge>
-            ) : null}
-            {shortSha ? (
-              <Badge size="sm" variant="outline">
-                <GitCommitHorizontalIcon aria-hidden />
-                <span className="font-mono">{shortSha}</span>
-              </Badge>
+              {shortSha ? (
+                <span className="font-mono text-2xs text-muted-foreground">{shortSha}</span>
+              ) : null}
+              <span className="text-xs text-muted-foreground">
+                {gt`${{ active: activeCount }}/${{ total: source.plugins.length }} active · ${plural(
+                  { count: totalSkills },
+                  {
+                    one: part`${{ count: totalSkills }} skill`,
+                    other: part`${{ count: totalSkills }} skills`,
+                  },
+                )}`}
+              </span>
+            </div>
+            <p className="truncate font-mono text-2xs text-muted-foreground/80">
+              {source.urlOrPath}
+            </p>
+            {source.error ? (
+              <p className="text-xs text-destructive-foreground">{source.error}</p>
             ) : null}
           </div>
-          <p className="break-all font-mono text-xs text-muted-foreground">{source.urlOrPath}</p>
-          {source.error ? (
-            <p className="text-xs text-destructive-foreground">{source.error}</p>
-          ) : null}
-        </div>
+        </button>
 
         {canManage && source.managed ? (
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             {source.kind === "git" ? (
               <Button
                 size="xs"
@@ -974,33 +1038,35 @@ function PluginSourceCard({
         ) : null}
       </div>
 
-      {source.plugins.length === 0 ? (
-        <div className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
-          <T>No plugins found in this source.</T>
-        </div>
-      ) : (
-        <div className="divide-y divide-border/40 bg-muted/15">
-          {source.plugins.map((plugin) => {
-            const pluginKey = `${source.id}:${plugin.name}`;
-            const pluginBusy = busyKeys.has(`plugin:${source.id}:${plugin.name}`) || sourceBusy;
-            const expanded = expandedPlugins.has(pluginKey);
-            return (
-              <PluginCatalogRow
-                key={plugin.pluginId}
-                plugin={plugin}
-                canManage={canManage}
-                busy={pluginBusy}
-                expanded={expanded}
-                onInstall={() => onInstallPlugin(plugin)}
-                onUninstall={() => onUninstallPlugin(plugin)}
-                onToggle={(enabled) => onTogglePlugin(plugin, enabled)}
-                onToggleExpanded={() => onToggleSkillsExpanded(pluginKey)}
-                onInspectSkill={onInspectSkill}
-              />
-            );
-          })}
-        </div>
-      )}
+      {expanded ? (
+        source.plugins.length === 0 ? (
+          <div className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+            <T>No plugins found in this source.</T>
+          </div>
+        ) : (
+          <div className="divide-y divide-border/40 bg-muted/15">
+            {source.plugins.map((plugin) => {
+              const pluginKey = `${source.id}:${plugin.name}`;
+              const pluginBusy = busyKeys.has(`plugin:${source.id}:${plugin.name}`) || sourceBusy;
+              const pluginExpanded = expandedPlugins.has(pluginKey);
+              return (
+                <PluginCatalogRow
+                  key={plugin.pluginId}
+                  plugin={plugin}
+                  canManage={canManage}
+                  busy={pluginBusy}
+                  expanded={pluginExpanded}
+                  onInstall={() => onInstallPlugin(plugin)}
+                  onUninstall={() => onUninstallPlugin(plugin)}
+                  onToggle={(enabled) => onTogglePlugin(plugin, enabled)}
+                  onToggleExpanded={() => onToggleSkillsExpanded(pluginKey)}
+                  onInspectSkill={onInspectSkill}
+                />
+              );
+            })}
+          </div>
+        )
+      ) : null}
     </div>
   );
 }
@@ -1030,16 +1096,14 @@ function PluginCatalogRow({
   const title = plugin.displayName ?? plugin.name;
 
   return (
-    <div className="px-3 py-2.5 sm:px-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="px-3 py-2.5 ps-8 sm:px-4 sm:ps-10">
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <PackageIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="text-sm font-medium text-foreground">{title}</span>
             {plugin.version ? (
-              <Badge size="sm" variant="outline">
-                {`v${plugin.version}`}
-              </Badge>
+              <span className="font-mono text-2xs text-muted-foreground">{`v${plugin.version}`}</span>
             ) : null}
             {plugin.category ? (
               <Badge size="sm" variant="secondary">
@@ -1049,22 +1113,24 @@ function PluginCatalogRow({
           </div>
 
           {plugin.description ? (
-            <p className="max-w-2xl text-xs leading-normal text-muted-foreground">
+            <p className="line-clamp-1 max-w-2xl text-xs text-muted-foreground">
               {plugin.description}
             </p>
           ) : null}
 
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
             {plugin.skills.length > 0 ? (
-              <Badge
-                size="sm"
-                variant="outline"
-                render={
-                  <button type="button" aria-expanded={expanded} onClick={onToggleExpanded} />
-                }
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={onToggleExpanded}
+                className="inline-flex cursor-pointer items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
-                {expanded ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}
-                <BookOpenIcon aria-hidden />
+                {expanded ? (
+                  <ChevronDownIcon aria-hidden className="size-3.5" />
+                ) : (
+                  <ChevronRightIcon aria-hidden className="size-3.5" />
+                )}
                 {gt`${plural(
                   { count: plugin.skills.length },
                   {
@@ -1072,11 +1138,11 @@ function PluginCatalogRow({
                     other: part`${{ count: plugin.skills.length }} skills`,
                   },
                 )}`}
-              </Badge>
+              </button>
             ) : null}
             {plugin.hookCount > 0 ? (
-              <Badge size="sm" variant="outline">
-                <WebhookIcon aria-hidden />
+              <span className="inline-flex items-center gap-1">
+                <WebhookIcon aria-hidden className="size-3" />
                 {gt`${plural(
                   { count: plugin.hookCount },
                   {
@@ -1084,7 +1150,7 @@ function PluginCatalogRow({
                     other: part`${{ count: plugin.hookCount }} hooks`,
                   },
                 )}`}
-              </Badge>
+              </span>
             ) : null}
             {plugin.mcpServerNames.length > 0 ? (
               <SharedTooltipTrigger
@@ -1092,26 +1158,24 @@ function PluginCatalogRow({
                 render={
                   <span
                     tabIndex={0}
-                    className="inline-flex rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="inline-flex items-center gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
               >
-                <Badge size="sm" variant="outline">
-                  <WrenchIcon aria-hidden />
-                  {gt`${plural(
-                    { count: plugin.mcpServerNames.length },
-                    {
-                      one: part`${{ count: plugin.mcpServerNames.length }} MCP`,
-                      other: part`${{ count: plugin.mcpServerNames.length }} MCPs`,
-                    },
-                  )}`}
-                </Badge>
+                <WrenchIcon aria-hidden className="size-3" />
+                {gt`${plural(
+                  { count: plugin.mcpServerNames.length },
+                  {
+                    one: part`${{ count: plugin.mcpServerNames.length }} MCP`,
+                    other: part`${{ count: plugin.mcpServerNames.length }} MCPs`,
+                  },
+                )}`}
               </SharedTooltipTrigger>
             ) : null}
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {plugin.installed ? (
             <>
               <Switch
@@ -1123,13 +1187,14 @@ function PluginCatalogRow({
               />
               {canManage ? (
                 <Button
-                  size="xs"
-                  variant="outline"
+                  size="icon-xs"
+                  variant="ghost-destructive"
                   disabled={busy}
                   aria-busy={busy}
+                  aria-label={gt`Uninstall ${{ plugin: title }}`}
                   onClick={onUninstall}
                 >
-                  <T>Uninstall</T>
+                  <Trash2Icon aria-hidden />
                 </Button>
               ) : null}
             </>

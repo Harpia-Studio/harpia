@@ -2750,6 +2750,35 @@ describe("AntigravityAdapterV2 runtime restart", () => {
       assert.deepEqual(activations, ["resume", "resume"]);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect(
+    "restarts the runtime when agy rejects a prompt as waiting for a permission or question answer",
+    () =>
+      Effect.gen(function* () {
+        let promptCalls = 0;
+        const agy = yield* openAgyHarness({
+          runtime: () => ({
+            onPrompt: () => {
+              promptCalls += 1;
+              if (promptCalls === 1) {
+                return Effect.fail(
+                  acpRequestError({
+                    code: -32603,
+                    method: "session/prompt",
+                    message:
+                      "Can't add this prompt to session test: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again",
+                  }),
+                );
+              }
+              return Effect.succeed({ stopReason: "end_turn" as const });
+            },
+          }),
+        });
+        assert.equal((yield* agy.thread.turn("turn 1")).terminal.status, "failed");
+        assert.equal((yield* agy.thread.turn("turn 2")).terminal.status, "completed");
+        assert.equal(agy.spawnCount(), 2);
+      }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapterV2 session system prompt", () => {

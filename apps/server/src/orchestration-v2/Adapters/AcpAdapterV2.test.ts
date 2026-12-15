@@ -4818,6 +4818,36 @@ describe("AcpAdapterV2", () => {
   );
 
   it.effect(
+    "declines a prompt steer while a runtime request is pending so the turn and request stay alive",
+    () =>
+      Effect.gen(function* () {
+        let promptCalls = 0;
+        const acp = yield* openAcpHarness({
+          runtimeMode: "approval-required",
+          flavor: { steersWithPrompt: () => true },
+          runtime: {
+            onPrompt: Effect.fn("steerPendingRequest.onPrompt")(function* (_p, _o, ctrl) {
+              promptCalls += 1;
+              yield* ctrl.requestPermission({
+                sessionId: SESSION_ID,
+                toolCall: { toolCallId: "tool-call-steer-wait", title: "Run cmd", kind: "execute" },
+                options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+              });
+              return END_TURN;
+            }),
+          },
+        });
+        const t1 = yield* acp.thread.startTurn("turn 1");
+        const req = yield* t1.awaitRequest();
+        const steerErr = yield* t1.steer("follow-up while question is open").pipe(Effect.flip);
+        assert.equal(steerErr._tag, "ProviderAdapterSteerDeclinedError");
+        assert.equal(promptCalls, 1);
+        yield* t1.respond({ requestId: req.id, decision: "accept" });
+        assert.equal((yield* t1.awaitTerminal()).status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
     "delivers changed appContext on native flavor.steering and preserves undelivered notes on failure",
     () =>
       Effect.gen(function* () {

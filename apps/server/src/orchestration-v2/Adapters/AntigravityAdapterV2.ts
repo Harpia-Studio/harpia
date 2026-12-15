@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -117,6 +118,8 @@ const AntigravityProviderCapabilitiesV2 = {
 } satisfies OrchestrationV2ProviderCapabilities;
 
 /** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+
 export type AntigravityAdapterV2RuntimeInput = Omit<
   AntigravityAcpRuntimeInput,
   "spawn" | "childProcessSpawner"
@@ -895,6 +898,11 @@ export function makeAntigravityAcpAdapterFlavor(
     preserveRuntimeOnSettledInterrupt: true,
     // Recycle agy on explicit Stop so an off-by-one/wedged prompt cannot poison later turns.
     restartRuntimeAfterInterrupt: true,
+    // If agy rejects a prompt because the running prompt is still waiting for a permission or
+    // question answer, recycle the runtime so later turns can resume instead of wedging forever.
+    restartRuntimeAfterPromptError: (error) =>
+      isAcpRequestError(error) &&
+      /waiting for a permission or question answer/i.test(error.errorMessage),
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
