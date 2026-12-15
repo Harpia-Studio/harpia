@@ -447,6 +447,15 @@ function ViewEditSkillLoader({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const loadedRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- tracks mount lifetime so late RPC responses don't mutate unmounted form state
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- loads SKILL.md content from the server RPC once when this view mounts
   useEffect(() => {
@@ -486,19 +495,32 @@ function ViewEditSkillLoader({
         content: draftContent,
       },
     });
-    setSaving(false);
 
     if (result._tag === "Failure") {
-      setSaveError(formatEnvironmentQueryError(result.cause, m));
+      const errorText = formatEnvironmentQueryError(result.cause, m);
+      if (mountedRef.current) {
+        setSaving(false);
+        setSaveError(errorText);
+      } else {
+        toastManager.add({
+          type: "error",
+          title: gt`Failed to save ${{ skill: loaded.name }}`,
+          description: errorText,
+        });
+      }
       return;
     }
 
-    setLoaded({ ...loaded, content: draftContent });
-    setEditing(false);
+    const nextName = result.value.name;
+    if (mountedRef.current) {
+      setSaving(false);
+      setLoaded({ ...loaded, name: nextName, content: draftContent });
+      setEditing(false);
+    }
     onChanged();
     toastManager.add({
       type: "success",
-      title: gt`Saved ${{ skill: loaded.name }}`,
+      title: gt`Saved ${{ skill: nextName }}`,
     });
   };
 

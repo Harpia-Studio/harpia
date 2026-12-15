@@ -1,7 +1,7 @@
 import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@harpia/contracts";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -51,6 +51,8 @@ export function useMcpServerDialog(options: {
   readonly names: ReadonlySet<string>;
   /** After a server is added, by hand or from an agent's config. */
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
+  /** After an existing server is edited. */
+  readonly onEdited?: (name: string) => void;
 }) {
   const [session, setSession] = useState<{ readonly mode: Mode; readonly id: number } | null>(null);
   // Never reset, so a save that finishes late can't match a dialog opened after it.
@@ -71,6 +73,7 @@ export function useMcpServerDialog(options: {
             environmentId={options.environmentId}
             names={options.names}
             {...(options.onAdded === undefined ? {} : { onAdded: options.onAdded })}
+            {...(options.onEdited === undefined ? {} : { onEdited: options.onEdited })}
             // A save that finishes after this dialog was replaced leaves the new one open.
             onClose={() => setSession((current) => (current?.id === session.id ? null : current))}
           />
@@ -102,12 +105,14 @@ function McpServerForm({
   environmentId,
   names,
   onAdded,
+  onEdited,
   onClose,
 }: {
   readonly mode: Mode;
   readonly environmentId: EnvironmentId;
   readonly names: ReadonlySet<string>;
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
+  readonly onEdited?: (name: string) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -121,6 +126,15 @@ function McpServerForm({
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- tracks mount lifetime so late RPC responses don't mutate unmounted form state
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const taken = new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
@@ -153,12 +167,24 @@ function McpServerForm({
       environmentId,
       input: { patch: { mcpServers } },
     });
-    setSaving(false);
     if (result._tag === "Failure") {
-      setFailure(formatEnvironmentQueryError(result.cause, m));
+      const errorText = formatEnvironmentQueryError(result.cause, m);
+      if (mountedRef.current) {
+        setSaving(false);
+        setFailure(errorText);
+      } else {
+        toastManager.add({
+          type: "error",
+          title: gt`Couldn't import MCP servers`,
+          description: errorText,
+        });
+      }
       return;
     }
-    onClose();
+    if (mountedRef.current) {
+      setSaving(false);
+      onClose();
+    }
     if (parsedJson.servers.length === 1) {
       const only = parsedJson.servers[0]!;
       onAdded?.(only.name, only.config);
@@ -167,6 +193,9 @@ function McpServerForm({
         title: gt`Added ${{ server: only.name }}`,
       });
     } else {
+      for (const server of parsedJson.servers) {
+        onEdited?.(server.name);
+      }
       toastManager.add({
         type: "success",
         title: gt`${plural(
@@ -206,13 +235,32 @@ function McpServerForm({
             environmentId,
             input: { patch: { mcpServers: { [name]: config } } },
           });
-    setSaving(false);
     if (result._tag === "Failure") {
-      setFailure(formatEnvironmentQueryError(result.cause, m));
+      const errorText = formatEnvironmentQueryError(result.cause, m);
+      if (mountedRef.current) {
+        setSaving(false);
+        setFailure(errorText);
+      } else {
+        toastManager.add({
+          type: "error",
+          title:
+            mode.kind === "edit"
+              ? gt`Couldn't save ${{ server: name }}`
+              : gt`Couldn't add ${{ server: name }}`,
+          description: errorText,
+        });
+      }
       return;
     }
-    onClose();
-    if (mode.kind !== "edit") onAdded?.(name, config);
+    if (mountedRef.current) {
+      setSaving(false);
+      onClose();
+    }
+    if (mode.kind !== "edit") {
+      onAdded?.(name, config);
+    } else {
+      onEdited?.(name);
+    }
     toastManager.add({
       type: "success",
       title: mode.kind === "edit" ? gt`Saved ${{ server: name }}` : gt`Added ${{ server: name }}`,
@@ -582,7 +630,7 @@ function McpServerForm({
         </form>
       </DialogPanel>
       <DialogFooter variant="bare">
-        <Button variant="outline" onClick={onClose}>
+        <Button variant="outline" disabled={saving} onClick={onClose}>
           <T>Cancel</T>
         </Button>
         <Button
@@ -643,6 +691,13 @@ function JsonImportErrorText({ error }: { readonly error: McpJsonImportError }) 
         }
         if (error.reason === "invalid-url") {
           return gt`Server "${{ name: error.name }}" has an invalid http:// or https:// URL.`;
+        }
+        if (error.reason === "unsupported-sse") {
+          return (
+            <T>
+              Server <Var>{error.name}</Var> uses SSE transport, which Harpia doesn't support.
+            </T>
+          );
         }
         return gt`Server "${{ name: error.name }}" needs either a "command" or a "url".`;
     }

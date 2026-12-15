@@ -122,9 +122,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
   );
   const probeCommand = useAtomCommand(serverEnvironment.mcpServerProbe, { reportFailure: false });
-  const [probeResults, setProbeResults] = useState<Readonly<Record<string, McpServerProbeResult>>>(
-    {},
-  );
+  const [probeResults, setProbeResults] = useState<
+    Readonly<Record<string, { readonly result: McpServerProbeResult; readonly configKey: string }>>
+  >({});
   const [probing, setProbing] = useState<Readonly<Record<string, boolean>>>({});
   const projectScoped = scope.kind === "project" || scope.kind === "checkout";
   const failures =
@@ -152,13 +152,26 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   }
   const configs = settings?.mcpServers ?? {};
   const names = new Set(Object.keys(configs));
+  const clearProbeResult = (name: string) => {
+    setProbeResults((current) => {
+      if (!(name in current)) return current;
+      const next = { ...current };
+      delete next[name];
+      return next;
+    });
+  };
+
   // A server just added at an address signs in as soon as its row shows it offers one.
   const [signInNext, setSignInNext] = useState<string | null>(null);
   const servers = useMcpServerDialog({
     environmentId,
     names,
     onAdded: (name, config) => {
+      clearProbeResult(name);
       if (config.transport.type === "http") setSignInNext(name);
+    },
+    onEdited: (name) => {
+      clearProbeResult(name);
     },
   });
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
@@ -181,6 +194,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const anyProbing = Object.values(probing).some(Boolean);
 
   const probeServer = async (name: string) => {
+    const configKey = JSON.stringify(configs[name]) ?? "";
     setProbing((current) => ({ ...current, [name]: true }));
     const result = await probeCommand({ environmentId, input: { name } });
     setProbing((current) => ({ ...current, [name]: false }));
@@ -189,17 +203,23 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       setProbeResults((current) => ({
         ...current,
         [name]: {
-          name,
-          status: "error",
-          latencyMs: 0,
-          tools: [],
-          error,
-          checkedAt: new Date().toISOString(),
+          configKey,
+          result: {
+            name,
+            status: "error",
+            latencyMs: 0,
+            tools: [],
+            error,
+            checkedAt: new Date().toISOString(),
+          },
         },
       }));
       return;
     }
-    setProbeResults((current) => ({ ...current, [name]: result.value }));
+    setProbeResults((current) => ({
+      ...current,
+      [name]: { configKey, result: result.value },
+    }));
   };
 
   const probeAll = async () => {
@@ -296,6 +316,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                               locked !== undefined ||
                               (definedBy === "project" ? !canWriteSettings : !canEdit)
                             }
+                            onRemoved={() => clearProbeResult(name)}
                           />
                         </EditControl>
                       ) : null}
@@ -348,6 +369,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           probeResults={probeResults}
           probing={probing}
           onProbe={probeServer}
+          onRemoved={clearProbeResult}
         />
       </SettingsSection>
       {canManage ? (
@@ -381,6 +403,7 @@ function McpServerRows({
   probeResults,
   probing,
   onProbe,
+  onRemoved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
@@ -392,9 +415,12 @@ function McpServerRows({
   readonly onEdit: (name: string, config: McpServerConfig) => void;
   readonly signInNext: string | null;
   readonly onSignInNextHandled: () => void;
-  readonly probeResults: Readonly<Record<string, McpServerProbeResult>>;
+  readonly probeResults: Readonly<
+    Record<string, { readonly result: McpServerProbeResult; readonly configKey: string }>
+  >;
   readonly probing: Readonly<Record<string, boolean>>;
   readonly onProbe: (name: string) => Promise<void>;
+  readonly onRemoved: (name: string) => void;
 }) {
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
@@ -498,30 +524,39 @@ function McpServerRows({
                   </h3>,
                 ]
               : []),
-            ...servers.map((server, rowIndex) => (
-              <McpGatewayServerRow
-                key={`server:${server.name}`}
-                environmentId={environmentId}
-                server={server}
-                config={configOf(configs, server.name)}
-                canManage={canManage}
-                canEdit={canEdit}
-                isRefreshing={query.isPending}
-                divided={rowIndex > 0 || (!showGroupHeaders && groupIndex > 0)}
-                topRoundedOnNarrow={
-                  !hasTopBanner && !showGroupHeaders && groupIndex === 0 && rowIndex === 0
-                }
-                lockedReason={lockedReason(server.name)}
-                editDisabledReason={editDisabledReason}
-                onEdit={onEdit}
-                signInNext={signInNext === server.name}
-                onSignInNextHandled={onSignInNextHandled}
-                onRecheck={() => query.refresh()}
-                probeResult={probeResults[server.name]}
-                isProbing={probing[server.name] === true}
-                onProbe={() => void onProbe(server.name)}
-              />
-            )),
+            ...servers.map((server, rowIndex) => {
+              const probeEntry = probeResults[server.name];
+              const currentConfigKey = JSON.stringify(configs[server.name]) ?? "";
+              const probeResult =
+                probeEntry !== undefined && probeEntry.configKey === currentConfigKey
+                  ? probeEntry.result
+                  : undefined;
+              return (
+                <McpGatewayServerRow
+                  key={`server:${server.name}`}
+                  environmentId={environmentId}
+                  server={server}
+                  config={configOf(configs, server.name)}
+                  canManage={canManage}
+                  canEdit={canEdit}
+                  isRefreshing={query.isPending}
+                  divided={rowIndex > 0 || (!showGroupHeaders && groupIndex > 0)}
+                  topRoundedOnNarrow={
+                    !hasTopBanner && !showGroupHeaders && groupIndex === 0 && rowIndex === 0
+                  }
+                  lockedReason={lockedReason(server.name)}
+                  editDisabledReason={editDisabledReason}
+                  onEdit={onEdit}
+                  signInNext={signInNext === server.name}
+                  onSignInNextHandled={onSignInNextHandled}
+                  onRecheck={() => query.refresh()}
+                  probeResult={probeResult}
+                  isProbing={probing[server.name] === true}
+                  onProbe={() => void onProbe(server.name)}
+                  onRemoved={() => onRemoved(server.name)}
+                />
+              );
+            }),
           ])}
         </div>
       </div>
@@ -581,6 +616,7 @@ function RemoveMcpServer({
   source,
   disabled,
   compact,
+  onRemoved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly name: string;
@@ -593,6 +629,7 @@ function RemoveMcpServer({
       };
   readonly disabled: boolean;
   readonly compact?: boolean;
+  readonly onRemoved?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -622,6 +659,9 @@ function RemoveMcpServer({
     setRemoving("busy");
     const result = await removeServer();
     setRemoving(null);
+    if (result._tag !== "Failure") {
+      onRemoved?.();
+    }
     toastManager.add(
       result._tag === "Failure"
         ? {
@@ -710,6 +750,7 @@ function McpGatewayServerRow({
   probeResult,
   isProbing,
   onProbe,
+  onRemoved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly server: McpGatewayServer;
@@ -731,6 +772,7 @@ function McpGatewayServerRow({
   readonly probeResult: McpServerProbeResult | undefined;
   readonly isProbing: boolean;
   readonly onProbe: () => void;
+  readonly onRemoved: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -882,6 +924,7 @@ function McpGatewayServerRow({
               source={{ transport: config.transport }}
               disabled={!canEdit || lockedReason !== undefined}
               compact
+              onRemoved={onRemoved}
             />
           </div>
         </EditControl>

@@ -264,4 +264,32 @@ describe("MCP server form", () => {
       });
     }
   });
+
+  it("rejects SSE transport entries declared via type or transport", () => {
+    const byType = parseMcpJsonImport(
+      JSON.stringify({
+        mcpServers: {
+          legacy: { type: " sse ", url: "https://legacy.example/sse" },
+        },
+      }),
+      new Set(),
+    );
+    expect(byType).toEqual({
+      ok: false,
+      error: { kind: "invalid-server", name: "legacy", reason: "unsupported-sse" },
+    });
+
+    const byTransport = parseMcpJsonImport(
+      JSON.stringify({
+        mcpServers: {
+          stream: { transport: "SSE", url: "https://stream.example/sse" },
+        },
+      }),
+      new Set(),
+    );
+    expect(byTransport).toEqual({
+      ok: false,
+      error: { kind: "invalid-server", name: "stream", reason: "unsupported-sse" },
+    });
+  });
 });

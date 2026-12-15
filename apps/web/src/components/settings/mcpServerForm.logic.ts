@@ -244,7 +244,7 @@ export type McpJsonImportError =
   | {
       readonly kind: "invalid-server";
       readonly name: string;
-      readonly reason: "not-object" | "missing-transport" | "invalid-url";
+      readonly reason: "not-object" | "missing-transport" | "invalid-url" | "unsupported-sse";
     };
 
 export type McpJsonImportResult =
@@ -376,6 +376,15 @@ function parseSingleServerEntry(
     return {
       ok: false,
       error: { kind: "invalid-server", name: rawName, reason: "not-object" },
+    };
+  }
+  const rawType = typeof entry.type === "string" ? entry.type.trim().toLowerCase() : "";
+  const rawTransport =
+    typeof entry.transport === "string" ? entry.transport.trim().toLowerCase() : "";
+  if (rawType === "sse" || rawTransport === "sse") {
+    return {
+      ok: false,
+      error: { kind: "invalid-server", name: rawName, reason: "unsupported-sse" },
     };
   }
   const enabled = entry.enabled !== false && entry.disabled !== true;

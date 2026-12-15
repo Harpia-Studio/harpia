@@ -198,4 +198,158 @@ describe("McpHealthCheck", () => {
       expect(result.error).toBe("Invalid MCP JSON-RPC response.");
     }),
   );
+
+  it.effect("ignores trailing SSE notifications when parsing MCP HTTP responses", () =>
+    Effect.gen(function* () {
+      const port = yield* Effect.promise(
+        () =>
+          new Promise<number>((resolve, reject) => {
+            const server = NodeHttp.createServer((req, res) => {
+              const chunks: Buffer[] = [];
+              req.on("data", (chunk: Buffer) => {
+                chunks.push(chunk);
+              });
+              req.on("end", () => {
+                const raw = Buffer.concat(chunks).toString("utf8");
+                const payload = JSON.parse(raw) as { id?: number; method?: string };
+                if (payload.id === 1) {
+                  res.writeHead(200, { "content-type": "text/event-stream" });
+                  res.end(
+                    [
+                      "event: message",
+                      `data: ${JSON.stringify({
+                        jsonrpc: "2.0",
+                        id: 1,
+                        result: { serverInfo: { name: "sse-server", version: "2.0.0" } },
+                      })}`,
+                      "",
+                      "event: message",
+                      `data: ${JSON.stringify({
+                        jsonrpc: "2.0",
+                        method: "notifications/message",
+                        params: { level: "info", data: "initialized" },
+                      })}`,
+                      "",
+                    ].join("\n"),
+                  );
+                } else if (payload.id === 2) {
+                  res.writeHead(200, { "content-type": "text/event-stream" });
+                  res.end(
+                    [
+                      "event: message",
+                      `data: ${JSON.stringify({
+                        jsonrpc: "2.0",
+                        id: 2,
+                        result: { tools: [{ name: "search", description: "Search docs" }] },
+                      })}`,
+                      "",
+                      "event: message",
+                      `data: ${JSON.stringify({
+                        jsonrpc: "2.0",
+                        method: "notifications/progress",
+                        params: { progress: 1 },
+                      })}`,
+                      "",
+                    ].join("\n"),
+                  );
+                } else {
+                  res.writeHead(202);
+                  res.end();
+                }
+              });
+            });
+            server.on("error", reject);
+            server.listen(0, "127.0.0.1", () => {
+              serversToClose.push(server);
+              const addr = server.address();
+              if (addr && typeof addr === "object") {
+                resolve(addr.port);
+              } else {
+                reject(new Error("Failed to bind ephemeral port"));
+              }
+            });
+          }),
+      );
+
+      const result = yield* Effect.gen(function* () {
+        const health = yield* McpHealthCheck.McpHealthCheck;
+        return yield* health.probeServer({ name: "sse-http" });
+      }).pipe(
+        Effect.provide(
+          makeProbeLayer({
+            "sse-http": {
+              enabled: true,
+              transport: {
+                type: "http",
+                url: `http://127.0.0.1:${port}/mcp`,
+                headers: [],
+              },
+            },
+          }),
+        ),
+      );
+
+      expect(result.status).toBe("connected");
+      expect(result.serverInfo).toEqual({ name: "sse-server", version: "2.0.0" });
+      expect(result.tools).toEqual([{ name: "search", description: "Search docs" }]);
+    }),
+  );
+
+  it.effect("ignores stdio server-initiated requests colliding with client request IDs", () =>
+    Effect.gen(function* () {
+      const health = yield* McpHealthCheck.McpHealthCheck;
+      const result = yield* health.probeServer({ name: "server-req-stdio" });
+      expect(result.status).toBe("connected");
+      expect(result.serverInfo).toEqual({ name: "stdio-req-server", version: "3.0.0" });
+      expect(result.tools).toEqual([{ name: "echo" }]);
+    }).pipe(
+      Effect.provide(
+        makeProbeLayer({
+          "server-req-stdio": {
+            enabled: true,
+            transport: {
+              type: "stdio",
+              command: process.execPath,
+              args: [
+                "-e",
+                `
+                  const readline = require("node:readline");
+                  const rl = readline.createInterface({ input: process.stdin });
+                  rl.on("line", (line) => {
+                    const msg = JSON.parse(line);
+                    if (msg.id === 1) {
+                      process.stdout.write(JSON.stringify({
+                        jsonrpc: "2.0",
+                        id: 1,
+                        method: "roots/list",
+                        params: {}
+                      }) + "\\n");
+                      process.stdout.write(JSON.stringify({
+                        jsonrpc: "2.0",
+                        id: 1,
+                        result: { serverInfo: { name: "stdio-req-server", version: "3.0.0" } }
+                      }) + "\\n");
+                    } else if (msg.id === 2) {
+                      process.stdout.write(JSON.stringify({
+                        jsonrpc: "2.0",
+                        id: 2,
+                        method: "ping",
+                        params: {}
+                      }) + "\\n");
+                      process.stdout.write(JSON.stringify({
+                        jsonrpc: "2.0",
+                        id: 2,
+                        result: { tools: [{ name: "echo" }] }
+                      }) + "\\n");
+                    }
+                  });
+                `,
+              ],
+              env: [],
+            },
+          },
+        }),
+      ),
+    ),
+  );
 });

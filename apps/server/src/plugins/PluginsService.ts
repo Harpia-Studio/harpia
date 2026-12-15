@@ -202,6 +202,14 @@ function tryRealpath(target: string): string | undefined {
   }
 }
 
+function tryIsFile(target: string): boolean {
+  try {
+    return NodeFS.statSync(target).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function safeRemoveDir(dir: string, expectedParent: string): void {
   if (!isStrictSubdir(dir, expectedParent)) return;
   try {
@@ -362,9 +370,43 @@ const make = Effect.gen(function* () {
     NodeFS.renameSync(tmp, registryPath);
   };
 
-  const linkSkillToAgents = (skillName: string, skillSourceDir: string) => {
+  const isTargetInsideAllowedRoots = (
+    targetPath: string,
+    allowedRoots: ReadonlyArray<string>,
+  ): boolean => {
+    const resolvedTarget = NodePath.resolve(targetPath);
+    const realTarget = tryRealpath(resolvedTarget);
+    return allowedRoots.some((root) => {
+      const resolvedRoot = NodePath.resolve(root);
+      if (isInsideDir(resolvedTarget, resolvedRoot)) return true;
+      if (realTarget === undefined) return false;
+      const realRoot = tryRealpath(resolvedRoot) ?? resolvedRoot;
+      return isInsideDir(realTarget, realRoot) || isInsideDir(realTarget, resolvedRoot);
+    });
+  };
+
+  const findManagedSkill = (
+    registry: PluginsRegistry,
+    nameOrSlug: string,
+  ): StoredManagedSkill | undefined => {
+    const slug = sanitizeSlug(nameOrSlug);
+    const direct = registry.managedSkills.find((s) => s.name === nameOrSlug || s.name === slug);
+    if (direct) return direct;
+    const lower = nameOrSlug.toLowerCase();
+    return registry.managedSkills.find(
+      (s) =>
+        readSkillFromDir(NodePath.join(managedSkillsDir, s.name))?.name.toLowerCase() === lower,
+    );
+  };
+
+  const linkSkillToAgents = (
+    skillName: string,
+    skillSourceDir: string,
+    allowedRoots: ReadonlyArray<string> = [pluginsRoot],
+  ) => {
     if (!isSafePathSegment(skillName)) return;
     const resolvedSource = NodePath.resolve(skillSourceDir);
+    const realSource = tryRealpath(resolvedSource);
     const linkType = platform === "win32" ? "junction" : "dir";
     for (const target of agentSkillDirs()) {
       try {
@@ -387,8 +429,14 @@ const make = Effect.gen(function* () {
             NodeFS.readlinkSync(linkPath),
           );
           const targetExists = NodeFS.existsSync(linkPath);
-          if (existingTarget === resolvedSource && targetExists) continue;
-          if (isInsideDir(existingTarget, pluginsRoot) || !targetExists) {
+          const realExistingTarget = targetExists ? tryRealpath(existingTarget) : undefined;
+          const sameTarget =
+            existingTarget === resolvedSource ||
+            (realExistingTarget !== undefined &&
+              realSource !== undefined &&
+              realExistingTarget === realSource);
+          if (sameTarget && targetExists) continue;
+          if (!targetExists || isTargetInsideAllowedRoots(existingTarget, allowedRoots)) {
             NodeFS.unlinkSync(linkPath);
           } else {
             continue;
@@ -416,7 +464,7 @@ const make = Effect.gen(function* () {
           NodePath.dirname(linkPath),
           NodeFS.readlinkSync(linkPath),
         );
-        if (allowedRoots.some((root) => isInsideDir(resolvedTarget, root))) {
+        if (isTargetInsideAllowedRoots(resolvedTarget, allowedRoots)) {
           NodeFS.unlinkSync(linkPath);
         }
       } catch {
@@ -523,7 +571,14 @@ const make = Effect.gen(function* () {
     readonly discoveredSkills: ReadonlyArray<PluginSkillEntry>;
   } => {
     const knownDirs = new Set(registry.sources.map((s) => NodePath.resolve(s.localDir)));
-    const managedSkillNames = new Set(registry.managedSkills.map((s) => s.name.toLowerCase()));
+    const managedSkillNames = new Set<string>();
+    for (const s of registry.managedSkills) {
+      managedSkillNames.add(s.name.toLowerCase());
+      const frontmatterName = readSkillFromDir(NodePath.join(managedSkillsDir, s.name))?.name;
+      if (frontmatterName !== undefined) {
+        managedSkillNames.add(frontmatterName.toLowerCase());
+      }
+    }
     const pluginSkillNames = new Set<string>();
     for (const installed of registry.installedPlugins) {
       for (const skill of installed.linkedSkills) {
@@ -753,11 +808,13 @@ const make = Effect.gen(function* () {
 
       yield* Effect.tryPromise({
         try: () => runGit(["clone", "--depth", "1", "--", parsed.cloneUrl, destDir]),
-        catch: (cause) =>
-          new PluginsServiceError({
+        catch: (cause) => {
+          safeRemoveDir(destDir, sourcesDir);
+          return new PluginsServiceError({
             message: `Failed to clone "${parsed.displayName}". Check the URL and your Git access.`,
             cause,
-          }),
+          });
+        },
       });
 
       const commitSha = yield* Effect.tryPromise({
@@ -897,7 +954,7 @@ const make = Effect.gen(function* () {
           }
           if (installed.enabled) {
             for (const skill of plugin.skills) {
-              linkSkillToAgents(skill.name, skill.path);
+              linkSkillToAgents(skill.name, skill.path, [pluginsRoot, source.localDir]);
             }
           }
           updatedInstalled.push({
@@ -993,7 +1050,7 @@ const make = Effect.gen(function* () {
 
         const skillNames: string[] = [];
         for (const skill of plugin.skills) {
-          linkSkillToAgents(skill.name, skill.path);
+          linkSkillToAgents(skill.name, skill.path, [pluginsRoot, source.localDir]);
           skillNames.push(skill.name);
         }
 
@@ -1099,7 +1156,7 @@ const make = Effect.gen(function* () {
         const skillNames = plugin.skills.map((s) => s.name);
         if (input.enabled) {
           for (const skill of plugin.skills) {
-            linkSkillToAgents(skill.name, skill.path);
+            linkSkillToAgents(skill.name, skill.path, [pluginsRoot, source.localDir]);
           }
           yield* setDisabledSkills(skillNames, false);
         } else {
@@ -1167,14 +1224,14 @@ const make = Effect.gen(function* () {
           const markdown = formatSkillMarkdown(slug, description, body);
           NodeFS.writeFileSync(skillFile, markdown, "utf8");
           linkSkillToAgents(slug, destDir);
-          yield* setDisabledSkills([slug], false);
+          const brief = readSkillFromDir(destDir);
+          yield* setDisabledSkills([slug, ...(brief ? [brief.name] : [])], false);
 
           const nextManaged: StoredManagedSkill[] = [
             ...registry.managedSkills.filter((s) => s.name !== slug),
             { name: slug, enabled: true, createdAt: nowIso },
           ];
           saveRegistry({ ...registry, managedSkills: nextManaged });
-          const brief = readSkillFromDir(destDir);
           return {
             name: brief?.name ?? slug,
             ...(brief?.description === undefined ? {} : { description: brief.description }),
@@ -1241,14 +1298,14 @@ const make = Effect.gen(function* () {
             });
           }
           linkSkillToAgents(slug, destDir);
-          yield* setDisabledSkills([slug], false);
+          const installedBrief = readSkillFromDir(destDir);
+          yield* setDisabledSkills([slug, ...(installedBrief ? [installedBrief.name] : [])], false);
 
           const nextManaged: StoredManagedSkill[] = [
             ...registry.managedSkills.filter((s) => s.name !== slug),
             { name: slug, enabled: true, createdAt: nowIso },
           ];
           saveRegistry({ ...registry, managedSkills: nextManaged });
-          const installedBrief = readSkillFromDir(destDir);
           return {
             name: installedBrief?.name ?? slug,
             ...(installedBrief?.description === undefined
@@ -1299,14 +1356,14 @@ const make = Effect.gen(function* () {
         NodeFS.mkdirSync(destDir, { recursive: true });
         NodeFS.writeFileSync(skillFile, markdown, "utf8");
         linkSkillToAgents(slug, destDir);
-        yield* setDisabledSkills([slug], false);
+        const installedBrief = readSkillFromDir(destDir);
+        yield* setDisabledSkills([slug, ...(installedBrief ? [installedBrief.name] : [])], false);
 
         const nextManaged: StoredManagedSkill[] = [
           ...registry.managedSkills.filter((s) => s.name !== slug),
           { name: slug, enabled: true, createdAt: nowIso },
         ];
         saveRegistry({ ...registry, managedSkills: nextManaged });
-        const installedBrief = readSkillFromDir(destDir);
         return {
           name: installedBrief?.name ?? slug,
           ...(installedBrief?.description === undefined
@@ -1328,14 +1385,13 @@ const make = Effect.gen(function* () {
     const entry = yield* mutex.withPermit(
       Effect.gen(function* () {
         const registry = loadRegistry();
-        const slug = sanitizeSlug(input.name);
-        const managed = registry.managedSkills.find((s) => s.name === slug);
+        const managed = findManagedSkill(registry, input.name);
         if (!managed) {
           return yield* new PluginsServiceError({
             message: "Only Harpia-managed standalone skills can be edited directly.",
           });
         }
-        const destDir = NodePath.join(managedSkillsDir, slug);
+        const destDir = NodePath.join(managedSkillsDir, managed.name);
         const skillFile = NodePath.join(destDir, "SKILL.md");
         if (
           !isStrictSubdir(destDir, managedSkillsDir) ||
@@ -1347,7 +1403,7 @@ const make = Effect.gen(function* () {
         NodeFS.writeFileSync(skillFile, input.content, "utf8");
         const brief = readSkillFromDir(destDir);
         return {
-          name: brief?.name ?? slug,
+          name: brief?.name ?? managed.name,
           ...(brief?.description === undefined ? {} : { description: brief.description }),
           path: destDir,
           enabled: managed.enabled,
@@ -1367,21 +1423,21 @@ const make = Effect.gen(function* () {
     const result = yield* mutex.withPermit(
       Effect.gen(function* () {
         const registry = loadRegistry();
-        const slug = sanitizeSlug(input.name);
-        const managed = registry.managedSkills.find((s) => s.name === slug);
+        const managed = findManagedSkill(registry, input.name);
         if (!managed) {
           return { removed: false } satisfies PluginsRemovedResult;
         }
-        unlinkSkillFromAgents(slug, [pluginsRoot]);
-        const destDir = NodePath.join(managedSkillsDir, slug);
+        const destDir = NodePath.join(managedSkillsDir, managed.name);
+        const brief = readSkillFromDir(destDir);
+        unlinkSkillFromAgents(managed.name, [pluginsRoot]);
         if (isStrictSubdir(destDir, managedSkillsDir)) {
           NodeFS.rmSync(destDir, { recursive: true, force: true });
         }
         saveRegistry({
           ...registry,
-          managedSkills: registry.managedSkills.filter((s) => s.name !== slug),
+          managedSkills: registry.managedSkills.filter((s) => s.name !== managed.name),
         });
-        yield* setDisabledSkills([slug, input.name], false);
+        yield* setDisabledSkills([managed.name, ...(brief ? [brief.name] : []), input.name], false);
         return { removed: true } satisfies PluginsRemovedResult;
       }),
     );
@@ -1397,12 +1453,12 @@ const make = Effect.gen(function* () {
     const result = yield* mutex.withPermit(
       Effect.gen(function* () {
         const registry = loadRegistry();
-        const slug = sanitizeSlug(input.name);
-        const managed = registry.managedSkills.find(
-          (s) => s.name === input.name || s.name === slug,
-        );
+        const managed = findManagedSkill(registry, input.name);
+        let disabledSkillNames: ReadonlyArray<string> = [input.name];
         if (managed) {
           const destDir = NodePath.join(managedSkillsDir, managed.name);
+          const brief = readSkillFromDir(destDir);
+          disabledSkillNames = [managed.name, ...(brief ? [brief.name] : []), input.name];
           if (input.enabled) {
             linkSkillToAgents(managed.name, destDir);
           } else {
@@ -1429,7 +1485,7 @@ const make = Effect.gen(function* () {
                 const plugin = scanned.plugins.find((p) => p.name === installed.pluginName);
                 const skill = plugin?.skills.find((s) => s.name.toLowerCase() === targetLower);
                 if (skill) {
-                  linkSkillToAgents(skill.name, skill.path);
+                  linkSkillToAgents(skill.name, skill.path, [pluginsRoot, source.localDir]);
                 }
               }
             } else {
@@ -1438,7 +1494,7 @@ const make = Effect.gen(function* () {
             break;
           }
         }
-        yield* setDisabledSkills([input.name], !input.enabled);
+        yield* setDisabledSkills(disabledSkillNames, !input.enabled);
         return { name: input.name, enabled: input.enabled } satisfies PluginsToggleSkillResult;
       }),
     );
@@ -1523,18 +1579,24 @@ const make = Effect.gen(function* () {
       const resolved = NodePath.resolve(expandTilde(input.path, home));
       if (NodeFS.existsSync(resolved)) {
         const real = tryRealpath(resolved);
-        const matchedRoot =
-          real === undefined ? undefined : realAllowedRoots.find((root) => isInsideDir(real, root));
-        if (real !== undefined && matchedRoot !== undefined) {
-          candidateDir = real;
-          candidateAllowedRoot = matchedRoot;
+        if (real !== undefined) {
+          const dir =
+            NodePath.basename(real) === "SKILL.md" && tryIsFile(real)
+              ? NodePath.dirname(real)
+              : real;
+          const matchedRoot = realAllowedRoots.find((root) => isInsideDir(dir, root));
+          if (matchedRoot !== undefined) {
+            candidateDir = dir;
+            candidateAllowedRoot = matchedRoot;
+          }
         }
       }
     }
 
     if (!candidateDir) {
-      const slug = sanitizeSlug(input.name);
-      const managedCandidate = NodePath.join(managedSkillsDir, slug);
+      const managed = findManagedSkill(registry, input.name);
+      const managedSlug = managed?.name ?? sanitizeSlug(input.name);
+      const managedCandidate = NodePath.join(managedSkillsDir, managedSlug);
       if (
         isStrictSubdir(managedCandidate, managedSkillsDir) &&
         NodeFS.existsSync(NodePath.join(managedCandidate, "SKILL.md"))

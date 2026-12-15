@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
+import { REFERENCE } from "./mcpEnvironmentReferences.ts";
 
 const PROBE_TIMEOUT_MS = 10_000;
 const SIGKILL_ESCALATION_MS = 1_500;
@@ -43,10 +44,49 @@ function trimError(text: string): string {
 }
 
 function expandEnvRefs(value: string, env: NodeJS.ProcessEnv): string {
-  return value.replace(/\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, name: string) => {
+  return value.replace(REFERENCE, (match, name: string, fallback: string | undefined) => {
     const resolved = env[name];
+    if (fallback !== undefined) {
+      return resolved === undefined || resolved === "" ? fallback : resolved;
+    }
     return resolved === undefined ? match : resolved;
   });
+}
+
+function expandTransportEnvRefs(
+  transport: McpServerTransport,
+  env: NodeJS.ProcessEnv,
+): McpServerTransport {
+  const expand = (value: string) => expandEnvRefs(value, env);
+  if (transport.type === "stdio") {
+    return {
+      ...transport,
+      command: expand(transport.command),
+      args: transport.args.map(expand),
+      env: transport.env.map((v) => ({ ...v, value: expand(v.value) })),
+    };
+  }
+  return {
+    ...transport,
+    url: expand(transport.url),
+    headers: transport.headers.map((v) => ({ ...v, value: expand(v.value) })),
+    ...(transport.oauth === undefined
+      ? {}
+      : {
+          oauth: {
+            ...transport.oauth,
+            clientId: expand(transport.oauth.clientId),
+            ...(transport.oauth.clientSecret === undefined
+              ? {}
+              : {
+                  clientSecret: {
+                    ...transport.oauth.clientSecret,
+                    value: expand(transport.oauth.clientSecret.value),
+                  },
+                }),
+          },
+        }),
+  };
 }
 
 function extractTools(result: unknown): ReadonlyArray<McpProbeTool> {
@@ -78,7 +118,11 @@ function extractServerInfo(
   return version === undefined ? { name: info.name.trim() } : { name: info.name.trim(), version };
 }
 
-function parseRpcPayload(contentType: string, body: string): JsonRpcResponse | undefined {
+function parseRpcPayload(
+  contentType: string,
+  body: string,
+  expectedId?: number | string,
+): JsonRpcResponse | undefined {
   const trimmed = body.trim();
   if (trimmed.length === 0) return undefined;
   if (
@@ -87,6 +131,7 @@ function parseRpcPayload(contentType: string, body: string): JsonRpcResponse | u
     trimmed.startsWith("data:")
   ) {
     const lines = trimmed.split(/\r?\n/);
+    let fallback: JsonRpcResponse | undefined;
     for (let i = lines.length - 1; i >= 0; i -= 1) {
       const line = lines[i]!;
       if (!line.startsWith("data:")) continue;
@@ -94,12 +139,18 @@ function parseRpcPayload(contentType: string, body: string): JsonRpcResponse | u
       if (data.length === 0) continue;
       try {
         const parsed: unknown = JSON.parse(data);
-        if (isRecord(parsed)) return parsed as JsonRpcResponse;
+        if (!isRecord(parsed)) continue;
+        if (!("result" in parsed || "error" in parsed)) continue;
+        const response = parsed as JsonRpcResponse;
+        if (expectedId !== undefined && response.id === expectedId) {
+          return response;
+        }
+        fallback ??= response;
       } catch {
         // Keep scanning earlier SSE frames.
       }
     }
-    return undefined;
+    return fallback;
   }
   try {
     const parsed: unknown = JSON.parse(trimmed);
@@ -190,7 +241,7 @@ async function probeStdio(
   const rawVars = mcpServerVariableRecord(transport.env);
   const childEnv: NodeJS.ProcessEnv = { ...process.env };
   for (const [key, value] of Object.entries(rawVars)) {
-    childEnv[key] = expandEnvRefs(value, process.env);
+    childEnv[key] = value;
   }
 
   return await new Promise((resolve) => {
@@ -272,7 +323,7 @@ async function probeStdio(
       });
     });
 
-    child.on("exit", (code, signal) => {
+    child.on("close", (code, signal) => {
       if (settled) return;
       const detail = trimError(stderrBuf);
       const reason =
@@ -314,7 +365,8 @@ async function probeStdio(
           continue;
         }
 
-        if (msg.id === 1 && !initialized) {
+        const isRpcResponse = !("method" in msg) && ("result" in msg || "error" in msg);
+        if (isRpcResponse && msg.id === 1 && !initialized) {
           if (msg.error) {
             finish({
               status: "error",
@@ -333,7 +385,7 @@ async function probeStdio(
             params: {},
           });
           writeLine(`${notify}\n${listReq}\n`);
-        } else if (msg.id === 2) {
+        } else if (isRpcResponse && initialized && msg.id === 2) {
           const tools = msg.error ? [] : extractTools(msg.result);
           finish({
             status: "connected",
@@ -384,7 +436,7 @@ async function probeHttp(
   };
   for (const [key, value] of Object.entries(rawHeaders)) {
     if (bearerToken !== undefined && key.toLowerCase() === "authorization") continue;
-    headers[key] = expandEnvRefs(value, process.env);
+    headers[key] = value;
   }
   if (bearerToken !== undefined) {
     headers.authorization = `Bearer ${bearerToken}`;
@@ -431,7 +483,11 @@ async function probeHttp(
 
     const sessionId = initResponse.headers.get("mcp-session-id");
     const initBody = await readBoundedText(initResponse, MAX_BODY_BYTES);
-    const initPayload = parseRpcPayload(initResponse.headers.get("content-type") ?? "", initBody);
+    const initPayload = parseRpcPayload(
+      initResponse.headers.get("content-type") ?? "",
+      initBody,
+      1,
+    );
     if (initPayload?.error) {
       return {
         status: "error",
@@ -489,6 +545,7 @@ async function probeHttp(
         const listPayload = parseRpcPayload(
           listResponse.headers.get("content-type") ?? "",
           listBody,
+          2,
         );
         if (listPayload && !listPayload.error) {
           tools = extractTools(listPayload.result);
@@ -559,11 +616,12 @@ const make = Effect.gen(function* () {
     }
 
     const startedAt = yield* Clock.currentTimeMillis;
+    const expandedTransport = expandTransportEnvRefs(server.transport, process.env);
     const extraSecrets: Array<string | undefined> = [];
     let outcome: ProbeOutcome;
 
-    if (server.transport.type === "stdio") {
-      const stdioTransport = server.transport;
+    if (expandedTransport.type === "stdio") {
+      const stdioTransport = expandedTransport;
       outcome = yield* Effect.tryPromise({
         try: () => probeStdio(stdioTransport),
         catch: (cause) =>
@@ -573,7 +631,7 @@ const make = Effect.gen(function* () {
           }),
       });
     } else {
-      const httpTransport = server.transport;
+      const httpTransport = expandedTransport;
       const resolvedServer: ResolvedMcpServer = {
         name: McpServerName.make(input.name),
         transport: httpTransport,

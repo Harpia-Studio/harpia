@@ -51,7 +51,7 @@ export function PluginsSkillsSettingsPanel() {
   if (environment === null) {
     return (
       <SettingsPageContainer>
-        <SettingsSection id="plugins-skills" title={gt`Plugins & skills`}>
+        <SettingsSection id="plugins-and-skills" title={gt`Plugins & skills`}>
           {null}
         </SettingsSection>
       </SettingsPageContainer>
@@ -450,7 +450,7 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
   return (
     <SettingsPageContainer>
       <SettingsSection
-        id="plugins-skills-overview"
+        id="plugins-and-skills"
         title={gt`Plugins & skills`}
         description={
           <T>
