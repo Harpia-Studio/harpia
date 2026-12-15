@@ -133,9 +133,13 @@ function SidebarUsageIndicatorSettingsPreview({
   const nowMinute = useNowMinute();
 
   const accounts = collectLimitAccounts(presentations);
-  const unavailableItems = buildSidebarUnavailableUsageProviders(presentations, accounts, messages);
   const now = Date.parse(`${nowMinute}:00.000Z`);
   const liveItems = buildSidebarUsageItemsFromAccounts(accounts, now, gt`now`, messages);
+  const unavailableItems = buildSidebarUnavailableUsageProviders(
+    presentations,
+    liveItems,
+    messages,
+  );
   const usingSampleData = liveItems.length === 0;
   const [samplePinnedIds, setSamplePinnedIds] = useState<readonly string[]>([
     "preview:claude",

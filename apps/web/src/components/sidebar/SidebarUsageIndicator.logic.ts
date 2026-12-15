@@ -87,10 +87,15 @@ export function compactWindowLabel(
   }
   if (window.id === "apiPercentUsed") return "API";
 
+  // Model-scoped Claude weekly buckets (e.g. seven_day_sonnet -> "Sonnet")
+  if (window.id.startsWith("seven_day_") && raw.length > 0 && !/^(?:week|7\s*-?\s*d)/i.test(raw)) {
+    return raw.length <= 7 ? raw : (raw.split(/\s+/)[0]?.slice(0, 7) ?? raw.slice(0, 7));
+  }
+
   // Check explicit duration / kind BEFORE falling back to primary/secondary IDs
   if (window.kind === "monthly" || /month|30\s*-?\s*d/.test(lower)) return `${prefix}30d`;
-  if (/24\s*-?\s*h|daily|\bday\b/.test(lower)) return `${prefix}24h`;
   if (window.kind === "weekly" || /week|7\s*-?\s*d/.test(lower)) return `${prefix}7d`;
+  if (/24\s*-?\s*h|\b1\s*-?\s*d(?:ay)?\b|\bdaily\b/.test(lower)) return `${prefix}24h`;
   if (window.kind === "session" || /5\s*-?\s*h|five\s*hour|session/.test(lower)) {
     return `${prefix}5h`;
   }
@@ -125,7 +130,18 @@ export function formatCompactReset(
 
 function shortProviderName(driver: ProviderDriverKind, displayName: string): string {
   const trimmed = displayName.trim();
-  if (trimmed.length > 0 && trimmed.length <= 8) return trimmed;
+  const defaultLabel = providerClients.get(driver)?.label;
+  const isDefaultName =
+    trimmed.length === 0 ||
+    trimmed.toLowerCase() === String(driver).toLowerCase() ||
+    (defaultLabel !== undefined && trimmed.toLowerCase() === defaultLabel.toLowerCase());
+
+  if (!isDefaultName) {
+    const atIndex = trimmed.indexOf("@");
+    if (atIndex > 0) return trimmed.slice(0, atIndex);
+    return trimmed;
+  }
+
   switch (driver) {
     case "claudeAgent":
       return "Claude";
@@ -142,9 +158,7 @@ function shortProviderName(driver: ProviderDriverKind, displayName: string): str
     case "pi":
       return "Pi";
     default:
-      return (trimmed || providerClients.get(driver)?.label || String(driver))
-        .split(/\s+/)[0]!
-        .slice(0, 8);
+      return (defaultLabel || String(driver)).split(/\s+/)[0]!.slice(0, 8);
   }
 }
 
@@ -169,11 +183,11 @@ export function selectDisplayWindows<
 >(windows: readonly T[]): readonly T[] {
   if (windows.length <= 2) return windows;
   const primary =
-    windows.find((w) => w.id === "primary") ??
+    windows.find((w) => w.id === "primary" || w.id === "five_hour") ??
     windows.find((w) => w.kind === "session" || /5\s*-?\s*h|session/i.test(w.label)) ??
     windows[0];
   const secondary =
-    windows.find((w) => w !== primary && w.id === "secondary") ??
+    windows.find((w) => w !== primary && (w.id === "secondary" || w.id === "seven_day")) ??
     windows.find(
       (w) => w !== primary && (w.kind === "weekly" || /week|7\s*-?\s*d/i.test(w.label)),
     ) ??
@@ -196,6 +210,7 @@ export function buildSidebarUsageItemsFromAccounts(
 
     const displayName =
       account.displayName?.trim() ||
+      account.email?.trim() ||
       providerClients.get(account.driver)?.label ||
       String(account.driver);
 
@@ -223,11 +238,11 @@ export function buildSidebarUsageItemsFromAccounts(
 
 export function buildSidebarUnavailableUsageProviders(
   presentations: LimitPresentations,
-  activeAccounts: readonly Pick<LimitAccount, "key" | "driver">[],
+  activeItems: readonly Pick<SidebarUsageProviderItem, "id" | "driver">[],
   resolve?: MessageResolver,
 ): readonly SidebarUnavailableUsageProvider[] {
-  const activeIds = new Set(activeAccounts.map((item) => item.key));
-  const activeDrivers = new Set(activeAccounts.map((item) => item.driver));
+  const activeIds = new Set(activeItems.map((item) => item.id));
+  const activeDrivers = new Set(activeItems.map((item) => item.driver));
   const seen = new Set<string>();
   const unavailable: SidebarUnavailableUsageProvider[] = [];
 
@@ -235,6 +250,12 @@ export function buildSidebarUnavailableUsageProviders(
     for (const provider of presentation.serverConfig?.providers ?? []) {
       if (!provider.enabled || !provider.installed || !isProviderAvailable(provider)) continue;
       if (!provider.usageLimits && !DRIVERS_WITH_USAGE_LIMITS.has(String(provider.driver))) {
+        continue;
+      }
+      if (
+        provider.auth.status === "unauthenticated" &&
+        provider.usageLimits?.needsUsageAccess !== true
+      ) {
         continue;
       }
       // Already represented with live windows (directly, merged across envs, or via hub)
@@ -248,9 +269,9 @@ export function buildSidebarUnavailableUsageProviders(
       ) {
         continue;
       }
-      // If a hub already provides live limits for this driver and this native probe failed, avoid duplicate noise
+      // If another environment or hub already provides live limits for this driver, avoid duplicate noise
       if (
-        provider.usageLimits?.unavailable?.reason === "probeFailed" &&
+        (!provider.usageLimits || provider.usageLimits.unavailable?.reason === "probeFailed") &&
         activeDrivers.has(provider.driver)
       ) {
         continue;

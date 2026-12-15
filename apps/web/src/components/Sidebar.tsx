@@ -3568,6 +3568,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       <SidebarFolderDrop>
         <SidebarChromeHeader isElectron={isElectron} />
         <CollabSidebarContent />
+        <SidebarUsageIndicator />
         <SidebarChromeFooter isElectron={isElectron} />
       </SidebarFolderDrop>
     );

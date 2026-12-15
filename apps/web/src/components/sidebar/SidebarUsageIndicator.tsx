@@ -13,6 +13,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useSidebarMobile } from "../ui/sidebar";
 import { usePaceMark } from "../usage/UsageLimits";
 import {
   buildSidebarUnavailableUsageProviders,
@@ -628,6 +629,7 @@ function SidebarUsageIndicatorContent() {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
   const mode = useClientSettings((settings) => settings.sidebarUsageIndicatorMode);
   const pinnedIds = useClientSettings((settings) => settings.sidebarUsageIndicatorPinnedIds);
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
@@ -635,13 +637,13 @@ function SidebarUsageIndicatorContent() {
   const nowMinute = useNowMinute();
 
   const accounts = collectLimitAccounts(presentations);
-  const unavailableItems = buildSidebarUnavailableUsageProviders(presentations, accounts, messages);
-  if (accounts.length === 0 && !unavailableItems.some((item) => item.needsUsageAccess)) {
+  const now = Date.parse(`${nowMinute}:00.000Z`);
+  const items = buildSidebarUsageItemsFromAccounts(accounts, now, gt`now`, messages);
+  const unavailableItems = buildSidebarUnavailableUsageProviders(presentations, items, messages);
+  if (items.length === 0 && !unavailableItems.some((item) => item.needsUsageAccess)) {
     return null;
   }
 
-  const now = Date.parse(`${nowMinute}:00.000Z`);
-  const items = buildSidebarUsageItemsFromAccounts(accounts, now, gt`now`, messages);
   const availableIds = items.map((item) => item.id);
 
   return (
@@ -665,6 +667,7 @@ function SidebarUsageIndicatorContent() {
         });
       }}
       onOpenUsage={() => {
+        if (isMobile) setOpenMobile(false);
         void navigate({ to: "/usage" });
       }}
     />

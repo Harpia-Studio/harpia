@@ -1,7 +1,16 @@
-import { ProviderDriverKind, type ServerProviderUsageWindow } from "@harpia/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderUsageWindow,
+} from "@harpia/contracts";
+import type { LimitAccount, LimitPresentations } from "@harpia/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildSidebarUnavailableUsageProviders,
+  buildSidebarUsageItemsFromAccounts,
   compactWindowLabel,
   formatCompactReset,
   nextPinnedUsageIds,
@@ -11,10 +20,13 @@ import {
   usageStatusTone,
 } from "./SidebarUsageIndicator.logic";
 
-function makeItem(id: string): SidebarUsageProviderItem {
+function makeItem(
+  id: string,
+  driver: ProviderDriverKind = ProviderDriverKind.make("claudeAgent"),
+): SidebarUsageProviderItem {
   return {
     id,
-    driver: ProviderDriverKind.make("claudeAgent"),
+    driver,
     displayName: id,
     shortName: id,
     color: "#d97757",
@@ -37,6 +49,26 @@ function makeWindow(
   };
 }
 
+function makeServerProvider(
+  overrides: Omit<Partial<ServerProvider>, "instanceId"> & {
+    readonly instanceId: string;
+    readonly driver: ProviderDriverKind;
+  },
+): ServerProvider {
+  return {
+    enabled: true,
+    installed: true,
+    status: "ready",
+    checkedAt: "2026-12-15T12:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    auth: { status: "authenticated" },
+    ...overrides,
+    instanceId: ProviderInstanceId.make(overrides.instanceId),
+  } as ServerProvider;
+}
+
 describe("SidebarUsageIndicator.logic", () => {
   it("defaults to the first 2 items when no pinned ids are saved", () => {
     const items = [makeItem("claude"), makeItem("codex"), makeItem("agy")];
@@ -51,7 +83,6 @@ describe("SidebarUsageIndicator.logic", () => {
     const cannotUnpinLast = nextPinnedUsageIds(afterUnpin, "claude", all);
     expect(cannotUnpinLast).toEqual(["claude"]);
 
-    // Duplicate stored IDs should deduplicate cleanly before toggling
     expect(nextPinnedUsageIds(["claude", "claude"], "claude", all)).toEqual(["claude"]);
   });
 
@@ -60,13 +91,17 @@ describe("SidebarUsageIndicator.logic", () => {
     expect(nextPinnedUsageIds(["claude", "codex"], "agy", all)).toEqual(["codex", "agy"]);
   });
 
-  it("normalizes compact window labels across Claude, Codex monthly, Antigravity pools, and Cursor", () => {
+  it("normalizes compact window labels across Claude, 7-day, daily, Codex monthly, Antigravity pools, and Cursor", () => {
     expect(compactWindowLabel({ id: "primary", kind: "session", label: "5-hour session" })).toBe(
       "5h",
     );
     expect(compactWindowLabel({ id: "secondary", kind: "weekly", label: "Weekly limit" })).toBe(
       "7d",
     );
+    expect(compactWindowLabel({ id: "secondary", kind: "weekly", label: "7-day" })).toBe("7d");
+    expect(compactWindowLabel({ id: "secondary", kind: "other", label: "7 day limit" })).toBe("7d");
+    expect(compactWindowLabel({ id: "daily", kind: "other", label: "Daily" })).toBe("24h");
+    expect(compactWindowLabel({ id: "daily", kind: "other", label: "24h" })).toBe("24h");
     expect(compactWindowLabel({ id: "primary", kind: "monthly", label: "Monthly" })).toBe("30d");
     expect(compactWindowLabel({ id: "gemini-5h", kind: "session", label: "Session" })).toBe("G 5h");
     expect(
@@ -82,12 +117,177 @@ describe("SidebarUsageIndicator.logic", () => {
       compactWindowLabel({ id: "apiPercentUsed", kind: "monthly", label: "Other Models" }),
     ).toBe("API");
 
+    expect(compactWindowLabel({ id: "seven_day_sonnet", kind: "weekly", label: "Sonnet" })).toBe(
+      "Sonnet",
+    );
+    expect(compactWindowLabel({ id: "seven_day", kind: "weekly", label: "Weekly" })).toBe("7d");
+
+    const claudePicked = selectDisplayWindows([
+      makeWindow("seven_day_sonnet", "Sonnet", undefined, "weekly"),
+      makeWindow("five_hour", "5h session", undefined, "session"),
+      makeWindow("seven_day", "Weekly", undefined, "weekly"),
+    ]);
+    expect(claudePicked.map((w) => w.id)).toEqual(["five_hour", "seven_day"]);
+
     const picked = selectDisplayWindows([
       makeWindow("extra", "Sonnet 7d", undefined, "weekly"),
       makeWindow("primary", "5-hour session", undefined, "session"),
       makeWindow("secondary", "Weekly", undefined, "weekly"),
     ]);
     expect(picked.map((w) => w.id)).toEqual(["primary", "secondary"]);
+  });
+
+  it("filters Cursor redundant totalPercentUsed and skips accounts requiring usage access", () => {
+    const now = Date.parse("2026-12-15T12:00:00.000Z");
+    const accounts: readonly LimitAccount[] = [
+      {
+        key: "env-1:cursor",
+        driver: ProviderDriverKind.make("cursor"),
+        displayName: "Cursor",
+        email: undefined,
+        plan: undefined,
+        accentColor: undefined,
+        environments: [],
+        sourceLabel: null,
+        redeem: null,
+        limits: {
+          checkedAt: "2026-12-15T12:00:00.000Z",
+          windows: [
+            makeWindow("totalPercentUsed", "Overall", undefined, "monthly"),
+            makeWindow("autoPercentUsed", "Cursor Models", undefined, "monthly"),
+            makeWindow("apiPercentUsed", "Other Models", undefined, "monthly"),
+          ],
+        },
+      },
+      {
+        key: "env-1:antigravity",
+        driver: ProviderDriverKind.make("antigravity"),
+        displayName: "Antigravity",
+        email: undefined,
+        plan: undefined,
+        accentColor: undefined,
+        environments: [],
+        sourceLabel: null,
+        redeem: null,
+        limits: {
+          checkedAt: "2026-12-15T12:00:00.000Z",
+          needsUsageAccess: true,
+          windows: [makeWindow("gemini-5h", "Session", undefined, "session")],
+        },
+      },
+    ];
+
+    const items = buildSidebarUsageItemsFromAccounts(accounts, now, "now");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.id).toBe("env-1:cursor");
+    expect(items[0]?.windows.map((w) => w.id)).toEqual(["autoPercentUsed", "apiPercentUsed"]);
+
+    // Hub accounts with displayName: null fall back to email so multiple accounts stay distinguishable
+    const hubItems = buildSidebarUsageItemsFromAccounts(
+      [
+        {
+          key: "env-1:hub:acc-1",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          displayName: null,
+          email: "work@example.com",
+          plan: "Max",
+          accentColor: undefined,
+          environments: [],
+          sourceLabel: "CLI Proxy",
+          redeem: null,
+          limits: {
+            checkedAt: "2026-12-15T12:00:00.000Z",
+            windows: [makeWindow("five_hour", "Session", undefined, "session")],
+          },
+        },
+        {
+          key: "env-1:custom-claude",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          displayName: "Claude Personal",
+          email: undefined,
+          plan: "Max",
+          accentColor: undefined,
+          environments: [],
+          sourceLabel: null,
+          redeem: null,
+          limits: {
+            checkedAt: "2026-12-15T12:00:00.000Z",
+            windows: [makeWindow("five_hour", "Session", undefined, "session")],
+          },
+        },
+      ],
+      now,
+      "now",
+    );
+    expect(hubItems[0]?.displayName).toBe("work@example.com");
+    expect(hubItems[0]?.shortName).toBe("work");
+    expect(hubItems[1]?.shortName).toBe("Claude Personal");
+  });
+
+  it("lists actionable unavailable providers while skipping unauthenticated, bare unsupported, and duplicate active drivers", () => {
+    const env1 = EnvironmentId.make("env-1");
+    const env2 = EnvironmentId.make("env-2");
+    const presentations: LimitPresentations = new Map([
+      [
+        env1,
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: {
+            providers: [
+              // Antigravity with needsUsageAccess + cached windows: must surface in unavailableItems
+              makeServerProvider({
+                instanceId: "antigravity",
+                driver: ProviderDriverKind.make("antigravity"),
+                displayName: "Antigravity",
+                usageLimits: {
+                  checkedAt: "2026-12-15T12:00:00.000Z",
+                  needsUsageAccess: true,
+                  windows: [makeWindow("gemini-5h", "Session")],
+                },
+              }),
+              // Unauthenticated CLI with no usageLimits: must be skipped
+              makeServerProvider({
+                instanceId: "opencode",
+                driver: ProviderDriverKind.make("opencode"),
+                auth: { status: "unauthenticated" },
+              }),
+              // Bare unsupported (API-key only, no message): must be skipped
+              makeServerProvider({
+                instanceId: "codex",
+                driver: ProviderDriverKind.make("codex"),
+                usageLimits: {
+                  checkedAt: "2026-12-15T12:00:00.000Z",
+                  windows: [],
+                  unavailable: { reason: "unsupported" },
+                },
+              }),
+            ],
+          },
+        },
+      ],
+      [
+        env2,
+        {
+          entry: { target: { label: "Remote" } },
+          serverConfig: {
+            providers: [
+              // Already active driver on another env/hub with no local usageLimits: must be skipped
+              makeServerProvider({
+                instanceId: "claude-remote",
+                driver: ProviderDriverKind.make("claudeAgent"),
+              }),
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const activeItems = [makeItem("env-1:claude", ProviderDriverKind.make("claudeAgent"))];
+    const unavailable = buildSidebarUnavailableUsageProviders(presentations, activeItems);
+
+    expect(unavailable).toHaveLength(1);
+    expect(unavailable[0]?.id).toBe("env-1:antigravity");
+    expect(unavailable[0]?.needsUsageAccess).toBe(true);
   });
 
   it("formats locale-safe compact reset countdowns for now, momentarily, minutes, hours, and days", () => {
