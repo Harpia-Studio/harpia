@@ -28,7 +28,13 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadIssueDetailPanel } from "./rightPanelSurfacePreload";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./threadDetailsPanelStyles";
+import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import {
+  THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+  THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_LABEL_CLASS,
+  THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
+} from "./threadDetailsPanelStyles";
 
 function SidebarLinkedTaskRow({
   link,
@@ -60,22 +66,28 @@ function SidebarLinkedTaskRow({
   const unlinkLabel = gt`Unlink ${{ key: link.displayKey }}`;
 
   return (
-    <div className="group/task-row relative flex items-start gap-1 rounded-md px-1 py-1 transition-colors hover:bg-accent/50">
+    <li
+      className={cn(
+        "group/task-row relative flex items-start rounded-lg py-1.5 transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.08]",
+        THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
+      )}
+    >
       <a
         href={link.url}
         target="_blank"
         rel="noopener noreferrer"
+        aria-label={gt`Issue ${{ key: link.displayKey }}: ${{ title }}`}
         onPointerEnter={preloadIssueDetailPanel}
         onFocus={preloadIssueDetailPanel}
         onClick={handleOpen}
-        className="flex min-w-0 flex-1 items-start gap-2 rounded-sm px-1 py-0.5 text-start focus-visible:outline-2 focus-visible:outline-ring"
+        className="flex min-w-0 flex-1 items-start gap-2.5 rounded-sm text-start focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <span className="mt-0.5 shrink-0">
+        <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center">
           <TaskStageIcon stage={stage} color={detail?.state.color} />
         </span>
         <div className="min-w-0 flex-1">
           <div
-            className="line-clamp-2 text-xs leading-4.5 font-medium text-foreground"
+            className="line-clamp-2 text-sm leading-4.5 font-medium text-foreground/80 group-hover/task-row:text-foreground"
             dir={textDirection(title)}
           >
             {title}
@@ -102,24 +114,28 @@ function SidebarLinkedTaskRow({
           </div>
         </div>
       </a>
-      <SharedTooltipTrigger
-        render={
-          <button
-            type="button"
-            disabled={unlinking}
-            aria-label={unlinkLabel}
-            onClick={(event) => {
-              event.stopPropagation();
-              onUnlink(link);
-            }}
-            className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/task-row:opacity-100 disabled:opacity-40"
-          />
-        }
-        label={unlinkLabel}
-      >
-        <XIcon className="size-3" />
-      </SharedTooltipTrigger>
-    </div>
+      <span className="-me-1 shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover/task-row:opacity-100">
+        <SharedTooltipTrigger
+          render={
+            <ThreadDetailsControl
+              size="icon-xs"
+              variant="ghost"
+              part="icon"
+              tone="muted"
+              disabled={unlinking}
+              aria-label={unlinkLabel}
+              onClick={(event) => {
+                event.stopPropagation();
+                onUnlink(link);
+              }}
+            />
+          }
+          label={unlinkLabel}
+        >
+          <XIcon className="size-3" />
+        </SharedTooltipTrigger>
+      </span>
+    </li>
   );
 }
 
@@ -295,23 +311,26 @@ export function ThreadDetailsIssuesSection({
       <PopoverTrigger
         render={
           links.length === 0 ? (
-            <ThreadDetailsControl part="primary" />
+            <ThreadDetailsControl size="sm" variant="ghost" part="row" />
           ) : (
-            <button
-              type="button"
+            <ThreadDetailsControl
+              size="icon-xs"
+              variant="ghost"
+              part="icon"
               aria-label={gt`Link tasks`}
-              className="flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             />
           )
         }
       >
         {links.length === 0 ? (
           <>
-            <Link2Icon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-            <span className="min-w-0 flex-1 truncate text-start">
+            <Link2Icon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+            <span
+              className={cn("min-w-0 flex-1 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}
+            >
               <T>Link Linear / Issue</T>
             </span>
-            <PlusIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            <PlusIcon aria-hidden className={THREAD_DETAILS_PANEL_CHEVRON_CLASS} />
           </>
         ) : (
           <PlusIcon className="size-3.5" />
@@ -449,24 +468,26 @@ export function ThreadDetailsIssuesSection({
   ) : null;
 
   if (links.length === 0) {
-    return <div className="px-1 py-0.5">{pickerPopover}</div>;
+    return (
+      <ThreadDetailsSection
+        headingId="thread-details-issues-heading"
+        title={gt`Tasks`}
+        showHeading={false}
+        separated={false}
+      >
+        {pickerPopover}
+      </ThreadDetailsSection>
+    );
   }
 
   return (
-    <div className="flex flex-col gap-0.5 px-1 py-1">
-      <div className="flex items-center justify-between px-2 py-0.5">
-        <span className="flex items-center gap-1.5 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
-          <Link2Icon className="size-3" />
-          <span>
-            <T>Tasks</T>
-          </span>
-          <span className="rounded-full bg-muted px-1.5 py-px font-mono text-3xs text-foreground/80">
-            {links.length}
-          </span>
-        </span>
-        {pickerPopover}
-      </div>
-      <div className="flex flex-col">
+    <ThreadDetailsSection
+      headingId="thread-details-issues-heading"
+      title={gt`Tasks`}
+      separated={false}
+      actions={pickerPopover}
+    >
+      <ul className="m-0 flex list-none flex-col p-0">
         {links.map((link) => (
           <SidebarLinkedTaskRow
             key={threadIssueKeyOf(link)}
@@ -476,7 +497,7 @@ export function ThreadDetailsIssuesSection({
             onUnlink={(item) => void handleUnlink(item)}
           />
         ))}
-      </div>
-    </div>
+      </ul>
+    </ThreadDetailsSection>
   );
 }
