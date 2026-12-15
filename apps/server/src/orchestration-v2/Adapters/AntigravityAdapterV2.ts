@@ -75,9 +75,12 @@ import {
 import { makeAntigravitySwarmEnricher } from "../../provider/acp/AntigravitySwarm.ts";
 import {
   buildAntigravityWorkflowSnapshot,
+  detectWorkflowLogTerminalState,
+  discoverAntigravityWorkflowLogPath,
   extractAntigravityWorkflowRawOutputText,
   extractAntigravityWorkflowStepIndex,
   extractDeclaredWorkflowPhases,
+  isAntigravityBackgroundWorkflowText,
   isAntigravityWorkflowUpdate,
   readAntigravityWorkflowLogTail,
   resolveAntigravityWorkflowLogPath,
@@ -371,16 +374,27 @@ export function makeAntigravityAcpAdapterFlavor(
         readonly callId: string;
         readonly sessionId: string;
         readonly startedAt: string;
+        readonly startedAtMs: number;
         description: string;
         stepIndex?: number | undefined;
         declaredPhases: Array<string>;
         logPath?: string | undefined;
         lastLogContent?: string | undefined;
         lastRawOutputText?: string | undefined;
+        backgrounded?: boolean | undefined;
         watcher?: AntigravityWorkflowLogWatcherHandle | undefined;
       }
 
       const trackedWorkflows = new Map<string, TrackedWorkflow>();
+      const claimedLogPathsForSession = (sessionId: string, excludeKey: string): Set<string> => {
+        const claimed = new Set<string>();
+        for (const [key, entry] of trackedWorkflows) {
+          if (key !== excludeKey && entry.sessionId === sessionId && entry.logPath !== undefined) {
+            claimed.add(entry.logPath);
+          }
+        }
+        return claimed;
+      };
       const artifacts = makeAntigravityArtifactEnricher();
       let currentSessionId: string | undefined = input.resumeSessionId;
       let loadingSessionId: string | null = null;
@@ -450,6 +464,7 @@ export function makeAntigravityAcpAdapterFlavor(
             callId: update.toolCallId,
             sessionId: notification.sessionId,
             startedAt: DateTime.formatIso(DateTime.makeUnsafe(startedAtMs)),
+            startedAtMs,
             description: initialDescription,
             declaredPhases: [],
           };
@@ -489,68 +504,106 @@ export function makeAntigravityAcpAdapterFlavor(
             update.rawInput,
             update.rawOutput,
             update._meta,
+            update.content,
           );
         if (stepIndex !== undefined) {
           tracked.stepIndex = stepIndex;
         }
 
-        const logPath =
+        const isFailedOrCancelled = isFailedOrCancelledToolStatus(update.status);
+        const isCompletedStatus = update.status === "completed";
+        const isTerminal = isCompletedStatus || isFailedOrCancelled;
+
+        let logPath =
           tracked.logPath ??
           resolveAntigravityWorkflowLogPath(
             update.rawOutput,
             antigravityDataDir,
             notification.sessionId,
             tracked.stepIndex,
+            update.content,
           );
+        if (logPath === undefined && isTerminal && antigravityDataDir !== undefined) {
+          logPath = yield* Effect.promise(() =>
+            discoverAntigravityWorkflowLogPath({
+              dataDir: antigravityDataDir,
+              conversationId: notification.sessionId,
+              startedAtMs: tracked.startedAtMs,
+              claimedPaths: claimedLogPathsForSession(notification.sessionId, workflowKey),
+            }),
+          );
+        }
         if (logPath !== undefined) {
           tracked.logPath = logPath;
         }
 
-        const rawOutputText = extractAntigravityWorkflowRawOutputText(update.rawOutput);
+        const rawOutputText = extractAntigravityWorkflowRawOutputText(
+          update.rawOutput,
+          update.content,
+        );
         if (rawOutputText.length > 0) {
           tracked.lastRawOutputText = rawOutputText;
         }
 
-        const isTerminal = isTerminalToolStatus(update.status);
         let logContent: string | undefined;
+        if (isTerminal && logPath !== undefined) {
+          logContent = yield* readAntigravityWorkflowLogTail(
+            logPath,
+            antigravityDataDir,
+            notification.sessionId,
+          );
+          if (logContent !== undefined) {
+            tracked.lastLogContent = logContent;
+          }
+        }
 
-        if (isTerminal) {
+        const isBackgroundText =
+          rawOutputText.length > 0 && isAntigravityBackgroundWorkflowText(rawOutputText);
+        const terminalCheckText = logContent ?? tracked.lastLogContent ?? rawOutputText;
+        const terminalFromLog =
+          terminalCheckText.length > 0
+            ? detectWorkflowLogTerminalState(terminalCheckText)
+            : { isCompleted: false, isFailed: false };
+
+        const keepRunningInBackground =
+          isCompletedStatus &&
+          !terminalFromLog.isCompleted &&
+          !terminalFromLog.isFailed &&
+          (isBackgroundText || antigravityDataDir !== undefined);
+        if (keepRunningInBackground) {
+          tracked.backgrounded = true;
+        }
+
+        const shouldFinalize = isFailedOrCancelled || (isTerminal && !keepRunningInBackground);
+
+        if (shouldFinalize) {
           if (tracked.watcher !== undefined) {
             yield* tracked.watcher.stop.pipe(Effect.ignore);
             tracked.watcher = undefined;
           }
           trackedWorkflows.delete(workflowKey);
-          if (logPath !== undefined) {
-            logContent = yield* readAntigravityWorkflowLogTail(
-              logPath,
-              antigravityDataDir,
-              notification.sessionId,
-            );
-            if (logContent !== undefined) {
-              tracked.lastLogContent = logContent;
-            }
-          }
         }
 
         const effectiveLogContent =
           logContent ?? tracked.lastLogContent ?? tracked.lastRawOutputText;
         const nowMs = yield* Clock.currentTimeMillis;
         const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
-        const durationSeconds = isTerminal
+        const durationSeconds = shouldFinalize
           ? Math.max(0, (nowMs - Date.parse(tracked.startedAt)) / 1000)
           : undefined;
         const snapshot = buildAntigravityWorkflowSnapshot({
           toolCall: {
             toolCallId: update.toolCallId,
             title: tracked.description,
-            ...(update.status === "completed"
-              ? { status: "completed" as const }
-              : isFailedOrCancelledToolStatus(update.status)
-                ? { status: "failed" as const }
+            ...(isFailedOrCancelled
+              ? { status: "failed" as const }
+              : shouldFinalize && isCompletedStatus
+                ? { status: "completed" as const }
                 : { status: "inProgress" as const }),
             data: {
               ...(update.rawInput !== undefined ? { rawInput: update.rawInput } : {}),
               ...(update.rawOutput !== undefined ? { rawOutput: update.rawOutput } : {}),
+              ...(update.content !== undefined ? { content: update.content } : {}),
               ...(update._meta !== undefined ? { meta: update._meta } : {}),
             },
           },
@@ -560,22 +613,28 @@ export function makeAntigravityAcpAdapterFlavor(
           declaredPhases: tracked.declaredPhases,
           ...(logPath !== undefined ? { logPath } : {}),
           startedAt: tracked.startedAt,
-          ...(isTerminal ? { settledAt: nowIso } : {}),
+          ...(shouldFinalize ? { settledAt: nowIso } : {}),
           ...(durationSeconds !== undefined && Number.isFinite(durationSeconds)
             ? { durationSeconds }
             : {}),
         });
 
-        if (
-          !isTerminal &&
-          logPath !== undefined &&
-          antigravityDataDir !== undefined &&
-          tracked.watcher === undefined
-        ) {
+        if (!shouldFinalize && antigravityDataDir !== undefined && tracked.watcher === undefined) {
           const watched = tracked;
           watched.watcher = yield* startAntigravityWorkflowLogWatcher({
             scope,
-            logPath,
+            ...(watched.logPath !== undefined ? { logPath: watched.logPath } : {}),
+            getLogPath: () => watched.logPath,
+            discoverLogPath: () =>
+              discoverAntigravityWorkflowLogPath({
+                dataDir: antigravityDataDir,
+                conversationId: watched.sessionId,
+                startedAtMs: watched.startedAtMs,
+                claimedPaths: claimedLogPathsForSession(watched.sessionId, workflowKey),
+              }),
+            onLogPathDiscovered: (discovered) => {
+              watched.logPath = discovered;
+            },
             dataDir: antigravityDataDir,
             callId: watched.callId,
             conversationId: watched.sessionId,
@@ -587,22 +646,47 @@ export function makeAntigravityAcpAdapterFlavor(
               if (liveLogContent !== undefined && liveLogContent.length > 0) {
                 watched.lastLogContent = liveLogContent;
               }
-              if (projectUpdate === undefined) return Effect.void;
+              const isFinal = liveSnapshot.state === "completed" || liveSnapshot.state === "failed";
+              if (projectUpdate === undefined) {
+                if (isFinal) {
+                  watched.watcher = undefined;
+                  trackedWorkflows.delete(workflowKey);
+                }
+                return Effect.void;
+              }
               const emit = projectUpdate;
               return updates
                 .withPermit(
-                  Effect.suspend(() =>
-                    trackedWorkflows.has(workflowKey)
-                      ? emit({
-                          sessionId: watched.sessionId,
-                          update: {
-                            sessionUpdate: "tool_call_update",
-                            toolCallId: watched.callId,
-                            rawOutput: { __harpiaWorkflow: liveSnapshot },
-                          },
-                        })
-                      : Effect.void,
-                  ),
+                  Effect.suspend(() => {
+                    if (!trackedWorkflows.has(workflowKey)) {
+                      return Effect.void;
+                    }
+                    return emit({
+                      sessionId: watched.sessionId,
+                      update: {
+                        sessionUpdate: "tool_call_update",
+                        toolCallId: watched.callId,
+                        ...(isFinal
+                          ? {
+                              status:
+                                liveSnapshot.state === "failed"
+                                  ? ("failed" as const)
+                                  : ("completed" as const),
+                            }
+                          : {}),
+                        rawOutput: { __harpiaWorkflow: liveSnapshot },
+                      },
+                    }).pipe(
+                      Effect.ensuring(
+                        isFinal
+                          ? Effect.sync(() => {
+                              watched.watcher = undefined;
+                              trackedWorkflows.delete(workflowKey);
+                            })
+                          : Effect.void,
+                      ),
+                    );
+                  }),
                 )
                 .pipe(Effect.ignore);
             },
@@ -613,6 +697,7 @@ export function makeAntigravityAcpAdapterFlavor(
           ...notification,
           update: {
             ...update,
+            ...(keepRunningInBackground ? { status: "in_progress" as const } : {}),
             rawOutput: attachWorkflowSnapshot(update.rawOutput, snapshot),
           },
         };

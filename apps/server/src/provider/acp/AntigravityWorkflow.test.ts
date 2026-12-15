@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import { AGENT_ARTIFACT_OUTPUT_KEY } from "@harpia/shared/agentArtifact";
 import { compactDynamicToolOutput } from "@harpia/shared/toolOutput";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -24,8 +25,13 @@ import {
 import {
   buildAntigravityWorkflowSnapshot,
   detectWorkflowLogTerminalState,
+  discoverAntigravityWorkflowLogPath,
+  extractAntigravityWorkflowContentText,
+  extractAntigravityWorkflowRawOutputText,
+  extractAntigravityWorkflowStepIndex,
   extractDeclaredWorkflowPhases,
   extractDeclaredWorkflowPhasesFromScript,
+  isAntigravityBackgroundWorkflowText,
   isAntigravityWorkflowToolCall,
   parseAntigravityWorkflowLogContent,
   readAntigravityWorkflowLogTail,
@@ -579,6 +585,236 @@ phase("Phase 1: Init")
         Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
       );
     }),
+  );
+
+  it.effect(
+    "streams background run_workflow logs from update.content file:// URL and via task-*.log discovery",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "harpia-wf-bg-")),
+        );
+        const convId = "conv-bg-5";
+        const tasksDir = NodePath.join(dir, "brain", convId, ".system_generated", "tasks");
+        const task5Path = NodePath.join(tasksDir, "task-5.log");
+        const task6Path = NodePath.join(tasksDir, "task-6.log");
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            yield* Effect.promise(() => NodeFSP.mkdir(tasksDir, { recursive: true }));
+
+            const bgText = [
+              `Tool is running as a background task with task id: ${convId}/task-5`,
+              `Task logs are available at: file://${task5Path}`,
+            ].join("\n");
+            const acpContent = [{ type: "content", content: { type: "text", text: bgText } }];
+
+            expect(extractAntigravityWorkflowContentText(acpContent)).toBe(bgText);
+            expect(extractAntigravityWorkflowRawOutputText(undefined, acpContent)).toBe(bgText);
+            expect(isAntigravityBackgroundWorkflowText(bgText)).toBe(true);
+            expect(isAntigravityBackgroundWorkflowText(`${bgText}\nOutput:\nDone`)).toBe(false);
+            expect(
+              extractAntigravityWorkflowStepIndex(
+                "call_2371795356537087491",
+                undefined,
+                undefined,
+                undefined,
+                acpContent,
+              ),
+            ).toBe(5);
+            expect(
+              resolveAntigravityWorkflowLogPath(undefined, dir, convId, undefined, acpContent),
+            ).toBe(task5Path);
+
+            // Case 1: Background tool call with file:// URL in update.content (call_2371795356537087491).
+            const snapshots1: Array<AntigravityWorkflowSnapshot> = [];
+            const phase2Running = yield* Deferred.make<void>();
+            const done1 = yield* Deferred.make<void>();
+            const scope1 = yield* Scope.make();
+            let resolvedPath1: string | undefined;
+
+            yield* startAntigravityWorkflowLogWatcher({
+              scope: scope1,
+              getLogPath: () => resolvedPath1,
+              dataDir: dir,
+              callId: "call_2371795356537087491",
+              conversationId: convId,
+              stepIndex: 5,
+              getDescription: () => "Coleta e Resumo",
+              getDeclaredPhases: () => ["Coleta em paralelo", "Resumo"],
+              startedAt: "2026-12-15T23:00:00.000Z",
+              activePollMs: 200,
+              idlePollMs: 500,
+              maxWatchMs: 5_000,
+              onSnapshot: (snapshot) =>
+                Effect.sync(() => {
+                  snapshots1.push(snapshot);
+                }).pipe(
+                  Effect.andThen(
+                    snapshot.state === "running" && snapshot.currentPhase === "Resumo"
+                      ? Deferred.succeed(phase2Running, undefined).pipe(Effect.asVoid)
+                      : Effect.void,
+                  ),
+                  Effect.andThen(
+                    snapshot.state === "completed" || snapshot.state === "failed"
+                      ? Deferred.succeed(done1, undefined).pipe(Effect.asVoid)
+                      : Effect.void,
+                  ),
+                ),
+            });
+
+            // Simulate tool_call_update(status="completed") arriving with background content before log finishes.
+            resolvedPath1 = resolveAntigravityWorkflowLogPath(
+              undefined,
+              dir,
+              convId,
+              undefined,
+              acpContent,
+            );
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                task5Path,
+                [
+                  "- [phase] Coleta em paralelo",
+                  '- [agent:research] Coletor A: done (cid-a): "dados A"',
+                  '- [agent:research] Coletor B: done (cid-b): "dados B"',
+                  "- [phase] Resumo",
+                  "- consolidando achados",
+                  "- [agent:self] Sintetizador: working (cid-c)",
+                ].join("\n") + "\n",
+                "utf8",
+              ),
+            );
+
+            yield* TestClock.adjust("250 millis");
+            yield* Deferred.await(phase2Running);
+
+            const mid = snapshots1.at(-1);
+            expect(mid?.state).toBe("running");
+            expect(mid?.currentPhase).toBe("Resumo");
+            expect(mid?.phases.map((p) => [p.name, p.status])).toEqual([
+              ["Coleta em paralelo", "done"],
+              ["Resumo", "running"],
+            ]);
+            expect(mid?.agents).toHaveLength(3);
+
+            yield* Effect.promise(() =>
+              NodeFSP.appendFile(
+                task5Path,
+                [
+                  '- [agent:self] Sintetizador: done (cid-c): "resumo pronto"',
+                  "Output:",
+                  "Relatorio final consolidado.",
+                ].join("\n") + "\n",
+                "utf8",
+              ),
+            );
+
+            yield* TestClock.adjust("250 millis");
+            yield* Deferred.await(done1);
+            yield* Scope.close(scope1, Exit.void);
+
+            const final1 = snapshots1.at(-1);
+            expect(final1).toMatchObject({
+              callId: "call_2371795356537087491",
+              state: "completed",
+              output: "Relatorio final consolidado.",
+              logPath: task5Path,
+            });
+            expect(final1?.phases.map((p) => [p.name, p.status])).toEqual([
+              ["Coleta em paralelo", "done"],
+              ["Resumo", "done"],
+            ]);
+            expect(final1?.agents.map((a) => [a.role, a.state])).toEqual([
+              ["Coletor A", "done"],
+              ["Coletor B", "done"],
+              ["Sintetizador", "done"],
+            ]);
+            expect(final1?.logs).toContain("consolidando achados");
+
+            // Case 2: No file:// URL in update; watcher discovers unclaimed task-6.log via discoverAntigravityWorkflowLogPath.
+            const claimed = new Set([task5Path]);
+            const startedAtMs = yield* Clock.currentTimeMillis;
+            const discoveredPaths: Array<string> = [];
+            const snapshots2: Array<AntigravityWorkflowSnapshot> = [];
+            const done2 = yield* Deferred.make<void>();
+            const scope2 = yield* Scope.make();
+
+            yield* startAntigravityWorkflowLogWatcher({
+              scope: scope2,
+              discoverLogPath: () =>
+                discoverAntigravityWorkflowLogPath({
+                  dataDir: dir,
+                  conversationId: convId,
+                  startedAtMs,
+                  claimedPaths: claimed,
+                }),
+              onLogPathDiscovered: (p) => {
+                discoveredPaths.push(p);
+                claimed.add(p);
+              },
+              dataDir: dir,
+              callId: "call_no_file_url",
+              conversationId: convId,
+              getDescription: () => "Discovered Workflow",
+              getDeclaredPhases: () => ["Coleta em paralelo", "Resumo"],
+              startedAt: "2026-12-15T23:00:00.000Z",
+              activePollMs: 200,
+              idlePollMs: 500,
+              maxWatchMs: 5_000,
+              onSnapshot: (snapshot) =>
+                Effect.sync(() => {
+                  snapshots2.push(snapshot);
+                }).pipe(
+                  Effect.andThen(
+                    snapshot.state === "completed" || snapshot.state === "failed"
+                      ? Deferred.succeed(done2, undefined).pipe(Effect.asVoid)
+                      : Effect.void,
+                  ),
+                ),
+            });
+
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                task6Path,
+                [
+                  "- [phase] Coleta em paralelo",
+                  '- [agent:research] Coletor 1: done (c-1): "ok"',
+                  '- [agent:research] Coletor 2: done (c-2): "ok"',
+                  "- [phase] Resumo",
+                  '- [agent:self] Redator: done (c-3): "ok"',
+                  "Output:",
+                  "Descoberto automaticamente.",
+                ].join("\n") + "\n",
+                "utf8",
+              ),
+            );
+
+            yield* TestClock.adjust("250 millis");
+            yield* Deferred.await(done2);
+            yield* Scope.close(scope2, Exit.void);
+
+            const canonicalTask6 = yield* Effect.promise(() => NodeFSP.realpath(task6Path));
+            expect(discoveredPaths).toEqual([canonicalTask6]);
+            expect(snapshots2.at(-1)).toMatchObject({
+              callId: "call_no_file_url",
+              state: "completed",
+              output: "Descoberto automaticamente.",
+              logPath: canonicalTask6,
+            });
+            expect(snapshots2.at(-1)?.phases.map((p) => [p.name, p.status])).toEqual([
+              ["Coleta em paralelo", "done"],
+              ["Resumo", "done"],
+            ]);
+            expect(snapshots2.at(-1)?.agents.map((a) => [a.role, a.state])).toEqual([
+              ["Coletor 1", "done"],
+              ["Coletor 2", "done"],
+              ["Redator", "done"],
+            ]);
+          }),
+          Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
+        );
+      }),
   );
 
   it("treats run_workflow as outliving the prompt before and after normalization", () => {

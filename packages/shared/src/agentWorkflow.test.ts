@@ -432,14 +432,30 @@ describe("isAgentWorkflowToolName & agentWorkflowFromToolItem", () => {
     expect(fromErrorOutput?.state).toBe("failed");
     expect(fromErrorOutput?.phases[1]?.status).toBe("failed");
 
-    const settledCompleted = agentWorkflowFromToolItem({
+    // Background run_workflow tool calls settle with status="completed" while __harpiaWorkflow streams live.
+    const backgroundRunning = agentWorkflowFromToolItem({
       id: "wf-term",
       toolName: "run_workflow",
       status: "completed",
       output: { [AGENT_WORKFLOW_OUTPUT_KEY]: runningRaw },
     });
-    expect(settledCompleted?.state).toBe("completed");
-    expect(settledCompleted?.phases.map((p) => [p.name, p.status])).toEqual([
+    expect(backgroundRunning?.state).toBe("running");
+    expect(backgroundRunning?.phases.map((p) => [p.name, p.status])).toEqual([
+      ["Done", "done"],
+      ["Active", "running"],
+      ["Later", "pending"],
+    ]);
+
+    // When raw.state is omitted, fallback item status="completed" still settles the snapshot.
+    const { state: _omittedState, ...statelessRaw } = runningRaw;
+    const settledFromFallback = agentWorkflowFromToolItem({
+      id: "wf-term",
+      toolName: "run_workflow",
+      status: "completed",
+      output: { [AGENT_WORKFLOW_OUTPUT_KEY]: statelessRaw },
+    });
+    expect(settledFromFallback?.state).toBe("completed");
+    expect(settledFromFallback?.phases.map((p) => [p.name, p.status])).toEqual([
       ["Done", "done"],
       ["Active", "done"],
       ["Later", "pending"],

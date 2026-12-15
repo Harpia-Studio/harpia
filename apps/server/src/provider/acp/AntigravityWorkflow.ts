@@ -77,7 +77,10 @@ export interface BuildAntigravityWorkflowSnapshotParams {
 
 export interface AntigravityWorkflowLogWatcherParams {
   readonly scope: Scope.Scope;
-  readonly logPath: string;
+  readonly logPath?: string | undefined;
+  readonly getLogPath?: (() => string | undefined) | undefined;
+  readonly discoverLogPath?: (() => Promise<string | undefined>) | undefined;
+  readonly onLogPathDiscovered?: ((logPath: string) => void) | undefined;
   readonly dataDir?: string;
   readonly callId: string;
   readonly conversationId?: string;
@@ -92,6 +95,13 @@ export interface AntigravityWorkflowLogWatcherParams {
   readonly activePollMs?: number;
   readonly idlePollMs?: number;
   readonly maxWatchMs?: number;
+}
+
+export interface DiscoverAntigravityWorkflowLogPathParams {
+  readonly dataDir?: string | undefined;
+  readonly conversationId?: string | undefined;
+  readonly startedAtMs: number;
+  readonly claimedPaths?: ReadonlySet<string> | undefined;
 }
 
 export interface AntigravityWorkflowLogWatcherHandle {
@@ -112,7 +122,12 @@ const DEFAULT_MAX_WATCH_MS = 15 * 60 * 1000;
 
 const WORKFLOW_TITLE_PATTERN = /^(?:Run(?:ning)?\s+)?run_workflow\??$/i;
 const WORKFLOW_LOG_URL_PATTERN = /\b(?:Task logs are available at|Log):\s*(file:\/\/[^\s"'<>]+)/i;
+const WORKFLOW_BACKGROUND_TEXT_PATTERN =
+  /running as a background task|Task logs are available at:\s*file:\/\//i;
+const WORKFLOW_TASK_FILE_PATTERN = /^task-.*\.log$/i;
 const STEP_INDEX_FROM_ID_PATTERN = /(?:agy-step-|trajectory:|step[_:-])(\d+)$/i;
+const STEP_INDEX_FROM_TEXT_PATTERN =
+  /(?:task id:\s*[^\s]+\/task-|\/tasks\/task-|\btask-)(\d+)(?:\.log\b|\b)/i;
 
 function readMetaObject(value: unknown): Record<string, unknown> | undefined {
   return Predicate.isObject(value) && !Array.isArray(value)
@@ -201,6 +216,7 @@ export function extractAntigravityWorkflowStepIndex(
   rawInput?: unknown,
   rawOutput?: unknown,
   meta?: unknown,
+  content?: unknown,
 ): number | undefined {
   for (const source of [meta, rawOutput, rawInput]) {
     const record = readMetaObject(source);
@@ -214,6 +230,17 @@ export function extractAntigravityWorkflowStepIndex(
   const match = STEP_INDEX_FROM_ID_PATTERN.exec(toolCallId.trim());
   if (match?.[1] !== undefined) {
     return parsePositiveInt(match[1]);
+  }
+  const texts: Array<string> = [];
+  collectRawOutputTexts(rawOutput, texts);
+  if (content !== undefined) {
+    collectContentTexts(content, texts);
+  }
+  for (const text of texts) {
+    const textMatch = STEP_INDEX_FROM_TEXT_PATTERN.exec(text);
+    if (textMatch?.[1] !== undefined) {
+      return parsePositiveInt(textMatch[1]);
+    }
   }
   return undefined;
 }
@@ -490,6 +517,46 @@ function parseSafeFileUrl(rawUrl: string): string | undefined {
   }
 }
 
+function collectContentTexts(value: unknown, out: Array<string>, depth = 0): void {
+  if (depth > 4 || out.length >= 16 || value == null) return;
+  if (typeof value === "string") {
+    if (value.length > 0) out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectContentTexts(item, out, depth + 1);
+    }
+    return;
+  }
+  const record = readMetaObject(value);
+  if (record === undefined) return;
+  if (typeof record.text === "string") {
+    if (record.text.length > 0) out.push(record.text);
+  } else if (record.text !== undefined) {
+    collectContentTexts(record.text, out, depth + 1);
+  }
+  if (record.content !== undefined) {
+    collectContentTexts(record.content, out, depth + 1);
+  }
+}
+
+/** Extracts text from ACP `update.content` blocks (`[{ type: "content", content: { type: "text", text } }]` or `[{ type: "text", text }]`). */
+export function extractAntigravityWorkflowContentText(content: unknown): string {
+  const texts: Array<string> = [];
+  collectContentTexts(content, texts);
+  return texts.join("\n");
+}
+
+/** Returns true when workflow output text announces a background task that has not yet reached a terminal log state. */
+export function isAntigravityBackgroundWorkflowText(text: string): boolean {
+  if (!WORKFLOW_BACKGROUND_TEXT_PATTERN.test(text)) {
+    return false;
+  }
+  const terminal = detectWorkflowLogTerminalState(text);
+  return !terminal.isCompleted && !terminal.isFailed;
+}
+
 function collectRawOutputTexts(rawOutput: unknown, out: Array<string>, depth = 0): void {
   if (depth > 4 || out.length >= 16) return;
   if (typeof rawOutput === "string") {
@@ -542,7 +609,84 @@ function isDirectWorkflowLogFile(candidatePath: string, tasksDir: string): boole
 }
 
 /**
- * Resolves the live `task-<stepIndex>.log` path from explicit `file://` references in `rawOutput`
+ * Discovers the newest unclaimed `task-*.log` file in `<dataDir>/brain/<conversationId>/.system_generated/tasks/`
+ * whose mtime or birthtime is at or after `startedAtMs - 2000`.
+ */
+export async function discoverAntigravityWorkflowLogPath(
+  params: DiscoverAntigravityWorkflowLogPathParams,
+): Promise<string | undefined> {
+  if (params.dataDir === undefined || params.dataDir.trim().length === 0) {
+    return undefined;
+  }
+  if (params.conversationId === undefined || !isSafeConversationId(params.conversationId)) {
+    return undefined;
+  }
+  const tasksDir = NodePath.join(
+    params.dataDir.trim(),
+    "brain",
+    params.conversationId.trim(),
+    ".system_generated",
+    "tasks",
+  );
+  const canonicalTasksDir = await NodeFSP.realpath(tasksDir).catch(() => undefined);
+  if (canonicalTasksDir === undefined) return undefined;
+
+  const canonicalClaimed = new Set<string>();
+  if (params.claimedPaths !== undefined) {
+    for (const claimed of params.claimedPaths) {
+      canonicalClaimed.add(claimed);
+      const resolved = await NodeFSP.realpath(claimed).catch(() => undefined);
+      if (resolved !== undefined) {
+        canonicalClaimed.add(resolved);
+      }
+    }
+  }
+
+  const entries = await NodeFSP.readdir(canonicalTasksDir, { withFileTypes: true }).catch(
+    () => undefined,
+  );
+  if (entries === undefined) return undefined;
+
+  const thresholdMs = params.startedAtMs - 2_000;
+  let best:
+    | { readonly path: string; readonly mtimeMs: number; readonly birthtimeMs: number }
+    | undefined;
+
+  for (const entry of entries) {
+    if (!WORKFLOW_TASK_FILE_PATTERN.test(entry.name) || entry.isSymbolicLink()) {
+      continue;
+    }
+    const candidatePath = NodePath.join(canonicalTasksDir, entry.name);
+    const lstat = await NodeFSP.lstat(candidatePath).catch(() => undefined);
+    if (lstat === undefined || !lstat.isFile() || lstat.isSymbolicLink()) {
+      continue;
+    }
+    const canonicalTarget = await NodeFSP.realpath(candidatePath).catch(() => undefined);
+    if (
+      canonicalTarget === undefined ||
+      !isDirectWorkflowLogFile(canonicalTarget, canonicalTasksDir) ||
+      canonicalClaimed.has(canonicalTarget)
+    ) {
+      continue;
+    }
+    const hasBirth = Number.isFinite(lstat.birthtimeMs) && lstat.birthtimeMs > 0;
+    if (lstat.mtimeMs < thresholdMs && (!hasBirth || lstat.birthtimeMs < thresholdMs)) {
+      continue;
+    }
+    if (
+      best === undefined ||
+      lstat.mtimeMs > best.mtimeMs ||
+      (lstat.mtimeMs === best.mtimeMs && lstat.birthtimeMs > best.birthtimeMs)
+    ) {
+      best = { path: canonicalTarget, mtimeMs: lstat.mtimeMs, birthtimeMs: lstat.birthtimeMs };
+    }
+  }
+
+  return best?.path;
+}
+
+/**
+ * Resolves the live `task-<stepIndex>.log` path from explicit `file://` references in `rawOutput` or `content`,
  * or from `<dataDir>/brain/<conversationId>/.system_generated/tasks/task-<stepIndex>.log`,
  * strictly confining reads to direct `*.log` files inside that session's tasks directory.
  */
@@ -551,6 +695,7 @@ export function resolveAntigravityWorkflowLogPath(
   dataDir?: string,
   conversationId?: string,
   stepIndex?: number,
+  content?: unknown,
 ): string | undefined {
   if (dataDir === undefined || dataDir.trim().length === 0) {
     return undefined;
@@ -564,6 +709,9 @@ export function resolveAntigravityWorkflowLogPath(
 
   const texts: Array<string> = [];
   collectRawOutputTexts(rawOutput, texts);
+  if (content !== undefined) {
+    collectContentTexts(content, texts);
+  }
   for (const text of texts) {
     const match = WORKFLOW_LOG_URL_PATTERN.exec(text);
     if (match?.[1] !== undefined) {
@@ -917,15 +1065,30 @@ function extractWorkflowDescription(rawInput: unknown, fallbackTitle?: string): 
   return "Workflow";
 }
 
-export function extractAntigravityWorkflowRawOutputText(rawOutput: unknown): string {
-  if (typeof rawOutput === "string") return rawOutput;
-  const record = readMetaObject(rawOutput);
-  if (record === undefined) return "";
-  for (const key of ["output", "combinedOutput", "combined_output", "text", "message"]) {
-    const value = record[key];
-    if (typeof value === "string" && value.length > 0) return value;
+export function extractAntigravityWorkflowRawOutputText(
+  rawOutput: unknown,
+  content?: unknown,
+): string {
+  let primary = "";
+  if (typeof rawOutput === "string") {
+    primary = rawOutput;
+  } else {
+    const record = readMetaObject(rawOutput);
+    if (record !== undefined) {
+      for (const key of ["output", "combinedOutput", "combined_output", "text", "message"]) {
+        const value = record[key];
+        if (typeof value === "string" && value.length > 0) {
+          primary = value;
+          break;
+        }
+      }
+    }
   }
-  return "";
+  const fromContent = content !== undefined ? extractAntigravityWorkflowContentText(content) : "";
+  if (primary.length > 0 && fromContent.length > 0 && primary !== fromContent) {
+    return `${primary}\n${fromContent}`;
+  }
+  return primary.length > 0 ? primary : fromContent;
 }
 
 /** Builds a `__harpiaWorkflow` snapshot from a tool call and optional live log content. */
@@ -934,7 +1097,8 @@ export function buildAntigravityWorkflowSnapshot(
 ): AntigravityWorkflowSnapshot {
   const { toolCall } = params;
   const effectiveContent =
-    params.logContent ?? extractAntigravityWorkflowRawOutputText(toolCall.data.rawOutput);
+    params.logContent ??
+    extractAntigravityWorkflowRawOutputText(toolCall.data.rawOutput, toolCall.data.content);
   const terminalFromLog =
     effectiveContent.length > 0
       ? detectWorkflowLogTerminalState(effectiveContent)
@@ -961,6 +1125,7 @@ export function buildAntigravityWorkflowSnapshot(
       toolCall.data.rawInput,
       toolCall.data.rawOutput,
       toolCall.data.meta ?? toolCall.data._meta,
+      toolCall.data.content,
     );
 
   return {
@@ -1069,7 +1234,10 @@ export const startAntigravityWorkflowLogWatcher = Effect.fn(
     params.dataDir === undefined ||
     params.dataDir.trim().length === 0 ||
     params.conversationId === undefined ||
-    !isSafeConversationId(params.conversationId)
+    !isSafeConversationId(params.conversationId) ||
+    (params.logPath === undefined &&
+      params.getLogPath === undefined &&
+      params.discoverLogPath === undefined)
   ) {
     return { stop: Effect.void };
   }
@@ -1079,6 +1247,7 @@ export const startAntigravityWorkflowLogWatcher = Effect.fn(
   const maxWatchMs = params.maxWatchMs ?? DEFAULT_MAX_WATCH_MS;
 
   const watchLoop = Effect.gen(function* () {
+    let activeLogPath = params.logPath;
     let lastSize = 0;
     let lastMtimeMs: number | undefined;
     let idlePolls = 0;
@@ -1086,9 +1255,27 @@ export const startAntigravityWorkflowLogWatcher = Effect.fn(
 
     while ((yield* Clock.currentTimeMillis) < deadlineMs) {
       let changed = false;
-      const canonicalLogPath = yield* Effect.promise(() =>
-        resolveConfinedLogPath(params.logPath, params.dataDir, params.conversationId),
-      );
+      if (activeLogPath === undefined) {
+        const fromGetter = params.getLogPath?.();
+        if (fromGetter !== undefined) {
+          activeLogPath = fromGetter;
+        } else if (params.discoverLogPath !== undefined) {
+          const discover = params.discoverLogPath;
+          const discovered = yield* Effect.promise(() => discover());
+          if (discovered !== undefined) {
+            activeLogPath = discovered;
+            params.onLogPathDiscovered?.(discovered);
+          }
+        }
+      }
+
+      const currentLogPath = activeLogPath;
+      const canonicalLogPath =
+        currentLogPath === undefined
+          ? undefined
+          : yield* Effect.promise(() =>
+              resolveConfinedLogPath(currentLogPath, params.dataDir, params.conversationId),
+            );
       const stat =
         canonicalLogPath === undefined
           ? undefined
@@ -1140,7 +1327,7 @@ export const startAntigravityWorkflowLogWatcher = Effect.fn(
             ...(params.stepIndex !== undefined ? { stepIndex: params.stepIndex } : {}),
             logContent: tail.content,
             declaredPhases,
-            logPath: params.logPath,
+            ...(activeLogPath !== undefined ? { logPath: activeLogPath } : {}),
             ...(params.startedAt !== undefined ? { startedAt: params.startedAt } : {}),
             ...(terminal.isCompleted || terminal.isFailed ? { settledAt: nowIso } : {}),
             ...(durationSeconds !== undefined && Number.isFinite(durationSeconds)

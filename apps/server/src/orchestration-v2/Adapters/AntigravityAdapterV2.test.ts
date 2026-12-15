@@ -4,7 +4,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import {
   ChatFileAttachment,
   EnvironmentId,
@@ -3114,5 +3114,200 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       );
       assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapterV2 live background run_workflow", () => {
+  it.effect(
+    "streams phases, agents, and Output live from task-N.log after run_workflow returns background task in content",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* makeAgyProfile("t3-agy-wf-live-");
+        const tasksDir = profile.brainDir(SESSION_ID, "tasks");
+        yield* fileSystem.makeDirectory(tasksDir, { recursive: true });
+        const logPath = path.join(tasksDir, "task-5.log");
+        const logUrl = `file://${logPath}`;
+
+        let emitUpdate:
+          | ((
+              update: EffectAcpSchema.SessionUpdate,
+            ) => Effect.Effect<void, EffectAcpErrors.AcpError>)
+          | undefined;
+        const promptDone = yield* Deferred.make<void>();
+        const agy = yield* openAgyHarness({
+          profileDirectory: profile.dir,
+          runtime: {
+            onPrompt: Effect.fn("wfLive.onPrompt")(function* (_payload, _promptOptions, ctrl) {
+              const send = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              emitUpdate = send;
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_2371795356537087491",
+                title: "Run run_workflow",
+                kind: "other",
+                status: "in_progress",
+                rawInput: {
+                  Description: "Demo simples de workflow (2 fases + parallel)",
+                  Script: 'phase("Coleta em paralelo")\nphase("Resumo")\n',
+                },
+              });
+              yield* send({
+                sessionUpdate: "tool_call_update",
+                toolCallId: "call_2371795356537087491",
+                status: "completed",
+                content: [
+                  {
+                    type: "content",
+                    content: {
+                      type: "text",
+                      text:
+                        `Tool is running as a background task with task id: ${SESSION_ID}/task-5\n` +
+                        `Task Description: Demo simples de workflow (2 fases + parallel)\n` +
+                        `Task logs are available at: ${logUrl}`,
+                    },
+                  },
+                ],
+              });
+              yield* send(u.msg("Workflow lançado em background."));
+              yield* send(AGY_USAGE);
+              yield* Deferred.succeed(promptDone, undefined);
+              return END_TURN;
+            }),
+          },
+        });
+
+        const turn = yield* agy.thread.startTurn("Lance um workflow simples");
+        yield* Deferred.await(promptDone);
+        yield* TestClock.adjust("50 millis");
+
+        const findWorkflowItem = () => {
+          for (const item of agy.harness.turnItems()) {
+            if (
+              item.type === "dynamic_tool" &&
+              typeof item.output === "object" &&
+              item.output !== null &&
+              "__harpiaWorkflow" in item.output
+            ) {
+              return item;
+            }
+          }
+          return undefined;
+        };
+
+        const waitForWorkflow = (
+          predicate: (item: NonNullable<ReturnType<typeof findWorkflowItem>>) => boolean,
+        ) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("250 millis");
+            yield* Effect.promise(() =>
+              expect
+                .poll(
+                  async () => {
+                    const current = findWorkflowItem();
+                    return current !== undefined && predicate(current);
+                  },
+                  { timeout: 2_000, interval: 10 },
+                )
+                .toBe(true),
+            );
+            return findWorkflowItem();
+          });
+
+        // Immediately after run_workflow backgrounds, item stays running with declared phases.
+        const initial = findWorkflowItem();
+        assert.isDefined(initial);
+        assert.equal(initial.status, "running");
+        const initialSnap = (initial.output as { __harpiaWorkflow: Record<string, unknown> })
+          .__harpiaWorkflow;
+        assert.equal(initialSnap.state, "running");
+
+        // Stage 1: task-5.log writes phase 1 + first agent while workflow is running.
+        yield* fileSystem.writeFileString(
+          logPath,
+          [
+            "- [phase] Coleta em paralelo",
+            "- Iniciando checagem...",
+            '- [agent:research] Inspecionar bidchex-backend: done (cid-1): "NestJS 11"',
+            "",
+          ].join("\n"),
+        );
+
+        const mid = yield* waitForWorkflow((item) => {
+          const snap = (item.output as { __harpiaWorkflow?: { currentPhase?: string } })
+            .__harpiaWorkflow;
+          return snap?.currentPhase === "Coleta em paralelo";
+        });
+        assert.isDefined(mid);
+        assert.equal(mid.status, "running");
+        const midSnap = (
+          mid.output as {
+            __harpiaWorkflow: {
+              state: string;
+              currentPhase?: string;
+              phases: Array<{ name: string; status: string; agents: Array<{ role: string }> }>;
+              agents: Array<{ role: string }>;
+            };
+          }
+        ).__harpiaWorkflow;
+        assert.equal(midSnap.state, "running");
+        assert.equal(midSnap.currentPhase, "Coleta em paralelo");
+        assert.equal(midSnap.phases[0]?.status, "running");
+        assert.equal(midSnap.phases[0]?.agents.length, 1);
+        assert.equal(midSnap.phases[1]?.status, "pending");
+
+        // Stage 2: task-5.log writes remaining agents + phase 2 + Output.
+        yield* fileSystem.writeFileString(
+          logPath,
+          [
+            "- [phase] Coleta em paralelo",
+            "- Iniciando checagem...",
+            '- [agent:research] Inspecionar bidchex-backend: done (cid-1): "NestJS 11"',
+            '- [agent:research] Inspecionar bidchex-frontend: done (cid-2): "Angular 20"',
+            "- [phase] Resumo",
+            "- Concluído.",
+            '- [agent:research] Consolidar resumo: done (cid-3): "Backend: NestJS 11 / Frontend: Angular 20"',
+            "Output:",
+            "Backend: NestJS 11 (v0.0.1)",
+            "Frontend: Angular 20 (v20.3.36)",
+            "",
+          ].join("\n"),
+        );
+
+        const final = yield* waitForWorkflow((item) => item.status === "completed");
+        assert.isDefined(final);
+        assert.equal(final.status, "completed");
+        const finalSnap = (
+          final.output as {
+            __harpiaWorkflow: {
+              state: string;
+              phases: Array<{ name: string; status: string; agents: Array<{ role: string }> }>;
+              agents: Array<{ role: string }>;
+              output?: string;
+            };
+          }
+        ).__harpiaWorkflow;
+        assert.equal(finalSnap.state, "completed");
+        assert.deepEqual(
+          finalSnap.phases.map((p) => [p.name, p.status, p.agents.length]),
+          [
+            ["Coleta em paralelo", "done", 2],
+            ["Resumo", "done", 1],
+          ],
+        );
+        assert.equal(finalSnap.agents.length, 3);
+        assert.include(finalSnap.output ?? "", "Backend: NestJS 11");
+
+        // After the background workflow completes, agy replies with the summary and settles the turn.
+        assert.isDefined(emitUpdate);
+        yield* emitUpdate(u.msg("Workflow finalizado."));
+        yield* emitUpdate(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }).pipe(Effect.provide(layerSession)),
   );
 });

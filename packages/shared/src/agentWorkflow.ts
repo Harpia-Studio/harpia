@@ -626,8 +626,6 @@ export function readAgentWorkflowSnapshot(
   let state: AgentWorkflowRunState = rawState ?? fallbackState ?? "running";
   if (fallbackState === "failed") {
     state = "failed";
-  } else if (state === "running" && fallbackState === "completed") {
-    state = "completed";
   }
   if (state !== "running") {
     const settledPhaseStatus: AgentWorkflowPhaseStatus = state === "failed" ? "failed" : "done";
