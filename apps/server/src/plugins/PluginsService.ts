@@ -56,6 +56,8 @@ const SKILL_FETCH_TIMEOUT_MS = 15_000;
 const MAX_SKILL_MARKDOWN_BYTES = 512 * 1024;
 const ALLOWED_SKILL_HOSTS = new Set(["raw.githubusercontent.com", "gist.githubusercontent.com"]);
 
+type RegistryOrigin = "user" | "discovered";
+
 interface StoredSource {
   readonly id: string;
   readonly name: string;
@@ -64,6 +66,7 @@ interface StoredSource {
   readonly localDir: string;
   readonly commitSha?: string;
   readonly lastSyncedAt?: string;
+  readonly origin?: RegistryOrigin;
 }
 
 interface StoredInstalledPlugin {
@@ -72,6 +75,7 @@ interface StoredInstalledPlugin {
   readonly enabled: boolean;
   readonly linkedSkills: ReadonlyArray<string>;
   readonly installedAt: string;
+  readonly origin?: RegistryOrigin;
 }
 
 interface StoredManagedSkill {
@@ -81,17 +85,19 @@ interface StoredManagedSkill {
 }
 
 interface PluginsRegistry {
-  readonly version: 1;
+  readonly version: 1 | 2;
   readonly sources: ReadonlyArray<StoredSource>;
   readonly installedPlugins: ReadonlyArray<StoredInstalledPlugin>;
   readonly managedSkills: ReadonlyArray<StoredManagedSkill>;
+  readonly dismissedSourcePaths: ReadonlyArray<string>;
 }
 
 const EMPTY_REGISTRY: PluginsRegistry = {
-  version: 1,
+  version: 2,
   sources: [],
   installedPlugins: [],
   managedSkills: [],
+  dismissedSourcePaths: [],
 };
 
 function expandTilde(input: string, home: string): string {
@@ -354,10 +360,13 @@ const make = Effect.gen(function* () {
       if (typeof parsed !== "object" || parsed === null) return EMPTY_REGISTRY;
       const rec = parsed as Partial<PluginsRegistry>;
       return {
-        version: 1,
+        version: 2,
         sources: Array.isArray(rec.sources) ? rec.sources : [],
         installedPlugins: Array.isArray(rec.installedPlugins) ? rec.installedPlugins : [],
         managedSkills: Array.isArray(rec.managedSkills) ? rec.managedSkills : [],
+        dismissedSourcePaths: Array.isArray(rec.dismissedSourcePaths)
+          ? rec.dismissedSourcePaths.filter((item): item is string => typeof item === "string")
+          : [],
       };
     } catch {
       return EMPTY_REGISTRY;
@@ -530,8 +539,6 @@ const make = Effect.gen(function* () {
     source: StoredSource,
     registry: PluginsRegistry,
     managed: boolean,
-    disabledSkills: ReadonlyArray<string> = [],
-    globallyLinkedPaths?: ReadonlySet<string>,
   ): PluginSourceSummary => {
     if (!NodeFS.existsSync(source.localDir)) {
       return {
@@ -549,25 +556,10 @@ const make = Effect.gen(function* () {
     }
 
     const scanned = scanSourceRepo(source.localDir);
-    const linkedPaths = globallyLinkedPaths ?? collectGloballyLinkedSkillPaths();
     const plugins: PluginCatalogItem[] = scanned.plugins.map((plugin) => {
       const installedRecord = registry.installedPlugins.find(
         (item) => item.sourceId === source.id && item.pluginName === plugin.name,
       );
-      const globallyInstalled =
-        installedRecord === undefined &&
-        plugin.skills.length > 0 &&
-        plugin.skills.some((skill) => {
-          const realSkillPath = tryRealpath(skill.path) ?? NodePath.resolve(skill.path);
-          return linkedPaths.has(realSkillPath);
-        });
-      const installed = installedRecord !== undefined || globallyInstalled;
-      const enabled =
-        installedRecord !== undefined
-          ? installedRecord.enabled
-          : globallyInstalled
-            ? plugin.skills.some((skill) => !isSkillDisabled(disabledSkills, skill.name))
-            : false;
       return {
         pluginId: `${source.id}:${plugin.name}`,
         name: plugin.name,
@@ -579,8 +571,8 @@ const make = Effect.gen(function* () {
         skills: plugin.skills,
         hookCount: plugin.hookCount,
         mcpServerNames: plugin.mcpServerNames,
-        installed,
-        enabled,
+        installed: installedRecord !== undefined,
+        enabled: installedRecord?.enabled ?? false,
       };
     });
 
@@ -729,7 +721,6 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const globallyLinkedPaths = collectGloballyLinkedSkillPaths();
     const discoveredSources: PluginSourceSummary[] = [];
     for (const [repoDir, label] of detectedRepoRoots.entries()) {
       const id = makeStableId("detected", repoDir);
@@ -743,8 +734,6 @@ const make = Effect.gen(function* () {
         },
         registry,
         false,
-        disabledSkills,
-        globallyLinkedPaths,
       );
       if (summary.plugins.length > 0) {
         discoveredSources.push(summary);
@@ -759,13 +748,159 @@ const make = Effect.gen(function* () {
     };
   };
 
+  const computeReconciledRegistry = (
+    registry: PluginsRegistry,
+    disabledSkills: ReadonlyArray<string>,
+    nowIso: string,
+  ): { readonly registry: PluginsRegistry; readonly changed: boolean } => {
+    const knownDirs = new Set(registry.sources.map((s) => NodePath.resolve(s.localDir)));
+    const dismissedDirs = new Set(registry.dismissedSourcePaths.map((p) => NodePath.resolve(p)));
+    const detectedRepoRoots = new Map<string, string>();
+
+    const knownMarketplacesPath = NodePath.join(
+      home,
+      ".claude",
+      "plugins",
+      "known_marketplaces.json",
+    );
+    if (NodeFS.existsSync(knownMarketplacesPath)) {
+      try {
+        const parsed: unknown = JSON.parse(NodeFS.readFileSync(knownMarketplacesPath, "utf8"));
+        if (typeof parsed === "object" && parsed !== null) {
+          for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+            if (typeof value !== "object" || value === null) continue;
+            const installLocation = (value as Record<string, unknown>).installLocation;
+            if (typeof installLocation === "string" && NodeFS.existsSync(installLocation)) {
+              const resolved = NodePath.resolve(installLocation);
+              if (!knownDirs.has(resolved) && !dismissedDirs.has(resolved)) {
+                detectedRepoRoots.set(resolved, key);
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed Claude plugin file.
+      }
+    }
+
+    const scanRoots = [
+      NodePath.join(home, ".agents", "skills"),
+      NodePath.join(home, ".claude", "skills"),
+      NodePath.join(home, ".gemini", "config", "skills"),
+    ];
+    for (const rootDir of scanRoots) {
+      if (!NodeFS.existsSync(rootDir)) continue;
+      let entries: NodeFS.Dirent[];
+      try {
+        entries = NodeFS.readdirSync(rootDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entry.name.startsWith(".")) continue;
+        const realDir = tryRealpath(NodePath.join(rootDir, entry.name));
+        if (realDir === undefined || isInsideDir(realDir, pluginsRoot)) continue;
+        const parentRepo = findMarketplaceOrPluginRoot(realDir);
+        if (parentRepo) {
+          const resolvedParent = NodePath.resolve(parentRepo);
+          if (!knownDirs.has(resolvedParent) && !dismissedDirs.has(resolvedParent)) {
+            detectedRepoRoots.set(resolvedParent, NodePath.basename(resolvedParent));
+          }
+        }
+      }
+    }
+
+    // Drop any detected plugin directory nested inside another detected, managed, or dismissed root.
+    const allRootDirs = [...knownDirs, ...dismissedDirs, ...detectedRepoRoots.keys()];
+    for (const repoDir of detectedRepoRoots.keys()) {
+      if (allRootDirs.some((other) => isStrictSubdir(repoDir, other))) {
+        detectedRepoRoots.delete(repoDir);
+      }
+    }
+
+    let changed = false;
+    const nextSources = [...registry.sources];
+    for (const [repoDir, label] of detectedRepoRoots.entries()) {
+      const scanned = scanSourceRepo(repoDir);
+      if (scanned.plugins.length === 0) continue;
+      nextSources.push({
+        id: makeStableId("local", repoDir),
+        name: scanned.displayName ?? label,
+        kind: "local",
+        urlOrPath: repoDir,
+        localDir: repoDir,
+        lastSyncedAt: nowIso,
+        origin: "discovered",
+      });
+      changed = true;
+    }
+
+    const globallyLinkedPaths = collectGloballyLinkedSkillPaths();
+    const nextInstalled = [...registry.installedPlugins];
+    for (const source of nextSources) {
+      if (!NodeFS.existsSync(source.localDir)) continue;
+      const scanned = scanSourceRepo(source.localDir);
+      for (const plugin of scanned.plugins) {
+        const alreadyRecorded = nextInstalled.some(
+          (item) => item.sourceId === source.id && item.pluginName === plugin.name,
+        );
+        if (alreadyRecorded || plugin.skills.length === 0) continue;
+        const hasGlobalLink = plugin.skills.some((skill) => {
+          const realSkillPath = tryRealpath(skill.path) ?? NodePath.resolve(skill.path);
+          return globallyLinkedPaths.has(realSkillPath);
+        });
+        if (!hasGlobalLink) continue;
+        nextInstalled.push({
+          sourceId: source.id,
+          pluginName: plugin.name,
+          enabled: plugin.skills.some((skill) => !isSkillDisabled(disabledSkills, skill.name)),
+          linkedSkills: plugin.skills.map((skill) => skill.name),
+          installedAt: nowIso,
+          origin: "discovered",
+        });
+        changed = true;
+      }
+    }
+
+    if (!changed) {
+      return { registry, changed: false };
+    }
+    return {
+      registry: {
+        ...registry,
+        version: 2,
+        sources: nextSources,
+        installedPlugins: nextInstalled,
+      },
+      changed: true,
+    };
+  };
+
   const overview = Effect.fn("PluginsService.overview")(function* () {
-    const registry = loadRegistry();
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(
         (cause) => new PluginsServiceError({ message: "Failed to read server settings.", cause }),
       ),
     );
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const initialRegistry = loadRegistry();
+    const previewReconcile = computeReconciledRegistry(
+      initialRegistry,
+      settings.disabledSkills,
+      nowIso,
+    );
+    const registry = previewReconcile.changed
+      ? yield* mutex.withPermit(
+          Effect.sync(() => {
+            const latest = loadRegistry();
+            const reconciled = computeReconciledRegistry(latest, settings.disabledSkills, nowIso);
+            if (reconciled.changed) {
+              saveRegistry(reconciled.registry);
+            }
+            return reconciled.registry;
+          }),
+        )
+      : initialRegistry;
     const providers = yield* providerRegistry.getProviders;
     const providerSkillMap = new Map<
       string,
@@ -788,10 +923,9 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const globallyLinkedPaths = collectGloballyLinkedSkillPaths();
-    const managedSources = registry.sources.map((source) =>
-      buildSourceSummary(source, registry, true, settings.disabledSkills, globallyLinkedPaths),
-    );
+    const managedSources = registry.sources
+      .map((source) => buildSourceSummary(source, registry, true))
+      .toSorted((a, b) => a.name.localeCompare(b.name));
 
     const standaloneSkills: PluginSkillEntry[] = [];
     for (const managed of registry.managedSkills) {
@@ -809,7 +943,7 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const { discoveredSources, discoveredSkills } = discoverUnmanagedReposAndSkills(
+    const { discoveredSkills } = discoverUnmanagedReposAndSkills(
       registry,
       settings.disabledSkills,
       providerSkillMap,
@@ -822,7 +956,7 @@ const make = Effect.gen(function* () {
     }));
 
     return {
-      sources: [...managedSources, ...discoveredSources],
+      sources: managedSources,
       standaloneSkills: standaloneSkills.toSorted((a, b) => a.name.localeCompare(b.name)),
       discoveredSkills,
       agentTargets,
@@ -926,10 +1060,14 @@ const make = Effect.gen(function* () {
           urlOrPath: resolvedDir,
           localDir: resolvedDir,
           lastSyncedAt: nowIso,
+          origin: "user",
         };
         const nextRegistry: PluginsRegistry = {
           ...registry,
           sources: [...registry.sources, newSource],
+          dismissedSourcePaths: registry.dismissedSourcePaths.filter(
+            (p) => NodePath.resolve(p) !== resolvedDir,
+          ),
         };
         saveRegistry(nextRegistry);
         return buildSourceSummary(newSource, nextRegistry, true);
@@ -1059,10 +1197,15 @@ const make = Effect.gen(function* () {
           safeRemoveDir(source.localDir, sourcesDir);
         }
 
+        const nextDismissed =
+          source.kind === "local"
+            ? [...new Set([...registry.dismissedSourcePaths, NodePath.resolve(source.localDir)])]
+            : registry.dismissedSourcePaths;
         const nextRegistry: PluginsRegistry = {
           ...registry,
           sources: registry.sources.filter((s) => s.id !== source.id),
           installedPlugins: registry.installedPlugins.filter((p) => p.sourceId !== source.id),
+          dismissedSourcePaths: nextDismissed,
         };
         saveRegistry(nextRegistry);
         if (removedSkillNames.length > 0) {
