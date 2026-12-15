@@ -455,6 +455,9 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+export const SidebarUsageIndicatorMode = Schema.Literals(["simple", "complete"]);
+export type SidebarUsageIndicatorMode = typeof SidebarUsageIndicatorMode.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -468,6 +471,16 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("chat" as const)),
   ),
   usageLimitsShowUsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  sidebarUsageIndicatorVisible: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+  sidebarUsageIndicatorMode: SidebarUsageIndicatorMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("simple" as const)),
+  ),
+  sidebarUsageIndicatorPinnedIds: Schema.Array(Schema.String).pipe(
+    Schema.check(Schema.isMaxLength(2)),
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),

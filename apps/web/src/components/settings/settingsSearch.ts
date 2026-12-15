@@ -1328,6 +1328,17 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "sidebar-usage-indicator",
+    title: msg("Sidebar usage indicator"),
+    to: "/settings/providers",
+    searchTerms: [
+      msg(
+        "sidebar usage indicator ai limits remaining used percentage simple complete pin providers 5h weekly",
+      ),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
     id: "usage-providers",
     title: msg("Usage providers"),
     to: "/settings/providers",

@@ -277,6 +277,7 @@ import {
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { SidebarUsageIndicator } from "./sidebar/SidebarUsageIndicator";
 import { CollabSidebarContent } from "./collab/CollabSidebarContent";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -4255,6 +4256,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
+      <SidebarUsageIndicator />
       <SidebarChromeFooter isElectron={isElectron} />
     </SidebarFolderDrop>
   );
