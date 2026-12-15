@@ -1,7 +1,10 @@
-import type { ProviderDriverKind, ServerProviderUsageWindow } from "@harpia/contracts";
+import {
+  isProviderAvailable,
+  type ProviderDriverKind,
+  type ServerProviderUsageWindow,
+} from "@harpia/contracts";
 import { normalizeProviderAccentColor } from "@harpia/client-runtime/state/provider-instance-display";
 import {
-  collectLimitAccounts,
   type LimitAccount,
   type LimitPresentations,
   paceRemainingPercent,
@@ -9,12 +12,14 @@ import {
   resetCountdown,
 } from "@harpia/shared/usageLimits";
 import { limitsNotice } from "@harpia/shared/usageLimitsCopy";
-import type { MessageResolver } from "../../i18n/messages";
+import { msg } from "gt-react";
+import { m, type MessageResolver } from "../../i18n/messages";
 import { providerClients } from "../settings/providerDriverMeta";
 import { barColor } from "../usage/UsageLimits";
 
 export interface SidebarUsageWindowItem {
   readonly id: string;
+  readonly kind: ServerProviderUsageWindow["kind"];
   readonly label: string;
   readonly shortLabel: string;
   readonly remaining: number;
@@ -57,22 +62,43 @@ export function usageStatusTone(remaining: number): UsageStatusTone {
   return "normal";
 }
 
+function poolPrefix(window: Pick<ServerProviderUsageWindow, "id" | "label">): string {
+  const idLower = window.id.toLowerCase();
+  const labelLower = window.label.toLowerCase();
+  if (idLower.startsWith("3p-") || labelLower.includes("claude and gpt")) return "3P ";
+  if (idLower.startsWith("gemini-")) return "G ";
+  return "";
+}
+
 export function compactWindowLabel(
-  window: Pick<ServerProviderUsageWindow, "id" | "label">,
+  window: Pick<ServerProviderUsageWindow, "id" | "label" | "kind">,
+  resolve: MessageResolver = m,
 ): string {
   const raw = window.label.trim();
   const lower = raw.toLowerCase();
-  if (/5\s*-?\s*h|five\s*hour|session/.test(lower) || window.id === "primary") {
-    if (/week|7\s*-?\s*d/.test(lower)) return "7d";
-    return "5h";
+  const prefix = poolPrefix(window);
+
+  // Cursor-specific window IDs
+  if (window.id === "totalPercentUsed") {
+    return resolve(msg({ context: "usage limit covering the whole plan" })`Total`);
   }
-  if (/week|7\s*-?\s*d/.test(lower) || window.id === "secondary") {
-    return "7d";
+  if (window.id === "autoPercentUsed") {
+    return resolve(msg({ context: "cursor auto model usage limit" })`Auto`);
   }
-  if (/day|24\s*-?\s*h|daily/.test(lower)) return "24h";
-  if (/month|30\s*-?\s*d/.test(lower)) return "30d";
-  if (raw.length <= 6) return raw;
-  return raw.split(/\s+/)[0]?.slice(0, 6) ?? raw.slice(0, 6);
+  if (window.id === "apiPercentUsed") return "API";
+
+  // Check explicit duration / kind BEFORE falling back to primary/secondary IDs
+  if (window.kind === "monthly" || /month|30\s*-?\s*d/.test(lower)) return `${prefix}30d`;
+  if (/24\s*-?\s*h|daily|\bday\b/.test(lower)) return `${prefix}24h`;
+  if (window.kind === "weekly" || /week|7\s*-?\s*d/.test(lower)) return `${prefix}7d`;
+  if (window.kind === "session" || /5\s*-?\s*h|five\s*hour|session/.test(lower)) {
+    return `${prefix}5h`;
+  }
+  if (window.id === "primary") return `${prefix}5h`;
+  if (window.id === "secondary") return `${prefix}7d`;
+
+  if (raw.length <= 7) return raw;
+  return raw.split(/\s+/)[0]?.slice(0, 7) ?? raw.slice(0, 7);
 }
 
 const MINUTE_MS = 60_000;
@@ -122,9 +148,25 @@ function shortProviderName(driver: ProviderDriverKind, displayName: string): str
   }
 }
 
-export function selectDisplayWindows(
+function filterRedundantWindows(
+  driver: ProviderDriverKind,
   windows: readonly ServerProviderUsageWindow[],
 ): readonly ServerProviderUsageWindow[] {
+  if (driver === "cursor") {
+    const hasAuto = windows.some((w) => w.id === "autoPercentUsed");
+    const hasApi = windows.some((w) => w.id === "apiPercentUsed");
+    if (hasAuto && hasApi) {
+      return windows.filter((w) => w.id !== "totalPercentUsed");
+    }
+  }
+  return windows;
+}
+
+export function selectDisplayWindows<
+  T extends Pick<ServerProviderUsageWindow, "id" | "kind" | "label"> & {
+    readonly remaining?: number;
+  },
+>(windows: readonly T[]): readonly T[] {
   if (windows.length <= 2) return windows;
   const primary =
     windows.find((w) => w.id === "primary") ??
@@ -136,22 +178,22 @@ export function selectDisplayWindows(
       (w) => w !== primary && (w.kind === "weekly" || /week|7\s*-?\s*d/i.test(w.label)),
     ) ??
     windows.find((w) => w !== primary);
-  return [primary, secondary].filter((w): w is ServerProviderUsageWindow => w !== undefined);
+  return [primary, secondary].filter((w): w is T => w !== undefined);
 }
 
-function buildSidebarUsageItemsFromAccounts(
+export function buildSidebarUsageItemsFromAccounts(
   accounts: readonly LimitAccount[],
   now: number,
   nowLabel: string,
+  resolve?: MessageResolver,
 ): readonly SidebarUsageProviderItem[] {
   const items: SidebarUsageProviderItem[] = [];
 
   for (const account of accounts) {
     if (limitsNotice(account.limits) !== null) continue;
-    const rawWindows = account.limits.windows;
+    const rawWindows = filterRedundantWindows(account.driver, account.limits.windows);
     if (rawWindows.length === 0) continue;
 
-    const selectedWindows = selectDisplayWindows(rawWindows);
     const displayName =
       account.displayName?.trim() ||
       providerClients.get(account.driver)?.label ||
@@ -164,10 +206,11 @@ function buildSidebarUsageItemsFromAccounts(
       shortName: shortProviderName(account.driver, displayName),
       color: normalizeProviderAccentColor(account.accentColor) ?? barColor(account.driver),
       accentColor: account.accentColor ?? undefined,
-      windows: selectedWindows.map((window) => ({
+      windows: rawWindows.map((window) => ({
         id: window.id,
+        kind: window.kind,
         label: window.label,
-        shortLabel: compactWindowLabel(window),
+        shortLabel: compactWindowLabel(window, resolve),
         remaining: remainingPercent(window),
         timeLeft: paceRemainingPercent(window, now),
         compactReset: formatCompactReset(window, now, nowLabel),
@@ -178,31 +221,40 @@ function buildSidebarUsageItemsFromAccounts(
   return items;
 }
 
-export function buildSidebarUsageItems(
-  presentations: LimitPresentations,
-  now: number,
-  nowLabel: string,
-): readonly SidebarUsageProviderItem[] {
-  return buildSidebarUsageItemsFromAccounts(collectLimitAccounts(presentations), now, nowLabel);
-}
-
 export function buildSidebarUnavailableUsageProviders(
   presentations: LimitPresentations,
-  activeItems: readonly SidebarUsageProviderItem[],
+  activeAccounts: readonly Pick<LimitAccount, "key" | "driver">[],
   resolve?: MessageResolver,
 ): readonly SidebarUnavailableUsageProvider[] {
-  const activeIds = new Set(activeItems.map((item) => item.id));
+  const activeIds = new Set(activeAccounts.map((item) => item.key));
+  const activeDrivers = new Set(activeAccounts.map((item) => item.driver));
   const seen = new Set<string>();
   const unavailable: SidebarUnavailableUsageProvider[] = [];
 
   for (const [environmentId, presentation] of presentations) {
     for (const provider of presentation.serverConfig?.providers ?? []) {
-      if (!provider.enabled || !provider.installed) continue;
+      if (!provider.enabled || !provider.installed || !isProviderAvailable(provider)) continue;
       if (!provider.usageLimits && !DRIVERS_WITH_USAGE_LIMITS.has(String(provider.driver))) {
         continue;
       }
+      // Already represented with live windows (directly, merged across envs, or via hub)
+      if (provider.usageLimits && limitsNotice(provider.usageLimits) === null) continue;
       const key = `${environmentId}:${provider.instanceId}`;
       if (activeIds.has(key) || seen.has(key)) continue;
+      // Skip bare unsupported accounts without an actionable message (e.g. API-key-only)
+      if (
+        provider.usageLimits?.unavailable?.reason === "unsupported" &&
+        !provider.usageLimits.unavailable.message
+      ) {
+        continue;
+      }
+      // If a hub already provides live limits for this driver and this native probe failed, avoid duplicate noise
+      if (
+        provider.usageLimits?.unavailable?.reason === "probeFailed" &&
+        activeDrivers.has(provider.driver)
+      ) {
+        continue;
+      }
       seen.add(key);
 
       const displayName =
@@ -248,7 +300,9 @@ export function nextPinnedUsageIds(
   targetId: string,
   availableIds: readonly string[],
 ): readonly string[] {
-  const validCurrent = currentPinnedIds.filter((id) => availableIds.includes(id)).slice(0, 2);
+  const validCurrent = [
+    ...new Set(currentPinnedIds.filter((id) => availableIds.includes(id))),
+  ].slice(0, 2);
   const effective = validCurrent.length > 0 ? validCurrent : availableIds.slice(0, 2);
   const existingIndex = effective.indexOf(targetId);
 

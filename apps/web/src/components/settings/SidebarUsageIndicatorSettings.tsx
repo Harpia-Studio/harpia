@@ -1,21 +1,24 @@
-import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { ProviderDriverKind } from "@harpia/contracts";
 import type { SidebarUsageIndicatorMode } from "@harpia/contracts/settings";
-import { T, useGT } from "gt-react";
+import { collectLimitAccounts } from "@harpia/shared/usageLimits";
+import { useNavigate } from "@tanstack/react-router";
+import { T, useGT, useMessages } from "gt-react";
 import { BarChart3Icon, ChevronRightIcon, CircleDotIcon, SettingsIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { environmentPresentations } from "../../state/presentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { SidebarUsageIndicatorSurface } from "../sidebar/SidebarUsageIndicator";
 import {
-  buildSidebarUsageItems,
+  buildSidebarUnavailableUsageProviders,
+  buildSidebarUsageItemsFromAccounts,
   nextPinnedUsageIds,
   type SidebarUsageProviderItem,
 } from "../sidebar/SidebarUsageIndicator.logic";
-import { SidebarUsageIndicatorSurface } from "../sidebar/SidebarUsageIndicator";
 import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -35,6 +38,7 @@ function buildPreviewFallbackItems(
       windows: [
         {
           id: "primary",
+          kind: "session",
           label: window5hLabel,
           shortLabel: "5h",
           remaining: 68,
@@ -43,6 +47,7 @@ function buildPreviewFallbackItems(
         },
         {
           id: "secondary",
+          kind: "weekly",
           label: weeklyLabel,
           shortLabel: "7d",
           remaining: 74,
@@ -60,6 +65,7 @@ function buildPreviewFallbackItems(
       windows: [
         {
           id: "primary",
+          kind: "session",
           label: window5hLabel,
           shortLabel: "5h",
           remaining: 84,
@@ -68,6 +74,7 @@ function buildPreviewFallbackItems(
         },
         {
           id: "secondary",
+          kind: "weekly",
           label: weeklyLabel,
           shortLabel: "7d",
           remaining: 61,
@@ -85,6 +92,7 @@ function buildPreviewFallbackItems(
       windows: [
         {
           id: "primary",
+          kind: "session",
           label: window5hLabel,
           shortLabel: "5h",
           remaining: 42,
@@ -93,6 +101,7 @@ function buildPreviewFallbackItems(
         },
         {
           id: "secondary",
+          kind: "weekly",
           label: weeklyLabel,
           shortLabel: "7d",
           remaining: 88,
@@ -104,19 +113,29 @@ function buildPreviewFallbackItems(
   ];
 }
 
-export function SidebarUsageIndicatorSettings() {
+function SidebarUsageIndicatorSettingsPreview({
+  mode,
+  pinnedIds,
+  showUsed,
+  onModeChange,
+  onMetricChange,
+}: {
+  readonly mode: SidebarUsageIndicatorMode;
+  readonly pinnedIds: readonly string[];
+  readonly showUsed: boolean;
+  readonly onModeChange: (nextMode: SidebarUsageIndicatorMode) => void;
+  readonly onMetricChange: (nextShowUsed: boolean) => void;
+}) {
   const gt = useGT();
-  const searchableSetting = useSearchableSetting();
-
-  const visible = useClientSettings((settings) => settings.sidebarUsageIndicatorVisible);
-  const mode = useClientSettings((settings) => settings.sidebarUsageIndicatorMode);
-  const pinnedIds = useClientSettings((settings) => settings.sidebarUsageIndicatorPinnedIds);
-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const messages = useMessages();
+  const navigate = useNavigate();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const now = Date.parse(useNowMinute());
-  const PullRequestIcon = PullRequestGlyph.pullRequest;
+  const nowMinute = useNowMinute();
 
-  const liveItems = buildSidebarUsageItems(presentations, now, gt`now`);
+  const accounts = collectLimitAccounts(presentations);
+  const unavailableItems = buildSidebarUnavailableUsageProviders(presentations, accounts, messages);
+  const now = Date.parse(`${nowMinute}:00.000Z`);
+  const liveItems = buildSidebarUsageItemsFromAccounts(accounts, now, gt`now`, messages);
   const usingSampleData = liveItems.length === 0;
   const [samplePinnedIds, setSamplePinnedIds] = useState<readonly string[]>([
     "preview:claude",
@@ -127,6 +146,51 @@ export function SidebarUsageIndicatorSettings() {
     : liveItems;
   const activePinnedIds = usingSampleData ? samplePinnedIds : pinnedIds;
   const availableIds = previewItems.map((item) => item.id);
+
+  return (
+    <>
+      <SidebarUsageIndicatorSurface
+        items={previewItems}
+        unavailableItems={usingSampleData ? [] : unavailableItems}
+        pinnedIds={activePinnedIds}
+        mode={mode}
+        showUsed={showUsed}
+        onModeChange={onModeChange}
+        onToggleShowUsed={() => onMetricChange(!showUsed)}
+        onTogglePin={(providerId) => {
+          if (usingSampleData) {
+            setSamplePinnedIds((current) => nextPinnedUsageIds(current, providerId, availableIds));
+            return;
+          }
+          void updateClientSettings({
+            sidebarUsageIndicatorPinnedIds: [
+              ...nextPinnedUsageIds(pinnedIds, providerId, availableIds),
+            ],
+          });
+        }}
+        onOpenUsage={() => {
+          void navigate({ to: "/usage" });
+        }}
+        className="px-0.5 py-1.5"
+      />
+      {usingSampleData ? (
+        <span className="px-2 pb-1 text-center text-3xs text-sidebar-muted-foreground">
+          <T>Sample preview</T>
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+export function SidebarUsageIndicatorSettings() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+
+  const visible = useClientSettings((settings) => settings.sidebarUsageIndicatorVisible);
+  const mode = useClientSettings((settings) => settings.sidebarUsageIndicatorMode);
+  const pinnedIds = useClientSettings((settings) => settings.sidebarUsageIndicatorPinnedIds);
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const PullRequestIcon = PullRequestGlyph.pullRequest;
 
   const handleModeChange = (nextMode: SidebarUsageIndicatorMode) => {
     void updateClientSettings({ sidebarUsageIndicatorMode: nextMode });
@@ -146,9 +210,11 @@ export function SidebarUsageIndicatorSettings() {
         </T>
       }
     >
-      {/* Live interactive preview — centered above controls so it never clips on narrow viewports */}
       <div className="flex flex-col items-center gap-2.5 border-b border-border/70 bg-muted/25 px-4 py-5">
-        <div className="w-full max-w-[17rem] rounded-xl border border-sidebar-border bg-sidebar p-2 shadow-xs">
+        <div
+          data-app-sidebar=""
+          className="w-full max-w-[17rem] rounded-xl border border-sidebar-border bg-sidebar p-2 shadow-xs"
+        >
           <div className="flex items-center justify-between px-2 py-1 text-xs font-medium text-sidebar-muted-foreground">
             <span>
               <T>Settled</T>
@@ -159,34 +225,21 @@ export function SidebarUsageIndicatorSettings() {
             </span>
           </div>
 
-          {visible ? (
-            <SidebarUsageIndicatorSurface
-              items={previewItems}
-              pinnedIds={activePinnedIds}
-              mode={mode}
-              showUsed={showUsed}
-              onModeChange={handleModeChange}
-              onToggleShowUsed={() => handleMetricChange(!showUsed)}
-              onTogglePin={(providerId) => {
-                if (usingSampleData) {
-                  setSamplePinnedIds((current) =>
-                    nextPinnedUsageIds(current, providerId, availableIds),
-                  );
-                  return;
-                }
-                void updateClientSettings({
-                  sidebarUsageIndicatorPinnedIds: [
-                    ...nextPinnedUsageIds(pinnedIds, providerId, availableIds),
-                  ],
-                });
-              }}
-              className="px-0.5 py-1.5"
-            />
-          ) : (
-            <div className="my-1.5 rounded-lg border border-dashed border-sidebar-border px-3 py-2.5 text-center text-2xs text-sidebar-muted-foreground">
-              <T>Indicator hidden in sidebar</T>
-            </div>
-          )}
+          <div className="flex min-h-24 flex-col justify-center">
+            {visible ? (
+              <SidebarUsageIndicatorSettingsPreview
+                mode={mode}
+                pinnedIds={pinnedIds}
+                showUsed={showUsed}
+                onModeChange={handleModeChange}
+                onMetricChange={handleMetricChange}
+              />
+            ) : (
+              <div className="my-1.5 rounded-lg border border-dashed border-sidebar-border px-3 py-2.5 text-center text-2xs text-sidebar-muted-foreground">
+                <T>Indicator hidden in sidebar</T>
+              </div>
+            )}
+          </div>
 
           <div
             aria-hidden
@@ -217,6 +270,7 @@ export function SidebarUsageIndicatorSettings() {
       </div>
 
       <SettingsRow
+        devicePreference
         title={gt`Show in sidebar`}
         description={gt`Display the AI usage indicator between Settled and the bottom buttons.`}
         control={
@@ -231,60 +285,60 @@ export function SidebarUsageIndicatorSettings() {
       />
 
       <SettingsRow
+        devicePreference
         title={gt`Display mode`}
         description={gt`Simple shows a compact strip; Complete adds pace ticks and reset timers.`}
         className={cn(!visible && "opacity-50")}
         control={
-          <span inert={!visible}>
-            <ToggleGroup
-              disabled={!visible}
-              value={[mode]}
-              onValueChange={(next) => {
-                const selected = next[0];
-                if (selected === "simple" || selected === "complete") {
-                  handleModeChange(selected);
-                }
-              }}
-              size="xs"
-              variant="outline"
-            >
-              <Toggle value="simple">
-                <T>Simple</T>
-              </Toggle>
-              <Toggle value="complete">
-                <T>Complete</T>
-              </Toggle>
-            </ToggleGroup>
-          </span>
+          <ToggleGroup
+            disabled={!visible}
+            aria-label={gt`Display mode`}
+            value={[mode]}
+            onValueChange={(next) => {
+              const selected = next[0];
+              if (selected === "simple" || selected === "complete") {
+                handleModeChange(selected);
+              }
+            }}
+            size="xs"
+            variant="outline"
+          >
+            <Toggle value="simple">
+              {gt({ context: "compact usage indicator display mode" })`Simple`}
+            </Toggle>
+            <Toggle value="complete">
+              {gt({ context: "full usage indicator display mode" })`Complete`}
+            </Toggle>
+          </ToggleGroup>
         }
       />
 
       <SettingsRow
+        devicePreference
         title={gt`Percentage display`}
         description={gt`Show how much allowance remains or how much has been used.`}
         className={cn(!visible && "opacity-50")}
         control={
-          <span inert={!visible}>
-            <ToggleGroup
-              disabled={!visible}
-              value={[showUsed ? "used" : "remaining"]}
-              onValueChange={(next) => {
-                const selected = next[0];
-                if (selected === "used" || selected === "remaining") {
-                  handleMetricChange(selected === "used");
-                }
-              }}
-              size="xs"
-              variant="outline"
-            >
-              <Toggle value="remaining">
-                <T>Remaining %</T>
-              </Toggle>
-              <Toggle value="used">
-                <T>Used %</T>
-              </Toggle>
-            </ToggleGroup>
-          </span>
+          <ToggleGroup
+            disabled={!visible}
+            aria-label={gt`Percentage display`}
+            value={[showUsed ? "used" : "remaining"]}
+            onValueChange={(next) => {
+              const selected = next[0];
+              if (selected === "used" || selected === "remaining") {
+                handleMetricChange(selected === "used");
+              }
+            }}
+            size="xs"
+            variant="outline"
+          >
+            <Toggle value="remaining">
+              <T>Remaining %</T>
+            </Toggle>
+            <Toggle value="used">
+              <T>Used %</T>
+            </Toggle>
+          </ToggleGroup>
         }
       />
     </SettingsSection>

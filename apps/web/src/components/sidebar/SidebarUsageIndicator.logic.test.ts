@@ -22,10 +22,15 @@ function makeItem(id: string): SidebarUsageProviderItem {
   };
 }
 
-function makeWindow(id: string, label: string, resetsAt?: string): ServerProviderUsageWindow {
+function makeWindow(
+  id: string,
+  label: string,
+  resetsAt?: string,
+  kind: ServerProviderUsageWindow["kind"] = "session",
+): ServerProviderUsageWindow {
   return {
     id,
-    kind: "session",
+    kind,
     label,
     usedPercent: 32,
     ...(resetsAt ? { resetsAt } : {}),
@@ -38,13 +43,16 @@ describe("SidebarUsageIndicator.logic", () => {
     expect(resolvePinnedUsageItems(items, []).map((item) => item.id)).toEqual(["claude", "codex"]);
   });
 
-  it("supports pinning down to 1 provider and never unpins the last remaining provider", () => {
+  it("supports pinning down to 1 provider, deduplicates stored pins, and never unpins the last", () => {
     const all = ["claude", "codex", "agy"];
     const afterUnpin = nextPinnedUsageIds(["claude", "codex"], "codex", all);
     expect(afterUnpin).toEqual(["claude"]);
 
     const cannotUnpinLast = nextPinnedUsageIds(afterUnpin, "claude", all);
     expect(cannotUnpinLast).toEqual(["claude"]);
+
+    // Duplicate stored IDs should deduplicate cleanly before toggling
+    expect(nextPinnedUsageIds(["claude", "claude"], "claude", all)).toEqual(["claude"]);
   });
 
   it("caps pinned providers at 2 by replacing the oldest when pinning a 3rd", () => {
@@ -52,13 +60,32 @@ describe("SidebarUsageIndicator.logic", () => {
     expect(nextPinnedUsageIds(["claude", "codex"], "agy", all)).toEqual(["codex", "agy"]);
   });
 
-  it("normalizes compact window labels and picks 5h + weekly when more than 2 exist", () => {
-    expect(compactWindowLabel({ id: "primary", label: "5-hour session" })).toBe("5h");
-    expect(compactWindowLabel({ id: "secondary", label: "Weekly limit" })).toBe("7d");
+  it("normalizes compact window labels across Claude, Codex monthly, Antigravity pools, and Cursor", () => {
+    expect(compactWindowLabel({ id: "primary", kind: "session", label: "5-hour session" })).toBe(
+      "5h",
+    );
+    expect(compactWindowLabel({ id: "secondary", kind: "weekly", label: "Weekly limit" })).toBe(
+      "7d",
+    );
+    expect(compactWindowLabel({ id: "primary", kind: "monthly", label: "Monthly" })).toBe("30d");
+    expect(compactWindowLabel({ id: "gemini-5h", kind: "session", label: "Session" })).toBe("G 5h");
+    expect(
+      compactWindowLabel({ id: "3p-5h", kind: "session", label: "Claude and GPT session" }),
+    ).toBe("3P 5h");
+    expect(compactWindowLabel({ id: "totalPercentUsed", kind: "monthly", label: "Overall" })).toBe(
+      "Total",
+    );
+    expect(
+      compactWindowLabel({ id: "autoPercentUsed", kind: "monthly", label: "Cursor Models" }),
+    ).toBe("Auto");
+    expect(
+      compactWindowLabel({ id: "apiPercentUsed", kind: "monthly", label: "Other Models" }),
+    ).toBe("API");
+
     const picked = selectDisplayWindows([
-      makeWindow("extra", "Sonnet 7d"),
-      makeWindow("primary", "5-hour session"),
-      makeWindow("secondary", "Weekly"),
+      makeWindow("extra", "Sonnet 7d", undefined, "weekly"),
+      makeWindow("primary", "5-hour session", undefined, "session"),
+      makeWindow("secondary", "Weekly", undefined, "weekly"),
     ]);
     expect(picked.map((w) => w.id)).toEqual(["primary", "secondary"]);
   });
