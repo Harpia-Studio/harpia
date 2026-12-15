@@ -1,7 +1,7 @@
 import type { EnvironmentId, PluginsReadSkillResult } from "@harpia/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { FileTextIcon, FolderIcon, GlobeIcon, PencilIcon } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -46,14 +46,14 @@ export function SkillDialog({
   readonly sessionId: number;
   readonly environmentId: EnvironmentId;
   readonly canManage: boolean;
-  readonly onClose: () => void;
+  readonly onClose: (closedSessionId: number) => void;
   readonly onChanged: () => void;
 }) {
   return (
     <Dialog
       open={target !== null}
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (!next) onClose(sessionId);
       }}
     >
       <DialogPopup className="max-w-2xl">
@@ -62,7 +62,7 @@ export function SkillDialog({
             key={sessionId}
             environmentId={environmentId}
             onChanged={onChanged}
-            onClose={onClose}
+            onClose={() => onClose(sessionId)}
           />
         ) : (
           <ViewEditSkillForm
@@ -73,7 +73,7 @@ export function SkillDialog({
             startEditing={target.startEditing ?? false}
             canManage={canManage}
             onChanged={onChanged}
-            onClose={onClose}
+            onClose={() => onClose(sessionId)}
           />
         )}
       </DialogPopup>
@@ -95,21 +95,35 @@ function AddSkillForm({
   const formId = useId();
   const addSkill = useAtomCommand(serverEnvironment.pluginsAddSkill, { reportFailure: false });
   const [tab, setTab] = useState<AddSkillTab>("create");
-  const [name, setName] = useState("");
+  const [createName, setCreateName] = useState("");
   const [description, setDescription] = useState("");
   const [content, setContent] = useState("");
   const [localPath, setLocalPath] = useState("");
+  const [localCustomName, setLocalCustomName] = useState("");
   const [githubUrl, setGithubUrl] = useState("");
+  const [githubCustomName, setGithubCustomName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- tracks mount lifetime so late RPC responses don't mutate unmounted form state
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const submit = async () => {
-    const trimmedName = name.trim();
+    if (submitting) return;
+    const trimmedCreateName = createName.trim();
     const trimmedDescription = description.trim();
     const trimmedLocalPath = localPath.trim();
+    const trimmedLocalName = localCustomName.trim();
     const trimmedGithubUrl = githubUrl.trim();
+    const trimmedGithubName = githubCustomName.trim();
 
-    if (tab === "create" && !trimmedName) {
+    if (tab === "create" && !trimmedCreateName) {
       setFailure(gt`Enter a skill name.`);
       return;
     }
@@ -129,7 +143,7 @@ function AddSkillForm({
       tab === "create"
         ? {
             mode: "create" as const,
-            name: trimmedName,
+            name: trimmedCreateName,
             ...(trimmedDescription ? { description: trimmedDescription } : {}),
             content,
           }
@@ -137,24 +151,36 @@ function AddSkillForm({
           ? {
               mode: "local" as const,
               localPath: trimmedLocalPath,
-              ...(trimmedName ? { name: trimmedName } : {}),
+              ...(trimmedLocalName ? { name: trimmedLocalName } : {}),
             }
           : {
               mode: "github" as const,
               githubUrl: trimmedGithubUrl,
-              ...(trimmedName ? { name: trimmedName } : {}),
+              ...(trimmedGithubName ? { name: trimmedGithubName } : {}),
             };
 
     const result = await addSkill({ environmentId, input });
-    setSubmitting(false);
 
     if (result._tag === "Failure") {
-      setFailure(formatEnvironmentQueryError(result.cause, m));
+      const errorText = formatEnvironmentQueryError(result.cause, m);
+      if (mountedRef.current) {
+        setSubmitting(false);
+        setFailure(errorText);
+      } else {
+        toastManager.add({
+          type: "error",
+          title: gt`Failed to add skill`,
+          description: errorText,
+        });
+      }
       return;
     }
 
+    if (mountedRef.current) {
+      setSubmitting(false);
+      onClose();
+    }
     onChanged();
-    onClose();
     toastManager.add({
       type: "success",
       title: gt`Added skill ${{ skill: result.value.name }}`,
@@ -213,13 +239,13 @@ function AddSkillForm({
                   <T>Name</T>
                 </span>
                 <Input
-                  value={name}
+                  value={createName}
                   autoComplete="off"
                   spellCheck={false}
                   placeholder={gt`my-custom-skill`}
-                  aria-invalid={failure !== null && !name.trim()}
+                  aria-invalid={failure !== null && !createName.trim()}
                   onChange={(event) => {
-                    setName(event.target.value);
+                    setCreateName(event.target.value);
                     if (failure !== null) setFailure(null);
                   }}
                 />
@@ -284,11 +310,11 @@ function AddSkillForm({
                   <T>Custom name (optional)</T>
                 </span>
                 <Input
-                  value={name}
+                  value={localCustomName}
                   autoComplete="off"
                   spellCheck={false}
                   placeholder={gt`Derived from folder name if left blank`}
-                  onChange={(event) => setName(event.target.value)}
+                  onChange={(event) => setLocalCustomName(event.target.value)}
                 />
               </label>
             </>
@@ -324,11 +350,11 @@ function AddSkillForm({
                   <T>Custom name (optional)</T>
                 </span>
                 <Input
-                  value={name}
+                  value={githubCustomName}
                   autoComplete="off"
                   spellCheck={false}
                   placeholder={gt`Derived from frontmatter or URL if left blank`}
-                  onChange={(event) => setName(event.target.value)}
+                  onChange={(event) => setGithubCustomName(event.target.value)}
                 />
               </label>
             </>
@@ -420,9 +446,11 @@ function ViewEditSkillLoader({
   const [draftContent, setDraftContent] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const loadedRef = useRef(false);
 
-  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- loads SKILL.md content from the server RPC when this view mounts
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- loads SKILL.md content from the server RPC once when this view mounts
   useEffect(() => {
+    if (loadedRef.current) return;
     let cancelled = false;
 
     void readSkill({
@@ -435,6 +463,7 @@ function ViewEditSkillLoader({
         setLoadError(formatEnvironmentQueryError(result.cause, m));
         return;
       }
+      loadedRef.current = true;
       setLoaded(result.value);
       setDraftContent(result.value.content);
       setEditing(startEditing && result.value.editable && canManage);
@@ -446,7 +475,7 @@ function ViewEditSkillLoader({
   }, [canManage, environmentId, m, name, path, readSkill, startEditing]);
 
   const save = async () => {
-    if (!loaded || !loaded.editable) return;
+    if (saving || !loaded || !loaded.editable) return;
     setSaving(true);
     setSaveError(null);
 

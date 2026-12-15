@@ -137,7 +137,7 @@ describe("MCP server form", () => {
           env: [
             { name: "GITHUB_TOKEN", value: "ghp_secret", sensitive: true },
             { name: "API_KEY", value: "${MY_KEY}", sensitive: false },
-            { name: "LOG_LEVEL", value: "info", sensitive: false },
+            { name: "LOG_LEVEL", value: "info", sensitive: true },
           ],
         },
       });
@@ -180,6 +180,88 @@ describe("MCP server form", () => {
     expect(bareMap.ok).toBe(true);
     if (bareMap.ok) {
       expect(bareMap.servers[0]?.name).toBe("docs");
+    }
+  });
+
+  it("parses JSONC comments and trailing commas, protects fallback secrets and non-env-ref values, and handles serverUrl/httpUrl, typed args, and whitespace commands", () => {
+    const jsonc = `{
+      // VS Code / Cursor style MCP config
+      "mcpServers": {
+        "postgres": {
+          "command": "npx -y \\"@org/mcp-postgres\\" '--readonly'",
+          "env": {
+            "DATABASE_URL": "postgres://user:pass@localhost/db",
+            "API_KEY": "\${API_KEY:-sk-live-secret}",
+            "PURE_REF": "\${env:SAFE_TOKEN}",
+          },
+        },
+        /* Remote endpoints using serverUrl / httpUrl */
+        "remote-a": {
+          "serverUrl": "https://api.example.com/mcp",
+        },
+        "remote-b": {
+          "httpUrl": "https://http.example.com/mcp",
+        },
+        "typed-args": {
+          "command": "node",
+          "args": ["server.js", "--port", 8080, "--verbose", true, null],
+        },
+      },
+    }`;
+    const result = parseMcpJsonImport(jsonc, new Set());
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.servers).toHaveLength(4);
+      expect(result.servers[0]?.config.transport).toEqual({
+        type: "stdio",
+        command: "npx",
+        args: ["-y", "@org/mcp-postgres", "--readonly"],
+        env: [
+          { name: "DATABASE_URL", value: "postgres://user:pass@localhost/db", sensitive: true },
+          { name: "API_KEY", value: "${API_KEY:-sk-live-secret}", sensitive: true },
+          { name: "PURE_REF", value: "${env:SAFE_TOKEN}", sensitive: false },
+        ],
+      });
+      expect(result.servers[1]?.config.transport).toEqual({
+        type: "http",
+        url: "https://api.example.com/mcp",
+        headers: [],
+      });
+      expect(result.servers[2]?.config.transport).toEqual({
+        type: "http",
+        url: "https://http.example.com/mcp",
+        headers: [],
+      });
+      expect(result.servers[3]?.config.transport).toEqual({
+        type: "stdio",
+        command: "node",
+        args: ["server.js", "--port", "8080", "--verbose", "true"],
+        env: [],
+      });
+    }
+
+    const singleServerUrl = parseMcpJsonImport(
+      JSON.stringify({ serverUrl: "https://custom.example.com/mcp" }),
+      new Set(),
+    );
+    expect(singleServerUrl.ok).toBe(true);
+    if (singleServerUrl.ok) {
+      expect(singleServerUrl.servers[0]?.name).toBe("custom");
+    }
+
+    const singleWhitespaceCommand = parseMcpJsonImport(
+      JSON.stringify({ command: "npx -y @org/mcp" }),
+      new Set(),
+    );
+    expect(singleWhitespaceCommand.ok).toBe(true);
+    if (singleWhitespaceCommand.ok) {
+      expect(singleWhitespaceCommand.servers[0]?.name).toBe("npx");
+      expect(singleWhitespaceCommand.servers[0]?.config.transport).toEqual({
+        type: "stdio",
+        command: "npx",
+        args: ["-y", "@org/mcp"],
+        env: [],
+      });
     }
   });
 });

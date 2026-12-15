@@ -41,12 +41,52 @@ export function sanitizeSlug(raw: string): string {
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return cleaned.length > 0 ? cleaned.slice(0, 64) : "plugin";
+    .replace(/^[.-]+|[.-]+$/g, "")
+    .slice(0, 64)
+    .replace(/^[.-]+|[.-]+$/g, "");
+  if (cleaned.length === 0 || cleaned === "." || cleaned === "..") {
+    return "plugin";
+  }
+  return cleaned;
 }
 
+export function isSafePathSegment(name: string): boolean {
+  if (name.length === 0 || name === "." || name === "..") return false;
+  for (let i = 0; i < name.length; i += 1) {
+    const code = name.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || name[i] === "/" || name[i] === "\\") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasWhitespaceOrControl(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function isSafeGitSegment(segment: string): boolean {
+  return segment.length > 0 && segment !== "." && segment !== ".." && !segment.startsWith("-");
+}
+
+export function canonicalGitUrlKey(url: string): string {
+  return url
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\.git$/i, "")
+    .toLowerCase();
+}
+
+const SHORTHAND_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/;
+const SCP_GIT_URL_RE =
+  /^git@[A-Za-z0-9][A-Za-z0-9.-]*:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\.git)?$/;
+
 export function isGitLikeSource(input: string): boolean {
-  const trimmed = input.trim();
+  const trimmed = input.trim().replace(/\/+$/, "");
   if (
     trimmed.startsWith("https://") ||
     trimmed.startsWith("http://") ||
@@ -57,36 +97,90 @@ export function isGitLikeSource(input: string): boolean {
     return true;
   }
   // Shorthand like `owner/repo` (no leading slash, tilde, or drive letter)
-  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/.test(trimmed)) {
+  if (SHORTHAND_REPO_RE.test(trimmed)) {
     return true;
   }
   return false;
 }
 
 export function parseGitSourceUrl(raw: string): ParsedGitSource | { readonly error: string } {
-  const trimmed = raw.trim();
+  const trimmed = raw.trim().replace(/\/+$/, "");
   if (trimmed.length === 0) return { error: "Repository URL cannot be empty." };
+  if (hasWhitespaceOrControl(trimmed)) {
+    return { error: "Git URLs must not contain whitespace or control characters." };
+  }
   if (trimmed.includes("?") || trimmed.includes("#")) {
     return { error: "Git URLs must not include query strings or fragments." };
-  }
-  if (/^https?:\/\/[^/]*@/.test(trimmed)) {
-    return { error: "Do not include embedded credentials in Git URLs." };
   }
 
   let cloneUrl: string;
   if (trimmed.startsWith("github:")) {
     const repo = trimmed.slice("github:".length).replace(/^\/+|\/+$/g, "");
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/.test(repo)) {
+    if (!SHORTHAND_REPO_RE.test(repo)) {
       return { error: "Expected github:owner/repo format." };
     }
+    const [owner = "", repoPart = ""] = repo.split("/");
+    const repoBase = repoPart.replace(/\.git$/i, "");
+    if (!isSafeGitSegment(owner) || !isSafeGitSegment(repoPart) || !isSafeGitSegment(repoBase)) {
+      return { error: "Invalid repository owner or name." };
+    }
     cloneUrl = `https://github.com/${repo.endsWith(".git") ? repo : `${repo}.git`}`;
-  } else if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/.test(trimmed)) {
+  } else if (SHORTHAND_REPO_RE.test(trimmed)) {
+    const [owner = "", repoPart = ""] = trimmed.split("/");
+    const repoBase = repoPart.replace(/\.git$/i, "");
+    if (!isSafeGitSegment(owner) || !isSafeGitSegment(repoPart) || !isSafeGitSegment(repoBase)) {
+      return { error: "Invalid repository owner or name." };
+    }
     cloneUrl = `https://github.com/${trimmed.endsWith(".git") ? trimmed : `${trimmed}.git`}`;
-  } else if (
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("ssh://") ||
-    trimmed.startsWith("git@")
-  ) {
+  } else if (trimmed.startsWith("https://") || trimmed.startsWith("ssh://")) {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(trimmed);
+    } catch {
+      return { error: "Invalid Git URL." };
+    }
+    if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "ssh:") {
+      return { error: "Unsupported Git URL protocol." };
+    }
+    if (
+      parsedUrl.password.length > 0 ||
+      (parsedUrl.protocol === "https:" && parsedUrl.username.length > 0) ||
+      parsedUrl.username.startsWith("-")
+    ) {
+      return { error: "Do not include embedded credentials in Git URLs." };
+    }
+    if (parsedUrl.hostname.length === 0 || parsedUrl.hostname.startsWith("-")) {
+      return { error: "Invalid Git hostname." };
+    }
+    if (parsedUrl.search.length > 0 || parsedUrl.hash.length > 0) {
+      return { error: "Git URLs must not include query strings or fragments." };
+    }
+    const segments = parsedUrl.pathname.split("/").filter(Boolean);
+    if (segments.length < 2) {
+      return { error: "Git URL must include owner and repository path." };
+    }
+    for (const segment of segments) {
+      if (!isSafeGitSegment(segment)) {
+        return { error: "Invalid path segment in Git URL." };
+      }
+    }
+    const lastSeg = segments.at(-1) ?? "";
+    const repoBase = lastSeg.replace(/\.git$/i, "");
+    if (!isSafeGitSegment(repoBase)) {
+      return { error: "Invalid repository name in Git URL." };
+    }
+    cloneUrl = trimmed;
+  } else if (trimmed.startsWith("git@")) {
+    const match = SCP_GIT_URL_RE.exec(trimmed);
+    if (!match) {
+      return { error: "Invalid git@ repository URL." };
+    }
+    const owner = match[1] ?? "";
+    const repoPart = match[2] ?? "";
+    const repoBase = repoPart.replace(/\.git$/i, "");
+    if (!isSafeGitSegment(owner) || !isSafeGitSegment(repoPart) || !isSafeGitSegment(repoBase)) {
+      return { error: "Invalid repository owner or name." };
+    }
     cloneUrl = trimmed;
   } else {
     return { error: "Unsupported Git URL. Use owner/repo, https://, ssh://, or git@." };
@@ -110,9 +204,21 @@ export function parseGitSourceUrl(raw: string): ParsedGitSource | { readonly err
 export function resolveSafeSubdir(root: string, relativePath: string): string | null {
   const resolvedRoot = NodePath.resolve(root);
   const candidate = NodePath.resolve(resolvedRoot, relativePath);
-  if (candidate === resolvedRoot) return candidate;
-  if (candidate.startsWith(`${resolvedRoot}${NodePath.sep}`)) return candidate;
-  return null;
+  if (candidate !== resolvedRoot && !candidate.startsWith(`${resolvedRoot}${NodePath.sep}`)) {
+    return null;
+  }
+  if (NodeFS.existsSync(candidate)) {
+    try {
+      const realRoot = NodeFS.realpathSync(resolvedRoot);
+      const realCandidate = NodeFS.realpathSync(candidate);
+      if (realCandidate !== realRoot && !realCandidate.startsWith(`${realRoot}${NodePath.sep}`)) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return candidate;
 }
 
 export function parseSkillFrontmatter(markdown: string): {
@@ -146,7 +252,8 @@ export function readSkillFromDir(skillDir: string): PluginSkillBrief | null {
     return null;
   }
   const meta = parseSkillFrontmatter(content);
-  const name = meta.name ?? NodePath.basename(skillDir);
+  const rawName = meta.name ?? NodePath.basename(skillDir);
+  const name = isSafePathSegment(rawName) ? rawName : sanitizeSlug(rawName);
   const hasScripts = NodeFS.existsSync(NodePath.join(skillDir, "scripts"));
   const hasReferences = NodeFS.existsSync(NodePath.join(skillDir, "references"));
   return {
@@ -192,8 +299,19 @@ function readPluginMcpServerNames(pluginDir: string): ReadonlyArray<string> {
   return Object.keys(servers).filter((key) => isRecord(servers[key]));
 }
 
-export function scanSkillsInDir(skillsParentDir: string): ReadonlyArray<PluginSkillBrief> {
+export function scanSkillsInDir(
+  skillsParentDir: string,
+  repoRoot?: string,
+): ReadonlyArray<PluginSkillBrief> {
   if (!NodeFS.existsSync(skillsParentDir)) return [];
+  let realRepoRoot: string | undefined;
+  if (repoRoot !== undefined) {
+    try {
+      realRepoRoot = NodeFS.realpathSync(repoRoot);
+    } catch {
+      return [];
+    }
+  }
   const results: PluginSkillBrief[] = [];
   let entries: NodeFS.Dirent[];
   try {
@@ -204,15 +322,20 @@ export function scanSkillsInDir(skillsParentDir: string): ReadonlyArray<PluginSk
   for (const entry of entries) {
     if (entry.name.startsWith(".")) continue;
     const full = NodePath.join(skillsParentDir, entry.name);
-    let isDir = entry.isDirectory();
-    if (!isDir && entry.isSymbolicLink()) {
-      try {
-        isDir = NodeFS.statSync(full).isDirectory();
-      } catch {
-        isDir = false;
-      }
+    let realFull: string;
+    try {
+      realFull = NodeFS.realpathSync(full);
+      if (!NodeFS.statSync(realFull).isDirectory()) continue;
+    } catch {
+      continue;
     }
-    if (!isDir) continue;
+    if (
+      realRepoRoot !== undefined &&
+      realFull !== realRepoRoot &&
+      !realFull.startsWith(`${realRepoRoot}${NodePath.sep}`)
+    ) {
+      continue;
+    }
     const skill = readSkillFromDir(full);
     if (skill) results.push(skill);
   }
@@ -222,6 +345,7 @@ export function scanSkillsInDir(skillsParentDir: string): ReadonlyArray<PluginSk
 function scanSinglePluginDir(
   pluginDir: string,
   fallbackName: string,
+  repoRoot: string,
   overrides?: {
     readonly displayName?: string;
     readonly description?: string;
@@ -237,7 +361,7 @@ function scanSinglePluginDir(
   const description = overrides?.description ?? str(manifest?.description);
   const version = overrides?.version ?? str(manifest?.version);
   const category = overrides?.category ?? str(manifest?.category);
-  const skills = scanSkillsInDir(NodePath.join(pluginDir, "skills"));
+  const skills = scanSkillsInDir(NodePath.join(pluginDir, "skills"), repoRoot);
   const hookCount = countPluginHooks(pluginDir);
   const mcpServerNames = readPluginMcpServerNames(pluginDir);
   return {
@@ -274,7 +398,7 @@ export function scanSourceRepo(repoRoot: string): ScannedSourceRepo {
       const version = str(item.version);
       const category = str(item.category);
       plugins.push(
-        scanSinglePluginDir(pluginDir, name, {
+        scanSinglePluginDir(pluginDir, name, resolvedRoot, {
           ...(displayName === undefined ? {} : { displayName }),
           ...(description === undefined ? {} : { description }),
           ...(version === undefined ? {} : { version }),
@@ -295,7 +419,7 @@ export function scanSourceRepo(repoRoot: string): ScannedSourceRepo {
     readJsonFile(NodePath.join(resolvedRoot, ".claude-plugin", "plugin.json")) ??
     readJsonFile(NodePath.join(resolvedRoot, "plugin.json"));
   if (rootPluginManifest) {
-    const plugin = scanSinglePluginDir(resolvedRoot, NodePath.basename(resolvedRoot));
+    const plugin = scanSinglePluginDir(resolvedRoot, NodePath.basename(resolvedRoot), resolvedRoot);
     return {
       repoType: "single-plugin",
       ...(plugin.displayName === undefined ? {} : { displayName: plugin.displayName }),
@@ -310,14 +434,15 @@ export function scanSourceRepo(repoRoot: string): ScannedSourceRepo {
     const plugins: ScannedPlugin[] = [];
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-      const pluginDir = NodePath.join(pluginsFolder, entry.name);
+      const pluginDir = resolveSafeSubdir(resolvedRoot, NodePath.join("plugins", entry.name));
+      if (!pluginDir) continue;
       const hasManifest =
         NodeFS.existsSync(NodePath.join(pluginDir, ".claude-plugin", "plugin.json")) ||
         NodeFS.existsSync(NodePath.join(pluginDir, "plugin.json"));
       const hasSkills = NodeFS.existsSync(NodePath.join(pluginDir, "skills"));
       const hasHooks = NodeFS.existsSync(NodePath.join(pluginDir, "hooks", "hooks.json"));
       if (hasManifest || hasSkills || hasHooks) {
-        plugins.push(scanSinglePluginDir(pluginDir, entry.name));
+        plugins.push(scanSinglePluginDir(pluginDir, entry.name, resolvedRoot));
       }
     }
     if (plugins.length > 0) {
@@ -346,7 +471,7 @@ export function scanSourceRepo(repoRoot: string): ScannedSourceRepo {
     };
   }
 
-  const rootSkills = scanSkillsInDir(NodePath.join(resolvedRoot, "skills"));
+  const rootSkills = scanSkillsInDir(NodePath.join(resolvedRoot, "skills"), resolvedRoot);
   return {
     repoType: "skills-only",
     plugins:

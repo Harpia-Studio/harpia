@@ -131,11 +131,12 @@ function parseOpenCodeJson(text: string): ReadonlyArray<FoundMcpServer> {
         (part): part is string => typeof part === "string",
       );
       if (cmd) {
+        const { environment, ...restEntry } = entry;
         const normalized = {
-          ...entry,
+          ...restEntry,
           command: cmd,
           args: rest,
-          ...(isRecord(entry.environment) ? { env: entry.environment } : {}),
+          ...(isRecord(environment) ? { env: environment } : {}),
         };
         const parsed = jsonEntry(name, normalized);
         if (parsed) results.push(parsed);

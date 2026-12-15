@@ -34,12 +34,15 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
+  canonicalGitUrlKey,
   isGitLikeSource,
+  isSafePathSegment,
   parseGitSourceUrl,
   parseSkillFrontmatter,
   readSkillFromDir,
@@ -49,6 +52,9 @@ import {
 
 const execFileAsync = NodeUtil.promisify(NodeChildProcess.execFile);
 const GIT_TIMEOUT_MS = 60_000;
+const SKILL_FETCH_TIMEOUT_MS = 15_000;
+const MAX_SKILL_MARKDOWN_BYTES = 512 * 1024;
+const ALLOWED_SKILL_HOSTS = new Set(["raw.githubusercontent.com", "gist.githubusercontent.com"]);
 
 interface StoredSource {
   readonly id: string;
@@ -109,13 +115,95 @@ function formatSkillMarkdown(slug: string, description: string, body: string): s
 }
 
 async function fetchSkillMarkdown(url: string): Promise<string> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("Invalid skill URL.");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("Only HTTPS skill URLs are allowed.");
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0 || parsed.port.length > 0) {
+    throw new Error("Skill URLs must not include credentials or custom ports.");
+  }
+  if (!ALLOWED_SKILL_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error("Only GitHub raw skill URLs are allowed.");
+  }
+  for (const segment of parsed.pathname.split("/")) {
+    let decoded = segment;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      throw new Error("Malformed skill URL path.");
+    }
+    if (segment === ".." || decoded === ".." || decoded.includes("/") || decoded.includes("\\")) {
+      throw new Error("Skill URL path must not traverse directories.");
+    }
+  }
+
   // oxlint-disable-next-line effecttsgo/global-fetch -- standalone download helper for importing a single SKILL.md from GitHub
-  const res = await fetch(url);
+  const res = await fetch(parsed.toString(), {
+    signal: AbortSignal.timeout(SKILL_FETCH_TIMEOUT_MS),
+    redirect: "error",
+  });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return await res.text();
+
+  const contentLength = res.headers.get("content-length");
+  if (contentLength !== null) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > MAX_SKILL_MARKDOWN_BYTES) {
+      throw new Error("SKILL.md exceeds maximum size limit.");
+    }
+  }
+
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_SKILL_MARKDOWN_BYTES) {
+      throw new Error("SKILL.md exceeds maximum size limit.");
+    }
+    return text;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_SKILL_MARKDOWN_BYTES) {
+        await reader.cancel();
+        throw new Error("SKILL.md exceeds maximum size limit.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
 }
 
-function safeRemoveDir(dir: string): void {
+function isStrictSubdir(candidate: string, parentDir: string): boolean {
+  const resolvedCandidate = NodePath.resolve(candidate);
+  const resolvedParent = NodePath.resolve(parentDir);
+  return (
+    resolvedCandidate !== resolvedParent &&
+    resolvedCandidate.startsWith(`${resolvedParent}${NodePath.sep}`)
+  );
+}
+
+function tryRealpath(target: string): string | undefined {
+  try {
+    return NodeFS.realpathSync(target);
+  } catch {
+    return undefined;
+  }
+}
+
+function safeRemoveDir(dir: string, expectedParent: string): void {
+  if (!isStrictSubdir(dir, expectedParent)) return;
   try {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   } catch {
@@ -124,11 +212,15 @@ function safeRemoveDir(dir: string): void {
 }
 
 async function runGit(args: ReadonlyArray<string>, cwd?: string): Promise<string> {
-  const { stdout } = await execFileAsync("git", [...args], {
-    cwd,
-    timeout: GIT_TIMEOUT_MS,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-  });
+  const { stdout } = await execFileAsync(
+    "git",
+    ["-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never", ...args],
+    {
+      cwd,
+      timeout: GIT_TIMEOUT_MS,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    },
+  );
   return stdout.trim();
 }
 
@@ -222,11 +314,16 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const serverSettings = yield* ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const mutex = yield* Semaphore.make(1);
 
   const pluginsRoot = NodePath.join(config.stateDir, "plugins");
   const sourcesDir = NodePath.join(pluginsRoot, "sources");
   const managedSkillsDir = NodePath.join(pluginsRoot, "skills");
   const registryPath = NodePath.join(pluginsRoot, "registry.json");
+
+  const triggerProviderRefresh = Effect.forkDetach(
+    providerRegistry.refresh().pipe(Effect.ignore),
+  ).pipe(Effect.asVoid);
 
   const agentSkillDirs = (): ReadonlyArray<{ readonly agent: string; readonly dir: string }> => [
     { agent: "Agents (Universal)", dir: NodePath.join(home, ".agents", "skills") },
@@ -258,35 +355,42 @@ const make = Effect.gen(function* () {
   const saveRegistry = (registry: PluginsRegistry) => {
     ensureDirs();
     const tmp = `${registryPath}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
+    if (!isStrictSubdir(tmp, pluginsRoot)) {
+      throw new Error("Refusing to write registry outside plugins root.");
+    }
     NodeFS.writeFileSync(tmp, JSON.stringify(registry, null, 2), "utf8");
     NodeFS.renameSync(tmp, registryPath);
   };
 
   const linkSkillToAgents = (skillName: string, skillSourceDir: string) => {
+    if (!isSafePathSegment(skillName)) return;
     const resolvedSource = NodePath.resolve(skillSourceDir);
     const linkType = platform === "win32" ? "junction" : "dir";
     for (const target of agentSkillDirs()) {
       try {
-        NodeFS.mkdirSync(target.dir, { recursive: true });
-        const linkPath = NodePath.join(target.dir, skillName);
-        if (NodeFS.existsSync(linkPath)) {
-          try {
-            const stat = NodeFS.lstatSync(linkPath);
-            if (stat.isSymbolicLink()) {
-              const existingTarget = NodePath.resolve(
-                NodePath.dirname(linkPath),
-                NodeFS.readlinkSync(linkPath),
-              );
-              if (existingTarget === resolvedSource) continue;
-              if (isInsideDir(existingTarget, pluginsRoot)) {
-                NodeFS.unlinkSync(linkPath);
-              } else {
-                continue;
-              }
-            } else {
-              continue;
-            }
-          } catch {
+        const resolvedTargetDir = NodePath.resolve(target.dir);
+        NodeFS.mkdirSync(resolvedTargetDir, { recursive: true });
+        const linkPath = NodePath.join(resolvedTargetDir, skillName);
+        if (NodePath.dirname(NodePath.resolve(linkPath)) !== resolvedTargetDir) {
+          continue;
+        }
+        let existingStat: NodeFS.Stats | undefined;
+        try {
+          existingStat = NodeFS.lstatSync(linkPath);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") continue;
+        }
+        if (existingStat !== undefined) {
+          if (!existingStat.isSymbolicLink()) continue;
+          const existingTarget = NodePath.resolve(
+            NodePath.dirname(linkPath),
+            NodeFS.readlinkSync(linkPath),
+          );
+          const targetExists = NodeFS.existsSync(linkPath);
+          if (existingTarget === resolvedSource && targetExists) continue;
+          if (isInsideDir(existingTarget, pluginsRoot) || !targetExists) {
+            NodeFS.unlinkSync(linkPath);
+          } else {
             continue;
           }
         }
@@ -298,8 +402,13 @@ const make = Effect.gen(function* () {
   };
 
   const unlinkSkillFromAgents = (skillName: string, allowedRoots: ReadonlyArray<string>) => {
+    if (!isSafePathSegment(skillName)) return;
     for (const target of agentSkillDirs()) {
-      const linkPath = NodePath.join(target.dir, skillName);
+      const resolvedTargetDir = NodePath.resolve(target.dir);
+      const linkPath = NodePath.join(resolvedTargetDir, skillName);
+      if (NodePath.dirname(NodePath.resolve(linkPath)) !== resolvedTargetDir) {
+        continue;
+      }
       try {
         const stat = NodeFS.lstatSync(linkPath);
         if (!stat.isSymbolicLink()) continue;
@@ -618,23 +727,26 @@ const make = Effect.gen(function* () {
   const addSource = Effect.fn("PluginsService.addSource")(function* (input: PluginsAddSourceInput) {
     ensureDirs();
     const raw = input.urlOrPath.trim();
-    const registry = loadRegistry();
-    const nowIso = DateTime.formatIso(yield* DateTime.now);
 
     if (isGitLikeSource(raw)) {
       const parsed = parseGitSourceUrl(raw);
       if ("error" in parsed) {
         return yield* new PluginsServiceError({ message: parsed.error });
       }
-      const existing = registry.sources.find(
-        (s) => s.kind === "git" && s.urlOrPath === parsed.cloneUrl,
+      const canonicalKey = canonicalGitUrlKey(parsed.cloneUrl);
+      const initialRegistry = loadRegistry();
+      const existingBeforeClone = initialRegistry.sources.find(
+        (s) => s.kind === "git" && canonicalGitUrlKey(s.urlOrPath) === canonicalKey,
       );
-      if (existing) {
-        return buildSourceSummary(existing, registry, true);
+      if (existingBeforeClone) {
+        return buildSourceSummary(existingBeforeClone, initialRegistry, true);
       }
 
-      const id = makeStableId("git", parsed.cloneUrl);
+      const id = makeStableId("git", canonicalKey);
       const destDir = NodePath.join(sourcesDir, `${parsed.slug}-${id.slice(-6)}`);
+      if (!isStrictSubdir(destDir, sourcesDir)) {
+        return yield* new PluginsServiceError({ message: "Invalid plugin source destination." });
+      }
       if (NodeFS.existsSync(destDir)) {
         NodeFS.rmSync(destDir, { recursive: true, force: true });
       }
@@ -653,22 +765,34 @@ const make = Effect.gen(function* () {
         catch: () => new PluginsServiceError({ message: "Failed to read commit SHA." }),
       }).pipe(Effect.orElseSucceed(() => undefined));
 
-      const scanned = scanSourceRepo(destDir);
-      const newSource: StoredSource = {
-        id,
-        name: input.name ?? scanned.displayName ?? parsed.displayName,
-        kind: "git",
-        urlOrPath: parsed.cloneUrl,
-        localDir: destDir,
-        ...(commitSha === undefined ? {} : { commitSha }),
-        lastSyncedAt: nowIso,
-      };
-      const nextRegistry: PluginsRegistry = {
-        ...registry,
-        sources: [...registry.sources, newSource],
-      };
-      saveRegistry(nextRegistry);
-      return buildSourceSummary(newSource, nextRegistry, true);
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      return yield* mutex.withPermit(
+        Effect.sync(() => {
+          const registry = loadRegistry();
+          const existing = registry.sources.find(
+            (s) => s.kind === "git" && canonicalGitUrlKey(s.urlOrPath) === canonicalKey,
+          );
+          if (existing) {
+            return buildSourceSummary(existing, registry, true);
+          }
+          const scanned = scanSourceRepo(destDir);
+          const newSource: StoredSource = {
+            id,
+            name: input.name ?? scanned.displayName ?? parsed.displayName,
+            kind: "git",
+            urlOrPath: parsed.cloneUrl,
+            localDir: destDir,
+            ...(commitSha === undefined ? {} : { commitSha }),
+            lastSyncedAt: nowIso,
+          };
+          const nextRegistry: PluginsRegistry = {
+            ...registry,
+            sources: [...registry.sources, newSource],
+          };
+          saveRegistry(nextRegistry);
+          return buildSourceSummary(newSource, nextRegistry, true);
+        }),
+      );
     }
 
     const resolvedDir = NodePath.resolve(expandTilde(raw, home));
@@ -677,313 +801,391 @@ const make = Effect.gen(function* () {
         message: `Local folder does not exist: ${raw}`,
       });
     }
-    const existing = registry.sources.find((s) => NodePath.resolve(s.localDir) === resolvedDir);
-    if (existing) {
-      return buildSourceSummary(existing, registry, true);
-    }
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    return yield* mutex.withPermit(
+      Effect.sync(() => {
+        const registry = loadRegistry();
+        const existing = registry.sources.find((s) => NodePath.resolve(s.localDir) === resolvedDir);
+        if (existing) {
+          return buildSourceSummary(existing, registry, true);
+        }
 
-    const id = makeStableId("local", resolvedDir);
-    const scanned = scanSourceRepo(resolvedDir);
-    const newSource: StoredSource = {
-      id,
-      name: input.name ?? scanned.displayName ?? NodePath.basename(resolvedDir),
-      kind: "local",
-      urlOrPath: resolvedDir,
-      localDir: resolvedDir,
-      lastSyncedAt: nowIso,
-    };
-    const nextRegistry: PluginsRegistry = {
-      ...registry,
-      sources: [...registry.sources, newSource],
-    };
-    saveRegistry(nextRegistry);
-    return buildSourceSummary(newSource, nextRegistry, true);
+        const id = makeStableId("local", resolvedDir);
+        const scanned = scanSourceRepo(resolvedDir);
+        const newSource: StoredSource = {
+          id,
+          name: input.name ?? scanned.displayName ?? NodePath.basename(resolvedDir),
+          kind: "local",
+          urlOrPath: resolvedDir,
+          localDir: resolvedDir,
+          lastSyncedAt: nowIso,
+        };
+        const nextRegistry: PluginsRegistry = {
+          ...registry,
+          sources: [...registry.sources, newSource],
+        };
+        saveRegistry(nextRegistry);
+        return buildSourceSummary(newSource, nextRegistry, true);
+      }),
+    );
   });
 
   const syncSource = Effect.fn("PluginsService.syncSource")(function* (
     input: PluginsSourceIdInput,
   ) {
-    const registry = loadRegistry();
-    const source = registry.sources.find((s) => s.id === input.sourceId);
-    if (!source) {
+    const initialRegistry = loadRegistry();
+    const initialSource = initialRegistry.sources.find((s) => s.id === input.sourceId);
+    if (!initialSource) {
       return yield* new PluginsServiceError({ message: "Plugin source not found." });
     }
-    if (!NodeFS.existsSync(source.localDir)) {
+    if (!NodeFS.existsSync(initialSource.localDir)) {
       return yield* new PluginsServiceError({ message: "Source directory is missing on disk." });
     }
 
-    let commitSha = source.commitSha;
-    if (source.kind === "git") {
+    let commitSha = initialSource.commitSha;
+    if (initialSource.kind === "git") {
       yield* Effect.tryPromise({
-        try: () => runGit(["pull", "--ff-only"], source.localDir),
+        try: () => runGit(["pull", "--ff-only"], initialSource.localDir),
         catch: (cause) =>
           new PluginsServiceError({
-            message: `Failed to sync "${source.name}" from Git.`,
+            message: `Failed to sync "${initialSource.name}" from Git.`,
             cause,
           }),
       });
       commitSha = yield* Effect.tryPromise({
-        try: () => readGitHeadSha(source.localDir),
+        try: () => readGitHeadSha(initialSource.localDir),
         catch: () => new PluginsServiceError({ message: "Failed to read commit SHA." }),
       }).pipe(Effect.orElseSucceed(() => commitSha));
     }
 
-    const scanned = scanSourceRepo(source.localDir);
-    const updatedInstalled: StoredInstalledPlugin[] = [];
-    for (const installed of registry.installedPlugins) {
-      if (installed.sourceId !== source.id) {
-        updatedInstalled.push(installed);
-        continue;
-      }
-      const plugin = scanned.plugins.find((p) => p.name === installed.pluginName);
-      if (!plugin) {
-        updatedInstalled.push(installed);
-        continue;
-      }
-      const nextSkillNames = plugin.skills.map((s) => s.name);
-      for (const oldSkill of installed.linkedSkills) {
-        if (!nextSkillNames.includes(oldSkill)) {
-          unlinkSkillFromAgents(oldSkill, [pluginsRoot, source.localDir]);
-        }
-      }
-      if (installed.enabled) {
-        for (const skill of plugin.skills) {
-          linkSkillToAgents(skill.name, skill.path);
-        }
-      }
-      updatedInstalled.push({
-        ...installed,
-        linkedSkills: nextSkillNames,
-      });
-    }
-
     const nowIso = DateTime.formatIso(yield* DateTime.now);
-    const updatedSource: StoredSource = {
-      ...source,
-      ...(commitSha === undefined ? {} : { commitSha }),
-      lastSyncedAt: nowIso,
-    };
-    const nextRegistry: PluginsRegistry = {
-      ...registry,
-      sources: registry.sources.map((s) => (s.id === source.id ? updatedSource : s)),
-      installedPlugins: updatedInstalled,
-    };
-    saveRegistry(nextRegistry);
-    return buildSourceSummary(updatedSource, nextRegistry, true);
+    const summary = yield* mutex.withPermit(
+      Effect.gen(function* () {
+        const registry = loadRegistry();
+        const source = registry.sources.find((s) => s.id === input.sourceId);
+        if (!source) {
+          return yield* new PluginsServiceError({ message: "Plugin source not found." });
+        }
+        if (!NodeFS.existsSync(source.localDir)) {
+          return yield* new PluginsServiceError({
+            message: "Source directory is missing on disk.",
+          });
+        }
+
+        const scanned = scanSourceRepo(source.localDir);
+        const updatedInstalled: StoredInstalledPlugin[] = [];
+        const removedSkillNames: string[] = [];
+        for (const installed of registry.installedPlugins) {
+          if (installed.sourceId !== source.id) {
+            updatedInstalled.push(installed);
+            continue;
+          }
+          const plugin = scanned.plugins.find((p) => p.name === installed.pluginName);
+          if (!plugin) {
+            for (const oldSkill of installed.linkedSkills) {
+              unlinkSkillFromAgents(oldSkill, [pluginsRoot, source.localDir]);
+              removedSkillNames.push(oldSkill);
+            }
+            continue;
+          }
+          const nextSkillNames = plugin.skills.map((s) => s.name);
+          for (const oldSkill of installed.linkedSkills) {
+            if (!nextSkillNames.includes(oldSkill)) {
+              unlinkSkillFromAgents(oldSkill, [pluginsRoot, source.localDir]);
+              removedSkillNames.push(oldSkill);
+            }
+          }
+          if (installed.enabled) {
+            for (const skill of plugin.skills) {
+              linkSkillToAgents(skill.name, skill.path);
+            }
+          }
+          updatedInstalled.push({
+            ...installed,
+            linkedSkills: nextSkillNames,
+          });
+        }
+
+        if (removedSkillNames.length > 0) {
+          yield* setDisabledSkills(removedSkillNames, false);
+        }
+
+        const updatedSource: StoredSource = {
+          ...source,
+          ...(commitSha === undefined ? {} : { commitSha }),
+          lastSyncedAt: nowIso,
+        };
+        const nextRegistry: PluginsRegistry = {
+          ...registry,
+          sources: registry.sources.map((s) => (s.id === source.id ? updatedSource : s)),
+          installedPlugins: updatedInstalled,
+        };
+        saveRegistry(nextRegistry);
+        return buildSourceSummary(updatedSource, nextRegistry, true);
+      }),
+    );
+    yield* triggerProviderRefresh;
+    return summary;
   });
 
   const removeSource = Effect.fn("PluginsService.removeSource")(function* (
     input: PluginsSourceIdInput,
   ) {
-    return yield* Effect.sync(() => {
-      const registry = loadRegistry();
-      const source = registry.sources.find((s) => s.id === input.sourceId);
-      if (!source) {
-        return { removed: false } satisfies PluginsRemovedResult;
-      }
-
-      for (const installed of registry.installedPlugins) {
-        if (installed.sourceId !== source.id) continue;
-        for (const skillName of installed.linkedSkills) {
-          unlinkSkillFromAgents(skillName, [pluginsRoot, source.localDir]);
+    const result = yield* mutex.withPermit(
+      Effect.gen(function* () {
+        const registry = loadRegistry();
+        const source = registry.sources.find((s) => s.id === input.sourceId);
+        if (!source) {
+          return { removed: false } satisfies PluginsRemovedResult;
         }
-      }
 
-      if (source.kind === "git" && isInsideDir(source.localDir, sourcesDir)) {
-        safeRemoveDir(source.localDir);
-      }
+        const removedSkillNames: string[] = [];
+        for (const installed of registry.installedPlugins) {
+          if (installed.sourceId !== source.id) continue;
+          for (const skillName of installed.linkedSkills) {
+            unlinkSkillFromAgents(skillName, [pluginsRoot, source.localDir]);
+            removedSkillNames.push(skillName);
+          }
+        }
 
-      const nextRegistry: PluginsRegistry = {
-        ...registry,
-        sources: registry.sources.filter((s) => s.id !== source.id),
-        installedPlugins: registry.installedPlugins.filter((p) => p.sourceId !== source.id),
-      };
-      saveRegistry(nextRegistry);
-      return { removed: true } satisfies PluginsRemovedResult;
-    });
+        if (source.kind === "git") {
+          safeRemoveDir(source.localDir, sourcesDir);
+        }
+
+        const nextRegistry: PluginsRegistry = {
+          ...registry,
+          sources: registry.sources.filter((s) => s.id !== source.id),
+          installedPlugins: registry.installedPlugins.filter((p) => p.sourceId !== source.id),
+        };
+        saveRegistry(nextRegistry);
+        if (removedSkillNames.length > 0) {
+          yield* setDisabledSkills(removedSkillNames, false);
+        }
+        return { removed: true } satisfies PluginsRemovedResult;
+      }),
+    );
+    if (result.removed) {
+      yield* triggerProviderRefresh;
+    }
+    return result;
   });
 
   const installPlugin = Effect.fn("PluginsService.installPlugin")(function* (
     input: PluginsPluginActionInput,
   ) {
-    const registry = loadRegistry();
-    const source = registry.sources.find((s) => s.id === input.sourceId);
-    if (!source) {
-      return yield* new PluginsServiceError({
-        message: "Register this repository as a managed source before installing plugins.",
-      });
-    }
-    const scanned = scanSourceRepo(source.localDir);
-    const plugin = scanned.plugins.find((p) => p.name === input.pluginName);
-    if (!plugin) {
-      return yield* new PluginsServiceError({
-        message: `Plugin "${input.pluginName}" not found in "${source.name}".`,
-      });
-    }
-
-    const skillNames: string[] = [];
-    for (const skill of plugin.skills) {
-      linkSkillToAgents(skill.name, skill.path);
-      skillNames.push(skill.name);
-    }
-
-    yield* setDisabledSkills(skillNames, false);
     const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const result = yield* mutex.withPermit(
+      Effect.gen(function* () {
+        const registry = loadRegistry();
+        const source = registry.sources.find((s) => s.id === input.sourceId);
+        if (!source) {
+          return yield* new PluginsServiceError({
+            message: "Register this repository as a managed source before installing plugins.",
+          });
+        }
+        const scanned = scanSourceRepo(source.localDir);
+        const plugin = scanned.plugins.find((p) => p.name === input.pluginName);
+        if (!plugin) {
+          return yield* new PluginsServiceError({
+            message: `Plugin "${input.pluginName}" not found in "${source.name}".`,
+          });
+        }
 
-    const record: StoredInstalledPlugin = {
-      sourceId: source.id,
-      pluginName: plugin.name,
-      enabled: true,
-      linkedSkills: skillNames,
-      installedAt: nowIso,
-    };
-    const nextInstalled = [
-      ...registry.installedPlugins.filter(
-        (p) => !(p.sourceId === source.id && p.pluginName === plugin.name),
-      ),
-      record,
-    ];
-    const nextRegistry: PluginsRegistry = {
-      ...registry,
-      installedPlugins: nextInstalled,
-    };
-    saveRegistry(nextRegistry);
+        const skillNames: string[] = [];
+        for (const skill of plugin.skills) {
+          linkSkillToAgents(skill.name, skill.path);
+          skillNames.push(skill.name);
+        }
 
-    return {
-      pluginId: `${source.id}:${plugin.name}`,
-      name: plugin.name,
-      ...(plugin.displayName === undefined ? {} : { displayName: plugin.displayName }),
-      ...(plugin.description === undefined ? {} : { description: plugin.description }),
-      ...(plugin.version === undefined ? {} : { version: plugin.version }),
-      ...(plugin.category === undefined ? {} : { category: plugin.category }),
-      sourcePath: plugin.sourcePath,
-      skills: plugin.skills,
-      hookCount: plugin.hookCount,
-      mcpServerNames: plugin.mcpServerNames,
-      installed: true,
-      enabled: true,
-    } satisfies PluginCatalogItem;
+        yield* setDisabledSkills(skillNames, false);
+
+        const record: StoredInstalledPlugin = {
+          sourceId: source.id,
+          pluginName: plugin.name,
+          enabled: true,
+          linkedSkills: skillNames,
+          installedAt: nowIso,
+        };
+        const nextInstalled = [
+          ...registry.installedPlugins.filter(
+            (p) => !(p.sourceId === source.id && p.pluginName === plugin.name),
+          ),
+          record,
+        ];
+        const nextRegistry: PluginsRegistry = {
+          ...registry,
+          installedPlugins: nextInstalled,
+        };
+        saveRegistry(nextRegistry);
+
+        return {
+          pluginId: `${source.id}:${plugin.name}`,
+          name: plugin.name,
+          ...(plugin.displayName === undefined ? {} : { displayName: plugin.displayName }),
+          ...(plugin.description === undefined ? {} : { description: plugin.description }),
+          ...(plugin.version === undefined ? {} : { version: plugin.version }),
+          ...(plugin.category === undefined ? {} : { category: plugin.category }),
+          sourcePath: plugin.sourcePath,
+          skills: plugin.skills,
+          hookCount: plugin.hookCount,
+          mcpServerNames: plugin.mcpServerNames,
+          installed: true,
+          enabled: true,
+        } satisfies PluginCatalogItem;
+      }),
+    );
+    yield* triggerProviderRefresh;
+    return result;
   });
 
   const uninstallPlugin = Effect.fn("PluginsService.uninstallPlugin")(function* (
     input: PluginsPluginActionInput,
   ) {
-    return yield* Effect.sync(() => {
-      const registry = loadRegistry();
-      const source = registry.sources.find((s) => s.id === input.sourceId);
-      const installed = registry.installedPlugins.find(
-        (p) => p.sourceId === input.sourceId && p.pluginName === input.pluginName,
-      );
-      if (!installed) {
-        return { removed: false } satisfies PluginsRemovedResult;
-      }
+    const result = yield* mutex.withPermit(
+      Effect.gen(function* () {
+        const registry = loadRegistry();
+        const source = registry.sources.find((s) => s.id === input.sourceId);
+        const installed = registry.installedPlugins.find(
+          (p) => p.sourceId === input.sourceId && p.pluginName === input.pluginName,
+        );
+        if (!installed) {
+          return { removed: false } satisfies PluginsRemovedResult;
+        }
 
-      const allowedRoots = source ? [pluginsRoot, source.localDir] : [pluginsRoot];
-      for (const skillName of installed.linkedSkills) {
-        unlinkSkillFromAgents(skillName, allowedRoots);
-      }
+        const allowedRoots = source ? [pluginsRoot, source.localDir] : [pluginsRoot];
+        for (const skillName of installed.linkedSkills) {
+          unlinkSkillFromAgents(skillName, allowedRoots);
+        }
 
-      const nextRegistry: PluginsRegistry = {
-        ...registry,
-        installedPlugins: registry.installedPlugins.filter(
-          (p) => !(p.sourceId === input.sourceId && p.pluginName === input.pluginName),
-        ),
-      };
-      saveRegistry(nextRegistry);
-      return { removed: true } satisfies PluginsRemovedResult;
-    });
+        const nextRegistry: PluginsRegistry = {
+          ...registry,
+          installedPlugins: registry.installedPlugins.filter(
+            (p) => !(p.sourceId === input.sourceId && p.pluginName === input.pluginName),
+          ),
+        };
+        saveRegistry(nextRegistry);
+        if (installed.linkedSkills.length > 0) {
+          yield* setDisabledSkills(installed.linkedSkills, false);
+        }
+        return { removed: true } satisfies PluginsRemovedResult;
+      }),
+    );
+    if (result.removed) {
+      yield* triggerProviderRefresh;
+    }
+    return result;
   });
 
   const togglePlugin = Effect.fn("PluginsService.togglePlugin")(function* (
     input: PluginsTogglePluginInput,
   ) {
-    const registry = loadRegistry();
-    const source = registry.sources.find((s) => s.id === input.sourceId);
-    const installed = registry.installedPlugins.find(
-      (p) => p.sourceId === input.sourceId && p.pluginName === input.pluginName,
+    const result = yield* mutex.withPermit(
+      Effect.gen(function* () {
+        const registry = loadRegistry();
+        const source = registry.sources.find((s) => s.id === input.sourceId);
+        const installed = registry.installedPlugins.find(
+          (p) => p.sourceId === input.sourceId && p.pluginName === input.pluginName,
+        );
+        if (!source || !installed) {
+          return yield* new PluginsServiceError({ message: "Installed plugin not found." });
+        }
+
+        const scanned = scanSourceRepo(source.localDir);
+        const plugin = scanned.plugins.find((p) => p.name === input.pluginName);
+        if (!plugin) {
+          return yield* new PluginsServiceError({ message: "Plugin no longer exists in source." });
+        }
+
+        const skillNames = plugin.skills.map((s) => s.name);
+        if (input.enabled) {
+          for (const skill of plugin.skills) {
+            linkSkillToAgents(skill.name, skill.path);
+          }
+          yield* setDisabledSkills(skillNames, false);
+        } else {
+          for (const skillName of skillNames) {
+            unlinkSkillFromAgents(skillName, [pluginsRoot, source.localDir]);
+          }
+          yield* setDisabledSkills(skillNames, true);
+        }
+
+        const nextRegistry: PluginsRegistry = {
+          ...registry,
+          installedPlugins: registry.installedPlugins.map((p) =>
+            p.sourceId === source.id && p.pluginName === plugin.name
+              ? { ...p, enabled: input.enabled, linkedSkills: skillNames }
+              : p,
+          ),
+        };
+        saveRegistry(nextRegistry);
+
+        return {
+          pluginId: `${source.id}:${plugin.name}`,
+          name: plugin.name,
+          ...(plugin.displayName === undefined ? {} : { displayName: plugin.displayName }),
+          ...(plugin.description === undefined ? {} : { description: plugin.description }),
+          ...(plugin.version === undefined ? {} : { version: plugin.version }),
+          ...(plugin.category === undefined ? {} : { category: plugin.category }),
+          sourcePath: plugin.sourcePath,
+          skills: plugin.skills,
+          hookCount: plugin.hookCount,
+          mcpServerNames: plugin.mcpServerNames,
+          installed: true,
+          enabled: input.enabled,
+        } satisfies PluginCatalogItem;
+      }),
     );
-    if (!source || !installed) {
-      return yield* new PluginsServiceError({ message: "Installed plugin not found." });
-    }
-
-    const scanned = scanSourceRepo(source.localDir);
-    const plugin = scanned.plugins.find((p) => p.name === input.pluginName);
-    if (!plugin) {
-      return yield* new PluginsServiceError({ message: "Plugin no longer exists in source." });
-    }
-
-    const skillNames = plugin.skills.map((s) => s.name);
-    if (input.enabled) {
-      for (const skill of plugin.skills) {
-        linkSkillToAgents(skill.name, skill.path);
-      }
-      yield* setDisabledSkills(skillNames, false);
-    } else {
-      for (const skillName of skillNames) {
-        unlinkSkillFromAgents(skillName, [pluginsRoot, source.localDir]);
-      }
-      yield* setDisabledSkills(skillNames, true);
-    }
-
-    const nextRegistry: PluginsRegistry = {
-      ...registry,
-      installedPlugins: registry.installedPlugins.map((p) =>
-        p.sourceId === source.id && p.pluginName === plugin.name
-          ? { ...p, enabled: input.enabled, linkedSkills: skillNames }
-          : p,
-      ),
-    };
-    saveRegistry(nextRegistry);
-
-    return {
-      pluginId: `${source.id}:${plugin.name}`,
-      name: plugin.name,
-      ...(plugin.displayName === undefined ? {} : { displayName: plugin.displayName }),
-      ...(plugin.description === undefined ? {} : { description: plugin.description }),
-      ...(plugin.version === undefined ? {} : { version: plugin.version }),
-      ...(plugin.category === undefined ? {} : { category: plugin.category }),
-      sourcePath: plugin.sourcePath,
-      skills: plugin.skills,
-      hookCount: plugin.hookCount,
-      mcpServerNames: plugin.mcpServerNames,
-      installed: true,
-      enabled: input.enabled,
-    } satisfies PluginCatalogItem;
+    yield* triggerProviderRefresh;
+    return result;
   });
 
   const addSkill = Effect.fn("PluginsService.addSkill")(function* (input: PluginsAddSkillInput) {
     ensureDirs();
-    const registry = loadRegistry();
-    const nowIso = DateTime.formatIso(yield* DateTime.now);
 
     if (input.mode === "create") {
       const rawName = input.name?.trim();
       if (!rawName) {
         return yield* new PluginsServiceError({ message: "Skill name is required." });
       }
-      const slug = sanitizeSlug(rawName);
-      const destDir = NodePath.join(managedSkillsDir, slug);
-      NodeFS.mkdirSync(destDir, { recursive: true });
-      const description = input.description?.trim() ?? "";
-      const body = input.content?.trim() ?? `# ${slug}\n\nDescribe when and how to use this skill.`;
-      const markdown = formatSkillMarkdown(slug, description, body);
-      NodeFS.writeFileSync(NodePath.join(destDir, "SKILL.md"), markdown, "utf8");
-      linkSkillToAgents(slug, destDir);
-      yield* setDisabledSkills([slug], false);
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const entry = yield* mutex.withPermit(
+        Effect.gen(function* () {
+          const registry = loadRegistry();
+          const slug = sanitizeSlug(rawName);
+          const destDir = NodePath.join(managedSkillsDir, slug);
+          const skillFile = NodePath.join(destDir, "SKILL.md");
+          if (
+            !isStrictSubdir(destDir, managedSkillsDir) ||
+            !isStrictSubdir(skillFile, managedSkillsDir)
+          ) {
+            return yield* new PluginsServiceError({ message: "Invalid skill destination path." });
+          }
+          NodeFS.mkdirSync(destDir, { recursive: true });
+          const description = input.description?.trim() ?? "";
+          const body =
+            input.content?.trim() ?? `# ${slug}\n\nDescribe when and how to use this skill.`;
+          const markdown = formatSkillMarkdown(slug, description, body);
+          NodeFS.writeFileSync(skillFile, markdown, "utf8");
+          linkSkillToAgents(slug, destDir);
+          yield* setDisabledSkills([slug], false);
 
-      const nextManaged: StoredManagedSkill[] = [
-        ...registry.managedSkills.filter((s) => s.name !== slug),
-        { name: slug, enabled: true, createdAt: nowIso },
-      ];
-      saveRegistry({ ...registry, managedSkills: nextManaged });
-      const brief = readSkillFromDir(destDir);
-      return {
-        name: brief?.name ?? slug,
-        ...(brief?.description === undefined ? {} : { description: brief.description }),
-        path: destDir,
-        enabled: true,
-        source: "managed",
-      } satisfies PluginSkillEntry;
+          const nextManaged: StoredManagedSkill[] = [
+            ...registry.managedSkills.filter((s) => s.name !== slug),
+            { name: slug, enabled: true, createdAt: nowIso },
+          ];
+          saveRegistry({ ...registry, managedSkills: nextManaged });
+          const brief = readSkillFromDir(destDir);
+          return {
+            name: brief?.name ?? slug,
+            ...(brief?.description === undefined ? {} : { description: brief.description }),
+            path: destDir,
+            enabled: true,
+            source: "managed",
+          } satisfies PluginSkillEntry;
+        }),
+      );
+      yield* triggerProviderRefresh;
+      return entry;
     }
 
     if (input.mode === "local") {
@@ -991,44 +1193,77 @@ const make = Effect.gen(function* () {
       if (!rawPath) {
         return yield* new PluginsServiceError({ message: "Local folder path is required." });
       }
-      const resolved = NodePath.resolve(expandTilde(rawPath, home));
-      const skillDir = NodeFS.existsSync(NodePath.join(resolved, "SKILL.md"))
-        ? resolved
-        : NodePath.basename(resolved) === "SKILL.md"
-          ? NodePath.dirname(resolved)
-          : null;
-      if (!skillDir || !NodeFS.existsSync(NodePath.join(skillDir, "SKILL.md"))) {
-        return yield* new PluginsServiceError({
-          message: "No SKILL.md file found at that path.",
-        });
-      }
-      const brief = readSkillFromDir(skillDir);
-      const slug = sanitizeSlug(input.name ?? brief?.name ?? NodePath.basename(skillDir));
-      const destDir = NodePath.join(managedSkillsDir, slug);
-      if (NodePath.resolve(destDir) !== NodePath.resolve(skillDir)) {
-        NodeFS.rmSync(destDir, { recursive: true, force: true });
-        NodeFS.cpSync(skillDir, destDir, { recursive: true });
-      }
-      linkSkillToAgents(slug, destDir);
-      yield* setDisabledSkills([slug], false);
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const entry = yield* mutex.withPermit(
+        Effect.gen(function* () {
+          const registry = loadRegistry();
+          const resolved = NodePath.resolve(expandTilde(rawPath, home));
+          const skillDir = NodeFS.existsSync(NodePath.join(resolved, "SKILL.md"))
+            ? resolved
+            : NodePath.basename(resolved) === "SKILL.md"
+              ? NodePath.dirname(resolved)
+              : null;
+          if (!skillDir || !NodeFS.existsSync(NodePath.join(skillDir, "SKILL.md"))) {
+            return yield* new PluginsServiceError({
+              message: "No SKILL.md file found at that path.",
+            });
+          }
+          const brief = readSkillFromDir(skillDir);
+          const slug = sanitizeSlug(input.name ?? brief?.name ?? NodePath.basename(skillDir));
+          const destDir = NodePath.join(managedSkillsDir, slug);
+          if (!isStrictSubdir(destDir, managedSkillsDir)) {
+            return yield* new PluginsServiceError({ message: "Invalid skill destination path." });
+          }
+          const resolvedDest = NodePath.resolve(destDir);
+          const resolvedSkillDir = NodePath.resolve(skillDir);
+          if (resolvedDest !== resolvedSkillDir && isInsideDir(resolvedDest, resolvedSkillDir)) {
+            return yield* new PluginsServiceError({
+              message: "Cannot import a skill into a subdirectory of itself.",
+            });
+          }
+          if (resolvedDest !== resolvedSkillDir) {
+            const realSkillDir = NodeFS.realpathSync(resolvedSkillDir);
+            NodeFS.rmSync(destDir, { recursive: true, force: true });
+            NodeFS.cpSync(skillDir, destDir, {
+              recursive: true,
+              filter: (src) => {
+                try {
+                  const stat = NodeFS.lstatSync(src);
+                  if (stat.isSymbolicLink()) {
+                    const realTarget = NodeFS.realpathSync(src);
+                    return isInsideDir(realTarget, realSkillDir);
+                  }
+                  return true;
+                } catch {
+                  return false;
+                }
+              },
+            });
+          }
+          linkSkillToAgents(slug, destDir);
+          yield* setDisabledSkills([slug], false);
 
-      const nextManaged: StoredManagedSkill[] = [
-        ...registry.managedSkills.filter((s) => s.name !== slug),
-        { name: slug, enabled: true, createdAt: nowIso },
-      ];
-      saveRegistry({ ...registry, managedSkills: nextManaged });
-      const installedBrief = readSkillFromDir(destDir);
-      return {
-        name: installedBrief?.name ?? slug,
-        ...(installedBrief?.description === undefined
-          ? {}
-          : { description: installedBrief.description }),
-        path: destDir,
-        enabled: true,
-        source: "managed",
-        ...(installedBrief?.hasScripts ? { hasScripts: true } : {}),
-        ...(installedBrief?.hasReferences ? { hasReferences: true } : {}),
-      } satisfies PluginSkillEntry;
+          const nextManaged: StoredManagedSkill[] = [
+            ...registry.managedSkills.filter((s) => s.name !== slug),
+            { name: slug, enabled: true, createdAt: nowIso },
+          ];
+          saveRegistry({ ...registry, managedSkills: nextManaged });
+          const installedBrief = readSkillFromDir(destDir);
+          return {
+            name: installedBrief?.name ?? slug,
+            ...(installedBrief?.description === undefined
+              ? {}
+              : { description: installedBrief.description }),
+            path: destDir,
+            enabled: true,
+            source: "managed",
+            ...(installedBrief?.hasScripts ? { hasScripts: true } : {}),
+            ...(installedBrief?.hasReferences ? { hasReferences: true } : {}),
+          } satisfies PluginSkillEntry;
+        }),
+      );
+      yield* triggerProviderRefresh;
+      return entry;
     }
 
     const rawUrl = input.githubUrl?.trim();
@@ -1040,161 +1275,323 @@ const make = Effect.gen(function* () {
       try: () => fetchSkillMarkdown(fetchUrl),
       catch: (cause) =>
         new PluginsServiceError({
-          message: "Failed to download SKILL.md from that URL.",
+          message:
+            cause instanceof Error && cause.message.length > 0
+              ? `Failed to download SKILL.md: ${cause.message}`
+              : "Failed to download SKILL.md from that URL.",
           cause,
         }),
     });
-    const meta = parseSkillFrontmatter(markdown);
-    const slug = sanitizeSlug(input.name ?? meta.name ?? "imported-skill");
-    const destDir = NodePath.join(managedSkillsDir, slug);
-    NodeFS.mkdirSync(destDir, { recursive: true });
-    NodeFS.writeFileSync(NodePath.join(destDir, "SKILL.md"), markdown, "utf8");
-    linkSkillToAgents(slug, destDir);
-    yield* setDisabledSkills([slug], false);
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const entry = yield* mutex.withPermit(
+      Effect.gen(function* () {
+        const registry = loadRegistry();
+        const meta = parseSkillFrontmatter(markdown);
+        const slug = sanitizeSlug(input.name ?? meta.name ?? "imported-skill");
+        const destDir = NodePath.join(managedSkillsDir, slug);
+        const skillFile = NodePath.join(destDir, "SKILL.md");
+        if (
+          !isStrictSubdir(destDir, managedSkillsDir) ||
+          !isStrictSubdir(skillFile, managedSkillsDir)
+        ) {
+          return yield* new PluginsServiceError({ message: "Invalid skill destination path." });
+        }
+        NodeFS.mkdirSync(destDir, { recursive: true });
+        NodeFS.writeFileSync(skillFile, markdown, "utf8");
+        linkSkillToAgents(slug, destDir);
+        yield* setDisabledSkills([slug], false);
 
-    const nextManaged: StoredManagedSkill[] = [
-      ...registry.managedSkills.filter((s) => s.name !== slug),
-      { name: slug, enabled: true, createdAt: nowIso },
-    ];
-    saveRegistry({ ...registry, managedSkills: nextManaged });
-    const installedBrief = readSkillFromDir(destDir);
-    return {
-      name: installedBrief?.name ?? slug,
-      ...(installedBrief?.description === undefined
-        ? {}
-        : { description: installedBrief.description }),
-      path: destDir,
-      enabled: true,
-      source: "managed",
-    } satisfies PluginSkillEntry;
+        const nextManaged: StoredManagedSkill[] = [
+          ...registry.managedSkills.filter((s) => s.name !== slug),
+          { name: slug, enabled: true, createdAt: nowIso },
+        ];
+        saveRegistry({ ...registry, managedSkills: nextManaged });
+        const installedBrief = readSkillFromDir(destDir);
+        return {
+          name: installedBrief?.name ?? slug,
+          ...(installedBrief?.description === undefined
+            ? {}
+            : { description: installedBrief.description }),
+          path: destDir,
+          enabled: true,
+          source: "managed",
+        } satisfies PluginSkillEntry;
+      }),
+    );
+    yield* triggerProviderRefresh;
+    return entry;
   });
 
   const updateSkill = Effect.fn("PluginsService.updateSkill")(function* (
     input: PluginsUpdateSkillInput,
   ) {
-    const registry = loadRegistry();
-    const slug = sanitizeSlug(input.name);
-    const managed = registry.managedSkills.find((s) => s.name === slug);
-    if (!managed) {
-      return yield* new PluginsServiceError({
-        message: "Only Harpia-managed standalone skills can be edited directly.",
-      });
-    }
-    const destDir = NodePath.join(managedSkillsDir, slug);
-    NodeFS.mkdirSync(destDir, { recursive: true });
-    NodeFS.writeFileSync(NodePath.join(destDir, "SKILL.md"), input.content, "utf8");
-    const brief = readSkillFromDir(destDir);
-    return {
-      name: brief?.name ?? slug,
-      ...(brief?.description === undefined ? {} : { description: brief.description }),
-      path: destDir,
-      enabled: managed.enabled,
-      source: "managed",
-      ...(brief?.hasScripts ? { hasScripts: true } : {}),
-      ...(brief?.hasReferences ? { hasReferences: true } : {}),
-    } satisfies PluginSkillEntry;
+    const entry = yield* mutex.withPermit(
+      Effect.gen(function* () {
+        const registry = loadRegistry();
+        const slug = sanitizeSlug(input.name);
+        const managed = registry.managedSkills.find((s) => s.name === slug);
+        if (!managed) {
+          return yield* new PluginsServiceError({
+            message: "Only Harpia-managed standalone skills can be edited directly.",
+          });
+        }
+        const destDir = NodePath.join(managedSkillsDir, slug);
+        const skillFile = NodePath.join(destDir, "SKILL.md");
+        if (
+          !isStrictSubdir(destDir, managedSkillsDir) ||
+          !isStrictSubdir(skillFile, managedSkillsDir)
+        ) {
+          return yield* new PluginsServiceError({ message: "Invalid skill destination path." });
+        }
+        NodeFS.mkdirSync(destDir, { recursive: true });
+        NodeFS.writeFileSync(skillFile, input.content, "utf8");
+        const brief = readSkillFromDir(destDir);
+        return {
+          name: brief?.name ?? slug,
+          ...(brief?.description === undefined ? {} : { description: brief.description }),
+          path: destDir,
+          enabled: managed.enabled,
+          source: "managed",
+          ...(brief?.hasScripts ? { hasScripts: true } : {}),
+          ...(brief?.hasReferences ? { hasReferences: true } : {}),
+        } satisfies PluginSkillEntry;
+      }),
+    );
+    yield* triggerProviderRefresh;
+    return entry;
   });
 
   const removeSkill = Effect.fn("PluginsService.removeSkill")(function* (
     input: PluginsRemoveSkillInput,
   ) {
-    return yield* Effect.sync(() => {
-      const registry = loadRegistry();
-      const slug = sanitizeSlug(input.name);
-      const managed = registry.managedSkills.find((s) => s.name === slug);
-      if (!managed) {
-        return { removed: false } satisfies PluginsRemovedResult;
-      }
-      unlinkSkillFromAgents(slug, [pluginsRoot]);
-      const destDir = NodePath.join(managedSkillsDir, slug);
-      if (isInsideDir(destDir, managedSkillsDir)) {
-        NodeFS.rmSync(destDir, { recursive: true, force: true });
-      }
-      saveRegistry({
-        ...registry,
-        managedSkills: registry.managedSkills.filter((s) => s.name !== slug),
-      });
-      return { removed: true } satisfies PluginsRemovedResult;
-    });
+    const result = yield* mutex.withPermit(
+      Effect.gen(function* () {
+        const registry = loadRegistry();
+        const slug = sanitizeSlug(input.name);
+        const managed = registry.managedSkills.find((s) => s.name === slug);
+        if (!managed) {
+          return { removed: false } satisfies PluginsRemovedResult;
+        }
+        unlinkSkillFromAgents(slug, [pluginsRoot]);
+        const destDir = NodePath.join(managedSkillsDir, slug);
+        if (isStrictSubdir(destDir, managedSkillsDir)) {
+          NodeFS.rmSync(destDir, { recursive: true, force: true });
+        }
+        saveRegistry({
+          ...registry,
+          managedSkills: registry.managedSkills.filter((s) => s.name !== slug),
+        });
+        yield* setDisabledSkills([slug, input.name], false);
+        return { removed: true } satisfies PluginsRemovedResult;
+      }),
+    );
+    if (result.removed) {
+      yield* triggerProviderRefresh;
+    }
+    return result;
   });
 
   const toggleSkill = Effect.fn("PluginsService.toggleSkill")(function* (
     input: PluginsToggleSkillInput,
   ) {
-    const registry = loadRegistry();
-    const slug = sanitizeSlug(input.name);
-    const managed = registry.managedSkills.find((s) => s.name === input.name || s.name === slug);
-    if (managed) {
-      const destDir = NodePath.join(managedSkillsDir, managed.name);
-      if (input.enabled) {
-        linkSkillToAgents(managed.name, destDir);
-      } else {
-        unlinkSkillFromAgents(managed.name, [pluginsRoot]);
-      }
-      saveRegistry({
-        ...registry,
-        managedSkills: registry.managedSkills.map((s) =>
-          s.name === managed.name ? { ...s, enabled: input.enabled } : s,
-        ),
-      });
-    }
-    yield* setDisabledSkills([input.name], !input.enabled);
-    return { name: input.name, enabled: input.enabled } satisfies PluginsToggleSkillResult;
+    const result = yield* mutex.withPermit(
+      Effect.gen(function* () {
+        const registry = loadRegistry();
+        const slug = sanitizeSlug(input.name);
+        const managed = registry.managedSkills.find(
+          (s) => s.name === input.name || s.name === slug,
+        );
+        if (managed) {
+          const destDir = NodePath.join(managedSkillsDir, managed.name);
+          if (input.enabled) {
+            linkSkillToAgents(managed.name, destDir);
+          } else {
+            unlinkSkillFromAgents(managed.name, [pluginsRoot]);
+          }
+          saveRegistry({
+            ...registry,
+            managedSkills: registry.managedSkills.map((s) =>
+              s.name === managed.name ? { ...s, enabled: input.enabled } : s,
+            ),
+          });
+        } else {
+          const targetLower = input.name.toLowerCase();
+          for (const installed of registry.installedPlugins) {
+            const matchedLinked = installed.linkedSkills.find(
+              (skillName) => skillName.toLowerCase() === targetLower,
+            );
+            if (!matchedLinked) continue;
+            const source = registry.sources.find((s) => s.id === installed.sourceId);
+            if (!source) continue;
+            if (input.enabled) {
+              if (NodeFS.existsSync(source.localDir)) {
+                const scanned = scanSourceRepo(source.localDir);
+                const plugin = scanned.plugins.find((p) => p.name === installed.pluginName);
+                const skill = plugin?.skills.find((s) => s.name.toLowerCase() === targetLower);
+                if (skill) {
+                  linkSkillToAgents(skill.name, skill.path);
+                }
+              }
+            } else {
+              unlinkSkillFromAgents(matchedLinked, [pluginsRoot, source.localDir]);
+            }
+            break;
+          }
+        }
+        yield* setDisabledSkills([input.name], !input.enabled);
+        return { name: input.name, enabled: input.enabled } satisfies PluginsToggleSkillResult;
+      }),
+    );
+    yield* triggerProviderRefresh;
+    return result;
   });
 
-  const readSkill = Effect.fn("PluginsService.readSkill")(function* (input: PluginsReadSkillInput) {
-    const registry = loadRegistry();
+  const collectRealAllowedSkillRoots = (
+    registry: PluginsRegistry,
+    skillRoots: ReadonlyArray<string>,
+  ): ReadonlyArray<string> => {
+    const detectedMarketplaceRoots: string[] = [];
+    const knownMarketplacesPath = NodePath.join(
+      home,
+      ".claude",
+      "plugins",
+      "known_marketplaces.json",
+    );
+    if (NodeFS.existsSync(knownMarketplacesPath)) {
+      try {
+        const parsed: unknown = JSON.parse(NodeFS.readFileSync(knownMarketplacesPath, "utf8"));
+        if (typeof parsed === "object" && parsed !== null) {
+          for (const value of Object.values(parsed as Record<string, unknown>)) {
+            if (typeof value !== "object" || value === null) continue;
+            const installLocation = (value as Record<string, unknown>).installLocation;
+            if (typeof installLocation === "string" && NodeFS.existsSync(installLocation)) {
+              detectedMarketplaceRoots.push(installLocation);
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed Claude plugin file.
+      }
+    }
     const allowedRoots = [
       pluginsRoot,
       ...registry.sources.map((s) => s.localDir),
+      ...detectedMarketplaceRoots,
+      ...skillRoots,
+    ];
+    const realAllowedRoots: string[] = [];
+    for (const root of allowedRoots) {
+      if (!NodeFS.existsSync(root)) continue;
+      const realRoot = tryRealpath(root);
+      if (realRoot !== undefined) {
+        realAllowedRoots.push(realRoot);
+      }
+    }
+    for (const root of skillRoots) {
+      if (!NodeFS.existsSync(root)) continue;
+      try {
+        for (const entry of NodeFS.readdirSync(root, { withFileTypes: true })) {
+          if (entry.name.startsWith(".")) continue;
+          const realEntry = tryRealpath(NodePath.join(root, entry.name));
+          if (realEntry === undefined) continue;
+          realAllowedRoots.push(realEntry);
+          const parentRepo = findMarketplaceOrPluginRoot(realEntry);
+          if (parentRepo) {
+            const realRepo = tryRealpath(parentRepo);
+            if (realRepo !== undefined) realAllowedRoots.push(realRepo);
+          }
+        }
+      } catch {
+        // Ignore unreadable skill root.
+      }
+    }
+    return realAllowedRoots;
+  };
+
+  const readSkill = Effect.fn("PluginsService.readSkill")(function* (input: PluginsReadSkillInput) {
+    const registry = loadRegistry();
+    const skillRoots = [
       NodePath.join(home, ".agents", "skills"),
       NodePath.join(home, ".claude", "skills"),
       NodePath.join(home, ".gemini", "config", "skills"),
     ];
+    const realAllowedRoots = collectRealAllowedSkillRoots(registry, skillRoots);
 
     let candidateDir: string | undefined;
+    let candidateAllowedRoot: string | undefined;
     if (input.path) {
       const resolved = NodePath.resolve(expandTilde(input.path, home));
-      const real = NodeFS.existsSync(resolved) ? NodeFS.realpathSync(resolved) : resolved;
-      const isAllowed = allowedRoots.some(
-        (root) => isInsideDir(resolved, root) || isInsideDir(real, root),
-      );
-      if (isAllowed) {
-        candidateDir = real;
+      if (NodeFS.existsSync(resolved)) {
+        const real = tryRealpath(resolved);
+        const matchedRoot =
+          real === undefined ? undefined : realAllowedRoots.find((root) => isInsideDir(real, root));
+        if (real !== undefined && matchedRoot !== undefined) {
+          candidateDir = real;
+          candidateAllowedRoot = matchedRoot;
+        }
       }
     }
 
     if (!candidateDir) {
       const slug = sanitizeSlug(input.name);
       const managedCandidate = NodePath.join(managedSkillsDir, slug);
-      if (NodeFS.existsSync(NodePath.join(managedCandidate, "SKILL.md"))) {
-        candidateDir = managedCandidate;
-      } else {
-        for (const root of [
-          NodePath.join(home, ".agents", "skills"),
-          NodePath.join(home, ".claude", "skills"),
-          NodePath.join(home, ".gemini", "config", "skills"),
-        ]) {
+      if (
+        isStrictSubdir(managedCandidate, managedSkillsDir) &&
+        NodeFS.existsSync(NodePath.join(managedCandidate, "SKILL.md"))
+      ) {
+        const realManaged = tryRealpath(managedCandidate);
+        const matchedRoot =
+          realManaged === undefined
+            ? undefined
+            : realAllowedRoots.find((root) => isInsideDir(realManaged, root));
+        if (realManaged !== undefined && matchedRoot !== undefined) {
+          candidateDir = realManaged;
+          candidateAllowedRoot = matchedRoot;
+        }
+      } else if (isSafePathSegment(input.name)) {
+        for (const root of skillRoots) {
+          if (!NodeFS.existsSync(root)) continue;
           const check = NodePath.join(root, input.name);
-          if (NodeFS.existsSync(NodePath.join(check, "SKILL.md"))) {
-            candidateDir = NodeFS.realpathSync(check);
+          if (NodePath.dirname(NodePath.resolve(check)) !== NodePath.resolve(root)) continue;
+          if (!NodeFS.existsSync(NodePath.join(check, "SKILL.md"))) continue;
+          const realCheck = tryRealpath(check);
+          if (realCheck !== undefined) {
+            candidateDir = realCheck;
+            candidateAllowedRoot = realCheck;
             break;
           }
         }
       }
     }
 
-    if (!candidateDir || !NodeFS.existsSync(NodePath.join(candidateDir, "SKILL.md"))) {
+    if (
+      !candidateDir ||
+      !candidateAllowedRoot ||
+      !NodeFS.existsSync(NodePath.join(candidateDir, "SKILL.md"))
+    ) {
       return yield* new PluginsServiceError({
         message: `Could not locate SKILL.md for "${input.name}".`,
       });
     }
 
-    const content = NodeFS.readFileSync(NodePath.join(candidateDir, "SKILL.md"), "utf8");
-    const editable = isInsideDir(candidateDir, managedSkillsDir);
+    const realSkillFile = tryRealpath(NodePath.join(candidateDir, "SKILL.md"));
+    if (realSkillFile === undefined) {
+      return yield* new PluginsServiceError({
+        message: `Could not locate SKILL.md for "${input.name}".`,
+      });
+    }
+    if (!isInsideDir(realSkillFile, candidateAllowedRoot)) {
+      return yield* new PluginsServiceError({
+        message: `Skill file path is outside allowed skill roots.`,
+      });
+    }
+
+    const content = NodeFS.readFileSync(realSkillFile, "utf8");
+    const realManagedSkillsDir = tryRealpath(managedSkillsDir) ?? managedSkillsDir;
+    const editable = isStrictSubdir(realSkillFile, realManagedSkillsDir);
     return {
       name: input.name,
-      path: NodePath.join(candidateDir, "SKILL.md"),
+      path: realSkillFile,
       content,
       editable,
     } satisfies PluginsReadSkillResult;

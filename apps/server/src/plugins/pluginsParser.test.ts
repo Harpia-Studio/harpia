@@ -5,10 +5,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import {
+  canonicalGitUrlKey,
   isGitLikeSource,
+  isSafePathSegment,
   parseGitSourceUrl,
   parseSkillFrontmatter,
   resolveSafeSubdir,
+  sanitizeSlug,
   scanSourceRepo,
 } from "./pluginsParser.ts";
 
@@ -42,7 +45,14 @@ describe("pluginsParser", () => {
       displayName: "jpster/pster-plugins",
       slug: "pster-plugins",
     });
+    expect(parseGitSourceUrl("ssh://git@github.com/jpster/pster-plugins.git")).toEqual({
+      cloneUrl: "ssh://git@github.com/jpster/pster-plugins.git",
+      displayName: "jpster/pster-plugins",
+      slug: "pster-plugins",
+    });
     expect("error" in parseGitSourceUrl("https://user:pass@github.com/a/b.git")).toBe(true);
+    expect("error" in parseGitSourceUrl("https://token@github.com/a/b.git")).toBe(true);
+    expect("error" in parseGitSourceUrl("ssh://-oProxyCommand=id@github.com/a/b.git")).toBe(true);
     expect("error" in parseGitSourceUrl("https://github.com/a/b.git?foo=1")).toBe(true);
   });
 
@@ -121,5 +131,46 @@ description: >
     expect(scanned.repoType).toBe("skills-only");
     expect(scanned.plugins).toHaveLength(1);
     expect(scanned.plugins[0]?.skills.map((s) => s.name)).toEqual(["my-skill"]);
+  });
+
+  it("hardens sanitizeSlug and isSafePathSegment against dot and traversal segments", () => {
+    expect(sanitizeSlug("..")).toBe("plugin");
+    expect(sanitizeSlug(".")).toBe("plugin");
+    expect(sanitizeSlug("...--...")).toBe("plugin");
+    expect(sanitizeSlug("..my-skill..")).toBe("my-skill");
+
+    expect(isSafePathSegment("my-skill")).toBe(true);
+    expect(isSafePathSegment("")).toBe(false);
+    expect(isSafePathSegment(".")).toBe(false);
+    expect(isSafePathSegment("..")).toBe(false);
+    expect(isSafePathSegment("../evil")).toBe(false);
+    expect(isSafePathSegment("a/b")).toBe(false);
+    expect(isSafePathSegment("a\\b")).toBe(false);
+    expect(isSafePathSegment("bad\0name")).toBe(false);
+  });
+
+  it("rejects unsafe git URLs and canonicalizes equivalent git URLs", () => {
+    expect("error" in parseGitSourceUrl("ssh://-oProxyCommand=evil/owner/repo")).toBe(true);
+    expect("error" in parseGitSourceUrl("../repo")).toBe(true);
+    expect("error" in parseGitSourceUrl("github:../repo")).toBe(true);
+    expect("error" in parseGitSourceUrl("https://github.com/owner/-repo")).toBe(true);
+    expect("error" in parseGitSourceUrl("ssh://user:pass@github.com/owner/repo.git")).toBe(true);
+    expect("error" in parseGitSourceUrl("git@-evil:owner/repo.git")).toBe(true);
+
+    expect(canonicalGitUrlKey("https://GitHub.com/Owner/Repo.git///")).toBe(
+      "https://github.com/owner/repo",
+    );
+    expect(canonicalGitUrlKey("https://github.com/owner/repo")).toBe(
+      "https://github.com/owner/repo",
+    );
+  });
+
+  it("blocks symlink escapes in resolveSafeSubdir", () => {
+    const repoRoot = makeTempDir("harpia-symlink-repo-");
+    const outsideDir = makeTempDir("harpia-symlink-outside-");
+    const linkPath = NodePath.join(repoRoot, "escape");
+    NodeFS.symlinkSync(outsideDir, linkPath, "dir");
+
+    expect(resolveSafeSubdir(repoRoot, "./escape")).toBeNull();
   });
 });

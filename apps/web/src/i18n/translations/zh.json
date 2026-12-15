@@ -15458,6 +15458,7 @@
   "c062521c475d6cf9": "添加环境",
   "503d8405db8ae7b3": "Enter a GitHub repository or Git URL.",
   "d30004380e61de0c": "Enter a local folder path.",
+  "eefb79d4b339b49c": "Failed to add plugin source",
   "5984c110a3f216e5": ["Added ", ["source"]],
   "168a928798175c5e": "Source type",
   "7193fcc3143eef1a": "owner/repo or https://github.com/owner/repo",
@@ -17431,6 +17432,7 @@
       }
     ]
   ],
+  "6874b6992999eb27": ["(renamed from ", ["name"], ")"],
   "a47b1ea75f17dc5a": [
     [
       "count",
@@ -17623,8 +17625,26 @@
   "b488f71c8077fe5f": ["Failed to add ", ["source"]],
   "7e84f43cd5813624": ["Failed to install ", ["plugin"]],
   "0d862f644660240c": ["Installed ", ["plugin"]],
-  "08fc1e500d790dd8": ["Installed ", ["installed"], " of ", ["total"], " plugins"],
-  "b44235ce800c0d35": ["Installed ", ["count"], " plugins from ", ["source"]],
+  "7fcf5d5fa17c717a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installed ", ["installed"], " of ", ["count"], " plugin"],
+        "other": ["Installed ", ["installed"], " of ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "8be720de565d8ae8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installed ", ["count"], " plugin from ", ["source"]],
+        "other": ["Installed ", ["count"], " plugins from ", ["source"]]
+      }
+    ]
+  ],
   "04a076fbad6d12eb": ["Failed to uninstall ", ["plugin"]],
   "89cd78eab6c115bc": ["Uninstalled ", ["plugin"]],
   "f30bec181dc6be13": ["Failed to update ", ["plugin"]],
@@ -17636,12 +17656,36 @@
   "0f3b7d6deeba9b7a": "Plugin repositories & marketplaces",
   "b0d8f62659f7cef9": "Individual skills",
   "d2cc03b58c626dcc": ["Remove ", ["source"]],
-  "532acc2dd1a08030": "1 skill",
-  "4fbefb1c7c9b4642": [["count"], " skills"],
-  "fe9e8a43aeecbb32": "1 hook",
-  "29c94c91e72dc60b": [["count"], " hooks"],
-  "892e52fe3dd552b3": "1 MCP",
-  "0f13691d5bae9605": [["count"], " MCPs"],
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ]
+  ],
+  "bb288a6acb941ab9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hook"],
+        "other": [["count"], " hooks"]
+      }
+    ]
+  ],
+  "b6ef561d56443cb8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP"],
+        "other": [["count"], " MCPs"]
+      }
+    ]
+  ],
   "c37bc749441a21a1": ["Enable ", ["plugin"]],
   "ee8a50baafe9ff65": ["Enable ", ["skill"]],
   "7b767b1256cca8b8": ["Remove ", ["skill"]],
@@ -19605,6 +19649,7 @@
   "6de4a26f99c46808": "Enter a skill name.",
   "7ac239fbb6e0be30": "Enter a local folder path containing SKILL.md.",
   "2d95f85e8e3db264": "Enter a GitHub URL pointing to SKILL.md.",
+  "e146056423ec5d9f": "Failed to add skill",
   "509639c1479b39c0": ["Added skill ", ["skill"]],
   "315aee46c0290fe2": "Skill source",
   "4609980379d6d282": "my-custom-skill",
@@ -20695,6 +20740,7 @@
       }
     ]
   ],
+  "5fef8b0ad759b135": ["Couldn't turn on ", ["server"]],
   "cba8ea3624cd34a0": ["Turn ", ["server"], " back on for agents in Harpia"],
   "ed16b7112186fcee": "在你的智能体中找到",
   "a23ca82819f7d5b9": "Couldn't import MCP servers",

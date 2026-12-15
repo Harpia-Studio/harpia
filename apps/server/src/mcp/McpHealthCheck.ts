@@ -2,11 +2,13 @@
 import * as NodeChildProcess from "node:child_process";
 import {
   type McpProbeTool,
+  McpServerName,
   McpServerProbeError,
   type McpServerProbeInput,
   type McpServerProbeResult,
   mcpServerVariableRecord,
   type McpServerTransport,
+  type ResolvedMcpServer,
 } from "@harpia/contracts";
 import { resolveProjectSettings } from "@harpia/shared/projectSettings";
 import * as Clock from "effect/Clock";
@@ -14,12 +16,17 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as McpClientOAuth from "./McpClientOAuth.ts";
 
 const PROBE_TIMEOUT_MS = 10_000;
+const SIGKILL_ESCALATION_MS = 1_500;
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 const MAX_ERROR_CHARS = 400;
+const MAX_BODY_BYTES = 1024 * 1024;
+const MIN_SCRUB_SECRET_LEN = 4;
 
 interface JsonRpcResponse {
   readonly id?: number | string;
@@ -102,9 +109,84 @@ function parseRpcPayload(contentType: string, body: string): JsonRpcResponse | u
   }
 }
 
+function collectSensitiveValues(
+  transport: McpServerTransport,
+  extraSecrets: ReadonlyArray<string | undefined> = [],
+): ReadonlyArray<string> {
+  const values = new Set<string>();
+  const addValue = (raw: string | undefined) => {
+    if (raw === undefined) return;
+    if (raw.length >= MIN_SCRUB_SECRET_LEN) values.add(raw);
+    const expanded = expandEnvRefs(raw, process.env);
+    if (expanded.length >= MIN_SCRUB_SECRET_LEN) values.add(expanded);
+  };
+  const variables = transport.type === "stdio" ? transport.env : transport.headers;
+  for (const variable of variables) {
+    if (!variable.sensitive) continue;
+    addValue(variable.value);
+  }
+  if (transport.type === "http" && transport.oauth?.clientSecret?.sensitive) {
+    addValue(transport.oauth.clientSecret.value);
+  }
+  for (const secret of extraSecrets) {
+    if (secret !== undefined && secret.length >= MIN_SCRUB_SECRET_LEN) {
+      values.add(secret);
+    }
+  }
+  return [...values].toSorted((a, b) => b.length - a.length);
+}
+
+function scrubSecrets(text: string, secrets: ReadonlyArray<string>): string {
+  let scrubbed = text;
+  for (const secret of secrets) {
+    if (secret.length < MIN_SCRUB_SECRET_LEN) continue;
+    scrubbed = scrubbed.split(secret).join("[REDACTED]");
+  }
+  return scrubbed;
+}
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength !== null) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new Error("MCP response exceeded 1 MiB limit.");
+    }
+  }
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new Error("MCP response exceeded 1 MiB limit.");
+    }
+    return text;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw new Error("MCP response exceeded 1 MiB limit.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
+}
+
+type ProbeOutcome = Omit<McpServerProbeResult, "name" | "latencyMs" | "checkedAt"> & {
+  readonly httpStatus?: number;
+};
+
 async function probeStdio(
   transport: Extract<McpServerTransport, { readonly type: "stdio" }>,
-): Promise<Omit<McpServerProbeResult, "name" | "latencyMs" | "checkedAt">> {
+): Promise<ProbeOutcome> {
   const rawVars = mcpServerVariableRecord(transport.env);
   const childEnv: NodeJS.ProcessEnv = { ...process.env };
   for (const [key, value] of Object.entries(rawVars)) {
@@ -124,14 +206,47 @@ async function probeStdio(
       windowsHide: true,
     });
 
-    const finish = (result: Omit<McpServerProbeResult, "name" | "latencyMs" | "checkedAt">) => {
+    child.stdin.on("error", () => {
+      // Ignore EPIPE when the child exits before reading stdin.
+    });
+
+    const writeLine = (payload: string) => {
+      if (!child.stdin.destroyed && child.stdin.writable) {
+        try {
+          child.stdin.write(payload);
+        } catch {
+          // Ignore write failures if the pipe closed concurrently.
+        }
+      }
+    };
+
+    const finish = (result: ProbeOutcome) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       try {
+        child.stdin.end();
+      } catch {
+        // Ignore already-closed stdin.
+      }
+      try {
         child.kill("SIGTERM");
       } catch {
         // Ignore already-exited child.
+      }
+      if (child.exitCode === null && child.signalCode === null) {
+        // oxlint-disable-next-line effecttsgo/global-timers -- escalates SIGTERM to SIGKILL if a probed stdio child refuses to exit
+        const killTimer = setTimeout(() => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Ignore already-exited child.
+          }
+        }, SIGKILL_ESCALATION_MS);
+        killTimer.unref?.();
+        child.once("exit", () => {
+          clearTimeout(killTimer);
+        });
       }
       resolve(result);
     };
@@ -174,7 +289,16 @@ async function probeStdio(
     });
 
     child.stdout.on("data", (chunk: Buffer) => {
+      if (settled) return;
       stdoutBuf += chunk.toString("utf8");
+      if (Buffer.byteLength(stdoutBuf, "utf8") > MAX_BODY_BYTES) {
+        finish({
+          status: "error",
+          tools: [],
+          error: "MCP server stdout exceeded 1 MiB limit.",
+        });
+        return;
+      }
       let newlineIdx = stdoutBuf.indexOf("\n");
       while (newlineIdx !== -1) {
         const line = stdoutBuf.slice(0, newlineIdx).trim();
@@ -208,7 +332,7 @@ async function probeStdio(
             method: "tools/list",
             params: {},
           });
-          child.stdin.write(`${notify}\n${listReq}\n`);
+          writeLine(`${notify}\n${listReq}\n`);
         } else if (msg.id === 2) {
           const tools = msg.error ? [] : extractTools(msg.result);
           finish({
@@ -231,29 +355,49 @@ async function probeStdio(
         clientInfo: { name: "harpia-probe", version: "1.0.0" },
       },
     });
-    child.stdin.write(`${initReq}\n`);
+    writeLine(`${initReq}\n`);
   });
 }
 
 async function probeHttp(
   transport: Extract<McpServerTransport, { readonly type: "http" }>,
-): Promise<Omit<McpServerProbeResult, "name" | "latencyMs" | "checkedAt">> {
+  bearerToken?: string,
+): Promise<ProbeOutcome> {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(transport.url);
+  } catch {
+    return { status: "error", tools: [], error: "Invalid MCP server URL." };
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return {
+      status: "error",
+      tools: [],
+      error: "Only http:// and https:// MCP server URLs are supported.",
+    };
+  }
+
   const rawHeaders = mcpServerVariableRecord(transport.headers);
   const headers: Record<string, string> = {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
   };
   for (const [key, value] of Object.entries(rawHeaders)) {
+    if (bearerToken !== undefined && key.toLowerCase() === "authorization") continue;
     headers[key] = expandEnvRefs(value, process.env);
+  }
+  if (bearerToken !== undefined) {
+    headers.authorization = `Bearer ${bearerToken}`;
   }
 
   const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS);
 
   try {
     // oxlint-disable-next-line effecttsgo/global-fetch -- standalone probe helper handles raw JSON-RPC and SSE responses with AbortSignal timeout
-    const initResponse = await fetch(transport.url, {
+    const initResponse = await fetch(parsedUrl.toString(), {
       method: "POST",
       headers,
+      redirect: "error",
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
@@ -272,6 +416,7 @@ async function probeHttp(
         status: "auth_required",
         tools: [],
         error: `Authentication required (HTTP ${initResponse.status}).`,
+        httpStatus: initResponse.status,
       };
     }
 
@@ -280,11 +425,12 @@ async function probeHttp(
         status: "error",
         tools: [],
         error: `Server responded with HTTP ${initResponse.status}.`,
+        httpStatus: initResponse.status,
       };
     }
 
     const sessionId = initResponse.headers.get("mcp-session-id");
-    const initBody = await initResponse.text();
+    const initBody = await readBoundedText(initResponse, MAX_BODY_BYTES);
     const initPayload = parseRpcPayload(initResponse.headers.get("content-type") ?? "", initBody);
     if (initPayload?.error) {
       return {
@@ -293,19 +439,43 @@ async function probeHttp(
         error: trimError(initPayload.error.message ?? "MCP initialize failed."),
       };
     }
+    if (initPayload === undefined || initPayload.result === undefined) {
+      return {
+        status: "error",
+        tools: [],
+        error: "Invalid MCP JSON-RPC response.",
+      };
+    }
 
-    const serverInfo = extractServerInfo(initPayload?.result);
+    const serverInfo = extractServerInfo(initPayload.result);
     const nextHeaders: Record<string, string> = {
       ...headers,
       ...(sessionId ? { "mcp-session-id": sessionId } : {}),
     };
 
+    try {
+      // oxlint-disable-next-line effecttsgo/global-fetch -- standalone probe helper sends MCP notifications/initialized before listing tools
+      await fetch(parsedUrl.toString(), {
+        method: "POST",
+        headers: nextHeaders,
+        redirect: "error",
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method: "notifications/initialized",
+        }),
+        signal,
+      });
+    } catch {
+      // Best-effort notification.
+    }
+
     let tools: ReadonlyArray<McpProbeTool> = [];
     try {
       // oxlint-disable-next-line effecttsgo/global-fetch -- standalone probe helper handles raw JSON-RPC and SSE responses with AbortSignal timeout
-      const listResponse = await fetch(transport.url, {
+      const listResponse = await fetch(parsedUrl.toString(), {
         method: "POST",
         headers: nextHeaders,
+        redirect: "error",
         body: JSON.stringify({
           jsonrpc: "2.0",
           id: 2,
@@ -315,7 +485,7 @@ async function probeHttp(
         signal,
       });
       if (listResponse.ok) {
-        const listBody = await listResponse.text();
+        const listBody = await readBoundedText(listResponse, MAX_BODY_BYTES);
         const listPayload = parseRpcPayload(
           listResponse.headers.get("content-type") ?? "",
           listBody,
@@ -355,6 +525,7 @@ export class McpHealthCheck extends Context.Service<
 
 const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettingsService;
+  const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
 
   const probeServer = Effect.fn("McpHealthCheck.probeServer")(function* (
     input: McpServerProbeInput,
@@ -388,22 +559,62 @@ const make = Effect.gen(function* () {
     }
 
     const startedAt = yield* Clock.currentTimeMillis;
-    const outcome = yield* Effect.tryPromise({
-      try: () =>
-        server.transport.type === "stdio"
-          ? probeStdio(server.transport)
-          : probeHttp(server.transport),
-      catch: (cause) =>
-        new McpServerProbeError({
-          message: `Failed to probe MCP server "${input.name}".`,
-          cause,
-        }),
-    });
+    const extraSecrets: Array<string | undefined> = [];
+    let outcome: ProbeOutcome;
+
+    if (server.transport.type === "stdio") {
+      const stdioTransport = server.transport;
+      outcome = yield* Effect.tryPromise({
+        try: () => probeStdio(stdioTransport),
+        catch: (cause) =>
+          new McpServerProbeError({
+            message: `Failed to probe MCP server "${input.name}".`,
+            cause,
+          }),
+      });
+    } else {
+      const httpTransport = server.transport;
+      const resolvedServer: ResolvedMcpServer = {
+        name: McpServerName.make(input.name),
+        transport: httpTransport,
+      };
+      const initialToken = Option.isSome(oauth)
+        ? yield* oauth.value.accessToken(resolvedServer)
+        : undefined;
+      extraSecrets.push(initialToken);
+      outcome = yield* Effect.tryPromise({
+        try: () => probeHttp(httpTransport, initialToken),
+        catch: (cause) =>
+          new McpServerProbeError({
+            message: `Failed to probe MCP server "${input.name}".`,
+            cause,
+          }),
+      });
+      if (outcome.httpStatus === 401 && initialToken !== undefined && Option.isSome(oauth)) {
+        const refreshedToken = yield* oauth.value.accessToken(resolvedServer, initialToken);
+        extraSecrets.push(refreshedToken);
+        if (refreshedToken !== undefined && refreshedToken !== initialToken) {
+          outcome = yield* Effect.tryPromise({
+            try: () => probeHttp(httpTransport, refreshedToken),
+            catch: (cause) =>
+              new McpServerProbeError({
+                message: `Failed to probe MCP server "${input.name}".`,
+                cause,
+              }),
+          });
+        }
+      }
+    }
+
+    const secrets = collectSensitiveValues(server.transport, extraSecrets);
+    const { httpStatus: _httpStatus, error, ...restOutcome } = outcome;
+    const scrubbedError = error === undefined ? undefined : scrubSecrets(error, secrets);
 
     const finishedAt = yield* Clock.currentTimeMillis;
     return {
       name: input.name,
-      ...outcome,
+      ...restOutcome,
+      ...(scrubbedError === undefined ? {} : { error: scrubbedError }),
       latencyMs: Math.max(0, finishedAt - startedAt),
       checkedAt,
     } satisfies McpServerProbeResult;

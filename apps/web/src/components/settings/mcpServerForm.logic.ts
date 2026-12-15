@@ -5,6 +5,9 @@ import {
   type McpServerTransport,
   type McpServerVariable,
 } from "@harpia/contracts";
+import { fromLenientJson } from "@harpia/shared/schemaJson";
+import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { isWebUrl } from "../../browser/webUrl";
@@ -248,8 +251,8 @@ export type McpJsonImportResult =
   | { readonly ok: true; readonly servers: ReadonlyArray<ParsedMcpJsonServer> }
   | { readonly ok: false; readonly error: McpJsonImportError };
 
-const SENSITIVE_KEY_PATTERN = /(token|key|secret|password|passwd|auth|credential|bearer|cookie)/i;
-const EXACT_ENV_REFERENCE = /^\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}$/;
+const EXACT_ENV_REFERENCE = /^\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}$/;
+const decodeLenientJson = Schema.decodeExit(fromLenientJson(Schema.Unknown));
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -265,30 +268,98 @@ function parseVariableMap(raw: unknown): ReadonlyArray<McpServerVariable> {
       continue;
     }
     const value = String(rawVal);
-    const sensitive = SENSITIVE_KEY_PATTERN.test(key) && !EXACT_ENV_REFERENCE.test(value.trim());
+    // Default imported literals to sensitive (matching newVariableDraft); only pure env refs stay plain.
+    const sensitive = !EXACT_ENV_REFERENCE.test(value.trim());
     variables.push({ name: key, value, sensitive });
   }
   return variables;
 }
 
+function extractEntryUrl(obj: Record<string, unknown>): string {
+  for (const key of ["url", "serverUrl", "httpUrl"] as const) {
+    const candidate = obj[key];
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return "";
+}
+
+function splitCommandTokens(command: string): ReadonlyArray<string> {
+  const tokens: Array<string> = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  let hasToken = false;
+
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote !== null) {
+      if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        const next = command[i + 1]!;
+        if (next === '"' || next === "\\") {
+          current += next;
+          i += 1;
+          continue;
+        }
+      }
+      if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current);
+        current = "";
+        hasToken = false;
+      }
+      continue;
+    }
+    current += ch;
+    hasToken = true;
+  }
+
+  if (hasToken) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
 function looksLikeSingleServer(obj: Record<string, unknown>): boolean {
-  return typeof obj.command === "string" || typeof obj.url === "string";
+  return (
+    typeof obj.command === "string" ||
+    typeof obj.url === "string" ||
+    typeof obj.serverUrl === "string" ||
+    typeof obj.httpUrl === "string"
+  );
 }
 
 function inferSingleServerName(obj: Record<string, unknown>): string {
   if (typeof obj.name === "string" && obj.name.trim().length > 0) {
     return obj.name.trim();
   }
-  if (typeof obj.url === "string") {
+  const url = extractEntryUrl(obj);
+  if (url.length > 0) {
     try {
-      const host = new URL(obj.url.trim()).hostname.replace(/^www\./, "").split(".")[0];
+      const host = new URL(url).hostname.replace(/^www\./, "").split(".")[0];
       if (host && host.length > 0) return host;
     } catch {
       // Ignore unparseable URL when inferring fallback name.
     }
   }
   if (typeof obj.command === "string" && obj.command.trim().length > 0) {
-    const leaf = obj.command.trim().split(/[\\/]/).at(-1);
+    const trimmedCommand = obj.command.trim();
+    const executable = /\s/.test(trimmedCommand)
+      ? (splitCommandTokens(trimmedCommand)[0] ?? trimmedCommand)
+      : trimmedCommand;
+    const leaf = executable.split(/[\\/]/).at(-1);
     if (leaf && leaf.length > 0) return leaf;
   }
   return "mcp-server";
@@ -309,17 +380,30 @@ function parseSingleServerEntry(
   }
   const enabled = entry.enabled !== false && entry.disabled !== true;
   const command = typeof entry.command === "string" ? entry.command.trim() : "";
-  const url = typeof entry.url === "string" ? entry.url.trim() : "";
+  const url = extractEntryUrl(entry);
 
   let transport: McpServerTransport;
   let variableCount: number;
 
   if (command.length > 0) {
-    const args = Array.isArray(entry.args)
-      ? entry.args.filter((item): item is string => typeof item === "string")
+    const rawArgs = Array.isArray(entry.args)
+      ? entry.args.flatMap((item) =>
+          typeof item === "string" || typeof item === "number" || typeof item === "boolean"
+            ? [String(item)]
+            : [],
+        )
       : [];
+    let resolvedCommand = command;
+    let args = rawArgs;
+    if (args.length === 0 && /\s/.test(command)) {
+      const tokens = splitCommandTokens(command);
+      if (tokens.length > 0) {
+        resolvedCommand = tokens[0]!;
+        args = tokens.slice(1);
+      }
+    }
     const env = parseVariableMap(entry.env);
-    transport = { type: "stdio", command, args, env };
+    transport = { type: "stdio", command: resolvedCommand, args, env };
     variableCount = env.length;
   } else if (url.length > 0) {
     if (!isHttpUrl(url)) {
@@ -357,7 +441,7 @@ function parseSingleServerEntry(
 }
 
 /**
- * Parses pasted JSON MCP configurations in any of the common formats:
+ * Parses pasted JSON/JSONC MCP configurations in any of the common formats:
  * `{ "mcpServers": { ... } }`, `{ "mcp": { ... } }`, a single server object,
  * or a bare `{ "name": { ... } }` map.
  */
@@ -370,10 +454,9 @@ export function parseMcpJsonImport(
     return { ok: false, error: { kind: "empty" } };
   }
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch (error) {
+  const decoded = decodeLenientJson(trimmed);
+  if (Exit.isFailure(decoded)) {
+    const error = Cause.squash(decoded.cause);
     return {
       ok: false,
       error: {
@@ -382,6 +465,7 @@ export function parseMcpJsonImport(
       },
     };
   }
+  const parsed = decoded.value;
 
   if (!isRecord(parsed)) {
     return { ok: false, error: { kind: "not-object" } };

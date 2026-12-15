@@ -7,7 +7,7 @@ import type {
   PluginSourceSummary,
 } from "@harpia/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   BookOpenIcon,
   ChevronDownIcon,
@@ -126,8 +126,7 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
   });
 
   const [searchText, setSearchText] = useState("");
-  const [addSourceOpen, setAddSourceOpen] = useState(false);
-  const [addSourceSessionId, setAddSourceSessionId] = useState(0);
+  const [addSourceSessionId, setAddSourceSessionId] = useState<number | null>(null);
   const [skillDialog, setSkillDialog] = useState<{
     readonly target: SkillDialogTarget;
     readonly sessionId: number;
@@ -187,7 +186,6 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
   const openAddSourceDialog = () => {
     nextSessionIdRef.current += 1;
     setAddSourceSessionId(nextSessionIdRef.current);
-    setAddSourceOpen(true);
   };
 
   const openSkillDialog = (target: SkillDialogTarget) => {
@@ -250,13 +248,18 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
 
   const handleInstallPlugin = async (source: PluginSourceSummary, plugin: PluginCatalogItem) => {
     const key = `plugin:${source.id}:${plugin.name}`;
+    const addSourceKey = `add-source:${source.id}`;
+    if (busyKeys.has(key) || busyKeys.has(addSourceKey)) return;
     setBusy(key, true);
     let sourceId = source.id;
+    let sourceAdded = false;
     if (!source.managed) {
+      setBusy(addSourceKey, true);
       const added = await addSource({
         environmentId,
         input: { urlOrPath: source.urlOrPath, name: source.name },
       });
+      setBusy(addSourceKey, false);
       if (added._tag === "Failure") {
         setBusy(key, false);
         toastManager.add({
@@ -267,6 +270,7 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
         return;
       }
       sourceId = added.value.id;
+      sourceAdded = true;
     }
 
     const result = await installPlugin({
@@ -276,6 +280,9 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
     setBusy(key, false);
 
     if (result._tag === "Failure") {
+      if (sourceAdded) {
+        refreshOverview();
+      }
       toastManager.add({
         type: "error",
         title: gt`Failed to install ${{ plugin: plugin.displayName ?? plugin.name }}`,
@@ -315,14 +322,26 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
     if (firstError !== null) {
       toastManager.add({
         type: "error",
-        title: gt`Installed ${{ installed: installedCount }} of ${{ total: targets.length }} plugins`,
+        title: gt`${plural(
+          { count: targets.length },
+          {
+            one: part`Installed ${{ installed: installedCount }} of ${{ count: targets.length }} plugin`,
+            other: part`Installed ${{ installed: installedCount }} of ${{ count: targets.length }} plugins`,
+          },
+        )}`,
         description: firstError,
       });
       return;
     }
     toastManager.add({
       type: "success",
-      title: gt`Installed ${{ count: installedCount }} plugins from ${{ source: source.name }}`,
+      title: gt`${plural(
+        { count: installedCount },
+        {
+          one: part`Installed ${{ count: installedCount }} plugin from ${{ source: source.name }}`,
+          other: part`Installed ${{ count: installedCount }} plugins from ${{ source: source.name }}`,
+        },
+      )}`,
     });
   };
 
@@ -482,7 +501,10 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
                   key={`${target.agent}:${target.path}`}
                   label={target.path}
                   render={
-                    <span className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/30 px-2 py-0.5" />
+                    <span
+                      tabIndex={0}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/30 px-2 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    />
                   }
                 >
                   <span
@@ -741,9 +763,11 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
       )}
 
       <AddPluginSourceDialog
-        open={addSourceOpen}
-        sessionId={addSourceSessionId}
-        onOpenChange={setAddSourceOpen}
+        open={addSourceSessionId !== null}
+        sessionId={addSourceSessionId ?? 0}
+        onClose={(closedSessionId) =>
+          setAddSourceSessionId((current) => (current === closedSessionId ? null : current))
+        }
         environmentId={environmentId}
         onAdded={refreshOverview}
       />
@@ -753,7 +777,9 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
         sessionId={skillDialog?.sessionId ?? 0}
         environmentId={environmentId}
         canManage={canManage}
-        onClose={() => setSkillDialog(null)}
+        onClose={(closedSessionId) =>
+          setSkillDialog((current) => (current?.sessionId === closedSessionId ? null : current))
+        }
         onChanged={refreshOverview}
       />
     </SettingsPageContainer>
@@ -807,6 +833,8 @@ function PluginSourceCard({
   const syncing = busyKeys.has(`sync:${source.id}`);
   const installingAll = busyKeys.has(`install-all:${source.id}`);
   const removing = busyKeys.has(`remove-source:${source.id}`);
+  const addingSource = busyKeys.has(`add-source:${source.id}`);
+  const sourceBusy = syncing || installingAll || removing || addingSource;
   const removeArmed = armedRemoveKey === `source:${source.id}`;
   const uninstalledCount = source.plugins.filter((plugin) => !plugin.installed).length;
   const shortSha = source.commitSha ? source.commitSha.slice(0, 7) : null;
@@ -849,7 +877,7 @@ function PluginSourceCard({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={syncing || removing}
+                disabled={sourceBusy}
                 aria-busy={syncing}
                 onClick={onSync}
               >
@@ -861,7 +889,7 @@ function PluginSourceCard({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={installingAll || removing}
+                disabled={sourceBusy}
                 aria-busy={installingAll}
                 onClick={onInstallAll}
               >
@@ -873,7 +901,7 @@ function PluginSourceCard({
               <Button
                 size="xs"
                 variant="destructive"
-                disabled={removing}
+                disabled={sourceBusy}
                 aria-busy={removing}
                 onClick={onConfirmRemove}
               >
@@ -883,7 +911,7 @@ function PluginSourceCard({
               <Button
                 size="icon-xs"
                 variant="ghost-destructive"
-                disabled={removing}
+                disabled={sourceBusy}
                 aria-label={gt`Remove ${{ source: source.name }}`}
                 onClick={onArmRemove}
               >
@@ -902,8 +930,7 @@ function PluginSourceCard({
         <div className="divide-y divide-border/40 bg-muted/15">
           {source.plugins.map((plugin) => {
             const pluginKey = `${source.id}:${plugin.name}`;
-            const pluginBusy =
-              busyKeys.has(`plugin:${source.id}:${plugin.name}`) || installingAll || removing;
+            const pluginBusy = busyKeys.has(`plugin:${source.id}:${plugin.name}`) || sourceBusy;
             const expanded = expandedPlugins.has(pluginKey);
             return (
               <PluginCatalogRow
@@ -986,27 +1013,46 @@ function PluginCatalogRow({
               >
                 {expanded ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}
                 <BookOpenIcon aria-hidden />
-                {plugin.skills.length === 1
-                  ? gt`1 skill`
-                  : gt`${{ count: plugin.skills.length }} skills`}
+                {gt`${plural(
+                  { count: plugin.skills.length },
+                  {
+                    one: part`${{ count: plugin.skills.length }} skill`,
+                    other: part`${{ count: plugin.skills.length }} skills`,
+                  },
+                )}`}
               </Badge>
             ) : null}
             {plugin.hookCount > 0 ? (
               <Badge size="sm" variant="outline">
                 <WebhookIcon aria-hidden />
-                {plugin.hookCount === 1 ? gt`1 hook` : gt`${{ count: plugin.hookCount }} hooks`}
+                {gt`${plural(
+                  { count: plugin.hookCount },
+                  {
+                    one: part`${{ count: plugin.hookCount }} hook`,
+                    other: part`${{ count: plugin.hookCount }} hooks`,
+                  },
+                )}`}
               </Badge>
             ) : null}
             {plugin.mcpServerNames.length > 0 ? (
               <SharedTooltipTrigger
                 label={plugin.mcpServerNames.join(", ")}
-                render={<span className="inline-flex" />}
+                render={
+                  <span
+                    tabIndex={0}
+                    className="inline-flex rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  />
+                }
               >
                 <Badge size="sm" variant="outline">
                   <WrenchIcon aria-hidden />
-                  {plugin.mcpServerNames.length === 1
-                    ? gt`1 MCP`
-                    : gt`${{ count: plugin.mcpServerNames.length }} MCPs`}
+                  {gt`${plural(
+                    { count: plugin.mcpServerNames.length },
+                    {
+                      one: part`${{ count: plugin.mcpServerNames.length }} MCP`,
+                      other: part`${{ count: plugin.mcpServerNames.length }} MCPs`,
+                    },
+                  )}`}
                 </Badge>
               </SharedTooltipTrigger>
             ) : null}

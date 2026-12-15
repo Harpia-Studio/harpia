@@ -253,7 +253,17 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.globalRulesRestoreBackup ||
     method === WS_METHODS.aiMemoryUpdateConfig ||
     method === WS_METHODS.aiMemoryTestConnection ||
-    method === WS_METHODS.aiMemorySetProjectLink
+    method === WS_METHODS.aiMemorySetProjectLink ||
+    method === WS_METHODS.pluginsAddSource ||
+    method === WS_METHODS.pluginsSyncSource ||
+    method === WS_METHODS.pluginsRemoveSource ||
+    method === WS_METHODS.pluginsInstall ||
+    method === WS_METHODS.pluginsUninstall ||
+    method === WS_METHODS.pluginsToggle ||
+    method === WS_METHODS.pluginsAddSkill ||
+    method === WS_METHODS.pluginsUpdateSkill ||
+    method === WS_METHODS.pluginsRemoveSkill ||
+    method === WS_METHODS.pluginsToggleSkill
   ) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }

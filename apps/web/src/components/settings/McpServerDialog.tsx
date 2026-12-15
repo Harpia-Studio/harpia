@@ -140,6 +140,7 @@ function McpServerForm({
     });
 
   const submitJson = async () => {
+    if (saving) return;
     setAttempted(true);
     if (parsedJson === null || !parsedJson.ok) return;
     const mcpServers: Record<string, McpServerConfig> = {};
@@ -180,6 +181,7 @@ function McpServerForm({
   };
 
   const submit = async () => {
+    if (saving) return;
     if (isJsonMode) {
       await submitJson();
       return;
@@ -315,6 +317,11 @@ function McpServerForm({
                           className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2.5 py-1 text-xs"
                         >
                           <span className="font-medium text-foreground">{server.name}</span>
+                          {server.name !== server.originalName ? (
+                            <span className="text-muted-foreground">
+                              {gt`(renamed from ${{ name: server.originalName }})`}
+                            </span>
+                          ) : null}
                           <Badge variant="secondary" size="sm">
                             <Var>{protocolLabel}</Var>
                           </Badge>

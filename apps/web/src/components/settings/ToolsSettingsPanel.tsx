@@ -1234,6 +1234,27 @@ function AgentMcpServerRows({
       },
       name,
     );
+  const turnOnAgentServer = async (name: string) => {
+    const result = perServerUpdates
+      ? await updateSettings({
+          environmentId,
+          input: { patch: { setAgentMcpServerOff: { name, off: false } } },
+        })
+      : await writeAgentMcpServerOff(
+          environmentId,
+          serversOff,
+          { server: name, off: false },
+          (disabledAgentMcpServers) =>
+            updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
+        );
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't turn on ${{ server: name }}`,
+        description: formatEnvironmentQueryError(result.cause, m),
+      });
+    }
+  };
   // The dimmed row and "Turn on" carry the off state; status text would widen the action column.
   const turnedOff = (name: string) => (
     <EditControl lockedReason={undefined} disabledReason={editDisabledReason}>
@@ -1242,22 +1263,7 @@ function AgentMcpServerRows({
         variant="outline"
         aria-label={gt`Turn ${{ server: name }} back on for agents in Harpia`}
         disabled={!canSwitch}
-        onClick={() => {
-          if (perServerUpdates) {
-            void updateSettings({
-              environmentId,
-              input: { patch: { setAgentMcpServerOff: { name, off: false } } },
-            });
-            return;
-          }
-          void writeAgentMcpServerOff(
-            environmentId,
-            serversOff,
-            { server: name, off: false },
-            (disabledAgentMcpServers) =>
-              updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
-          );
-        }}
+        onClick={() => void turnOnAgentServer(name)}
       >
         <T context="lets agents load an MCP server again">Turn on</T>
       </Button>

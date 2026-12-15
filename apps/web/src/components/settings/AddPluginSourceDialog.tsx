@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@harpia/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { FolderIcon, GitBranchIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -25,25 +25,30 @@ type SourceTab = "git" | "local";
 export function AddPluginSourceDialog({
   open,
   sessionId,
-  onOpenChange,
+  onClose,
   environmentId,
   onAdded,
 }: {
   readonly open: boolean;
   readonly sessionId: number;
-  readonly onOpenChange: (open: boolean) => void;
+  readonly onClose: (closedSessionId: number) => void;
   readonly environmentId: EnvironmentId;
   readonly onAdded: () => void;
 }) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose(sessionId);
+      }}
+    >
       <DialogPopup className="max-w-lg">
         {open ? (
           <AddPluginSourceForm
             key={sessionId}
             environmentId={environmentId}
             onAdded={onAdded}
-            onClose={() => onOpenChange(false)}
+            onClose={() => onClose(sessionId)}
           />
         ) : null}
       </DialogPopup>
@@ -65,13 +70,24 @@ function AddPluginSourceForm({
   const formId = useId();
   const addSource = useAtomCommand(serverEnvironment.pluginsAddSource, { reportFailure: false });
   const [tab, setTab] = useState<SourceTab>("git");
-  const [urlOrPath, setUrlOrPath] = useState("");
+  const [gitUrl, setGitUrl] = useState("");
+  const [localPath, setLocalPath] = useState("");
   const [customName, setCustomName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- tracks mount lifetime so late RPC responses don't mutate unmounted form state
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const submit = async () => {
-    const trimmedTarget = urlOrPath.trim();
+    if (submitting) return;
+    const trimmedTarget = (tab === "git" ? gitUrl : localPath).trim();
     if (!trimmedTarget) {
       setFailure(
         tab === "git" ? gt`Enter a GitHub repository or Git URL.` : gt`Enter a local folder path.`,
@@ -90,15 +106,27 @@ function AddPluginSourceForm({
         ...(trimmedName ? { name: trimmedName } : {}),
       },
     });
-    setSubmitting(false);
 
     if (result._tag === "Failure") {
-      setFailure(formatEnvironmentQueryError(result.cause, m));
+      const errorText = formatEnvironmentQueryError(result.cause, m);
+      if (mountedRef.current) {
+        setSubmitting(false);
+        setFailure(errorText);
+      } else {
+        toastManager.add({
+          type: "error",
+          title: gt`Failed to add plugin source`,
+          description: errorText,
+        });
+      }
       return;
     }
 
+    if (mountedRef.current) {
+      setSubmitting(false);
+      onClose();
+    }
     onAdded();
-    onClose();
     toastManager.add({
       type: "success",
       title: gt`Added ${{ source: result.value.name }}`,
@@ -155,13 +183,13 @@ function AddPluginSourceForm({
                 <T>Repository</T>
               </span>
               <Input
-                value={urlOrPath}
+                value={gitUrl}
                 autoComplete="off"
                 spellCheck={false}
                 placeholder={gt`owner/repo or https://github.com/owner/repo`}
-                aria-invalid={failure !== null && !urlOrPath.trim()}
+                aria-invalid={failure !== null && !gitUrl.trim()}
                 onChange={(event) => {
-                  setUrlOrPath(event.target.value);
+                  setGitUrl(event.target.value);
                   if (failure !== null) setFailure(null);
                 }}
               />
@@ -178,14 +206,14 @@ function AddPluginSourceForm({
                 <T>Folder path</T>
               </span>
               <Input
-                value={urlOrPath}
+                value={localPath}
                 font="mono"
                 autoComplete="off"
                 spellCheck={false}
                 placeholder={gt`/path/to/repo or ~/repos/pster-plugins`}
-                aria-invalid={failure !== null && !urlOrPath.trim()}
+                aria-invalid={failure !== null && !localPath.trim()}
                 onChange={(event) => {
-                  setUrlOrPath(event.target.value);
+                  setLocalPath(event.target.value);
                   if (failure !== null) setFailure(null);
                 }}
               />
