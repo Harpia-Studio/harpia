@@ -276,6 +276,33 @@ function resolveBrowserChromeSurface(): HTMLElement {
   );
 }
 
+const BOOT_THEME_STORAGE_KEY = "harpia.bootTheme.v1";
+
+function persistBootSplashTheme(rootStyles: CSSStyleDeclaration, fallbackBg: string) {
+  if (typeof window === "undefined") return;
+  try {
+    const bg = normalizeThemeColor(rootStyles.getPropertyValue("--background")) ?? fallbackBg;
+    const border = normalizeThemeColor(rootStyles.getPropertyValue("--border"));
+    const fg = normalizeThemeColor(rootStyles.getPropertyValue("--foreground"));
+    const muted = normalizeThemeColor(rootStyles.getPropertyValue("--muted-foreground"));
+    const accent = normalizeThemeColor(rootStyles.getPropertyValue("--primary"));
+    const mode = document.documentElement.classList.contains("dark") ? "dark" : "light";
+    window.localStorage.setItem(
+      BOOT_THEME_STORAGE_KEY,
+      JSON.stringify({
+        mode,
+        bg,
+        ...(border ? { border } : {}),
+        ...(fg ? { fg } : {}),
+        ...(muted ? { muted } : {}),
+        ...(accent ? { accent } : {}),
+      }),
+    );
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
 export function syncBrowserChromeTheme() {
   if (typeof document === "undefined" || typeof getComputedStyle === "undefined") return;
   const rootStyles = getComputedStyle(document.documentElement);
@@ -288,6 +315,8 @@ export function syncBrowserChromeTheme() {
   const fallbackColor = normalizeThemeColor(getComputedStyle(document.body).backgroundColor);
   const backgroundColor = themeChromeColor ?? surfaceColor ?? fallbackColor;
   if (!backgroundColor) return;
+
+  persistBootSplashTheme(rootStyles, backgroundColor);
 
   document.documentElement.style.backgroundColor = backgroundColor;
   document.body.style.backgroundColor = backgroundColor;

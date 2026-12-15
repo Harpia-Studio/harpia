@@ -485,6 +485,19 @@ importers:
         specifier: 1.9.0
         version: 1.9.0(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
 
+  apps/collab-server:
+    dependencies:
+      ws:
+        specifier: 8.22.0
+        version: 8.22.0
+    devDependencies:
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
+
   apps/desktop:
     dependencies:
       '@clerk/electron':
@@ -1078,6 +1091,9 @@ importers:
       '@ff-labs/fff-node':
         specifier: 0.11.0
         version: 0.11.0(patch_hash=6a3cd9217f376f126513fed2f496b39b0f1a8923834edbc29012c68533c31d10)
+      '@harpia/collab-server':
+        specifier: workspace:*
+        version: link:../collab-server
       '@harpia/issue-tracker-jira':
         specifier: workspace:*
         version: link:../../packages/issue-tracker-jira

@@ -201,6 +201,8 @@ import {
   isLatestRunSettled,
   type TimelineEntry,
 } from "../session-logic";
+import { studioArtifactFromToolItem } from "@harpia/shared/toolOutput";
+import type { StudioArtifactReference } from "@harpia/shared/studioArtifact";
 import { type LegendListRef } from "@legendapp/list/react";
 import { useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
 import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
@@ -1934,6 +1936,18 @@ export default function ChatView(props: ChatViewProps) {
       }) as const,
   );
   const timelineEntries = isServerThread ? serverTimelineEntries : draftTimelineEntries;
+  const sessionStudioArtifacts = (() => {
+    const byId = new Map<string, StudioArtifactReference>();
+    for (const row of serverVisibleTurnItems) {
+      if (!isCompleteTurnItemRow(row)) continue;
+      if (row.item.type !== "dynamic_tool" || row.item.status !== "completed") continue;
+      const artifact = studioArtifactFromToolItem(row.item);
+      if (artifact !== undefined) {
+        byId.set(artifact.artifactId, artifact);
+      }
+    }
+    return [...byId.values()].reverse();
+  })();
   const readPromptHistory = createPromptHistoryReader({
     threadRef: isServerThread ? routeThreadDetailRef : null,
     entries: timelineEntries,
@@ -3892,6 +3906,7 @@ export default function ChatView(props: ChatViewProps) {
       workspaceRevision={workspaceRevision.revision}
       getShortcutContext={getShortcutContextStable}
       onSendAnnotation={sendPreviewAnnotationStable}
+      onSendStudioMessage={sendAppMessageStable}
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
@@ -4780,6 +4795,34 @@ export default function ChatView(props: ChatViewProps) {
           subagentsStatus={subagentsTabStatus}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
+          sessionStudioArtifacts={sessionStudioArtifacts}
+          onOpenStudioArtifact={(artifact) => {
+            useRightPanelStore.getState().openStudio(activeThreadRef, artifact);
+          }}
+          onCreateStudioArtifact={(domain) => {
+            const now = Date.now();
+            const artifact: StudioArtifactReference =
+              domain === "db"
+                ? {
+                    schemaVersion: 1,
+                    artifactId: `blank-db-${now}`,
+                    domain: "db",
+                    title: gt`New DB Schema`,
+                    revision: 1,
+                    manifestAttachmentId: "__blank_db__",
+                    summary: { tableCount: 0 },
+                  }
+                : {
+                    schemaVersion: 1,
+                    artifactId: `blank-ui-${now}`,
+                    domain: "ui",
+                    title: gt`New UI Design`,
+                    revision: 1,
+                    manifestAttachmentId: "__blank_ui__",
+                    summary: { variantCount: 0 },
+                  };
+            useRightPanelStore.getState().openStudio(activeThreadRef, artifact);
+          }}
         >
           {rightPanelContent}
         </ChatRightPanel>

@@ -133,6 +133,10 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as StudioHandlers from "./toolkits/studio/handlers.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as CollabClientService from "../collab/CollabClientService.ts";
+import * as CollabHandlers from "./toolkits/collab/handlers.ts";
+import { CollabToolkit } from "./toolkits/collab/tools.ts";
 import { StudioToolkit } from "./toolkits/studio/tools.ts";
 import * as DbDiagramService from "../studio/DbDiagramService.ts";
 import * as UiStudioService from "../studio/UiStudioService.ts";
@@ -1576,6 +1580,12 @@ const layerStudioToolkit = toolkitRegistration(StudioToolkit, StudioHandlers.lay
   Layer.provide(DbDiagramService.layer),
 );
 
+const layerCollabToolkit = toolkitRegistration(CollabToolkit, CollabHandlers.layer).pipe(
+  Layer.provide(
+    CollabClientService.CollabClientServiceLive.pipe(Layer.provide(ServerSecretStore.layer)),
+  ),
+);
+
 const layerPreviewStandardToolkitRegistration = toolkitRegistration(
   PreviewStandardToolkit,
   PreviewHandlers.layerStandard,
@@ -1713,6 +1723,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerStudioToolkit,
+  layerCollabToolkit,
   layerMessageToolkit,
 );
 

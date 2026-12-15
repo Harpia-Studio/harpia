@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as DbDiagramService from "./DbDiagramService.ts";
+import { buildContextualDbDiagram } from "./ContextualDbService.ts";
 import {
   parseDrizzleSchema,
   parsePrismaSchema,
@@ -340,6 +341,39 @@ describe("Database Diagrams & Schema Diff Engine", () => {
           });
           expect(extracted?.manifestAttachmentId).toBe(result.reference.manifestAttachmentId);
         }).pipe(Effect.provide(dbLayer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+  );
+
+  it.effect("ContextualDbService filters to touched tables plus 1-hop FK neighbors", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-ctx-db-" });
+        NodeFS.writeFileSync(
+          NodePath.join(baseDir, "schema.sql"),
+          [
+            "CREATE TABLE users (id uuid PRIMARY KEY, email text NOT NULL);",
+            "CREATE TABLE invoices (id uuid PRIMARY KEY, user_id uuid REFERENCES users(id));",
+            "CREATE TABLE audit_logs (id uuid PRIMARY KEY, message text);",
+            "CREATE TABLE unrelated_settings (id uuid PRIMARY KEY, flag boolean);",
+          ].join("\n"),
+        );
+
+        const result = buildContextualDbDiagram(
+          {
+            workspaceRoot: baseDir,
+            touchedFiles: ["src/invoices/invoices.service.ts"],
+          },
+          "2026-12-14T21:00:00.000Z",
+        );
+
+        expect(result.totalTablesInRepo).toBe(4);
+        expect(result.matchedTables).toEqual(["invoices"]);
+        expect(result.manifest.schema.tables.map((t) => t.name).sort()).toEqual([
+          "invoices",
+          "users",
+        ]);
       }).pipe(Effect.provide(NodeServices.layer)),
     ),
   );

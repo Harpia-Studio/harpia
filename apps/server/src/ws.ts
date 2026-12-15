@@ -25,7 +25,11 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ProjectPolicyService from "./policy/ProjectPolicyService.ts";
 import * as GlobalRulesService from "./rules/GlobalRulesService.ts";
+import { CollabRpcError } from "@harpia/contracts";
+import * as CollabClientService from "./collab/CollabClientService.ts";
+import * as CollabHostService from "./collab/CollabHostService.ts";
 import * as AiMemoryService from "./memory/AiMemoryService.ts";
+import { buildContextualDbDiagram } from "./studio/ContextualDbService.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as WakaTimeService from "./wakatime/WakaTimeService.ts";
 
@@ -1230,12 +1234,20 @@ type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
+const COLLAB_WS_RPC_PREFIXES = ["collab", "studio"] as const;
+type CollabWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof COLLAB_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+const isCollabWsRpc = (rpc: ServerWsRpc): rpc is CollabWsRpc =>
+  COLLAB_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc | CollabWsRpc> =>
+  !isSplitWsRpc(rpc) && !isCollabWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
+const CollabWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isCollabWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -2253,6 +2265,32 @@ export const layerWsRpc = (
           ),
         );
       const wakatimeOption = yield* Effect.serviceOption(WakaTimeService.WakaTimeService);
+      const collabOption = yield* Effect.serviceOption(CollabClientService.CollabClientService);
+      const collabHostOption = yield* Effect.serviceOption(CollabHostService.CollabHostService);
+      const requireCollabHost = () =>
+        Effect.fromOption(collabHostOption).pipe(
+          Effect.tapError((cause) =>
+            Effect.logDebug("CollabHostService is not provided", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new CollabRpcError({ message: "CollabHostService is not available on this server." }),
+          ),
+        );
+      const requireCollab = () =>
+        Effect.fromOption(collabOption).pipe(
+          Effect.tapError((cause) =>
+            Effect.logDebug("CollabClientService is not provided", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new CollabRpcError({ message: "Collab service is not available on this server." }),
+          ),
+        );
+      const mapCollabErr = <A, E extends { readonly message: string }>(
+        eff: Effect.Effect<A, E>,
+      ): Effect.Effect<A, CollabRpcError> =>
+        eff.pipe(Effect.mapError((err) => new CollabRpcError({ message: err.message })));
       const requireWakaTime = () =>
         Effect.fromOption(wakatimeOption).pipe(
           Effect.tapError((cause) => Effect.logDebug("WakaTimeService is not provided", { cause })),
@@ -5016,12 +5054,136 @@ export const layerWsRpc = (
           Effect.flatMap(requireAiMemory(), (service) => service.recent(input)),
         [WS_METHODS.aiMemoryReadPage]: (input) =>
           Effect.flatMap(requireAiMemory(), (service) => service.readPage(input)),
+        [WS_METHODS.collabStatus]: () =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.status())),
+        [WS_METHODS.collabConnect]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.connect(input))),
+        [WS_METHODS.collabDisconnect]: () =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.disconnect())),
+        [WS_METHODS.collabListMembers]: () =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.listMembers())),
+        [WS_METHODS.collabCreateInvite]: Effect.fn("Ws.collabCreateInvite")(function* (input) {
+          const collab = yield* requireCollab();
+          const created = yield* mapCollabErr(collab.createInvite(input));
+          if (Option.isSome(collabHostOption)) {
+            const hostStatus = yield* collabHostOption.value
+              .getStatus()
+              .pipe(Effect.orElseSucceed(() => null));
+            if (hostStatus?.running && hostStatus.publicUrl) {
+              const parsedUri = yield* Effect.try({
+                try: () => new URL(created.inviteUri),
+                catch: () => null,
+              }).pipe(Effect.orElseSucceed(() => null));
+              const embeddedServer = parsedUri?.searchParams.get("server")?.replace(/\/+$/, "");
+              if (embeddedServer === hostStatus.localUrl.replace(/\/+$/, "")) {
+                return {
+                  ...created,
+                  inviteUri: `harpia-collab://invite?server=${encodeURIComponent(hostStatus.publicUrl)}&token=${encodeURIComponent(created.token)}`,
+                };
+              }
+            }
+          }
+          return created;
+        }),
+        [WS_METHODS.collabListInvites]: () =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.listInvites())),
+        [WS_METHODS.collabRevokeInvite]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.revokeInvite(input.inviteId))),
+        [WS_METHODS.collabRevokeMember]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.revokeMember(input.userId))),
+        [WS_METHODS.collabListThreads]: () =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.listThreads())),
+        [WS_METHODS.collabCreateThread]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.createThread(input))),
+        [WS_METHODS.collabAddMember]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.addMember(input))),
+        [WS_METHODS.collabGetThread]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.getThread(input.threadId))),
+        [WS_METHODS.collabPublishRevision]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.publishRevision(input))),
+        [WS_METHODS.collabSendMessage]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.sendMessage(input))),
+        [WS_METHODS.collabCreatePin]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.createPin(input))),
+        [WS_METHODS.collabReplyPin]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.replyPin(input))),
+        [WS_METHODS.collabSetPinStatus]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.setPinStatus(input))),
+        [WS_METHODS.collabSetVerdict]: (input) =>
+          Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.setVerdict(input))),
+        [WS_METHODS.collabHostStatus]: () =>
+          Effect.flatMap(requireCollabHost(), (s) => mapCollabErr(s.getStatus())),
+        [WS_METHODS.collabHostStart]: Effect.fn("Ws.collabHostStart")(function* (input) {
+          const hostSvc = yield* requireCollabHost();
+          const prevStatus = yield* hostSvc.getStatus().pipe(Effect.orElseSucceed(() => null));
+          const status = yield* mapCollabErr(hostSvc.start(input));
+          if (Option.isSome(collabOption)) {
+            const currentClient = yield* collabOption.value
+              .status()
+              .pipe(Effect.orElseSucceed(() => null));
+            if (status.bootstrapToken) {
+              const adminName =
+                input.autoConnectAdminDisplayName?.trim() ||
+                currentClient?.displayName?.trim() ||
+                "Admin";
+              const connected = yield* mapCollabErr(
+                collabOption.value.connect({
+                  serverUrl: status.localUrl,
+                  displayName: adminName,
+                  token: status.bootstrapToken,
+                  mode: "bootstrap",
+                }),
+              ).pipe(
+                Effect.as(true),
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Auto-connect local Collab admin failed", { cause }),
+                ),
+                Effect.orElseSucceed(() => false),
+              );
+              if (connected) {
+                yield* hostSvc.clearBootstrapToken();
+              }
+            } else if (
+              currentClient?.connected &&
+              currentClient.serverUrl &&
+              prevStatus &&
+              (currentClient.serverUrl === prevStatus.localUrl ||
+                currentClient.serverUrl === prevStatus.publicUrl) &&
+              currentClient.serverUrl !== status.localUrl
+            ) {
+              yield* collabOption.value
+                .updateServerUrl(status.localUrl)
+                .pipe(Effect.orElseSucceed(() => null));
+            }
+          }
+          return yield* mapCollabErr(hostSvc.getStatus());
+        }),
+        [WS_METHODS.collabHostStop]: () =>
+          Effect.flatMap(requireCollabHost(), (s) => mapCollabErr(s.stop())),
+        [WS_METHODS.collabSubscribe]: () =>
+          Option.isSome(collabOption) ? collabOption.value.subscribeEvents() : Stream.empty,
+        [WS_METHODS.studioContextualDb]: Effect.fn("Ws.studioContextualDb")(function* (input) {
+          const nowIso = DateTime.formatIso(yield* DateTime.now);
+          return yield* Effect.try({
+            try: () => buildContextualDbDiagram(input, nowIso),
+            catch: (cause) =>
+              new CollabRpcError({
+                message: cause instanceof Error ? cause.message : String(cause),
+              }),
+          });
+        }),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-      const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
-        handlers;
+      const collabHandlers: Pick<typeof handlers, CollabWsRpc["_tag"]> = handlers;
+      const otherHandlers: Pick<
+        typeof handlers,
+        Exclude<ServerWsRpc, SplitWsRpc | CollabWsRpc>["_tag"]
+      > = handlers;
       return Context.merge(
-        yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+        Context.merge(
+          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+          yield* CollabWsRpcGroup.toHandlers(collabHandlers),
+        ),
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),
@@ -5055,6 +5217,8 @@ export const layer = Layer.unwrap(
     const globalRulesOption = yield* Effect.serviceOption(GlobalRulesService.GlobalRulesService);
     const aiMemoryOption = yield* Effect.serviceOption(AiMemoryService.AiMemoryService);
     const wakatimeOption = yield* Effect.serviceOption(WakaTimeService.WakaTimeService);
+    const collabOption = yield* Effect.serviceOption(CollabClientService.CollabClientService);
+    const collabHostOption = yield* Effect.serviceOption(CollabHostService.CollabHostService);
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -5193,6 +5357,12 @@ export const layer = Layer.unwrap(
                     : Layer.empty,
                   Option.isSome(wakatimeOption)
                     ? Layer.succeed(WakaTimeService.WakaTimeService, wakatimeOption.value)
+                    : Layer.empty,
+                  Option.isSome(collabOption)
+                    ? Layer.succeed(CollabClientService.CollabClientService, collabOption.value)
+                    : Layer.empty,
+                  Option.isSome(collabHostOption)
+                    ? Layer.succeed(CollabHostService.CollabHostService, collabHostOption.value)
                     : Layer.empty,
                 ),
               ),

@@ -38,6 +38,7 @@ import {
   ShieldAlertIcon,
   ShieldCheckIcon,
   SmartphoneIcon,
+  UsersIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";
@@ -120,6 +121,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/global-rules": ScrollTextIcon,
   "/settings/ai-memory": BrainIcon,
   "/settings/wakatime": ClockIcon,
+  "/settings/collab": UsersIcon,
   "/settings/providers": BotIcon,
   "/settings/tools": PlugIcon,
   "/settings/threads": MessagesSquareIcon,

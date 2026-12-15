@@ -32,6 +32,7 @@ export type SettingsPath =
   | "/settings/global-rules"
   | "/settings/ai-memory"
   | "/settings/wakatime"
+  | "/settings/collab"
   | "/settings/providers"
   | "/settings/tools"
   | "/settings/threads"
@@ -119,6 +120,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/global-rules": msg("Global Rules"),
   "/settings/ai-memory": msg("AI Memory"),
   "/settings/wakatime": msg("WakaTime"),
+  "/settings/collab": msg("Collab"),
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
@@ -173,6 +175,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/global-rules",
       "/settings/ai-memory",
       "/settings/wakatime",
+      "/settings/collab",
     ],
   },
   {
@@ -476,10 +479,14 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   {
-    id: "environment-identification",
-    title: msg("Environment identification"),
+    id: "sidebar-backdrop",
+    title: msg("Header artwork"),
     to: "/settings/appearance",
-    searchTerms: [msg("dev nightly latest channel artwork pill label hide none")],
+    searchTerms: [
+      msg(
+        "sidebar backdrop header artwork starlight clouds blueprint pcb circuit topography aurora prism none",
+      ),
+    ],
   },
   {
     id: "interface-font",
@@ -1914,6 +1921,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/global-rules": null,
   "/settings/ai-memory": null,
   "/settings/wakatime": null,
+  "/settings/collab": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/threads": null,

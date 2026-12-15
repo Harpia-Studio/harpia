@@ -226,6 +226,8 @@ const DEFAULT_TERMINAL_FONT_SIZE: TerminalFontSize = 12;
 
 // "artwork" follows the running channel and shows nothing on Latest. The fixed artwork
 // modes let any channel opt into a specific channel's art.
+// Kept for backwards-compatible decoding of persisted settings; sidebar header artwork is now
+// user-configurable via `sidebarBackdrop`.
 export const EnvironmentIdentificationMode = Schema.Literals([
   "artwork",
   "nightly-artwork",
@@ -234,7 +236,20 @@ export const EnvironmentIdentificationMode = Schema.Literals([
   "none",
 ]);
 export type EnvironmentIdentificationMode = typeof EnvironmentIdentificationMode.Type;
-export const DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE: EnvironmentIdentificationMode = "artwork";
+const DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE: EnvironmentIdentificationMode = "artwork";
+
+const SIDEBAR_BACKDROPS = [
+  "none",
+  "starlight",
+  "blueprint",
+  "pcb",
+  "topography",
+  "aurora",
+  "prism",
+] as const;
+export const SidebarBackdrop = Schema.Literals(SIDEBAR_BACKDROPS);
+export type SidebarBackdrop = typeof SidebarBackdrop.Type;
+export const DEFAULT_SIDEBAR_BACKDROP: SidebarBackdrop = "starlight";
 
 export const SnapShotKeyChord = KeybindingShortcut.check(
   Schema.makeFilter(
@@ -519,6 +534,9 @@ export const ClientSettingsSchema = Schema.Struct({
   diffLayout: DiffLayout.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_DIFF_LAYOUT))),
   environmentIdentificationMode: EnvironmentIdentificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE)),
+  ),
+  sidebarBackdrop: SidebarBackdrop.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_BACKDROP)),
   ),
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),

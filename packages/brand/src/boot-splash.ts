@@ -316,28 +316,64 @@ export function renderBootSplashThemeScript(): string {
   return `<script id="${BOOT_SPLASH_SCRIPT_ID}">
 (function(){
   try {
+    var s = document.documentElement.style;
+    var rootEl = document.documentElement;
+    var t = null;
     var raw = localStorage.getItem(${JSON.stringify(BOOT_THEME_STORAGE_KEY)});
     if (raw) {
-      var t = JSON.parse(raw);
-      if (t && typeof t === 'object') {
-        var s = document.documentElement.style;
-        var light = t.mode === 'light';
-        if (typeof t.bg === 'string') s.setProperty('--hb-bg', t.bg);
-        if (typeof t.border === 'string') s.setProperty('--hb-border', t.border);
-        if (typeof t.fg === 'string') s.setProperty('--hb-fg', t.fg);
-        if (typeof t.muted === 'string') s.setProperty('--hb-muted', t.muted);
-        if (typeof t.accent === 'string') s.setProperty('--hb-accent', t.accent);
-        if (light) {
-          s.setProperty('--hb-primary', typeof t.fg === 'string' ? t.fg : '#18181b');
-          s.setProperty('--hb-primary-stroke', typeof t.fg === 'string' ? t.fg : '#18181b');
-          s.setProperty('--hb-secondary', typeof t.muted === 'string' ? t.muted : '#64748b');
-          s.setProperty('--hb-secondary-stroke', typeof t.muted === 'string' ? t.muted : '#64748b');
-          s.setProperty('--hb-grid', 'rgba(15, 23, 42, 0.055)');
-          s.setProperty('--hb-cross', 'rgba(15, 23, 42, 0.14)');
-          s.setProperty('--hb-track', 'rgba(15, 23, 42, 0.09)');
-          document.documentElement.setAttribute('data-harpia-boot-theme', 'light');
-        }
-      }
+      var parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') t = parsed;
+    }
+    var bootBg = s.getPropertyValue('--boot-background').trim() || s.backgroundColor.trim();
+    var bootFg = s.getPropertyValue('--boot-foreground').trim();
+    var bootAccent = s.getPropertyValue('--boot-accent').trim();
+    var bg = (t && typeof t.bg === 'string' && t.bg) || bootBg || '';
+    var fg = (t && typeof t.fg === 'string' && t.fg) || bootFg || '';
+    var accent = (t && typeof t.accent === 'string' && t.accent) || bootAccent || '';
+    var border = (t && typeof t.border === 'string' && t.border) || '';
+    var muted = (t && typeof t.muted === 'string' && t.muted) || '';
+    var isLight = t && (t.mode === 'light' || t.mode === 'dark')
+      ? t.mode === 'light'
+      : !rootEl.classList.contains('dark');
+
+    if (bg) s.setProperty('--hb-bg', bg);
+    if (fg) s.setProperty('--hb-fg', fg);
+    if (accent) s.setProperty('--hb-accent', accent);
+    if (border) {
+      s.setProperty('--hb-border', border);
+    } else if (fg && bg) {
+      s.setProperty('--hb-border', 'color-mix(in srgb, ' + fg + ' 14%, ' + bg + ')');
+    }
+    if (muted) {
+      s.setProperty('--hb-muted', muted);
+    } else if (fg && bg) {
+      s.setProperty('--hb-muted', 'color-mix(in srgb, ' + fg + ' 58%, ' + bg + ')');
+    }
+    if (fg) {
+      s.setProperty('--hb-primary', fg);
+      s.setProperty('--hb-primary-stroke', fg);
+      s.setProperty('--hb-secondary', muted || ('color-mix(in srgb, ' + fg + ' 56%, ' + (bg || (isLight ? '#ffffff' : '#000000')) + ')'));
+      s.setProperty('--hb-secondary-stroke', muted || ('color-mix(in srgb, ' + fg + ' 56%, ' + (bg || (isLight ? '#ffffff' : '#000000')) + ')'));
+      s.setProperty('--hb-grid', 'color-mix(in srgb, ' + fg + (isLight ? ' 6%, transparent)' : ' 4.5%, transparent)'));
+      s.setProperty('--hb-cross', 'color-mix(in srgb, ' + fg + ' 15%, transparent)');
+      s.setProperty('--hb-track', 'color-mix(in srgb, ' + fg + ' 10%, transparent)');
+    } else if (isLight) {
+      s.setProperty('--hb-bg', bg || '#f6f7f9');
+      s.setProperty('--hb-border', border || '#e2e8f0');
+      s.setProperty('--hb-fg', '#18181b');
+      s.setProperty('--hb-muted', '#64748b');
+      s.setProperty('--hb-primary', '#18181b');
+      s.setProperty('--hb-primary-stroke', '#18181b');
+      s.setProperty('--hb-secondary', '#64748b');
+      s.setProperty('--hb-secondary-stroke', '#64748b');
+      s.setProperty('--hb-grid', 'rgba(15, 23, 42, 0.055)');
+      s.setProperty('--hb-cross', 'rgba(15, 23, 42, 0.14)');
+      s.setProperty('--hb-track', 'rgba(15, 23, 42, 0.09)');
+    }
+    if (isLight) {
+      rootEl.setAttribute('data-harpia-boot-theme', 'light');
+    } else {
+      rootEl.removeAttribute('data-harpia-boot-theme');
     }
   } catch (e) {}
 
@@ -493,31 +529,53 @@ export function renderBootSplashFxScript(): string {
     return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
   }
 
+  function resolveCssColorToRgb(colorStr, fallback) {
+    if (!colorStr) return fallback;
+    var parsed = parseRgb(colorStr);
+    if (parsed) return parsed;
+    try {
+      var probe = document.createElement('canvas');
+      probe.width = 1;
+      probe.height = 1;
+      var pctx = probe.getContext('2d');
+      if (pctx) {
+        pctx.clearRect(0, 0, 1, 1);
+        pctx.fillStyle = colorStr;
+        pctx.fillRect(0, 0, 1, 1);
+        var px = pctx.getImageData(0, 0, 1, 1).data;
+        if (px[3] > 0) return [px[0], px[1], px[2]];
+      }
+    } catch (e) {}
+    return fallback;
+  }
+
+  function mixRgb(a, b, t) {
+    return [
+      Math.round(a[0] + (b[0] - a[0]) * t),
+      Math.round(a[1] + (b[1] - a[1]) * t),
+      Math.round(a[2] + (b[2] - a[2]) * t)
+    ];
+  }
+
   function applyStoredTheme() {
     try {
+      var rootEl = document.documentElement;
+      var st = rootEl.style;
       var raw = localStorage.getItem(STORAGE_KEY);
+      var t = null;
       if (raw) {
-        var t = JSON.parse(raw);
-        if (t && typeof t === 'object') {
-          var st = document.documentElement.style;
-          if (typeof t.bg === 'string') { st.setProperty('--hb-bg', t.bg); bgColor = t.bg; }
-          if (typeof t.border === 'string') st.setProperty('--hb-border', t.border);
-          if (typeof t.fg === 'string') st.setProperty('--hb-fg', t.fg);
-          if (typeof t.muted === 'string') st.setProperty('--hb-muted', t.muted);
-          if (typeof t.accent === 'string') st.setProperty('--hb-accent', t.accent);
-          if (t.mode === 'light') {
-            isLight = true;
-            if (!t.bg) bgColor = '#f6f7f9';
-            st.setProperty('--hb-primary', typeof t.fg === 'string' ? t.fg : '#18181b');
-            st.setProperty('--hb-primary-stroke', typeof t.fg === 'string' ? t.fg : '#18181b');
-            st.setProperty('--hb-secondary', typeof t.muted === 'string' ? t.muted : '#64748b');
-            st.setProperty('--hb-secondary-stroke', typeof t.muted === 'string' ? t.muted : '#64748b');
-            st.setProperty('--hb-grid', 'rgba(15, 23, 42, 0.055)');
-            st.setProperty('--hb-cross', 'rgba(15, 23, 42, 0.14)');
-            st.setProperty('--hb-track', 'rgba(15, 23, 42, 0.09)');
-            document.documentElement.setAttribute('data-harpia-boot-theme', 'light');
-          }
-        }
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') t = parsed;
+      }
+      var bootBg = st.getPropertyValue('--hb-bg').trim() || st.getPropertyValue('--boot-background').trim() || st.backgroundColor.trim();
+      var bg = (t && typeof t.bg === 'string' && t.bg) || bootBg;
+      if (bg) bgColor = bg;
+      if (t && (t.mode === 'light' || t.mode === 'dark')) {
+        isLight = t.mode === 'light';
+      } else if (rootEl.getAttribute('data-harpia-boot-theme') === 'light') {
+        isLight = true;
+      } else if (!rootEl.classList.contains('dark')) {
+        isLight = true;
       }
     } catch (e) {}
     if (document.documentElement.getAttribute('data-harpia-boot-theme') === 'light') {
@@ -559,30 +617,36 @@ export function renderBootSplashFxScript(): string {
     var ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    var rootCs = getComputedStyle(document.documentElement);
     var computedBg = getComputedStyle(root).backgroundColor;
-    var bgRgb = parseRgb(bgColor) || parseRgb(computedBg) || (isLight ? [246, 247, 249] : [29, 32, 36]);
+    var bgRgb = resolveCssColorToRgb(
+      rootCs.getPropertyValue('--hb-bg').trim() || bgColor || computedBg,
+      isLight ? [246, 247, 249] : [29, 32, 36]
+    );
+    var fgRgb = resolveCssColorToRgb(
+      rootCs.getPropertyValue('--hb-fg').trim(),
+      isLight ? [24, 24, 27] : [236, 239, 242]
+    );
+    var accentRgb = resolveCssColorToRgb(
+      rootCs.getPropertyValue('--hb-accent').trim(),
+      [217, 83, 30]
+    );
+    var warmCoreRgb = isLight ? mixRgb(accentRgb, [255, 255, 255], 0.28) : mixRgb(accentRgb, [255, 255, 255], 0.72);
+    var coolRgbArr = isLight ? mixRgb(fgRgb, accentRgb, 0.18) : mixRgb(fgRgb, accentRgb, 0.24);
+    var coolCoreRgb = isLight ? fgRgb : [255, 255, 255];
+
     var bgSolid = 'rgb(' + bgRgb[0] + ',' + bgRgb[1] + ',' + bgRgb[2] + ')';
     var bgZero = 'rgba(' + bgRgb[0] + ',' + bgRgb[1] + ',' + bgRgb[2] + ',0)';
 
-    var pal = isLight
-      ? {
-          grid: 'rgba(15, 23, 42, 0.055)',
-          warmRgb: '217, 83, 30',
-          warmCore: '255, 130, 74',
-          coolRgb: '30, 41, 59',
-          coolCore: '15, 23, 42',
-          blend: 'source-over',
-          alphaBoost: 0.92
-        }
-      : {
-          grid: 'rgba(255, 255, 255, 0.036)',
-          warmRgb: '217, 83, 30',
-          warmCore: '255, 238, 228',
-          coolRgb: '188, 212, 244',
-          coolCore: '255, 255, 255',
-          blend: 'lighter',
-          alphaBoost: 1.0
-        };
+    var pal = {
+      grid: 'rgba(' + fgRgb.join(',') + ',' + (isLight ? '0.06' : '0.042') + ')',
+      warmRgb: accentRgb.join(', '),
+      warmCore: warmCoreRgb.join(', '),
+      coolRgb: coolRgbArr.join(', '),
+      coolCore: coolCoreRgb.join(', '),
+      blend: isLight ? 'source-over' : 'lighter',
+      alphaBoost: isLight ? 0.92 : 1.0
+    };
 
     var rng = createRng();
     var CELL = 32;

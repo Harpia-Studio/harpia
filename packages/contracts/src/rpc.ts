@@ -41,6 +41,34 @@ import {
   AiMemoryUpdateConfigInput,
 } from "./aiMemory.ts";
 import {
+  CollabAddMemberInput,
+  CollabConnectInput,
+  CollabCreateInviteInput,
+  CollabCreateInviteResult,
+  CollabCreatePinInput,
+  CollabCreateThreadInput,
+  CollabInvite,
+  CollabMember,
+  CollabMessage,
+  CollabPublishRevisionInput,
+  CollabRealtimeEvent,
+  CollabReplyPinInput,
+  CollabRevision,
+  CollabRpcError,
+  CollabSendMessageInput,
+  CollabSetPinStatusInput,
+  CollabSetVerdictInput,
+  CollabSpatialPin,
+  CollabStatusSnapshot,
+  CollabThreadDetail,
+  CollabThreadSummary,
+  CollabVerdict,
+  StudioContextualDbInput,
+  CollabHostStartInput,
+  CollabHostStatus,
+  StudioContextualDbResult,
+} from "./collab.ts";
+import {
   WakaTimeError,
   WakaTimeFlushResult,
   WakaTimeRecordHeartbeatInput,
@@ -806,6 +834,29 @@ export const WS_METHODS = {
   wakatimeRecordHeartbeat: "wakatime.recordHeartbeat",
   wakatimeFlushQueue: "wakatime.flushQueue",
   wakatimeRefreshToday: "wakatime.refreshToday",
+  collabStatus: "collab.status",
+  collabConnect: "collab.connect",
+  collabDisconnect: "collab.disconnect",
+  collabListMembers: "collab.listMembers",
+  collabCreateInvite: "collab.createInvite",
+  collabListInvites: "collab.listInvites",
+  collabRevokeInvite: "collab.revokeInvite",
+  collabRevokeMember: "collab.revokeMember",
+  collabListThreads: "collab.listThreads",
+  collabCreateThread: "collab.createThread",
+  collabAddMember: "collab.addMember",
+  collabGetThread: "collab.getThread",
+  collabPublishRevision: "collab.publishRevision",
+  collabSendMessage: "collab.sendMessage",
+  collabCreatePin: "collab.createPin",
+  collabReplyPin: "collab.replyPin",
+  collabSetPinStatus: "collab.setPinStatus",
+  collabSetVerdict: "collab.setVerdict",
+  collabHostStatus: "collab.hostStatus",
+  collabHostStart: "collab.hostStart",
+  collabHostStop: "collab.hostStop",
+  collabSubscribe: "collab.subscribe",
+  studioContextualDb: "studio.contextualDb",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -1623,6 +1674,146 @@ const WsWakaTimeTestConnectionRpc = Rpc.make(WS_METHODS.wakatimeTestConnection, 
   payload: Schema.Struct({}),
   success: WakaTimeTestConnectionResult,
   error: WakaTimeRpcError,
+});
+
+const CollabRpcFailure = Schema.Union([CollabRpcError, EnvironmentAuthorizationError]);
+
+const WsCollabStatusRpc = Rpc.make(WS_METHODS.collabStatus, {
+  payload: Schema.Struct({}),
+  success: CollabStatusSnapshot,
+  error: CollabRpcFailure,
+});
+
+const WsCollabConnectRpc = Rpc.make(WS_METHODS.collabConnect, {
+  payload: CollabConnectInput,
+  success: CollabStatusSnapshot,
+  error: CollabRpcFailure,
+});
+
+const WsCollabDisconnectRpc = Rpc.make(WS_METHODS.collabDisconnect, {
+  payload: Schema.Struct({}),
+  success: CollabStatusSnapshot,
+  error: CollabRpcFailure,
+});
+
+const WsCollabListMembersRpc = Rpc.make(WS_METHODS.collabListMembers, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(CollabMember),
+  error: CollabRpcFailure,
+});
+
+const WsCollabCreateInviteRpc = Rpc.make(WS_METHODS.collabCreateInvite, {
+  payload: CollabCreateInviteInput,
+  success: CollabCreateInviteResult,
+  error: CollabRpcFailure,
+});
+
+const WsCollabListInvitesRpc = Rpc.make(WS_METHODS.collabListInvites, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(CollabInvite),
+  error: CollabRpcFailure,
+});
+
+const WsCollabRevokeInviteRpc = Rpc.make(WS_METHODS.collabRevokeInvite, {
+  payload: Schema.Struct({ inviteId: Schema.String }),
+  success: Schema.Boolean,
+  error: CollabRpcFailure,
+});
+
+const WsCollabRevokeMemberRpc = Rpc.make(WS_METHODS.collabRevokeMember, {
+  payload: Schema.Struct({ userId: Schema.String }),
+  success: Schema.Boolean,
+  error: CollabRpcFailure,
+});
+
+const WsCollabListThreadsRpc = Rpc.make(WS_METHODS.collabListThreads, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(CollabThreadSummary),
+  error: CollabRpcFailure,
+});
+
+const WsCollabCreateThreadRpc = Rpc.make(WS_METHODS.collabCreateThread, {
+  payload: CollabCreateThreadInput,
+  success: CollabThreadSummary,
+  error: CollabRpcFailure,
+});
+
+const WsCollabAddMemberRpc = Rpc.make(WS_METHODS.collabAddMember, {
+  payload: CollabAddMemberInput,
+  success: Schema.Boolean,
+  error: CollabRpcFailure,
+});
+
+const WsCollabGetThreadRpc = Rpc.make(WS_METHODS.collabGetThread, {
+  payload: Schema.Struct({ threadId: Schema.String }),
+  success: CollabThreadDetail,
+  error: CollabRpcFailure,
+});
+
+const WsCollabPublishRevisionRpc = Rpc.make(WS_METHODS.collabPublishRevision, {
+  payload: CollabPublishRevisionInput,
+  success: CollabRevision,
+  error: CollabRpcFailure,
+});
+
+const WsCollabSendMessageRpc = Rpc.make(WS_METHODS.collabSendMessage, {
+  payload: CollabSendMessageInput,
+  success: CollabMessage,
+  error: CollabRpcFailure,
+});
+
+const WsCollabCreatePinRpc = Rpc.make(WS_METHODS.collabCreatePin, {
+  payload: CollabCreatePinInput,
+  success: CollabSpatialPin,
+  error: CollabRpcFailure,
+});
+
+const WsCollabReplyPinRpc = Rpc.make(WS_METHODS.collabReplyPin, {
+  payload: CollabReplyPinInput,
+  success: Schema.Boolean,
+  error: CollabRpcFailure,
+});
+
+const WsCollabSetPinStatusRpc = Rpc.make(WS_METHODS.collabSetPinStatus, {
+  payload: CollabSetPinStatusInput,
+  success: Schema.Boolean,
+  error: CollabRpcFailure,
+});
+
+const WsCollabSetVerdictRpc = Rpc.make(WS_METHODS.collabSetVerdict, {
+  payload: CollabSetVerdictInput,
+  success: CollabVerdict,
+  error: CollabRpcFailure,
+});
+
+const WsCollabHostStatusRpc = Rpc.make(WS_METHODS.collabHostStatus, {
+  payload: Schema.Struct({}),
+  success: CollabHostStatus,
+  error: CollabRpcFailure,
+});
+
+const WsCollabHostStartRpc = Rpc.make(WS_METHODS.collabHostStart, {
+  payload: CollabHostStartInput,
+  success: CollabHostStatus,
+  error: CollabRpcFailure,
+});
+
+const WsCollabHostStopRpc = Rpc.make(WS_METHODS.collabHostStop, {
+  payload: Schema.Struct({}),
+  success: CollabHostStatus,
+  error: CollabRpcFailure,
+});
+
+const WsCollabSubscribeRpc = Rpc.make(WS_METHODS.collabSubscribe, {
+  payload: Schema.Struct({}),
+  success: CollabRealtimeEvent,
+  stream: true,
+});
+
+const WsStudioContextualDbRpc = Rpc.make(WS_METHODS.studioContextualDb, {
+  payload: StudioContextualDbInput,
+  success: StudioContextualDbResult,
+  error: CollabRpcFailure,
 });
 
 const WsWakaTimeRecordHeartbeatRpc = Rpc.make(WS_METHODS.wakatimeRecordHeartbeat, {
@@ -3295,6 +3486,29 @@ export const WsRpcGroup = RpcGroup.make(
   WsWakaTimeRecordHeartbeatRpc,
   WsWakaTimeFlushQueueRpc,
   WsWakaTimeRefreshTodayRpc,
+  WsCollabStatusRpc,
+  WsCollabConnectRpc,
+  WsCollabDisconnectRpc,
+  WsCollabListMembersRpc,
+  WsCollabCreateInviteRpc,
+  WsCollabListInvitesRpc,
+  WsCollabRevokeInviteRpc,
+  WsCollabRevokeMemberRpc,
+  WsCollabListThreadsRpc,
+  WsCollabCreateThreadRpc,
+  WsCollabAddMemberRpc,
+  WsCollabGetThreadRpc,
+  WsCollabPublishRevisionRpc,
+  WsCollabSendMessageRpc,
+  WsCollabCreatePinRpc,
+  WsCollabReplyPinRpc,
+  WsCollabSetPinStatusRpc,
+  WsCollabSetVerdictRpc,
+  WsCollabHostStatusRpc,
+  WsCollabHostStartRpc,
+  WsCollabHostStopRpc,
+  WsCollabSubscribeRpc,
+  WsStudioContextualDbRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,

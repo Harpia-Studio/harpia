@@ -10,25 +10,22 @@ import { T, useGT } from "gt-react";
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
-  ChevronDownIcon,
   Columns2Icon,
-  HighlighterIcon,
   Maximize2Icon,
   MonitorIcon,
-  MoonIcon,
   RotateCcwIcon,
   SmartphoneIcon,
-  SunIcon,
   TabletIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { observeResize } from "~/lib/observeResize";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { StudioTooltip } from "../collab/StudioTooltip";
 import { Dialog, DialogClose, DialogPopup } from "../ui/dialog";
 import {
   Menu,
@@ -81,12 +78,205 @@ function writeCachedSrcDoc(attachmentId: string, html: string): void {
   STUDIO_SRCDOC_CACHE.set(attachmentId, html);
 }
 
+const STUDIO_COLLAB_BRIDGE_SCRIPT = `<script id="harpia-studio-ctxmenu">(function(){
+if(window.__harpiaCollabBridge)return;window.__harpiaCollabBridge=true;
+var tool="interact",pins=[],pending=null,drag=null,observedHost=null,ro=null;
+function withCollapsedLayer(fn){
+  var layer=document.getElementById("harpia-collab-pin-layer");
+  var prev=layer?layer.style.display:"";
+  if(layer)layer.style.display="none";
+  try{return fn();}finally{if(layer)layer.style.display=prev;}
+}
+function findScrollHost(){
+  return withCollapsedLayer(function(){
+    var de=document.scrollingElement||document.documentElement;
+    if(de&&de.scrollHeight>de.clientHeight+4)return {el:document.body,win:true};
+    var best=null,bestArea=0;
+    var all=document.body?document.body.querySelectorAll("*"):[];
+    for(var i=0;i<all.length;i++){
+      var n=all[i];
+      if(n.id==="harpia-collab-pin-layer"||n.id==="harpia-collab-capture-layer")continue;
+      if(n.scrollHeight>n.clientHeight+8){
+        var st=getComputedStyle(n);
+        if(st.overflowY==="auto"||st.overflowY==="scroll"||st.overflowY==="overlay"){
+          var r=n.getBoundingClientRect(),area=r.width*r.height;
+          if(area>bestArea){bestArea=area;best=n;}
+        }
+      }
+    }
+    return best?{el:best,win:false}:{el:document.body,win:true};
+  });
+}
+function clientToDocPct(cx,cy){
+  return withCollapsedLayer(function(){
+    var h=findScrollHost(),el=h.el||document.body;
+    if(h.win){
+      var w=Math.max(1,document.documentElement.scrollWidth||window.innerWidth);
+      var sh=Math.max(1,document.documentElement.scrollHeight||window.innerHeight);
+      return {
+        xPct:Math.max(0.5,Math.min(99.5,Math.round((cx+window.scrollX)/w*1000)/10)),
+        yPct:Math.max(0.5,Math.min(99.5,Math.round((cy+window.scrollY)/sh*1000)/10))
+      };
+    }
+    var r=el.getBoundingClientRect();
+    var w=Math.max(1,el.scrollWidth||r.width);
+    var sh=Math.max(1,el.scrollHeight||r.height);
+    return {
+      xPct:Math.max(0.5,Math.min(99.5,Math.round((cx-r.left+el.scrollLeft)/w*1000)/10)),
+      yPct:Math.max(0.5,Math.min(99.5,Math.round((cy-r.top+el.scrollTop)/sh*1000)/10))
+    };
+  });
+}
+function ensureLayer(){
+  var measured=withCollapsedLayer(function(){
+    var h=findScrollHost(),host=h.el||document.body;
+    if(!host)return null;
+    var w=h.win?Math.max(document.documentElement.scrollWidth,window.innerWidth):Math.max(host.scrollWidth,host.clientWidth);
+    var sh=h.win?Math.max(document.documentElement.scrollHeight,window.innerHeight):Math.max(host.scrollHeight,host.clientHeight);
+    return {host:host,w:w,sh:sh};
+  });
+  if(!measured)return null;
+  var host=measured.host;
+  if(getComputedStyle(host).position==="static"){host.style.position="relative";}
+  var layer=document.getElementById("harpia-collab-pin-layer");
+  if(!layer){
+    layer=document.createElement("div");
+    layer.id="harpia-collab-pin-layer";
+    layer.style.cssText="position:absolute;top:0;left:0;pointer-events:none;z-index:99990;";
+  }
+  if(layer.parentNode!==host){host.appendChild(layer);}
+  layer.style.width=measured.w+"px";
+  layer.style.height=measured.sh+"px";
+  if(typeof ResizeObserver==="function"&&observedHost!==host){
+    if(ro)ro.disconnect();
+    observedHost=host;
+    ro=new ResizeObserver(function(){render();});
+    ro.observe(host);
+    if(document.body&&document.body!==host)ro.observe(document.body);
+  }
+  return layer;
+}
+function ensureCapture(){
+  var cap=document.getElementById("harpia-collab-capture-layer");
+  if(tool!=="area")drag=null;
+  if(tool==="interact"){if(cap)cap.remove();return;}
+  if(!cap){
+    cap=document.createElement("div");
+    cap.id="harpia-collab-capture-layer";
+    cap.style.cssText="position:fixed;inset:0;z-index:99995;cursor:crosshair;background:rgba(245,158,11,0.04);user-select:none;";
+    cap.addEventListener("pointerdown",function(e){
+      if(e.button!==0)return;
+      e.preventDefault();
+      var pt=clientToDocPct(e.clientX,e.clientY);
+      if(tool==="pin"){
+        window.parent.postMessage({type:"harpia-collab-pin-drop",xPct:pt.xPct,yPct:pt.yPct},"*");
+        return;
+      }
+      if(tool==="area"){
+        cap.setPointerCapture(e.pointerId);
+        drag={sx:pt.xPct,sy:pt.yPct,cx:pt.xPct,cy:pt.yPct};
+        render();
+      }
+    });
+    cap.addEventListener("pointermove",function(e){
+      if(!drag)return;
+      var pt=clientToDocPct(e.clientX,e.clientY);
+      drag.cx=pt.xPct;drag.cy=pt.yPct;
+      render();
+    });
+    var finishDrag=function(){
+      if(!drag)return;
+      var left=Math.min(drag.sx,drag.cx),top=Math.min(drag.sy,drag.cy);
+      var w=Math.abs(drag.cx-drag.sx),h=Math.abs(drag.cy-drag.sy);
+      drag=null;
+      render();
+      var payload={type:"harpia-collab-pin-drop",xPct:left,yPct:top};
+      if(w>=2&&h>=2){payload.widthPct=Math.min(98,Math.round(w*10)/10);payload.heightPct=Math.min(98,Math.round(h*10)/10);}
+      window.parent.postMessage(payload,"*");
+    };
+    cap.addEventListener("pointerup",finishDrag);
+    cap.addEventListener("pointercancel",function(){drag=null;render();});
+    document.body.appendChild(cap);
+  }
+}
+function render(){
+  var layer=ensureLayer();
+  if(!layer)return;
+  layer.innerHTML="";
+  for(var i=0;i<pins.length;i++){
+    var p=pins[i];
+    var isArea=typeof p.widthPct==="number"&&typeof p.heightPct==="number"&&p.widthPct>=2&&p.heightPct>=2;
+    var btn=document.createElement("button");
+    btn.type="button";
+    btn.dataset.pinId=p.pinId;
+    btn.addEventListener("click",function(ev){
+      ev.stopPropagation();
+      window.parent.postMessage({type:"harpia-collab-pin-select",pinId:this.dataset.pinId},"*");
+    });
+    var resolved=p.status==="resolved";
+    var bg=resolved?"#52525b":"#eab308";
+    var fg=resolved?"#e4e4e7":"#18181b";
+    if(isArea){
+      btn.style.cssText="position:absolute;pointer-events:auto;cursor:pointer;border-radius:6px;box-sizing:border-box;left:"+p.xPct+"%;top:"+p.yPct+"%;width:"+p.widthPct+"%;height:"+p.heightPct+"%;border:2px solid "+(resolved?"rgba(113,113,122,0.6)":"#eab308")+";background:"+(resolved?"rgba(113,113,122,0.12)":p.active?"rgba(234,179,8,0.22)":"rgba(234,179,8,0.12)")+";padding:0;";
+      var tag=document.createElement("span");
+      tag.textContent=String(p.index);
+      tag.style.cssText="position:absolute;top:-10px;left:-10px;width:20px;height:20px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font:700 10px/1 system-ui,sans-serif;background:"+bg+";color:"+fg+";border:1.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.35);";
+      btn.appendChild(tag);
+    }else{
+      btn.textContent=String(p.index);
+      btn.style.cssText="position:absolute;pointer-events:auto;cursor:pointer;transform:translate(-50%,-50%);transition:transform 140ms cubic-bezier(0.23,1,0.32,1);left:"+p.xPct+"%;top:"+p.yPct+"%;width:24px;height:24px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font:700 11px/1 system-ui,sans-serif;background:"+bg+";color:"+fg+";border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.35);padding:0;"+(p.active?"outline:3px solid rgba(234,179,8,0.5);":"");
+    }
+    layer.appendChild(btn);
+  }
+  if(pending){
+    var isPA=typeof pending.widthPct==="number"&&typeof pending.heightPct==="number"&&pending.widthPct>=2&&pending.heightPct>=2;
+    var el=document.createElement("div");
+    if(isPA){
+      el.style.cssText="position:absolute;pointer-events:none;border-radius:6px;box-sizing:border-box;left:"+pending.xPct+"%;top:"+pending.yPct+"%;width:"+pending.widthPct+"%;height:"+pending.heightPct+"%;border:2px solid #eab308;background:rgba(234,179,8,0.18);box-shadow:0 0 0 3px rgba(234,179,8,0.25);";
+    }else{
+      el.textContent="+";
+      el.style.cssText="position:absolute;pointer-events:none;transform:translate(-50%,-50%);left:"+pending.xPct+"%;top:"+pending.yPct+"%;width:24px;height:24px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font:700 13px/1 system-ui,sans-serif;background:#eab308;color:#18181b;border:2px solid #fff;box-shadow:0 0 0 4px rgba(234,179,8,0.35);";
+    }
+    layer.appendChild(el);
+  }
+  if(drag){
+    var box=document.createElement("div");
+    box.style.cssText="position:absolute;pointer-events:none;border-radius:6px;box-sizing:border-box;left:"+Math.min(drag.sx,drag.cx)+"%;top:"+Math.min(drag.sy,drag.cy)+"%;width:"+Math.abs(drag.cx-drag.sx)+"%;height:"+Math.abs(drag.cy-drag.sy)+"%;border:2px dashed #eab308;background:rgba(234,179,8,0.16);";
+    layer.appendChild(box);
+  }
+}
+window.addEventListener("contextmenu",function(e){
+  if(window.parent&&window.parent!==window){
+    e.preventDefault();
+    var pt=clientToDocPct(e.clientX,e.clientY);
+    window.parent.postMessage({type:"harpia-collab-pin-drop",xPct:pt.xPct,yPct:pt.yPct},"*");
+  }
+});
+window.addEventListener("message",function(e){
+  if(e.source!==window.parent)return;
+  var d=e.data;
+  if(!d||d.type!=="harpia-collab-sync")return;
+  tool=d.tool||"interact";
+  if(tool!=="area")drag=null;
+  pins=Array.isArray(d.pins)?d.pins:[];
+  pending=d.pending||null;
+  ensureCapture();
+  render();
+});
+window.addEventListener("resize",render);
+})();</script>`;
+
 function normalizeStudioPreviewHtml(html: string): string {
   let out = html;
   if (!out.includes("*::-webkit-scrollbar")) {
     out = /<\/head>/i.test(out)
       ? out.replace(/<\/head>/i, `${STUDIO_RUNTIME_RESET_STYLE}</head>`)
       : `${out}${STUDIO_RUNTIME_RESET_STYLE}`;
+  }
+  if (!out.includes("harpia-studio-ctxmenu")) {
+    out = /<\/body>/i.test(out)
+      ? out.replace(/<\/body>/i, `${STUDIO_COLLAB_BRIDGE_SCRIPT}</body>`)
+      : `${out}${STUDIO_COLLAB_BRIDGE_SCRIPT}`;
   }
   if (!out.includes("el.dataset.theme=mode")) {
     out = out.replace(
@@ -200,9 +390,30 @@ function shortVariantLabel(
   return `V${idx}`;
 }
 
+export interface StudioUiOverlayPin {
+  readonly pinId: string;
+  readonly variantId: string;
+  readonly index: number;
+  readonly xPct: number;
+  readonly yPct: number;
+  readonly widthPct?: number | undefined;
+  readonly heightPct?: number | undefined;
+  readonly status: "open" | "resolved";
+  readonly active: boolean;
+}
+
+export interface StudioUiPendingPin {
+  readonly variantId: string;
+  readonly xPct: number;
+  readonly yPct: number;
+  readonly widthPct?: number | undefined;
+  readonly heightPct?: number | undefined;
+}
+
 function ScaledVariantStage(props: {
   readonly environmentId: EnvironmentId;
   readonly variant: StudioUiVariantSpec;
+  readonly inlineHtml?: string | undefined;
   readonly device: DeviceFrameKind;
   readonly theme: StudioUiThemeMode;
   readonly stateId: string;
@@ -212,6 +423,19 @@ function ScaledVariantStage(props: {
   readonly stageWidth: number;
   readonly stageHeight: number;
   readonly splitColumns: number;
+  readonly collabTool?: "interact" | "pin" | "area" | undefined;
+  readonly collabPins?: ReadonlyArray<StudioUiOverlayPin> | undefined;
+  readonly pendingCollabPin?: StudioUiPendingPin | null | undefined;
+  readonly onCollabPinDrop?:
+    | ((pos: {
+        readonly variantId: string;
+        readonly xPct: number;
+        readonly yPct: number;
+        readonly widthPct?: number | undefined;
+        readonly heightPct?: number | undefined;
+      }) => void)
+    | undefined;
+  readonly onCollabPinSelect?: ((pinId: string) => void) | undefined;
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const resource = {
@@ -224,11 +448,13 @@ function ScaledVariantStage(props: {
 
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [srcDocHtml, setSrcDocHtml] = useState<string | null>(() =>
-    readCachedSrcDoc(props.variant.attachmentId),
+    props.inlineHtml
+      ? normalizeStudioPreviewHtml(props.inlineHtml)
+      : readCachedSrcDoc(props.variant.attachmentId),
   );
   const [fetchFailed, setFetchFailed] = useState(false);
   const assetUrl = useLongLivedAssetUrl(
-    srcDocHtml === null && loadedUrl === null ? props.environmentId : null,
+    props.inlineHtml || srcDocHtml !== null || loadedUrl !== null ? null : props.environmentId,
     resource,
   );
   if (srcDocHtml === null && loadedUrl === null && assetUrl._tag === "Success") {
@@ -261,7 +487,7 @@ function ScaledVariantStage(props: {
 
   // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- pushes live theme/state/diff commands into the sandboxed iframe over postMessage
   useEffect(() => {
-    if (!loadedUrl) return;
+    if (srcDocHtml === null && !loadedUrl) return;
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     win.postMessage(
@@ -284,16 +510,71 @@ function ScaledVariantStage(props: {
       },
       "*",
     );
-  }, [loadedUrl, props.theme, props.stateId, props.fixture, props.diffHighlight]);
+  }, [srcDocHtml, loadedUrl, props.theme, props.stateId, props.fixture, props.diffHighlight]);
 
   // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- sends replay signal to the sandboxed iframe on user click
   useEffect(() => {
-    if (props.replayTick === 0 || !loadedUrl) return;
+    if (props.replayTick === 0 || (srcDocHtml === null && !loadedUrl)) return;
     iframeRef.current?.contentWindow?.postMessage(
       { jsonrpc: "2.0", method: STUDIO_BRIDGE_METHODS.replay, params: {} },
       "*",
     );
-  }, [props.replayTick, loadedUrl]);
+  }, [props.replayTick, srcDocHtml, loadedUrl]);
+
+  const variantPins = (props.collabPins ?? []).filter((p) => p.variantId === props.variant.id);
+  const variantPending =
+    props.pendingCollabPin && props.pendingCollabPin.variantId === props.variant.id
+      ? props.pendingCollabPin
+      : null;
+
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- pushes scroll-anchored Collab pins, pending pin, and active review tool into the iframe document
+  useEffect(() => {
+    if (srcDocHtml === null && !loadedUrl) return;
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage(
+      {
+        type: "harpia-collab-sync",
+        tool: props.collabTool ?? "interact",
+        pins: variantPins,
+        pending: variantPending,
+      },
+      "*",
+    );
+  }, [srcDocHtml, loadedUrl, props.collabTool, variantPins, variantPending]);
+
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- receives document-space pin drops and pin clicks scoped to this specific iframe
+  useEffect(() => {
+    const onDrop = props.onCollabPinDrop;
+    const onSelect = props.onCollabPinSelect;
+    if (!onDrop && !onSelect) return;
+    const onMessage = (event: MessageEvent) => {
+      const iframe = iframeRef.current;
+      if (!iframe || event.source !== iframe.contentWindow) return;
+      const data = event.data as {
+        readonly type?: string;
+        readonly xPct?: number;
+        readonly yPct?: number;
+        readonly widthPct?: number;
+        readonly heightPct?: number;
+        readonly pinId?: string;
+      } | null;
+      if (data?.type === "harpia-collab-pin-drop" && onDrop) {
+        if (typeof data.xPct !== "number" || typeof data.yPct !== "number") return;
+        onDrop({
+          variantId: props.variant.id,
+          xPct: data.xPct,
+          yPct: data.yPct,
+          ...(typeof data.widthPct === "number" ? { widthPct: data.widthPct } : {}),
+          ...(typeof data.heightPct === "number" ? { heightPct: data.heightPct } : {}),
+        });
+      } else if (data?.type === "harpia-collab-pin-select" && onSelect) {
+        if (typeof data.pinId === "string") onSelect(data.pinId);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [props.onCollabPinDrop, props.onCollabPinSelect, props.variant.id]);
 
   const spec = DEVICE_SPECS[props.device];
   const isPhone = props.device === "iphone" || props.device === "android";
@@ -445,6 +726,15 @@ function ScaledVariantStage(props: {
                     },
                     "*",
                   );
+                  win.postMessage(
+                    {
+                      type: "harpia-collab-sync",
+                      tool: props.collabTool ?? "interact",
+                      pins: variantPins,
+                      pending: variantPending,
+                    },
+                    "*",
+                  );
                 }}
               />
             ) : (
@@ -470,11 +760,35 @@ function ScaledVariantStage(props: {
 export function StudioUiArtifactCard(props: {
   readonly environmentId: EnvironmentId;
   readonly manifest: StudioUiManifest;
+  readonly inlineHtmlByVariantId?: Readonly<Record<string, string>> | undefined;
   readonly mode?: "panel" | "inline";
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
+  readonly onActiveVariantChange?: (variantId: string) => void;
+  readonly collabTool?: "interact" | "pin" | "area" | undefined;
+  readonly collabPins?: ReadonlyArray<StudioUiOverlayPin> | undefined;
+  readonly pendingCollabPin?: StudioUiPendingPin | null | undefined;
+  readonly onCollabPinDrop?: (pos: {
+    readonly variantId: string;
+    readonly xPct: number;
+    readonly yPct: number;
+    readonly widthPct?: number | undefined;
+    readonly heightPct?: number | undefined;
+  }) => void;
+  readonly onCollabPinSelect?: (pinId: string) => void;
+  readonly toolbarLeftExtra?: ReactNode;
+  readonly headerExtra?: ReactNode;
 }) {
   const gt = useGT();
-  const { manifest, onFullscreenChange } = props;
+  const {
+    manifest,
+    onFullscreenChange,
+    onActiveVariantChange,
+    collabTool,
+    collabPins,
+    pendingCollabPin,
+    onCollabPinDrop,
+    onCollabPinSelect,
+  } = props;
   const isPanel = props.mode !== "inline";
 
   const [selectedIndex, setSelectedIndex] = useState(
@@ -483,10 +797,10 @@ export function StudioUiArtifactCard(props: {
   const [device, setDevice] = useState<DeviceFrameKind>(() =>
     defaultDeviceForViewport(manifest.defaultViewport),
   );
-  const [theme, setTheme] = useState<StudioUiThemeMode>(manifest.defaultTheme);
+  const theme = manifest.defaultTheme;
   const [stateId, setStateId] = useState(manifest.states[0]?.id ?? "default");
   const [splitMode, setSplitMode] = useState(false);
-  const [diffHighlight, setDiffHighlight] = useState(false);
+  const diffHighlight = false;
   const [showLint, setShowLint] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [replayTick, setReplayTick] = useState(0);
@@ -541,102 +855,52 @@ export function StudioUiArtifactCard(props: {
   const baselineVariant = manifest.variants.find((v) => v.isBaseline) ?? manifest.variants[0];
   const activeState = manifest.states.find((s) => s.id === stateId) ?? manifest.states[0];
   const hasMultipleVariants = manifest.variants.length > 1;
-  const hasRegions = manifest.variants.some((v) => v.changedRegions.length > 0);
   const totalLintIssues = manifest.lint.errorCount + manifest.lint.warningCount;
 
   if (!activeVariant) return null;
 
   const renderSingleToolbar = (inDialog: boolean) => (
-    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background/80 px-3 py-1.5">
-      {/* Segmented variant selector — quiet native chrome, zero neon buttons */}
+    <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/15 px-3">
+      {/* Left side: Collab tools when provided, otherwise quiet title */}
       <div className="flex min-w-0 items-center gap-2">
-        {hasMultipleVariants ? (
-          <div className="inline-flex items-center rounded-md bg-muted/70 p-0.5">
-            {manifest.variants.map((variant, idx) => {
-              const selected = idx === selectedIndex;
-              return (
-                <button
-                  key={variant.id}
-                  type="button"
-                  onClick={() => setSelectedIndex(idx)}
-                  className={
-                    selected
-                      ? "rounded-sm bg-background px-2 py-0.5 text-xs font-medium text-foreground shadow-2xs transition-colors"
-                      : "rounded-sm px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-                  }
-                >
-                  {inDialog
-                    ? variant.label
-                    : shortVariantLabel(variant.label, idx, variant.isBaseline, gt`Base`)}
-                </button>
-              );
-            })}
-          </div>
+        {!inDialog && props.toolbarLeftExtra ? (
+          props.toolbarLeftExtra
         ) : (
           <span className="truncate text-xs font-medium text-foreground">{manifest.title}</span>
         )}
       </div>
 
-      {/* Compact right-side controls */}
+      {/* Right side: all preview & review tools on one single row */}
       <div className="flex items-center gap-1">
-        {manifest.states.length > 1 ? (
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  size="xs"
-                  variant={activeState?.isBreakUi ? "destructive" : "ghost"}
-                  aria-label={gt`Preview state`}
-                />
-              }
-            >
-              <span>{activeState?.label ?? gt`Default`}</span>
-              <ChevronDownIcon className="size-3 text-muted-foreground" />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {manifest.states.map((state) => (
-                <MenuItem key={state.id} onClick={() => setStateId(state.id)}>
-                  {state.label}
-                </MenuItem>
-              ))}
-            </MenuPopup>
-          </Menu>
-        ) : null}
+        {!inDialog ? props.headerExtra : null}
 
         {hasMultipleVariants && baselineVariant && activeVariant.id !== baselineVariant.id ? (
-          <Button
-            size="xs"
-            variant={splitMode ? "secondary" : "ghost"}
-            aria-label={gt`Split Before and After`}
-            onClick={() => setSplitMode((v) => !v)}
-          >
-            <Columns2Icon className="size-3.5" />
-          </Button>
-        ) : null}
-
-        {hasRegions ? (
-          <Button
-            size="xs"
-            variant={diffHighlight ? "secondary" : "ghost"}
-            aria-label={gt`Highlight changed regions`}
-            onClick={() => setDiffHighlight((v) => !v)}
-          >
-            <HighlighterIcon className="size-3.5" />
-          </Button>
+          <StudioTooltip text={gt`Compare Base and this version side by side`}>
+            <Button
+              size="xs"
+              variant={splitMode ? "secondary" : "ghost"}
+              aria-label={gt`Split Before and After`}
+              onClick={() => setSplitMode((v) => !v)}
+            >
+              <Columns2Icon className="size-3.5" />
+            </Button>
+          </StudioTooltip>
         ) : null}
 
         <Menu>
-          <MenuTrigger
-            render={<Button size="xs" variant="ghost" aria-label={gt`Switch device frame`} />}
-          >
-            {device === "iphone" || device === "android" || device === "frameless" ? (
-              <SmartphoneIcon className="size-3.5" />
-            ) : device === "tablet" ? (
-              <TabletIcon className="size-3.5" />
-            ) : (
-              <MonitorIcon className="size-3.5" />
-            )}
-          </MenuTrigger>
+          <StudioTooltip text={gt`Switch preview frame (iPhone, Android, 1080p, 4K)`}>
+            <MenuTrigger
+              render={<Button size="xs" variant="ghost" aria-label={gt`Switch device frame`} />}
+            >
+              {device === "iphone" || device === "android" || device === "frameless" ? (
+                <SmartphoneIcon className="size-3.5" />
+              ) : device === "tablet" ? (
+                <TabletIcon className="size-3.5" />
+              ) : (
+                <MonitorIcon className="size-3.5" />
+              )}
+            </MenuTrigger>
+          </StudioTooltip>
           <MenuPopup align="end">
             <MenuGroup>
               <MenuGroupLabel>{gt`Mobile & Tablet`}</MenuGroupLabel>
@@ -659,50 +923,112 @@ export function StudioUiArtifactCard(props: {
           </MenuPopup>
         </Menu>
 
-        <Button
-          size="xs"
-          variant="ghost"
-          aria-label={gt`Toggle preview theme`}
-          onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
-        >
-          {theme === "dark" ? <MoonIcon className="size-3.5" /> : <SunIcon className="size-3.5" />}
-        </Button>
-
-        <Button
-          size="xs"
-          variant="ghost"
-          aria-label={gt`Replay transitions`}
-          onClick={() => setReplayTick((t) => t + 1)}
-        >
-          <RotateCcwIcon className="size-3.5" />
-        </Button>
-
-        <Button
-          size="xs"
-          variant={showLint ? "secondary" : "ghost"}
-          aria-label={gt`Toggle lint report`}
-          onClick={() => setShowLint((prev) => !prev)}
-        >
-          {totalLintIssues === 0 ? (
-            <CheckCircle2Icon className="size-3.5 text-success" />
-          ) : (
-            <AlertTriangleIcon className="size-3.5 text-warning" />
-          )}
-        </Button>
-
-        {!inDialog ? (
+        <StudioTooltip text={gt`Replay animations and transitions`}>
           <Button
             size="xs"
             variant="ghost"
-            aria-label={gt`Expand UI Studio`}
-            onClick={() => setFullscreen(true)}
+            aria-label={gt`Replay transitions`}
+            onClick={() => setReplayTick((t) => t + 1)}
           >
-            <Maximize2Icon className="size-3.5" />
+            <RotateCcwIcon className="size-3.5" />
           </Button>
+        </StudioTooltip>
+
+        <StudioTooltip text={gt`Show or hide UI quality and layout warnings`}>
+          <Button
+            size="xs"
+            variant={showLint ? "secondary" : "ghost"}
+            aria-label={gt`Toggle lint report`}
+            onClick={() => setShowLint((prev) => !prev)}
+          >
+            {totalLintIssues === 0 ? (
+              <CheckCircle2Icon className="size-3.5 text-success" />
+            ) : (
+              <AlertTriangleIcon className="size-3.5 text-warning" />
+            )}
+          </Button>
+        </StudioTooltip>
+
+        {!inDialog ? (
+          <StudioTooltip text={gt`Open UI preview in full screen`}>
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={gt`Expand UI Studio`}
+              onClick={() => setFullscreen(true)}
+            >
+              <Maximize2Icon className="size-3.5" />
+            </Button>
+          </StudioTooltip>
         ) : null}
       </div>
     </div>
   );
+
+  const renderVariantsRow = (inDialog: boolean) =>
+    hasMultipleVariants || manifest.states.length > 1 ? (
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-muted/20 px-3 pt-2.5 pb-0.5">
+        {/* Left: Versions (Base / V1 / V2) */}
+        <div className="flex items-center gap-1.5">
+          {hasMultipleVariants ? (
+            <div className="inline-flex items-center rounded-md bg-muted/70 p-0.5">
+              {manifest.variants.map((variant, idx) => {
+                const selected = idx === selectedIndex;
+                return (
+                  <button
+                    key={variant.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedIndex(idx);
+                      onActiveVariantChange?.(variant.id);
+                    }}
+                    className={
+                      selected
+                        ? "rounded-sm bg-background px-2 py-0.5 text-2xs font-medium text-foreground shadow-2xs transition-colors"
+                        : "rounded-sm px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:text-foreground"
+                    }
+                  >
+                    {inDialog
+                      ? variant.label
+                      : shortVariantLabel(variant.label, idx, variant.isBaseline, gt`Base`)}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Right: VARIANTS (Default / Empty / Error / Break UI) */}
+        {manifest.states.length > 1 ? (
+          <div className="ml-auto flex items-center gap-1.5 overflow-x-auto">
+            <span className="shrink-0 text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <T>VARIANTS</T>
+            </span>
+            <div className="flex items-center gap-1">
+              {manifest.states.map((state) => {
+                const selected = state.id === stateId;
+                return (
+                  <button
+                    key={state.id}
+                    type="button"
+                    onClick={() => setStateId(state.id)}
+                    className={
+                      selected
+                        ? state.isBreakUi
+                          ? "shrink-0 rounded-md bg-destructive/15 px-2 py-0.5 text-2xs font-medium text-destructive ring-1 ring-destructive/40 transition-colors"
+                          : "shrink-0 rounded-md bg-background px-2 py-0.5 text-2xs font-medium text-foreground shadow-2xs ring-1 ring-border/70 transition-colors"
+                        : "shrink-0 rounded-md px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                    }
+                  >
+                    {state.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    ) : null;
 
   const groupedLintIssues = (() => {
     const map = new Map<
@@ -770,6 +1096,7 @@ export function StudioUiArtifactCard(props: {
               key={baselineVariant.attachmentId}
               environmentId={props.environmentId}
               variant={baselineVariant}
+              inlineHtml={props.inlineHtmlByVariantId?.[baselineVariant.id]}
               device={device}
               theme={theme}
               stateId={stateId}
@@ -779,6 +1106,11 @@ export function StudioUiArtifactCard(props: {
               stageWidth={width}
               stageHeight={height - 24}
               splitColumns={2}
+              collabTool={attachObserver ? collabTool : "interact"}
+              collabPins={collabPins}
+              pendingCollabPin={attachObserver ? pendingCollabPin : null}
+              onCollabPinDrop={attachObserver ? onCollabPinDrop : undefined}
+              onCollabPinSelect={attachObserver ? onCollabPinSelect : undefined}
             />
           </div>
           <div className="flex flex-col items-center gap-1.5">
@@ -787,6 +1119,7 @@ export function StudioUiArtifactCard(props: {
               key={activeVariant.attachmentId}
               environmentId={props.environmentId}
               variant={activeVariant}
+              inlineHtml={props.inlineHtmlByVariantId?.[activeVariant.id]}
               device={device}
               theme={theme}
               stateId={stateId}
@@ -796,6 +1129,11 @@ export function StudioUiArtifactCard(props: {
               stageWidth={width}
               stageHeight={height - 24}
               splitColumns={2}
+              collabTool={attachObserver ? collabTool : "interact"}
+              collabPins={collabPins}
+              pendingCollabPin={attachObserver ? pendingCollabPin : null}
+              onCollabPinDrop={attachObserver ? onCollabPinDrop : undefined}
+              onCollabPinSelect={attachObserver ? onCollabPinSelect : undefined}
             />
           </div>
         </div>
@@ -804,6 +1142,7 @@ export function StudioUiArtifactCard(props: {
           key={activeVariant.attachmentId}
           environmentId={props.environmentId}
           variant={activeVariant}
+          inlineHtml={props.inlineHtmlByVariantId?.[activeVariant.id]}
           device={device}
           theme={theme}
           stateId={stateId}
@@ -813,6 +1152,11 @@ export function StudioUiArtifactCard(props: {
           stageWidth={width}
           stageHeight={height}
           splitColumns={1}
+          collabTool={attachObserver ? collabTool : "interact"}
+          collabPins={collabPins}
+          pendingCollabPin={attachObserver ? pendingCollabPin : null}
+          onCollabPinDrop={attachObserver ? onCollabPinDrop : undefined}
+          onCollabPinSelect={attachObserver ? onCollabPinSelect : undefined}
         />
       )}
     </div>
@@ -859,10 +1203,11 @@ export function StudioUiArtifactCard(props: {
         }
       >
         {renderSingleToolbar(false)}
+        {renderVariantsRow(false)}
         {renderLintDrawer()}
         {renderStage(stageSize.width, stageSize.height, true)}
         {/* Quiet 1-line footer showing active variant thesis */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-background/80 px-3 py-1.5 text-2xs text-muted-foreground">
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-border bg-background px-3 text-2xs text-muted-foreground">
           <span className="min-w-0 truncate">{activeVariant.label}</span>
           <span className="shrink-0 font-mono">
             {deviceLabel}
@@ -886,6 +1231,7 @@ export function StudioUiArtifactCard(props: {
               </DialogClose>
             </div>
             {renderSingleToolbar(true)}
+            {renderVariantsRow(true)}
             {renderLintDrawer()}
             <div className="flex min-h-0 flex-1 flex-col">{renderStage(1280, 740, false)}</div>
           </div>

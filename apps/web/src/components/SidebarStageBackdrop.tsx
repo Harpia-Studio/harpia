@@ -1,78 +1,68 @@
-import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentIdentificationMode } from "@harpia/contracts";
+import type { SidebarBackdrop } from "@harpia/contracts/settings";
 import { useId } from "react";
 
-import { APP_STAGE_LABEL } from "../branding";
-import { resolveServerBackedAppStageLabel } from "../branding.logic";
-import { primaryServerConfigAtom } from "../state/server";
+import { useSidebarBackdrop } from "../hooks/useSettings";
 
-export type SidebarStageBackdropVariant = "nightly" | "dev";
-export type EnvironmentIdentificationPillLabel = "Dev" | "Nightly" | "Preview";
+export type SidebarBackdropVariant = Exclude<SidebarBackdrop, "none">;
 
 const STAGE_BACKDROP_VIEW_BOX = "0 0 8192 96";
 
-export function resolveSidebarStageBackdropVariant(
-  stageLabel: string,
-  mode: EnvironmentIdentificationMode = "artwork",
-): SidebarStageBackdropVariant | null {
-  if (mode === "nightly-artwork") return "nightly";
-  if (mode === "dev-artwork") return "dev";
-  if (mode !== "artwork") return null;
-  const normalized = stageLabel.trim().toLowerCase();
-  if (normalized === "nightly" || normalized === "preview") return "nightly";
-  if (normalized === "dev") return "dev";
-  return null;
+function resolveSidebarBackdropVariant(backdrop: SidebarBackdrop): SidebarBackdropVariant | null {
+  return backdrop === "none" ? null : backdrop;
 }
 
-export function resolveEnvironmentIdentificationPillLabel(
-  stageLabel: string,
-): EnvironmentIdentificationPillLabel | null {
-  const normalized = stageLabel.trim().toLowerCase();
-  // oxlint-disable-next-line harpia/no-untranslated-copy -- release channel names
-  if (normalized === "dev") return "Dev";
-  // oxlint-disable-next-line harpia/no-untranslated-copy -- release channel names
-  if (normalized === "nightly") return "Nightly";
-  // oxlint-disable-next-line harpia/no-untranslated-copy -- release channel names
-  if (normalized === "preview") return "Preview";
-  return null;
+export function useSidebarBackdropVariant(): SidebarBackdropVariant | null {
+  return resolveSidebarBackdropVariant(useSidebarBackdrop());
 }
 
-export function useEnvironmentStageLabel(): string {
-  const primaryServerVersion =
-    useAtomValue(primaryServerConfigAtom)?.environment.serverVersion ?? null;
-
-  return resolveServerBackedAppStageLabel({
-    primaryServerVersion,
-    fallbackStageLabel: APP_STAGE_LABEL,
-  });
-}
-
-export function useSidebarStageBackdropVariant(
-  mode: EnvironmentIdentificationMode,
-): SidebarStageBackdropVariant | null {
-  return resolveSidebarStageBackdropVariant(useEnvironmentStageLabel(), mode);
-}
-
-export function SidebarStageBackdrop({ variant }: { variant: SidebarStageBackdropVariant }) {
+export function SidebarStageBackdrop({
+  variant,
+  className,
+}: {
+  variant: SidebarBackdropVariant;
+  className?: string;
+}) {
   return (
     <div
       aria-hidden
-      className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-20 select-none overflow-hidden"
+      className={
+        className ??
+        "sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-20 select-none overflow-hidden"
+      }
     >
       <StageBackdropArt variant={variant} />
     </div>
   );
 }
 
-function StageBackdropArt({ variant }: { variant: SidebarStageBackdropVariant }) {
-  return variant === "nightly" ? <NightlySkyArt /> : <DevBlueprintArt />;
+export function StageBackdropArt({
+  variant,
+  compact = false,
+}: {
+  variant: SidebarBackdropVariant;
+  compact?: boolean;
+}) {
+  switch (variant) {
+    case "starlight":
+      return <StarlightArt compact={compact} />;
+    case "blueprint":
+      return <BlueprintArt compact={compact} />;
+    case "pcb":
+      return <CircuitPcbArt compact={compact} />;
+    case "topography":
+      return <TopographyArt compact={compact} />;
+    case "aurora":
+      return <AuroraArt compact={compact} />;
+    case "prism":
+      return <PrismArt compact={compact} />;
+  }
 }
 
-export function StageBackdropButtonArt({ variant }: { variant: SidebarStageBackdropVariant }) {
-  return variant === "nightly" ? <NightlySkyArt compact /> : <DevBlueprintArt compact />;
+export function StageBackdropButtonArt({ variant }: { variant: SidebarBackdropVariant }) {
+  return <StageBackdropArt variant={variant} compact />;
 }
 
-const NIGHTLY_STARS: ReadonlyArray<{
+const STARLIGHT_STARS: ReadonlyArray<{
   cx: number;
   cy: number;
   r: number;
@@ -97,13 +87,13 @@ const NIGHTLY_STARS: ReadonlyArray<{
   { cx: 268, cy: 34, r: 0.4, opacity: 0.45 },
 ];
 
-const NIGHTLY_SPARKLES: ReadonlyArray<{ x: number; y: number }> = [
+const STARLIGHT_SPARKLES: ReadonlyArray<{ x: number; y: number }> = [
   { x: 70, y: 28 },
   { x: 160, y: 36 },
   { x: 246, y: 26 },
 ];
 
-function NightlySkyArt({ compact = false }: { compact?: boolean }) {
+function StarlightArt({ compact = false }: { compact?: boolean }) {
   const idPrefix = useId().replaceAll(":", "");
   const skyId = `${idPrefix}-stage-night-sky`;
   const glowId = `${idPrefix}-stage-night-glow`;
@@ -114,7 +104,7 @@ function NightlySkyArt({ compact = false }: { compact?: boolean }) {
 
   return (
     <svg
-      data-stage-art="nightly"
+      data-stage-art="starlight"
       className="h-full w-full"
       fill="none"
       preserveAspectRatio="xMinYMin slice"
@@ -165,7 +155,7 @@ function NightlySkyArt({ compact = false }: { compact?: boolean }) {
         </filter>
         <pattern id={starsId} width="288" height="96" patternUnits="userSpaceOnUse">
           <g style={{ fill: "var(--stage-night-line)" }}>
-            {NIGHTLY_STARS.map((star) => (
+            {STARLIGHT_STARS.map((star) => (
               <circle
                 key={`${star.cx}-${star.cy}`}
                 cx={star.cx}
@@ -181,7 +171,7 @@ function NightlySkyArt({ compact = false }: { compact?: boolean }) {
             strokeOpacity="0.7"
             strokeWidth="0.6"
           >
-            {NIGHTLY_SPARKLES.map((sparkle) => (
+            {STARLIGHT_SPARKLES.map((sparkle) => (
               <g key={`${sparkle.x}-${sparkle.y}`}>
                 <path d={`M${sparkle.x - 1.5} ${sparkle.y}H${sparkle.x + 1.5}`} />
                 <path d={`M${sparkle.x} ${sparkle.y - 1.5}V${sparkle.y + 1.5}`} />
@@ -215,7 +205,7 @@ function NightlySkyArt({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function DevBlueprintArt({ compact = false }: { compact?: boolean }) {
+function BlueprintArt({ compact = false }: { compact?: boolean }) {
   const idPrefix = useId().replaceAll(":", "");
   const paperId = `${idPrefix}-stage-bp-paper`;
   const glowId = `${idPrefix}-stage-bp-glow`;
@@ -352,27 +342,13 @@ function DevBlueprintArt({ compact = false }: { compact?: boolean }) {
             strokeOpacity="0.55"
             strokeWidth="0.6"
           >
-            <g>
-              <path d="M34 60L38 64M38 60L34 64" />
-            </g>
-            <g>
-              <path d="M228 26H234M231 23V29" />
-            </g>
-            <g>
-              <path d="M143 51H149M146 48V54" />
-            </g>
-            <g>
-              <path d="M316 16L322 22M322 16L316 22" />
-            </g>
-            <g>
-              <path d="M468 70H476M472 66V74" />
-            </g>
-            <g>
-              <path d="M558 28L564 34M564 28L558 34" />
-            </g>
-            <g>
-              <path d="M742 44H750M746 40V48" />
-            </g>
+            <path d="M34 60L38 64M38 60L34 64" />
+            <path d="M228 26H234M231 23V29" />
+            <path d="M143 51H149M146 48V54" />
+            <path d="M316 16L322 22M322 16L316 22" />
+            <path d="M468 70H476M472 66V74" />
+            <path d="M558 28L564 34M564 28L558 34" />
+            <path d="M742 44H750M746 40V48" />
           </g>
 
           <g style={{ stroke: "var(--stage-art-line)" }} strokeOpacity="0.35" strokeWidth="0.6">
@@ -392,6 +368,498 @@ function DevBlueprintArt({ compact = false }: { compact?: boolean }) {
       <rect width="100%" height="96" fill={`url(#${majorGridId})`} />
       <rect width="100%" height="6" fill={`url(#${rulerId})`} />
       <rect width="100%" height="96" fill={`url(#${annotationsId})`} />
+    </svg>
+  );
+}
+
+const PCB_VIAS: ReadonlyArray<{ cx: number; cy: number; r: number; accent?: boolean }> = [
+  { cx: 56, cy: 24, r: 2.6, accent: true },
+  { cx: 112, cy: 48, r: 2.2 },
+  { cx: 152, cy: 20, r: 2.4, accent: true },
+  { cx: 208, cy: 56, r: 2.6, accent: true },
+  { cx: 248, cy: 28, r: 2.2 },
+  { cx: 304, cy: 44, r: 2.4, accent: true },
+  { cx: 356, cy: 18, r: 2.2 },
+];
+
+const PCB_SMD_PADS: ReadonlyArray<{ x: number; y: number; w: number; h: number }> = [
+  { x: 24, y: 52, w: 6, h: 4 },
+  { x: 34, y: 52, w: 6, h: 4 },
+  { x: 176, y: 36, w: 5, h: 5 },
+  { x: 274, y: 58, w: 6, h: 4 },
+  { x: 284, y: 58, w: 6, h: 4 },
+];
+
+function CircuitPcbArt({ compact = false }: { compact?: boolean }) {
+  const idPrefix = useId().replaceAll(":", "");
+  const boardId = `${idPrefix}-stage-pcb-board`;
+  const glowId = `${idPrefix}-stage-pcb-glow`;
+  const gridId = `${idPrefix}-stage-pcb-grid`;
+  const tracesId = `${idPrefix}-stage-pcb-traces`;
+  const glowsId = `${idPrefix}-stage-pcb-glows`;
+
+  return (
+    <svg
+      data-stage-art="pcb"
+      className="h-full w-full"
+      fill="none"
+      preserveAspectRatio="xMinYMin slice"
+      viewBox={compact ? "48 0 8192 96" : STAGE_BACKDROP_VIEW_BOX}
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <linearGradient
+          id={boardId}
+          x1="0"
+          y1="0"
+          x2="320"
+          y2="96"
+          gradientUnits="userSpaceOnUse"
+          spreadMethod="reflect"
+        >
+          <stop style={{ stopColor: "var(--stage-night-bottom)" }} />
+          <stop offset="0.55" style={{ stopColor: "var(--stage-night-mid)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-night-top)" }} />
+        </linearGradient>
+        <radialGradient
+          id={glowId}
+          cx="0"
+          cy="0"
+          r="1"
+          gradientTransform="translate(196 30) rotate(142) scale(136 74)"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop style={{ stopColor: "var(--stage-art-highlight)" }} stopOpacity="0.28" />
+          <stop
+            offset="0.52"
+            style={{ stopColor: "var(--stage-art-secondary)" }}
+            stopOpacity="0.14"
+          />
+          <stop offset="1" style={{ stopColor: "var(--stage-night-bottom)" }} stopOpacity="0" />
+        </radialGradient>
+        <pattern id={gridId} width="16" height="16" patternUnits="userSpaceOnUse">
+          <path
+            d="M16 0H0V16"
+            style={{ stroke: "var(--stage-art-grid-line)" }}
+            strokeOpacity="0.1"
+            strokeWidth="0.5"
+          />
+        </pattern>
+        <pattern id={glowsId} width="512" height="96" patternUnits="userSpaceOnUse">
+          <rect width="512" height="96" fill={`url(#${glowId})`} />
+        </pattern>
+        <pattern id={tracesId} width="384" height="96" patternUnits="userSpaceOnUse">
+          {/* Soft copper halo behind primary 45-degree routed buses */}
+          <g
+            style={{ stroke: "var(--stage-art-secondary)" }}
+            strokeLinecap="square"
+            strokeLinejoin="bevel"
+            strokeOpacity="0.24"
+            strokeWidth="3.6"
+          >
+            <path d="M0 24H40L56 24M56 24L72 40H104L112 48H140L156 32V20" />
+            <path d="M152 20H184L200 36H224L240 20H280" />
+            <path d="M88 96V72L104 56H164L180 40" />
+            <path d="M208 56H252L268 40H296L304 44H336L352 28V18" />
+          </g>
+
+          {/* Crisp primary signal traces (orthogonal + 45° chamfers, inspired by boot-splash PCB) */}
+          <g
+            style={{ stroke: "var(--stage-art-highlight)" }}
+            strokeLinecap="square"
+            strokeLinejoin="bevel"
+            strokeOpacity="0.62"
+            strokeWidth="1.15"
+          >
+            <path d="M0 24H56L72 40H104L112 48H140L152 36V20" />
+            <path d="M152 20H184L200 36H224L240 20H280L292 32H324" />
+            <path d="M208 56H252L268 40H296L304 44H336L356 24V18" />
+          </g>
+
+          {/* Secondary parallel differential pair & return traces */}
+          <g
+            style={{ stroke: "var(--stage-art-line)" }}
+            strokeLinecap="square"
+            strokeLinejoin="bevel"
+            strokeOpacity="0.34"
+            strokeWidth="0.8"
+          >
+            <path d="M0 30H48L66 48H98L112 62H164L178 48V38" />
+            <path d="M27 54V76L43 92H82" />
+            <path d="M192 96V72L208 56" />
+            <path d="M248 28V10H296L312 26H348L364 10H384" />
+            <path d="M280 60V78L296 94H344L360 78H384" />
+            <path d="M356 18H384" />
+          </g>
+
+          {/* SMD rectangular pads */}
+          <g style={{ fill: "var(--stage-art-highlight)" }} fillOpacity="0.52">
+            {PCB_SMD_PADS.map((pad) => (
+              <rect
+                key={`${pad.x}-${pad.y}`}
+                x={pad.x}
+                y={pad.y}
+                width={pad.w}
+                height={pad.h}
+                rx="0.7"
+              />
+            ))}
+          </g>
+
+          {/* Hollow drill vias */}
+          {PCB_VIAS.map((via) => (
+            <g key={`${via.cx}-${via.cy}`}>
+              <circle
+                cx={via.cx}
+                cy={via.cy}
+                r={via.r + 1.6}
+                style={{
+                  fill: via.accent ? "var(--stage-art-highlight)" : "var(--stage-art-line)",
+                }}
+                fillOpacity={via.accent ? "0.2" : "0.12"}
+              />
+              <circle
+                cx={via.cx}
+                cy={via.cy}
+                r={via.r}
+                style={{
+                  fill: "var(--stage-night-bottom)",
+                  stroke: via.accent ? "var(--stage-art-highlight)" : "var(--stage-art-line)",
+                }}
+                strokeOpacity={via.accent ? "0.85" : "0.55"}
+                strokeWidth="1.05"
+              />
+            </g>
+          ))}
+        </pattern>
+      </defs>
+
+      <rect width="100%" height="96" fill={`url(#${boardId})`} />
+      <rect width="100%" height="96" fill={`url(#${glowsId})`} />
+      <rect width="100%" height="96" fill={`url(#${gridId})`} />
+      <rect width="100%" height="96" fill={`url(#${tracesId})`} />
+    </svg>
+  );
+}
+
+function TopographyArt({ compact = false }: { compact?: boolean }) {
+  const idPrefix = useId().replaceAll(":", "");
+  const baseId = `${idPrefix}-stage-topo-base`;
+  const glowId = `${idPrefix}-stage-topo-glow`;
+  const glowsId = `${idPrefix}-stage-topo-glows`;
+  const contoursId = `${idPrefix}-stage-topo-contours`;
+
+  return (
+    <svg
+      data-stage-art="topography"
+      className="h-full w-full"
+      fill="none"
+      preserveAspectRatio="xMinYMin slice"
+      viewBox={compact ? "64 0 8192 96" : STAGE_BACKDROP_VIEW_BOX}
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <linearGradient
+          id={baseId}
+          x1="0"
+          y1="0"
+          x2="320"
+          y2="96"
+          gradientUnits="userSpaceOnUse"
+          spreadMethod="reflect"
+        >
+          <stop style={{ stopColor: "var(--stage-art-bottom)" }} />
+          <stop offset="0.52" style={{ stopColor: "var(--stage-art-mid)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-art-top)" }} />
+        </linearGradient>
+        <radialGradient
+          id={glowId}
+          cx="0"
+          cy="0"
+          r="1"
+          gradientTransform="translate(220 26) rotate(148) scale(160 88)"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop style={{ stopColor: "var(--stage-art-highlight)" }} stopOpacity="0.32" />
+          <stop
+            offset="0.55"
+            style={{ stopColor: "var(--stage-art-secondary)" }}
+            stopOpacity="0.14"
+          />
+          <stop offset="1" style={{ stopColor: "var(--stage-art-bottom)" }} stopOpacity="0" />
+        </radialGradient>
+        <pattern id={glowsId} width="576" height="96" patternUnits="userSpaceOnUse">
+          <rect width="576" height="96" fill={`url(#${glowId})`} />
+        </pattern>
+        <pattern id={contoursId} width="384" height="96" patternUnits="userSpaceOnUse">
+          {/* Soft topographic elevation bands */}
+          <path
+            d="M0 74C46 56 88 46 138 58C188 70 226 84 282 68C326 55 358 60 384 74V96H0Z"
+            style={{ fill: "var(--stage-art-highlight)" }}
+            fillOpacity="0.08"
+          />
+          <path
+            d="M0 44C54 24 102 18 158 34C212 50 258 58 318 38C346 28 368 34 384 44V96H0Z"
+            style={{ fill: "var(--stage-art-secondary)" }}
+            fillOpacity="0.09"
+          />
+
+          {/* Primary index contour curves */}
+          <g style={{ stroke: "var(--stage-art-line)" }} strokeOpacity="0.46" strokeWidth="0.95">
+            <path d="M0 16C48 6 96 4 148 18C202 32 252 34 304 16C334 6 362 9 384 16" />
+            <path d="M0 44C54 24 102 18 158 34C212 50 258 58 318 38C346 28 368 34 384 44" />
+            <path d="M0 74C46 56 88 46 138 58C188 70 226 84 282 68C326 55 358 60 384 74" />
+          </g>
+
+          {/* Intermediate fine contour curves */}
+          <g style={{ stroke: "var(--stage-art-line)" }} strokeOpacity="0.24" strokeWidth="0.6">
+            <path d="M0 30C52 14 100 11 154 26C208 41 255 46 312 27C342 17 366 21 384 30" />
+            <path d="M0 59C50 40 96 32 148 46C200 60 242 71 300 53C336 42 362 47 384 59" />
+            <path
+              d="M0 86C48 70 92 64 140 74C190 84 234 94 288 82C330 72 358 76 384 86"
+              strokeDasharray="4 4"
+            />
+          </g>
+
+          {/* Subtle summit rings and survey ticks */}
+          <g
+            style={{ stroke: "var(--stage-art-highlight)" }}
+            strokeOpacity="0.48"
+            strokeWidth="0.65"
+          >
+            <ellipse cx="96" cy="36" rx="22" ry="8" />
+            <ellipse cx="96" cy="36" rx="10" ry="3.6" />
+            <path d="M96 33.5V38.5M93.5 36H98.5" />
+            <ellipse cx="294" cy="24" rx="18" ry="6.5" />
+            <path d="M294 21.5V26.5M291.5 24H296.5" />
+          </g>
+        </pattern>
+      </defs>
+
+      <rect width="100%" height="96" fill={`url(#${baseId})`} />
+      <rect width="100%" height="96" fill={`url(#${glowsId})`} />
+      <rect width="100%" height="96" fill={`url(#${contoursId})`} />
+    </svg>
+  );
+}
+
+const AURORA_STARS: ReadonlyArray<{ cx: number; cy: number; r: number; opacity: number }> = [
+  { cx: 28, cy: 14, r: 0.55, opacity: 0.65 },
+  { cx: 92, cy: 10, r: 0.45, opacity: 0.5 },
+  { cx: 164, cy: 18, r: 0.6, opacity: 0.7 },
+  { cx: 242, cy: 11, r: 0.45, opacity: 0.55 },
+  { cx: 318, cy: 16, r: 0.55, opacity: 0.65 },
+  { cx: 368, cy: 9, r: 0.4, opacity: 0.5 },
+];
+
+function AuroraArt({ compact = false }: { compact?: boolean }) {
+  const idPrefix = useId().replaceAll(":", "");
+  const skyId = `${idPrefix}-stage-aurora-sky`;
+  const ribbonAId = `${idPrefix}-stage-aurora-ribbon-a`;
+  const ribbonBId = `${idPrefix}-stage-aurora-ribbon-b`;
+  const blurId = `${idPrefix}-stage-aurora-blur`;
+  const starsId = `${idPrefix}-stage-aurora-stars`;
+  const raysId = `${idPrefix}-stage-aurora-rays`;
+
+  return (
+    <svg
+      data-stage-art="aurora"
+      className="h-full w-full"
+      fill="none"
+      preserveAspectRatio="xMinYMin slice"
+      viewBox={compact ? "72 0 8192 96" : STAGE_BACKDROP_VIEW_BOX}
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <linearGradient
+          id={skyId}
+          x1="0"
+          y1="0"
+          x2="288"
+          y2="96"
+          gradientUnits="userSpaceOnUse"
+          spreadMethod="reflect"
+        >
+          <stop style={{ stopColor: "var(--stage-night-bottom)" }} />
+          <stop offset="0.55" style={{ stopColor: "var(--stage-night-mid)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-night-top)" }} />
+        </linearGradient>
+        <linearGradient
+          id={ribbonAId}
+          x1="0"
+          y1="8"
+          x2="360"
+          y2="74"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop style={{ stopColor: "var(--stage-art-highlight)" }} stopOpacity="0.62" />
+          <stop
+            offset="0.45"
+            style={{ stopColor: "var(--stage-art-secondary)" }}
+            stopOpacity="0.48"
+          />
+          <stop
+            offset="1"
+            style={{ stopColor: "var(--stage-night-tertiary)" }}
+            stopOpacity="0.18"
+          />
+        </linearGradient>
+        <linearGradient
+          id={ribbonBId}
+          x1="40"
+          y1="0"
+          x2="340"
+          y2="88"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop style={{ stopColor: "var(--stage-night-tertiary)" }} stopOpacity="0.44" />
+          <stop
+            offset="0.52"
+            style={{ stopColor: "var(--stage-art-highlight)" }}
+            stopOpacity="0.52"
+          />
+          <stop offset="1" style={{ stopColor: "var(--stage-art-secondary)" }} stopOpacity="0.12" />
+        </linearGradient>
+        <filter id={blurId} x="-24" y="-24" width="440" height="144" filterUnits="userSpaceOnUse">
+          <feGaussianBlur stdDeviation="5.5" />
+        </filter>
+        <pattern id={starsId} width="384" height="96" patternUnits="userSpaceOnUse">
+          <g style={{ fill: "var(--stage-night-line)" }}>
+            {AURORA_STARS.map((star) => (
+              <circle
+                key={`${star.cx}-${star.cy}`}
+                cx={star.cx}
+                cy={star.cy}
+                r={star.r}
+                fillOpacity={star.opacity}
+              />
+            ))}
+          </g>
+        </pattern>
+        <pattern id={raysId} width="384" height="96" patternUnits="userSpaceOnUse">
+          <g filter={`url(#${blurId})`}>
+            <path
+              d="M-20 56C36 22 92 14 156 36C214 56 268 50 326 20C352 7 372 10 404 26V58C354 44 304 68 242 74C178 80 120 46 60 66C28 76 4 82 -20 84Z"
+              fill={`url(#${ribbonAId})`}
+            />
+            <path
+              d="M-12 24C44 48 106 54 176 28C236 6 294 10 356 42C374 52 388 54 404 52V78C346 72 292 42 224 54C160 66 96 86 24 66C8 62 -4 56 -12 50Z"
+              fill={`url(#${ribbonBId})`}
+            />
+          </g>
+          {/* Crisp luminous aurora crest */}
+          <path
+            d="M0 46C56 22 110 18 172 38C228 56 284 48 342 24C360 16 374 17 384 22"
+            style={{ stroke: "var(--stage-art-highlight)" }}
+            strokeOpacity="0.38"
+            strokeWidth="1.2"
+          />
+        </pattern>
+      </defs>
+
+      <rect width="100%" height="96" fill={`url(#${skyId})`} />
+      <rect width="100%" height="96" fill={`url(#${starsId})`} />
+      <rect width="100%" height="96" fill={`url(#${raysId})`} />
+    </svg>
+  );
+}
+
+function PrismArt({ compact = false }: { compact?: boolean }) {
+  const idPrefix = useId().replaceAll(":", "");
+  const baseId = `${idPrefix}-stage-prism-base`;
+  const sheenId = `${idPrefix}-stage-prism-sheen`;
+  const facetsId = `${idPrefix}-stage-prism-facets`;
+
+  return (
+    <svg
+      data-stage-art="prism"
+      className="h-full w-full"
+      fill="none"
+      preserveAspectRatio="xMinYMin slice"
+      viewBox={compact ? "56 0 8192 96" : STAGE_BACKDROP_VIEW_BOX}
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <linearGradient
+          id={baseId}
+          x1="0"
+          y1="0"
+          x2="300"
+          y2="96"
+          gradientUnits="userSpaceOnUse"
+          spreadMethod="reflect"
+        >
+          <stop style={{ stopColor: "var(--stage-art-bottom)" }} />
+          <stop offset="0.5" style={{ stopColor: "var(--stage-art-mid)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-art-top)" }} />
+        </linearGradient>
+        <linearGradient id={sheenId} x1="0" y1="0" x2="320" y2="96" gradientUnits="userSpaceOnUse">
+          <stop style={{ stopColor: "var(--stage-art-highlight)" }} stopOpacity="0.34" />
+          <stop
+            offset="0.5"
+            style={{ stopColor: "var(--stage-art-secondary)" }}
+            stopOpacity="0.12"
+          />
+          <stop offset="1" style={{ stopColor: "var(--stage-art-tertiary)" }} stopOpacity="0.24" />
+        </linearGradient>
+        <pattern id={facetsId} width="320" height="96" patternUnits="userSpaceOnUse">
+          {/* Geometric crystalline facets echoing Harpia's faceted mark */}
+          <polygon
+            points="0,0 74,0 44,54 0,38"
+            style={{ fill: "var(--stage-art-highlight)" }}
+            fillOpacity="0.16"
+          />
+          <polygon
+            points="74,0 148,0 112,48 44,54"
+            style={{ fill: "var(--stage-art-secondary)" }}
+            fillOpacity="0.14"
+          />
+          <polygon
+            points="148,0 226,0 186,62 112,48"
+            style={{ fill: "var(--stage-art-highlight)" }}
+            fillOpacity="0.22"
+          />
+          <polygon
+            points="226,0 320,0 278,44 186,62"
+            style={{ fill: "var(--stage-art-tertiary)" }}
+            fillOpacity="0.18"
+          />
+          <polygon
+            points="44,54 112,48 88,96 12,96"
+            style={{ fill: "var(--stage-night-bottom)" }}
+            fillOpacity="0.22"
+          />
+          <polygon
+            points="112,48 186,62 162,96 88,96"
+            style={{ fill: "var(--stage-art-highlight)" }}
+            fillOpacity="0.1"
+          />
+          <polygon
+            points="186,62 278,44 252,96 162,96"
+            style={{ fill: "var(--stage-night-bottom)" }}
+            fillOpacity="0.16"
+          />
+          <polygon
+            points="278,44 320,0 320,96 252,96"
+            style={{ fill: "var(--stage-art-highlight)" }}
+            fillOpacity="0.12"
+          />
+
+          {/* Crisp specular facet edges */}
+          <g style={{ stroke: "var(--stage-art-line)" }} strokeOpacity="0.34" strokeWidth="0.65">
+            <path d="M74 0L44 54L112 48L148 0" />
+            <path d="M112 48L186 62L226 0" />
+            <path d="M186 62L278 44L320 0" />
+            <path d="M0 38L44 54L12 96" />
+            <path d="M44 54L88 96L112 48" />
+            <path d="M186 62L162 96M278 44L252 96" />
+          </g>
+        </pattern>
+      </defs>
+
+      <rect width="100%" height="96" fill={`url(#${baseId})`} />
+      <rect width="100%" height="96" fill={`url(#${sheenId})`} />
+      <rect width="100%" height="96" fill={`url(#${facetsId})`} />
     </svg>
   );
 }

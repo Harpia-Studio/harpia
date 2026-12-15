@@ -83,7 +83,13 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     appModalReturnThreadTarget = resolveThreadRouteTarget(
       router.state.matches.at(-1)?.params ?? {},
     );
-    if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
+    if (
+      !isSidebarUtilityPage(pathname) &&
+      pathname !== "/collab" &&
+      !pathname.startsWith("/collab/")
+    ) {
+      mainAppHref = href;
+    }
   };
   record();
   // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.

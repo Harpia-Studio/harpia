@@ -1,31 +1,17 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import { ArrowLeftIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
-import { shortcutLabelForCommand } from "../../keybindings";
-import {
-  navigateHistory,
-  useCanNavigateHistory,
-  type HistoryDirection,
-} from "../../navigationHistory";
+import { collabUnreadCountAtom } from "../../state/collab";
 import { hasMcpFailuresAtom } from "../../state/presentation";
-import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { HarpiaWordmark } from "../HarpiaWordmark";
-import {
-  resolveEnvironmentIdentificationPillLabel,
-  resolveSidebarStageBackdropVariant,
-  SidebarStageBackdrop,
-  useEnvironmentStageLabel,
-} from "../SidebarStageBackdrop";
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
+import { SidebarStageBackdrop, useSidebarBackdropVariant } from "../SidebarStageBackdrop";
 import {
   SidebarFooter,
   SidebarMenu,
@@ -51,17 +37,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 }: {
   isElectron: boolean;
 }) {
-  const stageLabel = useEnvironmentStageLabel();
-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
-  const backdropVariant = resolveSidebarStageBackdropVariant(
-    stageLabel,
-    environmentIdentificationMode,
-  );
-  const pillLabel =
-    environmentIdentificationMode === "pill"
-      ? resolveEnvironmentIdentificationPillLabel(stageLabel)
-      : null;
+  const backdropVariant = useSidebarBackdropVariant();
 
   return (
     <div
@@ -78,30 +55,17 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           aria-label={gt`Toggle main sidebar`}
         />
       </div>
-      <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-        <div className="flex shrink-0 items-center gap-1">
+      <div className="relative z-10 flex h-8 min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden py-0.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           <SidebarBrand onBackdrop={backdropVariant !== null} />
-          {isElectron ? (
-            <div className="hidden items-center md:flex">
-              <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
-              <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
-            </div>
-          ) : null}
         </div>
-        {pillLabel ? (
-          <div className="ml-1 flex h-7 items-center">
-            <Badge data-environment-identification="pill" size="sm" variant="secondary">
-              {pillLabel}
-            </Badge>
-          </div>
-        ) : null}
+        <SidebarModeSwitch onBackdrop={backdropVariant !== null} />
       </div>
     </div>
   );
 });
 
 export function SidebarBrandWidthProbe({
-  isElectron,
   onWidthChange,
 }: {
   isElectron: boolean;
@@ -119,55 +83,98 @@ export function SidebarBrandWidthProbe({
       className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
       ref={observeWidth}
     >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
+      <div className="ml-[var(--workspace-titlebar-content-left)] flex items-center gap-2">
         <SidebarBrandMark onBackdrop={false} />
-        {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
+        <div className="w-[116px]" />
       </div>
     </div>
   );
 }
 
-function HistoryNavigationButton({
-  direction,
-  onBackdrop,
-}: {
-  direction: HistoryDirection;
-  onBackdrop: boolean;
-}) {
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const enabled = useCanNavigateHistory(direction);
+function SidebarModeSwitch({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
-  const label = direction === "back" ? gt`Go back` : gt`Go forward`;
-  const shortcutLabel = shortcutLabelForCommand(
-    keybindings,
-    direction === "back" ? "navigation.back" : "navigation.forward",
-  );
-  const Icon = direction === "back" ? ArrowLeftIcon : ArrowRightIcon;
+  const navigate = useNavigate();
+  const navigateToMainApp = useNavigateToMainApp();
+  const isCollab = useLocation({
+    select: (location) =>
+      location.pathname === "/collab" || location.pathname.startsWith("/collab/"),
+  });
+  const collabUnreadCount = useAtomValue(collabUnreadCountAtom);
+
+  const handleSelectAgents = () => {
+    if (!isCollab) return;
+    void navigateToMainApp();
+  };
+
+  const handleSelectCollab = () => {
+    if (isCollab) return;
+    void navigate({ to: "/collab" });
+  };
+
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          aria-label={label}
-          className={cn(
-            "[-webkit-app-region:no-drag]",
-            onBackdrop && "relative top-auto translate-y-0",
-          )}
-          disabled={!enabled}
-          onClick={() => navigateHistory(direction)}
-          size="icon-sm"
-          variant={onBackdrop ? "media-navigation" : "ghost"}
-        />
-      }
-      label={
-        <>
-          {label}
-          {shortcutLabel ? ` (${shortcutLabel})` : ""}
-        </>
-      }
-      side="bottom"
+    <div
+      role="tablist"
+      aria-label={gt`Workspace mode`}
+      className={cn(
+        "relative ml-auto grid h-7 shrink-0 grid-cols-2 items-center rounded-full p-0.5 [-webkit-app-region:no-drag]",
+        onBackdrop
+          ? "bg-black/30 ring-1 ring-white/15 backdrop-blur-sm"
+          : "bg-sidebar-control-surface ring-1 ring-sidebar-border/80",
+      )}
     >
-      <Icon className="size-3.5" />
-    </SharedTooltipTrigger>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-full transition-transform duration-200 ease-out",
+          isCollab ? "translate-x-full" : "translate-x-0",
+          onBackdrop ? "bg-white/20 shadow-xs" : "bg-background shadow-xs",
+        )}
+      />
+      <button
+        type="button"
+        role="tab"
+        aria-selected={!isCollab}
+        onClick={handleSelectAgents}
+        className={cn(
+          "relative z-10 flex h-full items-center justify-center rounded-full px-3 text-2xs font-medium leading-none transition-colors select-none focus-visible:outline-none",
+          !isCollab
+            ? onBackdrop
+              ? "text-white"
+              : "text-foreground"
+            : onBackdrop
+              ? "text-white/65 hover:text-white/90"
+              : "text-sidebar-muted-foreground hover:text-sidebar-foreground",
+        )}
+      >
+        <T>Agents</T>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={isCollab}
+        onClick={handleSelectCollab}
+        className={cn(
+          "relative z-10 flex h-full items-center justify-center rounded-full px-3 text-2xs font-medium leading-none transition-colors select-none focus-visible:outline-none",
+          isCollab
+            ? onBackdrop
+              ? "text-white"
+              : "text-foreground"
+            : onBackdrop
+              ? "text-white/65 hover:text-white/90"
+              : "text-sidebar-muted-foreground hover:text-sidebar-foreground",
+        )}
+      >
+        <span className="inline-flex items-center gap-1">
+          <T>Collab</T>
+          {!isCollab && collabUnreadCount > 0 ? (
+            <span
+              aria-label={gt`${collabUnreadCount} unread Collab updates`}
+              className="size-1.5 rounded-full bg-success"
+            />
+          ) : null}
+        </span>
+      </button>
+    </div>
   );
 }
 

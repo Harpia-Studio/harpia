@@ -208,6 +208,157 @@ function deriveHybridDek(
   }
 }
 
+export interface SerializedHybridEncryptionPublicKey {
+  readonly keyId: string;
+  readonly x25519PublicKeyDer: string;
+  readonly mlKem768PublicKeyDer: string;
+}
+
+export function encryptHybridV2ForRecipient(
+  recipient: SerializedHybridEncryptionPublicKey,
+  plaintext: string,
+  aad: string,
+): HybridEncryptedEnvelopeV2 {
+  if (!isNativePqcSupported() || !kemCrypto.encapsulate) {
+    throw new Error("Native ML-KEM-768 hybrid encryption is unavailable in this runtime.");
+  }
+
+  const recipientX25519Pub = NodeCrypto.createPublicKey({
+    key: Buffer.from(recipient.x25519PublicKeyDer, "base64"),
+    format: "der",
+    type: "spki",
+  });
+  const recipientMlKemPub = NodeCrypto.createPublicKey({
+    key: Buffer.from(recipient.mlKem768PublicKeyDer, "base64"),
+    format: "der",
+    type: "spki",
+  });
+
+  const ephemeral = NodeCrypto.generateKeyPairSync("x25519");
+  const ephemeralX25519PubB64 = ephemeral.publicKey
+    .export({ type: "spki", format: "der" })
+    .toString("base64");
+  let ssX25519: Buffer | null = null;
+  let ssMlKem: Buffer | null = null;
+  let dek: Uint8Array | null = null;
+  let plainBuf: Buffer | null = null;
+
+  try {
+    ssX25519 = NodeCrypto.diffieHellman({
+      privateKey: ephemeral.privateKey,
+      publicKey: recipientX25519Pub,
+    });
+    const encapsulated = kemCrypto.encapsulate(recipientMlKemPub);
+    ssMlKem = encapsulated.sharedKey;
+    const mlKemCiphertextB64 = encapsulated.ciphertext.toString("base64");
+    const transcriptHash = kemTranscriptDigest(
+      recipient.keyId,
+      recipient.x25519PublicKeyDer,
+      ephemeralX25519PubB64,
+      mlKemCiphertextB64,
+      aad,
+    );
+    dek = deriveHybridDek(ssX25519, ssMlKem, recipient.keyId, transcriptHash);
+    plainBuf = Buffer.from(plaintext, "utf8");
+
+    const iv = NodeCrypto.randomBytes(IV_LENGTH_BYTES);
+    const cipher = NodeCrypto.createCipheriv("aes-256-gcm", dek, iv, {
+      authTagLength: AUTH_TAG_LENGTH_BYTES,
+    });
+    cipher.setAAD(Buffer.from(`harpia-hybrid-v2:${transcriptHash}`, "utf8"));
+    const encrypted = Buffer.concat([cipher.update(plainBuf), cipher.final()]);
+    const tag = cipher.getAuthTag();
+
+    return {
+      v: 2,
+      alg: "x25519+ml-kem-768+aes-256-gcm",
+      keyId: recipient.keyId,
+      ephemeralX25519Pub: ephemeralX25519PubB64,
+      mlKem768Ciphertext: mlKemCiphertextB64,
+      iv: iv.toString("base64"),
+      tag: tag.toString("base64"),
+      ciphertext: encrypted.toString("base64"),
+    };
+  } finally {
+    if (ssX25519) zeroizeBuffer(ssX25519);
+    if (ssMlKem) zeroizeBuffer(ssMlKem);
+    if (dek) zeroizeBuffer(dek);
+    if (plainBuf) zeroizeBuffer(plainBuf);
+  }
+}
+
+export function generateRoomKeyB64(): string {
+  return NodeCrypto.randomBytes(DEK_LENGTH_BYTES).toString("base64");
+}
+
+export interface RoomEncryptedBlob {
+  readonly v: 1;
+  readonly alg: "aes-256-gcm";
+  readonly iv: string;
+  readonly tag: string;
+  readonly ciphertext: string;
+}
+
+export function encryptRoomBlob(
+  roomKeyB64: string,
+  plaintext: string,
+  aad: string,
+): RoomEncryptedBlob {
+  const key = Buffer.from(roomKeyB64, "base64");
+  const plainBuf = Buffer.from(plaintext, "utf8");
+  try {
+    if (key.byteLength !== DEK_LENGTH_BYTES) {
+      throw new Error("Invalid room key length.");
+    }
+    const iv = NodeCrypto.randomBytes(IV_LENGTH_BYTES);
+    const cipher = NodeCrypto.createCipheriv("aes-256-gcm", key, iv, {
+      authTagLength: AUTH_TAG_LENGTH_BYTES,
+    });
+    cipher.setAAD(Buffer.from(aad, "utf8"));
+    const encrypted = Buffer.concat([cipher.update(plainBuf), cipher.final()]);
+    return {
+      v: 1,
+      alg: "aes-256-gcm",
+      iv: iv.toString("base64"),
+      tag: cipher.getAuthTag().toString("base64"),
+      ciphertext: encrypted.toString("base64"),
+    };
+  } finally {
+    zeroizeBuffer(key);
+    zeroizeBuffer(plainBuf);
+  }
+}
+
+export function decryptRoomBlob(roomKeyB64: string, blob: RoomEncryptedBlob, aad: string): string {
+  if (
+    typeof blob?.iv !== "string" ||
+    typeof blob?.tag !== "string" ||
+    typeof blob?.ciphertext !== "string"
+  ) {
+    throw new Error("Malformed encrypted room blob.");
+  }
+  const key = Buffer.from(roomKeyB64, "base64");
+  try {
+    if (key.byteLength !== DEK_LENGTH_BYTES) {
+      throw new Error("Invalid room key length.");
+    }
+    const iv = Buffer.from(blob.iv, "base64");
+    const tag = Buffer.from(blob.tag, "base64");
+    if (iv.byteLength !== IV_LENGTH_BYTES || tag.byteLength !== AUTH_TAG_LENGTH_BYTES) {
+      throw new Error("Invalid room blob IV or auth tag length.");
+    }
+    const ciphertext = Buffer.from(blob.ciphertext, "base64");
+    const decipher = NodeCrypto.createDecipheriv("aes-256-gcm", key, iv, {
+      authTagLength: AUTH_TAG_LENGTH_BYTES,
+    });
+    decipher.setAAD(Buffer.from(aad, "utf8"));
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+  } finally {
+    zeroizeBuffer(key);
+  }
+}
+
 export function encryptHybridV2(
   bundle: SerializedHybridKeyBundle,
   plaintext: string,

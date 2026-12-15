@@ -31,6 +31,7 @@ import type {
   ResolvedKeybindingsConfig,
   ThreadId,
 } from "@harpia/contracts";
+import type { StudioArtifactReference } from "@harpia/shared/studioArtifact";
 import { getTerminalLabel } from "@harpia/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@harpia/client-runtime/state/subagent-display";
 import {
@@ -103,8 +104,11 @@ import { AndroidIcon, AppleIcon } from "~/components/Icons";
 import { Kbd } from "~/components/ui/kbd";
 import {
   Menu,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuPopup,
+  MenuSeparator,
   MenuShortcut,
   MenuSub,
   MenuSubPopup,
@@ -208,6 +212,9 @@ export interface RightPanelTabsProps {
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
+  sessionStudioArtifacts?: ReadonlyArray<StudioArtifactReference> | undefined;
+  onOpenStudioArtifact?: ((artifact: StudioArtifactReference) => void) | undefined;
+  onCreateStudioArtifact?: ((domain: "db" | "ui") => void) | undefined;
   children: ReactNode;
 }
 
@@ -399,6 +406,9 @@ function RightPanelEmptyState(props: {
   subagentsAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
+  sessionStudioArtifacts?: ReadonlyArray<StudioArtifactReference> | undefined;
+  onOpenStudioArtifact?: ((artifact: StudioArtifactReference) => void) | undefined;
+  onCreateStudioArtifact?: ((domain: "db" | "ui") => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -658,6 +668,69 @@ function RightPanelEmptyState(props: {
             ),
           )}
         </div>
+
+        {props.sessionStudioArtifacts &&
+        props.sessionStudioArtifacts.length > 0 &&
+        props.onOpenStudioArtifact ? (
+          <div className="mt-4 border-t border-border/60 pt-3">
+            <div className="mb-1.5 flex items-center justify-between px-2.5 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+              <span>
+                <T>In this session</T>
+              </span>
+              <span className="font-mono tabular-nums">{props.sessionStudioArtifacts.length}</span>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              {props.sessionStudioArtifacts.map((artifact) => (
+                <button
+                  key={`${artifact.artifactId}-${artifact.manifestAttachmentId}`}
+                  type="button"
+                  onClick={() => props.onOpenStudioArtifact?.(artifact)}
+                  className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors hover:bg-accent/60"
+                >
+                  {artifact.domain === "db" ? (
+                    <Database className="size-4 shrink-0 text-info" />
+                  ) : (
+                    <Layers className="size-4 shrink-0 text-warning" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">{artifact.title}</span>
+                  <span className="shrink-0 rounded-sm bg-muted/70 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground">
+                    <T>Reopen</T>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {props.onCreateStudioArtifact ? (
+          <div className="mt-3 border-t border-border/60 pt-3">
+            <div className="mb-1.5 px-2.5 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+              <T>New Studio</T>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 px-1">
+              <button
+                type="button"
+                onClick={() => props.onCreateStudioArtifact?.("db")}
+                className="flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-(--control-radius) border border-border/70 bg-muted/25 px-2 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+              >
+                <Database className="size-3.5 text-info" />
+                <span>
+                  <T>DB Schema</T>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => props.onCreateStudioArtifact?.("ui")}
+                className="flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-(--control-radius) border border-border/70 bg-muted/25 px-2 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+              >
+                <Layers className="size-3.5 text-warning" />
+                <span>
+                  <T>UI Design</T>
+                </span>
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -1939,6 +2012,49 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
+                    {props.sessionStudioArtifacts &&
+                    props.sessionStudioArtifacts.length > 0 &&
+                    props.onOpenStudioArtifact ? (
+                      <>
+                        <MenuSeparator />
+                        <MenuGroup>
+                          <MenuGroupLabel>
+                            <T>In this session</T>
+                          </MenuGroupLabel>
+                          {props.sessionStudioArtifacts.map((artifact) => (
+                            <MenuItem
+                              key={`${artifact.artifactId}-${artifact.manifestAttachmentId}`}
+                              onClick={() => props.onOpenStudioArtifact?.(artifact)}
+                            >
+                              {artifact.domain === "db" ? (
+                                <Database className="text-info" />
+                              ) : (
+                                <Layers className="text-warning" />
+                              )}
+                              <span className="min-w-0 max-w-44 truncate">{artifact.title}</span>
+                            </MenuItem>
+                          ))}
+                        </MenuGroup>
+                      </>
+                    ) : null}
+                    {props.onCreateStudioArtifact ? (
+                      <>
+                        <MenuSeparator />
+                        <MenuGroup>
+                          <MenuGroupLabel>
+                            <T>New Studio</T>
+                          </MenuGroupLabel>
+                          <MenuItem onClick={() => props.onCreateStudioArtifact?.("db")}>
+                            <Database className="text-info" />
+                            <T>DB Schema</T>
+                          </MenuItem>
+                          <MenuItem onClick={() => props.onCreateStudioArtifact?.("ui")}>
+                            <Layers className="text-warning" />
+                            <T>UI Design</T>
+                          </MenuItem>
+                        </MenuGroup>
+                      </>
+                    ) : null}
                   </MenuPopup>
                 </Menu>
               ) : null}
@@ -2029,6 +2145,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             subagentsAvailable={props.subagentsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+            sessionStudioArtifacts={props.sessionStudioArtifacts}
+            onOpenStudioArtifact={props.onOpenStudioArtifact}
+            onCreateStudioArtifact={props.onCreateStudioArtifact}
           />
         ) : (
           props.children

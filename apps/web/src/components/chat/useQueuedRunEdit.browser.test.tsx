@@ -61,7 +61,7 @@ vi.mock("../../state/use-atom-command", () => ({
 }));
 
 vi.mock("../../hooks/useSettings", () => ({
-  useEnvironmentIdentificationMode: () => "none",
+  useSidebarBackdrop: () => "none",
 }));
 
 const runsKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;

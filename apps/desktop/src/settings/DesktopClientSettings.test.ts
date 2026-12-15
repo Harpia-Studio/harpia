@@ -35,6 +35,7 @@ const clientSettings: ClientSettings = {
   diffIgnoreWhitespace: true,
   diffLayout: "stacked",
   environmentIdentificationMode: "artwork",
+  sidebarBackdrop: "starlight",
   favorites: [],
   fontFamilyCode: "",
   fontFamilyComposer: "",

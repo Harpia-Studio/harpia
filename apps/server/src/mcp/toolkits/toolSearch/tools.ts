@@ -7,7 +7,7 @@ import * as McpToolExposure from "../../McpToolExposure.ts";
 
 const ToolSearchTool = Tool.make(McpToolExposure.TOOL_SEARCH, {
   description:
-    "Find Harpia tools you do not have yet. If tool_call is available, pass it the returned tool's name and your arguments. Otherwise search loads the tools so you can call them by name. Search by name or purpose: threads (harpia_thread_*), projects (harpia_project_*), worktrees, preview_* browser, device_*, html_preview/html_render, UI Studio and DB diagrams (studio_ui_*, studio_db_*), schedule_task, pull requests and guides, attachments, request_secret, environment links. Exact names work too.",
+    "Find Harpia tools you do not have yet. If tool_call is available, pass it the returned tool's name and your arguments. Otherwise search loads the tools so you can call them by name. Search by name or purpose: threads (harpia_thread_*), projects (harpia_project_*), worktrees, preview_* browser, device_*, html_preview/html_render, UI Studio and DB diagrams (studio_ui_*, studio_db_*), Collab review (harpia_collab_*), schedule_task, pull requests and guides, attachments, request_secret, environment links. Exact names work too.",
   parameters: Schema.Struct({ query: Schema.String.check(Schema.isMaxLength(500)) }),
   success: Schema.Struct({
     tools: Schema.Array(

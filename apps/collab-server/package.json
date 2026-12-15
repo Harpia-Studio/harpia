@@ -1,0 +1,23 @@
+{
+  "name": "@harpia/collab-server",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "harpia-collab": "./src/bin.ts"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/server.ts"
+  },
+  "scripts": {
+    "start": "node src/bin.ts",
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:"
+  }
+}

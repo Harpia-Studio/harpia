@@ -155,7 +155,8 @@ function SettingsContentLayout() {
     pathname === "/settings/project-policy" ||
     pathname === "/settings/global-rules" ||
     pathname === "/settings/ai-memory" ||
-    pathname === "/settings/wakatime"
+    pathname === "/settings/wakatime" ||
+    pathname === "/settings/collab"
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
@@ -203,7 +204,8 @@ function SettingsRouteLayout() {
         pathname === "/settings/project-policy" ||
         pathname === "/settings/global-rules" ||
         pathname === "/settings/ai-memory" ||
-        pathname === "/settings/wakatime"
+        pathname === "/settings/wakatime" ||
+        pathname === "/settings/collab"
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

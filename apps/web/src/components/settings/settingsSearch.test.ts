@@ -114,6 +114,7 @@ describe("searchSettings", () => {
       "/settings/global-rules",
       "/settings/ai-memory",
       "/settings/wakatime",
+      "/settings/collab",
     ]);
   });
 

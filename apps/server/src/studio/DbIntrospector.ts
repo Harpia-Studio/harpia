@@ -636,7 +636,9 @@ function isSchemaCandidatePath(filePath: string, format: DbSourceFormat): boolea
     if (lower.endsWith(".prisma")) return true;
   }
   if (format === "typeorm" || format === "auto") {
-    if (lower.endsWith(".entity.ts") || lower.includes("/entities/")) return lower.endsWith(".ts");
+    if (lower.endsWith(".entity.ts") || /(?:^|\/)entities\//.test(lower)) {
+      return lower.endsWith(".ts");
+    }
   }
   if (format === "drizzle" || format === "auto") {
     if (
@@ -652,8 +654,14 @@ function isSchemaCandidatePath(filePath: string, format: DbSourceFormat): boolea
   return false;
 }
 
+function isEntitiesDirPath(dirPath: string): boolean {
+  const normalized = dirPath.replaceAll("\\", "/").replace(/\/+$/, "");
+  return /(?:^|\/)entities$/i.test(normalized);
+}
+
 function collectWorkingTreeFiles(rootDir: string, format: DbSourceFormat): Array<SchemaFileEntry> {
   const results: Array<SchemaFileEntry> = [];
+  const rootIsEntitiesDir = isEntitiesDirPath(rootDir);
   const walk = (dir: string, depth: number): void => {
     if (depth > 8 || results.length >= 1000) return;
     let entries: Array<NodeFS.Dirent>;
@@ -671,7 +679,8 @@ function collectWorkingTreeFiles(rootDir: string, format: DbSourceFormat): Array
       } else if (entry.isFile()) {
         const full = NodePath.join(dir, entry.name);
         const rel = NodePath.relative(rootDir, full).replaceAll("\\", "/");
-        if (!isSchemaCandidatePath(rel, format)) continue;
+        const candidateRel = rootIsEntitiesDir ? `entities/${rel}` : rel;
+        if (!isSchemaCandidatePath(candidateRel, format)) continue;
         try {
           const stat = NodeFS.statSync(full);
           if (stat.size > 512_000) continue;
@@ -702,24 +711,33 @@ function collectGitRefFiles(
   format: DbSourceFormat,
   subPath?: string,
 ): Array<SchemaFileEntry> {
-  const lsArgs = ["ls-tree", "-r", "--name-only", gitRef];
-  if (subPath && subPath.trim().length > 0 && subPath !== ".") lsArgs.push(subPath);
+  if (!gitRef || gitRef.startsWith("-")) {
+    throw new Error(`Invalid git ref: ${gitRef}`);
+  }
+  const lsArgs = ["-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", gitRef];
+  if (subPath && subPath.trim().length > 0 && subPath !== ".") lsArgs.push("--", subPath);
   const lsOut = NodeChildProcess.execFileSync("git", lsArgs, {
     cwd: repoRoot,
     encoding: "utf8",
+    timeout: 15_000,
     maxBuffer: 16 * 1024 * 1024,
   });
+  const rootIsEntitiesDir = isEntitiesDirPath(repoRoot);
   const matchingPaths = lsOut
     .split(/\r?\n/)
     .map((p) => p.trim())
-    .filter((p) => p.length > 0 && isSchemaCandidatePath(p, format))
+    .filter((p) => {
+      if (p.length === 0) return false;
+      return isSchemaCandidatePath(rootIsEntitiesDir ? `entities/${p}` : p, format);
+    })
     .slice(0, 1000);
   if (matchingPaths.length === 0) return [];
 
-  const batchInput = matchingPaths.map((p) => `${gitRef}:${p}\n`).join("");
+  const batchInput = matchingPaths.map((p) => `${gitRef}:./${p}\n`).join("");
   const rawBuf = NodeChildProcess.execFileSync("git", ["cat-file", "--batch"], {
     cwd: repoRoot,
     input: batchInput,
+    timeout: 15_000,
     maxBuffer: 32 * 1024 * 1024,
   });
 
@@ -805,7 +823,11 @@ export function introspectDirectoryOrGitRef(input: {
 }): DbSchemaSpec {
   const format = input.format ?? "auto";
   if (input.gitRef && input.gitRef.trim().length > 0) {
-    const repoRoot = input.repoRoot?.trim() || input.path;
+    const defaultRepoRoot =
+      NodeFS.existsSync(input.path) && NodeFS.statSync(input.path).isFile()
+        ? NodePath.dirname(input.path)
+        : input.path;
+    const repoRoot = input.repoRoot?.trim() || defaultRepoRoot;
     const relSubPath = NodePath.relative(repoRoot, input.path).replaceAll("\\", "/");
     const files = collectGitRefFiles(
       repoRoot,

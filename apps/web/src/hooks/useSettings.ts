@@ -18,6 +18,7 @@ import {
   type ClientSettings,
   DEFAULT_CLIENT_SETTINGS,
   type EnvironmentIdentificationMode,
+  type SidebarBackdrop,
   type UnifiedSettings,
 } from "@harpia/contracts/settings";
 import { safeErrorLogAttributes } from "@harpia/client-runtime/errors";
@@ -441,6 +442,12 @@ export function useEnvironmentIdentificationMode(): EnvironmentIdentificationMod
     paletteThemeActive: previewSidebarArtwork !== null || activeThemeDefinition !== null,
     paletteThemeAllowsArtwork: previewSidebarArtwork ?? themeAllowsSidebarArtwork(activeTheme),
   });
+}
+
+export function useSidebarBackdrop(): SidebarBackdrop {
+  const settingsHydrated = useClientSettingsHydrated();
+  const backdrop = useClientSettings((settings) => settings.sidebarBackdrop);
+  return settingsHydrated ? backdrop : "none";
 }
 
 export async function prepareModelPreferencesPatch(

@@ -157,6 +157,21 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.aiMemoryUpdateConfig]: AuthProvidersManageScope,
   [WS_METHODS.aiMemoryTestConnection]: AuthProvidersManageScope,
   [WS_METHODS.aiMemorySetProjectLink]: AuthProvidersManageScope,
+  [WS_METHODS.collabConnect]: AuthProvidersManageScope,
+  [WS_METHODS.collabDisconnect]: AuthProvidersManageScope,
+  [WS_METHODS.collabCreateInvite]: AuthProvidersManageScope,
+  [WS_METHODS.collabRevokeInvite]: AuthProvidersManageScope,
+  [WS_METHODS.collabRevokeMember]: AuthProvidersManageScope,
+  [WS_METHODS.collabCreateThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.collabAddMember]: AuthOrchestrationOperateScope,
+  [WS_METHODS.collabPublishRevision]: AuthOrchestrationOperateScope,
+  [WS_METHODS.collabSendMessage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.collabCreatePin]: AuthOrchestrationOperateScope,
+  [WS_METHODS.collabReplyPin]: AuthOrchestrationOperateScope,
+  [WS_METHODS.collabSetPinStatus]: AuthOrchestrationOperateScope,
+  [WS_METHODS.collabSetVerdict]: AuthOrchestrationOperateScope,
+  [WS_METHODS.collabHostStart]: AuthProvidersManageScope,
+  [WS_METHODS.collabHostStop]: AuthProvidersManageScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

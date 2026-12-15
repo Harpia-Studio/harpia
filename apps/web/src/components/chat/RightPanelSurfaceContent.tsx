@@ -98,6 +98,7 @@ export function RightPanelSurfaceContent(props: {
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
   ) => void;
+  readonly onSendStudioMessage?: ((text: string) => Promise<void>) | undefined;
   readonly onCloseSurface: (surface: RightPanelSurface) => void;
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
@@ -275,6 +276,7 @@ export function RightPanelSurfaceContent(props: {
           key={surface.artifact.manifestAttachmentId}
           environmentId={props.environmentId}
           artifact={surface.artifact}
+          onSendMessage={props.onSendStudioMessage}
         />
       );
     case "thread":

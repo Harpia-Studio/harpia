@@ -386,6 +386,10 @@
       "types": "./src/state/wakatime.ts",
       "default": "./src/state/wakatime.ts"
     },
+    "./state/collab": {
+      "types": "./src/state/collab.ts",
+      "default": "./src/state/collab.ts"
+    },
     "./state/environmentHttpAuth": {
       "types": "./src/state/environmentHttpAuth.ts",
       "default": "./src/state/environmentHttpAuth.ts"

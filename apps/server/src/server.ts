@@ -153,6 +153,8 @@ import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectPolicyService from "./policy/ProjectPolicyService.ts";
 import * as GlobalRulesService from "./rules/GlobalRulesService.ts";
+import * as CollabClientService from "./collab/CollabClientService.ts";
+import * as CollabHostService from "./collab/CollabHostService.ts";
 import * as AiMemoryService from "./memory/AiMemoryService.ts";
 import * as WakaTimeActivityWorker from "./wakatime/WakaTimeActivityWorker.ts";
 import * as WakaTimeService from "./wakatime/WakaTimeService.ts";
@@ -988,6 +990,12 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(ManagedPolicy.layer))),
   Layer.provideMerge(GlobalRulesService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(AiMemoryService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+  Layer.provideMerge(
+    Layer.merge(
+      CollabClientService.CollabClientServiceLive.pipe(Layer.provide(ServerSecretStore.layer)),
+      CollabHostService.CollabHostService.layer,
+    ),
+  ),
   Layer.provideMerge(layerWakaTimeService),
   Layer.provideMerge(layerExternalLauncher),
   Layer.provideMerge(RemoteOpenTargets.layer),

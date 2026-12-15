@@ -283,6 +283,14 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.wakatimeRecordHeartbeat]: AuthOrchestrationOperateScope,
   [WS_METHODS.wakatimeFlushQueue]: AuthOrchestrationOperateScope,
   [WS_METHODS.wakatimeRefreshToday]: AuthOrchestrationReadScope,
+  [WS_METHODS.collabStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.collabListMembers]: AuthOrchestrationReadScope,
+  [WS_METHODS.collabListInvites]: AuthProvidersManageScope,
+  [WS_METHODS.collabListThreads]: AuthOrchestrationReadScope,
+  [WS_METHODS.collabGetThread]: AuthOrchestrationReadScope,
+  [WS_METHODS.collabHostStatus]: AuthProvidersManageScope,
+  [WS_METHODS.collabSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.studioContextualDb]: AuthOrchestrationReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
