@@ -126,6 +126,8 @@ import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import * as McpHealthCheck from "./mcp/McpHealthCheck.ts";
+import * as PluginsService from "./plugins/PluginsService.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
 import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
@@ -1491,6 +1493,8 @@ const layerMakeServer = Layer.unwrap(
         ),
       ),
       Layer.provideMerge(AgentMcpServers.layer),
+      Layer.provideMerge(McpHealthCheck.layer),
+      Layer.provideMerge(PluginsService.layer),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
       Layer.provide(layerActivation),

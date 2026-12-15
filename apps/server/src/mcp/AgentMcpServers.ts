@@ -117,6 +117,37 @@ function parseMcpServersJson(text: string): ReadonlyArray<FoundMcpServer> {
   return isRecord(file) ? jsonServers(file.mcpServers) : [];
 }
 
+/** OpenCode's `opencode.json`: uses `mcp` (or `mcpServers`) with `type: "local" | "remote"`. */
+function parseOpenCodeJson(text: string): ReadonlyArray<FoundMcpServer> {
+  const file: unknown = parseJsonc(text);
+  if (!isRecord(file)) return [];
+  const raw = isRecord(file.mcp) ? file.mcp : isRecord(file.mcpServers) ? file.mcpServers : null;
+  if (!raw) return [];
+  const results: FoundMcpServer[] = [];
+  for (const [name, entry] of Object.entries(raw)) {
+    if (!isRecord(entry)) continue;
+    if (Array.isArray(entry.command) && entry.command.length > 0) {
+      const [cmd, ...rest] = entry.command.filter(
+        (part): part is string => typeof part === "string",
+      );
+      if (cmd) {
+        const normalized = {
+          ...entry,
+          command: cmd,
+          args: rest,
+          ...(isRecord(entry.environment) ? { env: entry.environment } : {}),
+        };
+        const parsed = jsonEntry(name, normalized);
+        if (parsed) results.push(parsed);
+        continue;
+      }
+    }
+    const parsed = jsonEntry(name, entry);
+    if (parsed) results.push(parsed);
+  }
+  return results;
+}
+
 /** Claude's `.claude.json`: user servers, then each project's own. */
 export function parseClaudeJson(text: string): ReadonlyArray<FoundMcpServer> {
   const file: unknown = parseJsonc(text);
@@ -252,6 +283,12 @@ const configFiles = Effect.gen(function* () {
       driver: ProviderDriverKind.make("fx"),
       path: path.join(dir("FX_HOME", ".fx"), "mcp.json"),
       parse: parseMcpServersJson,
+    },
+    {
+      agent: "OpenCode",
+      driver: ProviderDriverKind.make("opencode"),
+      path: path.join(home, ".config", "opencode", "opencode.json"),
+      parse: parseOpenCodeJson,
     },
   ] satisfies ReadonlyArray<ConfigFile>;
 });

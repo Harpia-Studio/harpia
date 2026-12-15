@@ -1,5 +1,6 @@
 import {
   McpServerName,
+  suggestMcpServerName,
   type McpServerConfig,
   type McpServerTransport,
   type McpServerVariable,
@@ -223,4 +224,191 @@ export function configOf(draft: McpServerDraft, previous?: McpServerConfig): Mcp
           })(),
         };
   return { enabled: previous?.enabled ?? true, transport };
+}
+
+export interface ParsedMcpJsonServer {
+  readonly name: string;
+  readonly originalName: string;
+  readonly config: McpServerConfig;
+  readonly variableCount: number;
+}
+
+export type McpJsonImportError =
+  | { readonly kind: "empty" }
+  | { readonly kind: "invalid-json"; readonly detail: string }
+  | { readonly kind: "not-object" }
+  | { readonly kind: "no-servers" }
+  | {
+      readonly kind: "invalid-server";
+      readonly name: string;
+      readonly reason: "not-object" | "missing-transport" | "invalid-url";
+    };
+
+export type McpJsonImportResult =
+  | { readonly ok: true; readonly servers: ReadonlyArray<ParsedMcpJsonServer> }
+  | { readonly ok: false; readonly error: McpJsonImportError };
+
+const SENSITIVE_KEY_PATTERN = /(token|key|secret|password|passwd|auth|credential|bearer|cookie)/i;
+const EXACT_ENV_REFERENCE = /^\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseVariableMap(raw: unknown): ReadonlyArray<McpServerVariable> {
+  if (!isRecord(raw)) return [];
+  const variables: Array<McpServerVariable> = [];
+  for (const [rawKey, rawVal] of Object.entries(raw)) {
+    const key = rawKey.trim();
+    if (!VARIABLE_NAME.test(key)) continue;
+    if (typeof rawVal !== "string" && typeof rawVal !== "number" && typeof rawVal !== "boolean") {
+      continue;
+    }
+    const value = String(rawVal);
+    const sensitive = SENSITIVE_KEY_PATTERN.test(key) && !EXACT_ENV_REFERENCE.test(value.trim());
+    variables.push({ name: key, value, sensitive });
+  }
+  return variables;
+}
+
+function looksLikeSingleServer(obj: Record<string, unknown>): boolean {
+  return typeof obj.command === "string" || typeof obj.url === "string";
+}
+
+function inferSingleServerName(obj: Record<string, unknown>): string {
+  if (typeof obj.name === "string" && obj.name.trim().length > 0) {
+    return obj.name.trim();
+  }
+  if (typeof obj.url === "string") {
+    try {
+      const host = new URL(obj.url.trim()).hostname.replace(/^www\./, "").split(".")[0];
+      if (host && host.length > 0) return host;
+    } catch {
+      // Ignore unparseable URL when inferring fallback name.
+    }
+  }
+  if (typeof obj.command === "string" && obj.command.trim().length > 0) {
+    const leaf = obj.command.trim().split(/[\\/]/).at(-1);
+    if (leaf && leaf.length > 0) return leaf;
+  }
+  return "mcp-server";
+}
+
+function parseSingleServerEntry(
+  rawName: string,
+  entry: unknown,
+  usedNames: Set<string>,
+):
+  | { readonly ok: true; readonly server: ParsedMcpJsonServer }
+  | { readonly ok: false; readonly error: McpJsonImportError } {
+  if (!isRecord(entry)) {
+    return {
+      ok: false,
+      error: { kind: "invalid-server", name: rawName, reason: "not-object" },
+    };
+  }
+  const enabled = entry.enabled !== false && entry.disabled !== true;
+  const command = typeof entry.command === "string" ? entry.command.trim() : "";
+  const url = typeof entry.url === "string" ? entry.url.trim() : "";
+
+  let transport: McpServerTransport;
+  let variableCount: number;
+
+  if (command.length > 0) {
+    const args = Array.isArray(entry.args)
+      ? entry.args.filter((item): item is string => typeof item === "string")
+      : [];
+    const env = parseVariableMap(entry.env);
+    transport = { type: "stdio", command, args, env };
+    variableCount = env.length;
+  } else if (url.length > 0) {
+    if (!isHttpUrl(url)) {
+      return {
+        ok: false,
+        error: { kind: "invalid-server", name: rawName, reason: "invalid-url" },
+      };
+    }
+    const headers = parseVariableMap(entry.headers);
+    transport = { type: "http", url, headers };
+    variableCount = headers.length;
+  } else {
+    return {
+      ok: false,
+      error: { kind: "invalid-server", name: rawName, reason: "missing-transport" },
+    };
+  }
+
+  const trimmedName = rawName.trim();
+  const normalizedName =
+    isServerName(trimmedName) && !usedNames.has(trimmedName)
+      ? trimmedName
+      : suggestMcpServerName(trimmedName, usedNames);
+  usedNames.add(normalizedName);
+
+  return {
+    ok: true,
+    server: {
+      name: normalizedName,
+      originalName: rawName,
+      config: { enabled, transport },
+      variableCount,
+    },
+  };
+}
+
+/**
+ * Parses pasted JSON MCP configurations in any of the common formats:
+ * `{ "mcpServers": { ... } }`, `{ "mcp": { ... } }`, a single server object,
+ * or a bare `{ "name": { ... } }` map.
+ */
+export function parseMcpJsonImport(
+  rawText: string,
+  existingNames: ReadonlySet<string>,
+): McpJsonImportResult {
+  const trimmed = rawText.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, error: { kind: "empty" } };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (error) {
+    return {
+      ok: false,
+      error: {
+        kind: "invalid-json",
+        detail: error instanceof Error ? error.message : String(error),
+      },
+    };
+  }
+
+  if (!isRecord(parsed)) {
+    return { ok: false, error: { kind: "not-object" } };
+  }
+
+  let entries: ReadonlyArray<readonly [string, unknown]>;
+  if (isRecord(parsed.mcpServers)) {
+    entries = Object.entries(parsed.mcpServers);
+  } else if (isRecord(parsed.mcp)) {
+    entries = Object.entries(parsed.mcp);
+  } else if (looksLikeSingleServer(parsed)) {
+    entries = [[inferSingleServerName(parsed), parsed]];
+  } else {
+    entries = Object.entries(parsed);
+  }
+
+  if (entries.length === 0) {
+    return { ok: false, error: { kind: "no-servers" } };
+  }
+
+  const usedNames = new Set(existingNames);
+  const servers: Array<ParsedMcpJsonServer> = [];
+  for (const [rawName, entry] of entries) {
+    const result = parseSingleServerEntry(rawName, entry, usedNames);
+    if (!result.ok) return result;
+    servers.push(result.server);
+  }
+
+  return { ok: true, servers };
 }

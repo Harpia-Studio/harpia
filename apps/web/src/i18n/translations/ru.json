@@ -7693,6 +7693,8 @@
   "43bf8f748f083289": "Фокус на следующую панель рабочей области",
   "b67bb846c01caafa": "Фокус на предыдущую панель рабочей области",
   "534ca1f3a56c84db": "Открыть настройки",
+  "b9003f89850a9c07": "Open MCPs settings",
+  "53db0ea345567bfe": "Open Plugins & Skills settings",
   "61baf378ec5ec79b": "Открепить проект",
   "518bcedca1107e81": "Закрепить проект",
   "48ac658eee08010e": "Настройки проекта",
@@ -11945,6 +11947,7 @@
   "4ee836c6b928997d": "Ctrl+Enter to send",
   "bd19509866e9365e": "Generate with AI",
   "3f51a9ccb086f5ec": "Loading studio...",
+  "575b4e34f4576b23": "Updating...",
   "91d62891071930f8": "Interact",
   "f5b66c481aa3e4df": "Изменить",
   "8fb98c8bd2b3ace2": "SQL suggestions",
@@ -17732,6 +17735,37 @@
   "6498bf7f6fb1554a": "Имя пользователя",
   "f625bc5e4ff61842": "Порт",
   "c062521c475d6cf9": "Добавить окружение",
+  "503d8405db8ae7b3": "Enter a GitHub repository or Git URL.",
+  "d30004380e61de0c": "Enter a local folder path.",
+  "5984c110a3f216e5": ["Added ", ["source"]],
+  "168a928798175c5e": "Source type",
+  "7193fcc3143eef1a": "owner/repo or https://github.com/owner/repo",
+  "bb956e491d41cd05": "/path/to/repo or ~/repos/pster-plugins",
+  "ec06e2c83b48dd01": "Derived from repository if left blank",
+  "0f55f0a7f9fd0b6f": "Add plugin or repository",
+  "46743553dc66ba9f": "Add a GitHub repository, Git URL, or local folder containing plugins, marketplaces, or skills.",
+  "aa37419888c1b47f": "GitHub / Git repo",
+  "a8d78bdbfe6e44d1": "Local folder",
+  "46e84e566bf00dd7": [
+    "Accepts ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "owner/repo"
+    },
+    ", ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "github:owner/repo"
+    },
+    ", HTTPS, or SSH Git URLs."
+  ],
+  "477d4252dc7c3df4": "Путь к папке",
+  "1148c56ce00fd1d4": "Absolute path or path starting with ~ on the selected environment.",
+  "a7063127b9b31b6d": "Custom name (optional)",
+  "844d0b58acce190d": "Adding…",
+  "b35256ca61016104": "Добавить источник",
   "1b623443ebf74d30": "Провайдер",
   "f52bb55b43d2db0c": "Идентификация",
   "13b83d289879b6f2": "Конфигурация",
@@ -17809,7 +17843,6 @@
   "e4e5b75bba51396c": "Токен Bearer (необязательно)",
   "e62cedcbcdbafc75": "Ключ управления",
   "f1b3d0634ec035cb": "Название (необязательно)",
-  "b35256ca61016104": "Добавить источник",
   "52814dd6f7d0a15c": "Добавить хаб",
   "27b770d3402abfa2": "Дополнительно",
   "fa19d6dfe885a810": "Удобная",
@@ -19814,16 +19847,65 @@
   "d75b20232d42efeb": "Harpia will restart and start running a server on this computer again.",
   "ad4c0dc7cb149010": "Перезапустить и выключить",
   "6cf55bab5d92fa90": "Перезапустить и включить",
-  "46d479d1b152442f": [["server"], ": сохранено"],
   "d4a54e392cc7b9aa": [["server"], ": добавлено"],
+  "1765b14e7ca1a5ed": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Added ", ["count"], " MCP server"],
+        "other": ["Added ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "46d479d1b152442f": [["server"], ": сохранено"],
   "f59c4eab59b5c8dd": "Добавить MCP-сервер",
   "d3262164682ff1f5": ["Изменить ", ["server"]],
   "41b09fe2f0669887": ["Add ", ["server"], " to Harpia"],
+  "4ba6c201c9a6cf44": "Input mode",
+  "aeecf3faee7974f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ready to import ", ["count"], " server"],
+        "other": ["Ready to import ", ["count"], " servers"]
+      }
+    ]
+  ],
+  "a47b1ea75f17dc5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " env"],
+        "other": [["count"], " env"]
+      }
+    ]
+  ],
+  "60d95246d4d3dc42": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " header"],
+        "other": [["count"], " headers"]
+      }
+    ]
+  ],
   "29d5b71c5bee2a94": "How Harpia reaches it",
   "b9c4c7d3dfe7987e": "Регистрация клиента",
   "e97d4e7821636f8b": "Сохранено. Введите значение, чтобы заменить.",
   "29dd981bf838aad1": "Только если у клиента он есть",
   "a5e918ec3dee95ff": ["Harpia doesn't keep these settings: ", ["settings"], "."],
+  "809f2f82e1c2137b": ["Import ", ["count"], " servers"],
+  "b0ed5847c1cb30a4": "Paste a JSON configuration to import.",
+  "491aafae92fde07c": ["Invalid JSON: ", ["detail"]],
+  "4ec1dcc45d97de25": "Expected a JSON object.",
+  "8e397f5660688a37": "No MCP servers found in the pasted JSON.",
+  "e32ecc063e4025b2": ["Server \"", ["name"], "\" must be a JSON object."],
+  "075791ef3ede229c": ["Server \"", ["name"], "\" has an invalid http:// or https:// URL."],
+  "de8cfd57952869f4": ["Server \"", ["name"], "\" needs either a \"command\" or a \"url\"."],
   "be21b2f58d2e4c60": "Имя заголовка",
   "1894118c5ac15892": "Имя переменной",
   "3bcdb4aa83c99ebf": "Значение",
@@ -19833,6 +19915,24 @@
   "a8f1086a51ee475d": "Удалить переменную",
   "8aff46d4d6c1192e": "Every agent gets it from Harpia. The agent's own config stays as it is.",
   "c6441dec648218e1": "Его получает каждый агент в этом окружении.",
+  "503855211a14e0ae": "Вручную",
+  "b1906c681e8cdc33": "Paste JSON",
+  "067da25e9fa9189e": "Server configuration JSON",
+  "33db6c9f2f97bd6b": [
+    "Accepts ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "mcpServers"
+    },
+    ", ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "mcp"
+    },
+    ", a single server object, or a name-to-config map. Sensitive keys are automatically stored as secrets."
+  ],
   "dc634d8a4725cea7": "URL",
   "4b38d6d240fa28ea": "Аргументы, по одному в строке",
   "6447d18e36447191": "Заголовки",
@@ -19850,7 +19950,6 @@
   ],
   "8bc4b2121710b2ea": "Регистрация клиента",
   "5f35cdb6701a255d": "Автоматически",
-  "503855211a14e0ae": "Вручную",
   "dd9ac339459c7c3b": "Use a client you registered with the server, for servers such as Google's that don't let Harpia register one.",
   "d11fa2e4386927a8": "Harpia registers a client itself when the server signs in with OAuth and allows it.",
   "43c1f0f9ff920a00": "ID клиента",
@@ -19961,6 +20060,106 @@
   "dfabc4c20ab78d41": "Нет лицензий по этому запросу.",
   "a6f0345697704afa": "Загрузка уведомлений об открытом ПО…",
   "b52370a0dcac31a2": "Повторить предпросмотр анимации панели",
+  "bf3219fadd621202": "Plugins & skills",
+  "cc0535681cb1e6b3": ["Failed to sync ", ["source"]],
+  "70aacf63ca7f7a07": ["Synced ", ["source"]],
+  "7130bec8b4e948ec": ["Failed to remove ", ["source"]],
+  "032fddaa0be71e8d": ["Removed ", ["source"]],
+  "b488f71c8077fe5f": ["Failed to add ", ["source"]],
+  "7e84f43cd5813624": ["Failed to install ", ["plugin"]],
+  "0d862f644660240c": ["Installed ", ["plugin"]],
+  "08fc1e500d790dd8": ["Installed ", ["installed"], " of ", ["total"], " plugins"],
+  "b44235ce800c0d35": ["Installed ", ["count"], " plugins from ", ["source"]],
+  "04a076fbad6d12eb": ["Failed to uninstall ", ["plugin"]],
+  "89cd78eab6c115bc": ["Uninstalled ", ["plugin"]],
+  "f30bec181dc6be13": ["Failed to update ", ["plugin"]],
+  "15b7382dc5f2914e": ["Failed to update ", ["skill"]],
+  "15b64f72ceba27e9": ["Failed to remove ", ["skill"]],
+  "f056b097fe9a0bf0": ["Removed ", ["skill"]],
+  "5f18292c9e7befa4": "Filter repositories, plugins, and skills…",
+  "c1039eb62a878b46": "Filter repositories, plugins, and skills",
+  "0f3b7d6deeba9b7a": "Plugin repositories & marketplaces",
+  "b0d8f62659f7cef9": "Individual skills",
+  "d2cc03b58c626dcc": ["Remove ", ["source"]],
+  "532acc2dd1a08030": "1 skill",
+  "4fbefb1c7c9b4642": [["count"], " skills"],
+  "fe9e8a43aeecbb32": "1 hook",
+  "29c94c91e72dc60b": [["count"], " hooks"],
+  "892e52fe3dd552b3": "1 MCP",
+  "0f13691d5bae9605": [["count"], " MCPs"],
+  "c37bc749441a21a1": ["Enable ", ["plugin"]],
+  "ee8a50baafe9ff65": ["Enable ", ["skill"]],
+  "7b767b1256cca8b8": ["Remove ", ["skill"]],
+  "17c6798b1da9df83": [
+    "Plugins and skills sync to your local agent folders (",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.agents/skills"
+    },
+    ",",
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "~/.claude/skills"
+    },
+    ") and respect per-skill switches."
+  ],
+  "8ec0442c1c7acd4b": "Add skill",
+  "f846a63491c23e8a": "Add plugin or repo",
+  "606bd5af7267558d": "Sync targets:",
+  "7a2da71c70e01459": "Loading plugins and skills…",
+  "10ff5838f8b4b9e3": "Couldn't load plugins and skills",
+  "c4efd31681a50d13": "Add GitHub repositories, marketplaces, or local plugin folders to install plugins and sync their skills.",
+  "e895c886a4c4a08c": "No matching repositories or plugins",
+  "941ec93a0574d6d8": "No plugin repositories yet",
+  "d9a2797d4ed15e39": "Try a different filter term.",
+  "1cfdde84180c78a8": "Add a GitHub repo or local folder to browse and install plugins.",
+  "64adb4352d378356": "Manage standalone skills stored by Harpia and inspect skills discovered from local agent directories.",
+  "eefa0564ca0510af": "Managed skills",
+  "31f8b65477563667": "No matching managed skills",
+  "c6b925e1c30c030a": "No managed skills yet",
+  "941e0c29a3a2fcf5": "Create a custom SKILL.md or import one from a local folder or GitHub.",
+  "8f4a322af4bc11e1": "Discovered skills",
+  "10ead6e59f43ecd3": "No matching discovered skills",
+  "ca86d3f2092a4929": "No discovered skills found",
+  "bb81e418969adbf4": [
+    "Skills found in ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "~/.agents/skills"
+    },
+    ", ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "~/.claude/skills"
+    },
+    ", ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "~/.gemini/config/skills"
+    },
+    ", or reported by providers appear here."
+  ],
+  "1b483159a62f8f71": "Marketplace",
+  "5d82d13879e4e570": "Plugin",
+  "4ebad3a0708124a9": "Skills",
+  "6ed5964a43ecd762": "Detected locally",
+  "24ff6e2760fd26d8": "Sync",
+  "cde55202e1ea39ab": "Install all",
+  "b858e90bae7c5f7e": "Remove?",
+  "27ecfa2ac57a9ec1": "No plugins found in this source.",
+  "cc0e82d6578ff61e": "Uninstall",
+  "b848773fd942cc02": "Install",
+  "a9a80d7e4fb398b9": "Not installed",
+  "7babd7b80f2a9567": "scripts",
+  "c7dc522a6091f079": "references",
+  "11f7ab1410de149e": "View / Edit",
+  "00513a3b28638818": "View",
   "1ecf552066a9867c": ["Отправить ", ["signal"]],
   "7048eb1a797cac72": [
     "Отправить ",
@@ -20074,7 +20273,6 @@
   "daafb41c2b3c066f": "В файле рабочей области",
   "2c5c798252f91fdc": "Добавить",
   "7e4d1ce9725c2327": "Отслеживайте репозиторий или папку в любом месте на машине этого проекта.",
-  "477d4252dc7c3df4": "Путь к папке",
   "d00aa47a947923ee": "Загрузка папок…",
   "a4203e75586b0b84": [
     "Ещё ",
@@ -21950,6 +22148,44 @@
     },
     " указывает на этот шлюз."
   ],
+  "6de4a26f99c46808": "Enter a skill name.",
+  "7ac239fbb6e0be30": "Enter a local folder path containing SKILL.md.",
+  "2d95f85e8e3db264": "Enter a GitHub URL pointing to SKILL.md.",
+  "509639c1479b39c0": ["Added skill ", ["skill"]],
+  "315aee46c0290fe2": "Skill source",
+  "4609980379d6d282": "my-custom-skill",
+  "b6fb2c0d75bf0236": "When agents should load and apply this skill",
+  "c0d34bd4f66d1466": "# Skill instructions\n\nDescribe the workflow, constraints, and examples...",
+  "271c316c25f93dfb": "/path/to/skill-folder or ~/skills/my-skill",
+  "b98511cc27c4f51e": "Derived from folder name if left blank",
+  "f8eaa4e8c919a858": "https://github.com/owner/repo/blob/main/skills/my-skill/SKILL.md",
+  "b3e5ad041fee9ec5": "Derived from frontmatter or URL if left blank",
+  "cd1aae382004aa91": ["Saved ", ["skill"]],
+  "e41cfdb6b447854c": "SKILL.md content",
+  "f48a756b432e828d": "Create a new SKILL.md or import one from a local folder or GitHub URL.",
+  "63a66e6e89b8d873": "Create new",
+  "edc701b9676bf2d8": "GitHub URL",
+  "d4b3fe97dd0501a8": "Instructions",
+  "38874fdabc9cef2f": [
+    "Path to a folder containing ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "SKILL.md"
+    },
+    " on the selected environment."
+  ],
+  "17abc475ffe0b756": [
+    "GitHub blob or raw URL pointing to a ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "SKILL.md"
+    },
+    " file."
+  ],
+  "09cc3652bb9cdbfc": "Editable",
+  "1f9af7ce3d7bd87a": "Loading SKILL.md…",
   "aea955d43377a7fc": "Проверка снимков…",
   "47c140553625f808": "Не поддерживается на этой платформе.",
   "b86ef3ff81126e2d": "Включите, чтобы настроить снимки.",
@@ -23093,21 +23329,47 @@
   "101fae6e491fcc9e": "Добавляется к промпту для новых и перегенерированных заголовков тредов.",
   "c8d5543577ecec87": "Сбросить инструкции для заголовков тредов к значению по умолчанию",
   "4a1a459e284d0d3e": "Заголовки в несколько слов. Начинай с главной темы.",
-  "66029954dc3532cb": "MCP-серверы",
+  "0c1ae8cab7b89b5c": "MCPs",
   "c5f83d20a9dc96d6": "Серверы MCP действуют для всего окружения. Выберите «Все проекты», чтобы изменить их.",
   "969c6dfdfacd5f51": "Требует внимания",
   "7acaee18e3a7470e": ["Для ", ["provider"], " требуется вход"],
   "30a9a76e5bc07697": ["Не удалось запустить в ", ["provider"]],
+  "66029954dc3532cb": "MCP-серверы",
   "50c4ca8304c74866": ["Не удалось удалить ", ["server"]],
   "e63d54d19bfab6c5": [["server"], ": удалено"],
   "6ea7cc47f63ef191": ["Remove ", ["server"], " from Harpia"],
   "68175de4e6df4d1d": ["Удалить ", ["server"], "?"],
+  "385fb78f1d6a7391": ["Couldn't update ", ["server"]],
   "f0636125267e255b": ["Не удалось выйти из ", ["server"]],
   "7f29049c25857579": ["Выполнен выход из ", ["server"]],
   "3945df5ce3096fc9": ["Выйти из ", ["server"]],
   "ca1bdac0c5379462": ["Проверить ", ["server"], " снова"],
+  "f684eb67789478a7": ["Test ", ["server"]],
+  "f65632b9b8b6d3ac": ["Disable ", ["server"]],
+  "3e93242e22a2d838": ["Enable ", ["server"]],
+  "ac20def393d5f8b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Connected · ", ["count"], " tool"],
+        "other": ["Connected · ", ["count"], " tools"]
+      }
+    ]
+  ],
   "cba8ea3624cd34a0": ["Turn ", ["server"], " back on for agents in Harpia"],
   "ed16b7112186fcee": "Найдено у ваших агентов",
+  "a23ca82819f7d5b9": "Couldn't import MCP servers",
+  "aa5b901dd300867f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Imported ", ["count"], " MCP server"],
+        "other": ["Imported ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
   "ac0e43322ffe0fa7": "Показать серверы из",
   "2839d37847ce6ccb": "Already in Harpia.",
   "a0cc397a7e77f56d": "Uses SSE, which Harpia doesn't support.",
@@ -23126,6 +23388,7 @@
   "df44fd2648fe2216": "Работает на этой машине; агенты запускают его сами.",
   "3181e0e960af01bc": "Plain HTTP to another machine; Harpia won't send it a sign-in.",
   "87f474254f5564fe": "Отключён в настройках.",
+  "f776be75b06777a6": "Check all",
   "d7bf7c4fdd617190": "Проверка MCP-серверов…",
   "0b5843cf39b250c2": "Не удалось проверить MCP-серверы",
   "91024f68f8908901": "Нет MCP-серверов",
@@ -23133,9 +23396,8 @@
   "dd2e77252c30ab9d": "В этом окружении не настроены серверы MCP.",
   "d2186474e9a34805": "Сервер",
   "e0f1789c4964d62c": "Адрес или команда",
-  "27e7ad8e58037a82": "Шлюз MCP отключён, поэтому здесь нельзя войти.",
-  "19eb5d33bba23381": "Шлюз MCP отключён, поэтому агенты не используют эти входы.",
-  "412211be51fc42c1": "Шлюз MCP отключён. Включите его в разделе «Эксперименты», чтобы использовать входы здесь.",
+  "ef1cea2196ff84ca": "Command and direct HTTP MCP servers work right away. Turn on the MCP gateway in Labs so agents use your Harpia-managed OAuth sign-ins.",
+  "cd3b788fc7b3ebe5": "Command and direct HTTP MCP servers work right away. Turn on the MCP gateway in Labs for Harpia-managed OAuth sign-in.",
   "96a93da2b0cbb58c": "Открыть Эксперименты",
   "1513719fec2eab1c": "Выполнен вход",
   "09699211838572a5": "Требуется вход",
@@ -23144,6 +23406,11 @@
   "32e8bc92e38e9cea": "Harpia signs out unless another configuration uses this sign-in.",
   "b97d6f114c6ae225": "Agents stop getting it from Harpia.",
   "ce3e67b64d87bb9c": "Выход…",
+  "52c2449d46a630b4": "Needs sign-in",
+  "2f534072153fe558": "Turned off",
+  "4d8b6c21ef2d02c6": "Error",
+  "8b0f52b7f59db408": "Hide tools",
+  "8039744932d67e33": "Show tools",
   "6e033e6754f40bdd": "Включить",
   "fc645131b49ef0ee": "Servers from your agents' own configs. Adding one copies it to Harpia without changing their files.",
   "7d15dc75ec276b91": "Чтение конфигураций агентов…",
@@ -23151,6 +23418,7 @@
   "afa0931235ed3081": "MCP-серверы не найдены",
   "4002187b09b9de57": "Ни Claude, ни Codex, ни Grok Build, ни Kiro, ни Antigravity, ни fx не указывают их в своей конфигурации.",
   "3a47c1420ef44a91": "Все агенты",
+  "099f9499698cae66": "Import all",
   "e9f4c03a60bb16e0": "Источник",
   "1c5d25b5c3efcf91": "Транспорт SSE",
   "d2ea390efbfb9eb3": "Added",
@@ -23502,7 +23770,7 @@
   "2452a9ecff56d79e": "Global Rules",
   "769bbf449ffebcad": "Collab",
   "c1d65ff684515b18": "Запланированные задачи",
-  "6d094f19f872ffda": "Инструменты",
+  "70d4fb874b7a6bfd": "Plugins & Skills",
   "d539069ef50b4453": "Контроль версий и issue",
   "e3c934558953f8ae": "Общий доступ",
   "cb42df13dee0dc91": "Секреты",
@@ -23677,8 +23945,10 @@
   "4789486105d5b4aa": "модель api api-ключ openai openrouter anthropic ollama lm studio своя конечная точка base url заголовки тредов сообщения коммитов",
   "ba742ef27be1950e": "Интервал проверки состояния",
   "17705d2a5c2f4986": "обновить доступность версии состояние входа модели фоновые проверки секунды выкл",
-  "d0a704131bf21945": "инструменты tools mcp сервер добавить изменить удалить войти выйти oauth шлюз коннектор токен отозвать",
+  "8ff585c02a307f50": "mcps tools mcp server status health check probe test json import paste add edit remove enable disable sign in sign out oauth gateway connector token revoke",
   "152ac21fae301582": "импорт mcp серверы claude codex grok cursor kiro antigravity конфигурация",
+  "c99a80ac41376647": "plugins skills github plugin repositories marketplace install sync update enable disable",
+  "cdec6281c69a0159": "individual skills custom skill markdown SKILL.md prompts commands",
   "5e87f4e66aec6b14": "akita ai memory wiki knowledge persistent context cli http endpoint token",
   "8a6fa93a971e7495": "Project memory links",
   "fb8185064a9b8dc5": "ai-memory.toml auto-link git remote multi-root workspace project slug",
@@ -25833,7 +26103,6 @@
   "301c07986ed31a7b": "Sync enabled",
   "7245a5d011cbbdf2": "Restore backup",
   "1517025a0e27f6d1": "Backup & sync",
-  "24ff6e2760fd26d8": "Sync",
   "9fffd3c9ec718346": "Discard unsaved global rules draft?",
   "f0df89929a7a993e": "Your local edits in the editor have not been saved to ~/.agents/AGENTS.md yet. Discarding them will reload the version on disk.",
   "cf6899b7ee67f2fb": "No API gateway keys configured.",

@@ -8,6 +8,7 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
+  type McpServerProbeResult,
   type ProjectId,
   type ServerSettings,
 } from "@harpia/contracts";
@@ -16,8 +17,18 @@ import { scopeThreadRef } from "@harpia/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@harpia/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@harpia/shared/agentTools";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
-import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
+import {
+  ActivityIcon,
+  BuildingIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  DownloadIcon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
@@ -44,10 +55,12 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
+import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -77,8 +90,9 @@ const SUBGRID_ROW =
   "@min-[42rem]/tools-table:col-span-full @min-[42rem]/tools-table:grid-cols-subgrid @min-[42rem]/tools-table:gap-x-4";
 
 /**
- * Settings → Tools: the environment's own MCP servers, which every agent there gets, the sign-ins
- * T3 holds for them, and the servers agents load from their own configs, ready to add.
+ * Settings → MCPs: the environment's own MCP servers, which every agent there gets, live status
+ * probes, the sign-ins Harpia holds for them, and the servers agents load from their own configs,
+ * ready to add.
  */
 export function ToolsSettingsPanel() {
   const gt = useGT();
@@ -86,7 +100,7 @@ export function ToolsSettingsPanel() {
   if (environment === null) {
     return (
       <SettingsPageContainer>
-        <SettingsSection id="mcp-servers" title={gt`MCP servers`}>
+        <SettingsSection id="mcp-servers" title={gt`MCPs`}>
           {null}
         </SettingsSection>
       </SettingsPageContainer>
@@ -99,6 +113,7 @@ export function ToolsSettingsPanel() {
 
 function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const m = useMessages();
   const { scope, groups } = useSettingsScope();
   const navigate = useNavigate();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
@@ -106,6 +121,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const canManage = useAtomValue(
     serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
   );
+  const probeCommand = useAtomCommand(serverEnvironment.mcpServerProbe, { reportFailure: false });
+  const [probeResults, setProbeResults] = useState<Readonly<Record<string, McpServerProbeResult>>>(
+    {},
+  );
+  const [probing, setProbing] = useState<Readonly<Record<string, boolean>>>({});
   const projectScoped = scope.kind === "project" || scope.kind === "checkout";
   const failures =
     useAtomValue(mcpFailuresByEnvironmentAtom)
@@ -157,6 +177,35 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const lockedReason = (name: string) =>
     isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
   const addLockedReason = policy?.lockedSettings.includes("mcpServers") ? managed : undefined;
+  const serverNames = Object.keys(configs);
+  const anyProbing = Object.values(probing).some(Boolean);
+
+  const probeServer = async (name: string) => {
+    setProbing((current) => ({ ...current, [name]: true }));
+    const result = await probeCommand({ environmentId, input: { name } });
+    setProbing((current) => ({ ...current, [name]: false }));
+    if (result._tag === "Failure") {
+      const error = formatEnvironmentQueryError(result.cause, m);
+      setProbeResults((current) => ({
+        ...current,
+        [name]: {
+          name,
+          status: "error",
+          latencyMs: 0,
+          tools: [],
+          error,
+          checkedAt: new Date().toISOString(),
+        },
+      }));
+      return;
+    }
+    setProbeResults((current) => ({ ...current, [name]: result.value }));
+  };
+
+  const probeAll = async () => {
+    if (serverNames.length === 0) return;
+    await Promise.all(serverNames.map((name) => probeServer(name)));
+  };
 
   return (
     <SettingsPageContainer>
@@ -263,12 +312,26 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         title={gt`MCP servers`}
         headerAction={
           canManage ? (
-            <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={servers.add}>
-                <PlusIcon aria-hidden />
-                <T>Add server</T>
-              </Button>
-            </EditControl>
+            <div className="flex items-center gap-2">
+              {serverNames.length > 0 ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={anyProbing}
+                  aria-busy={anyProbing}
+                  onClick={() => void probeAll()}
+                >
+                  {anyProbing ? <Spinner size="sm" /> : <ActivityIcon aria-hidden />}
+                  <T>Check all</T>
+                </Button>
+              ) : null}
+              <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
+                <Button size="sm" variant="outline" disabled={!canEdit} onClick={servers.add}>
+                  <PlusIcon aria-hidden />
+                  <T>Add server</T>
+                </Button>
+              </EditControl>
+            </div>
           ) : null
         }
       >
@@ -282,6 +345,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           onEdit={servers.edit}
           signInNext={signInNext}
           onSignInNextHandled={() => setSignInNext(null)}
+          probeResults={probeResults}
+          probing={probing}
+          onProbe={probeServer}
         />
       </SettingsSection>
       {canManage ? (
@@ -312,6 +378,9 @@ function McpServerRows({
   onEdit,
   signInNext,
   onSignInNextHandled,
+  probeResults,
+  probing,
+  onProbe,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
@@ -323,6 +392,9 @@ function McpServerRows({
   readonly onEdit: (name: string, config: McpServerConfig) => void;
   readonly signInNext: string | null;
   readonly onSignInNextHandled: () => void;
+  readonly probeResults: Readonly<Record<string, McpServerProbeResult>>;
+  readonly probing: Readonly<Record<string, boolean>>;
+  readonly onProbe: (name: string) => Promise<void>;
 }) {
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
@@ -445,6 +517,9 @@ function McpServerRows({
                 signInNext={signInNext === server.name}
                 onSignInNextHandled={onSignInNextHandled}
                 onRecheck={() => query.refresh()}
+                probeResult={probeResults[server.name]}
+                isProbing={probing[server.name] === true}
+                onProbe={() => void onProbe(server.name)}
               />
             )),
           ])}
@@ -464,12 +539,16 @@ function McpGatewayOffRow({
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 first:rounded-t-xl">
       <p className="min-w-0 text-xs text-muted-foreground">
-        {impact === "sign-in" ? (
-          <T>The MCP gateway is off, so you can't sign in here.</T>
-        ) : impact === "use" ? (
-          <T>The MCP gateway is off, so agents don't use these sign-ins.</T>
+        {impact === "use" ? (
+          <T>
+            Command and direct HTTP MCP servers work right away. Turn on the MCP gateway in Labs so
+            agents use your Harpia-managed OAuth sign-ins.
+          </T>
         ) : (
-          <T>The MCP gateway is off. Turn it on in Labs to use sign-ins here.</T>
+          <T>
+            Command and direct HTTP MCP servers work right away. Turn on the MCP gateway in Labs for
+            Harpia-managed OAuth sign-in.
+          </T>
         )}
       </p>
       <Button
@@ -628,6 +707,9 @@ function McpGatewayServerRow({
   signInNext,
   onSignInNextHandled,
   onRecheck,
+  probeResult,
+  isProbing,
+  onProbe,
 }: {
   readonly environmentId: EnvironmentId;
   readonly server: McpGatewayServer;
@@ -646,6 +728,9 @@ function McpGatewayServerRow({
   readonly signInNext: boolean;
   readonly onSignInNextHandled: () => void;
   readonly onRecheck: () => void;
+  readonly probeResult: McpServerProbeResult | undefined;
+  readonly isProbing: boolean;
+  readonly onProbe: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -654,8 +739,27 @@ function McpGatewayServerRow({
     reportFailure: false,
   });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
+  const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [signingOut, setSigningOut] = useState(false);
+  const [toggling, setToggling] = useState(false);
+  const [toolsExpanded, setToolsExpanded] = useState(false);
   const input = { server: server.name };
+  const toggleEnabled = async (checked: boolean) => {
+    if (config === undefined || toggling) return;
+    setToggling(true);
+    const result = await save({
+      environmentId,
+      input: { patch: { mcpServers: { [server.name]: { ...config, enabled: checked } } } },
+    });
+    setToggling(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't update ${{ server: server.name }}`,
+        description: formatEnvironmentQueryError(result.cause, m),
+      });
+    }
+  };
   const { begin, dialog } = useMcpSignInDialog({
     server: server.name,
     start: async () => {
@@ -734,27 +838,52 @@ function McpGatewayServerRow({
 
   const actions = !canManage ? null : (
     <div className="flex items-center justify-end gap-1.5">
+      {config === undefined ? null : (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={isProbing}
+          aria-busy={isProbing}
+          aria-label={gt`Test ${{ server: server.name }}`}
+          onClick={onProbe}
+        >
+          {isProbing ? <Spinner size="sm" /> : <T>Test</T>}
+        </Button>
+      )}
       {signInControl}
       {config === undefined ? (
         <span aria-hidden className="inline-block size-8 shrink-0 sm:size-7" />
       ) : (
         <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            disabled={!canEdit}
-            aria-label={gt`Edit ${{ server: server.name }}`}
-            onClick={() => onEdit(server.name, config)}
-          >
-            <PencilIcon aria-hidden />
-          </Button>
-          <RemoveMcpServer
-            environmentId={environmentId}
-            name={server.name}
-            source={{ transport: config.transport }}
-            disabled={!canEdit || lockedReason !== undefined}
-            compact
-          />
+          <div className="flex items-center gap-1.5">
+            <Switch
+              size="sm"
+              checked={config.enabled}
+              disabled={!canEdit || lockedReason !== undefined || toggling}
+              aria-label={
+                config.enabled
+                  ? gt`Disable ${{ server: server.name }}`
+                  : gt`Enable ${{ server: server.name }}`
+              }
+              onCheckedChange={(checked) => void toggleEnabled(checked)}
+            />
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              disabled={!canEdit}
+              aria-label={gt`Edit ${{ server: server.name }}`}
+              onClick={() => onEdit(server.name, config)}
+            >
+              <PencilIcon aria-hidden />
+            </Button>
+            <RemoveMcpServer
+              environmentId={environmentId}
+              name={server.name}
+              source={{ transport: config.transport }}
+              disabled={!canEdit || lockedReason !== undefined}
+              compact
+            />
+          </div>
         </EditControl>
       )}
     </div>
@@ -821,8 +950,109 @@ function McpGatewayServerRow({
           </div>
         ) : null}
       </div>
+      {probeResult === undefined ? null : (
+        <McpProbeResultBar
+          result={probeResult}
+          expanded={toolsExpanded}
+          onToggleExpanded={() => setToolsExpanded((value) => !value)}
+        />
+      )}
       {dialog}
     </>
+  );
+}
+
+function McpProbeResultBar({
+  result,
+  expanded,
+  onToggleExpanded,
+}: {
+  readonly result: McpServerProbeResult;
+  readonly expanded: boolean;
+  readonly onToggleExpanded: () => void;
+}) {
+  const gt = useGT();
+  const toolCount = result.tools.length;
+  const badge = (() => {
+    switch (result.status) {
+      case "connected":
+        return (
+          <Badge variant="success" size="sm">
+            {gt`${plural(
+              { count: toolCount },
+              {
+                one: part`Connected · ${{ count: toolCount }} tool`,
+                other: part`Connected · ${{ count: toolCount }} tools`,
+              },
+            )}`}
+          </Badge>
+        );
+      case "auth_required":
+        return (
+          <Badge variant="warning" size="sm">
+            <T>Needs sign-in</T>
+          </Badge>
+        );
+      case "disabled":
+        return (
+          <Badge variant="secondary" size="sm">
+            <T>Turned off</T>
+          </Badge>
+        );
+      case "error":
+        return (
+          <Badge variant="error" size="sm">
+            <T>Error</T>
+          </Badge>
+        );
+    }
+  })();
+
+  return (
+    <div className="col-span-full flex flex-col gap-2 bg-muted/15 px-4 pt-1 pb-2.5 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        {badge}
+        {result.latencyMs > 0 ? (
+          <span className="font-mono text-2xs text-muted-foreground">
+            <Var>{`${Math.round(result.latencyMs)} ms`}</Var>
+          </span>
+        ) : null}
+        {toolCount > 0 ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            aria-expanded={expanded}
+            onClick={onToggleExpanded}
+          >
+            {expanded ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}
+            {expanded ? <T>Hide tools</T> : <T>Show tools</T>}
+          </Button>
+        ) : null}
+        {result.error ? (
+          <span role="alert" className="min-w-0 break-words text-destructive-foreground">
+            {result.error}
+          </span>
+        ) : null}
+      </div>
+      {expanded && toolCount > 0 ? (
+        <ul className="grid gap-1 rounded-md border border-border/50 bg-background/60 p-2">
+          {result.tools.map((tool) => (
+            <li
+              key={tool.name}
+              className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-2"
+            >
+              <span className="shrink-0 font-mono text-xs font-medium text-foreground">
+                {tool.name}
+              </span>
+              {tool.description ? (
+                <span className="min-w-0 text-xs text-muted-foreground">{tool.description}</span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
   );
 }
 
@@ -981,12 +1211,16 @@ function AgentMcpServerRows({
   readonly onImport: (server: AgentMcpServer, name: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const query = useEnvironmentQuery(
     serverEnvironment.agentMcpServers({ environmentId, input: {} }),
-    useMessages(),
+    m,
   );
   const [agentFilter, setAgentFilter] = useState<string>("all");
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const [importingAll, setImportingAll] = useState(false);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
   const perServerUpdates = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.agentMcpServerUpdates === true,
@@ -1101,6 +1335,52 @@ function AgentMcpServerRows({
       />,
     );
   }
+  const importableServers = servers.filter(
+    (server) =>
+      !isAgentMcpServerInT3(server, configs) &&
+      server.transport !== undefined &&
+      !isOff(server.name) &&
+      server.valuesToEnter.length === 0,
+  );
+
+  const importAll = async () => {
+    if (importableServers.length === 0 || importingAll) return;
+    const usedNames = new Set(names);
+    const patch: Record<string, McpServerConfig> = {};
+    for (const server of importableServers) {
+      if (server.transport === undefined) continue;
+      const name = suggestMcpServerName(server.name, usedNames);
+      usedNames.add(name);
+      patch[name] = { enabled: true, transport: server.transport };
+    }
+    const count = Object.keys(patch).length;
+    if (count === 0) return;
+    setImportingAll(true);
+    const result = await updateSettings({
+      environmentId,
+      input: { patch: { mcpServers: patch } },
+    });
+    setImportingAll(false);
+    toastManager.add(
+      result._tag === "Failure"
+        ? {
+            type: "error",
+            title: gt`Couldn't import MCP servers`,
+            description: formatEnvironmentQueryError(result.cause, m),
+          }
+        : {
+            type: "success",
+            title: gt`${plural(
+              { count },
+              {
+                one: part`Imported ${{ count }} MCP server`,
+                other: part`Imported ${{ count }} MCP servers`,
+              },
+            )}`,
+          },
+    );
+  };
+
   const filter =
     agents.length < 2 ? undefined : (
       <Select
@@ -1129,6 +1409,27 @@ function AgentMcpServerRows({
           ))}
         </SelectPopup>
       </Select>
+    );
+
+  const headerAction =
+    importableServers.length === 0 && filter === undefined ? undefined : (
+      <div className="flex flex-wrap items-center gap-2">
+        {importableServers.length > 0 ? (
+          <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canAdd || importingAll}
+              aria-busy={importingAll}
+              onClick={() => void importAll()}
+            >
+              {importingAll ? <Spinner size="sm" /> : <DownloadIcon aria-hidden />}
+              <T>Import all</T>
+            </Button>
+          </EditControl>
+        ) : null}
+        {filter}
+      </div>
     );
 
   return section(
@@ -1271,7 +1572,7 @@ function AgentMcpServerRows({
         ))}
       </div>
     </div>,
-    filter,
+    headerAction,
   );
 }
 

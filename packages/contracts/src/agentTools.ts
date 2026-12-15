@@ -268,6 +268,52 @@ export type AgentMcpServer = typeof AgentMcpServer.Type;
 export const AgentMcpServers = Schema.Struct({ servers: Schema.Array(AgentMcpServer) });
 export type AgentMcpServers = typeof AgentMcpServers.Type;
 
+// ── Live MCP Server Probe ───────────────────────────────────────────
+
+export const McpProbeTool = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  description: Schema.optionalKey(Schema.String),
+});
+export type McpProbeTool = typeof McpProbeTool.Type;
+
+export const McpServerProbeInput = Schema.Struct({
+  name: McpServerName,
+  projectId: Schema.optional(ProjectId),
+});
+export type McpServerProbeInput = typeof McpServerProbeInput.Type;
+
+export const McpServerProbeStatus = Schema.Literals([
+  "connected",
+  "auth_required",
+  "disabled",
+  "error",
+]);
+export type McpServerProbeStatus = typeof McpServerProbeStatus.Type;
+
+export const McpServerProbeResult = Schema.Struct({
+  name: McpServerName,
+  status: McpServerProbeStatus,
+  latencyMs: Schema.Number,
+  serverInfo: Schema.optionalKey(
+    Schema.Struct({
+      name: Schema.String,
+      version: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  tools: Schema.Array(McpProbeTool),
+  error: Schema.optionalKey(Schema.String),
+  checkedAt: Schema.String,
+});
+export type McpServerProbeResult = typeof McpServerProbeResult.Type;
+
+export class McpServerProbeError extends Schema.TaggedError<McpServerProbeError>()(
+  "McpServerProbeError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
 const mcpServerNameBase = (name: string) =>
   name
     .toLowerCase()

@@ -2050,6 +2050,58 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.mcpGatewaySignOut,
       onSuccess: ({ environmentId }, registry) => bumpMcpGateway(registry, environmentId),
     }),
+    mcpServerProbe: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-server-probe",
+      tag: WS_METHODS.mcpServerProbe,
+    }),
+    pluginsOverview: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:plugins-overview",
+      tag: WS_METHODS.pluginsOverview,
+    }),
+    pluginsAddSource: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-add-source",
+      tag: WS_METHODS.pluginsAddSource,
+    }),
+    pluginsSyncSource: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-sync-source",
+      tag: WS_METHODS.pluginsSyncSource,
+    }),
+    pluginsRemoveSource: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-remove-source",
+      tag: WS_METHODS.pluginsRemoveSource,
+    }),
+    pluginsInstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-install",
+      tag: WS_METHODS.pluginsInstall,
+    }),
+    pluginsUninstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-uninstall",
+      tag: WS_METHODS.pluginsUninstall,
+    }),
+    pluginsToggle: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-toggle",
+      tag: WS_METHODS.pluginsToggle,
+    }),
+    pluginsAddSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-add-skill",
+      tag: WS_METHODS.pluginsAddSkill,
+    }),
+    pluginsUpdateSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-update-skill",
+      tag: WS_METHODS.pluginsUpdateSkill,
+    }),
+    pluginsRemoveSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-remove-skill",
+      tag: WS_METHODS.pluginsRemoveSkill,
+    }),
+    pluginsToggleSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-toggle-skill",
+      tag: WS_METHODS.pluginsToggleSkill,
+    }),
+    pluginsReadSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-read-skill",
+      tag: WS_METHODS.pluginsReadSkill,
+    }),
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:auth-state",
       tag: WS_METHODS.providerAuthSubscribe,

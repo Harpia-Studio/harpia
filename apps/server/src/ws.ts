@@ -17,6 +17,8 @@ import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import * as McpHealthCheck from "./mcp/McpHealthCheck.ts";
+import * as PluginsService from "./plugins/PluginsService.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -2112,6 +2114,8 @@ export const layerWsRpc = (
                 : { ...provider, mcpStartupFailures };
             });
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
+      const mcpHealthCheck = yield* McpHealthCheck.McpHealthCheck;
+      const pluginsService = yield* PluginsService.PluginsService;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -3815,6 +3819,19 @@ export const layerWsRpc = (
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
         [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
+        [WS_METHODS.mcpServerProbe]: (input) => mcpHealthCheck.probeServer(input),
+        [WS_METHODS.pluginsOverview]: () => pluginsService.overview,
+        [WS_METHODS.pluginsAddSource]: (input) => pluginsService.addSource(input),
+        [WS_METHODS.pluginsSyncSource]: (input) => pluginsService.syncSource(input),
+        [WS_METHODS.pluginsRemoveSource]: (input) => pluginsService.removeSource(input),
+        [WS_METHODS.pluginsInstall]: (input) => pluginsService.installPlugin(input),
+        [WS_METHODS.pluginsUninstall]: (input) => pluginsService.uninstallPlugin(input),
+        [WS_METHODS.pluginsToggle]: (input) => pluginsService.togglePlugin(input),
+        [WS_METHODS.pluginsAddSkill]: (input) => pluginsService.addSkill(input),
+        [WS_METHODS.pluginsUpdateSkill]: (input) => pluginsService.updateSkill(input),
+        [WS_METHODS.pluginsRemoveSkill]: (input) => pluginsService.removeSkill(input),
+        [WS_METHODS.pluginsToggleSkill]: (input) => pluginsService.toggleSkill(input),
+        [WS_METHODS.pluginsReadSkill]: (input) => pluginsService.readSkill(input),
         [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
           const thread =
             input.threadId === undefined

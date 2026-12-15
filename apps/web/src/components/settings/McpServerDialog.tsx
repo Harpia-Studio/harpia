@@ -1,11 +1,12 @@
 import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@harpia/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -28,10 +29,15 @@ import {
   draftProblem,
   keepsSavedValue,
   newVariableDraft,
+  parseMcpJsonImport,
+  type McpJsonImportError,
   type McpServerDraft,
   type McpServerDraftProblem,
   type McpVariableDraft,
 } from "./mcpServerForm.logic";
+
+const JSON_IMPORT_PLACEHOLDER =
+  '{\n  "mcpServers": {\n    "github": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-github"]\n    }\n  }\n}';
 
 type Mode =
   | { readonly kind: "add" }
@@ -110,6 +116,8 @@ function McpServerForm({
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const [draft, setDraft] = useState(() => initialDraft(mode));
+  const [inputMode, setInputMode] = useState<"manual" | "json">("manual");
+  const [jsonText, setJsonText] = useState("");
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -118,7 +126,9 @@ function McpServerForm({
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
   const [removed, setRemoved] = useState(false);
   if (!removed && mode.kind === "edit" && !names.has(mode.name)) setRemoved(true);
-  const problem = attempted ? draftProblem(draft, taken) : undefined;
+  const isJsonMode = mode.kind === "add" && inputMode === "json";
+  const parsedJson = isJsonMode ? parseMcpJsonImport(jsonText, taken) : null;
+  const problem = attempted && !isJsonMode ? draftProblem(draft, taken) : undefined;
 
   const update = (patch: Partial<McpServerDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
@@ -129,7 +139,51 @@ function McpServerForm({
       ),
     });
 
+  const submitJson = async () => {
+    setAttempted(true);
+    if (parsedJson === null || !parsedJson.ok) return;
+    const mcpServers: Record<string, McpServerConfig> = {};
+    for (const server of parsedJson.servers) {
+      mcpServers[server.name] = server.config;
+    }
+    setSaving(true);
+    setFailure(null);
+    const result = await save({
+      environmentId,
+      input: { patch: { mcpServers } },
+    });
+    setSaving(false);
+    if (result._tag === "Failure") {
+      setFailure(formatEnvironmentQueryError(result.cause, m));
+      return;
+    }
+    onClose();
+    if (parsedJson.servers.length === 1) {
+      const only = parsedJson.servers[0]!;
+      onAdded?.(only.name, only.config);
+      toastManager.add({
+        type: "success",
+        title: gt`Added ${{ server: only.name }}`,
+      });
+    } else {
+      toastManager.add({
+        type: "success",
+        title: gt`${plural(
+          { count: parsedJson.servers.length },
+          {
+            one: part`Added ${{ count: parsedJson.servers.length }} MCP server`,
+            other: part`Added ${{ count: parsedJson.servers.length }} MCP servers`,
+          },
+        )}`,
+      });
+    }
+  };
+
   const submit = async () => {
+    if (isJsonMode) {
+      await submitJson();
+      return;
+    }
     setAttempted(true);
     if (removed || draftProblem(draft, taken) !== undefined) return;
     const name = draft.name.trim();
@@ -192,216 +246,322 @@ function McpServerForm({
             void submit();
           }}
         >
-          <Field label={<T>Name</T>} problem={problem?.field === "name" ? problem : undefined}>
-            <Input
-              value={draft.name}
-              disabled={mode.kind === "edit"}
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={problem?.field === "name"}
-              onChange={(event) => update({ name: event.target.value })}
-            />
-          </Field>
           {mode.kind === "add" ? (
             <ToggleGroup
-              aria-label={gt`How Harpia reaches it`}
-              value={[draft.kind]}
+              aria-label={gt`Input mode`}
+              value={[inputMode]}
               onValueChange={(values) => {
-                const kind = values[0];
-                if (kind === "stdio" || kind === "http") update({ kind });
+                const next = values[0];
+                if (next === "manual" || next === "json") {
+                  setInputMode(next);
+                  setAttempted(false);
+                  setFailure(null);
+                }
               }}
             >
-              <ToggleGroupItem value="stdio">
-                <T>Command</T>
+              <ToggleGroupItem value="manual">
+                <T>Manual</T>
               </ToggleGroupItem>
-              <ToggleGroupItem value="http">
-                <T>URL</T>
+              <ToggleGroupItem value="json">
+                <T>Paste JSON</T>
               </ToggleGroupItem>
             </ToggleGroup>
           ) : null}
-          {http ? (
-            <Field label={<T>URL</T>} problem={problem?.field === "url" ? problem : undefined}>
-              <Input
-                value={draft.url}
-                inputMode="url"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="https://"
-                aria-invalid={problem?.field === "url"}
-                onChange={(event) => update({ url: event.target.value })}
-              />
-            </Field>
+          {isJsonMode ? (
+            <div className="grid gap-3">
+              <Field label={<T>Server configuration JSON</T>}>
+                <Textarea
+                  value={jsonText}
+                  rows={8}
+                  spellCheck={false}
+                  placeholder={JSON_IMPORT_PLACEHOLDER}
+                  aria-invalid={
+                    parsedJson !== null &&
+                    !parsedJson.ok &&
+                    (jsonText.trim().length > 0 || attempted)
+                  }
+                  onChange={(event) => setJsonText(event.target.value)}
+                />
+              </Field>
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Accepts <code>mcpServers</code>, <code>mcp</code>, a single server object, or a
+                  name-to-config map. Sensitive keys are automatically stored as secrets.
+                </T>
+              </p>
+              {parsedJson !== null &&
+              !parsedJson.ok &&
+              (jsonText.trim().length > 0 || attempted) ? (
+                <JsonImportErrorText error={parsedJson.error} />
+              ) : null}
+              {parsedJson !== null && parsedJson.ok ? (
+                <div className="grid gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {gt`${plural(
+                      { count: parsedJson.servers.length },
+                      {
+                        one: part`Ready to import ${{ count: parsedJson.servers.length }} server`,
+                        other: part`Ready to import ${{ count: parsedJson.servers.length }} servers`,
+                      },
+                    )}`}
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {parsedJson.servers.map((server) => {
+                      const isStdio = server.config.transport.type === "stdio";
+                      const protocolLabel = isStdio ? "STDIO" : "HTTP";
+                      return (
+                        <div
+                          key={server.name}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2.5 py-1 text-xs"
+                        >
+                          <span className="font-medium text-foreground">{server.name}</span>
+                          <Badge variant="secondary" size="sm">
+                            <Var>{protocolLabel}</Var>
+                          </Badge>
+                          {server.variableCount > 0 ? (
+                            <span className="text-muted-foreground">
+                              {isStdio
+                                ? gt`${plural(
+                                    { count: server.variableCount },
+                                    {
+                                      one: part`${{ count: server.variableCount }} env`,
+                                      other: part`${{ count: server.variableCount }} env`,
+                                    },
+                                  )}`
+                                : gt`${plural(
+                                    { count: server.variableCount },
+                                    {
+                                      one: part`${{ count: server.variableCount }} header`,
+                                      other: part`${{ count: server.variableCount }} headers`,
+                                    },
+                                  )}`}
+                            </span>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
           ) : (
             <>
-              <Field
-                label={<T>Command</T>}
-                problem={problem?.field === "command" ? problem : undefined}
-              >
+              <Field label={<T>Name</T>} problem={problem?.field === "name" ? problem : undefined}>
                 <Input
-                  value={draft.command}
+                  value={draft.name}
+                  disabled={mode.kind === "edit"}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder="npx"
-                  aria-invalid={problem?.field === "command"}
-                  onChange={(event) => update({ command: event.target.value })}
+                  aria-invalid={problem?.field === "name"}
+                  onChange={(event) => update({ name: event.target.value })}
                 />
               </Field>
-              <Field label={<T>Arguments, one per line</T>}>
-                <Textarea
-                  value={draft.args}
-                  rows={3}
-                  spellCheck={false}
-                  onChange={(event) => update({ args: event.target.value })}
-                />
-              </Field>
-            </>
-          )}
-          <div className="grid gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <Label render={<span />}>
-                {http ? <T>Headers</T> : <T>Environment variables</T>}
-              </Label>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => update({ variables: [...draft.variables, newVariableDraft()] })}
-              >
-                <PlusIcon aria-hidden />
-                {http ? <T>Add header</T> : <T>Add variable</T>}
-              </Button>
-            </div>
-            {draft.variables.map((variable) => (
-              <VariableRow
-                key={variable.id}
-                variable={variable}
-                http={http}
-                problem={
-                  problem?.field === "variable" && problem.id === variable.id ? problem : undefined
-                }
-                onChange={(patch) => updateVariable(variable.id, patch)}
-                onRemove={() =>
-                  update({ variables: draft.variables.filter(({ id }) => id !== variable.id) })
-                }
-              />
-            ))}
-            <p className="text-xs text-muted-foreground">
-              <T>
-                Write <code>{"${NAME}"}</code> to read a value from the environment's variables
-                instead of saving it here.
-              </T>
-            </p>
-          </div>
-          {http ? (
-            <div className="grid gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Label render={<span />}>
-                  <T>Client registration</T>
-                </Label>
+              {mode.kind === "add" ? (
                 <ToggleGroup
-                  aria-label={gt`Client registration`}
-                  value={[draft.oauth.manual ? "manual" : "automatic"]}
+                  aria-label={gt`How Harpia reaches it`}
+                  value={[draft.kind]}
                   onValueChange={(values) => {
-                    const choice = values[0];
-                    if (choice === "automatic" || choice === "manual") {
-                      update({ oauth: { ...draft.oauth, manual: choice === "manual" } });
-                    }
+                    const kind = values[0];
+                    if (kind === "stdio" || kind === "http") update({ kind });
                   }}
                 >
-                  <ToggleGroupItem value="automatic">
-                    <T>Automatic</T>
+                  <ToggleGroupItem value="stdio">
+                    <T>Command</T>
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="manual">
-                    <T>Manual</T>
+                  <ToggleGroupItem value="http">
+                    <T>URL</T>
                   </ToggleGroupItem>
                 </ToggleGroup>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {draft.oauth.manual ? (
-                  <T>
-                    Use a client you registered with the server, for servers such as Google's that
-                    don't let Harpia register one.
-                  </T>
-                ) : (
-                  <T>
-                    Harpia registers a client itself when the server signs in with OAuth and allows
-                    it.
-                  </T>
-                )}
-              </p>
-              {draft.oauth.manual ? (
+              ) : null}
+              {http ? (
+                <Field label={<T>URL</T>} problem={problem?.field === "url" ? problem : undefined}>
+                  <Input
+                    value={draft.url}
+                    inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="https://"
+                    aria-invalid={problem?.field === "url"}
+                    onChange={(event) => update({ url: event.target.value })}
+                  />
+                </Field>
+              ) : (
                 <>
                   <Field
-                    label={<T>Client ID</T>}
-                    problem={problem?.field === "clientId" ? problem : undefined}
+                    label={<T>Command</T>}
+                    problem={problem?.field === "command" ? problem : undefined}
                   >
                     <Input
-                      value={draft.oauth.clientId}
+                      value={draft.command}
                       autoComplete="off"
                       spellCheck={false}
-                      aria-invalid={problem?.field === "clientId"}
-                      onChange={(event) =>
-                        update({ oauth: { ...draft.oauth, clientId: event.target.value } })
-                      }
+                      placeholder="npx"
+                      aria-invalid={problem?.field === "command"}
+                      onChange={(event) => update({ command: event.target.value })}
                     />
                   </Field>
-                  <Field label={<T>Client secret</T>}>
-                    <Input
-                      type="password"
-                      value={draft.oauth.clientSecret}
-                      autoComplete="off"
+                  <Field label={<T>Arguments, one per line</T>}>
+                    <Textarea
+                      value={draft.args}
+                      rows={3}
                       spellCheck={false}
-                      placeholder={
-                        draft.oauth.secretSaved
-                          ? gt`Saved. Type to replace it.`
-                          : gt`Only if the client has one`
-                      }
-                      onChange={(event) =>
-                        update({ oauth: { ...draft.oauth, clientSecret: event.target.value } })
-                      }
-                    />
-                  </Field>
-                  <Field
-                    label={<T>Issuer, if not the server's own</T>}
-                    problem={problem?.field === "issuer" ? problem : undefined}
-                  >
-                    <Input
-                      value={draft.oauth.issuer}
-                      inputMode="url"
-                      autoComplete="off"
-                      spellCheck={false}
-                      placeholder="https://"
-                      aria-invalid={problem?.field === "issuer"}
-                      onChange={(event) =>
-                        update({ oauth: { ...draft.oauth, issuer: event.target.value } })
-                      }
-                    />
-                  </Field>
-                  <Field
-                    label={<T>Token endpoint, if not on the issuer's address</T>}
-                    problem={problem?.field === "tokenEndpoint" ? problem : undefined}
-                  >
-                    <Input
-                      value={draft.oauth.tokenEndpoint}
-                      inputMode="url"
-                      autoComplete="off"
-                      spellCheck={false}
-                      placeholder="https://"
-                      aria-invalid={problem?.field === "tokenEndpoint"}
-                      onChange={(event) =>
-                        update({ oauth: { ...draft.oauth, tokenEndpoint: event.target.value } })
-                      }
+                      onChange={(event) => update({ args: event.target.value })}
                     />
                   </Field>
                 </>
+              )}
+              <div className="grid gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label render={<span />}>
+                    {http ? <T>Headers</T> : <T>Environment variables</T>}
+                  </Label>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => update({ variables: [...draft.variables, newVariableDraft()] })}
+                  >
+                    <PlusIcon aria-hidden />
+                    {http ? <T>Add header</T> : <T>Add variable</T>}
+                  </Button>
+                </div>
+                {draft.variables.map((variable) => (
+                  <VariableRow
+                    key={variable.id}
+                    variable={variable}
+                    http={http}
+                    problem={
+                      problem?.field === "variable" && problem.id === variable.id
+                        ? problem
+                        : undefined
+                    }
+                    onChange={(patch) => updateVariable(variable.id, patch)}
+                    onRemove={() =>
+                      update({ variables: draft.variables.filter(({ id }) => id !== variable.id) })
+                    }
+                  />
+                ))}
+                <p className="text-xs text-muted-foreground">
+                  <T>
+                    Write <code>{"${NAME}"}</code> to read a value from the environment's variables
+                    instead of saving it here.
+                  </T>
+                </p>
+              </div>
+              {http ? (
+                <div className="grid gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label render={<span />}>
+                      <T>Client registration</T>
+                    </Label>
+                    <ToggleGroup
+                      aria-label={gt`Client registration`}
+                      value={[draft.oauth.manual ? "manual" : "automatic"]}
+                      onValueChange={(values) => {
+                        const choice = values[0];
+                        if (choice === "automatic" || choice === "manual") {
+                          update({ oauth: { ...draft.oauth, manual: choice === "manual" } });
+                        }
+                      }}
+                    >
+                      <ToggleGroupItem value="automatic">
+                        <T>Automatic</T>
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="manual">
+                        <T>Manual</T>
+                      </ToggleGroupItem>
+                    </ToggleGroup>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {draft.oauth.manual ? (
+                      <T>
+                        Use a client you registered with the server, for servers such as Google's
+                        that don't let Harpia register one.
+                      </T>
+                    ) : (
+                      <T>
+                        Harpia registers a client itself when the server signs in with OAuth and
+                        allows it.
+                      </T>
+                    )}
+                  </p>
+                  {draft.oauth.manual ? (
+                    <>
+                      <Field
+                        label={<T>Client ID</T>}
+                        problem={problem?.field === "clientId" ? problem : undefined}
+                      >
+                        <Input
+                          value={draft.oauth.clientId}
+                          autoComplete="off"
+                          spellCheck={false}
+                          aria-invalid={problem?.field === "clientId"}
+                          onChange={(event) =>
+                            update({ oauth: { ...draft.oauth, clientId: event.target.value } })
+                          }
+                        />
+                      </Field>
+                      <Field label={<T>Client secret</T>}>
+                        <Input
+                          type="password"
+                          value={draft.oauth.clientSecret}
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder={
+                            draft.oauth.secretSaved
+                              ? gt`Saved. Type to replace it.`
+                              : gt`Only if the client has one`
+                          }
+                          onChange={(event) =>
+                            update({ oauth: { ...draft.oauth, clientSecret: event.target.value } })
+                          }
+                        />
+                      </Field>
+                      <Field
+                        label={<T>Issuer, if not the server's own</T>}
+                        problem={problem?.field === "issuer" ? problem : undefined}
+                      >
+                        <Input
+                          value={draft.oauth.issuer}
+                          inputMode="url"
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="https://"
+                          aria-invalid={problem?.field === "issuer"}
+                          onChange={(event) =>
+                            update({ oauth: { ...draft.oauth, issuer: event.target.value } })
+                          }
+                        />
+                      </Field>
+                      <Field
+                        label={<T>Token endpoint, if not on the issuer's address</T>}
+                        problem={problem?.field === "tokenEndpoint" ? problem : undefined}
+                      >
+                        <Input
+                          value={draft.oauth.tokenEndpoint}
+                          inputMode="url"
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="https://"
+                          aria-invalid={problem?.field === "tokenEndpoint"}
+                          onChange={(event) =>
+                            update({
+                              oauth: { ...draft.oauth, tokenEndpoint: event.target.value },
+                            })
+                          }
+                        />
+                      </Field>
+                    </>
+                  ) : null}
+                </div>
               ) : null}
-            </div>
-          ) : null}
-          {mode.kind === "import" && mode.server.dropped.length > 0 ? (
-            <p className="text-xs text-muted-foreground">
-              {gt`Harpia doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
-            </p>
-          ) : null}
+              {mode.kind === "import" && mode.server.dropped.length > 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {gt`Harpia doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
+                </p>
+              ) : null}
+            </>
+          )}
           {removed ? (
             <p role="alert" className="text-sm text-destructive-foreground">
               <T>This MCP server no longer exists.</T>
@@ -418,8 +578,22 @@ function McpServerForm({
         <Button variant="outline" onClick={onClose}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" form={formId} disabled={saving || removed} aria-busy={saving}>
-          {mode.kind === "edit" ? <T>Save</T> : <T>Add server</T>}
+        <Button
+          type="submit"
+          form={formId}
+          disabled={saving || removed || (isJsonMode && (parsedJson === null || !parsedJson.ok))}
+          aria-busy={saving}
+        >
+          {mode.kind === "edit" ? (
+            <T>Save</T>
+          ) : isJsonMode &&
+            parsedJson !== null &&
+            parsedJson.ok &&
+            parsedJson.servers.length > 1 ? (
+            gt`Import ${{ count: parsedJson.servers.length }} servers`
+          ) : (
+            <T>Add server</T>
+          )}
         </Button>
       </DialogFooter>
     </>
@@ -441,6 +615,35 @@ function Field({
       {children}
       {problem === undefined ? null : <ProblemText problem={problem} />}
     </label>
+  );
+}
+
+function JsonImportErrorText({ error }: { readonly error: McpJsonImportError }) {
+  const gt = useGT();
+  const message = (() => {
+    switch (error.kind) {
+      case "empty":
+        return gt`Paste a JSON configuration to import.`;
+      case "invalid-json":
+        return gt`Invalid JSON: ${{ detail: error.detail }}`;
+      case "not-object":
+        return gt`Expected a JSON object.`;
+      case "no-servers":
+        return gt`No MCP servers found in the pasted JSON.`;
+      case "invalid-server":
+        if (error.reason === "not-object") {
+          return gt`Server "${{ name: error.name }}" must be a JSON object.`;
+        }
+        if (error.reason === "invalid-url") {
+          return gt`Server "${{ name: error.name }}" has an invalid http:// or https:// URL.`;
+        }
+        return gt`Server "${{ name: error.name }}" needs either a "command" or a "url".`;
+    }
+  })();
+  return (
+    <span role="alert" className="text-xs text-destructive-foreground">
+      {message}
+    </span>
   );
 }
 

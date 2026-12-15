@@ -36,6 +36,7 @@ export * from "./security.ts";
 export * from "./globalRules.ts";
 export * from "./aiMemory.ts";
 export * from "./agentTools.ts";
+export * from "./plugins.ts";
 export * from "./git.ts";
 export * from "./vcs.ts";
 export * from "./sourceControl.ts";

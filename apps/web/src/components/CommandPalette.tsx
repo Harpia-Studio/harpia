@@ -85,6 +85,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  PuzzleIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
@@ -2111,6 +2112,28 @@ function OpenCommandPaletteDialog(props: {
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/settings" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:settings-mcps",
+    searchTerms: ["mcp", "mcps", "tools", "servers", "oauth", "stdio", "http", "settings"],
+    title: gt`Open MCPs settings`,
+    icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/tools" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:settings-skills",
+    searchTerms: ["plugins", "skills", "marketplace", "github", "skill", "settings"],
+    title: gt`Open Plugins & Skills settings`,
+    icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/skills" });
     },
   });
 

@@ -35,6 +35,7 @@ export type SettingsPath =
   | "/settings/collab"
   | "/settings/providers"
   | "/settings/tools"
+  | "/settings/skills"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -126,7 +127,8 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
-  "/settings/tools": msg("Tools"),
+  "/settings/tools": msg("MCPs"),
+  "/settings/skills": msg("Plugins & Skills"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -183,6 +185,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/tools",
+      "/settings/skills",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -205,16 +208,14 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 ];
 
 /**
- * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools when an environment has MCP servers to manage or the Labs gateway on.
+ * Sidebar groups. Secrets shows only when some environment's server enables secret providers.
+ * MCPs and Plugins & Skills are always visible.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
-  hasMcpGatewayEnvironment: boolean,
+  _hasMcpGatewayEnvironment: boolean,
 ) {
-  return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
-  ]!;
+  return NAV_GROUPS_BY_AVAILABILITY[hasSecretProvidersEnvironment ? "1" : "0"]!;
 }
 
 const navGroupsWithout = (hidden: ReadonlySet<string>) =>
@@ -225,10 +226,8 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
 
 /** Built once per combination, so the sidebar gets a stable list. */
 const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
+  "1": navGroupsWithout(new Set()),
+  "0": navGroupsWithout(new Set(["/settings/secrets"])),
 };
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -1380,11 +1379,24 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("MCP servers"),
     to: "/settings/tools",
     scope: "environment",
-    mcpGatewayOnly: true,
     // One entry: Found in your agents is hidden from connections that can't add servers.
     searchTerms: [
-      msg("tools mcp server add edit remove sign in sign out oauth gateway connector token revoke"),
+      msg(
+        "mcps tools mcp server status health check probe test json import paste add edit remove enable disable sign in sign out oauth gateway connector token revoke",
+      ),
       msg("import mcp servers claude codex grok cursor kiro antigravity config"),
+    ],
+  },
+  {
+    id: "plugins-and-skills",
+    title: msg("Plugins & Skills"),
+    to: "/settings/skills",
+    scope: "environment",
+    searchTerms: [
+      msg(
+        "plugins skills github plugin repositories marketplace install sync update enable disable",
+      ),
+      msg("individual skills custom skill markdown SKILL.md prompts commands"),
     ],
   },
   {
@@ -1945,6 +1957,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
+  "/settings/skills": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,

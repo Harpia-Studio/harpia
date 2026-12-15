@@ -1,7 +1,7 @@
 import type { McpServerConfig } from "@harpia/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
+import { configOf, draftOf, draftProblem, parseMcpJsonImport } from "./mcpServerForm.logic";
 
 const saved: McpServerConfig = {
   enabled: false,
@@ -104,6 +104,82 @@ describe("MCP server form", () => {
       ).toMatchObject({ field: "issuer", reason: "invalid" });
     } finally {
       canParse.mockRestore();
+    }
+  });
+
+  it("parses mcpServers, mcp, single server, and bare map JSON with secret detection and name normalization", () => {
+    const wrapped = parseMcpJsonImport(
+      JSON.stringify({
+        mcpServers: {
+          "My GitHub": {
+            command: "npx",
+            args: ["-y", "@modelcontextprotocol/server-github"],
+            env: {
+              GITHUB_TOKEN: "ghp_secret",
+              API_KEY: "${MY_KEY}",
+              LOG_LEVEL: "info",
+            },
+          },
+        },
+      }),
+      new Set(["my-github"]),
+    );
+    expect(wrapped.ok).toBe(true);
+    if (wrapped.ok) {
+      expect(wrapped.servers).toHaveLength(1);
+      expect(wrapped.servers[0]?.name).toBe("my-github-2");
+      expect(wrapped.servers[0]?.config).toEqual({
+        enabled: true,
+        transport: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "@modelcontextprotocol/server-github"],
+          env: [
+            { name: "GITHUB_TOKEN", value: "ghp_secret", sensitive: true },
+            { name: "API_KEY", value: "${MY_KEY}", sensitive: false },
+            { name: "LOG_LEVEL", value: "info", sensitive: false },
+          ],
+        },
+      });
+    }
+
+    const mcpWrapped = parseMcpJsonImport(
+      JSON.stringify({
+        mcp: {
+          linear: {
+            url: "https://mcp.linear.app/mcp",
+            headers: { Authorization: "Bearer tok" },
+          },
+        },
+      }),
+      new Set(),
+    );
+    expect(mcpWrapped.ok).toBe(true);
+    if (mcpWrapped.ok) {
+      expect(mcpWrapped.servers[0]?.name).toBe("linear");
+      expect(mcpWrapped.servers[0]?.config.transport).toEqual({
+        type: "http",
+        url: "https://mcp.linear.app/mcp",
+        headers: [{ name: "Authorization", value: "Bearer tok", sensitive: true }],
+      });
+    }
+
+    const single = parseMcpJsonImport(
+      JSON.stringify({ command: "uvx", args: ["mcp-server-git"] }),
+      new Set(),
+    );
+    expect(single.ok).toBe(true);
+    if (single.ok) {
+      expect(single.servers[0]?.name).toBe("uvx");
+    }
+
+    const bareMap = parseMcpJsonImport(
+      JSON.stringify({ docs: { url: "https://docs.example/mcp" } }),
+      new Set(),
+    );
+    expect(bareMap.ok).toBe(true);
+    if (bareMap.ok) {
+      expect(bareMap.servers[0]?.name).toBe("docs");
     }
   });
 });

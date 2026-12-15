@@ -82,23 +82,24 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
+  it("always shows MCPs and Plugins & Skills in nav and search regardless of Labs MCP gateway", () => {
     for (const enabled of [false, true]) {
       const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
-      const searchPaths = searchSettings(
-        "mcp",
-        filterAvailableSettingsSearchItems({
-          hasCloudPublicConfig: false,
-          hasEnvironment: true,
-          hasProviderSettingsEnvironment: true,
-          canManageLocalBackend: false,
-          isWslSettingsRowVisible: false,
-          hasThreadAutoSettlement: false,
-          hasMcpGatewayEnvironment: enabled,
-        }),
-      ).map((item) => item.to);
-      expect(navPaths.includes("/settings/tools")).toBe(enabled);
-      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
+      const available = filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        hasMcpGatewayEnvironment: enabled,
+      });
+      const mcpSearchPaths = searchSettings("mcp", available).map((item) => item.to);
+      const skillsSearchPaths = searchSettings("skills", available).map((item) => item.to);
+      expect(navPaths.includes("/settings/tools")).toBe(true);
+      expect(navPaths.includes("/settings/skills")).toBe(true);
+      expect(mcpSearchPaths.includes("/settings/tools")).toBe(true);
+      expect(skillsSearchPaths.includes("/settings/skills")).toBe(true);
     }
   });
 

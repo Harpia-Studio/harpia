@@ -83,7 +83,29 @@ import {
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
+  McpServerProbeError,
+  McpServerProbeInput,
+  McpServerProbeResult,
 } from "./agentTools.ts";
+import {
+  PluginCatalogItem,
+  PluginsAddSkillInput,
+  PluginsAddSourceInput,
+  PluginsOverview,
+  PluginsPluginActionInput,
+  PluginsReadSkillInput,
+  PluginsReadSkillResult,
+  PluginsRemovedResult,
+  PluginsRemoveSkillInput,
+  PluginsServiceError,
+  PluginsSourceIdInput,
+  PluginsTogglePluginInput,
+  PluginsToggleSkillInput,
+  PluginsToggleSkillResult,
+  PluginsUpdateSkillInput,
+  PluginSkillEntry,
+  PluginSourceSummary,
+} from "./plugins.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -754,6 +776,19 @@ export const WS_METHODS = {
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
+  mcpServerProbe: "mcp.probeServer",
+  pluginsOverview: "plugins.overview",
+  pluginsAddSource: "plugins.addSource",
+  pluginsSyncSource: "plugins.syncSource",
+  pluginsRemoveSource: "plugins.removeSource",
+  pluginsInstall: "plugins.install",
+  pluginsUninstall: "plugins.uninstall",
+  pluginsToggle: "plugins.toggle",
+  pluginsAddSkill: "plugins.addSkill",
+  pluginsUpdateSkill: "plugins.updateSkill",
+  pluginsRemoveSkill: "plugins.removeSkill",
+  pluginsToggleSkill: "plugins.toggleSkill",
+  pluginsReadSkill: "plugins.readSkill",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateServer: "server.updateServer",
@@ -1207,6 +1242,84 @@ const WsToolsAgentMcpServersRpc = Rpc.make(WS_METHODS.toolsAgentMcpServers, {
   payload: Schema.Struct({}),
   success: AgentMcpServers,
   error: EnvironmentAuthorizationError,
+});
+
+const WsMcpServerProbeRpc = Rpc.make(WS_METHODS.mcpServerProbe, {
+  payload: McpServerProbeInput,
+  success: McpServerProbeResult,
+  error: Schema.Union([McpServerProbeError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsOverviewRpc = Rpc.make(WS_METHODS.pluginsOverview, {
+  payload: Schema.Struct({}),
+  success: PluginsOverview,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsAddSourceRpc = Rpc.make(WS_METHODS.pluginsAddSource, {
+  payload: PluginsAddSourceInput,
+  success: PluginSourceSummary,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsSyncSourceRpc = Rpc.make(WS_METHODS.pluginsSyncSource, {
+  payload: PluginsSourceIdInput,
+  success: PluginSourceSummary,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsRemoveSourceRpc = Rpc.make(WS_METHODS.pluginsRemoveSource, {
+  payload: PluginsSourceIdInput,
+  success: PluginsRemovedResult,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsInstallRpc = Rpc.make(WS_METHODS.pluginsInstall, {
+  payload: PluginsPluginActionInput,
+  success: PluginCatalogItem,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsUninstallRpc = Rpc.make(WS_METHODS.pluginsUninstall, {
+  payload: PluginsPluginActionInput,
+  success: PluginsRemovedResult,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsToggleRpc = Rpc.make(WS_METHODS.pluginsToggle, {
+  payload: PluginsTogglePluginInput,
+  success: PluginCatalogItem,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsAddSkillRpc = Rpc.make(WS_METHODS.pluginsAddSkill, {
+  payload: PluginsAddSkillInput,
+  success: PluginSkillEntry,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsUpdateSkillRpc = Rpc.make(WS_METHODS.pluginsUpdateSkill, {
+  payload: PluginsUpdateSkillInput,
+  success: PluginSkillEntry,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsRemoveSkillRpc = Rpc.make(WS_METHODS.pluginsRemoveSkill, {
+  payload: PluginsRemoveSkillInput,
+  success: PluginsRemovedResult,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsToggleSkillRpc = Rpc.make(WS_METHODS.pluginsToggleSkill, {
+  payload: PluginsToggleSkillInput,
+  success: PluginsToggleSkillResult,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsReadSkillRpc = Rpc.make(WS_METHODS.pluginsReadSkill, {
+  payload: PluginsReadSkillInput,
+  success: PluginsReadSkillResult,
+  error: Schema.Union([PluginsServiceError, EnvironmentAuthorizationError]),
 });
 
 const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
@@ -3644,6 +3757,19 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpGatewaySignInStartRpc,
   WsMcpGatewaySignInCompleteRpc,
   WsMcpGatewaySignOutRpc,
+  WsMcpServerProbeRpc,
+  WsPluginsOverviewRpc,
+  WsPluginsAddSourceRpc,
+  WsPluginsSyncSourceRpc,
+  WsPluginsRemoveSourceRpc,
+  WsPluginsInstallRpc,
+  WsPluginsUninstallRpc,
+  WsPluginsToggleRpc,
+  WsPluginsAddSkillRpc,
+  WsPluginsUpdateSkillRpc,
+  WsPluginsRemoveSkillRpc,
+  WsPluginsToggleSkillRpc,
+  WsPluginsReadSkillRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,
