@@ -347,13 +347,39 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
 
   const handleUninstallPlugin = async (source: PluginSourceSummary, plugin: PluginCatalogItem) => {
     const key = `plugin:${source.id}:${plugin.name}`;
+    const addSourceKey = `add-source:${source.id}`;
+    if (busyKeys.has(key) || busyKeys.has(addSourceKey)) return;
     setBusy(key, true);
+    let sourceId = source.id;
+    let sourceAdded = false;
+    if (!source.managed) {
+      setBusy(addSourceKey, true);
+      const added = await addSource({
+        environmentId,
+        input: { urlOrPath: source.urlOrPath, name: source.name },
+      });
+      setBusy(addSourceKey, false);
+      if (added._tag === "Failure") {
+        setBusy(key, false);
+        toastManager.add({
+          type: "error",
+          title: gt`Failed to add ${{ source: source.name }}`,
+          description: formatEnvironmentQueryError(added.cause, m),
+        });
+        return;
+      }
+      sourceId = added.value.id;
+      sourceAdded = true;
+    }
     const result = await uninstallPlugin({
       environmentId,
-      input: { sourceId: source.id, pluginName: plugin.name },
+      input: { sourceId, pluginName: plugin.name },
     });
     setBusy(key, false);
     if (result._tag === "Failure") {
+      if (sourceAdded) {
+        refreshOverview();
+      }
       toastManager.add({
         type: "error",
         title: gt`Failed to uninstall ${{ plugin: plugin.displayName ?? plugin.name }}`,
@@ -374,13 +400,39 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
     enabled: boolean,
   ) => {
     const key = `plugin:${source.id}:${plugin.name}`;
+    const addSourceKey = `add-source:${source.id}`;
+    if (busyKeys.has(key) || busyKeys.has(addSourceKey)) return;
     setBusy(key, true);
+    let sourceId = source.id;
+    let sourceAdded = false;
+    if (!source.managed) {
+      setBusy(addSourceKey, true);
+      const added = await addSource({
+        environmentId,
+        input: { urlOrPath: source.urlOrPath, name: source.name },
+      });
+      setBusy(addSourceKey, false);
+      if (added._tag === "Failure") {
+        setBusy(key, false);
+        toastManager.add({
+          type: "error",
+          title: gt`Failed to add ${{ source: source.name }}`,
+          description: formatEnvironmentQueryError(added.cause, m),
+        });
+        return;
+      }
+      sourceId = added.value.id;
+      sourceAdded = true;
+    }
     const result = await togglePlugin({
       environmentId,
-      input: { sourceId: source.id, pluginName: plugin.name, enabled },
+      input: { sourceId, pluginName: plugin.name, enabled },
     });
     setBusy(key, false);
     if (result._tag === "Failure") {
+      if (sourceAdded) {
+        refreshOverview();
+      }
       toastManager.add({
         type: "error",
         title: gt`Failed to update ${{ plugin: plugin.displayName ?? plugin.name }}`,
