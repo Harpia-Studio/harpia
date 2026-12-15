@@ -246,6 +246,8 @@ const SIDEBAR_BACKDROPS = [
   "topography",
   "aurora",
   "prism",
+  "bayou",
+  "tea-time",
 ] as const;
 export const SidebarBackdrop = Schema.Literals(SIDEBAR_BACKDROPS);
 export type SidebarBackdrop = typeof SidebarBackdrop.Type;

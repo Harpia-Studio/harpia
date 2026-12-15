@@ -483,7 +483,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: [
       msg(
-        "sidebar backdrop header artwork starlight clouds blueprint pcb circuit topography aurora prism none",
+        "sidebar backdrop header artwork starlight clouds blueprint pcb circuit topography aurora prism bayou swamp frog tea cafe none",
       ),
     ],
   },

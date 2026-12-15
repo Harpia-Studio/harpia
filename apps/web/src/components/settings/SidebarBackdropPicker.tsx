@@ -21,6 +21,8 @@ const SIDEBAR_BACKDROP_OPTIONS: ReadonlyArray<SidebarBackdropOption> = [
   { id: "topography", label: msg({ context: "sidebar header artwork" })`Topography` },
   { id: "aurora", label: msg({ context: "sidebar header artwork" })`Aurora` },
   { id: "prism", label: msg({ context: "sidebar header artwork" })`Prism` },
+  { id: "bayou", label: msg({ context: "sidebar header artwork" })`Bayou` },
+  { id: "tea-time", label: msg({ context: "sidebar header artwork" })`Tea Time` },
 ];
 
 export function SidebarBackdropPicker({

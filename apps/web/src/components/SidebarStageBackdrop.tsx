@@ -55,6 +55,10 @@ export function StageBackdropArt({
       return <AuroraArt compact={compact} />;
     case "prism":
       return <PrismArt compact={compact} />;
+    case "bayou":
+      return <BayouArt compact={compact} />;
+    case "tea-time":
+      return <TeaTimeArt compact={compact} />;
   }
 }
 
@@ -860,6 +864,704 @@ function PrismArt({ compact = false }: { compact?: boolean }) {
       <rect width="100%" height="96" fill={`url(#${baseId})`} />
       <rect width="100%" height="96" fill={`url(#${sheenId})`} />
       <rect width="100%" height="96" fill={`url(#${facetsId})`} />
+    </svg>
+  );
+}
+
+const BAYOU_FIREFLIES: ReadonlyArray<{
+  cx: number;
+  cy: number;
+  r: number;
+  halo: number;
+  opacity: number;
+}> = [
+  { cx: 44, cy: 20, r: 1.1, halo: 4.5, opacity: 0.9 },
+  { cx: 88, cy: 36, r: 0.9, halo: 3.8, opacity: 0.75 },
+  { cx: 118, cy: 14, r: 1.2, halo: 5.0, opacity: 0.95 },
+  { cx: 202, cy: 22, r: 1.1, halo: 4.6, opacity: 0.85 },
+  { cx: 242, cy: 40, r: 0.95, halo: 4.0, opacity: 0.78 },
+  { cx: 282, cy: 16, r: 1.15, halo: 4.8, opacity: 0.9 },
+  { cx: 322, cy: 32, r: 0.9, halo: 3.6, opacity: 0.72 },
+  { cx: 358, cy: 18, r: 1.05, halo: 4.2, opacity: 0.85 },
+];
+
+const BAYOU_STARS: ReadonlyArray<{ cx: number; cy: number; r: number; opacity: number }> = [
+  { cx: 18, cy: 10, r: 0.6, opacity: 0.75 },
+  { cx: 64, cy: 8, r: 0.5, opacity: 0.6 },
+  { cx: 102, cy: 18, r: 0.45, opacity: 0.55 },
+  { cx: 188, cy: 9, r: 0.55, opacity: 0.7 },
+  { cx: 230, cy: 12, r: 0.45, opacity: 0.6 },
+  { cx: 294, cy: 10, r: 0.6, opacity: 0.75 },
+  { cx: 342, cy: 14, r: 0.5, opacity: 0.6 },
+];
+
+function BayouArt({ compact = false }: { compact?: boolean }) {
+  const idPrefix = useId().replaceAll(":", "");
+  const skyId = `${idPrefix}-bayou-sky`;
+  const moonGlowId = `${idPrefix}-bayou-moon-glow`;
+  const rainbowBlurId = `${idPrefix}-bayou-rainbow-blur`;
+  const fireflyGlowId = `${idPrefix}-bayou-firefly-glow`;
+  const headGradId = `${idPrefix}-bayou-head`;
+  const padGradId = `${idPrefix}-bayou-pad`;
+  const repeatBgId = `${idPrefix}-bayou-repeat`;
+
+  return (
+    <svg
+      data-stage-art="bayou"
+      className="h-full w-full"
+      fill="none"
+      preserveAspectRatio="xMinYMin slice"
+      viewBox={compact ? "122 0 8192 96" : STAGE_BACKDROP_VIEW_BOX}
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <linearGradient
+          id={skyId}
+          x1="0"
+          y1="0"
+          x2="320"
+          y2="96"
+          gradientUnits="userSpaceOnUse"
+          spreadMethod="reflect"
+        >
+          <stop offset="0" style={{ stopColor: "var(--stage-bayou-sky-0)" }} />
+          <stop offset="0.52" style={{ stopColor: "var(--stage-bayou-sky-1)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-bayou-sky-2)" }} />
+        </linearGradient>
+        <radialGradient
+          id={moonGlowId}
+          cx="0"
+          cy="0"
+          r="1"
+          gradientTransform="translate(160 24) scale(132 68)"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" style={{ stopColor: "var(--stage-bayou-glow)" }} stopOpacity="0.28" />
+          <stop
+            offset="0.5"
+            style={{ stopColor: "var(--stage-bayou-glow-mid)" }}
+            stopOpacity="0.12"
+          />
+          <stop offset="1" style={{ stopColor: "var(--stage-bayou-sky-0)" }} stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={fireflyGlowId} cx="50%" cy="50%" r="50%">
+          <stop
+            offset="0"
+            style={{ stopColor: "var(--stage-bayou-firefly-bright)" }}
+            stopOpacity="0.95"
+          />
+          <stop
+            offset="0.45"
+            style={{ stopColor: "var(--stage-bayou-firefly-gold)" }}
+            stopOpacity="0.35"
+          />
+          <stop
+            offset="1"
+            style={{ stopColor: "var(--stage-bayou-firefly-gold)" }}
+            stopOpacity="0"
+          />
+        </radialGradient>
+        <linearGradient
+          id={headGradId}
+          x1="138"
+          y1="24"
+          x2="164"
+          y2="52"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" style={{ stopColor: "var(--stage-frog-skin-light)" }} />
+          <stop offset="0.55" style={{ stopColor: "var(--stage-frog-skin-mid)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-frog-skin-dark)" }} />
+        </linearGradient>
+        <linearGradient
+          id={padGradId}
+          x1="118"
+          y1="58"
+          x2="188"
+          y2="76"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" style={{ stopColor: "var(--stage-bayou-pad-light)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-bayou-pad-dark)" }} />
+        </linearGradient>
+        <filter
+          id={rainbowBlurId}
+          x="-20"
+          y="-20"
+          width="380"
+          height="136"
+          filterUnits="userSpaceOnUse"
+        >
+          <feGaussianBlur stdDeviation="2.6" />
+        </filter>
+        <pattern id={repeatBgId} width="384" height="96" patternUnits="userSpaceOnUse">
+          {/* Stars */}
+          <g style={{ fill: "var(--stage-bayou-star)" }}>
+            {BAYOU_STARS.map((star) => (
+              <circle
+                key={`${star.cx}-${star.cy}`}
+                cx={star.cx}
+                cy={star.cy}
+                r={star.r}
+                fillOpacity={star.opacity}
+              />
+            ))}
+          </g>
+          {/* Glowing golden fireflies */}
+          {BAYOU_FIREFLIES.map((fly) => (
+            <g key={`${fly.cx}-${fly.cy}`}>
+              <circle cx={fly.cx} cy={fly.cy} r={fly.halo} fill={`url(#${fireflyGlowId})`} />
+              <circle
+                cx={fly.cx}
+                cy={fly.cy}
+                r={fly.r}
+                style={{ fill: "var(--stage-bayou-firefly-core)" }}
+                fillOpacity={fly.opacity}
+              />
+            </g>
+          ))}
+          {/* Waterline mist shimmer */}
+          <path
+            d="M0 72C48 68 96 76 144 72C192 68 240 76 288 72C336 68 364 73 384 72V96H0Z"
+            style={{ fill: "var(--stage-bayou-mist)" }}
+            fillOpacity="0.45"
+          />
+          <path
+            d="M28 76H62M216 78H256M312 75H354"
+            style={{ stroke: "var(--stage-bayou-ripple)" }}
+            strokeOpacity="0.22"
+            strokeWidth="0.9"
+            strokeLinecap="round"
+          />
+        </pattern>
+      </defs>
+
+      <rect width="100%" height="96" fill={`url(#${skyId})`} />
+      <rect width="100%" height="96" fill={`url(#${moonGlowId})`} />
+
+      {/* Soft twilight rainbow arc */}
+      <g filter={`url(#${rainbowBlurId})`} opacity="0.28" strokeLinecap="round">
+        <path
+          d="M26 78C72 10 218 8 286 76"
+          style={{ stroke: "var(--stage-bayou-rainbow-red)" }}
+          strokeWidth="3"
+        />
+        <path
+          d="M30 80C75 15 215 13 282 78"
+          style={{ stroke: "var(--stage-bayou-rainbow-amber)" }}
+          strokeWidth="2.8"
+        />
+        <path
+          d="M34 82C78 20 212 18 278 80"
+          style={{ stroke: "var(--stage-bayou-rainbow-green)" }}
+          strokeWidth="2.8"
+        />
+        <path
+          d="M38 84C81 25 209 23 274 82"
+          style={{ stroke: "var(--stage-bayou-rainbow-sky)" }}
+          strokeWidth="2.8"
+        />
+        <path
+          d="M42 86C84 30 206 28 270 84"
+          style={{ stroke: "var(--stage-bayou-rainbow-violet)" }}
+          strokeWidth="2.6"
+        />
+      </g>
+
+      <rect width="100%" height="96" fill={`url(#${repeatBgId})`} />
+
+      {/* Crescent moon in open sky */}
+      <path
+        d="M222 10C216.5 11.2 213 16.5 214.4 22C215.8 27.5 221.3 30.8 226.8 29.4C222.5 28.9 219.2 25.4 218.9 21C218.6 16.6 220.2 12.6 222 10Z"
+        style={{ fill: "var(--stage-frog-cream)" }}
+        fillOpacity="0.82"
+      />
+
+      {/* Silhouetted bayou reeds & cattails */}
+      <g style={{ stroke: "var(--stage-bayou-reed)" }} strokeLinecap="round" strokeWidth="1.6">
+        <path d="M16 96C15 74 18 52 22 36" />
+        <path d="M26 96C27 78 31 62 36 48" />
+        <path d="M276 96C274 74 270 56 266 42" />
+        <path d="M288 96C290 76 294 58 300 44" />
+      </g>
+      <g style={{ fill: "var(--stage-bayou-cattail)" }}>
+        <rect x="19.5" y="34" width="4.2" height="12" rx="2.1" transform="rotate(10 21.6 40)" />
+        <rect x="263.5" y="40" width="4" height="11" rx="2" transform="rotate(-11 265.5 45.5)" />
+      </g>
+
+      {/* Lily pad & original bayou frog playing banjo */}
+      <g transform="translate(8 0)">
+        <ellipse
+          cx="152"
+          cy="70"
+          rx="40"
+          ry="9"
+          style={{ stroke: "var(--stage-bayou-ripple)" }}
+          strokeOpacity="0.24"
+          strokeWidth="0.9"
+        />
+        <path
+          d="M118 66C118 60.5 133.2 56 152 56C170.8 56 186 60.5 186 66C186 71.5 170.8 76 152 76C136.6 76 123.6 73 119.5 68.8L135 66L118 66Z"
+          fill={`url(#${padGradId})`}
+          style={{ stroke: "var(--stage-bayou-pad-edge)" }}
+          strokeOpacity="0.35"
+          strokeWidth="0.8"
+        />
+        <path
+          d="M152 66L168 60M152 66L176 66M152 66L166 72M152 66L138 72"
+          style={{ stroke: "var(--stage-bayou-glow)" }}
+          strokeOpacity="0.22"
+          strokeWidth="0.7"
+        />
+
+        {/* Tiny lotus blossom on lily pad */}
+        <g transform="translate(178 58)">
+          <path
+            d="M0 4C-3 1 -5 -2 -3 -4C-1 -3 0 -1 0 4Z"
+            style={{ fill: "var(--stage-bayou-lotus)" }}
+          />
+          <path
+            d="M0 4C3 1 5 -2 3 -4C1 -3 0 -1 0 4Z"
+            style={{ fill: "var(--stage-bayou-lotus)" }}
+          />
+          <path
+            d="M0 4C-2 0 -1 -5 0 -6C1 -5 2 0 0 4Z"
+            style={{ fill: "var(--stage-bayou-lotus-light)" }}
+          />
+          <circle cx="0" cy="1.5" r="1.4" style={{ fill: "var(--stage-bayou-firefly-gold)" }} />
+        </g>
+
+        {/* Original rounded tree frog */}
+        <g>
+          {/* Chubby body & pale belly */}
+          <ellipse
+            cx="150"
+            cy="56"
+            rx="13"
+            ry="11"
+            style={{ fill: "var(--stage-frog-skin-body)" }}
+          />
+          <ellipse
+            cx="149"
+            cy="57.5"
+            rx="8.2"
+            ry="7.4"
+            style={{ fill: "var(--stage-frog-belly)" }}
+            fillOpacity="0.85"
+          />
+          {/* Rounded head */}
+          <ellipse cx="150" cy="39" rx="14.5" ry="10.5" fill={`url(#${headGradId})`} />
+          {/* Eye bumps */}
+          <circle cx="142.5" cy="29.5" r="5.6" fill={`url(#${headGradId})`} />
+          <circle cx="157.5" cy="29.5" r="5.6" fill={`url(#${headGradId})`} />
+          {/* Glossy round eyes */}
+          <circle cx="142.5" cy="29.5" r="4.1" style={{ fill: "var(--stage-frog-eye-white)" }} />
+          <circle cx="157.5" cy="29.5" r="4.1" style={{ fill: "var(--stage-frog-eye-white)" }} />
+          <circle cx="143.2" cy="29.5" r="2.4" style={{ fill: "var(--stage-frog-eye-pupil)" }} />
+          <circle cx="158.2" cy="29.5" r="2.4" style={{ fill: "var(--stage-frog-eye-pupil)" }} />
+          <circle cx="144.1" cy="28.4" r="0.9" style={{ fill: "var(--stage-frog-eye-glint)" }} />
+          <circle cx="159.1" cy="28.4" r="0.9" style={{ fill: "var(--stage-frog-eye-glint)" }} />
+          {/* Rosy cheeks & cheerful smile */}
+          <ellipse
+            cx="139"
+            cy="40.5"
+            rx="2.3"
+            ry="1.3"
+            style={{ fill: "var(--stage-frog-cheek)" }}
+            fillOpacity="0.55"
+          />
+          <ellipse
+            cx="161"
+            cy="40.5"
+            rx="2.3"
+            ry="1.3"
+            style={{ fill: "var(--stage-frog-cheek)" }}
+            fillOpacity="0.55"
+          />
+          <path
+            d="M142.5 41.2C146.5 44.8 153.5 44.8 157.5 41.2"
+            style={{ stroke: "var(--stage-frog-skin-line)" }}
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
+
+          {/* Banjo neck & drumhead */}
+          <path
+            d="M161 54L179 39"
+            style={{ stroke: "var(--stage-frog-wood-dark)" }}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+          <path
+            d="M177.5 37.5L181.5 40.5"
+            style={{ stroke: "var(--stage-frog-wood-light)" }}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          <circle
+            cx="160"
+            cy="56"
+            r="7.4"
+            style={{
+              fill: "var(--stage-frog-cream)",
+              stroke: "var(--stage-frog-wood-mid)",
+            }}
+            strokeWidth="1.6"
+          />
+          <path
+            d="M156 59L164 53"
+            style={{ stroke: "var(--stage-frog-wood-dark)" }}
+            strokeWidth="0.8"
+          />
+          {/* Strumming arm */}
+          <path
+            d="M142 52C146 56 153 57 159 56"
+            style={{ stroke: "var(--stage-frog-skin-mid)" }}
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          />
+        </g>
+
+        {/* Floating musical notes */}
+        <g style={{ fill: "var(--stage-bayou-firefly-bright)" }} fillOpacity="0.82">
+          <path
+            d="M185 31V22L191 20.5V29.5"
+            style={{ stroke: "var(--stage-bayou-firefly-bright)" }}
+            strokeWidth="1.1"
+            strokeLinecap="round"
+          />
+          <ellipse cx="183.7" cy="31.5" rx="1.8" ry="1.3" transform="rotate(-18 183.7 31.5)" />
+          <ellipse cx="189.7" cy="30" rx="1.8" ry="1.3" transform="rotate(-18 189.7 30)" />
+          <path
+            d="M198 23V16.5L202 15.5"
+            style={{ stroke: "var(--stage-bayou-firefly-gold)" }}
+            strokeWidth="1"
+            strokeLinecap="round"
+          />
+          <ellipse cx="196.8" cy="23.4" rx="1.5" ry="1.1" transform="rotate(-18 196.8 23.4)" />
+        </g>
+      </g>
+    </svg>
+  );
+}
+
+const CAFE_BOKEH: ReadonlyArray<{
+  cx: number;
+  cy: number;
+  r: number;
+  token: string;
+  opacity: number;
+}> = [
+  { cx: 34, cy: 22, r: 9, token: "var(--stage-tea-amber)", opacity: 0.16 },
+  { cx: 74, cy: 48, r: 6.5, token: "var(--stage-bayou-pad-edge)", opacity: 0.14 },
+  { cx: 102, cy: 16, r: 7.5, token: "var(--stage-tea-cream)", opacity: 0.15 },
+  { cx: 214, cy: 20, r: 10, token: "var(--stage-tea-amber)", opacity: 0.17 },
+  { cx: 248, cy: 48, r: 7, token: "var(--stage-bayou-glow)", opacity: 0.14 },
+  { cx: 292, cy: 24, r: 8.5, token: "var(--stage-bayou-rainbow-amber)", opacity: 0.15 },
+  { cx: 344, cy: 36, r: 9.5, token: "var(--stage-bayou-pad-edge)", opacity: 0.12 },
+];
+
+function TeaTimeArt({ compact = false }: { compact?: boolean }) {
+  const idPrefix = useId().replaceAll(":", "");
+  const bgId = `${idPrefix}-tea-bg`;
+  const lampId = `${idPrefix}-tea-lamp`;
+  const bokehBlurId = `${idPrefix}-tea-bokeh-blur`;
+  const bokehPatternId = `${idPrefix}-tea-bokeh-pattern`;
+  const headGradId = `${idPrefix}-tea-head`;
+  const cupGradId = `${idPrefix}-tea-cup`;
+
+  return (
+    <svg
+      data-stage-art="tea-time"
+      className="h-full w-full"
+      fill="none"
+      preserveAspectRatio="xMinYMin slice"
+      viewBox={compact ? "128 0 8192 96" : STAGE_BACKDROP_VIEW_BOX}
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <linearGradient
+          id={bgId}
+          x1="0"
+          y1="0"
+          x2="320"
+          y2="96"
+          gradientUnits="userSpaceOnUse"
+          spreadMethod="reflect"
+        >
+          <stop offset="0" style={{ stopColor: "var(--stage-tea-bg-0)" }} />
+          <stop offset="0.52" style={{ stopColor: "var(--stage-tea-bg-1)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-tea-bg-2)" }} />
+        </linearGradient>
+        <radialGradient
+          id={lampId}
+          cx="0"
+          cy="0"
+          r="1"
+          gradientTransform="translate(166 24) scale(136 74)"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop
+            offset="0"
+            style={{ stopColor: "var(--stage-bayou-rainbow-amber)" }}
+            stopOpacity="0.28"
+          />
+          <stop
+            offset="0.52"
+            style={{ stopColor: "var(--stage-frog-wood-light)" }}
+            stopOpacity="0.11"
+          />
+          <stop offset="1" style={{ stopColor: "var(--stage-tea-bg-0)" }} stopOpacity="0" />
+        </radialGradient>
+        <linearGradient
+          id={headGradId}
+          x1="138"
+          y1="22"
+          x2="164"
+          y2="48"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" style={{ stopColor: "var(--stage-frog-skin-light)" }} />
+          <stop offset="0.55" style={{ stopColor: "var(--stage-frog-skin-mid)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-frog-skin-dark)" }} />
+        </linearGradient>
+        <linearGradient
+          id={cupGradId}
+          x1="136"
+          y1="42"
+          x2="170"
+          y2="68"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" style={{ stopColor: "var(--stage-frog-eye-glint)" }} />
+          <stop offset="0.65" style={{ stopColor: "var(--stage-tea-cup-mid)" }} />
+          <stop offset="1" style={{ stopColor: "var(--stage-tea-cup-shade)" }} />
+        </linearGradient>
+        <filter
+          id={bokehBlurId}
+          x="-24"
+          y="-24"
+          width="432"
+          height="144"
+          filterUnits="userSpaceOnUse"
+        >
+          <feGaussianBlur stdDeviation="3.2" />
+        </filter>
+        <pattern id={bokehPatternId} width="384" height="96" patternUnits="userSpaceOnUse">
+          <g filter={`url(#${bokehBlurId})`}>
+            {CAFE_BOKEH.map((orb) => (
+              <circle
+                key={`${orb.cx}-${orb.cy}`}
+                cx={orb.cx}
+                cy={orb.cy}
+                r={orb.r}
+                style={{ fill: orb.token }}
+                fillOpacity={orb.opacity}
+              />
+            ))}
+          </g>
+          {/* Warm café dust sparkles */}
+          <g style={{ fill: "var(--stage-frog-cream)" }} fillOpacity="0.65">
+            <circle cx="52" cy="14" r="0.65" />
+            <circle cx="116" cy="30" r="0.55" />
+            <circle cx="204" cy="34" r="0.6" />
+            <circle cx="264" cy="14" r="0.7" />
+            <circle cx="326" cy="22" r="0.55" />
+          </g>
+          {/* Subtle café counter band */}
+          <rect
+            y="68"
+            width="384"
+            height="28"
+            style={{ fill: "var(--stage-tea-counter)" }}
+            fillOpacity="0.42"
+          />
+          <path
+            d="M0 68H384"
+            style={{ stroke: "var(--stage-tea-amber)" }}
+            strokeOpacity="0.18"
+            strokeWidth="0.8"
+          />
+        </pattern>
+      </defs>
+
+      <rect width="100%" height="96" fill={`url(#${bgId})`} />
+      <rect width="100%" height="96" fill={`url(#${lampId})`} />
+      <rect width="100%" height="96" fill={`url(#${bokehPatternId})`} />
+
+      {/* Swirling warm tea steam rising gracefully off to the right of the teacup */}
+      <g style={{ stroke: "var(--stage-frog-cream)" }} strokeLinecap="round" fill="none">
+        <path
+          d="M182 42C187 36 183 29 189 22C193 17 190 11 195 7"
+          strokeOpacity="0.34"
+          strokeWidth="1.4"
+        />
+        <path
+          d="M190 45C196 39 193 32 199 26C203 21 201 15 205 11"
+          strokeOpacity="0.24"
+          strokeWidth="1.15"
+        />
+        <path d="M198 47C203 42 201 36 207 31" strokeOpacity="0.18" strokeWidth="1" />
+      </g>
+
+      {/* Original cozy frog sipping tea in a late-night café */}
+      <g transform="translate(12 0)">
+        {/* Cozy knit scarf around shoulders */}
+        <path
+          d="M135 49C141 46.5 161 46.5 167 49L169 56H133L135 49Z"
+          style={{ fill: "var(--stage-tea-scarf)" }}
+        />
+        <path
+          d="M136 51.5H166"
+          style={{ stroke: "var(--stage-tea-scarf-stripe)" }}
+          strokeOpacity="0.7"
+          strokeWidth="1.2"
+          strokeDasharray="3 3"
+        />
+
+        {/* Rounded head */}
+        <ellipse cx="151" cy="38" rx="14.5" ry="10.5" fill={`url(#${headGradId})`} />
+        {/* Eye bumps */}
+        <circle cx="143.5" cy="28" r="5.6" fill={`url(#${headGradId})`} />
+        <circle cx="158.5" cy="28" r="5.6" fill={`url(#${headGradId})`} />
+        {/* Side-eye glossy eyes */}
+        <circle cx="143.5" cy="28" r="4.1" style={{ fill: "var(--stage-frog-eye-white)" }} />
+        <circle cx="158.5" cy="28" r="4.1" style={{ fill: "var(--stage-frog-eye-white)" }} />
+        <circle cx="145.3" cy="28.4" r="2.2" style={{ fill: "var(--stage-frog-eye-pupil)" }} />
+        <circle cx="160.3" cy="28.4" r="2.2" style={{ fill: "var(--stage-frog-eye-pupil)" }} />
+        <circle cx="146" cy="27.5" r="0.75" style={{ fill: "var(--stage-frog-eye-glint)" }} />
+        <circle cx="161" cy="27.5" r="0.75" style={{ fill: "var(--stage-frog-eye-glint)" }} />
+        {/* Half-lidded unbothered eyelids */}
+        <path
+          d="M139 26.8C139.8 23.6 142.8 22.8 145.5 23.2C147 23.5 147.9 24.7 148 26.2L139 26.8Z"
+          style={{
+            fill: "var(--stage-frog-skin-mid)",
+            stroke: "var(--stage-frog-skin-dark)",
+          }}
+          strokeWidth="0.6"
+        />
+        <path
+          d="M154 26.8C154.8 23.6 157.8 22.8 160.5 23.2C162 23.5 162.9 24.7 163 26.2L154 26.8Z"
+          style={{
+            fill: "var(--stage-frog-skin-mid)",
+            stroke: "var(--stage-frog-skin-dark)",
+          }}
+          strokeWidth="0.6"
+        />
+        {/* Rosy cheeks & subtle smirk */}
+        <ellipse
+          cx="140"
+          cy="39.5"
+          rx="2.1"
+          ry="1.2"
+          style={{ fill: "var(--stage-frog-cheek)" }}
+          fillOpacity="0.45"
+        />
+        <ellipse
+          cx="162"
+          cy="39.5"
+          rx="2.1"
+          ry="1.2"
+          style={{ fill: "var(--stage-frog-cheek)" }}
+          fillOpacity="0.45"
+        />
+        <path
+          d="M144 41C148.5 42.4 154.5 42.4 158.5 40.3"
+          style={{ stroke: "var(--stage-frog-skin-line)" }}
+          strokeWidth="1.15"
+          strokeLinecap="round"
+        />
+
+        {/* Porcelain saucer */}
+        <ellipse
+          cx="152"
+          cy="67.5"
+          rx="22"
+          ry="4"
+          style={{
+            fill: "var(--stage-tea-cup-shade)",
+            stroke: "var(--stage-tea-cup-stroke)",
+          }}
+          strokeWidth="0.7"
+        />
+        <ellipse cx="152" cy="66.7" rx="16" ry="2.4" style={{ fill: "var(--stage-tea-cup-mid)" }} />
+
+        {/* Teacup handle */}
+        <path
+          d="M167.5 47.5C174.5 47.5 174.5 58.5 166.5 58.5"
+          style={{ stroke: "var(--stage-tea-cup-mid)" }}
+          strokeWidth="2.6"
+          strokeLinecap="round"
+        />
+        {/* Teacup body */}
+        <path
+          d="M136.5 44.5H167.5L165.2 59.5C164.4 64 159.2 66.8 152 66.8C144.8 66.8 139.6 64 138.8 59.5L136.5 44.5Z"
+          fill={`url(#${cupGradId})`}
+          style={{ stroke: "var(--stage-tea-cup-stroke)" }}
+          strokeWidth="0.7"
+        />
+        {/* Golden tea liquid rim */}
+        <ellipse
+          cx="152"
+          cy="44.5"
+          rx="15.5"
+          ry="2.8"
+          style={{
+            fill: "var(--stage-tea-cup-mid)",
+            stroke: "var(--stage-tea-cup-stroke)",
+          }}
+          strokeWidth="0.6"
+        />
+        <ellipse
+          cx="152"
+          cy="44.8"
+          rx="13.2"
+          ry="1.8"
+          style={{ fill: "var(--stage-frog-wood-mid)" }}
+        />
+        <ellipse
+          cx="150"
+          cy="44.5"
+          rx="6"
+          ry="0.7"
+          style={{ fill: "var(--stage-bayou-rainbow-amber)" }}
+          fillOpacity="0.65"
+        />
+
+        {/* Dangling tea bag string & yellow tag */}
+        <path
+          d="M144 45.8C143 50 144.5 54 145 57"
+          style={{ stroke: "var(--stage-frog-eye-white)" }}
+          strokeWidth="0.85"
+        />
+        <rect
+          x="141.5"
+          y="55.5"
+          width="6.8"
+          height="7.6"
+          rx="1"
+          style={{
+            fill: "var(--stage-bayou-firefly-gold)",
+            stroke: "var(--stage-tea-tag-stroke)",
+          }}
+          strokeWidth="0.65"
+          transform="rotate(-5 144.9 59.3)"
+        />
+        <circle cx="144.9" cy="59.3" r="1.4" style={{ fill: "var(--stage-tea-tag-leaf)" }} />
+
+        {/* Little green paws holding the teacup */}
+        <g
+          style={{
+            fill: "var(--stage-frog-skin-mid)",
+            stroke: "var(--stage-frog-skin-dark)",
+          }}
+          strokeWidth="0.6"
+        >
+          <ellipse cx="137.5" cy="53" rx="2.6" ry="1.6" transform="rotate(-14 137.5 53)" />
+          <ellipse cx="138" cy="56.2" rx="2.4" ry="1.5" transform="rotate(-6 138 56.2)" />
+          <ellipse cx="169" cy="53" rx="2.6" ry="1.6" transform="rotate(14 169 53)" />
+        </g>
+      </g>
     </svg>
   );
 }

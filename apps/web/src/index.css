@@ -1019,6 +1019,59 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --stage-night-sparkle: var(--stage-night-line);
   }
 
+  :root {
+    --stage-bayou-sky-0: #071a16;
+    --stage-bayou-sky-1: #0f3327;
+    --stage-bayou-sky-2: #1b4d34;
+    --stage-bayou-glow: #86efac;
+    --stage-bayou-glow-mid: #34d399;
+    --stage-bayou-mist: #072019;
+    --stage-bayou-ripple: #6ee7b7;
+    --stage-bayou-star: #d1fae5;
+    --stage-bayou-reed: #0c2d20;
+    --stage-bayou-cattail: #1c4a32;
+    --stage-bayou-pad-light: #3d9956;
+    --stage-bayou-pad-dark: #1e5c35;
+    --stage-bayou-pad-edge: #4ade80;
+    --stage-bayou-firefly-core: #fef9c3;
+    --stage-bayou-firefly-bright: #fef08a;
+    --stage-bayou-firefly-gold: #facc15;
+    --stage-bayou-rainbow-red: #f87171;
+    --stage-bayou-rainbow-amber: #fbbf24;
+    --stage-bayou-rainbow-green: #4ade80;
+    --stage-bayou-rainbow-sky: #38bdf8;
+    --stage-bayou-rainbow-violet: #a78bfa;
+    --stage-bayou-lotus: #f472b6;
+    --stage-bayou-lotus-light: #fbcfe8;
+    --stage-frog-skin-light: #76db6a;
+    --stage-frog-skin-mid: #49b351;
+    --stage-frog-skin-body: #389643;
+    --stage-frog-skin-dark: #256b32;
+    --stage-frog-skin-line: #1c4f26;
+    --stage-frog-belly: #d9f99d;
+    --stage-frog-cheek: #fb7185;
+    --stage-frog-eye-white: #f8fafc;
+    --stage-frog-eye-pupil: #0f172a;
+    --stage-frog-eye-glint: #ffffff;
+    --stage-frog-wood-dark: #92400e;
+    --stage-frog-wood-mid: #b45309;
+    --stage-frog-wood-light: #d97706;
+    --stage-frog-cream: #fef3c7;
+    --stage-tea-bg-0: #17100c;
+    --stage-tea-bg-1: #291b12;
+    --stage-tea-bg-2: #16291c;
+    --stage-tea-counter: #120b08;
+    --stage-tea-amber: #f59e0b;
+    --stage-tea-cream: #fde68a;
+    --stage-tea-scarf: #c2410c;
+    --stage-tea-scarf-stripe: #fbbf24;
+    --stage-tea-cup-mid: #e2e8f0;
+    --stage-tea-cup-shade: #cbd5e1;
+    --stage-tea-cup-stroke: #94a3b8;
+    --stage-tea-tag-stroke: #ca8a04;
+    --stage-tea-tag-leaf: #15803d;
+  }
+
   @keyframes settings-search-target-pulse {
     0%,
     100% {
