@@ -9887,11 +9887,150 @@
   "984c25ffcae69300": "Ajouter le backend",
   "08570ee0982df89d": "Appairage...",
   "3bbae7c96b6cbfc3": "Ouvrir l’app",
+  "1168d0b54232a485": "Échec",
+  "de7d757f7e41f63b": "Révision demandée",
+  "dcc505274992e57c": "Artefact",
+  "ec08cb4df58d9df2": "Masquer l’aperçu",
+  "3b5626bc4691c636": "Afficher l’aperçu",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
   "d982aa7a55f924d6": [["minutes"], " min"],
   "288031dec53431e0": [["hours"], " h"],
+  "29ec12d412a38426": "en cours",
+  "e6628dc62856a233": "en attente",
+  "c4eb4eac3ec54583": "arrêté",
+  "5c63157e8303edc6": "interrompu",
+  "879e4616c9c496c7": "Essaim",
+  "b1635ba413ddc495": "En cours",
+  "386fca1237e63f9f": "Échec",
+  "30864ea70812f596": "Terminé",
+  "50754702ce9c8fa7": "Sections de l’essaim",
+  "5ae7fd1fc9c3f5a9": "Système",
+  "29f0824614831f53": "Vue d’ensemble",
+  "5dcae81467692bcb": "Équipe",
+  "f1f55521bea76543": "Board",
+  "450b349f6047c1fe": "Captures d’écran",
+  "0c9bab50a4a2aed9": "Coordination des fils de l’essaim…",
+  "08d670b0fcd5b739": "Aucun groupe de fils enregistré.",
+  "2879bc86ed4417dc": "En attente des workers…",
+  "96d45c685b137c46": "Aucun worker enregistré.",
+  "a65ad03dda72be9a": "All",
+  "f6a2b7f458d3361a": [
+    "Aucun message dans #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "e5ca4536d806d0cb": "Aucun message sur le tableau pour le moment.",
+  "730862a0dab71dc7": "Aucune capture d’écran enregistrée.",
+  "5cfd66beae8c8a23": "en cours",
+  "c6e4ab2d163d7c85": "terminé",
+  "4bd6ffd74612888e": "annulé",
+  "7ed294ef244e7fed": "échec",
+  "ada363866ff7a8b5": "En cours",
+  "03e6288fbba88169": "Échec",
+  "66a0b3a05e8e7fa8": "Terminé",
+  "ae340eb8df92b85a": "Phases du workflow",
+  "b94908648a327f78": "Démarrage de la phase…",
+  "f8122d59724227bd": "En attente de la fin des phases précédentes.",
+  "d6965eaa7239219c": "Non atteinte.",
+  "a5b31074a7ab6d0e": [
+    "Exécution de la phase « ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " »…"
+  ],
+  "5f75321bdb91c14a": "Démarrage du workflow…",
+  "a4e4ee293e53ae14": "Aucun agent enregistré dans cette phase.",
+  "35fb8088406ab1e5": [
+    "Masquer le journal brut (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " ligne"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " lignes"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "b56b93a6952c94ea": [
+    "Afficher le journal brut (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " ligne"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " lignes"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "527ce48e3b76d0eb": "Masquer le journal brut",
+  "62ad804cbecde660": "Afficher le journal brut",
+  "dcdd052a4b37a041": "Sortie",
+  "6da9539fc0e74dd6": "Replier l’aperçu",
+  "e84cafd4051580f1": "Déplier l’aperçu",
+  "7b3837ceb023f0ff": "Aperçu intégré",
+  "f512c48d3048ef74": "Plugin Antigravity",
+  "fda503f859877838": "Chemin de personnalisation copié",
+  "272e1608737675a4": ["Copier le chemin de personnalisation : ", ["path"]],
+  "2418e32afde270c2": "Replier",
+  "9d09a11ff4697af5": "Déplier",
+  "4488906ebf9bef95": [
+    "Impossible de charger ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b725c61c6d7808ab": "Chargement de l’aperçu…",
+  "1bcbda35a3d59c2f": "Aperçu indisponible pour cette source intégrée.",
+  "190bce52f0344ad6": "Plugin Antigravity",
+  "8109f43011fea6e4": "Automatisations Antigravity",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -10440,13 +10579,6 @@
   "5ccfc760cd68a2d6": "Ouvrir en plein écran",
   "2fe2e8bfed08e676": "Page indisponible",
   "f66c9318201502e0": "Ouvrir en plein écran",
-  "4488906ebf9bef95": [
-    "Impossible de charger ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "578398896f46bdc1": "Couleur du thème",
   "a907c8bc300025c5": "Rouge",
   "1f72c99a5d039dd0": "Orange",
@@ -11251,6 +11383,7 @@
       }
     ]
   ],
+  "923f23c203c37117": "Tâches",
   "a44c36dced5e800b": "Link Linear / Issue",
   "f20310a257ad6d0f": [
     "Link ",
@@ -11263,7 +11396,6 @@
   "adae883fd7189da7": "Loading tasks…",
   "bcfa2ee65f3081fd": "No tasks found. Paste a Linear or GitHub issue URL above to link directly.",
   "c128b720949ca1a4": "Select one or more tasks",
-  "fb976abe5b22bbe6": "Tasks",
   "42f634397f3960aa": "Afficher dans les détails du fil",
   "e3738ef0423ddfe7": "Rétablir la valeur par défaut",
   "378baf0052fef265": [
@@ -11458,7 +11590,6 @@
   "1cbc8b5db51b4c77": "Fusionner",
   "9f6da3c4955bdd3a": "Non commencé",
   "8e87a705b94895b2": "En cours",
-  "923f23c203c37117": "Tâches",
   "4cfac1a091aae90a": "Tout est terminé",
   "89ff0ce41685e2e8": ["Replier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
   "fded5ecafb4a8e2c": ["Déplier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
@@ -12823,7 +12954,6 @@
   "03d2adcd295e25e0": "Remove approval (reason posts straight to chat):",
   "d69bb695ef4af32e": "Unapprove",
   "f68dcb9719f7540b": "Pins",
-  "a65ad03dda72be9a": "All",
   "115c69de3202f664": "Ouvrir",
   "8526b3d4554ee3ee": "All pins resolved. Toggle \"Open\" to inspect resolved pins.",
   "c7ebac087dde81b9": "Discussion",
@@ -13805,7 +13935,6 @@
   "3d09a0b09a4f6800": "Recently updated",
   "6780df75f1caf63b": "Newest",
   "671ef13d4a629883": "Canceled",
-  "f1f55521bea76543": "Board",
   "dc6de46021f4f9ec": "List",
   "ce5c81a41b72193a": "Nouvelle tâche",
   "9eccae11c9ff1fc9": "Urgent",
@@ -23267,8 +23396,6 @@
   ],
   "1a2f4e3738c92847": "Total",
   "054df77a2bc3247a": "Auto",
-  "be93d64f75cc0009": "used",
-  "6dfeed3b8aa0cb30": "left",
   "60f7b6543e7ba1ea": "AI usage",
   "31f1f8ddf7e2f135": "% used",
   "544f2aba1721eb09": "% left",
@@ -25183,135 +25310,5 @@
   "5a7d5f45bd3d84e5": "Step 2: Personal OAuth token (show today's hours)",
   "cb45f70242643982": "Get OAuth token",
   "d95c0ec500affcbd": "Hide",
-  "c86cbdf8889a91b9": "Configure",
-  "1168d0b54232a485": "Échec",
-  "de7d757f7e41f63b": "Révision demandée",
-  "dcc505274992e57c": "Artefact",
-  "ec08cb4df58d9df2": "Masquer l’aperçu",
-  "3b5626bc4691c636": "Afficher l’aperçu",
-  "29ec12d412a38426": "en cours",
-  "e6628dc62856a233": "en attente",
-  "c4eb4eac3ec54583": "arrêté",
-  "5c63157e8303edc6": "interrompu",
-  "879e4616c9c496c7": "Essaim",
-  "b1635ba413ddc495": "En cours",
-  "386fca1237e63f9f": "Échec",
-  "30864ea70812f596": "Terminé",
-  "50754702ce9c8fa7": "Sections de l’essaim",
-  "5ae7fd1fc9c3f5a9": "Système",
-  "29f0824614831f53": "Vue d’ensemble",
-  "5dcae81467692bcb": "Équipe",
-  "450b349f6047c1fe": "Captures d’écran",
-  "0c9bab50a4a2aed9": "Coordination des fils de l’essaim…",
-  "08d670b0fcd5b739": "Aucun groupe de fils enregistré.",
-  "2879bc86ed4417dc": "En attente des workers…",
-  "96d45c685b137c46": "Aucun worker enregistré.",
-  "f6a2b7f458d3361a": [
-    "Aucun message dans #",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "e5ca4536d806d0cb": "Aucun message sur le tableau pour le moment.",
-  "730862a0dab71dc7": "Aucune capture d’écran enregistrée.",
-  "5cfd66beae8c8a23": "en cours",
-  "c6e4ab2d163d7c85": "terminé",
-  "4bd6ffd74612888e": "annulé",
-  "7ed294ef244e7fed": "échec",
-  "ada363866ff7a8b5": "En cours",
-  "03e6288fbba88169": "Échec",
-  "66a0b3a05e8e7fa8": "Terminé",
-  "ae340eb8df92b85a": "Phases du workflow",
-  "b94908648a327f78": "Démarrage de la phase…",
-  "f8122d59724227bd": "En attente de la fin des phases précédentes.",
-  "d6965eaa7239219c": "Non atteinte.",
-  "a5b31074a7ab6d0e": [
-    "Exécution de la phase « ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " »…"
-  ],
-  "5f75321bdb91c14a": "Démarrage du workflow…",
-  "a4e4ee293e53ae14": "Aucun agent enregistré dans cette phase.",
-  "35fb8088406ab1e5": [
-    "Masquer le journal brut (",
-    {
-      "t": "Plural",
-      "i": 1,
-      "d": {
-        "b": {
-          "one": {
-            "t": "C2",
-            "i": 2,
-            "c": [
-              {
-                "i": 3,
-                "v": "v"
-              },
-              " ligne"
-            ]
-          },
-          "other": [
-            {
-              "i": 2,
-              "v": "v"
-            },
-            " lignes"
-          ]
-        },
-        "t": "p"
-      }
-    },
-    ")"
-  ],
-  "b56b93a6952c94ea": [
-    "Afficher le journal brut (",
-    {
-      "t": "Plural",
-      "i": 1,
-      "d": {
-        "b": {
-          "one": {
-            "t": "C2",
-            "i": 2,
-            "c": [
-              {
-                "i": 3,
-                "v": "v"
-              },
-              " ligne"
-            ]
-          },
-          "other": [
-            {
-              "i": 2,
-              "v": "v"
-            },
-            " lignes"
-          ]
-        },
-        "t": "p"
-      }
-    },
-    ")"
-  ],
-  "527ce48e3b76d0eb": "Masquer le journal brut",
-  "62ad804cbecde660": "Afficher le journal brut",
-  "dcdd052a4b37a041": "Sortie",
-  "6da9539fc0e74dd6": "Replier l’aperçu",
-  "e84cafd4051580f1": "Déplier l’aperçu",
-  "7b3837ceb023f0ff": "Aperçu intégré",
-  "f512c48d3048ef74": "Plugin Antigravity",
-  "fda503f859877838": "Chemin de personnalisation copié",
-  "272e1608737675a4": ["Copier le chemin de personnalisation : ", ["path"]],
-  "2418e32afde270c2": "Replier",
-  "9d09a11ff4697af5": "Déplier",
-  "b725c61c6d7808ab": "Chargement de l’aperçu…",
-  "1bcbda35a3d59c2f": "Aperçu indisponible pour cette source intégrée.",
-  "190bce52f0344ad6": "Plugin Antigravity",
-  "8109f43011fea6e4": "Automatisations Antigravity"
+  "c86cbdf8889a91b9": "Configure"
 }

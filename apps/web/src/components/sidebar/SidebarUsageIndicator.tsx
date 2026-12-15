@@ -4,7 +4,7 @@ import { collectLimitAccounts, usageLimitDisplayPercent } from "@harpia/shared/u
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, PinIcon } from "lucide-react";
-import { memo, useRef, useState } from "react";
+import { Fragment, memo, useRef, useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
@@ -47,12 +47,14 @@ function UsageBar({
   timeLeft,
   showUsed,
   showPaceTick,
+  compact = false,
 }: {
   readonly color: string;
   readonly remaining: number;
   readonly timeLeft: number | null;
   readonly showUsed: boolean;
   readonly showPaceTick: boolean;
+  readonly compact?: boolean;
 }) {
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const pacePosition =
@@ -63,10 +65,15 @@ function UsageBar({
     <div
       ref={showPaceTick ? barRef : undefined}
       aria-hidden="true"
-      className="relative h-1.5 w-full"
+      className={cn("relative", compact ? "h-1 min-w-3.5 flex-1" : "h-1.5 w-full")}
     >
       <div className="absolute inset-0" style={paceMark?.gap}>
-        <div className="absolute inset-x-0 top-px bottom-px overflow-hidden rounded-full bg-foreground/12">
+        <div
+          className={cn(
+            "absolute inset-x-0 overflow-hidden rounded-full bg-foreground/12",
+            compact ? "inset-y-0" : "top-px bottom-px",
+          )}
+        >
           <div
             className={cn(
               "size-full rounded-full transition-[transform,background-color,opacity] duration-200 ease-out motion-reduce:transition-none",
@@ -126,27 +133,29 @@ function CompactTriggerBody({
     if (single) {
       const windows = selectDisplayWindows(single.windows);
       return (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-            <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-sidebar-foreground">
-              <ProviderGlyph item={single} />
-              <span className="truncate">{single.displayName}</span>
-            </span>
-            <span className="shrink-0 text-3xs text-muted-foreground">
-              {showUsed
-                ? gt({ context: "consumed usage percentage" })`used`
-                : gt({ context: "remaining usage percentage" })`left`}
-            </span>
-          </div>
-          <div className={cn("grid gap-3", windows.length > 1 ? "grid-cols-2" : "grid-cols-1")}>
-            {windows.map((window) => {
+        <div className="flex items-center gap-1.5 text-2xs">
+          <ProviderGlyph item={single} />
+          <span className="sr-only">{single.displayName}</span>
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {windows.map((window, index) => {
               const displayed = usageLimitDisplayPercent(window.remaining, showUsed);
               return (
-                <div key={window.id} className="flex min-w-0 flex-col gap-1">
-                  <div className="flex items-center justify-between gap-1.5 text-2xs">
-                    <span className="truncate font-medium text-muted-foreground">
-                      {window.shortLabel === "7d" ? gt`Weekly` : window.shortLabel}
+                <Fragment key={window.id}>
+                  {index > 0 ? (
+                    <span aria-hidden className="h-3 w-px shrink-0 bg-sidebar-border" />
+                  ) : null}
+                  <div className="flex min-w-0 flex-1 items-center gap-1">
+                    <span className="shrink-0 font-medium text-muted-foreground">
+                      {window.shortLabel}
                     </span>
+                    <UsageBar
+                      color={single.color}
+                      remaining={window.remaining}
+                      timeLeft={window.timeLeft}
+                      showUsed={showUsed}
+                      showPaceTick={false}
+                      compact
+                    />
                     <span
                       className={cn(
                         "shrink-0 font-semibold tabular-nums",
@@ -156,14 +165,7 @@ function CompactTriggerBody({
                       {displayed}%
                     </span>
                   </div>
-                  <UsageBar
-                    color={single.color}
-                    remaining={window.remaining}
-                    timeLeft={window.timeLeft}
-                    showUsed={showUsed}
-                    showPaceTick={false}
-                  />
-                </div>
+                </Fragment>
               );
             })}
           </div>
@@ -172,23 +174,27 @@ function CompactTriggerBody({
     }
 
     return (
-      <div
-        className={cn(
-          "grid items-center gap-3",
-          pinnedItems.length > 1 ? "grid-cols-2" : "grid-cols-1",
-        )}
-      >
-        {pinnedItems.map((item) => {
+      <div className="flex items-center gap-1.5 text-2xs">
+        {pinnedItems.map((item, index) => {
           const primary = selectDisplayWindows(item.windows)[0];
           if (!primary) return null;
           const displayed = usageLimitDisplayPercent(primary.remaining, showUsed);
           return (
-            <div key={item.id} className="flex min-w-0 flex-col gap-1">
-              <div className="flex items-center justify-between gap-1.5 text-2xs">
-                <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-muted-foreground">
-                  <ProviderGlyph item={item} />
-                  <span className="truncate">{item.shortName}</span>
-                </span>
+            <Fragment key={item.id}>
+              {index > 0 ? (
+                <span aria-hidden className="h-3 w-px shrink-0 bg-sidebar-border" />
+              ) : null}
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <ProviderGlyph item={item} />
+                <span className="sr-only">{item.displayName}</span>
+                <UsageBar
+                  color={item.color}
+                  remaining={primary.remaining}
+                  timeLeft={primary.timeLeft}
+                  showUsed={showUsed}
+                  showPaceTick={false}
+                  compact
+                />
                 <span
                   className={cn(
                     "shrink-0 font-semibold tabular-nums",
@@ -198,14 +204,7 @@ function CompactTriggerBody({
                   {displayed}%
                 </span>
               </div>
-              <UsageBar
-                color={item.color}
-                remaining={primary.remaining}
-                timeLeft={primary.timeLeft}
-                showUsed={showUsed}
-                showPaceTick={false}
-              />
-            </div>
+            </Fragment>
           );
         })}
       </div>
@@ -571,7 +570,8 @@ export function SidebarUsageIndicatorSurface({
             <button
               type="button"
               className={cn(
-                "w-full cursor-pointer rounded-lg border px-2.5 py-2 text-left transition-[background-color,border-color,transform] duration-150 ease-out motion-safe:active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
+                "w-full cursor-pointer rounded-lg border text-left transition-[background-color,border-color,transform] duration-150 ease-out motion-safe:active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
+                mode === "simple" && pinnedItems.length > 0 ? "px-2 py-1.5" : "px-2.5 py-2",
                 open
                   ? "border-sidebar-border bg-accent"
                   : "border-sidebar-border/80 bg-sidebar-control-surface/60 hover:border-sidebar-border hover:bg-accent/80",

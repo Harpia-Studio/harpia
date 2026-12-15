@@ -304,8 +304,7 @@ export function SidebarUsageIndicatorSettings() {
                 handleModeChange(selected);
               }
             }}
-            size="xs"
-            variant="outline"
+            variant="segmented"
           >
             <Toggle value="simple">
               {gt({ context: "compact usage indicator display mode" })`Simple`}
@@ -333,8 +332,7 @@ export function SidebarUsageIndicatorSettings() {
                 handleMetricChange(selected === "used");
               }
             }}
-            size="xs"
-            variant="outline"
+            variant="segmented"
           >
             <Toggle value="remaining">
               <T>Remaining %</T>

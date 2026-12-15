@@ -9898,11 +9898,150 @@
   "984c25ffcae69300": "Backend hinzufügen",
   "08570ee0982df89d": "Wird gekoppelt...",
   "3bbae7c96b6cbfc3": "App öffnen",
+  "1168d0b54232a485": "Fehlgeschlagen",
+  "de7d757f7e41f63b": "Überprüfung angefordert",
+  "dcc505274992e57c": "Artefakt",
+  "ec08cb4df58d9df2": "Vorschau ausblenden",
+  "3b5626bc4691c636": "Vorschau anzeigen",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " Min. ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " Std. ", ["minutes"], " Min."],
   "d982aa7a55f924d6": [["minutes"], " Min."],
   "288031dec53431e0": [["hours"], " Std."],
+  "29ec12d412a38426": "arbeitet",
+  "e6628dc62856a233": "wartet",
+  "c4eb4eac3ec54583": "gestoppt",
+  "5c63157e8303edc6": "beendet",
+  "879e4616c9c496c7": "Schwarm",
+  "b1635ba413ddc495": "Läuft",
+  "386fca1237e63f9f": "Fehlgeschlagen",
+  "30864ea70812f596": "Abgeschlossen",
+  "50754702ce9c8fa7": "Schwarm-Bereiche",
+  "5ae7fd1fc9c3f5a9": "System",
+  "29f0824614831f53": "Übersicht",
+  "5dcae81467692bcb": "Besetzung",
+  "f1f55521bea76543": "Board",
+  "450b349f6047c1fe": "Screenshots",
+  "0c9bab50a4a2aed9": "Schwarm-Threads werden koordiniert…",
+  "08d670b0fcd5b739": "Keine Thread-Gruppen aufgezeichnet.",
+  "2879bc86ed4417dc": "Warten auf beitretende Worker…",
+  "96d45c685b137c46": "Keine Worker aufgezeichnet.",
+  "a65ad03dda72be9a": "All",
+  "f6a2b7f458d3361a": [
+    "Keine Nachrichten in #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "e5ca4536d806d0cb": "Noch keine Board-Nachrichten.",
+  "730862a0dab71dc7": "Keine Screenshots aufgenommen.",
+  "5cfd66beae8c8a23": "läuft",
+  "c6e4ab2d163d7c85": "fertig",
+  "4bd6ffd74612888e": "abgebrochen",
+  "7ed294ef244e7fed": "fehlgeschlagen",
+  "ada363866ff7a8b5": "Läuft",
+  "03e6288fbba88169": "Fehlgeschlagen",
+  "66a0b3a05e8e7fa8": "Abgeschlossen",
+  "ae340eb8df92b85a": "Workflow-Phasen",
+  "b94908648a327f78": "Phase wird gestartet…",
+  "f8122d59724227bd": "Warten auf den Abschluss vorheriger Phasen.",
+  "d6965eaa7239219c": "Nicht erreicht.",
+  "a5b31074a7ab6d0e": [
+    "Phase „",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "“ wird ausgeführt…"
+  ],
+  "5f75321bdb91c14a": "Workflow wird gestartet…",
+  "a4e4ee293e53ae14": "Keine Agenten in dieser Phase aufgezeichnet.",
+  "35fb8088406ab1e5": [
+    "Rohprotokoll ausblenden (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " Zeile"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " Zeilen"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "b56b93a6952c94ea": [
+    "Rohprotokoll anzeigen (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " Zeile"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " Zeilen"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "527ce48e3b76d0eb": "Rohprotokoll ausblenden",
+  "62ad804cbecde660": "Rohprotokoll anzeigen",
+  "dcdd052a4b37a041": "Ausgabe",
+  "6da9539fc0e74dd6": "Vorschau einklappen",
+  "e84cafd4051580f1": "Vorschau ausklappen",
+  "7b3837ceb023f0ff": "Eingebettete Vorschau",
+  "f512c48d3048ef74": "Antigravity-Plugin",
+  "fda503f859877838": "Anpassungspfad kopiert",
+  "272e1608737675a4": ["Anpassungspfad kopieren: ", ["path"]],
+  "2418e32afde270c2": "Einklappen",
+  "9d09a11ff4697af5": "Ausklappen",
+  "4488906ebf9bef95": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kann nicht geladen werden"
+  ],
+  "b725c61c6d7808ab": "Vorschau wird geladen…",
+  "1bcbda35a3d59c2f": "Vorschau für diese Einbettungsquelle nicht verfügbar.",
+  "190bce52f0344ad6": "Antigravity-Plugin",
+  "8109f43011fea6e4": "Antigravity-Automatisierungen",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -10448,13 +10587,6 @@
   "5ccfc760cd68a2d6": "Vollbild öffnen",
   "2fe2e8bfed08e676": "Seite nicht verfügbar",
   "f66c9318201502e0": "Vollbild öffnen",
-  "4488906ebf9bef95": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " kann nicht geladen werden"
-  ],
   "578398896f46bdc1": "Designfarbe",
   "a907c8bc300025c5": "Rot",
   "1f72c99a5d039dd0": "Orange",
@@ -11268,6 +11400,7 @@
       }
     ]
   ],
+  "923f23c203c37117": "Aufgaben",
   "a44c36dced5e800b": "Link Linear / Issue",
   "f20310a257ad6d0f": [
     "Link ",
@@ -11280,7 +11413,6 @@
   "adae883fd7189da7": "Loading tasks…",
   "bcfa2ee65f3081fd": "No tasks found. Paste a Linear or GitHub issue URL above to link directly.",
   "c128b720949ca1a4": "Select one or more tasks",
-  "fb976abe5b22bbe6": "Tasks",
   "42f634397f3960aa": "In Thread-Details anzeigen",
   "e3738ef0423ddfe7": "Auf Standard zurücksetzen",
   "378baf0052fef265": [
@@ -11499,7 +11631,6 @@
   "1cbc8b5db51b4c77": "Mergen",
   "9f6da3c4955bdd3a": "Nicht begonnen",
   "8e87a705b94895b2": "Läuft",
-  "923f23c203c37117": "Aufgaben",
   "4cfac1a091aae90a": "Alles erledigt",
   "89ff0ce41685e2e8": ["Aufgaben einklappen, ", ["done"], " von ", ["total"], " erledigt"],
   "fded5ecafb4a8e2c": ["Aufgaben ausklappen, ", ["done"], " von ", ["total"], " erledigt"],
@@ -12854,7 +12985,6 @@
   "03d2adcd295e25e0": "Remove approval (reason posts straight to chat):",
   "d69bb695ef4af32e": "Unapprove",
   "f68dcb9719f7540b": "Pins",
-  "a65ad03dda72be9a": "All",
   "115c69de3202f664": "Öffnen",
   "8526b3d4554ee3ee": "All pins resolved. Toggle \"Open\" to inspect resolved pins.",
   "c7ebac087dde81b9": "Discussion",
@@ -13843,7 +13973,6 @@
   "3d09a0b09a4f6800": "Recently updated",
   "6780df75f1caf63b": "Newest",
   "671ef13d4a629883": "Canceled",
-  "f1f55521bea76543": "Board",
   "dc6de46021f4f9ec": "List",
   "ce5c81a41b72193a": "Neue Aufgabe",
   "9eccae11c9ff1fc9": "Urgent",
@@ -23224,8 +23353,6 @@
   ],
   "1a2f4e3738c92847": "Total",
   "054df77a2bc3247a": "Auto",
-  "be93d64f75cc0009": "used",
-  "6dfeed3b8aa0cb30": "left",
   "60f7b6543e7ba1ea": "AI usage",
   "31f1f8ddf7e2f135": "% used",
   "544f2aba1721eb09": "% left",
@@ -25135,135 +25262,5 @@
   "5a7d5f45bd3d84e5": "Step 2: Personal OAuth token (show today's hours)",
   "cb45f70242643982": "Get OAuth token",
   "d95c0ec500affcbd": "Hide",
-  "c86cbdf8889a91b9": "Configure",
-  "1168d0b54232a485": "Fehlgeschlagen",
-  "de7d757f7e41f63b": "Überprüfung angefordert",
-  "dcc505274992e57c": "Artefakt",
-  "ec08cb4df58d9df2": "Vorschau ausblenden",
-  "3b5626bc4691c636": "Vorschau anzeigen",
-  "29ec12d412a38426": "arbeitet",
-  "e6628dc62856a233": "wartet",
-  "c4eb4eac3ec54583": "gestoppt",
-  "5c63157e8303edc6": "beendet",
-  "879e4616c9c496c7": "Schwarm",
-  "b1635ba413ddc495": "Läuft",
-  "386fca1237e63f9f": "Fehlgeschlagen",
-  "30864ea70812f596": "Abgeschlossen",
-  "50754702ce9c8fa7": "Schwarm-Bereiche",
-  "5ae7fd1fc9c3f5a9": "System",
-  "29f0824614831f53": "Übersicht",
-  "5dcae81467692bcb": "Besetzung",
-  "450b349f6047c1fe": "Screenshots",
-  "0c9bab50a4a2aed9": "Schwarm-Threads werden koordiniert…",
-  "08d670b0fcd5b739": "Keine Thread-Gruppen aufgezeichnet.",
-  "2879bc86ed4417dc": "Warten auf beitretende Worker…",
-  "96d45c685b137c46": "Keine Worker aufgezeichnet.",
-  "f6a2b7f458d3361a": [
-    "Keine Nachrichten in #",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "e5ca4536d806d0cb": "Noch keine Board-Nachrichten.",
-  "730862a0dab71dc7": "Keine Screenshots aufgenommen.",
-  "5cfd66beae8c8a23": "läuft",
-  "c6e4ab2d163d7c85": "fertig",
-  "4bd6ffd74612888e": "abgebrochen",
-  "7ed294ef244e7fed": "fehlgeschlagen",
-  "ada363866ff7a8b5": "Läuft",
-  "03e6288fbba88169": "Fehlgeschlagen",
-  "66a0b3a05e8e7fa8": "Abgeschlossen",
-  "ae340eb8df92b85a": "Workflow-Phasen",
-  "b94908648a327f78": "Phase wird gestartet…",
-  "f8122d59724227bd": "Warten auf den Abschluss vorheriger Phasen.",
-  "d6965eaa7239219c": "Nicht erreicht.",
-  "a5b31074a7ab6d0e": [
-    "Phase „",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "“ wird ausgeführt…"
-  ],
-  "5f75321bdb91c14a": "Workflow wird gestartet…",
-  "a4e4ee293e53ae14": "Keine Agenten in dieser Phase aufgezeichnet.",
-  "35fb8088406ab1e5": [
-    "Rohprotokoll ausblenden (",
-    {
-      "t": "Plural",
-      "i": 1,
-      "d": {
-        "b": {
-          "one": {
-            "t": "C2",
-            "i": 2,
-            "c": [
-              {
-                "i": 3,
-                "v": "v"
-              },
-              " Zeile"
-            ]
-          },
-          "other": [
-            {
-              "i": 2,
-              "v": "v"
-            },
-            " Zeilen"
-          ]
-        },
-        "t": "p"
-      }
-    },
-    ")"
-  ],
-  "b56b93a6952c94ea": [
-    "Rohprotokoll anzeigen (",
-    {
-      "t": "Plural",
-      "i": 1,
-      "d": {
-        "b": {
-          "one": {
-            "t": "C2",
-            "i": 2,
-            "c": [
-              {
-                "i": 3,
-                "v": "v"
-              },
-              " Zeile"
-            ]
-          },
-          "other": [
-            {
-              "i": 2,
-              "v": "v"
-            },
-            " Zeilen"
-          ]
-        },
-        "t": "p"
-      }
-    },
-    ")"
-  ],
-  "527ce48e3b76d0eb": "Rohprotokoll ausblenden",
-  "62ad804cbecde660": "Rohprotokoll anzeigen",
-  "dcdd052a4b37a041": "Ausgabe",
-  "6da9539fc0e74dd6": "Vorschau einklappen",
-  "e84cafd4051580f1": "Vorschau ausklappen",
-  "7b3837ceb023f0ff": "Eingebettete Vorschau",
-  "f512c48d3048ef74": "Antigravity-Plugin",
-  "fda503f859877838": "Anpassungspfad kopiert",
-  "272e1608737675a4": ["Anpassungspfad kopieren: ", ["path"]],
-  "2418e32afde270c2": "Einklappen",
-  "9d09a11ff4697af5": "Ausklappen",
-  "b725c61c6d7808ab": "Vorschau wird geladen…",
-  "1bcbda35a3d59c2f": "Vorschau für diese Einbettungsquelle nicht verfügbar.",
-  "190bce52f0344ad6": "Antigravity-Plugin",
-  "8109f43011fea6e4": "Antigravity-Automatisierungen"
+  "c86cbdf8889a91b9": "Configure"
 }
