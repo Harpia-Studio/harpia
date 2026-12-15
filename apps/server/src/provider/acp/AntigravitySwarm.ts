@@ -743,6 +743,21 @@ export function makeAntigravitySwarmEnricher(options: AntigravitySwarmEnricherOp
         session.messages[existingIdx] = boundedMessage;
         return;
       }
+      const isBoardEntry = callId.startsWith("board:");
+      for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+        const candidate = session.messages[i]!;
+        if (
+          candidate.sender === boundedMessage.sender &&
+          candidate.channel === boundedMessage.channel &&
+          candidate.body === boundedMessage.body
+        ) {
+          if (isBoardEntry) {
+            session.messages[i] = boundedMessage;
+          }
+          session.messageIndexByCallId.set(callId, i);
+          return;
+        }
+      }
     }
     session.messages.push(boundedMessage);
     if (callId !== undefined) {
