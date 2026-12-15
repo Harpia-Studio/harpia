@@ -23,7 +23,6 @@ import {
   selectDisplayWindows,
   type SidebarUnavailableUsageProvider,
   type SidebarUsageProviderItem,
-  type SidebarUsageWindowItem,
   usageStatusTone,
 } from "./SidebarUsageIndicator.logic";
 
@@ -126,7 +125,6 @@ function CompactTriggerBody({
   readonly mode: SidebarUsageIndicatorMode;
   readonly showUsed: boolean;
 }) {
-  const gt = useGT();
   const single = pinnedItems.length === 1 ? (pinnedItems[0] ?? null) : null;
 
   if (mode === "simple") {
@@ -211,77 +209,69 @@ function CompactTriggerBody({
     );
   }
 
-  const rows: ReadonlyArray<{
-    readonly key: string;
-    readonly item: SidebarUsageProviderItem;
-    readonly label: string;
-    readonly window: SidebarUsageWindowItem;
-    readonly showIcon: boolean;
-  }> = single
-    ? selectDisplayWindows(single.windows).map((window) => ({
-        key: `${single.id}:${window.id}`,
-        item: single,
-        label: window.label,
-        window,
-        showIcon: false,
-      }))
-    : pinnedItems.flatMap((item) => {
-        const primary = selectDisplayWindows(item.windows)[0];
-        if (!primary) return [];
-        return [
-          {
-            key: item.id,
-            item,
-            label: item.displayName,
-            window: primary,
-            showIcon: true,
-          },
-        ];
-      });
+  if (single) {
+    const windows = selectDisplayWindows(single.windows);
+    return (
+      <div className="flex items-center gap-2 text-2xs">
+        <ProviderGlyph item={single} />
+        <span className="sr-only">{single.displayName}</span>
+        <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-1.5 gap-y-1 tabular-nums">
+          {windows.map((window) => {
+            const displayed = usageLimitDisplayPercent(window.remaining, showUsed);
+            return (
+              <Fragment key={window.id}>
+                <span className="max-w-10 truncate font-medium text-muted-foreground">
+                  {window.shortLabel}
+                </span>
+                <UsageBar
+                  color={single.color}
+                  remaining={window.remaining}
+                  timeLeft={window.timeLeft}
+                  showUsed={showUsed}
+                  showPaceTick
+                />
+                <span className={cn("text-right font-semibold", toneTextClass(window.remaining))}>
+                  {displayed}%
+                </span>
+                <span className="text-right text-3xs text-muted-foreground">
+                  {window.compactReset ?? ""}
+                </span>
+              </Fragment>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2 text-3xs font-semibold tracking-wider text-muted-foreground uppercase">
-        <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-          {single ? <ProviderGlyph item={single} className="size-3" /> : null}
-          <span className="truncate">{single ? single.displayName : gt`AI usage`}</span>
-        </span>
-        <span className="shrink-0 font-medium normal-case tracking-normal text-muted-foreground">
-          {showUsed ? gt`% used` : gt`% left`}
-        </span>
-      </div>
-      <div className="flex flex-col gap-2">
-        {rows.map((row) => {
-          const displayed = usageLimitDisplayPercent(row.window.remaining, showUsed);
-          return (
-            <div key={row.key} className="flex flex-col gap-1">
-              <div className="flex items-baseline justify-between gap-2 text-2xs">
-                <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-sidebar-foreground">
-                  {row.showIcon ? <ProviderGlyph item={row.item} /> : null}
-                  <span className="truncate">{row.label}</span>
-                </span>
-                <span className="inline-flex shrink-0 items-baseline gap-1.5 tabular-nums">
-                  {row.window.compactReset ? (
-                    <span className="text-3xs text-muted-foreground">
-                      {row.window.compactReset}
-                    </span>
-                  ) : null}
-                  <span className={cn("font-semibold", toneTextClass(row.window.remaining))}>
-                    {displayed}%
-                  </span>
-                </span>
-              </div>
-              <UsageBar
-                color={row.item.color}
-                remaining={row.window.remaining}
-                timeLeft={row.window.timeLeft}
-                showUsed={showUsed}
-                showPaceTick
-              />
-            </div>
-          );
-        })}
-      </div>
+    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-1.5 gap-y-1 text-2xs tabular-nums">
+      {pinnedItems.map((item) => {
+        const primary = selectDisplayWindows(item.windows)[0];
+        if (!primary) return null;
+        const displayed = usageLimitDisplayPercent(primary.remaining, showUsed);
+        return (
+          <Fragment key={item.id}>
+            <span className="inline-flex items-center">
+              <ProviderGlyph item={item} />
+              <span className="sr-only">{item.displayName}</span>
+            </span>
+            <UsageBar
+              color={item.color}
+              remaining={primary.remaining}
+              timeLeft={primary.timeLeft}
+              showUsed={showUsed}
+              showPaceTick
+            />
+            <span className={cn("text-right font-semibold", toneTextClass(primary.remaining))}>
+              {displayed}%
+            </span>
+            <span className="text-right text-3xs text-muted-foreground">
+              {primary.compactReset ?? ""}
+            </span>
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
@@ -448,7 +438,7 @@ function SidebarUsagePopoverBody({
                   return (
                     <div
                       key={window.id}
-                      className="grid grid-cols-[3.25rem_minmax(0,1fr)_2.25rem_2.25rem] items-center gap-2 text-2xs tabular-nums"
+                      className="grid grid-cols-[2.75rem_minmax(0,1fr)_2.25rem_2rem] items-center gap-1.5 text-2xs tabular-nums"
                     >
                       <span className="truncate text-muted-foreground">{window.shortLabel}</span>
                       <UsageBar
@@ -570,8 +560,7 @@ export function SidebarUsageIndicatorSurface({
             <button
               type="button"
               className={cn(
-                "w-full cursor-pointer rounded-lg border text-left transition-[background-color,border-color,transform] duration-150 ease-out motion-safe:active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
-                mode === "simple" && pinnedItems.length > 0 ? "px-2 py-1.5" : "px-2.5 py-2",
+                "w-full cursor-pointer rounded-lg border px-2 py-1.5 text-left transition-[background-color,border-color,transform] duration-150 ease-out motion-safe:active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
                 open
                   ? "border-sidebar-border bg-accent"
                   : "border-sidebar-border/80 bg-sidebar-control-surface/60 hover:border-sidebar-border hover:bg-accent/80",
@@ -601,11 +590,11 @@ export function SidebarUsageIndicatorSurface({
 
         <PopoverPopup
           side="top"
-          align="center"
+          align="start"
           sideOffset={6}
           padding="none"
           initialFocus={(openType) => openType === "keyboard"}
-          className="w-(--anchor-width) min-w-64 max-w-[calc(100vw-2rem)] overflow-hidden"
+          className="w-(--anchor-width) min-w-52 max-w-[calc(100vw-2rem)] overflow-hidden"
         >
           <SidebarUsagePopoverBody
             items={items}
