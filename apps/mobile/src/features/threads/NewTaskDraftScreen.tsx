@@ -53,6 +53,8 @@ import {
   composerAttachmentUploadsAtom,
 } from "../../state/composer-attachment-uploads";
 
+import { HarpiaWordmark, HarpiaWordmarkLetters } from "../../components/HarpiaWordmark";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { threadContextsOutsideEnvironment } from "@harpia/shared/composerContextReferences";
@@ -169,6 +171,7 @@ export function NewTaskDraftScreen(props: {
   readonly incomingShareId?: string;
 }) {
   const gt = useGT();
+  const { themeVariables } = useAppearancePreferences();
   const m = useMessages();
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
@@ -794,7 +797,8 @@ export function NewTaskDraftScreen(props: {
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
   const hero = flow.isScratchDraft ? (
-    <View className="items-center gap-2 px-6" testID="new-task-hero">
+    <View className="items-center gap-3 px-6" testID="new-task-hero">
+      <HarpiaWordmark height={44} />
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
         <T>What should we work on?</T>
       </Text>
@@ -815,6 +819,9 @@ export function NewTaskDraftScreen(props: {
   ) : (
     <View className="items-center gap-6 px-6" testID="new-task-hero">
       <View className="w-full items-center gap-1.5">
+        <View className="mb-2">
+          <HarpiaWordmark height={44} />
+        </View>
         <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
           {headingFirstLine}
         </Text>
@@ -830,12 +837,16 @@ export function NewTaskDraftScreen(props: {
             onPress={chooseProject}
             className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
           >
-            <Text
-              className="text-2xl font-t3-medium tracking-tight text-foreground"
-              numberOfLines={1}
-            >
-              {selectedProjectLabel ?? selectedProject.title}
-            </Text>
+            {(selectedProjectLabel ?? selectedProject.title).trim().toLowerCase() === "harpia" ? (
+              <HarpiaWordmarkLetters height={17} color={themeVariables["--color-foreground"]} />
+            ) : (
+              <Text
+                className="text-2xl font-t3-medium tracking-tight text-foreground"
+                numberOfLines={1}
+              >
+                {selectedProjectLabel ?? selectedProject.title}
+              </Text>
+            )}
           </Pressable>
           <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
             {headingAfter}

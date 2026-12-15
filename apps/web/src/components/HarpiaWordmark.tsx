@@ -1,4 +1,31 @@
+import { HARPIA_WORDMARK } from "@harpia/brand";
 import type { SVGProps } from "react";
+
+export function isHarpiaProjectName(name: string | null | undefined): boolean {
+  return name?.trim().toLowerCase() === "harpia";
+}
+
+// Pure-vector geometric HARPIA wordmark (font-free, from @harpia/brand).
+export function HarpiaWordmarkLetters(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox={`0 0 ${HARPIA_WORDMARK.width} ${HARPIA_WORDMARK.height}`}
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      {...props}
+    >
+      <g fill="currentColor">
+        {HARPIA_WORDMARK.glyphs.map((item) => (
+          <g key={`${item.char}-${item.x}`} transform={`translate(${item.x}, 0)`}>
+            {item.glyph.paths.map((d) => (
+              <path key={d} d={d} />
+            ))}
+          </g>
+        ))}
+      </g>
+    </svg>
+  );
+}
 
 // Harpia Studio official geometric crest mark. Keeps the upstream export name for clean merges.
 export function HarpiaWordmark(props: SVGProps<SVGSVGElement>) {

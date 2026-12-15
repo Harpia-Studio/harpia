@@ -57,6 +57,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
+import { HarpiaWordmark, HarpiaWordmarkLetters, isHarpiaProjectName } from "../HarpiaWordmark";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
@@ -207,7 +208,14 @@ export function DraftHeroHeadline({
       onClick={openAddProject}
       className="pointer-events-auto inline min-w-0 max-w-full cursor-pointer border-muted-foreground/35 border-b border-dotted text-muted-foreground/60 transition-colors hover:border-muted-foreground/60 hover:text-muted-foreground/80 focus-visible:rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      <DraftProjectName value={resolvedProjectTitle ?? gt`Add a project`} singleLine />
+      {isHarpiaProjectName(resolvedProjectTitle) ? (
+        <HarpiaWordmarkLetters
+          aria-hidden="true"
+          className="inline-block h-[0.72em] w-auto shrink-0 align-baseline"
+        />
+      ) : (
+        <DraftProjectName value={resolvedProjectTitle ?? gt`Add a project`} singleLine />
+      )}
     </button>
   );
 
@@ -250,6 +258,10 @@ export function DraftHeroHeadline({
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
+      <HarpiaWordmark
+        aria-hidden="true"
+        className="mb-4 size-12 shrink-0 text-foreground [@media(max-height:28rem)]:hidden"
+      />
       {hasResolvedProject && !isScratchDraft ? (
         <DraftHeroProjectHeading projectName={resolvedProjectTitle ?? gt`Choose a project`}>
           {projectSelector}
@@ -432,7 +444,14 @@ function DraftHeroProjectPicker({
             />
           }
         >
-          <DraftProjectName value={triggerLabel} singleLine />
+          {!isScratchDraft && isHarpiaProjectName(triggerLabel) ? (
+            <HarpiaWordmarkLetters
+              aria-hidden="true"
+              className="inline-block h-[0.72em] w-auto shrink-0 align-baseline"
+            />
+          ) : (
+            <DraftProjectName value={triggerLabel} singleLine />
+          )}
         </TooltipTrigger>
         {resolvedProjectTitle && !isScratchDraft ? (
           <TooltipPopup side="top" dir={textDirection(resolvedProjectTitle)}>

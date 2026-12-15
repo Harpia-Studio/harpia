@@ -3,7 +3,7 @@ import { CheckIcon } from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 
 import { cn } from "../../lib/utils";
-import { HarpiaWordmark } from "../HarpiaWordmark";
+import { HarpiaWordmark, HarpiaWordmarkLetters } from "../HarpiaWordmark";
 import { StageBackdropArt } from "../SidebarStageBackdrop";
 import { SettingResetButton } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -94,8 +94,7 @@ export function SidebarBackdropPicker({
                     )}
                   >
                     <HarpiaWordmark className="size-3 shrink-0" />
-                    {}
-                    <span className="truncate">Harpia</span>
+                    <HarpiaWordmarkLetters aria-hidden="true" className="h-2 w-auto shrink-0" />
                   </span>
 
                   <span

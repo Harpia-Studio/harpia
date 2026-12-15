@@ -10,7 +10,7 @@ import { collabUnreadCountAtom } from "../../state/collab";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { HarpiaWordmark } from "../HarpiaWordmark";
+import { HarpiaWordmark, HarpiaWordmarkLetters } from "../HarpiaWordmark";
 import { SidebarStageBackdrop, useSidebarBackdropVariant } from "../SidebarStageBackdrop";
 import {
   SidebarFooter,
@@ -196,16 +196,12 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold tracking-tight">
+    <span className="inline-flex min-w-0 items-center gap-1.5">
       <HarpiaWordmark aria-label="Harpia" className="size-4 shrink-0" />
-      <span
-        className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white" : "text-foreground",
-        )}
-      >
-        {"Harpia"}
-      </span>
+      <HarpiaWordmarkLetters
+        aria-hidden="true"
+        className={cn("h-2.5 w-auto shrink-0", onBackdrop ? "text-white" : "text-foreground")}
+      />
     </span>
   );
 }

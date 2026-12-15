@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { observeResize } from "~/lib/observeResize";
+import { HarpiaWordmarkLetters, isHarpiaProjectName } from "../HarpiaWordmark";
 
 const PROJECT_SLOT = "\uE000";
 
@@ -52,7 +53,14 @@ export function DraftHeroProjectHeading({
         >
           <span>{buildIn}</span>
           <span>
-            <span className="font-medium">{projectName}</span>
+            {isHarpiaProjectName(projectName) ? (
+              <HarpiaWordmarkLetters
+                aria-hidden="true"
+                className="inline-block h-[0.72em] w-auto shrink-0 align-baseline"
+              />
+            ) : (
+              <span className="font-medium">{projectName}</span>
+            )}
             {buildInSuffix}
           </span>
         </span>

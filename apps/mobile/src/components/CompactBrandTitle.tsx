@@ -4,14 +4,14 @@ import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Platform, View } from "react-native";
 
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
-import { HarpiaWordmark } from "./HarpiaWordmark";
+import { HarpiaWordmark, HarpiaWordmarkLetters } from "./HarpiaWordmark";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
 import { resolveMobileStageLabel } from "../lib/mobileBranding";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
-const WORDMARK_SUFFIX = "Harpia";
 
 export function brandTitleOffset(): number {
   if (Platform.OS !== "ios") return 0;
@@ -27,6 +27,7 @@ export function CompactBrandTitle(
   } = {},
 ) {
   const gt = useGT();
+  const { themeVariables } = useAppearancePreferences();
   const stageLabel = resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant);
   const titleOffset = brandTitleOffset();
   const { scale } = useAndroidControlSizing();
@@ -54,15 +55,10 @@ export function CompactBrandTitle(
       ]}
     >
       <HarpiaWordmark height={Math.round(24 * scale)} />
-      {/* A logo beside a fixed-size wordmark: it may grow with Dynamic Type, not crowd the bar. */}
-      <Text
-        allowFontScaling={props.allowFontScaling}
-        maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-        className="font-t3-medium text-foreground-muted"
-        style={{ fontSize: 21 * scale, letterSpacing: -0.5 * scale }}
-      >
-        {WORDMARK_SUFFIX}
-      </Text>
+      <HarpiaWordmarkLetters
+        height={Math.round(13 * scale)}
+        color={themeVariables["--color-foreground"]}
+      />
       {showStage ? (
         <View
           className="rounded-full bg-subtle px-1.5 py-0.5"

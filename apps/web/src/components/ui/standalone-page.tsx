@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { HarpiaWordmark } from "../HarpiaWordmark";
+import { HarpiaWordmark, HarpiaWordmarkLetters } from "../HarpiaWordmark";
 
 export function StandalonePage({ children }: { readonly children: ReactNode }) {
   return (
@@ -23,9 +23,9 @@ export function StandalonePageHeader({
   return (
     <>
       <div className="flex items-center justify-between gap-3 text-muted-foreground">
-        <span className="flex items-center gap-1.5" role="img" aria-label="Harpia">
+        <span className="flex items-center gap-2" role="img" aria-label="Harpia">
           <HarpiaWordmark className="size-5 shrink-0 text-foreground" aria-hidden />
-          <span className="text-lg font-semibold tracking-tight text-foreground">Harpia</span>
+          <HarpiaWordmarkLetters className="h-3.5 w-auto shrink-0 text-foreground" aria-hidden />
         </span>
         {context ? <span className="text-sm">{context}</span> : null}
       </div>
