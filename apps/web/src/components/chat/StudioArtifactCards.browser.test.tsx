@@ -289,12 +289,18 @@ describe("Studio Artifact Cards (Browser)", () => {
     await expect.element(page.getByText("payments")).toBeVisible();
   });
 
-  it("renders UI Studio workbench with segmented variants, Split, Diff, Theme, State menu, and Lint drawer", async () => {
-    await using _screen = await render(
-      <div className="h-[700px] w-[520px]">
+  it("renders UI Studio workbench with variants, States bar, device frames, live updates, and Lint drawer", async () => {
+    const inlineHtmlByVariantId = {
+      baseline: `<!doctype html><html><body><div id="state-out">base</div><script>window.__harpiaSetState=function(s){document.getElementById("state-out").textContent="base:"+s;};</script></body></html>`,
+      v1: `<!doctype html><html><body><div id="state-out">v1</div><script>window.__harpiaSetState=function(s){document.getElementById("state-out").textContent="v1:"+s;};</script></body></html>`,
+    };
+
+    await using screen = await render(
+      <div className="h-[700px] w-[420px]">
         <StudioUiArtifactCard
           environmentId={"local" as EnvironmentId}
           manifest={sampleUiManifest}
+          inlineHtmlByVariantId={inlineHtmlByVariantId}
           mode="panel"
         />
       </div>,
@@ -303,34 +309,44 @@ describe("Studio Artifact Cards (Browser)", () => {
 
     await expect.element(page.getByRole("button", { name: "Base" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "V1" })).toBeVisible();
+    await expect.element(page.getByText("States")).toBeVisible();
     await expect
       .element(page.getByRole("button", { name: "Split Before and After" }))
-      .toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Highlight changed regions" }))
       .toBeVisible();
 
     // Toggle Lint drawer
     await page.getByRole("button", { name: "Toggle lint report" }).click();
     await expect.element(page.getByText(/Zero anti-slop or craft issues detected/)).toBeVisible();
 
-    // Toggle Dark -> Light (footer reflects active device + mode)
-    await page.getByRole("button", { name: "Toggle preview theme" }).click();
-    await expect.element(page.getByText(/iPhone · 390×844.*light/)).toBeVisible();
-
-    // Switch device frame to Android
+    // Switch device frame to Android and 1080p
     await page.getByRole("button", { name: "Switch device frame" }).click();
     await page.getByRole("menuitem", { name: /Android/ }).click();
-    await expect.element(page.getByText(/Android · 412×915.*light/)).toBeVisible();
+    await expect.element(page.getByText(/Android · 412×915.*dark/)).toBeVisible();
 
-    // Switch to 1080p responsive desktop preset
     await page.getByRole("button", { name: "Switch device frame" }).click();
     await page.getByRole("menuitem", { name: /Full HD 1080p/ }).click();
-    await expect.element(page.getByText(/1080p · 1920×1080.*light/)).toBeVisible();
+    await expect.element(page.getByText(/1080p · 1920×1080.*dark/)).toBeVisible();
 
-    // Open State dropdown and switch to Break UI
-    await page.getByRole("button", { name: "Preview state" }).click();
-    await page.getByRole("menuitem", { name: "Break UI" }).click();
-    await expect.element(page.getByText("Break UI")).toBeVisible();
+    // Switch State chip directly in the States row
+    await page.getByRole("button", { name: "Break UI" }).click();
+    await expect.element(page.getByRole("button", { name: "Break UI" })).toBeVisible();
+
+    // Live revision update to compact viewport switches device to frameless (Clean, not iPhone)
+    await screen.rerender(
+      <div className="h-[700px] w-[420px]">
+        <StudioUiArtifactCard
+          environmentId={"local" as EnvironmentId}
+          manifest={{
+            ...sampleUiManifest,
+            revision: 2,
+            defaultViewport: "compact",
+            states: [{ id: "default", label: "Default" }],
+          }}
+          inlineHtmlByVariantId={inlineHtmlByVariantId}
+          mode="panel"
+        />
+      </div>,
+    );
+    await expect.element(page.getByText(/Clean · 390×844.*dark/)).toBeVisible();
   });
 });

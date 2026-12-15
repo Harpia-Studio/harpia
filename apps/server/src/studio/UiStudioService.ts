@@ -151,6 +151,7 @@ function compileVariantHtml(input: {
   readonly iconSprite: string;
   readonly defaultFixture: unknown;
   readonly defaultTheme: StudioUiThemeMode;
+  readonly defaultStateId: string;
 }): string {
   let html = input.rawHtml;
 
@@ -169,7 +170,8 @@ function compileVariantHtml(input: {
     html = html.replace(/\/\*__UI_SHOW_DATA__\*\/\s*(?:\{\}|\[\]|null)?/, safeJson);
   }
 
-  const themeBoot = `<script>document.documentElement.dataset.harpiaTheme="${input.defaultTheme}";document.documentElement.dataset.theme="${input.defaultTheme}";document.documentElement.classList.add("${input.defaultTheme === "light" ? "app-light" : "app-dark"}","${input.defaultTheme}");</script>`;
+  const safeDefaultState = sanitizeJsonForInlineScript(input.defaultStateId);
+  const themeBoot = `<script>document.documentElement.dataset.harpiaTheme="${input.defaultTheme}";document.documentElement.dataset.theme="${input.defaultTheme}";document.documentElement.dataset.harpiaState=${safeDefaultState};document.documentElement.classList.add("${input.defaultTheme === "light" ? "app-light" : "app-dark"}","${input.defaultTheme}");</script>`;
   const injection = `${themeBoot}${STUDIO_UI_BRIDGE_SCRIPT}`;
   if (/<\/head>/i.test(html)) {
     html = html.replace(/<\/head>/i, `${injection}</head>`);
@@ -506,6 +508,7 @@ const make = Effect.gen(function* () {
         iconSprite: sprite.svgSprite,
         defaultFixture: states[0]?.fixture,
         defaultTheme,
+        defaultStateId: states[0]?.id ?? "default",
       });
       const published = yield* htmlRender
         .publish({

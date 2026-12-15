@@ -91,9 +91,8 @@ window.addEventListener("message",function(ev){
 })();</script><style id="harpia-studio-reset">
 *{scrollbar-width:none !important;}
 *::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important;}
-html{padding:0 !important;margin:0 !important;width:100% !important;height:100% !important;min-height:100% !important;background:transparent !important;overflow-x:clip !important;}
-body{margin:0 !important;padding:0 !important;width:100% !important;min-height:100% !important;display:flex !important;flex-direction:column !important;}
-body > div:first-of-type,body > main:first-of-type,body > section:first-of-type,body > #app,body > #root{flex:1 0 auto !important;min-height:100% !important;max-width:100% !important;}
+html{padding:0 !important;margin:0 !important;width:100%;height:100%;min-height:100%;overflow-x:clip !important;}
+body{margin:0;width:100%;min-height:100%;}
 .harpia-diff-highlight [data-harpia-changed-region="true"],
 .harpia-diff-highlight [data-harpia-changed-region="true"] > *{
   outline:2px solid #d9531e !important;

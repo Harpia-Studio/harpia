@@ -51,9 +51,14 @@ type DeviceFrameKind =
 const STUDIO_RUNTIME_RESET_STYLE = `<style id="harpia-studio-reset">
 *{scrollbar-width:none !important;}
 *::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important;}
-html{padding:0 !important;margin:0 !important;width:100% !important;height:100% !important;min-height:100% !important;background:transparent !important;overflow-x:clip !important;}
-body{margin:0 !important;padding:0 !important;width:100% !important;min-height:100% !important;display:flex !important;flex-direction:column !important;}
-body > div:first-of-type,body > main:first-of-type,body > section:first-of-type,body > #app,body > #root{flex:1 0 auto !important;min-height:100% !important;max-width:100% !important;}
+html{padding:0 !important;margin:0 !important;width:100%;height:100%;min-height:100%;overflow-x:clip !important;}
+body{margin:0;width:100%;min-height:100%;}
+.harpia-diff-highlight [data-harpia-changed-region="true"],
+.harpia-diff-highlight [data-harpia-changed-region="true"] > *{
+  outline:2px solid #d9531e !important;
+  outline-offset:2px !important;
+  box-shadow:0 0 0 4px rgba(217,83,30,0.18) !important;
+}
 </style>`;
 
 const STUDIO_SRCDOC_CACHE = new Map<string, string>();
@@ -268,7 +273,12 @@ window.addEventListener("resize",render);
 
 function normalizeStudioPreviewHtml(html: string): string {
   let out = html;
-  if (!out.includes("*::-webkit-scrollbar")) {
+  if (/<style\s+id=["']harpia-studio-reset["'][^>]*>[\s\S]*?<\/style>/i.test(out)) {
+    out = out.replace(
+      /<style\s+id=["']harpia-studio-reset["'][^>]*>[\s\S]*?<\/style>/i,
+      STUDIO_RUNTIME_RESET_STYLE,
+    );
+  } else {
     out = /<\/head>/i.test(out)
       ? out.replace(/<\/head>/i, `${STUDIO_RUNTIME_RESET_STYLE}</head>`)
       : `${out}${STUDIO_RUNTIME_RESET_STYLE}`;
@@ -367,8 +377,9 @@ const DEVICE_SPECS: Readonly<
 function defaultDeviceForViewport(preset: StudioUiViewportPreset): DeviceFrameKind {
   switch (preset) {
     case "mobile":
-    case "compact":
       return "iphone";
+    case "compact":
+      return "frameless";
     case "tablet":
       return "tablet";
     case "desktop":
@@ -791,15 +802,49 @@ export function StudioUiArtifactCard(props: {
   } = props;
   const isPanel = props.mode !== "inline";
 
-  const [selectedIndex, setSelectedIndex] = useState(
-    manifest.variants.length > 1 && manifest.variants[0]?.isBaseline ? 1 : 0,
-  );
+  const defaultVariantIndex =
+    manifest.variants.length > 1 && manifest.variants[0]?.isBaseline ? 1 : 0;
+  const [selectedIndex, setSelectedIndex] = useState(defaultVariantIndex);
   const [device, setDevice] = useState<DeviceFrameKind>(() =>
     defaultDeviceForViewport(manifest.defaultViewport),
   );
   const theme = manifest.defaultTheme;
   const [stateId, setStateId] = useState(manifest.states[0]?.id ?? "default");
   const [splitMode, setSplitMode] = useState(false);
+  const [prevManifestMeta, setPrevManifestMeta] = useState(() => ({
+    artifactId: manifest.artifactId,
+    revision: manifest.revision,
+    defaultViewport: manifest.defaultViewport,
+  }));
+
+  if (
+    prevManifestMeta.artifactId !== manifest.artifactId ||
+    prevManifestMeta.revision !== manifest.revision
+  ) {
+    const isNewArtifact = prevManifestMeta.artifactId !== manifest.artifactId;
+    const viewportChanged = prevManifestMeta.defaultViewport !== manifest.defaultViewport;
+    setPrevManifestMeta({
+      artifactId: manifest.artifactId,
+      revision: manifest.revision,
+      defaultViewport: manifest.defaultViewport,
+    });
+    if (isNewArtifact) {
+      setSelectedIndex(defaultVariantIndex);
+      setDevice(defaultDeviceForViewport(manifest.defaultViewport));
+      setStateId(manifest.states[0]?.id ?? "default");
+      setSplitMode(false);
+    } else {
+      if (viewportChanged) {
+        setDevice(defaultDeviceForViewport(manifest.defaultViewport));
+      }
+      if (selectedIndex >= manifest.variants.length) {
+        setSelectedIndex(defaultVariantIndex);
+      }
+      if (!manifest.states.some((s) => s.id === stateId)) {
+        setStateId(manifest.states[0]?.id ?? "default");
+      }
+    }
+  }
   const diffHighlight = false;
   const [showLint, setShowLint] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -967,44 +1012,42 @@ export function StudioUiArtifactCard(props: {
 
   const renderVariantsRow = (inDialog: boolean) =>
     hasMultipleVariants || manifest.states.length > 1 ? (
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-muted/20 px-3 pt-2.5 pb-0.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border/60 bg-muted/20 px-3 py-2">
         {/* Left: Versions (Base / V1 / V2) */}
-        <div className="flex items-center gap-1.5">
-          {hasMultipleVariants ? (
-            <div className="inline-flex items-center rounded-md bg-muted/70 p-0.5">
-              {manifest.variants.map((variant, idx) => {
-                const selected = idx === selectedIndex;
-                return (
-                  <button
-                    key={variant.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedIndex(idx);
-                      onActiveVariantChange?.(variant.id);
-                    }}
-                    className={
-                      selected
-                        ? "rounded-sm bg-background px-2 py-0.5 text-2xs font-medium text-foreground shadow-2xs transition-colors"
-                        : "rounded-sm px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:text-foreground"
-                    }
-                  >
-                    {inDialog
-                      ? variant.label
-                      : shortVariantLabel(variant.label, idx, variant.isBaseline, gt`Base`)}
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-        </div>
+        {hasMultipleVariants ? (
+          <div className="inline-flex shrink-0 items-center rounded-md bg-muted/70 p-0.5">
+            {manifest.variants.map((variant, idx) => {
+              const selected = idx === selectedIndex;
+              return (
+                <button
+                  key={variant.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedIndex(idx);
+                    onActiveVariantChange?.(variant.id);
+                  }}
+                  className={
+                    selected
+                      ? "rounded-sm bg-background px-2 py-0.5 text-2xs font-medium text-foreground shadow-2xs transition-colors"
+                      : "rounded-sm px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:text-foreground"
+                  }
+                >
+                  {inDialog
+                    ? variant.label
+                    : shortVariantLabel(variant.label, idx, variant.isBaseline, gt`Base`)}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
 
-        {/* Right: VARIANTS (Default / Empty / Error / Break UI) */}
+        {/* Right: States (Default / Empty / Error / Break UI) */}
         {manifest.states.length > 1 ? (
-          <div className="ml-auto flex items-center gap-1.5 overflow-x-auto">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
             <span className="shrink-0 text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
-              <T>VARIANTS</T>
+              <T>States</T>
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
               {manifest.states.map((state) => {
                 const selected = state.id === stateId;
                 return (
