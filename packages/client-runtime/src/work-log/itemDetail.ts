@@ -18,7 +18,7 @@ import {
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@harpia/shared/toolOutput";
-import { resolveT3McpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
+import { unwrapT3McpToolCall } from "@harpia/shared/harpiaMcpToolPresentation";
 import { replaceThreadLinks, threadLinkCandidates } from "@harpia/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 
@@ -28,12 +28,14 @@ export function threadReadTarget(
   item: OrchestrationV2TurnItem | undefined,
   sourceEnvironmentId: EnvironmentId,
 ) {
-  if (item?.type !== "dynamic_tool" || resolveT3McpToolId(item.toolName) !== "harpia_thread_read") {
+  if (item?.type !== "dynamic_tool") return null;
+  const unwrapped = unwrapT3McpToolCall(item.toolName, item.input);
+  if (unwrapped.toolName !== "harpia_thread_read") {
     return null;
   }
-  const input = isRecord(item.input) ? item.input : undefined;
+  const input = isRecord(unwrapped.input) ? unwrapped.input : undefined;
   const args = isRecord(input?.args) ? input.args : input;
-  const output = compactDynamicToolOutput(item.output, item.toolName);
+  const output = compactDynamicToolOutput(item.output, unwrapped.toolName);
   const returned = output?.isError ? undefined : output?.thread;
   const id = typeof args?.threadId === "string" ? args.threadId.trim() : "";
   const threadId = id ? ThreadId.make(id) : returned ? ThreadId.make(returned.threadId) : null;

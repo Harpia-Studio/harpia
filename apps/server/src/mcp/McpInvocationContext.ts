@@ -178,6 +178,10 @@ export interface McpInvocationScope {
   readonly origin?: string | undefined;
   /** False when the calling thread's project is on no forge T3 reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
+  /** False when Linear has no API key saved on this server; `/mcp` reads it per request. */
+  readonly linearConnected?: boolean;
+  /** False when Harpia Collab has no connection saved on this server; `/mcp` reads it per request. */
+  readonly collabConnected?: boolean;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -287,6 +291,58 @@ export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.forge !== false;
+};
+
+const ISSUE_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "list_issues",
+  "read_issue",
+  "create_issue",
+  "update_issue",
+  "comment_on_issue",
+  "set_issue_state",
+  "link_issue",
+  "link_issues",
+  "unlink_issue",
+  "list_thread_issues",
+]);
+
+/**
+ * Discovery-only filter applied on `tools/list` and `tool_search` (never blocking direct `tools/call`),
+ * so unconfigured integrations and disabled capabilities never bloat context while direct calls still
+ * return actionable Settings recovery errors.
+ */
+export const isToolDiscoverableForScope = (
+  toolName: string,
+  scope: McpInvocationScope | undefined,
+): boolean => {
+  if (scope === undefined) return true;
+  if (toolName.startsWith("linear_")) {
+    return scope.linearConnected !== false && scope.capabilities.has("issues");
+  }
+  if (ISSUE_TOOL_NAMES.has(toolName)) {
+    return scope.capabilities.has("issues");
+  }
+  if (toolName.startsWith("preview_") || toolName.startsWith("t3_preview_")) {
+    return scope.capabilities.has("preview");
+  }
+  if (toolName.startsWith("device_")) {
+    return scope.capabilities.has("device");
+  }
+  if (toolName.startsWith("harpia_collab_")) {
+    return scope.collabConnected !== false;
+  }
+  if (toolName.startsWith("harpia_worktree_")) {
+    return scope.capabilities.has("worktree");
+  }
+  if (
+    toolName.startsWith("pull_request") ||
+    toolName.includes("_pull_request") ||
+    toolName === "ci_logs" ||
+    toolName === "ci_rerun"
+  ) {
+    return scope.capabilities.has("pull-requests");
+  }
+  return true;
 };
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"

@@ -3,7 +3,6 @@ import {
   IssueUnavailableError,
   McpCapabilityUnavailableError,
   OrchestratorMcpFailure,
-  ThreadId,
   TrimmedNonEmptyString,
 } from "@harpia/contracts";
 import * as LinearApi from "@harpia/issue-tracker-linear/server/LinearApi";
@@ -122,7 +121,7 @@ const OkResult = Schema.Struct({ success: Schema.Boolean });
 const LinearGetViewerTool = Tool.make("linear_get_viewer", {
   description:
     "Get the authenticated Linear user, workspace URL key, and all teams available to Harpia's Linear connection.",
-  parameters: Schema.Struct({}),
+  // Omit `parameters` so Tool.make uses Tool.EmptyParams (valid top-level `type: "object"` schema).
   success: Schema.Struct({
     viewer: LinearUserSummary,
     workspace: Schema.String,
@@ -286,7 +285,6 @@ const LinearCreateIssueTool = Tool.make("linear_create_issue", {
     cycleId: Schema.optional(TrimmedNonEmptyString),
     parentId: Schema.optional(TrimmedNonEmptyString),
     linkToThread: Schema.optional(Schema.Boolean),
-    threadId: Schema.optional(ThreadId),
   }),
   success: Schema.Struct({
     identifier: Schema.String,

@@ -1051,12 +1051,12 @@ describe("AcpRegistryAdapterV2", () => {
       assert.deepEqual(copilot.initial.acpMcpServers, [
         { type: "acp", name: "harpia", serverId: "harpia" },
       ]);
-      assert.deepEqual(copilot.initial.mcpServers, stdio("Bearer opened-token", false));
+      assert.deepEqual(copilot.initial.mcpServers, stdio("Bearer opened-token", true));
       assert.deepEqual(
         copilot.loadActivation?.httpMcpServers,
         http("Bearer rotated-token", "deferred"),
       );
-      assert.deepEqual(copilot.loadActivation?.mcpServers, stdio("Bearer rotated-token", false));
+      assert.deepEqual(copilot.loadActivation?.mcpServers, stdio("Bearer rotated-token", true));
       assert.equal(
         copilot.initial.processEnvironment?.HARPIA_THREAD_ID,
         "thread-acp-registry-mcp-transport",

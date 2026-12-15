@@ -39,7 +39,7 @@ import {
   STUDIO_ARTIFACT_TOOL_NAMES,
   type StudioArtifactReference,
 } from "./studioArtifact.ts";
-import { resolveT3McpToolId } from "./harpiaMcpToolPresentation.ts";
+import { resolveT3McpToolId, unwrapT3McpToolCall } from "./harpiaMcpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
@@ -449,11 +449,14 @@ const OPENCODE_CODE_MODE_TOOL_NAME = "execute";
 
 export function htmlRenderFromToolItem(item: {
   readonly toolName: string | null | undefined;
+  readonly input?: unknown;
   readonly output?: unknown;
 }): HtmlRenderReference | undefined {
+  const effectiveTool = unwrapT3McpToolCall(item.toolName, item.input).toolName;
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME
+    effectiveTool !== HTML_RENDER_TOOL_NAME &&
+    !(effectiveTool === "tool_call" && item.input === undefined)
   ) {
     return undefined;
   }
@@ -466,23 +469,12 @@ export function studioArtifactFromToolItem(item: {
   readonly input?: unknown;
   readonly output?: unknown;
 }): StudioArtifactReference | undefined {
-  const resolved = resolveT3McpToolId(item.toolName);
-  const isToolCallProxy =
-    resolved === "tool_call" ||
-    (typeof item.toolName === "string" && /(?:^|[._])tool_call$/i.test(item.toolName));
-  const proxiedName =
-    isToolCallProxy && Predicate.isObject(item.input) && typeof item.input.name === "string"
-      ? resolveT3McpToolId(item.input.name)
-      : null;
-  const effectiveTool = proxiedName ?? resolved;
+  const effectiveTool = unwrapT3McpToolCall(item.toolName, item.input).toolName;
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    !isToolCallProxy &&
+    !(effectiveTool === "tool_call" && item.input === undefined) &&
     (effectiveTool === null || !STUDIO_ARTIFACT_TOOL_NAMES.has(effectiveTool))
   ) {
-    return undefined;
-  }
-  if (isToolCallProxy && proxiedName !== null && !STUDIO_ARTIFACT_TOOL_NAMES.has(proxiedName)) {
     return undefined;
   }
   const output = compactDynamicToolOutput(item.output);
@@ -492,11 +484,14 @@ export function studioArtifactFromToolItem(item: {
 /** The text `send_to_user` showed the user, which clients render as the agent's own words. */
 export function sentMessageFromToolItem(item: {
   readonly toolName: string | null | undefined;
+  readonly input?: unknown;
   readonly output?: unknown;
 }): string | undefined {
+  const effectiveTool = unwrapT3McpToolCall(item.toolName, item.input).toolName;
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME
+    effectiveTool !== SEND_TO_USER_TOOL_NAME &&
+    !(effectiveTool === "tool_call" && item.input === undefined)
   ) {
     return undefined;
   }
@@ -507,9 +502,16 @@ export function sentMessageFromToolItem(item: {
 /** The thread-owned file `preview_recording_stop` stored for the agent. */
 export function previewRecordingIdFromToolItem(item: {
   readonly toolName: string | null | undefined;
+  readonly input?: unknown;
   readonly output?: unknown;
 }): string | undefined {
-  if (resolveT3McpToolId(item.toolName) !== "preview_recording_stop") return undefined;
+  const effectiveTool = unwrapT3McpToolCall(item.toolName, item.input).toolName;
+  if (
+    effectiveTool !== "preview_recording_stop" &&
+    !(effectiveTool === "tool_call" && item.input === undefined)
+  ) {
+    return undefined;
+  }
   const budget: ResultReadBudget = {
     remainingBytes: MAX_PARSED_BYTES,
     remainingNodes: MAX_ENVELOPE_NODES,
@@ -526,21 +528,19 @@ export function previewRecordingIdFromToolItem(item: {
 export function compactT3McpToolOutput(
   toolName: string | null | undefined,
   value: unknown,
+  input?: unknown,
 ): Record<string, unknown> | undefined {
-  const resolved = resolveT3McpToolId(toolName);
-  const isToolCallProxy =
-    resolved === "tool_call" ||
-    (typeof toolName === "string" && /(?:^|[._])tool_call$/i.test(toolName));
-  if (resolved === null && !isToolCallProxy) return undefined;
-  const compact = compactDynamicToolOutput(value, resolved ?? undefined);
-  if (isToolCallProxy && resolved === null) {
-    if (compact?.[STUDIO_ARTIFACT_OUTPUT_KEY] === undefined && compact?.htmlRender === undefined) {
-      return undefined;
-    }
-    return { ...compact };
-  }
-  if (resolved === "preview_recording_stop" && !compact?.isError) {
-    const recordingId = previewRecordingIdFromToolItem({ toolName: resolved, output: value });
+  const effectiveTool =
+    input !== undefined
+      ? unwrapT3McpToolCall(toolName, input).toolName
+      : resolveT3McpToolId(toolName);
+  if (effectiveTool === null) return undefined;
+  const compact = compactDynamicToolOutput(value, effectiveTool);
+  if (effectiveTool === "preview_recording_stop" && !compact?.isError) {
+    const recordingId = previewRecordingIdFromToolItem({
+      toolName: "preview_recording_stop",
+      output: value,
+    });
     if (recordingId !== undefined) {
       return { ...compact, id: recordingId };
     }

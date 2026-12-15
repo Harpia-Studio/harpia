@@ -248,6 +248,7 @@ export function cursorMcpServers(
       url: session.endpoint,
       headers: {
         Authorization: session.authorizationHeader,
+        [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy",
       },
     },
   };
@@ -1144,6 +1145,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly orchestration: boolean;
           readonly device: boolean;
           readonly browser: boolean;
+          readonly deferredProxy: boolean;
           readonly backgroundWait: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
@@ -2578,6 +2580,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   orchestration: false,
                   device: false,
                   browser: false,
+                  deferredProxy: false,
                   backgroundWait: false,
                   runtime: undefined,
                 });
@@ -2982,6 +2985,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             readonly orchestration: boolean;
             readonly device: boolean;
             readonly browser: boolean;
+            readonly deferredProxy: boolean;
             readonly backgroundWait: boolean;
             readonly runtime: string | undefined;
           },
@@ -3002,11 +3006,13 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               resolveExtractedTextPath: host.resolveExtractedTextPath,
             }),
             hasT3Mcp: mcpServers !== undefined,
+            deferredProxy: mcpServers !== undefined,
             hasDeviceTools,
             hasBrowserTools,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
+            deferredProxyInstructionsDelivered: delivered.deferredProxy,
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
             providerInstructionsDelivered: delivered.backgroundWait,
           });
@@ -3099,6 +3105,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     orchestration: turnInput.nativeThreadHasTurns ?? turnInput.runOrdinal > 1,
                     device: false,
                     browser: false,
+                    deferredProxy: false,
                     backgroundWait: false,
                     runtime: undefined,
                   };
@@ -3260,6 +3267,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
                 device: !compacted && hasDeviceTools,
                 browser: !compacted && hasBrowserTools,
+                deferredProxy: !compacted && (delivered.deferredProxy || mcpServers !== undefined),
                 backgroundWait:
                   !compacted && (delivered.backgroundWait || mcpServers !== undefined),
                 runtime: compacted ? undefined : delivered.runtime,
@@ -3817,6 +3825,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     orchestration: false,
                     device: false,
                     browser: false,
+                    deferredProxy: false,
                     backgroundWait: false,
                     runtime: undefined,
                   }),

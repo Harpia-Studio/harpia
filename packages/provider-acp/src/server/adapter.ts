@@ -1250,7 +1250,7 @@ interface AcpMcpContext {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly endpoint?: string;
   readonly authorization?: string;
-  /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
+  /** Degrades `"deferred"` to `"deferred-proxy"` on stdio and MCP-over-ACP bridges. */
   readonly bridgeToolExposure?: McpProviderSession.McpToolExposureMode;
 }
 
@@ -1340,7 +1340,8 @@ export function acpMcpContext(
     return { servers: [], acpServers: [], httpServers: [] };
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
-  const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
+  // Bridges cannot reliably relay mid-session `notifications/tools/list_changed`, so degrade `"deferred"` to `"deferred-proxy"` instead of dumping all tools.
+  const bridgeToolExposure = exposure === undefined ? undefined : "deferred-proxy";
   // Both lists carry them: an agent that takes T3's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
   const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
@@ -6956,11 +6957,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* mcpSessions.takeHtmlRender(
                     context.input.threadId,
                     input,
-                    htmlRenderFromToolItem({ toolName, output }),
+                    htmlRenderFromToolItem({ toolName, input, output }),
                   );
                 }
               } else if (callInputKey !== undefined) {
-                const reportedError = compactT3McpToolOutput(resolvedT3Tool, output);
+                const reportedError = compactT3McpToolOutput(toolName, output, input);
                 context.blockedInputRecoveryKeys.add(callInputKey);
                 // Only drain when the failed call reported an explicit output to match;
                 // a bare failure without output must not consume a sibling's cached record.
@@ -6981,10 +6982,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
             }
             if (status === "completed" && isHtmlRender && !isError) {
-              const reportedPage = htmlRenderFromToolItem({ toolName, output });
+              const reportedPage = htmlRenderFromToolItem({ toolName, input, output });
               // Antigravity replaces MCP results with summaries, including on repeated completions.
               const previousPage = htmlRenderFromToolItem({
                 toolName,
+                input,
                 output: acpMcpToolCallOutput(previous?.data.rawOutput ?? previous?.data.content),
               });
               const page = reportedPage
@@ -7005,7 +7007,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               callInputKey !== undefined &&
               !isError
             ) {
-              const reportedOutput = compactT3McpToolOutput(resolvedT3Tool, output);
+              const reportedOutput = compactT3McpToolOutput(toolName, output, input);
               // ACP runtimes may omit or summarize MCP results, including across repeated or
               // interleaved in_progress updates. Claims are keyed by (callId, tool, inputHash).
               const claimedOutput = context.claimedToolResults.get(callInputKey);
@@ -11788,7 +11790,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           sessionId: string,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-          const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
+          const sessionSetup = yield* Ref.get(activeSessionSetup);
+          const baseToolExposure = mcpToolExposureMode(flavor.deferMcpTools);
+          const mcpCapabilities = sessionSetup?.initializeResult.agentCapabilities?.mcpCapabilities;
+          const usesHttpMcp =
+            flavor.mcpOverHttp === true &&
+            mcpCapabilities?.acp !== true &&
+            mcpCapabilities?.http === true;
+          const toolExposure =
+            baseToolExposure === "deferred" && !usesHttpMcp ? "deferred-proxy" : baseToolExposure;
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasT3Mcp: mcpSession !== undefined,
@@ -11835,7 +11845,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? {}
               : { previousState: previousInstructionState }),
           });
-          const sessionSetup = yield* Ref.get(activeSessionSetup);
           const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: flavor.runtimeHarness ?? driver,

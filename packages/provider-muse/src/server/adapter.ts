@@ -43,7 +43,10 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
 import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
-import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@harpia/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T3_CODE_DEFERRED_PROXY_INSTRUCTIONS,
+} from "@harpia/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@harpia/provider-core/server/runtimeInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
@@ -1972,7 +1975,10 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                     transport: "streamableHttp",
                     mode: "optional",
                     url: mcpSession.endpoint,
-                    headers: { Authorization: mcpSession.authorizationHeader },
+                    headers: {
+                      Authorization: mcpSession.authorizationHeader,
+                      [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy",
+                    },
                   },
                 },
               }
@@ -2230,7 +2236,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                         reasoningEffort: effort,
                         runtimePolicy: turnInput.runtimePolicy,
                       }) +
-                      (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
+                      (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
+                      (hasT3Mcp ? `\n${T3_CODE_DEFERRED_PROXY_INSTRUCTIONS}\n` : ""),
                   },
                   ...parts,
                 ],

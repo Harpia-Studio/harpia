@@ -63,6 +63,7 @@ import * as Stream from "effect/Stream";
 import { brokenVersionDetail } from "@harpia/provider-core/server/compatibility";
 import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
 import { mcpToolPresentation } from "@harpia/provider-core/server/mcpToolPresentation";
+import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@harpia/provider-core/server/ProviderEventLoggers";
 import {
@@ -1326,6 +1327,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           hasT3Mcp,
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("preview") === true,
+          hasT3Mcp,
         );
         if (hasT3Mcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
@@ -1334,7 +1336,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               config: {
                 type: "remote",
                 url: mcpSession.endpoint,
-                headers: { Authorization: mcpSession.authorizationHeader },
+                headers: {
+                  Authorization: mcpSession.authorizationHeader,
+                  [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy",
+                },
                 oauth: false,
               },
             }),

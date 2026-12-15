@@ -119,8 +119,16 @@ function tool(
   return { displayName, labels, icon, summaryAction };
 }
 
-// Codex registers "harpia-direct" for Harpia tools kept out of Code Mode.
-const T3_MCP_SERVER_ALIASES = new Set(["harpia", "harpia-direct", "harpia_direct"]);
+// Codex registers "harpia-direct" for Harpia tools kept out of Code Mode; Pi and persisted threads also use "t3-code".
+const T3_MCP_SERVER_ALIASES = new Set([
+  "harpia",
+  "harpia-direct",
+  "harpia_direct",
+  "t3-code",
+  "t3_code",
+]);
+
+const BARE_AMBIGUOUS_T3_TOOLS = new Set(["tool_search", "tool_call"]);
 
 // `server: null` removes the server, so that call reads as a removal.
 const MCP_SERVER_REMOVE = tool(
@@ -183,14 +191,88 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   list_issues: tool(["List", "Listing", "Listed", "issues"], "list-issues"),
   read_issue: tool(["Read", "Reading", "Read", "an issue"], "read-issue"),
   create_issue: tool(["File", "Filing", "Filed", "an issue"], "create-issue"),
+  update_issue: tool(["Update", "Updating", "Updated", "an issue"], "set-issue-state"),
   comment_on_issue: tool(
     ["Comment on", "Commenting on", "Commented on", "an issue"],
     "comment-issue",
   ),
   set_issue_state: tool(["Change", "Changing", "Changed", "an issue's state"], "set-issue-state"),
   link_issue: tool(["Link", "Linking", "Linked", "an issue"], "link-issue"),
+  link_issues: tool(["Link", "Linking", "Linked", "issues"], "link-issue"),
   unlink_issue: tool(["Unlink", "Unlinking", "Unlinked", "an issue"], "unlink-issue"),
   list_thread_issues: tool(["Check", "Checking", "Checked", "linked issues"], "list-thread-issues"),
+  linear_get_viewer: tool(["Read", "Reading", "Read", "Linear viewer"], "list-issues"),
+  linear_list_issues: tool(["List", "Listing", "Listed", "Linear issues"], "list-issues"),
+  linear_get_issue: tool(["Read", "Reading", "Read", "a Linear issue"], "read-issue"),
+  linear_create_issue: tool(["Create", "Creating", "Created", "a Linear issue"], "create-issue"),
+  linear_update_issue: tool(["Update", "Updating", "Updated", "a Linear issue"], "set-issue-state"),
+  linear_archive_issue: tool(
+    ["Archive", "Archiving", "Archived", "a Linear issue"],
+    "set-issue-state",
+  ),
+  linear_delete_issue: tool(["Delete", "Deleting", "Deleted", "a Linear issue"], "set-issue-state"),
+  linear_create_comment: tool(
+    ["Comment on", "Commenting on", "Commented on", "a Linear issue"],
+    "comment-issue",
+  ),
+  linear_update_comment: tool(
+    ["Update", "Updating", "Updated", "a Linear comment"],
+    "comment-issue",
+  ),
+  linear_delete_comment: tool(
+    ["Delete", "Deleting", "Deleted", "a Linear comment"],
+    "comment-issue",
+  ),
+  linear_add_reaction: tool(["React to", "Reacting to", "Reacted to", "Linear"], "comment-issue"),
+  linear_remove_reaction: tool(
+    ["Remove reaction on", "Removing reaction on", "Removed reaction on", "Linear"],
+    "comment-issue",
+  ),
+  linear_create_relation: tool(["Link", "Linking", "Linked", "Linear issues"], "link-issue"),
+  linear_delete_relation: tool(
+    ["Unlink", "Unlinking", "Unlinked", "Linear issues"],
+    "unlink-issue",
+  ),
+  linear_create_attachment: tool(
+    ["Attach link to", "Attaching link to", "Attached link to", "a Linear issue"],
+    "comment-issue",
+  ),
+  linear_delete_attachment: tool(
+    [
+      "Remove attachment from",
+      "Removing attachment from",
+      "Removed attachment from",
+      "a Linear issue",
+    ],
+    "comment-issue",
+  ),
+  linear_list_team_metadata: tool(
+    ["Read", "Reading", "Read", "Linear team metadata"],
+    "list-issues",
+  ),
+  linear_create_label: tool(["Create", "Creating", "Created", "a Linear label"], "create-issue"),
+  linear_list_projects: tool(["List", "Listing", "Listed", "Linear projects"], "list-issues"),
+  linear_get_project: tool(["Read", "Reading", "Read", "a Linear project"], "read-issue"),
+  linear_create_project: tool(
+    ["Create", "Creating", "Created", "a Linear project"],
+    "create-issue",
+  ),
+  linear_update_project: tool(
+    ["Update", "Updating", "Updated", "a Linear project"],
+    "set-issue-state",
+  ),
+  linear_list_cycles: tool(["List", "Listing", "Listed", "Linear cycles"], "list-issues"),
+  linear_list_users: tool(["List", "Listing", "Listed", "Linear users"], "list-issues"),
+  linear_list_documents: tool(["List", "Listing", "Listed", "Linear documents"], "list-issues"),
+  linear_get_document: tool(["Read", "Reading", "Read", "a Linear document"], "read-issue"),
+  linear_create_document: tool(
+    ["Create", "Creating", "Created", "a Linear document"],
+    "create-issue",
+  ),
+  linear_update_document: tool(
+    ["Update", "Updating", "Updated", "a Linear document"],
+    "set-issue-state",
+  ),
   pull_request_read: tool(["Read", "Reading", "Read", "a pull request"], "read-pr", "pull-request"),
   pull_request_list: tool(
     ["List", "Listing", "Listed", "pull requests"],
@@ -541,6 +623,20 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   studio_db_diagram: tool(["Render", "Rendering", "Rendered", "a database diagram"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+  harpia_collab_list_threads: tool(["List", "Listing", "Listed", "Collab threads"], "thread-list"),
+  harpia_collab_publish: tool(
+    ["Publish", "Publishing", "Published", "a Studio revision to Collab"],
+    "html-render",
+  ),
+  harpia_collab_get_feedback: tool(["Read", "Reading", "Read", "Collab feedback"], "thread-read"),
+  harpia_thread_force_stop: tool(
+    ["Force stop", "Force stopping", "Force stopped", "a thread"],
+    "thread-interrupt",
+  ),
+  harpia_thread_group: tool(["Group", "Grouping", "Grouped", "threads"], "thread-organize"),
+  t3_feedback: tool(["Submit", "Submitting", "Submitted", "feedback"], "environment-update"),
+  tool_search: tool(["Search", "Searching", "Searched", "Harpia tools"], "capabilities"),
+  tool_call: tool(["Run", "Running", "Ran", "a Harpia tool"], "capabilities"),
 };
 
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));
@@ -578,20 +674,22 @@ function parseT3McpToolName(value: string): string | null {
       : null;
   }
 
-  const namespaceMatch = /^(?<server>harpia[-_]direct|harpia)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
-    label,
-  );
+  const namespaceMatch =
+    /^(?<server>harpia[-_]direct|harpia|t3[-_]code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(label);
   if (namespaceMatch?.groups) {
     return namespaceMatch.groups.tool ?? null;
   }
 
-  if (Object.hasOwn(T3_MCP_TOOLS, label)) return label;
+  // Never match bare unqualified `tool_search` or `tool_call` (e.g. Pi's built-in `tool_search`).
+  if (!BARE_AMBIGUOUS_T3_TOOLS.has(label) && Object.hasOwn(T3_MCP_TOOLS, label)) return label;
 
-  const prefixed = /^(?:mcp[-_]{1,2})?harpia(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
-  const candidate = prefixed?.groups?.tool ?? label;
-  if (Object.hasOwn(T3_MCP_TOOLS, candidate)) return candidate;
+  const prefixed = /^(?:mcp[-_]{1,2})?(?:harpia|t3[-_]code)(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(
+    label,
+  );
+  const candidate = prefixed?.groups?.tool;
+  if (candidate !== undefined && Object.hasOwn(T3_MCP_TOOLS, candidate)) return candidate;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
-  if (!/^harpia-/i.test(label)) return null;
+  if (!/^(?:harpia|t3-code)-/i.test(label)) return null;
   let longest: string | null = null;
   for (const tool of Object.keys(T3_MCP_TOOLS)) {
     if (label.endsWith(`_${tool}`) && tool.length > (longest?.length ?? 0)) longest = tool;
@@ -606,8 +704,53 @@ export function resolveT3McpToolId(toolName: string | null | undefined): string 
 
 type SummaryInput = Readonly<Record<string, unknown>>;
 
-const asSummaryInput = (input: unknown): SummaryInput | undefined =>
-  typeof input === "object" && input !== null ? (input as SummaryInput) : undefined;
+const asSummaryInput = (input: unknown): SummaryInput | undefined => {
+  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+    return input as SummaryInput;
+  }
+  if (typeof input === "string") {
+    const trimmed = input.trim();
+    if (!trimmed.startsWith("{")) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+        ? (parsed as SummaryInput)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+};
+
+/**
+ * Unwraps deferred-proxy `tool_call({ name, arguments })` invocations to the underlying Harpia tool
+ * name and parsed argument object so Cursor, OpenCode, and Muse share identical presentation and
+ * output-extraction behavior with ACP.
+ */
+export function unwrapT3McpToolCall(
+  toolName: string | null | undefined,
+  input?: unknown,
+): { readonly toolName: string | null; readonly input: unknown } {
+  const name = toolName == null ? null : resolveT3McpToolId(toolName);
+  if (name !== "tool_call") return { toolName: name, input };
+  const outer = asSummaryInput(input);
+  const fields =
+    outer !== undefined && asSummaryInput(outer.args) !== undefined
+      ? asSummaryInput(outer.args)
+      : outer;
+  if (typeof fields?.name !== "string") return { toolName: name, input };
+  const rawTarget = fields.name.trim();
+  const target =
+    resolveT3McpToolId(rawTarget) ?? (Object.hasOwn(T3_MCP_TOOLS, rawTarget) ? rawTarget : null);
+  if (target === null || target === "tool_call" || target === "tool_search") {
+    return { toolName: name, input };
+  }
+  return {
+    toolName: target,
+    input: asSummaryInput(fields.arguments) ?? {},
+  };
+}
 
 /** Action tools present each call as the single-purpose tool its action replaced. */
 const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefined>> = {
@@ -627,9 +770,10 @@ export function resolveT3McpToolDefinition(
   toolName: string | null | undefined,
   input?: unknown,
 ): T3McpToolDefinition | null {
-  const name = toolName == null ? null : resolveT3McpToolName(toolName);
+  const unwrapped = unwrapT3McpToolCall(toolName, input);
+  const name = unwrapped.toolName;
   if (name === null || !Object.hasOwn(T3_MCP_TOOLS, name)) return null;
-  const fields = asSummaryInput(input);
+  const fields = asSummaryInput(unwrapped.input);
   if (name === "pull_request_list") {
     const query = fields?.query ?? asSummaryInput(fields?.args)?.query;
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
@@ -658,8 +802,9 @@ export function resolveT3McpSummaryAction(
 ): T3McpToolSummaryAction | null {
   const definition = resolveT3McpToolDefinition(toolName, input);
   if (definition === null) return null;
-  const summarize = ACTION_SUMMARIES[resolveT3McpToolName(toolName!) ?? ""];
-  const fields = asSummaryInput(input);
+  const unwrapped = unwrapT3McpToolCall(toolName, input);
+  const summarize = unwrapped.toolName === null ? undefined : ACTION_SUMMARIES[unwrapped.toolName];
+  const fields = asSummaryInput(unwrapped.input);
   return (fields && summarize?.(fields)) ?? definition.summaryAction;
 }
 

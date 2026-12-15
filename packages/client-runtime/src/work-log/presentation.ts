@@ -13,6 +13,7 @@ import type { ToolCallVisibility } from "@harpia/contracts/settings";
 import {
   resolveT3McpSummaryAction,
   resolveT3McpToolDefinition,
+  unwrapT3McpToolCall,
   type T3McpToolDefinition,
   type T3McpToolSummaryAction,
 } from "@harpia/shared/harpiaMcpToolPresentation";
@@ -191,6 +192,7 @@ function resolveT3McpToolPresentation(
   status: string | undefined,
   data: unknown,
   resolve: M,
+  unwrappedInput?: unknown,
 ) {
   if (!definition) return null;
   const detail = definition.labels[3];
@@ -205,7 +207,10 @@ function resolveT3McpToolPresentation(
       : undefined;
   const payload = asRecord(data);
   const input =
-    asRecord(payload?.arguments) ?? asRecord(payload?.input) ?? asRecord(payload?.rawInput);
+    asRecord(unwrappedInput) ??
+    asRecord(payload?.arguments) ??
+    asRecord(payload?.input) ??
+    asRecord(payload?.rawInput);
   const urlTarget =
     typeof input?.url === "string" ? sourceControlClients.parseChangeRequestUrl(input.url) : null;
   const number = urlTarget?.link.number ?? input?.number;
@@ -307,10 +312,10 @@ export function resolveWorkEntryToolPresentation(
   fallbackStatus?: "inProgress" | "completed",
   resolve: M = mFallback,
 ) {
-  const definition = resolveT3McpToolDefinition(
-    workEntryToolName(entry),
-    workEntryToolInput(entry),
-  );
+  const rawToolName = workEntryToolName(entry);
+  const rawToolInput = workEntryToolInput(entry);
+  const unwrappedInput = unwrapT3McpToolCall(rawToolName, rawToolInput).input;
+  const definition = resolveT3McpToolDefinition(rawToolName, rawToolInput);
   const output = workEntryToolOutput(entry);
   const failed = definition !== null && t3ToolResultIndicatesFailure(output);
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
@@ -319,13 +324,18 @@ export function resolveWorkEntryToolPresentation(
     failed ? "failed" : status,
     entry.toolData,
     resolve,
+    unwrappedInput,
   );
   if (definition === null || presentation === null || failed || status !== "completed") {
     return presentation;
   }
   const outcomeLabel = t3ToolOutcomeLabel(
     definition.summaryAction,
-    { input: workEntryToolInput(entry), output, outcome: "completed" },
+    {
+      input: unwrappedInput,
+      output,
+      outcome: "completed",
+    },
     resolve,
   );
   return outcomeLabel === undefined ? presentation : { ...presentation, displayName: outcomeLabel };
@@ -773,7 +783,7 @@ function joinClauses(items: ReadonlyArray<string>, resolve: M): string {
 
 function harpiaToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
   return {
-    input: workEntryToolInput(entry),
+    input: unwrapT3McpToolCall(workEntryToolName(entry), workEntryToolInput(entry)).input,
     output: workEntryToolOutput(entry),
     outcome:
       entry.toolLifecycleStatus === "failed" ||
@@ -872,10 +882,7 @@ export function summarizeToolGroup(
   >();
   const sources = new Map<string, ToolActivitySource>();
   for (const entry of entries) {
-    const t3Action = resolveT3McpSummaryAction(
-      workEntryToolName(entry),
-      harpiaToolSummaryCall(entry).input,
-    );
+    const t3Action = resolveT3McpSummaryAction(workEntryToolName(entry), workEntryToolInput(entry));
     if (entry.toolSource && t3Action === null) {
       sources.set(entry.toolSource.key, entry.toolSource);
       continue;

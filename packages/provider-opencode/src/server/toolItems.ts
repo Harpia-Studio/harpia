@@ -147,6 +147,23 @@ export function openCodeCommandFailed(toolName: string, completedMetadata: unkno
   );
 }
 
+function parseCodeModeProxyArguments(value: unknown): Record<string, unknown> {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
 function openCodeCodeModeToolCalls(
   completedMetadata: unknown,
   mcpServerName: string,
@@ -158,12 +175,19 @@ function openCodeCodeModeToolCalls(
   return toolCalls.flatMap((call: unknown, index) => {
     if (typeof call !== "object" || call === null) return [];
     const { tool, status, input } = call as Record<string, unknown>;
-    return tool === `${mcpServerName}.${toolName}` &&
-      status === "completed" &&
-      typeof input === "object" &&
-      input !== null
-      ? [{ index, input: input as Record<string, unknown> }]
-      : [];
+    if (status !== "completed" || typeof input !== "object" || input === null) return [];
+    const inputRecord = input as Record<string, unknown>;
+    if (tool === `${mcpServerName}.${toolName}`) {
+      return [{ index, input: inputRecord }];
+    }
+    if (
+      tool === `${mcpServerName}.tool_call` &&
+      typeof inputRecord.name === "string" &&
+      inputRecord.name.trim() === toolName
+    ) {
+      return [{ index, input: parseCodeModeProxyArguments(inputRecord.arguments) }];
+    }
+    return [];
   });
 }
 

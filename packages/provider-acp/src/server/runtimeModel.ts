@@ -1133,14 +1133,16 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
   return undefined;
 }
 
+const T3_MCP_SERVER_PATTERN = /^(?:harpia|t3[-_ ]?code)$/i;
+
 // Known T3 inventory gates matches, so server-name separators can stay loose. Kiro titles "@harpia/<tool>".
 const T3_MCP_TITLE_CALL =
-  /^(?:@|mcp[-_]{1,2})?t3[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
+  /^(?:@|mcp[-_]{1,2})?(?:harpia|t3[-_ ]?code)[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
 const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
 
 const T3_MCP_TITLE_SUFFIX_CALL =
-  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(t3[-_ ]?code MCP Server\)(?::|$)|[-_.]t3[-_ ]?code$)/i;
+  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \((?:harpia|t3[-_ ]?code) MCP Server\)(?::|$)|[-_.](?:harpia|t3[-_ ]?code)$)/i;
 
 /**
  * glm and Kimi use bare names. Kimi appends streamed JSON arguments. Require a
@@ -1158,7 +1160,7 @@ function unwrapT3ToolCallProxy(
   identity: AcpMcpToolCallIdentity,
   rawInput: Record<string, unknown> | undefined,
 ): AcpMcpToolCallIdentity {
-  if (!/^t3[-_ ]?code$/i.test(identity.server) || identity.tool !== T3_MCP_TOOL_CALL_PROXY) {
+  if (!T3_MCP_SERVER_PATTERN.test(identity.server) || identity.tool !== T3_MCP_TOOL_CALL_PROXY) {
     return identity;
   }
   // Native MCP wrappers pass `{ name, arguments }` directly; `is_mcp_tool_call` nests them under `arguments`.
@@ -1178,7 +1180,17 @@ function unwrapT3ToolCallProxy(
   ) {
     return identity;
   }
-  const delegatedInput = isRecord(innerRaw?.arguments) ? innerRaw.arguments : {};
+  let delegatedInput: Record<string, unknown> = {};
+  if (isRecord(innerRaw?.arguments)) {
+    delegatedInput = innerRaw.arguments;
+  } else if (typeof innerRaw?.arguments === "string") {
+    try {
+      const parsed: unknown = JSON.parse(innerRaw.arguments);
+      if (isRecord(parsed)) delegatedInput = parsed;
+    } catch {
+      delegatedInput = {};
+    }
+  }
   return {
     server: "harpia",
     tool: delegated,
@@ -1221,7 +1233,10 @@ export function extractMcpToolCallIdentity(
     kiroToolId.startsWith(`${kiroServer}::`) &&
     kiroToolId.length > kiroServer.length + 2
   ) {
-    return { server: kiroServer, tool: kiroToolId.slice(kiroServer.length + 2) };
+    return unwrapT3ToolCallProxy(
+      { server: kiroServer, tool: kiroToolId.slice(kiroServer.length + 2) },
+      rawInput,
+    );
   }
   const claudeCode = isRecord(meta?.claudeCode) ? meta.claudeCode : undefined;
   const gooseToolCall = isRecord(meta?.goose)
@@ -1231,7 +1246,7 @@ export function extractMcpToolCallIdentity(
     : undefined;
   const metaServerId = typeof meta?.serverId === "string" ? meta.serverId.trim() : "";
   const metaToolName = typeof meta?.toolName === "string" ? meta.toolName.trim() : "";
-  if (/^t3[-_ ]?code$/i.test(metaServerId) && metaToolName.length > 0) {
+  if (T3_MCP_SERVER_PATTERN.test(metaServerId) && metaToolName.length > 0) {
     if (
       metaToolName === T3_MCP_TOOL_CALL_PROXY ||
       metaToolName.endsWith(`_${T3_MCP_TOOL_CALL_PROXY}`) ||
@@ -1254,8 +1269,8 @@ export function extractMcpToolCallIdentity(
   const gooseExtension =
     typeof gooseToolCall?.extensionName === "string" ? gooseToolCall.extensionName.trim() : "";
   const assertsForeignOrigin =
-    (metaServerId.length > 0 && !/^t3[-_ ]?code$/i.test(metaServerId)) ||
-    (gooseExtension.length > 0 && !/^t3[-_ ]?code$/i.test(gooseExtension));
+    (metaServerId.length > 0 && !T3_MCP_SERVER_PATTERN.test(metaServerId)) ||
+    (gooseExtension.length > 0 && !T3_MCP_SERVER_PATTERN.test(gooseExtension));
   // goose metadata also tags built-ins; retain their command/file projections instead of classifying as MCP.
   if (assertsForeignOrigin) {
     if (metaServerId.length === 0 || metaToolName.length === 0) return undefined;
@@ -1272,7 +1287,10 @@ export function extractMcpToolCallIdentity(
     const deviceTool = T3_MCP_TITLE_CALL.exec(devicePath.slice("xd://".length))?.groups?.tool;
     if (deviceTool !== undefined && T3_MCP_TOOL_NAMES.has(deviceTool)) {
       const input = acpMcpFallbackInput(rawInput.content);
-      return { server: "harpia", tool: deviceTool, ...(input === undefined ? {} : { input }) };
+      return unwrapT3ToolCallProxy(
+        { server: "harpia", tool: deviceTool, ...(input === undefined ? {} : { input }) },
+        input,
+      );
     }
   }
   // Agents may expose MCP tools as shell commands named after the tool (`mcp__t3_code_<tool> args`);
@@ -1281,7 +1299,11 @@ export function extractMcpToolCallIdentity(
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
     const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
     if (commandTool !== undefined && T3_MCP_TOOL_NAMES.has(commandTool)) {
-      return { server: "harpia", tool: commandTool };
+      const input = acpMcpFallbackInput(commandCall.args);
+      return unwrapT3ToolCallProxy(
+        { server: "harpia", tool: commandTool, ...(input === undefined ? {} : { input }) },
+        input ?? rawInput,
+      );
     }
   }
   const candidates = [
@@ -1298,12 +1320,12 @@ export function extractMcpToolCallIdentity(
     if (
       qualified?.[1] &&
       qualified[2] &&
-      /^editor_t3_?code_[0-9a-f]{8}$/.test(qualified[1]) &&
+      /^editor_(?:harpia|t3_?code)_[0-9a-f]{8}$/.test(qualified[1]) &&
       T3_MCP_TOOL_NAMES.has(qualified[2])
     ) {
-      return { server: "harpia", tool: qualified[2] };
+      return unwrapT3ToolCallProxy({ server: "harpia", tool: qualified[2] }, rawInput);
     }
-    if (qualified?.[1] && qualified[2] && !/^t3[-_ ]?code$/i.test(qualified[1]))
+    if (qualified?.[1] && qualified[2] && !T3_MCP_SERVER_PATTERN.test(qualified[1]))
       return { server: qualified[1], tool: qualified[2] };
     const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
     const qualifiedMatch = T3_MCP_TITLE_CALL.exec(name) ?? T3_MCP_TITLE_SUFFIX_CALL.exec(name);
@@ -1312,7 +1334,12 @@ export function extractMcpToolCallIdentity(
     }
     const match = qualifiedMatch ?? T3_MCP_BARE_TITLE_CALL.exec(name);
     const candidateTool = match?.groups?.tool;
-    if (candidateTool !== undefined && T3_MCP_TOOL_NAMES.has(candidateTool)) {
+    if (
+      candidateTool !== undefined &&
+      T3_MCP_TOOL_NAMES.has(candidateTool) &&
+      (qualifiedMatch !== null ||
+        (candidateTool !== T3_MCP_TOOL_CALL_PROXY && candidateTool !== "tool_search"))
+    ) {
       return { server: "harpia", tool: candidateTool };
     }
   }

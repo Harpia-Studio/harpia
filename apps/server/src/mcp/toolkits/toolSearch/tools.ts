@@ -7,8 +7,23 @@ import * as McpToolExposure from "../../McpToolExposure.ts";
 
 const ToolSearchTool = Tool.make(McpToolExposure.TOOL_SEARCH, {
   description:
-    "Find Harpia tools you do not have yet. If tool_call is available, pass it the returned tool's name and your arguments. Otherwise search loads the tools so you can call them by name. Search by name or purpose: threads (harpia_thread_*), projects (harpia_project_*), worktrees, preview_* browser, device_*, html_preview/html_render, UI Studio and DB diagrams (studio_ui_*, studio_db_*), Collab review (harpia_collab_*), schedule_task, pull requests and guides, attachments, request_secret, environment links. Exact names work too.",
-  parameters: Schema.Struct({ query: Schema.String.check(Schema.isMaxLength(500)) }),
+    "Discover Harpia tools on demand (progressive disclosure). Pass query to search by intent/keyword, category (linear, issues, pull_requests, threads, projects, worktrees, browser, device, studio, collab, vault, orchestrator, files, environment) to browse a domain, names to fetch exact schemas for specific tools (e.g. from moreMatches), or empty query/'catalog' to list active tool categories. Call returned tools via tool_call (when available) or directly by name.",
+  parameters: Schema.Struct({
+    query: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+    category: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(64)).annotate({
+        description:
+          "Optional domain filter (e.g. linear, issues, pull_requests, browser, device, studio, vault, threads).",
+      }),
+    ),
+    names: Schema.optional(
+      Schema.Array(Schema.String.check(Schema.isMaxLength(128)))
+        .check(Schema.isMaxLength(12))
+        .annotate({
+          description: "Exact tool names to inspect schemas for directly.",
+        }),
+    ),
+  }),
   success: Schema.Struct({
     tools: Schema.Array(
       Schema.Struct({
@@ -16,6 +31,23 @@ const ToolSearchTool = Tool.make(McpToolExposure.TOOL_SEARCH, {
         description: Schema.String,
         inputSchema: Schema.optional(Schema.Unknown),
       }),
+    ),
+    moreMatches: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          description: Schema.String,
+        }),
+      ),
+    ),
+    categories: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          category: Schema.String,
+          count: Schema.Number,
+          sample: Schema.Array(Schema.String),
+        }),
+      ),
     ),
   }),
   failure: OrchestratorMcpFailure,

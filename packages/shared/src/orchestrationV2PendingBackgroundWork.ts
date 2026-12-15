@@ -10,7 +10,7 @@ import type {
 import { isOrchestrationV2WorkActive } from "@harpia/contracts";
 import * as Predicate from "effect/Predicate";
 
-import { resolveT3McpToolId } from "./harpiaMcpToolPresentation.ts";
+import { unwrapT3McpToolCall } from "./harpiaMcpToolPresentation.ts";
 
 const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "command_execution",
@@ -71,13 +71,16 @@ export function deriveBlockedOnThreadWait(input: {
       continue;
     }
     if (item.type !== "dynamic_tool") return false;
-    const tool = resolveT3McpToolId(item.toolName);
+    const { toolName: tool, input: unwrappedInput } = unwrapT3McpToolCall(
+      item.toolName,
+      item.input,
+    );
     if (
       tool !== "harpia_thread_wait" &&
       !(
         tool === "delegate_task" &&
-        Predicate.isObject(item.input) &&
-        Reflect.get(item.input, "mode") === "wait"
+        Predicate.isObject(unwrappedInput) &&
+        Reflect.get(unwrappedInput, "mode") === "wait"
       )
     ) {
       return false;

@@ -71,8 +71,10 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
   ` Load them with ToolSearch \`select:${T3_CODE_DEVICE_TOOLS.map((tool) => `mcp__harpia__${tool}`).join(",")}\`.`,
 );
 
-const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `studio_ui_*`, `studio_db_*`, `harpia_collab_*`, `harpia_thread_*`, `harpia_project_*`, `harpia_worktree_*`, `harpia_vault_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
+export const T3_CODE_DEFERRED_PROXY_INSTRUCTIONS =
+  "Deferred Harpia tools: only core tools, `tool_search`, and `tool_call` are declared directly to save context. For any other Harpia tool (including `delegate_task` if omitted, `linear_*`, issues, pull requests, `preview_*`, `device_*`, `studio_*`, `harpia_collab_*`, `harpia_thread_*`, `harpia_project_*`, `harpia_worktree_*`, `harpia_vault_*`, `schedule_task`, etc.), call `tool_search({ query, category, names })` to discover/inspect schemas (empty query lists active categories; `names` fetches exact schemas from `moreMatches`) and `tool_call({ name, arguments })` to run it.";
+
+const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS = T3_CODE_DEFERRED_PROXY_INSTRUCTIONS;
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.
@@ -130,10 +132,15 @@ export function t3AcpPromptWithInstructions(input: {
   return `<harpia_instructions>\n${instructions.join("\n\n")}\n</harpia_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
+  deferredProxy = false,
+) =>
   T3_CODE_ORCHESTRATION_INSTRUCTIONS +
   (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
-  (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
+  (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "") +
+  (deferredProxy ? `\n${T3_CODE_DEFERRED_PROXY_INSTRUCTIONS}\n` : "");
 
 function prependT3OrchestrationInstructions(prompt: string, instructions: string): string {
   return `<harpia_orchestration_instructions>${instructions.trim()}</harpia_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
@@ -148,9 +155,11 @@ export function t3OrchestrationPrompt(input: {
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
+  readonly deferredProxyInstructionsDelivered?: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
+  readonly deferredProxy?: boolean;
 }): string {
   if (!input.hasT3Mcp) return input.prompt;
   const instructions = [
@@ -162,8 +171,17 @@ export function t3OrchestrationPrompt(input: {
           input.hasDeviceTools && !input.deviceInstructionsDelivered
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
+          input.deferredProxy === true && input.deferredProxyInstructionsDelivered !== true
+            ? T3_CODE_DEFERRED_PROXY_INSTRUCTIONS
+            : undefined,
         ]
-      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
+      : [
+          orchestrationInstructions(
+            input.hasDeviceTools,
+            input.hasBrowserTools,
+            input.deferredProxy === true,
+          ),
+        ]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -175,6 +193,9 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
+  deferredProxy = false,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
+  return hasT3Mcp
+    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, deferredProxy)
+    : undefined;
 }

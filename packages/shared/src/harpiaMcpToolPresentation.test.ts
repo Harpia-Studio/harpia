@@ -4,16 +4,28 @@ import {
   T3_MCP_TOOL_NAMES,
   resolveT3McpSummaryAction,
   resolveT3McpToolPresentation,
+  unwrapT3McpToolCall,
 } from "./harpiaMcpToolPresentation.ts";
+
+const BARE_AMBIGUOUS = new Set(["tool_search", "tool_call"]);
 
 describe("resolveT3McpToolPresentation", () => {
   it("recognizes every T3 tool across provider prefixes and completion suffixes", () => {
     for (const tool of T3_MCP_TOOL_NAMES) {
-      const presentation = resolveT3McpToolPresentation(tool);
+      const bare = resolveT3McpToolPresentation(tool);
+      const expected = BARE_AMBIGUOUS.has(tool)
+        ? resolveT3McpToolPresentation(`mcp__harpia__${tool}`)
+        : bare;
+      expect(expected, tool).not.toBeNull();
+      if (BARE_AMBIGUOUS.has(tool)) {
+        // Bare `tool_search`/`tool_call` must not hijack non-Harpia built-ins like Pi's `tool_search`.
+        expect(bare, tool).toBeNull();
+      }
       for (const prefix of [
         "mcp__harpia__",
         "mcp__harpia-direct__",
         "mcp__harpia_direct__",
+        "mcp__t3-code__",
         "Harpia.",
         "harpia.",
         "harpia-direct.",
@@ -23,12 +35,31 @@ describe("resolveT3McpToolPresentation", () => {
         "Harpia ",
         "harpia · ",
       ]) {
-        expect(resolveT3McpToolPresentation(`${prefix}${tool} completed`), tool).toEqual(
-          presentation,
-        );
+        expect(resolveT3McpToolPresentation(`${prefix}${tool} completed`), tool).toEqual(expected);
       }
       expect(resolveT3McpToolPresentation(`mcp__another-server__${tool}`), tool).toBeNull();
     }
+  });
+
+  it("unwraps deferred-proxy tool_call invocations including JSON-stringified arguments", () => {
+    expect(
+      resolveT3McpToolPresentation("harpia.tool_call", {
+        name: "html_render",
+        arguments: '{"title":"Chart"}',
+      }),
+    ).toEqual(resolveT3McpToolPresentation("html_render"));
+    expect(
+      resolveT3McpSummaryAction("mcp__harpia__tool_call", {
+        name: "schedule_task",
+        arguments: '{"scheduledTaskId":"task-1"}',
+      }),
+    ).toBe("schedule-update");
+    expect(
+      unwrapT3McpToolCall("harpia.tool_call", {
+        name: "harpia_thread_read",
+        arguments: '{"threadId":"t-1"}',
+      }),
+    ).toEqual({ toolName: "harpia_thread_read", input: { threadId: "t-1" } });
   });
 });
 

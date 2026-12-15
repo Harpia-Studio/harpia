@@ -12,7 +12,7 @@ import {
   type ThreadId,
   type ThreadPullRequestWatch,
 } from "@harpia/contracts";
-import { resolveT3McpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
+import { unwrapT3McpToolCall } from "@harpia/shared/harpiaMcpToolPresentation";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@harpia/shared/toolOutput";
 import {
   changeRequestsClosedBy,
@@ -64,11 +64,12 @@ const changeRequestsMergedByTool = (
   toolName: string | null,
   input: unknown,
 ): ReadonlySet<number> | "any" | undefined => {
-  if (resolveT3McpToolId(toolName) !== "pull_request_merge") return undefined;
-  const fields = Predicate.isObject(input)
-    ? Predicate.isObject(input.args)
-      ? input.args
-      : input
+  const unwrapped = unwrapT3McpToolCall(toolName, input);
+  if (unwrapped.toolName !== "pull_request_merge") return undefined;
+  const fields = Predicate.isObject(unwrapped.input)
+    ? Predicate.isObject(unwrapped.input.args)
+      ? unwrapped.input.args
+      : unwrapped.input
     : undefined;
   if (fields?.auto === true) return undefined;
   // A stack merge also merges the layers below the one it names.
