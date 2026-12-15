@@ -25084,5 +25084,135 @@
   "5a7d5f45bd3d84e5": "Step 2: Personal OAuth token (show today's hours)",
   "cb45f70242643982": "Get OAuth token",
   "d95c0ec500affcbd": "Hide",
-  "c86cbdf8889a91b9": "Configure"
+  "c86cbdf8889a91b9": "Configure",
+  "1168d0b54232a485": "Falhou",
+  "de7d757f7e41f63b": "Revisão solicitada",
+  "dcc505274992e57c": "Artefato",
+  "ec08cb4df58d9df2": "Ocultar pré-visualização",
+  "3b5626bc4691c636": "Mostrar pré-visualização",
+  "29ec12d412a38426": "trabalhando",
+  "e6628dc62856a233": "aguardando",
+  "c4eb4eac3ec54583": "parado",
+  "5c63157e8303edc6": "encerrado",
+  "879e4616c9c496c7": "Enxame",
+  "b1635ba413ddc495": "Executando",
+  "386fca1237e63f9f": "Falhou",
+  "30864ea70812f596": "Concluído",
+  "50754702ce9c8fa7": "Seções do enxame",
+  "5ae7fd1fc9c3f5a9": "Sistema",
+  "29f0824614831f53": "Visão geral",
+  "5dcae81467692bcb": "Equipe",
+  "450b349f6047c1fe": "Capturas de tela",
+  "0c9bab50a4a2aed9": "Coordenando threads do enxame…",
+  "08d670b0fcd5b739": "Nenhum grupo de threads registrado.",
+  "2879bc86ed4417dc": "Aguardando workers entrarem…",
+  "96d45c685b137c46": "Nenhum worker registrado.",
+  "f6a2b7f458d3361a": [
+    "Nenhuma mensagem em #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "e5ca4536d806d0cb": "Ainda não há mensagens no mural.",
+  "730862a0dab71dc7": "Nenhuma captura de tela registrada.",
+  "5cfd66beae8c8a23": "executando",
+  "c6e4ab2d163d7c85": "concluído",
+  "4bd6ffd74612888e": "cancelado",
+  "7ed294ef244e7fed": "falhou",
+  "ada363866ff7a8b5": "Executando",
+  "03e6288fbba88169": "Falhou",
+  "66a0b3a05e8e7fa8": "Concluído",
+  "ae340eb8df92b85a": "Fases do workflow",
+  "b94908648a327f78": "Iniciando fase…",
+  "f8122d59724227bd": "Aguardando a conclusão das fases anteriores.",
+  "d6965eaa7239219c": "Não alcançada.",
+  "a5b31074a7ab6d0e": [
+    "Executando fase “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”…"
+  ],
+  "5f75321bdb91c14a": "Iniciando workflow…",
+  "a4e4ee293e53ae14": "Nenhum agente registrado nesta fase.",
+  "35fb8088406ab1e5": [
+    "Ocultar log bruto (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " linha"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " linhas"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "b56b93a6952c94ea": [
+    "Mostrar log bruto (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " linha"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " linhas"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "527ce48e3b76d0eb": "Ocultar log bruto",
+  "62ad804cbecde660": "Mostrar log bruto",
+  "dcdd052a4b37a041": "Saída",
+  "6da9539fc0e74dd6": "Recolher pré-visualização",
+  "e84cafd4051580f1": "Expandir pré-visualização",
+  "7b3837ceb023f0ff": "Pré-visualização incorporada",
+  "f512c48d3048ef74": "Plugin Antigravity",
+  "fda503f859877838": "Caminho de personalização copiado",
+  "272e1608737675a4": ["Copiar caminho de personalização: ", ["path"]],
+  "2418e32afde270c2": "Recolher",
+  "9d09a11ff4697af5": "Expandir",
+  "b725c61c6d7808ab": "Carregando pré-visualização…",
+  "1bcbda35a3d59c2f": "Pré-visualização indisponível para esta fonte incorporada.",
+  "190bce52f0344ad6": "Plugin Antigravity",
+  "8109f43011fea6e4": "Automações do Antigravity"
 }

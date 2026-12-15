@@ -44,6 +44,9 @@ import { useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/li
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
+import { AgentArtifactCard } from "./AgentArtifactCard";
+import { AgentSwarmCard } from "./AgentSwarmCard";
+import { AgentWorkflowCard } from "./AgentWorkflowCard";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
@@ -170,6 +173,15 @@ function LinkedThreadEntry(props: {
   // A message the agent sent with a tool reads as its own words, as on the thread screen.
   if (entry.type === "sent-message") {
     return <SelectableMarkdownText markdown={entry.text} textStyle={styles.nativeTextStyle} />;
+  }
+  if (entry.type === "agent-workflow") {
+    return <AgentWorkflowCard workflow={entry.workflow} />;
+  }
+  if (entry.type === "agent-artifact") {
+    return <AgentArtifactCard artifact={entry.artifact} />;
+  }
+  if (entry.type === "agent-swarm") {
+    return <AgentSwarmCard swarm={entry.swarm} />;
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (

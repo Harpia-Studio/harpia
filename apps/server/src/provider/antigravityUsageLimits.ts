@@ -1,6 +1,7 @@
 import {
   ProviderDriverKind,
   type AntigravitySettings,
+  type ServerProviderResetCredits,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
 } from "@harpia/contracts";
@@ -43,6 +44,21 @@ const UsageBucket = Schema.Struct({
   window: Schema.optional(Schema.String),
   remaining_fraction: Schema.optional(Schema.Number),
   reset_time: Schema.optional(Schema.String),
+  model_ids: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  models: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+});
+
+const UsageCredits = Schema.Struct({
+  available: Schema.optional(Schema.NullOr(Schema.Number)),
+  remaining: Schema.optional(Schema.NullOr(Schema.Number)),
+  next_expires_at: Schema.optional(Schema.NullOr(Schema.String)),
+  next_credit_id: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const UsageResetCredits = Schema.Struct({
+  available_count: Schema.optional(Schema.NullOr(Schema.Number)),
+  next_expires_at: Schema.optional(Schema.NullOr(Schema.String)),
+  next_credit_id: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const UsageOutput = Schema.Struct({
@@ -56,6 +72,11 @@ const UsageOutput = Schema.Struct({
           buckets: Schema.optional(Schema.Array(UsageBucket)),
         }),
       ),
+      credits: Schema.optional(Schema.NullOr(UsageCredits)),
+      reset_credits: Schema.optional(Schema.NullOr(UsageResetCredits)),
+      overage: Schema.optional(Schema.NullOr(UsageBucket)),
+      payg: Schema.optional(Schema.NullOr(UsageBucket)),
+      shared_quota: Schema.optional(Schema.NullOr(UsageBucket)),
     }),
   }),
 });
@@ -66,11 +87,100 @@ const decodeTokenEmail = Schema.decodeUnknownOption(
 
 const WINDOWS: Record<
   string,
-  { kind: ServerProviderUsageWindow["kind"]; label: string; mins: number }
+  { kind: ServerProviderUsageWindow["kind"]; label: string; mins?: number }
 > = {
   "5h": { kind: "session", label: "Session", mins: 5 * 60 },
   weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
+  monthly: { kind: "monthly", label: "Monthly" },
 };
+
+function parsePositiveIsoDateTime(raw: string | null | undefined): string | undefined {
+  const parsed = DateTime.make(raw ?? "");
+  return Option.isSome(parsed) && DateTime.toEpochMillis(parsed.value) > 0
+    ? DateTime.formatIso(parsed.value)
+    : undefined;
+}
+
+function parseBucketModelIds(bucket: typeof UsageBucket.Type): ReadonlyArray<string> | undefined {
+  const raw = [...(bucket.model_ids ?? []), ...(bucket.models ?? [])];
+  if (raw.length === 0) return undefined;
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const entry of raw) {
+    const trimmed = entry.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    normalized.push(trimmed);
+  }
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function parseResetCredits(
+  data: (typeof UsageOutput.Type)["command"]["data"],
+): ServerProviderResetCredits | undefined {
+  const resetCredits = data.reset_credits ?? undefined;
+  const credits = data.credits ?? undefined;
+  const source = resetCredits ?? credits;
+  if (!source) return undefined;
+  const count =
+    resetCredits !== undefined
+      ? resetCredits.available_count
+      : (credits?.available ?? credits?.remaining);
+  if (
+    typeof count !== "number" ||
+    !Number.isFinite(count) ||
+    !Number.isInteger(count) ||
+    count < 0
+  ) {
+    return undefined;
+  }
+  const nextExpiresAt = parsePositiveIsoDateTime(source.next_expires_at);
+  const nextCreditId = source.next_credit_id?.trim() || undefined;
+  return {
+    availableCount: count,
+    ...(nextExpiresAt ? { nextExpiresAt } : {}),
+    ...(nextCreditId ? { nextCreditId } : {}),
+  };
+}
+
+function bucketToUsageWindow(
+  bucket: typeof UsageBucket.Type,
+  groupName: string | undefined,
+): ServerProviderUsageWindow | undefined {
+  const fraction = bucket.remaining_fraction;
+  if (fraction === undefined || !Number.isFinite(fraction)) return undefined;
+  const window = WINDOWS[bucket.window ?? ""];
+  const family =
+    groupName ||
+    (bucket.id.startsWith("gemini-")
+      ? "Gemini"
+      : bucket.id.startsWith("3p-")
+        ? "Claude and GPT"
+        : "Antigravity");
+  // An untouched bucket reports the Unix epoch: its window has not started.
+  const resetsAt = parsePositiveIsoDateTime(bucket.reset_time);
+  const modelIds = parseBucketModelIds(bucket);
+  const bucketLabel = bucket.name?.trim();
+  const label =
+    window && family.toLowerCase() === "gemini"
+      ? window.label
+      : window
+        ? `${family} ${window.kind}`
+        : bucketLabel
+          ? groupName
+            ? `${family} ${bucketLabel}`
+            : bucketLabel
+          : `${family} quota`;
+  return {
+    id: bucket.id,
+    kind: window?.kind ?? "other",
+    label,
+    usedPercent: clampPercent((1 - fraction) * 100),
+    ...(modelIds ? { modelIds } : {}),
+    ...(resetsAt ? { resetsAt } : {}),
+    ...(window?.mins !== undefined ? { windowDurationMins: window.mins } : {}),
+  };
+}
 
 /** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
 function antigravityUsageOutputToLimits(
@@ -85,41 +195,27 @@ function antigravityUsageOutputToLimits(
       message: FAILED_MESSAGE,
     });
   }
+  const data = decoded.value.command.data;
   const windows: ServerProviderUsageWindow[] = [];
-  for (const group of decoded.value.command.data.groups) {
+  for (const group of data.groups) {
     const name = group.name?.trim().replace(/^(gemini|claude and gpt)\s+models$/i, "$1");
     for (const bucket of group.buckets ?? []) {
-      const fraction = bucket.remaining_fraction;
-      if (fraction === undefined || !Number.isFinite(fraction)) continue;
-      const window = WINDOWS[bucket.window ?? ""];
-      const family =
-        name ||
-        (bucket.id.startsWith("gemini-")
-          ? "Gemini"
-          : bucket.id.startsWith("3p-")
-            ? "Claude and GPT"
-            : "Antigravity");
-      const reset = DateTime.make(bucket.reset_time ?? "");
-      // An untouched bucket reports the Unix epoch: its window has not started.
-      const resetsAt =
-        Option.isSome(reset) && DateTime.toEpochMillis(reset.value) > 0
-          ? DateTime.formatIso(reset.value)
-          : undefined;
-      windows.push({
-        id: bucket.id,
-        kind: window?.kind ?? "other",
-        label:
-          window && family.toLowerCase() === "gemini"
-            ? window.label
-            : `${family} ${window?.kind ?? (bucket.name?.trim() || "quota")}`,
-        usedPercent: clampPercent((1 - fraction) * 100),
-        ...(resetsAt ? { resetsAt } : {}),
-        ...(window ? { windowDurationMins: window.mins } : {}),
-      });
+      const window = bucketToUsageWindow(bucket, name);
+      if (window) windows.push(window);
     }
   }
+  for (const extraBucket of [data.overage, data.payg, data.shared_quota]) {
+    if (!extraBucket) continue;
+    const window = bucketToUsageWindow(extraBucket, undefined);
+    if (window) windows.push(window);
+  }
+  const resetCredits = parseResetCredits(data);
   return windows.length > 0
-    ? { checkedAt, windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows) }
+    ? {
+        checkedAt,
+        windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows),
+        ...(resetCredits ? { resetCredits } : {}),
+      }
     : makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",

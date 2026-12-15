@@ -495,6 +495,30 @@ describe("wordsHast", () => {
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
   });
+
+  it("closes self-closing plugin-card and agent-embed tags without swallowing following markdown", () => {
+    const pluginTree = wordsHast(
+      '<plugin-card catalog-id="foo" />\n\nAfter **plugin** text.',
+      ASSISTANT,
+    );
+    const pluginElements = pluginTree.children.filter(
+      (node): node is Element => node.type === "element",
+    );
+    expect(pluginElements.map((el) => el.tagName)).toEqual(["plugin-card", "p"]);
+    expect(pluginElements[0]?.children).toEqual([]);
+    expect(toHtml(pluginElements[1]!)).toBe('<p dir="ltr">After <strong>plugin</strong> text.</p>');
+
+    const embedTree = wordsHast(
+      '<agent-embed src="file:///tmp/a.html" />\n\nAfter **embed** text.',
+      ASSISTANT,
+    );
+    const embedElements = embedTree.children.filter(
+      (node): node is Element => node.type === "element",
+    );
+    expect(embedElements.map((el) => el.tagName)).toEqual(["agent-embed", "p"]);
+    expect(embedElements[0]?.children).toEqual([]);
+    expect(toHtml(embedElements[1]!)).toBe('<p dir="ltr">After <strong>embed</strong> text.</p>');
+  });
 });
 
 // The chunked file preview collects footnote references itself; they must match what Words links.

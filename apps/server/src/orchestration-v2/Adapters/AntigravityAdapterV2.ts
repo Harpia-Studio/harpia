@@ -5,21 +5,31 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type ProviderSetupError,
 } from "@harpia/contracts";
+import {
+  AGENT_ARTIFACT_OUTPUT_KEY,
+  buildAgentArtifactFromInput,
+  type AgentArtifactCardData,
+} from "@harpia/shared/agentArtifact";
 import type { SelfInvocation } from "@harpia/shared/nodeRuntime";
+import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@harpia/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@harpia/provider-acp/server/AcpSessionRuntime";
+import { sessionUpdateIsReplay } from "@harpia/provider-acp/server/runtimeModel";
 import {
   antigravityAppendsSystemPrompt,
   antigravityPermissionDisposition,
@@ -62,6 +72,19 @@ import {
   makeAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
+import { makeAntigravitySwarmEnricher } from "../../provider/acp/AntigravitySwarm.ts";
+import {
+  buildAntigravityWorkflowSnapshot,
+  extractAntigravityWorkflowRawOutputText,
+  extractAntigravityWorkflowStepIndex,
+  extractDeclaredWorkflowPhases,
+  isAntigravityWorkflowUpdate,
+  readAntigravityWorkflowLogTail,
+  resolveAntigravityWorkflowLogPath,
+  startAntigravityWorkflowLogWatcher,
+  type AntigravityWorkflowLogWatcherHandle,
+  type AntigravityWorkflowSnapshot,
+} from "../../provider/acp/AntigravityWorkflow.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 import {
   AcpProviderCapabilitiesV2,
@@ -154,6 +177,143 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterV2Flavor["extractS
   };
 };
 
+const attachArtifactOutput = (
+  rawOutput: unknown,
+  artifact: AgentArtifactCardData,
+): Record<string, unknown> => {
+  if (Predicate.isObject(rawOutput) && !Array.isArray(rawOutput)) {
+    return { ...(rawOutput as Record<string, unknown>), [AGENT_ARTIFACT_OUTPUT_KEY]: artifact };
+  }
+  if (typeof rawOutput === "string" && rawOutput.length > 0) {
+    return { output: rawOutput, [AGENT_ARTIFACT_OUTPUT_KEY]: artifact };
+  }
+  return { [AGENT_ARTIFACT_OUTPUT_KEY]: artifact };
+};
+
+const isFailedOrCancelledToolStatus = (status: unknown): boolean =>
+  status === "failed" || status === "cancelled" || status === "canceled";
+
+const isTerminalToolStatus = (status: unknown): boolean =>
+  status === "completed" || isFailedOrCancelledToolStatus(status);
+
+const sessionCallKey = (sessionId: string, toolCallId: string): string =>
+  `${sessionId}\u0000${toolCallId}`;
+
+const ARTIFACT_WRITE_TOOL_NAMES = new Set([
+  "write_file",
+  "edit_file",
+  "write_to_file",
+  "replace_file_content",
+]);
+const ARTIFACT_WRITE_TOOL_TITLES =
+  /^(?:Run(?:ning)?\s+)?(?:write_file|edit_file|write_to_file|replace_file_content)\??$/i;
+
+function isMcpToolCallMeta(meta: unknown): boolean {
+  return Predicate.isObject(meta) && !Array.isArray(meta) && meta.is_mcp_tool_call === true;
+}
+
+function isArtifactWriteOrEditToolUpdate(update: {
+  readonly title?: string | null;
+  readonly kind?: string | null;
+  readonly _meta?: unknown;
+}): boolean {
+  if (isMcpToolCallMeta(update._meta)) {
+    return false;
+  }
+  if (update.kind === "edit") {
+    return true;
+  }
+  if (Predicate.isObject(update._meta) && !Array.isArray(update._meta)) {
+    const meta = update._meta as Record<string, unknown>;
+    for (const key of ["toolName", "tool_name", "tool", "name"]) {
+      const value = meta[key];
+      if (typeof value === "string" && ARTIFACT_WRITE_TOOL_NAMES.has(value.trim().toLowerCase())) {
+        return true;
+      }
+    }
+  }
+  return typeof update.title === "string" && ARTIFACT_WRITE_TOOL_TITLES.test(update.title.trim());
+}
+
+const MAX_ELIGIBLE_ARTIFACT_CALLS = 256;
+
+export function makeAntigravityArtifactEnricher() {
+  const trackedArtifacts = new Map<string, Record<string, unknown>>();
+  const eligibleWriteCalls = new Set<string>();
+  return {
+    enrich(notification: EffectAcpSchema.SessionNotification): EffectAcpSchema.SessionNotification {
+      const update = notification.update;
+      if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+        return notification;
+      }
+      if (isMcpToolCallMeta(update._meta)) {
+        return notification;
+      }
+      const key = sessionCallKey(notification.sessionId, update.toolCallId);
+      const isTerminal = isTerminalToolStatus(update.status);
+      const isEligibleNow = isArtifactWriteOrEditToolUpdate(update);
+      if (isEligibleNow && !isTerminal) {
+        if (
+          !eligibleWriteCalls.has(key) &&
+          eligibleWriteCalls.size >= MAX_ELIGIBLE_ARTIFACT_CALLS
+        ) {
+          const oldest = eligibleWriteCalls.values().next().value;
+          if (oldest !== undefined) eligibleWriteCalls.delete(oldest);
+        }
+        eligibleWriteCalls.add(key);
+      }
+      const incomingInput =
+        Predicate.isObject(update.rawInput) && !Array.isArray(update.rawInput)
+          ? (update.rawInput as Record<string, unknown>)
+          : undefined;
+      let effectiveInput = trackedArtifacts.get(key);
+      if (effectiveInput === undefined) {
+        const isEligible = isEligibleNow || eligibleWriteCalls.has(key);
+        if (
+          !isEligible ||
+          incomingInput === undefined ||
+          !Predicate.isObject(incomingInput.ArtifactMetadata)
+        ) {
+          if (isTerminal) {
+            eligibleWriteCalls.delete(key);
+          }
+          return notification;
+        }
+        effectiveInput = incomingInput;
+        trackedArtifacts.set(key, effectiveInput);
+      } else if (incomingInput !== undefined) {
+        effectiveInput = { ...effectiveInput, ...incomingInput };
+        trackedArtifacts.set(key, effectiveInput);
+      }
+      const artifact = buildAgentArtifactFromInput({
+        id: update.toolCallId,
+        toolName: update.title ?? undefined,
+        status: update.status ?? "in_progress",
+        input: effectiveInput,
+        output: update.rawOutput,
+      });
+      if (isTerminal || artifact === undefined) {
+        trackedArtifacts.delete(key);
+        eligibleWriteCalls.delete(key);
+      }
+      if (artifact === undefined) {
+        return notification;
+      }
+      return {
+        ...notification,
+        update: {
+          ...update,
+          rawOutput: attachArtifactOutput(update.rawOutput, artifact),
+        },
+      };
+    },
+    clear() {
+      trackedArtifacts.clear();
+      eligibleWriteCalls.clear();
+    },
+  };
+}
+
 interface AntigravityFlavorServices {
   readonly random: SecureRandom.SecureRandom["Service"];
   readonly fileSystem: FileSystem.FileSystem;
@@ -198,9 +358,265 @@ export function makeAntigravityAcpAdapterFlavor(
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
-      // Served reads are reported from the read handler, so they take turns with agent updates.
+      // Served reads and workflow log updates take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+
+      const antigravityDataDir =
+        profileDirectory === undefined
+          ? undefined
+          : options.path.join(profileDirectory, "antigravity-acp");
+
+      interface TrackedWorkflow {
+        readonly callId: string;
+        readonly sessionId: string;
+        readonly startedAt: string;
+        description: string;
+        stepIndex?: number | undefined;
+        declaredPhases: Array<string>;
+        logPath?: string | undefined;
+        lastLogContent?: string | undefined;
+        lastRawOutputText?: string | undefined;
+        watcher?: AntigravityWorkflowLogWatcherHandle | undefined;
+      }
+
+      const trackedWorkflows = new Map<string, TrackedWorkflow>();
+      const artifacts = makeAntigravityArtifactEnricher();
+      let currentSessionId: string | undefined = input.resumeSessionId;
+      let loadingSessionId: string | null = null;
+      const swarm = makeAntigravitySwarmEnricher({
+        dataDir: antigravityDataDir,
+        getConversationId: () => currentSessionId,
+      });
+      const resetSessionEnrichers = Effect.gen(function* () {
+        const active = [...trackedWorkflows.values()];
+        trackedWorkflows.clear();
+        for (const tracked of active) {
+          if (tracked.watcher !== undefined) {
+            yield* tracked.watcher.stop.pipe(Effect.ignore);
+            tracked.watcher = undefined;
+          }
+        }
+        artifacts.clear();
+        swarm.clear();
+      });
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          trackedWorkflows.clear();
+          artifacts.clear();
+          swarm.clear();
+        }),
+      );
+
+      const attachWorkflowSnapshot = (
+        rawOutput: unknown,
+        snapshot: AntigravityWorkflowSnapshot,
+      ): Record<string, unknown> => {
+        if (Predicate.isObject(rawOutput) && !Array.isArray(rawOutput)) {
+          return { ...(rawOutput as Record<string, unknown>), __harpiaWorkflow: snapshot };
+        }
+        if (typeof rawOutput === "string" && rawOutput.length > 0) {
+          return { output: rawOutput, __harpiaWorkflow: snapshot };
+        }
+        return { __harpiaWorkflow: snapshot };
+      };
+
+      // Per-update enrichment shares the session notification span.
+      const enrichWorkflowNotification = Effect.fnUntraced(function* (
+        notification: EffectAcpSchema.SessionNotification,
+      ): Effect.fn.Return<EffectAcpSchema.SessionNotification> {
+        const update = notification.update;
+        if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+          return notification;
+        }
+        const workflowKey = sessionCallKey(notification.sessionId, update.toolCallId);
+        let tracked = trackedWorkflows.get(workflowKey);
+        if (tracked === undefined) {
+          if (!isAntigravityWorkflowUpdate(update)) {
+            return notification;
+          }
+          const rawInput = Predicate.isObject(update.rawInput)
+            ? (update.rawInput as Record<string, unknown>)
+            : undefined;
+          const initialDescription =
+            typeof rawInput?.Description === "string" && rawInput.Description.trim().length > 0
+              ? rawInput.Description.trim()
+              : typeof rawInput?.description === "string" && rawInput.description.trim().length > 0
+                ? rawInput.description.trim()
+                : "Workflow";
+          const startedAtMs = yield* Clock.currentTimeMillis;
+          tracked = {
+            callId: update.toolCallId,
+            sessionId: notification.sessionId,
+            startedAt: DateTime.formatIso(DateTime.makeUnsafe(startedAtMs)),
+            description: initialDescription,
+            declaredPhases: [],
+          };
+          trackedWorkflows.set(workflowKey, tracked);
+        }
+
+        if (update.rawInput !== undefined) {
+          const rawInput = Predicate.isObject(update.rawInput)
+            ? (update.rawInput as Record<string, unknown>)
+            : undefined;
+          const desc =
+            typeof rawInput?.Description === "string" && rawInput.Description.trim().length > 0
+              ? rawInput.Description.trim()
+              : typeof rawInput?.description === "string" && rawInput.description.trim().length > 0
+                ? rawInput.description.trim()
+                : undefined;
+          if (desc !== undefined) {
+            tracked.description = desc;
+          }
+          if (tracked.declaredPhases.length === 0) {
+            const extracted = yield* extractDeclaredWorkflowPhases(
+              update.rawInput,
+              input.cwd,
+              antigravityDataDir,
+              notification.sessionId,
+            );
+            if (extracted.length > 0) {
+              tracked.declaredPhases = extracted;
+            }
+          }
+        }
+
+        const stepIndex =
+          tracked.stepIndex ??
+          extractAntigravityWorkflowStepIndex(
+            update.toolCallId,
+            update.rawInput,
+            update.rawOutput,
+            update._meta,
+          );
+        if (stepIndex !== undefined) {
+          tracked.stepIndex = stepIndex;
+        }
+
+        const logPath =
+          tracked.logPath ??
+          resolveAntigravityWorkflowLogPath(
+            update.rawOutput,
+            antigravityDataDir,
+            notification.sessionId,
+            tracked.stepIndex,
+          );
+        if (logPath !== undefined) {
+          tracked.logPath = logPath;
+        }
+
+        const rawOutputText = extractAntigravityWorkflowRawOutputText(update.rawOutput);
+        if (rawOutputText.length > 0) {
+          tracked.lastRawOutputText = rawOutputText;
+        }
+
+        const isTerminal = isTerminalToolStatus(update.status);
+        let logContent: string | undefined;
+
+        if (isTerminal) {
+          if (tracked.watcher !== undefined) {
+            yield* tracked.watcher.stop.pipe(Effect.ignore);
+            tracked.watcher = undefined;
+          }
+          trackedWorkflows.delete(workflowKey);
+          if (logPath !== undefined) {
+            logContent = yield* readAntigravityWorkflowLogTail(
+              logPath,
+              antigravityDataDir,
+              notification.sessionId,
+            );
+            if (logContent !== undefined) {
+              tracked.lastLogContent = logContent;
+            }
+          }
+        }
+
+        const effectiveLogContent =
+          logContent ?? tracked.lastLogContent ?? tracked.lastRawOutputText;
+        const nowMs = yield* Clock.currentTimeMillis;
+        const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+        const durationSeconds = isTerminal
+          ? Math.max(0, (nowMs - Date.parse(tracked.startedAt)) / 1000)
+          : undefined;
+        const snapshot = buildAntigravityWorkflowSnapshot({
+          toolCall: {
+            toolCallId: update.toolCallId,
+            title: tracked.description,
+            ...(update.status === "completed"
+              ? { status: "completed" as const }
+              : isFailedOrCancelledToolStatus(update.status)
+                ? { status: "failed" as const }
+                : { status: "inProgress" as const }),
+            data: {
+              ...(update.rawInput !== undefined ? { rawInput: update.rawInput } : {}),
+              ...(update.rawOutput !== undefined ? { rawOutput: update.rawOutput } : {}),
+              ...(update._meta !== undefined ? { meta: update._meta } : {}),
+            },
+          },
+          conversationId: notification.sessionId,
+          ...(tracked.stepIndex !== undefined ? { stepIndex: tracked.stepIndex } : {}),
+          ...(effectiveLogContent !== undefined ? { logContent: effectiveLogContent } : {}),
+          declaredPhases: tracked.declaredPhases,
+          ...(logPath !== undefined ? { logPath } : {}),
+          startedAt: tracked.startedAt,
+          ...(isTerminal ? { settledAt: nowIso } : {}),
+          ...(durationSeconds !== undefined && Number.isFinite(durationSeconds)
+            ? { durationSeconds }
+            : {}),
+        });
+
+        if (
+          !isTerminal &&
+          logPath !== undefined &&
+          antigravityDataDir !== undefined &&
+          tracked.watcher === undefined
+        ) {
+          const watched = tracked;
+          watched.watcher = yield* startAntigravityWorkflowLogWatcher({
+            scope,
+            logPath,
+            dataDir: antigravityDataDir,
+            callId: watched.callId,
+            conversationId: watched.sessionId,
+            ...(watched.stepIndex !== undefined ? { stepIndex: watched.stepIndex } : {}),
+            getDescription: () => watched.description,
+            getDeclaredPhases: () => watched.declaredPhases,
+            startedAt: watched.startedAt,
+            onSnapshot: (liveSnapshot, liveLogContent) => {
+              if (liveLogContent !== undefined && liveLogContent.length > 0) {
+                watched.lastLogContent = liveLogContent;
+              }
+              if (projectUpdate === undefined) return Effect.void;
+              const emit = projectUpdate;
+              return updates
+                .withPermit(
+                  Effect.suspend(() =>
+                    trackedWorkflows.has(workflowKey)
+                      ? emit({
+                          sessionId: watched.sessionId,
+                          update: {
+                            sessionUpdate: "tool_call_update",
+                            toolCallId: watched.callId,
+                            rawOutput: { __harpiaWorkflow: liveSnapshot },
+                          },
+                        })
+                      : Effect.void,
+                  ),
+                )
+                .pipe(Effect.ignore);
+            },
+          });
+        }
+
+        return {
+          ...notification,
+          update: {
+            ...update,
+            rawOutput: attachWorkflowSnapshot(update.rawOutput, snapshot),
+          },
+        };
+      });
       return {
         ...runtime,
         handleReadTextFile: (handler) =>
@@ -266,19 +682,76 @@ export function makeAntigravityAcpAdapterFlavor(
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
             const update = plans(reads.repair(notification));
-            return update === undefined ? Effect.void : updates.withPermit(handler(update));
+            if (update === undefined) return Effect.void;
+            if (sessionUpdateIsReplay(notification) || loadingSessionId !== null) {
+              return updates.withPermit(handler(update));
+            }
+            return updates.withPermit(
+              enrichWorkflowNotification(artifacts.enrich(update)).pipe(
+                Effect.flatMap((enriched) => swarm.enrich(enriched)),
+                Effect.flatMap(handler),
+              ),
+            );
           });
         },
+        newSession: (activationOptions) =>
+          resetSessionEnrichers.pipe(
+            Effect.andThen(runtime.newSession(activationOptions)),
+            Effect.tap((started) =>
+              Effect.sync(() => {
+                currentSessionId = started.sessionId;
+              }),
+            ),
+          ),
+        loadSession: (sessionId, activationOptions) =>
+          Effect.suspend(() => {
+            loadingSessionId = sessionId;
+            return resetSessionEnrichers;
+          }).pipe(
+            Effect.andThen(runtime.loadSession(sessionId, activationOptions)),
+            Effect.tap((loaded) =>
+              Effect.sync(() => {
+                currentSessionId = loaded.sessionId;
+              }),
+            ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (loadingSessionId === sessionId) {
+                  loadingSessionId = null;
+                }
+              }),
+            ),
+          ),
+        resumeSession: (sessionId, activationOptions) =>
+          resetSessionEnrichers.pipe(
+            Effect.andThen(runtime.resumeSession(sessionId, activationOptions)),
+            Effect.tap((resumed) =>
+              Effect.sync(() => {
+                currentSessionId = resumed.sessionId;
+              }),
+            ),
+          ),
+        forkSession: (sessionId, activationOptions, meta) =>
+          resetSessionEnrichers.pipe(
+            Effect.andThen(runtime.forkSession(sessionId, activationOptions, meta)),
+            Effect.tap((forked) =>
+              Effect.sync(() => {
+                currentSessionId = forked.sessionId;
+              }),
+            ),
+          ),
         start: () =>
           runtime.start().pipe(
-            Effect.tap(
-              (started) =>
+            Effect.tap((started) => {
+              currentSessionId = started.sessionId;
+              return (
                 options.onSessionStarted?.(started, input.cwd, {
                   resumed:
                     input.resumeSessionId !== undefined &&
                     started.sessionId === input.resumeSessionId,
-                }) ?? Effect.void,
-            ),
+                }) ?? Effect.void
+              );
+            }),
           ),
       } satisfies typeof runtime;
     },

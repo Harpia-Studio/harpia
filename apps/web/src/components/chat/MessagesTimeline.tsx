@@ -153,6 +153,9 @@ import {
   ProposedPlanTimelineRow,
   HtmlRenderTimelineRow,
   StudioArtifactTimelineRow,
+  AgentWorkflowTimelineRow,
+  AgentSwarmTimelineRow,
+  AgentArtifactTimelineRow,
   SentMessageTimelineRow,
   McpAppTimelineRow,
 } from "./TimelineAssistantRows";
@@ -2101,6 +2104,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "attempt-fold" ||
                   row.kind === "html-render" ||
                   row.kind === "studio-artifact" ||
+                  row.kind === "agent-workflow" ||
+                  row.kind === "agent-swarm" ||
+                  row.kind === "agent-artifact" ||
                   row.kind === "sent-message" ||
                   row.kind === "mcp-app" ||
                   row.kind === "viewed-images"
@@ -2153,6 +2159,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
       {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
       {row.kind === "studio-artifact" ? <StudioArtifactTimelineRow row={row} /> : null}
+      {row.kind === "agent-workflow" ? <AgentWorkflowTimelineRow row={row} /> : null}
+      {row.kind === "agent-swarm" ? <AgentSwarmTimelineRow row={row} /> : null}
+      {row.kind === "agent-artifact" ? <AgentArtifactTimelineRow row={row} /> : null}
       {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
       {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
       {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}

@@ -23,7 +23,11 @@ import {
   AuthOrchestrationOperateScope,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@harpia/contracts";
-import { chatMarkdownImageSource } from "@harpia/shared/markdownHast";
+import {
+  chatMarkdownImageSource,
+  parseAntigravityCustomizationHref,
+  parseAntigravitySidecarHref,
+} from "@harpia/shared/markdownHast";
 import { useAtomValue } from "@effect/atom-react";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -216,6 +220,11 @@ import {
 import { resolveLinkTarget } from "../browser/browserLinkTarget";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
+import {
+  AgentEmbedBlock,
+  AntigravitySchemeLink,
+  PluginCardBlock,
+} from "./chat/AntigravityMarkdownBlocks";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
 import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
@@ -291,6 +300,8 @@ interface ChatMarkdownProps {
   sourceControlMedia?: boolean | undefined;
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
+  /** Allows interactive `<agent-embed>` previews in assistant chat messages. */
+  allowAgentEmbeds?: boolean | undefined;
   headingLevelOffset?: number | undefined;
 }
 
@@ -434,6 +445,22 @@ type MarkdownComponents = {
   [Tag in keyof React.JSX.IntrinsicElements]?: React.ComponentType<
     React.JSX.IntrinsicElements[Tag] & { node?: HastElement | undefined }
   >;
+} & {
+  "agent-embed"?: React.ComponentType<{
+    node?: HastElement | undefined;
+    src?: string | undefined;
+    title?: string | undefined;
+    height?: string | number | undefined;
+  }>;
+  "plugin-card"?: React.ComponentType<{
+    node?: HastElement | undefined;
+    catalogId?: string | undefined;
+    catalogid?: string | undefined;
+    "catalog-id"?: string | undefined;
+    name?: string | undefined;
+    description?: string | undefined;
+    status?: string | undefined;
+  }>;
 };
 
 // react-markdown's defaultUrlTransform: relative URLs, and absolute ones with a safe protocol.
@@ -465,6 +492,8 @@ function markdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;
+  if (parseAntigravityCustomizationHref(href)) return href;
+  if (parseAntigravitySidecarHref(href)) return href;
   if (isWindowsDrivePathHref(href)) return href;
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
@@ -624,6 +653,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    allowAgentEmbeds = false,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -1193,6 +1223,7 @@ function useChatMarkdownState(
 
   const componentState = {
     agentDirectories,
+    allowAgentEmbeds,
     canOperateHost,
     canOperatePreview,
     cwd,
@@ -1501,6 +1532,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
           <MarkdownLinkContext value>{children}</MarkdownLinkContext>
         </Link>
       );
+    }
+    if (href && (parseAntigravityCustomizationHref(href) || parseAntigravitySidecarHref(href))) {
+      return <AntigravitySchemeLink href={href}>{children}</AntigravitySchemeLink>;
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const fileLinkMeta = normalizedHref
@@ -2109,6 +2143,86 @@ const CHAT_MARKDOWN_COMPONENTS = {
       </MarkdownCodeBlock>
     );
   },
+  "agent-embed": function MarkdownAgentEmbed({ node, src, title, height }) {
+    const { allowAgentEmbeds, canOperatePreview, threadRef, environmentId } = use(
+      ChatMarkdownRendererContext,
+    );
+    const propSrc =
+      typeof src === "string"
+        ? src
+        : typeof node?.properties?.src === "string"
+          ? node.properties.src
+          : undefined;
+    const propTitle =
+      typeof title === "string"
+        ? title
+        : typeof node?.properties?.title === "string"
+          ? node.properties.title
+          : undefined;
+    const propHeight =
+      height ??
+      (typeof node?.properties?.height === "string" || typeof node?.properties?.height === "number"
+        ? node.properties.height
+        : undefined);
+    const canRenderInteractive = allowAgentEmbeds && canOperatePreview;
+    return (
+      <AgentEmbedBlock
+        src={propSrc}
+        title={propTitle}
+        height={propHeight}
+        interactive={canRenderInteractive}
+        threadId={canRenderInteractive ? threadRef?.threadId : undefined}
+        environmentId={canRenderInteractive ? environmentId : undefined}
+      />
+    );
+  },
+  "plugin-card": function MarkdownPluginCard({
+    node,
+    catalogId,
+    catalogid,
+    "catalog-id": catalogIdAttr,
+    name,
+    description,
+    status,
+  }) {
+    const resolvedCatalogId =
+      catalogId ??
+      catalogIdAttr ??
+      catalogid ??
+      (typeof node?.properties?.catalogId === "string"
+        ? node.properties.catalogId
+        : typeof node?.properties?.["catalog-id"] === "string"
+          ? node.properties["catalog-id"]
+          : typeof node?.properties?.catalogid === "string"
+            ? node.properties.catalogid
+            : undefined);
+    const rawName =
+      typeof name === "string"
+        ? name
+        : typeof node?.properties?.name === "string"
+          ? node.properties.name
+          : undefined;
+    return (
+      <PluginCardBlock
+        catalogId={resolvedCatalogId}
+        name={rawName?.replace(/^user-content-/, "")}
+        description={
+          typeof description === "string"
+            ? description
+            : typeof node?.properties?.description === "string"
+              ? node.properties.description
+              : undefined
+        }
+        status={
+          typeof status === "string"
+            ? status
+            : typeof node?.properties?.status === "string"
+              ? node.properties.status
+              : undefined
+        }
+      />
+    );
+  },
 } satisfies MarkdownComponents;
 
 function PreviewableMarkdownFence({
@@ -2260,6 +2374,8 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
         case "pre":
         case "details":
         case "table":
+        case "agent-embed":
+        case "plugin-card":
           return true;
         case "blockquote":
           return GITHUB_ALERT_PRESENTATIONS[String(node.properties.dataAlert ?? "")] !== undefined;

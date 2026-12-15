@@ -15,6 +15,9 @@ export function resolveThreadFeedFixedItemSize(
     case "work-toggle":
       return WORK_GROUP_TOGGLE_HEIGHT;
     case "activity-group":
+    case "agent-workflow":
+    case "agent-artifact":
+    case "agent-swarm":
     case "message":
       return undefined;
   }

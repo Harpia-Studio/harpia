@@ -146,6 +146,106 @@ describe("Antigravity process environment", () => {
         .SSH_CONNECTION,
     ).toBe("127.0.0.1 0 127.0.0.1 0");
   });
+
+  it("passes optional Antigravity CLI flags from settings when enabled", () => {
+    const spawn = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "/usr/bin/agy" },
+      profile,
+      cwd: "/project",
+      baseEnv: { PATH: "/usr/bin" },
+      settings: {
+        sandbox: true,
+        additionalDirectories: [" /extra/one ", "", "   ", "/extra/two"],
+        defaultAgent: " reviewer ",
+        disableTelemetry: true,
+      },
+    });
+    expect(spawn.args).toEqual([
+      "acp",
+      "--gemini-dir",
+      profile.geminiHome,
+      "--app-data-dir",
+      "antigravity-acp",
+      "--sandbox",
+      "--add-dir",
+      "/extra/one",
+      "--add-dir",
+      "/extra/two",
+      "--agent",
+      "reviewer",
+      "--disable-telemetry",
+    ]);
+
+    const utilitySpawn = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "/usr/bin/agy" },
+      profile,
+      cwd: "/project",
+      baseEnv: { PATH: "/usr/bin" },
+      settings: {
+        sandbox: true,
+        additionalDirectories: ["/extra/one"],
+        defaultAgent: "reviewer",
+        disableTelemetry: true,
+      },
+      includeSessionSettings: false,
+    });
+    expect(utilitySpawn.args).toEqual([
+      "acp",
+      "--gemini-dir",
+      profile.geminiHome,
+      "--app-data-dir",
+      "antigravity-acp",
+      "--disable-telemetry",
+    ]);
+  });
+
+  it("rejects invalid defaultAgent and additionalDirectories values and caps --add-dir at 32", () => {
+    for (const badAgent of ["--evil", "-x", "../evil", "foo..bar", "a/b", "a\\b", "a\0b", "a b"]) {
+      const spawn = buildAntigravityAcpSpawnInput({
+        installation: { executablePath: "/usr/bin/agy" },
+        profile,
+        cwd: "/project",
+        baseEnv: { PATH: "/usr/bin" },
+        settings: {
+          sandbox: false,
+          additionalDirectories: [],
+          defaultAgent: badAgent,
+          disableTelemetry: false,
+        },
+      });
+      expect(spawn.args).not.toContain("--agent");
+    }
+
+    const manyDirs = [
+      "-flag",
+      "relative/dir",
+      "/bad\0dir",
+      ...Array.from({ length: 40 }, (_, i) => `/valid/dir-${i}`),
+    ];
+    const spawn = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "/usr/bin/agy" },
+      profile,
+      cwd: "/project",
+      baseEnv: { PATH: "/usr/bin" },
+      settings: {
+        sandbox: false,
+        additionalDirectories: manyDirs,
+        defaultAgent: "safe.agent_1-ok",
+        disableTelemetry: false,
+      },
+    });
+    const addDirValues: Array<string> = [];
+    for (let i = 0; i < spawn.args.length; i += 1) {
+      if (spawn.args[i] === "--add-dir" && spawn.args[i + 1] !== undefined) {
+        addDirValues.push(spawn.args[i + 1]!);
+      }
+    }
+    expect(addDirValues).toHaveLength(32);
+    expect(addDirValues[0]).toBe("/valid/dir-0");
+    expect(addDirValues[31]).toBe("/valid/dir-31");
+    expect(spawn.args).toContain("--agent");
+    expect(spawn.args).toContain("safe.agent_1-ok");
+  });
 });
 
 describe("Antigravity authorization URL", () => {
@@ -490,6 +590,42 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           path.join(userGemini, "config", "skills.json"),
         );
 
+        // Also links global customization directories and config files when present.
+        for (const segments of [
+          ["config", "plugins"],
+          ["config", "rules"],
+          ["config", "agents"],
+          ["config", "sidecars"],
+          ["config", "workflows"],
+        ] as const) {
+          yield* fs.makeDirectory(path.join(userGemini, ...segments), { recursive: true });
+        }
+        yield* fs.makeDirectory(path.join(userGemini, "antigravity-cli"), { recursive: true });
+        for (const segments of [
+          ["config", "hooks.json"],
+          ["config", "rules.json"],
+          ["config", "config.json"],
+          ["antigravity-cli", "settings.json"],
+        ] as const) {
+          yield* fs.writeFileString(path.join(userGemini, ...segments), "{}");
+        }
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        for (const segments of [
+          ["config", "plugins"],
+          ["config", "rules"],
+          ["config", "agents"],
+          ["config", "sidecars"],
+          ["config", "workflows"],
+          ["config", "hooks.json"],
+          ["config", "rules.json"],
+          ["config", "config.json"],
+          ["antigravity-cli", "settings.json"],
+        ] as const) {
+          expect(yield* fs.readLink(path.join(profileDirectory, ...segments))).toBe(
+            path.join(userGemini, ...segments),
+          );
+        }
+
         yield* fs.remove(path.join(userGemini, "AGENTS.md"));
         yield* fs.remove(path.join(userGemini, "config", "skills.json"));
         yield* fs.remove(path.join(profileDirectory, "GEMINI.md"));
@@ -545,6 +681,21 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       yield* prepare;
       expect(yield* fs.readFileString(profileGemini)).toBe("profile's own rule");
       expect(yield* fs.exists(profileSkillsJson)).toBe(false);
+
+      // Manifest stores SHA-256 hex digests, never raw plaintext file contents.
+      const manifestRaw = yield* fs.readFileString(
+        path.join(profileDirectory, ".t3-rule-copies.json"),
+      );
+      expect(manifestRaw).not.toContain("edited agents rule");
+      const manifest = decodeJson(manifestRaw) as Record<string, string>;
+      expect(manifest["AGENTS.md"]).toMatch(/^[a-f0-9]{64}$/);
+
+      // Oversized (> 1 MB) user config files are not copied.
+      const oversizedSource = path.join(userGemini, "config", "hooks.json");
+      const oversizedTarget = path.join(profileDirectory, "config", "hooks.json");
+      yield* fs.writeFileString(oversizedSource, "x".repeat(1024 * 1024 + 10));
+      yield* prepare;
+      expect(yield* fs.exists(oversizedTarget)).toBe(false);
     }),
   );
 

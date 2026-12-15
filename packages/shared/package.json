@@ -212,6 +212,18 @@
       "types": "./src/studioArtifact.ts",
       "import": "./src/studioArtifact.ts"
     },
+    "./agentWorkflow": {
+      "types": "./src/agentWorkflow.ts",
+      "import": "./src/agentWorkflow.ts"
+    },
+    "./agentArtifact": {
+      "types": "./src/agentArtifact.ts",
+      "import": "./src/agentArtifact.ts"
+    },
+    "./agentSwarm": {
+      "types": "./src/agentSwarm.ts",
+      "import": "./src/agentSwarm.ts"
+    },
     "./favicon": {
       "types": "./src/favicon.ts",
       "import": "./src/favicon.ts"

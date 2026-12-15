@@ -26766,5 +26766,135 @@
   "5a7d5f45bd3d84e5": "Step 2: Personal OAuth token (show today's hours)",
   "cb45f70242643982": "Get OAuth token",
   "d95c0ec500affcbd": "Hide",
-  "c86cbdf8889a91b9": "Configure"
+  "c86cbdf8889a91b9": "Configure",
+  "1168d0b54232a485": "Niepowodzenie",
+  "de7d757f7e41f63b": "Poproszono o przegląd",
+  "dcc505274992e57c": "Artefakt",
+  "ec08cb4df58d9df2": "Ukryj podgląd",
+  "3b5626bc4691c636": "Pokaż podgląd",
+  "29ec12d412a38426": "pracuje",
+  "e6628dc62856a233": "oczekuje",
+  "c4eb4eac3ec54583": "zatrzymany",
+  "5c63157e8303edc6": "zakończony",
+  "879e4616c9c496c7": "Rój",
+  "b1635ba413ddc495": "Uruchomione",
+  "386fca1237e63f9f": "Niepowodzenie",
+  "30864ea70812f596": "Ukończone",
+  "50754702ce9c8fa7": "Sekcje roju",
+  "5ae7fd1fc9c3f5a9": "System",
+  "29f0824614831f53": "Przegląd",
+  "5dcae81467692bcb": "Skład",
+  "450b349f6047c1fe": "Zrzuty ekranu",
+  "0c9bab50a4a2aed9": "Koordynowanie wątków roju…",
+  "08d670b0fcd5b739": "Brak zapisanych grup wątków.",
+  "2879bc86ed4417dc": "Oczekiwanie na dołączenie workerów…",
+  "96d45c685b137c46": "Brak zapisanych workerów.",
+  "f6a2b7f458d3361a": [
+    "Brak wiadomości w #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "e5ca4536d806d0cb": "Brak wiadomości na tablicy.",
+  "730862a0dab71dc7": "Nie wykonano żadnych zrzutów ekranu.",
+  "5cfd66beae8c8a23": "uruchomione",
+  "c6e4ab2d163d7c85": "gotowe",
+  "4bd6ffd74612888e": "anulowane",
+  "7ed294ef244e7fed": "niepowodzenie",
+  "ada363866ff7a8b5": "Uruchomione",
+  "03e6288fbba88169": "Niepowodzenie",
+  "66a0b3a05e8e7fa8": "Ukończone",
+  "ae340eb8df92b85a": "Fazy przepływu pracy",
+  "b94908648a327f78": "Uruchamianie fazy…",
+  "f8122d59724227bd": "Oczekiwanie na zakończenie poprzednich faz.",
+  "d6965eaa7239219c": "Nie osiągnięto.",
+  "a5b31074a7ab6d0e": [
+    "Wykonywanie fazy „",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”…"
+  ],
+  "5f75321bdb91c14a": "Uruchamianie przepływu pracy…",
+  "a4e4ee293e53ae14": "Brak zapisanych agentów w tej fazie.",
+  "35fb8088406ab1e5": [
+    "Ukryj surowy dziennik (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " wiersz"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " wierszy"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "b56b93a6952c94ea": [
+    "Pokaż surowy dziennik (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " wiersz"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " wierszy"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "527ce48e3b76d0eb": "Ukryj surowy dziennik",
+  "62ad804cbecde660": "Pokaż surowy dziennik",
+  "dcdd052a4b37a041": "Wyjście",
+  "6da9539fc0e74dd6": "Zwiń podgląd",
+  "e84cafd4051580f1": "Rozwiń podgląd",
+  "7b3837ceb023f0ff": "Osadzony podgląd",
+  "f512c48d3048ef74": "Wtyczka Antigravity",
+  "fda503f859877838": "Skopiowano ścieżkę dostosowania",
+  "272e1608737675a4": ["Kopiuj ścieżkę dostosowania: ", ["path"]],
+  "2418e32afde270c2": "Zwiń",
+  "9d09a11ff4697af5": "Rozwiń",
+  "b725c61c6d7808ab": "Ładowanie podglądu…",
+  "1bcbda35a3d59c2f": "Podgląd jest niedostępny dla tego osadzonego źródła.",
+  "190bce52f0344ad6": "Wtyczka Antigravity",
+  "8109f43011fea6e4": "Automatyzacje Antigravity"
 }

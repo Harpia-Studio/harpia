@@ -1,6 +1,10 @@
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
 import {
+  ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
+  ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
   ANTIGRAVITY_DEFAULT_MODEL,
+  AcpRegistryOperationError,
+  type AcpRegistryListSessionsResult,
   AntigravitySettings,
   ProviderDriverKind,
   type ProviderInstallState,
@@ -28,6 +32,7 @@ import {
   resolveSelfInvocation,
 } from "@harpia/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@harpia/shared/shell";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -38,6 +43,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -111,6 +117,123 @@ import { readProviderStatusCache, resolveProviderStatusCachePath } from "../prov
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
+const SESSION_MANAGEMENT_TIMEOUT = "30 seconds";
+const MAX_LISTED_SESSIONS = 256;
+const MAX_SESSION_CONTINUATIONS = 16;
+const SESSION_CONTINUATION_TTL_MS = 10 * 60_000;
+const SESSION_CONTINUATION_PREFIX = "t3-sessions-";
+
+interface SessionContinuation {
+  readonly cwd: string;
+  readonly listed: AcpRegistryListSessionsResult;
+  readonly expiresAt: number;
+}
+
+const makeAntigravitySessionPages = Effect.gen(function* () {
+  const random = yield* SecureRandom.SecureRandom;
+  const continuations = yield* Ref.make<ReadonlyMap<string, SessionContinuation>>(new Map());
+
+  const list = Effect.fn("AntigravityDriver.sessionPages.list")(function* <E, R>(
+    input: { readonly cwd: string; readonly cursor?: string },
+    fetch: (cursor: string | undefined) => Effect.Effect<AcpRegistryListSessionsResult, E, R>,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const stored =
+      input.cursor === undefined ? undefined : (yield* Ref.get(continuations)).get(input.cursor);
+    if (stored !== undefined && (stored.cwd !== input.cwd || stored.expiresAt <= now)) {
+      return yield* new AcpRegistryOperationError({
+        reason: "probe_failed",
+        message: "The ACP session list expired. List sessions again.",
+      });
+    }
+    const listed = stored?.listed ?? (yield* fetch(input.cursor));
+    if (listed.sessions.length <= MAX_LISTED_SESSIONS) return listed;
+
+    const token = `${SESSION_CONTINUATION_PREFIX}${yield* random.uuidV4()}`;
+    const continuation: SessionContinuation = {
+      cwd: input.cwd,
+      listed: { ...listed, sessions: listed.sessions.slice(MAX_LISTED_SESSIONS) },
+      expiresAt: now + SESSION_CONTINUATION_TTL_MS,
+    };
+    yield* Ref.update(continuations, (current) => {
+      const live = [...current].filter(([, entry]) => entry.expiresAt > now);
+      return new Map([...live.slice(-(MAX_SESSION_CONTINUATIONS - 1)), [token, continuation]]);
+    });
+    const { longNextCursor: _agentCursor, ...head } = listed;
+    return { ...head, sessions: listed.sessions.slice(0, MAX_LISTED_SESSIONS), nextCursor: token };
+  });
+
+  const forgetSession = (sessionId: string) =>
+    Ref.update(
+      continuations,
+      (current) =>
+        new Map(
+          [...current].map(([token, entry]) => [
+            token,
+            {
+              ...entry,
+              listed: {
+                ...entry.listed,
+                sessions: entry.listed.sessions.filter(
+                  (session) => session.sessionId !== sessionId,
+                ),
+              },
+            },
+          ]),
+        ),
+    );
+
+  return { list, forgetSession };
+});
+
+const boundedText = (value: string, maximumLength: number): string =>
+  value.trim().slice(0, maximumLength);
+
+const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
+  value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
+
+const boundedNonBlankPath = (value: string, maximumLength: number): string | undefined =>
+  value.length <= maximumLength && value.trim().length > 0 ? value : undefined;
+
+function mapAntigravitySessionError(
+  operation: "list" | "delete",
+  error: AcpErrors.AcpError | ProviderSetupError | AcpRegistryOperationError,
+): AcpRegistryOperationError {
+  if (error._tag === "AcpRegistryOperationError") return error;
+  if (error._tag === "AcpRequestError" && error.code === -32601) {
+    return operation === "list"
+      ? new AcpRegistryOperationError({
+          reason: "session_list_unsupported",
+          message: "Antigravity does not advertise session listing.",
+          cause: error,
+        })
+      : new AcpRegistryOperationError({
+          reason: "session_delete_unsupported",
+          message: "Antigravity does not advertise session deletion.",
+          cause: error,
+        });
+  }
+  if (isAntigravitySignInRequiredError(error)) {
+    return new AcpRegistryOperationError({
+      reason: "authentication_failed",
+      message:
+        operation === "list"
+          ? "Sign in to Antigravity in provider settings before listing sessions."
+          : "Sign in to Antigravity in provider settings before deleting sessions.",
+      cause: error,
+    });
+  }
+  return new AcpRegistryOperationError({
+    reason: operation === "list" ? "probe_failed" : "session_delete_failed",
+    message:
+      error._tag === "ProviderSetupError"
+        ? error.detail
+        : operation === "list"
+          ? "Could not list Antigravity sessions."
+          : "Could not delete the Antigravity session.",
+    cause: error,
+  });
+}
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
@@ -606,7 +729,10 @@ export const AntigravityDriver: ProviderDriver<
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
-      profileMcpLogFile?: string,
+      options?: {
+        readonly profileMcpLogFile?: string | undefined;
+        readonly includeSessionSettings?: boolean | undefined;
+      },
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -661,6 +787,7 @@ export const AntigravityDriver: ProviderDriver<
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
+      const profileMcpLogFile = options?.profileMcpLogFile;
       const logFile =
         profileMcpLogFile === undefined || profileMcpNames.length === 0
           ? undefined
@@ -680,6 +807,10 @@ export const AntigravityDriver: ProviderDriver<
           baseEnv,
           auth,
           logFile,
+          settings,
+          ...(options?.includeSessionSettings === undefined
+            ? {}
+            : { includeSessionSettings: options.includeSessionSettings }),
         }),
       };
     });
@@ -736,7 +867,9 @@ export const AntigravityDriver: ProviderDriver<
       | undefined;
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-      input: AntigravityAdapterV2RuntimeInput,
+      input: AntigravityAdapterV2RuntimeInput & {
+        readonly includeSessionSettings?: boolean;
+      },
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
@@ -744,13 +877,18 @@ export const AntigravityDriver: ProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const {
+        processEnvironment: threadEnvironment,
+        profileMcpLogFile,
+        includeSessionSettings,
+        ...runtimeInput
+      } = input;
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
-        profileMcpLogFile,
+        { profileMcpLogFile, includeSessionSettings },
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
@@ -828,6 +966,7 @@ export const AntigravityDriver: ProviderDriver<
       const runtime = yield* makeRuntime({
         cwd,
         mcpServers: [],
+        includeSessionSettings: false,
         ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
       });
       return {
@@ -862,7 +1001,9 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
-      const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
+      const { spawn } = yield* prepareSpawn(cwd, processEnvironment, {
+        includeSessionSettings: false,
+      });
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.
@@ -1212,6 +1353,7 @@ export const AntigravityDriver: ProviderDriver<
         makeRuntime({
           cwd,
           mcpServers: [],
+          includeSessionSettings: false,
         }),
     });
 
@@ -1273,6 +1415,142 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
 
+    const sessionPages = yield* makeAntigravitySessionPages.pipe(
+      Effect.provideService(SecureRandom.SecureRandom, random),
+    );
+
+    const listNativeSessions = Effect.fn("AntigravityDriver.listSessions")(function* (input: {
+      readonly cwd: string;
+      readonly cursor?: string;
+    }) {
+      return yield* sessionPages.list(input, (cursor) =>
+        Effect.gen(function* () {
+          const processScope = yield* Scope.make();
+          yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
+          return yield* authFlow
+            .withProcess(
+              Scope.close(processScope, Exit.void),
+              Effect.gen(function* () {
+                const runtime = yield* makeRuntime({
+                  cwd: input.cwd,
+                  mcpServers: [],
+                  includeSessionSettings: false,
+                });
+                const initialized = yield* runtime.initialize();
+                const listed = yield* runtime.listSessions(cursor);
+                if ((listed.nextCursor?.length ?? 0) > ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH) {
+                  return yield* new AcpRegistryOperationError({
+                    reason: "probe_failed",
+                    message: "The ACP agent returned a session page cursor that is too long.",
+                  });
+                }
+                const sessions = listed.sessions.flatMap((session) => {
+                  const sessionId = boundedOpaqueValue(session.sessionId, 1_024);
+                  const cwd = boundedNonBlankPath(session.cwd, 4_096);
+                  if (sessionId === undefined || cwd === undefined) return [];
+                  return [
+                    {
+                      sessionId,
+                      cwd,
+                      additionalDirectories: (session.additionalDirectories ?? [])
+                        .flatMap((directory) => {
+                          const dirPath = boundedNonBlankPath(directory, 4_096);
+                          return dirPath === undefined ? [] : [dirPath];
+                        })
+                        .slice(0, 32),
+                      title:
+                        session.title === undefined || session.title === null
+                          ? null
+                          : boundedText(session.title, 1_024) || null,
+                      updatedAt:
+                        session.updatedAt === undefined || session.updatedAt === null
+                          ? null
+                          : boundedText(session.updatedAt, 128) || null,
+                      importedThreadId: null,
+                    },
+                  ];
+                });
+                const nextCursor = listed.nextCursor ?? null;
+                const isLong =
+                  nextCursor !== null &&
+                  nextCursor.length > ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH;
+                const result: AcpRegistryListSessionsResult = {
+                  sessions,
+                  nextCursor: isLong ? null : nextCursor,
+                  ...(isLong ? { longNextCursor: nextCursor } : {}),
+                  canLoad: initialized.agentCapabilities?.loadSession === true,
+                  canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
+                  canDelete: initialized.agentCapabilities?.sessionCapabilities?.delete != null,
+                };
+                return result;
+              }),
+            )
+            .pipe(Effect.provideService(Scope.Scope, processScope));
+        }).pipe(
+          Effect.scoped,
+          Effect.timeoutOrElse({
+            duration: SESSION_MANAGEMENT_TIMEOUT,
+            orElse: () =>
+              Effect.fail(
+                new AcpRegistryOperationError({
+                  reason: "probe_failed",
+                  message: "The Antigravity session list request timed out.",
+                }),
+              ),
+          }),
+          Effect.mapError((error) => mapAntigravitySessionError("list", error)),
+        ),
+      );
+    });
+
+    const deleteNativeSession = Effect.fn("AntigravityDriver.deleteSession")(
+      function* (input: { readonly cwd: string; readonly sessionId: string }) {
+        const processScope = yield* Scope.make();
+        yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
+        yield* authFlow
+          .withProcess(
+            Scope.close(processScope, Exit.void),
+            Effect.gen(function* () {
+              const runtime = yield* makeRuntime({
+                cwd: input.cwd,
+                mcpServers: [],
+                includeSessionSettings: false,
+              });
+              const initialized = yield* runtime.initialize();
+              if (initialized.agentCapabilities?.sessionCapabilities?.delete == null) {
+                return yield* new AcpRegistryOperationError({
+                  reason: "session_delete_unsupported",
+                  message: "Antigravity does not advertise session deletion.",
+                });
+              }
+              yield* runtime.deleteSession(input.sessionId);
+            }),
+          )
+          .pipe(Effect.provideService(Scope.Scope, processScope));
+        yield* sessionPages.forgetSession(input.sessionId);
+      },
+      Effect.scoped,
+      Effect.timeoutOrElse({
+        duration: SESSION_MANAGEMENT_TIMEOUT,
+        orElse: () =>
+          Effect.fail(
+            new AcpRegistryOperationError({
+              reason: "session_delete_failed",
+              message: "The Antigravity session delete request timed out.",
+            }),
+          ),
+      }),
+      Effect.mapError((error) => mapAntigravitySessionError("delete", error)),
+    );
+
+    const unsupportedSessionManagement = (message: string) =>
+      Effect.fail(
+        new AcpRegistryOperationError({
+          reason: "probe_failed",
+          message,
+        }),
+      );
+
     return {
       instanceId,
       driverKind: DRIVER,
@@ -1301,6 +1579,18 @@ export const AntigravityDriver: ProviderDriver<
       orchestrationAdapter,
       textGeneration,
       auth: authFlow.controller,
+      acpSessionManagement: {
+        listSessions: listNativeSessions,
+        deleteSession: deleteNativeSession,
+        logout: () =>
+          unsupportedSessionManagement("Antigravity uses its dedicated sign-out action."),
+        listProviders: () =>
+          unsupportedSessionManagement("Antigravity does not support ACP provider configuration."),
+        setProvider: () =>
+          unsupportedSessionManagement("Antigravity does not support ACP provider configuration."),
+        disableProvider: () =>
+          unsupportedSessionManagement("Antigravity does not support ACP provider configuration."),
+      },
       invalidateCaches: installation.invalidateUpdateCheck,
       refreshModels,
     } satisfies ProviderInstance;

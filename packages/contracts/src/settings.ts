@@ -968,6 +968,20 @@ const antigravityGcpFieldVisibility = {
   field: "authMethod",
   values: ["oauth-business", "agent-platform"],
 } satisfies ProviderSettingsFormAnnotation["visibleWhen"];
+const MAX_ANTIGRAVITY_ADDITIONAL_DIRECTORIES = 32;
+const AntigravityAdditionalDirectory = TrimmedNonEmptyString.check(
+  Schema.makeFilter((value) => !value.includes("\0") && !value.startsWith("-"), {
+    expected: "a non-empty directory path without NUL bytes or a leading '-'",
+  }),
+);
+const AntigravityDefaultAgent = TrimmedString.check(
+  Schema.makeFilter(
+    (value) =>
+      value === "" ||
+      (/^[A-Za-z0-9._-]+$/.test(value) && !value.startsWith("-") && !value.includes("..")),
+    { expected: "an agent name matching /^[A-Za-z0-9._-]+$/ without a leading '-' or '..'" },
+  ),
+);
 
 export const AntigravitySettings = makeProviderSettingsSchema(
   {
@@ -1035,12 +1049,49 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "persist" },
       }),
     ),
+    sandbox: Schema.optional(Schema.Boolean).pipe(
+      Schema.annotateKey({
+        title: "Sandbox",
+        description: "Run Antigravity tools in a sandbox (--sandbox).",
+        providerSettingsForm: { control: "switch" },
+      }),
+    ),
+    additionalDirectories: Schema.optional(
+      Schema.Array(AntigravityAdditionalDirectory).check(
+        Schema.isMaxLength(MAX_ANTIGRAVITY_ADDITIONAL_DIRECTORIES),
+      ),
+    ).pipe(Schema.annotateKey({ providerSettingsForm: { hidden: true } })),
+    defaultAgent: Schema.optional(AntigravityDefaultAgent).pipe(
+      Schema.annotateKey({
+        title: "Default agent",
+        description: "Named Antigravity agent to start sessions with (--agent).",
+        providerSettingsForm: { placeholder: "Optional", clearWhenEmpty: "omit" },
+      }),
+    ),
+    disableTelemetry: Schema.optional(Schema.Boolean).pipe(
+      Schema.annotateKey({
+        title: "Disable telemetry",
+        description: "Disable Antigravity telemetry (--disable-telemetry).",
+        providerSettingsForm: { control: "switch" },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
-  { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
+  {
+    order: [
+      "authMethod",
+      "apiKey",
+      "gcpProject",
+      "gcpLocation",
+      "binaryPath",
+      "defaultAgent",
+      "sandbox",
+      "disableTelemetry",
+    ],
+  },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 

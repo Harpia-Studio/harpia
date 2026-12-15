@@ -3,6 +3,7 @@ import type {
   ProviderUserInputAnswers,
   UserInputQuestion,
 } from "@harpia/contracts";
+import { AGENT_ARTIFACT_OUTPUT_KEY } from "@harpia/shared/agentArtifact";
 import { isWorkspaceImagePreviewPath } from "@harpia/shared/filePreview";
 import { resolveT3McpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
 import {
@@ -38,6 +39,8 @@ import {
   isAntigravitySnippetPatch,
   readAntigravityPreEditFile,
 } from "./AntigravityEditLocation.ts";
+import { AGENT_SWARM_OUTPUT_KEY } from "./AntigravitySwarm.ts";
+import { isAntigravityWorkflowToolCall } from "./AntigravityWorkflow.ts";
 
 const TOOL_TEXT_LIMIT = 8_000;
 const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";
@@ -70,17 +73,19 @@ const decodeToolCallContent = Schema.decodeUnknownOption(AcpWireSchema.ToolCallC
 const ANTIGRAVITY_SCHEDULE_TITLES = new Set(["Run schedule", "Running schedule"]);
 
 /**
- * The agent goes on running a command or a scheduled wake after its prompt ends, and replies by
- * itself when it finishes. A daemon may never finish.
+ * The agent goes on running a command, a workflow, or a scheduled wake after its prompt ends, and
+ * replies by itself when it finishes. A daemon may never finish.
  */
 export function antigravityToolOutlivesPrompt(toolCall: AcpToolCallState): boolean {
   if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) return true;
+  if (isAntigravityWorkflowToolCall(toolCall)) return true;
   return antigravityCommandOutlivesPrompt(toolCall);
 }
 
 /** A non-daemon command the agent awaits; unlike a schedule, it reports progress while it runs. */
 export function antigravityCommandOutlivesPrompt(toolCall: AcpToolCallState): boolean {
   if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) return false;
+  if (isAntigravityWorkflowToolCall(toolCall)) return false;
   const input = toolCall.data.rawInput;
   return toolCall.kind === "execute" && !(Predicate.isObject(input) && input.IsDaemon === true);
 }
@@ -607,6 +612,142 @@ function withSentPendingCommand(
   return bounded;
 }
 
+const ARTIFACT_TOOL_TITLES =
+  /^(?:Run(?:ning)?\s+)?(?:write_file|edit_file|write_to_file|replace_file_content)\??$/i;
+const DEFINE_SUBAGENT_TITLES = /^(?:Run(?:ning)?\s+)?define_subagent\??$/i;
+const UPDATE_STEPS_TITLES = new Set(["Run update_steps", "Running update_steps", "update_steps"]);
+
+function isArtifactWriteTool(title?: string | null, rawInput?: unknown): boolean {
+  if (Predicate.isObject(rawInput) && Predicate.isObject(rawInput.ArtifactMetadata)) {
+    return true;
+  }
+  return typeof title === "string" && ARTIFACT_TOOL_TITLES.test(title.trim());
+}
+
+/** Preserves ArtifactMetadata and workflow input keys even when large payloads exhaust the text budget. */
+function withPreservedAntigravityInputFields(
+  sent: unknown,
+  bounded: unknown,
+  title?: string | null,
+): unknown {
+  if (!Predicate.isObject(sent) || Array.isArray(sent) || !Predicate.isObject(bounded)) {
+    return bounded;
+  }
+  const sentRecord = sent as Record<string, unknown>;
+  const boundedRecord = bounded as Record<string, unknown>;
+  let extras: Record<string, unknown> | undefined;
+
+  if (isArtifactWriteTool(title, sentRecord) && Predicate.isObject(sentRecord.ArtifactMetadata)) {
+    const sanitizedMeta = sanitizeAntigravityToolPayload(sentRecord.ArtifactMetadata);
+    if (sanitizedMeta !== undefined) {
+      extras = { ...extras, ArtifactMetadata: sanitizedMeta };
+    }
+  }
+
+  for (const key of ["Description", "ScriptPath", "Script"] as const) {
+    const value = sentRecord[key];
+    if (typeof value === "string" && value.length > 0 && boundedRecord[key] === undefined) {
+      extras = { ...extras, [key]: boundText(value) };
+    }
+  }
+
+  return extras === undefined ? bounded : { ...boundedRecord, ...extras };
+}
+
+const RESERVED_HARPIA_KEYS = [
+  "__harpiaWorkflow",
+  AGENT_ARTIFACT_OUTPUT_KEY,
+  AGENT_SWARM_OUTPUT_KEY,
+] as const;
+
+function stripTopLevelReservedHarpiaKeys(value: unknown): unknown {
+  if (!Predicate.isObject(value) || Array.isArray(value)) {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+  if (!RESERVED_HARPIA_KEYS.some((key) => Object.hasOwn(record, key))) {
+    return value;
+  }
+  const copy: Record<string, unknown> = { ...record };
+  for (const key of RESERVED_HARPIA_KEYS) {
+    delete copy[key];
+  }
+  return copy;
+}
+
+function stripReservedHarpiaKeys(value: unknown, depth = 0): unknown {
+  if (depth > 4 || !Predicate.isObject(value)) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map((entry) => {
+      const stripped = stripReservedHarpiaKeys(entry, depth + 1);
+      if (stripped !== entry) changed = true;
+      return stripped;
+    });
+    return changed ? next : value;
+  }
+  const record = value as Record<string, unknown>;
+  let changed = false;
+  const copy: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(record)) {
+    if ((RESERVED_HARPIA_KEYS as ReadonlyArray<string>).includes(key)) {
+      changed = true;
+      continue;
+    }
+    const stripped = stripReservedHarpiaKeys(entry, depth + 1);
+    if (stripped !== entry) changed = true;
+    copy[key] = stripped;
+  }
+  return changed ? copy : value;
+}
+
+function stripPreservedHarpiaOutputs(rawOutput: unknown): unknown {
+  return stripTopLevelReservedHarpiaKeys(rawOutput);
+}
+
+function withPreservedWorkflowOutput(sent: unknown, bounded: unknown): unknown {
+  if (!Predicate.isObject(sent) || Array.isArray(sent)) {
+    return bounded;
+  }
+  const sentRecord = sent as Record<string, unknown>;
+  const workflow = Predicate.isObject(sentRecord.__harpiaWorkflow)
+    ? sentRecord.__harpiaWorkflow
+    : undefined;
+  const artifact = Predicate.isObject(sentRecord[AGENT_ARTIFACT_OUTPUT_KEY])
+    ? sentRecord[AGENT_ARTIFACT_OUTPUT_KEY]
+    : undefined;
+  const swarm = Predicate.isObject(sentRecord[AGENT_SWARM_OUTPUT_KEY])
+    ? sentRecord[AGENT_SWARM_OUTPUT_KEY]
+    : undefined;
+  if (workflow === undefined && artifact === undefined && swarm === undefined) {
+    return bounded;
+  }
+  const base =
+    Predicate.isObject(bounded) && !Array.isArray(bounded)
+      ? (bounded as Record<string, unknown>)
+      : {};
+  return {
+    ...base,
+    ...(workflow === undefined ? {} : { __harpiaWorkflow: workflow }),
+    ...(artifact === undefined ? {} : { [AGENT_ARTIFACT_OUTPUT_KEY]: artifact }),
+    ...(swarm === undefined ? {} : { [AGENT_SWARM_OUTPUT_KEY]: swarm }),
+  };
+}
+
+function updateMetaToolName(meta: unknown): string | undefined {
+  if (!Predicate.isObject(meta) || Array.isArray(meta)) return undefined;
+  const record = meta as Record<string, unknown>;
+  for (const key of ["toolName", "tool_name", "tool", "name"]) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return undefined;
+}
+
 export function normalizeAntigravitySessionUpdate(
   notification: EffectAcpSchema.SessionNotification,
 ): EffectAcpSchema.SessionNotification {
@@ -615,40 +756,78 @@ export function normalizeAntigravitySessionUpdate(
     return notification;
   }
   const contentBudget = { nodes: 512, text: 32_000, images: MAX_TOOL_OUTPUT_IMAGES };
+  const referencedSessionIds: Array<string> = [];
   const content = update.content?.flatMap((entry) => {
     const decoded = Option.getOrUndefined(
       decodeToolCallContent(sanitizeToolValue(entry, contentBudget, 0)),
     );
-    // ACP v1 subagent `session` content has no compat shape; drop it as before v1.35.
-    const kept = decoded === undefined || decoded.type === "session" ? [] : [decoded];
+    // ACP v1 subagent `session` content has no compat shape; drop from content but keep sessionId in _meta.
+    if (decoded?.type === "session") {
+      const sid = decoded.sessionId.trim();
+      if (sid.length > 0 && !referencedSessionIds.includes(sid)) {
+        referencedSessionIds.push(sid);
+      }
+      return [];
+    }
+    const kept = decoded === undefined ? [] : [decoded];
     // The size limits may drop an entry or cut its path; what is left is not the whole change.
     return namesSamePaths({ content: [entry] }, { content: kept })
       ? kept
       : [...kept, UNREAD_TOOL_CONTENT];
   });
-  const meta = sanitizeAntigravityToolPayload(update._meta);
+  const sanitizedMeta = sanitizeAntigravityToolPayload(update._meta);
+  const baseMeta = isJsonRecord(sanitizedMeta) ? sanitizedMeta : undefined;
+  let mergedMeta: Record<string, Schema.Json> | null | undefined =
+    update._meta !== undefined ? (baseMeta ?? null) : undefined;
+  if (referencedSessionIds.length > 0) {
+    const existingAntigravity =
+      baseMeta !== undefined &&
+      Predicate.isObject(baseMeta.antigravity) &&
+      !Array.isArray(baseMeta.antigravity)
+        ? (baseMeta.antigravity as Record<string, Schema.Json>)
+        : {};
+    mergedMeta = {
+      ...baseMeta,
+      antigravity: {
+        ...existingAntigravity,
+        referencedSessionIds,
+      },
+    };
+  }
+  const cleanedRawInput =
+    update.rawInput !== undefined ? stripReservedHarpiaKeys(update.rawInput) : undefined;
+  const cleanedRawOutput =
+    update.rawOutput !== undefined ? stripReservedHarpiaKeys(update.rawOutput) : undefined;
   return {
     ...notification,
     update: {
       ...update,
       ...(typeof update.title === "string" ? { title: boundText(update.title) } : {}),
-      ...(update.rawInput !== undefined
+      ...(cleanedRawInput !== undefined
         ? {
-            rawInput: withSentPendingCommand(
-              update.rawInput,
-              withSentRawInputPaths(
-                update.rawInput,
-                sanitizeAntigravityToolPayload(withoutT3McpToolSummary(update)),
+            rawInput: withPreservedAntigravityInputFields(
+              cleanedRawInput,
+              withSentPendingCommand(
+                cleanedRawInput,
+                withSentRawInputPaths(
+                  cleanedRawInput,
+                  sanitizeAntigravityToolPayload(
+                    stripReservedHarpiaKeys(withoutT3McpToolSummary(update)),
+                  ),
+                ),
+                update.status,
               ),
-              update.status,
+              update.title,
             ),
           }
         : {}),
-      ...(update.rawOutput !== undefined
-        ? { rawOutput: sanitizeAntigravityToolPayload(update.rawOutput) }
+      ...(cleanedRawOutput !== undefined
+        ? {
+            rawOutput: sanitizeAntigravityToolPayload(cleanedRawOutput),
+          }
         : {}),
       ...(update.content !== undefined ? { content: content ?? [] } : {}),
-      ...(update._meta !== undefined ? { _meta: isJsonRecord(meta) ? meta : null } : {}),
+      ...(mergedMeta !== undefined ? { _meta: mergedMeta } : {}),
     },
   };
 }
@@ -692,8 +871,13 @@ export function makeAntigravityUpdateStepsPlans() {
       return notification;
     }
     const key = `${notification.sessionId}\u0000${update.toolCallId}`;
+    const isMcp = Predicate.isObject(update._meta) && update._meta.is_mcp_tool_call === true;
+    const isUpdateStepsTitle =
+      typeof update.title === "string" && UPDATE_STEPS_TITLES.has(update.title.trim());
+    const isUpdateStepsMeta = updateMetaToolName(update._meta) === "update_steps";
     if (
-      update.title === "Run update_steps" &&
+      !isMcp &&
+      (isUpdateStepsTitle || isUpdateStepsMeta) &&
       (update.kind === undefined || update.kind === null || update.kind === "other")
     ) {
       calls.add(key);
@@ -912,8 +1096,25 @@ export function normalizeAntigravityToolCall(
   const aggregatedOutput = nativeOutput === undefined ? undefined : boundCommandText(nativeOutput);
   const exitCode = output?.exitCode ?? output?.exit_code;
   const imagePath = localImagePath(output?.imagePath);
-  const sanitizedData = sanitizeAntigravityToolPayload(toolCall.data);
+  const rawDataForSanitize =
+    toolCall.data.rawOutput !== undefined
+      ? {
+          ...toolCall.data,
+          rawOutput: stripPreservedHarpiaOutputs(toolCall.data.rawOutput),
+        }
+      : toolCall.data;
+  const sanitizedData = sanitizeAntigravityToolPayload(rawDataForSanitize);
   const data: Record<string, unknown> = Predicate.isObject(sanitizedData) ? sanitizedData : {};
+  if (toolCall.data.rawInput !== undefined) {
+    data.rawInput = withPreservedAntigravityInputFields(
+      toolCall.data.rawInput,
+      data.rawInput,
+      toolCall.title,
+    );
+  }
+  if (toolCall.data.rawOutput !== undefined) {
+    data.rawOutput = withPreservedWorkflowOutput(toolCall.data.rawOutput, data.rawOutput);
+  }
   const kind = toolCall.kind ?? (command !== undefined ? "execute" : undefined);
   if (kind !== undefined) data.kind = kind;
   if (command !== undefined) data.command = command;
@@ -986,7 +1187,84 @@ export function normalizeAntigravityToolCall(
         : {}),
     data,
   };
-  return normalizeAntigravitySwarmToolPresentation(normalized);
+  return normalizeAntigravitySpecialToolPresentation(
+    normalizeAntigravitySwarmToolPresentation(normalized),
+  );
+}
+
+function normalizeAntigravitySpecialToolPresentation(toolCall: AcpToolCallState): AcpToolCallState {
+  const meta = readToolMeta(toolCall);
+  if (Predicate.isObject(meta) && meta.is_mcp_tool_call === true) {
+    return toolCall;
+  }
+
+  if (isAntigravityWorkflowToolCall(toolCall)) {
+    const rawInput = Predicate.isObject(toolCall.data.rawInput)
+      ? (toolCall.data.rawInput as Record<string, unknown>)
+      : undefined;
+    const description =
+      typeof rawInput?.Description === "string" && rawInput.Description.trim().length > 0
+        ? rawInput.Description.trim()
+        : typeof rawInput?.description === "string" && rawInput.description.trim().length > 0
+          ? rawInput.description.trim()
+          : undefined;
+    const existingMeta = Predicate.isObject(toolCall.data.meta)
+      ? (toolCall.data.meta as Record<string, unknown>)
+      : {};
+    const existingAntigravity = Predicate.isObject(existingMeta.antigravity)
+      ? (existingMeta.antigravity as Record<string, unknown>)
+      : {};
+    return {
+      ...toolCall,
+      kind: "other",
+      title: boundText(description !== undefined ? `Workflow: ${description}` : "Run workflow"),
+      ...(description !== undefined && toolCall.detail === undefined
+        ? { detail: boundText(description) }
+        : {}),
+      data: {
+        ...toolCall.data,
+        meta: {
+          ...existingMeta,
+          antigravity: {
+            ...existingAntigravity,
+            workflow: true,
+          },
+        },
+      },
+    };
+  }
+
+  const isDefineSubagent =
+    (toolCall.kind === undefined || toolCall.kind === "other") &&
+    ((typeof toolCall.title === "string" && DEFINE_SUBAGENT_TITLES.test(toolCall.title.trim())) ||
+      updateMetaToolName(meta) === "define_subagent");
+  if (isDefineSubagent) {
+    const rawInput = Predicate.isObject(toolCall.data.rawInput)
+      ? (toolCall.data.rawInput as Record<string, unknown>)
+      : undefined;
+    const name =
+      typeof rawInput?.Name === "string" && rawInput.Name.trim().length > 0
+        ? rawInput.Name.trim()
+        : typeof rawInput?.name === "string" && rawInput.name.trim().length > 0
+          ? rawInput.name.trim()
+          : undefined;
+    const description =
+      typeof rawInput?.Description === "string" && rawInput.Description.trim().length > 0
+        ? rawInput.Description.trim()
+        : typeof rawInput?.description === "string" && rawInput.description.trim().length > 0
+          ? rawInput.description.trim()
+          : undefined;
+    return {
+      ...toolCall,
+      kind: "other",
+      title: boundText(name !== undefined ? `Define subagent ${name}` : "Define subagent"),
+      ...(description !== undefined && toolCall.detail === undefined
+        ? { detail: boundText(description) }
+        : {}),
+    };
+  }
+
+  return toolCall;
 }
 
 const ANTIGRAVITY_SUBAGENT_TITLES = new Set([

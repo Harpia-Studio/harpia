@@ -282,7 +282,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         auth: { status: "unknown" },
         models: [],
         setup: { canAuthenticate: true, canInstall: true },
-        showInteractionModeToggle: false,
+        showInteractionModeToggle: true,
         supportsConversationRollback: true,
         supportsTextGeneration: false,
       });
@@ -1004,6 +1004,65 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* refreshUsage();
         yield* Effect.yieldNow;
         expect(yield* Ref.get(reads)).toBe(3);
+      }),
+  );
+
+  it.effect(
+    "derives nativeSessions from probe and session capabilities and clears it when missing",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+
+        expect((yield* harness.provider.snapshot.getSnapshot).nativeSessions).toEqual({
+          canList: true,
+          canLoad: true,
+          canResume: true,
+        });
+
+        yield* harness.provider.onSessionStarted(
+          {
+            ...started,
+            initializeResult: {
+              ...initializeResult,
+              agentCapabilities: {
+                ...initializeResult.agentCapabilities,
+                sessionCapabilities: { list: {}, resume: {}, delete: {} },
+              },
+            },
+          },
+          "/workspace",
+        );
+        expect((yield* harness.provider.snapshot.getSnapshot).nativeSessions).toEqual({
+          canList: true,
+          canLoad: true,
+          canResume: true,
+          canDelete: true,
+        });
+
+        // A subsequent passive health check must not wipe canDelete observed during a session handshake.
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        const afterPassiveRefresh = yield* harness.provider.snapshot.refresh;
+        expect(afterPassiveRefresh.nativeSessions).toEqual({
+          canList: true,
+          canLoad: true,
+          canResume: true,
+          canDelete: true,
+        });
+
+        yield* Ref.set(
+          harness.probe,
+          Effect.fail(
+            new ProviderSetupError({
+              instanceId,
+              operation: "resolve",
+              detail: "Antigravity runtime is not installed.",
+            }),
+          ),
+        );
+        const refreshed = yield* harness.provider.snapshot.refresh;
+        expect(refreshed.installed).toBe(false);
+        expect(refreshed.nativeSessions).toBeUndefined();
       }),
   );
 });

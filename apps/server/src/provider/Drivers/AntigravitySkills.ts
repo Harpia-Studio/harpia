@@ -223,6 +223,97 @@ const readSkillFrontmatter = Effect.fn("readAntigravitySkill")(function* (
   return bytes.toString("utf8", 0, frontmatterEnd);
 });
 
+const readWorkflowFrontmatter = Effect.fn("readAntigravityWorkflow")(function* (
+  workflowPath: string,
+  budget: ScanBudget,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const info = yield* readIfPresent(fileSystem.stat(workflowPath), workflowPath);
+  if (info?.type !== "File") return undefined;
+
+  const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
+  const findFrontmatterEnd = makeFrontmatterEndFinder();
+  let frontmatterEnd: number | undefined;
+  let sawFirstChunk = false;
+  let hasFrontmatter = true;
+  const chunks = yield* readIfPresent(
+    fileSystem
+      .stream(workflowPath, { bytesToRead: byteLimit + 1, chunkSize: SKILL_READ_CHUNK_BYTES })
+      .pipe(
+        Stream.takeUntil((chunk) => {
+          if (!sawFirstChunk) {
+            sawFirstChunk = true;
+            const prefix = Buffer.from(chunk)
+              .toString("utf8")
+              .replace(/^\uFEFF/, "")
+              .trimStart();
+            if (!prefix.startsWith("---")) {
+              hasFrontmatter = false;
+              return true;
+            }
+          }
+          return (frontmatterEnd = findFrontmatterEnd(chunk)) !== undefined;
+        }),
+        Stream.runCollect,
+      ),
+    workflowPath,
+  );
+  if (chunks === undefined) return undefined;
+  const bytes = Buffer.concat(chunks);
+  budget.remainingBytes -= bytes.byteLength;
+  if ((frontmatterEnd ?? bytes.byteLength) > byteLimit) {
+    return yield* new AntigravitySkillsProbeError({
+      reason: "scan-budget-exhausted",
+      path: workflowPath,
+    });
+  }
+  if (!hasFrontmatter) return undefined;
+  return bytes.toString("utf8", 0, frontmatterEnd);
+});
+
+const PROJECT_AGENT_DIRS = [".agents", ".agent", "_agents", "_agent"] as const;
+
+/** Walk from cwd up to the enclosing git root (.git file or directory); stay at cwd if not in a repo. */
+const collectProjectDirectories = Effect.fn("collectAntigravityProjectDirectories")(function* (
+  cwd: string,
+): Effect.fn.Return<
+  ReadonlyArray<string>,
+  AntigravitySkillsProbeError,
+  FileSystem.FileSystem | Path.Path
+> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const resolvedCwd = path.resolve(cwd);
+  const directories: Array<string> = [];
+  let current = resolvedCwd;
+  for (;;) {
+    directories.push(current);
+    const gitMarker = path.join(current, ".git");
+    const gitProbe = yield* fileSystem.stat(gitMarker).pipe(
+      Effect.as("found" as const),
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          cause.reason._tag === "NotFound" || isSymlinkLoop(cause)
+            ? Effect.succeed("missing" as const)
+            : cause.reason._tag === "PermissionDenied"
+              ? Effect.succeed("permission-denied" as const)
+              : Effect.fail(
+                  new AntigravitySkillsProbeError({
+                    reason: "filesystem-error",
+                    path: gitMarker,
+                    cause,
+                  }),
+                ),
+      }),
+    );
+    if (gitProbe === "found") return directories;
+    if (gitProbe === "permission-denied") return [resolvedCwd];
+    const parent = path.dirname(current);
+    if (parent === current) return [resolvedCwd];
+    current = parent;
+  }
+});
+
 interface SkillEntryFilter {
   readonly includeGroups: ReadonlyArray<ReadonlyArray<string>>;
   readonly excludeNames: ReadonlyArray<string>;
@@ -273,16 +364,30 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
 > {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const projectDirectories = yield* collectProjectDirectories(input.cwd);
   const [configSkills, cliSkills] = antigravityUserSkillDirectories(
     path,
     path.join(input.userHome, ".gemini"),
   );
-  const roots = [
-    { directory: configSkills, scope: "user" },
-    { directory: path.resolve(input.cwd, ".gemini", "skills"), scope: "project" },
-    { directory: cliSkills, scope: "user" },
-    { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
-    { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
+  const roots: ReadonlyArray<{
+    readonly directory: string;
+    readonly scope: string;
+    readonly mode: "directory" | "agent-root";
+  }> = [
+    { directory: configSkills, scope: "user", mode: "directory" },
+    ...projectDirectories.map((directory) => ({
+      directory: path.join(directory, ".gemini", "skills"),
+      scope: "project",
+      mode: "directory" as const,
+    })),
+    { directory: cliSkills, scope: "user", mode: "directory" },
+    ...projectDirectories.flatMap((directory) =>
+      PROJECT_AGENT_DIRS.map((agentDir) => ({
+        directory: path.join(directory, agentDir, "skills"),
+        scope: "project",
+        mode: "agent-root" as const,
+      })),
+    ),
   ];
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,
@@ -422,20 +527,17 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   });
 
   for (const root of roots) {
-    yield* scanDirectory(root.directory, root.scope, root.agentRoot ? "agent-root" : "directory");
+    yield* scanDirectory(root.directory, root.scope, root.mode);
   }
 
   for (const config of [
-    {
-      configPath: path.resolve(input.cwd, ".agents", "skills.json"),
-      baseDir: input.cwd,
-      scope: "project",
-    },
-    {
-      configPath: path.resolve(input.cwd, ".agent", "skills.json"),
-      baseDir: input.cwd,
-      scope: "project",
-    },
+    ...projectDirectories.flatMap((directory) =>
+      PROJECT_AGENT_DIRS.map((agentDir) => ({
+        configPath: path.join(directory, agentDir, "skills.json"),
+        baseDir: directory,
+        scope: "project",
+      })),
+    ),
     // agy loads this one (GEMINI_HOME); ~/.gemini's is linked or copied in only at launch.
     {
       configPath: path.join(input.profileDirectory, "config", "skills.json"),
@@ -533,5 +635,55 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       }
     }
   }
+
+  const scanWorkflowDirectory = Effect.fn("scanAntigravityWorkflowDirectory")(function* (
+    directory: string,
+    scope: string,
+  ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
+    const info = yield* readIfPresent(fileSystem.stat(directory), directory);
+    if (info?.type !== "Directory") return;
+    const entries = yield* readIfPresent(fileSystem.readDirectory(directory), directory);
+    if (entries === undefined) return;
+    if (entries.length > budget.remainingEntries) {
+      return yield* new AntigravitySkillsProbeError({
+        reason: "scan-budget-exhausted",
+        path: directory,
+      });
+    }
+    budget.remainingEntries -= entries.length;
+
+    for (const entry of entries.toSorted()) {
+      if (!entry.toLowerCase().endsWith(".md")) continue;
+      const workflowPath = path.join(directory, entry);
+      const entryInfo = yield* readIfPresent(fileSystem.stat(workflowPath), workflowPath);
+      if (entryInfo?.type !== "File") continue;
+      const rawFrontmatter = yield* readWorkflowFrontmatter(workflowPath, budget);
+      const parsed =
+        rawFrontmatter === undefined ? undefined : parseSkillFrontmatter(rawFrontmatter, entry);
+      const name = parsed?.name ?? entry.slice(0, -3);
+      if (!name || name !== name.trim() || skillsByName.has(name)) continue;
+      skillsByName.set(name, {
+        name,
+        ...(parsed?.description ? { description: parsed.description } : {}),
+        path: workflowPath,
+        scope,
+        enabled: true,
+      });
+    }
+  });
+
+  const workflowRoots = [
+    ...projectDirectories.flatMap((directory) =>
+      PROJECT_AGENT_DIRS.map((agentDir) => ({
+        directory: path.join(directory, agentDir, "workflows"),
+        scope: "project",
+      })),
+    ),
+    { directory: path.join(input.userHome, ".gemini", "config", "workflows"), scope: "user" },
+  ];
+  for (const root of workflowRoots) {
+    yield* scanWorkflowDirectory(root.directory, root.scope);
+  }
+
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
 });

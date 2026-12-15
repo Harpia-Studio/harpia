@@ -21,6 +21,9 @@ import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { StudioArtifactFrame } from "./StudioArtifactRow";
+import { AgentWorkflowCard } from "./AgentWorkflowCard";
+import { AgentSwarmCard } from "./AgentSwarmCard";
+import { AgentArtifactCard } from "./AgentArtifactCard";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -74,6 +77,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               text={messageText}
               renderInsights
               previewMarkdownFences
+              allowAgentEmbeds
               cwd={ctx.markdownCwd}
               agentDirectories={() =>
                 ctx.threadRef && row.projectedItem
@@ -135,6 +139,7 @@ export function SentMessageTimelineRow({
         <ChatMarkdown
           text={row.text}
           previewMarkdownFences
+          allowAgentEmbeds
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
           lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
@@ -421,6 +426,42 @@ export function StudioArtifactTimelineRow({
         threadRef={ctx.threadRef ?? undefined}
         artifact={row.studioArtifact}
       />
+    </div>
+  );
+}
+
+export function AgentWorkflowTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "agent-workflow" }>;
+}) {
+  return (
+    <div className="min-w-0 px-1">
+      <AgentWorkflowCard workflow={row.workflow} />
+    </div>
+  );
+}
+
+export function AgentSwarmTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "agent-swarm" }>;
+}) {
+  return (
+    <div className="min-w-0 px-1">
+      <AgentSwarmCard swarm={row.swarm} />
+    </div>
+  );
+}
+
+export function AgentArtifactTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "agent-artifact" }>;
+}) {
+  return (
+    <div className="min-w-0 px-1">
+      <AgentArtifactCard artifact={row.artifact} />
     </div>
   );
 }

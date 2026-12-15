@@ -85,7 +85,10 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
+import { AgentArtifactCard } from "./AgentArtifactCard.tsx";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
+import { AgentSwarmCard } from "./AgentSwarmCard.tsx";
+import { AgentWorkflowCard } from "./AgentWorkflowCard.tsx";
 import {
   FileQuoteCard,
   openAssistantCitationSheet,
@@ -1689,6 +1692,12 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
     }
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
+    case "agent-workflow":
+      return <AgentWorkflowCard key={entry.id} workflow={entry.workflow} />;
+    case "agent-artifact":
+      return <AgentArtifactCard key={entry.id} artifact={entry.artifact} />;
+    case "agent-swarm":
+      return <AgentSwarmCard key={entry.id} swarm={entry.swarm} />;
   }
 }
 

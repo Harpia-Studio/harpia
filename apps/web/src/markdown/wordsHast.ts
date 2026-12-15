@@ -78,6 +78,7 @@ const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-tem
 const RAW_HEADING = /<h[12][\s/>]/i;
 const HEADING = /^h[1-6]$/;
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
+const SELF_CLOSING_CUSTOM_TAGS = new Set(["agent-embed", "plugin-card"]);
 
 // Unlike CommonMark, an HTML parser keeps `=` in an unquoted attribute value (`src=a.png?size=2`).
 // As in an HTML parser, an attribute can follow a quoted value directly, and a `/` after a space
@@ -341,7 +342,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       );
     }
     // The HTML parser ignores `/>` on elements that are not void, such as `<a/>`.
-    if (!VOID.has(tagName) && (!match[4] || !inSvg)) {
+    if (!VOID.has(tagName) && (!match[4] || (!inSvg && !SELF_CLOSING_CUSTOM_TAGS.has(tagName)))) {
       stack.push(element);
       if (tagName === "svg") svgDepth++;
     }

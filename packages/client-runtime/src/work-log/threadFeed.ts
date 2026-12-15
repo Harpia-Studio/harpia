@@ -45,6 +45,15 @@ import {
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@harpia/contracts/settings";
 import {
+  agentArtifactFromToolItem,
+  type AgentArtifactCardData,
+} from "@harpia/shared/agentArtifact";
+import {
+  agentWorkflowFromToolItem,
+  type AgentWorkflowSnapshot,
+} from "@harpia/shared/agentWorkflow";
+import { agentSwarmFromToolItem, type AgentSwarmSnapshot } from "@harpia/shared/agentSwarm";
+import {
   resolveT3McpToolDefinition,
   type T3McpToolLogo,
   type T3McpToolPresentation,
@@ -205,6 +214,27 @@ type RawThreadFeedEntry = (
       readonly artifact: StudioArtifactReference;
     }
   | {
+      readonly type: "agent-workflow";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly workflow: AgentWorkflowSnapshot;
+    }
+  | {
+      readonly type: "agent-artifact";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly artifact: AgentArtifactCardData;
+    }
+  | {
+      readonly type: "agent-swarm";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly swarm: AgentSwarmSnapshot;
+    }
+  | {
       readonly type: "sent-message";
       readonly id: string;
       readonly createdAt: string;
@@ -240,7 +270,17 @@ export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | und
 type ThreadFeedEntryContent =
   | Extract<
       RawThreadFeedEntry,
-      { type: "message" | "html-render" | "studio-artifact" | "sent-message" | "mcp-app" }
+      {
+        type:
+          | "message"
+          | "html-render"
+          | "studio-artifact"
+          | "agent-workflow"
+          | "agent-artifact"
+          | "agent-swarm"
+          | "sent-message"
+          | "mcp-app";
+      }
     >
   | {
       readonly type: "activity-group";
@@ -1467,6 +1507,9 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
   return entry.type === "activity-group" ||
     entry.type === "html-render" ||
     entry.type === "studio-artifact" ||
+    entry.type === "agent-workflow" ||
+    entry.type === "agent-artifact" ||
+    entry.type === "agent-swarm" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app"
     ? (entry.runId ?? runlessKey)
@@ -1909,6 +1952,9 @@ function staysOutOfFold(entry: ThreadFeedEntry): boolean {
   return (
     entry.type === "html-render" ||
     entry.type === "studio-artifact" ||
+    entry.type === "agent-workflow" ||
+    entry.type === "agent-artifact" ||
+    entry.type === "agent-swarm" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app" ||
     (entry.type === "activity-group" &&
@@ -3326,6 +3372,53 @@ export function buildThreadFeed(
       continue;
     }
     const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
+    const agentSwarm = item.type === "dynamic_tool" ? agentSwarmFromToolItem(item) : undefined;
+    if (agentSwarm) {
+      const entry: RawThreadFeedEntry = {
+        type: "agent-swarm",
+        id: `agent-swarm:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        historyEndOrdinal: item.ordinal,
+        createdAt,
+        runId: item.runId,
+        swarm: agentSwarm,
+      };
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      entries.push(entry);
+      entryRows.push(index);
+      continue;
+    }
+    const agentWorkflow =
+      item.type === "dynamic_tool" ? agentWorkflowFromToolItem(item) : undefined;
+    if (agentWorkflow) {
+      const entry: RawThreadFeedEntry = {
+        type: "agent-workflow",
+        id: `agent-workflow:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        historyEndOrdinal: item.ordinal,
+        createdAt,
+        runId: item.runId,
+        workflow: agentWorkflow,
+      };
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      entries.push(entry);
+      entryRows.push(index);
+      continue;
+    }
+    const agentArtifact =
+      item.type === "dynamic_tool" ? agentArtifactFromToolItem(item) : undefined;
+    if (agentArtifact) {
+      const entry: RawThreadFeedEntry = {
+        type: "agent-artifact",
+        id: `agent-artifact:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        historyEndOrdinal: item.ordinal,
+        createdAt,
+        runId: item.runId,
+        artifact: agentArtifact,
+      };
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      entries.push(entry);
+      entryRows.push(index);
+      continue;
+    }
     const studioArtifact =
       item.type === "dynamic_tool" && item.status === "completed"
         ? studioArtifactFromToolItem(item)

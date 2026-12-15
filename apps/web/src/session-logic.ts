@@ -25,6 +25,15 @@ import { turnItemDetailRevision } from "@harpia/client-runtime/work-log/item-det
 import type { McpAppReference } from "@harpia/shared/mcpApp";
 import type { StudioArtifactReference } from "@harpia/shared/studioArtifact";
 import {
+  agentWorkflowFromToolItem,
+  type AgentWorkflowSnapshot,
+} from "@harpia/shared/agentWorkflow";
+import { agentSwarmFromToolItem, type AgentSwarmSnapshot } from "@harpia/shared/agentSwarm";
+import {
+  agentArtifactFromToolItem,
+  type AgentArtifactCardData,
+} from "@harpia/shared/agentArtifact";
+import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
@@ -134,6 +143,27 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly studioArtifact: StudioArtifactReference;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "agent-workflow";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly workflow: AgentWorkflowSnapshot;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "agent-swarm";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly swarm: AgentSwarmSnapshot;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "agent-artifact";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly artifact: AgentArtifactCardData;
     }
   | {
       readonly id: string;
@@ -755,6 +785,50 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         createdAt,
         historyOrdinal: item.ordinal,
         proposedPlan,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
+    const agentWorkflow =
+      item.type === "dynamic_tool" ? agentWorkflowFromToolItem(item) : undefined;
+    if (agentWorkflow !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "agent-workflow",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        workflow: agentWorkflow,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
+    const agentSwarm = item.type === "dynamic_tool" ? agentSwarmFromToolItem(item) : undefined;
+    if (agentSwarm !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "agent-swarm",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        swarm: agentSwarm,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
+    const agentArtifact =
+      item.type === "dynamic_tool" ? agentArtifactFromToolItem(item) : undefined;
+    if (agentArtifact !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "agent-artifact",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        artifact: agentArtifact,
         ...attemptMetadata,
       });
       continue;

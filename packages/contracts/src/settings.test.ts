@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  AntigravitySettings,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -341,3 +342,38 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("AntigravitySettings validation", () => {
+  const decodeAntigravitySettings = Schema.decodeUnknownSync(AntigravitySettings);
+
+  it("accepts valid defaultAgent and additionalDirectories", () => {
+    const decoded = decodeAntigravitySettings({
+      defaultAgent: " reviewer_1.2-beta ",
+      additionalDirectories: [" /tmp/one ", "/tmp/two"],
+    });
+    expect(decoded.defaultAgent).toBe("reviewer_1.2-beta");
+    expect(decoded.additionalDirectories).toEqual(["/tmp/one", "/tmp/two"]);
+    expect(decodeAntigravitySettings({ defaultAgent: "" }).defaultAgent).toBe("");
+    expect(decodeAntigravitySettings({}).defaultAgent).toBeUndefined();
+  });
+
+  it.each(["-flag", "--agent", "../escape", "a..b", "bad agent", "a;rm", "a/b"])(
+    "rejects invalid defaultAgent %s",
+    (defaultAgent) => {
+      expect(() => decodeAntigravitySettings({ defaultAgent })).toThrow();
+    },
+  );
+
+  it("rejects invalid additionalDirectories entries and oversized lists", () => {
+    for (const additionalDirectories of [
+      [""],
+      ["   "],
+      ["/tmp/a\0b"],
+      ["-flag"],
+      [" --add-dir"],
+      Array.from({ length: 33 }, (_, i) => `/tmp/dir-${i}`),
+    ]) {
+      expect(() => decodeAntigravitySettings({ additionalDirectories })).toThrow();
+    }
+  });
+});

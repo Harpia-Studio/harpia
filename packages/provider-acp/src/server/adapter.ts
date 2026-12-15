@@ -37,6 +37,7 @@ import {
   parseGoalCommand,
   type TurnTokenUsage,
 } from "@harpia/contracts";
+import { AGENT_ARTIFACT_OUTPUT_KEY } from "@harpia/shared/agentArtifact";
 import { imageMimeTypeFromBytes } from "@harpia/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@harpia/shared/AgentScope";
 import { parseGrepOutput } from "@harpia/shared/grepOutput";
@@ -2500,6 +2501,20 @@ function buildAcpStandardToolTurnItem(input: {
     projectAsCommandExecution,
     inputVariant,
   } = input;
+  if (
+    rawOutput !== null &&
+    typeof rawOutput === "object" &&
+    !Array.isArray(rawOutput) &&
+    AGENT_ARTIFACT_OUTPUT_KEY in rawOutput
+  ) {
+    return {
+      ...base,
+      type: "dynamic_tool",
+      toolName: toolCall.title ?? "write_file",
+      input: rawInputRecord ?? {},
+      output: rawOutput,
+    };
+  }
   if (changes.length > 0) {
     return {
       ...base,
@@ -13939,7 +13954,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     snapshotInput.providerThread.appThreadId,
                   ).pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
                   const sessionId = yield* nativeThreadId(driver, snapshotInput.providerThread);
-                  if ((yield* Ref.get(activeSessionId)) !== sessionId) {
+                  if (
+                    (yield* Ref.get(activeSessionId)) !== sessionId ||
+                    (yield* Ref.get(resumedSessionAwaitingFirstPrompt)) === sessionId
+                  ) {
                     if (!capabilities.threads.canReadThreadSnapshot) {
                       return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                         driver,
@@ -13960,6 +13978,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       yield* readMcpContext(snapshotInput.providerThread.appThreadId),
                     );
                     yield* Ref.set(activeSessionId, activated.sessionId);
+                    yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
                     yield* Ref.set(loadingSessionId, null);
                     yield* setActiveSessionSetup(activated);
                     yield* Ref.set(activeSelection, null);

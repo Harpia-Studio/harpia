@@ -205,6 +205,25 @@ function nativeCommands(
   });
 }
 
+function nativeSessionsFromCapabilities(
+  caps: EffectAcpSchema.AgentCapabilities | null | undefined,
+): ServerProvider["nativeSessions"] {
+  if (
+    !caps ||
+    (caps.sessionCapabilities?.list == null &&
+      caps.loadSession !== true &&
+      caps.sessionCapabilities?.resume == null)
+  ) {
+    return undefined;
+  }
+  return {
+    canList: caps.sessionCapabilities?.list != null,
+    canLoad: caps.loadSession === true,
+    canResume: caps.sessionCapabilities?.resume != null,
+    ...(caps.sessionCapabilities?.delete != null ? { canDelete: true } : {}),
+  };
+}
+
 function isMissingInstallation(
   error: EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility,
 ): boolean {
@@ -296,7 +315,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ...buildServerProvider({
       presentation: {
         displayName: "Antigravity",
-        showInteractionModeToggle: false,
+        showInteractionModeToggle: true,
         supportedRuntimeModes: options.rememberedRuntimeModes ?? RUNTIME_MODES_WITHOUT_AUTO,
       },
       enabled: settings.enabled,
@@ -478,6 +497,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : `Antigravity did not respond to its local health check within ${timeoutMs / 1_000} seconds.`;
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
+    const nativeSessions = nativeSessionsFromCapabilities(initialized?.agentCapabilities);
     const email = yield* readAccountEmail;
     const accountChanged = isOtherAccount(before.draft.auth.email, email);
     // A read already running belongs to the previous account; stop it before the address changes.
@@ -524,12 +544,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                 skills: [],
                 workspaceSnapshots: [],
                 supportsTextGeneration: false,
+                nativeSessions: undefined,
               }
             : {}),
           ...(initialized !== undefined
             ? {
                 supportsTextGeneration:
                   supportsTextGeneration && draft.auth.status !== "unauthenticated",
+                nativeSessions:
+                  nativeSessions === undefined
+                    ? undefined
+                    : draft.nativeSessions?.canDelete === true && nativeSessions.canDelete !== true
+                      ? { ...nativeSessions, canDelete: true }
+                      : nativeSessions,
               }
             : {}),
           ...(message ? { message } : {}),
@@ -615,6 +642,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
+      const nativeSessions = nativeSessionsFromCapabilities(
+        started.initializeResult.agentCapabilities,
+      );
       const next = {
         authRevision: state.authRevision + 1,
         draft: {
@@ -635,6 +665,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           }),
           supportedRuntimeModes,
           supportsTextGeneration,
+          nativeSessions,
           ...(isOtherAccount(draft.auth.email, email) ? { usageLimits: undefined } : {}),
           ...(cwd
             ? {

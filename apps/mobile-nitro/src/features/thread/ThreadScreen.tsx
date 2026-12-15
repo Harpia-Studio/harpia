@@ -215,6 +215,9 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
     case "viewed-images":
     case "html-render":
     case "studio-artifact":
+    case "agent-workflow":
+    case "agent-artifact":
+    case "agent-swarm":
     case "mcp-app":
       return "embed";
     default:

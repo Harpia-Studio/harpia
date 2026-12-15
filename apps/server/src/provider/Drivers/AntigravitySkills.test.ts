@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 
 import { discoverAntigravitySkills } from "./AntigravitySkills.ts";
 import { symlinksSupported } from "@harpia/shared/testing/symlinks";
@@ -338,6 +339,134 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             enabled: true,
           },
         ]);
+      }),
+  );
+
+  it.effect(
+    "discovers _agents/_agent skills, walks ancestors up to .git, and discovers slash workflows",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const base = yield* makeWorkspace();
+        const repoRoot = path.join(base.cwd, "monorepo");
+        const nestedCwd = path.join(repoRoot, "packages", "app");
+        yield* fileSystem.makeDirectory(path.join(repoRoot, ".git"), { recursive: true });
+        yield* fileSystem.makeDirectory(nestedCwd, { recursive: true });
+
+        // Above .git should not be discovered.
+        yield* writeSkill(
+          path.join(base.cwd, ".agents", "skills", "outside"),
+          "---\nname: outside\n---\n",
+        );
+
+        const rootSkillPath = yield* writeSkill(
+          path.join(repoRoot, ".agents", "skills", "repo-skill"),
+          "---\nname: repo-skill\ndescription: From repo root.\n---\n",
+        );
+        const underscoreAgentsPath = yield* writeSkill(
+          path.join(nestedCwd, "_agents", "skills", "local-win"),
+          "---\nname: local-win\n---\n",
+        );
+        const underscoreAgentPath = yield* writeSkill(
+          path.join(repoRoot, "_agent", "skills", "root-win"),
+          "---\nname: root-win\n---\n",
+        );
+
+        // Workflows with and without frontmatter, plus user global workflow.
+        const rootWorkflowsDir = path.join(repoRoot, ".agents", "workflows");
+        const localWorkflowsDir = path.join(nestedCwd, "_agents", "workflows");
+        const userWorkflowsDir = path.join(base.userHome, ".gemini", "config", "workflows");
+        yield* fileSystem.makeDirectory(rootWorkflowsDir, { recursive: true });
+        yield* fileSystem.makeDirectory(localWorkflowsDir, { recursive: true });
+        yield* fileSystem.makeDirectory(userWorkflowsDir, { recursive: true });
+
+        const deployWorkflowPath = path.join(rootWorkflowsDir, "deploy.md");
+        yield* fileSystem.writeFileString(
+          deployWorkflowPath,
+          "---\ndescription: Deploy the monorepo.\n---\n# Deploy\n",
+        );
+        const plainWorkflowPath = path.join(localWorkflowsDir, "quick-check.md");
+        yield* fileSystem.writeFileString(plainWorkflowPath, "# Quick check\nRun tests.\n");
+        const userWorkflowPath = path.join(userWorkflowsDir, "standup.md");
+        yield* fileSystem.writeFileString(
+          userWorkflowPath,
+          "---\ndescription: Daily standup notes.\n---\n",
+        );
+        // Workflow with same name as an existing skill yields to the skill.
+        yield* fileSystem.writeFileString(
+          path.join(rootWorkflowsDir, "repo-skill.md"),
+          "---\ndescription: Shadowed workflow.\n---\n",
+        );
+
+        assert.deepEqual(yield* discoverAntigravitySkills({ ...base, cwd: nestedCwd }), [
+          {
+            name: "deploy",
+            description: "Deploy the monorepo.",
+            path: deployWorkflowPath,
+            scope: "project",
+            enabled: true,
+          },
+          { name: "local-win", path: underscoreAgentsPath, scope: "project", enabled: true },
+          { name: "quick-check", path: plainWorkflowPath, scope: "project", enabled: true },
+          {
+            name: "repo-skill",
+            description: "From repo root.",
+            path: rootSkillPath,
+            scope: "project",
+            enabled: true,
+          },
+          { name: "root-win", path: underscoreAgentPath, scope: "project", enabled: true },
+          {
+            name: "standup",
+            description: "Daily standup notes.",
+            path: userWorkflowPath,
+            scope: "user",
+            enabled: true,
+          },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "stops walking ancestors on PermissionDenied when probing .git and falls back to cwd",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const base = yield* makeWorkspace();
+        const nestedCwd = path.join(base.cwd, "parent", "child");
+        yield* fileSystem.makeDirectory(nestedCwd, { recursive: true });
+        const localSkillPath = yield* writeSkill(
+          path.join(nestedCwd, ".agents", "skills", "local-only"),
+          "---\nname: local-only\n---\n",
+        );
+        yield* writeSkill(
+          path.join(base.cwd, ".agents", "skills", "unreached-parent"),
+          "---\nname: unreached-parent\n---\n",
+        );
+        const blockedGitMarker = path.join(base.cwd, "parent", ".git");
+        const guardedFs: FileSystem.FileSystem = {
+          ...fileSystem,
+          stat: (filePath) =>
+            filePath === blockedGitMarker
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "stat",
+                    pathOrDescriptor: filePath,
+                  }),
+                )
+              : fileSystem.stat(filePath),
+        };
+
+        assert.deepEqual(
+          yield* discoverAntigravitySkills({ ...base, cwd: nestedCwd }).pipe(
+            Effect.provideService(FileSystem.FileSystem, guardedFs),
+          ),
+          [{ name: "local-only", path: localSkillPath, scope: "project", enabled: true }],
+        );
       }),
   );
 });

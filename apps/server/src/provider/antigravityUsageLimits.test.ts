@@ -273,5 +273,216 @@ describe("Antigravity usage limits", () => {
         expect(yield* usage.accountEmail).toBe(expected);
       }).pipe(Effect.scoped),
     );
+
+    it.effect(
+      "parses bucket model IDs, AI/reset credits, monthly windows, and extended overage/payg/shared buckets",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const payload = {
+            status: "SUCCESS",
+            command: {
+              name: "usage",
+              data: {
+                groups: [
+                  {
+                    name: "Gemini Models",
+                    buckets: [
+                      {
+                        id: "gemini-5h",
+                        name: "Five Hour Limit Remaining",
+                        window: "5h",
+                        remaining_fraction: 0.75,
+                        reset_time: "2026-12-02T20:37:12Z",
+                        model_ids: [" gemini-3.8-flash-high ", "gemini-3.8-flash-high", ""],
+                        models: ["gemini-3.7-flash-high"],
+                      },
+                      {
+                        id: "gemini-monthly",
+                        name: "Monthly Limit Remaining",
+                        window: "monthly",
+                        remaining_fraction: 0.5,
+                        reset_time: "2027-01-01T00:00:00Z",
+                      },
+                    ],
+                  },
+                ],
+                overage: {
+                  id: "overage-pool",
+                  name: "Overage Budget",
+                  window: "overage",
+                  remaining_fraction: 0.8,
+                },
+                payg: {
+                  id: "payg-monthly",
+                  name: "Pay-as-you-go",
+                  window: "monthly",
+                  remaining_fraction: 0.9,
+                },
+                shared_quota: {
+                  id: "shared-pool",
+                  name: "Team Shared Pool",
+                  remaining_fraction: 0.25,
+                },
+                credits: {
+                  available: 3,
+                  next_expires_at: "2026-12-31T23:59:59Z",
+                  next_credit_id: " credit-123 ",
+                },
+              },
+            },
+          };
+          const usage = yield* probeWith({
+            script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
+          });
+          const limits = yield* usage.probe;
+          expect(limits.unavailable).toBeUndefined();
+          expect(limits.resetCredits).toEqual({
+            availableCount: 3,
+            nextExpiresAt: "2026-12-31T23:59:59.000Z",
+            nextCreditId: "credit-123",
+          });
+          const byId = new Map(limits.windows.map((w) => [w.id, w]));
+          expect(byId.get("gemini-5h")?.modelIds).toEqual([
+            "gemini-3.8-flash-high",
+            "gemini-3.7-flash-high",
+          ]);
+          expect(byId.get("gemini-monthly")).toMatchObject({
+            kind: "monthly",
+            label: "Monthly",
+            usedPercent: 50,
+          });
+          expect(byId.get("overage-pool")).toMatchObject({
+            kind: "other",
+            label: "Overage Budget",
+            usedPercent: expect.closeTo(20, 2),
+          });
+          expect(byId.get("payg-monthly")).toMatchObject({
+            kind: "monthly",
+            label: "Antigravity monthly",
+            usedPercent: expect.closeTo(10, 2),
+          });
+          expect(byId.get("shared-pool")).toMatchObject({
+            kind: "other",
+            label: "Team Shared Pool",
+            usedPercent: 75,
+          });
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("prefers reset_credits when present and ignores non-integer credit counts", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const withResetCredits = {
+          ...USAGE_OUTPUT,
+          command: {
+            ...USAGE_OUTPUT.command,
+            data: {
+              ...USAGE_OUTPUT.command.data,
+              reset_credits: {
+                available_count: 2,
+                next_expires_at: "2026-12-20T00:00:00Z",
+                next_credit_id: "rc-1",
+              },
+              credits: { available: 99 },
+            },
+          },
+        };
+        const usage1 = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(withResetCredits))}`,
+        });
+        expect((yield* usage1.probe).resetCredits).toEqual({
+          availableCount: 2,
+          nextExpiresAt: "2026-12-20T00:00:00.000Z",
+          nextCreditId: "rc-1",
+        });
+
+        const withInvalidCredits = {
+          ...USAGE_OUTPUT,
+          command: {
+            ...USAGE_OUTPUT.command,
+            data: {
+              ...USAGE_OUTPUT.command.data,
+              credits: { available: 1.5 },
+            },
+          },
+        };
+        const usage2 = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(withInvalidCredits))}`,
+        });
+        expect((yield* usage2.probe).resetCredits).toBeUndefined();
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("accepts JSON null values in optional usage fields without failing", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const withNullFields = {
+          status: "SUCCESS",
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                {
+                  name: "Gemini Models",
+                  buckets: [
+                    {
+                      id: "gemini-5h",
+                      name: "Five Hour Limit Remaining",
+                      window: "5h",
+                      remaining_fraction: 0.5,
+                      reset_time: "2026-12-02T20:37:12Z",
+                      model_ids: null,
+                      models: null,
+                    },
+                  ],
+                },
+              ],
+              credits: {
+                available: null,
+                remaining: 4,
+                next_expires_at: null,
+                next_credit_id: null,
+              },
+              reset_credits: null,
+              overage: null,
+              payg: null,
+              shared_quota: null,
+            },
+          },
+        };
+        const usage1 = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(withNullFields))}`,
+        });
+        const limits1 = yield* usage1.probe;
+        expect(limits1.unavailable).toBeUndefined();
+        expect(limits1.windows).toHaveLength(1);
+        expect(limits1.windows[0]?.modelIds).toBeUndefined();
+        expect(limits1.resetCredits).toEqual({ availableCount: 4 });
+
+        const withAllNullCredits = {
+          ...withNullFields,
+          command: {
+            ...withNullFields.command,
+            data: {
+              ...withNullFields.command.data,
+              credits: null,
+              reset_credits: {
+                available_count: null,
+                next_expires_at: null,
+                next_credit_id: null,
+              },
+            },
+          },
+        };
+        const usage2 = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(withAllNullCredits))}`,
+        });
+        const limits2 = yield* usage2.probe;
+        expect(limits2.unavailable).toBeUndefined();
+        expect(limits2.windows).toHaveLength(1);
+        expect(limits2.resetCredits).toBeUndefined();
+      }).pipe(Effect.scoped),
+    );
   });
 });

@@ -16,6 +16,24 @@ import {
   type McpAppReference,
 } from "./mcpApp.ts";
 import {
+  AGENT_ARTIFACT_OUTPUT_KEY,
+  readAgentArtifactData,
+  type AgentArtifactCardData,
+} from "./agentArtifact.ts";
+import {
+  AGENT_WORKFLOW_OUTPUT_KEY,
+  compactWorkflowSnapshotToBudget,
+  isAgentWorkflowToolName,
+  readAgentWorkflowSnapshot,
+  type AgentWorkflowSnapshot,
+} from "./agentWorkflow.ts";
+import {
+  AGENT_SWARM_OUTPUT_KEY,
+  compactSwarmSnapshotToBudget,
+  readAgentSwarmSnapshot,
+  type AgentSwarmSnapshot,
+} from "./agentSwarm.ts";
+import {
   readStudioArtifactReference,
   STUDIO_ARTIFACT_OUTPUT_KEY,
   STUDIO_ARTIFACT_TOOL_NAMES,
@@ -29,6 +47,11 @@ export const SEND_TO_USER_MAX_LENGTH = 4_000;
 
 const MAX_PARSED_BYTES = 16_384;
 const MAX_METADATA_BYTES = 8_192;
+const MAX_AGENT_WORKFLOW_BYTES = 65_536;
+const MAX_AGENT_SWARM_BYTES = 65_536;
+const MAX_AGENT_ARTIFACT_BYTES = 16_384;
+const MAX_STRUCTURED_OUTPUT_BYTES = 65_536;
+const MAX_RAW_STRUCTURED_BYTES = 512 * 1024;
 const MAX_ID_LENGTH = 256;
 const MAX_THREADS = 100;
 const MAX_PULL_REQUEST_ITEMS = 100;
@@ -59,6 +82,9 @@ interface CompactToolOutput {
   status?: "rolled_back";
   htmlRender?: HtmlRenderReference;
   [STUDIO_ARTIFACT_OUTPUT_KEY]?: StudioArtifactReference;
+  [AGENT_WORKFLOW_OUTPUT_KEY]?: AgentWorkflowSnapshot;
+  [AGENT_ARTIFACT_OUTPUT_KEY]?: AgentArtifactCardData;
+  [AGENT_SWARM_OUTPUT_KEY]?: AgentSwarmSnapshot;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
   thread?: { threadId: string; title?: string; link?: string };
   threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
@@ -132,6 +158,74 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
   return { data: value, failed };
 }
 
+function serializedByteLength(value: unknown): number {
+  try {
+    const json = JSON.stringify(value);
+    return json === undefined ? Number.POSITIVE_INFINITY : encoder.encode(json).byteLength;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+function exceedsRawByteBudget(value: unknown, maxBytes: number): boolean {
+  let remaining = maxBytes;
+  const visit = (node: unknown, depth: number): boolean => {
+    if (depth > 16) return true;
+    if (node == null || typeof node === "boolean") {
+      remaining -= 5;
+      return remaining < 0;
+    }
+    if (typeof node === "number") {
+      remaining -= 16;
+      return remaining < 0;
+    }
+    if (typeof node === "string") {
+      if (node.length > remaining) return true;
+      remaining -= encoder.encode(node).byteLength + 2;
+      return remaining < 0;
+    }
+    if (Array.isArray(node)) {
+      remaining -= 2;
+      if (remaining < 0) return true;
+      for (const item of node) {
+        remaining -= 1;
+        if (remaining < 0 || visit(item, depth + 1)) return true;
+      }
+      return false;
+    }
+    if (Predicate.isObject(node)) {
+      if (node instanceof Date) {
+        remaining -= 26;
+        return remaining < 0;
+      }
+      remaining -= 2;
+      if (remaining < 0) return true;
+      for (const [key, entry] of Object.entries(node)) {
+        remaining -= key.length + 4;
+        if (remaining < 0 || visit(entry, depth + 1)) return true;
+      }
+      return false;
+    }
+    return false;
+  };
+  return visit(value, 0);
+}
+
+function readBoundedStructured<T>(
+  raw: unknown,
+  read: (value: unknown) => T | undefined,
+  maxBytes: number,
+  compact?: (value: T, maxBytes: number) => T,
+): T | undefined {
+  if (raw === undefined || exceedsRawByteBudget(raw, MAX_RAW_STRUCTURED_BYTES)) return undefined;
+  const parsed = read(raw);
+  if (parsed === undefined) return undefined;
+  if (serializedByteLength(parsed) <= maxBytes) return parsed;
+  if (compact === undefined) return undefined;
+  const compacted = compact(parsed, maxBytes);
+  return serializedByteLength(compacted) <= maxBytes ? compacted : undefined;
+}
+
 function boundedId(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > MAX_ID_LENGTH || value.trim() === "") {
     return undefined;
@@ -159,10 +253,17 @@ export function compactDynamicToolOutput(
   toolName?: string | null,
 ): CompactToolOutput | undefined {
   const readsThread = resolveT3McpToolId(toolName) === "harpia_thread_read";
+  const hasLargeStructuredEnvelope =
+    readsThread ||
+    isAgentWorkflowToolName(toolName) ||
+    (Predicate.isObject(value) &&
+      (AGENT_WORKFLOW_OUTPUT_KEY in value ||
+        AGENT_ARTIFACT_OUTPUT_KEY in value ||
+        AGENT_SWARM_OUTPUT_KEY in value));
   const budget: ResultReadBudget = {
-    // Thread-read pages can exceed the generic envelope budget before JSON escaping.
-    remainingBytes: readsThread ? 128 * 1024 : MAX_PARSED_BYTES,
-    remainingNodes: MAX_ENVELOPE_NODES,
+    // Thread-read pages and workflow/artifact snapshots can exceed the generic envelope budget.
+    remainingBytes: hasLargeStructuredEnvelope ? 128 * 1024 : MAX_PARSED_BYTES,
+    remainingNodes: hasLargeStructuredEnvelope ? 1024 : MAX_ENVELOPE_NODES,
     exceeded: false,
   };
   const result = readResult(value, budget);
@@ -248,7 +349,13 @@ export function compactDynamicToolOutput(
     }
   }
   const oversized = () => encoder.encode(JSON.stringify(output)).byteLength > MAX_METADATA_BYTES;
-  if (oversized()) {
+  const hasDroppableMetadata =
+    output.threads !== undefined ||
+    output.threadId !== undefined ||
+    output.status !== undefined ||
+    output.guides !== undefined ||
+    output.checks !== undefined;
+  if (hasDroppableMetadata && oversized()) {
     delete output.threads;
     delete output.threadId;
     delete output.status;
@@ -256,13 +363,83 @@ export function compactDynamicToolOutput(
     delete output.checks;
   }
   const app = output[MCP_APP_OUTPUT_KEY];
-  if (app?.csp !== undefined && oversized()) {
-    const { csp: _csp, ...rest } = app;
-    output[MCP_APP_OUTPUT_KEY] = rest;
+  if (app !== undefined) {
+    if (app.csp !== undefined && oversized()) {
+      const { csp: _csp, ...rest } = app;
+      output[MCP_APP_OUTPUT_KEY] = rest;
+    }
+    if (oversized()) delete output[MCP_APP_OUTPUT_KEY];
   }
-  if (oversized()) delete output[MCP_APP_OUTPUT_KEY];
   if (readsThread && output.thread && oversized()) {
     output.thread = { threadId: output.thread.threadId };
+  }
+
+  const baseBytes = Object.keys(output).length === 0 ? 0 : serializedByteLength(output);
+  const workflowBudget = Math.max(
+    0,
+    Math.min(MAX_AGENT_WORKFLOW_BYTES, MAX_STRUCTURED_OUTPUT_BYTES - baseBytes - 32),
+  );
+  const swarmBudget = Math.max(
+    0,
+    Math.min(MAX_AGENT_SWARM_BYTES, MAX_STRUCTURED_OUTPUT_BYTES - baseBytes - 32),
+  );
+  const artifactBudget = Math.max(
+    0,
+    Math.min(MAX_AGENT_ARTIFACT_BYTES, MAX_STRUCTURED_OUTPUT_BYTES - baseBytes - 32),
+  );
+
+  const readWorkflow = (source: Record<PropertyKey, unknown>) =>
+    readBoundedStructured(
+      source[AGENT_WORKFLOW_OUTPUT_KEY],
+      readAgentWorkflowSnapshot,
+      workflowBudget,
+      compactWorkflowSnapshotToBudget,
+    );
+  const readArtifact = (source: Record<PropertyKey, unknown>) =>
+    readBoundedStructured(source[AGENT_ARTIFACT_OUTPUT_KEY], readAgentArtifactData, artifactBudget);
+  const readSwarm = (source: Record<PropertyKey, unknown>) =>
+    readBoundedStructured(
+      source[AGENT_SWARM_OUTPUT_KEY],
+      readAgentSwarmSnapshot,
+      swarmBudget,
+      compactSwarmSnapshotToBudget,
+    );
+
+  const topLevel = Predicate.isObject(value) && !Array.isArray(value) ? value : undefined;
+  const agentWorkflow =
+    topLevel !== undefined && Object.hasOwn(topLevel, AGENT_WORKFLOW_OUTPUT_KEY)
+      ? readWorkflow(topLevel)
+      : undefined;
+  const agentArtifact =
+    topLevel !== undefined && Object.hasOwn(topLevel, AGENT_ARTIFACT_OUTPUT_KEY)
+      ? readArtifact(topLevel)
+      : undefined;
+  const agentSwarm =
+    topLevel !== undefined && Object.hasOwn(topLevel, AGENT_SWARM_OUTPUT_KEY)
+      ? readSwarm(topLevel)
+      : undefined;
+
+  if (agentWorkflow !== undefined) output[AGENT_WORKFLOW_OUTPUT_KEY] = agentWorkflow;
+  if (agentArtifact !== undefined) output[AGENT_ARTIFACT_OUTPUT_KEY] = agentArtifact;
+  if (agentSwarm !== undefined) output[AGENT_SWARM_OUTPUT_KEY] = agentSwarm;
+
+  if (
+    output[AGENT_WORKFLOW_OUTPUT_KEY] !== undefined &&
+    serializedByteLength(output) > MAX_STRUCTURED_OUTPUT_BYTES
+  ) {
+    delete output[AGENT_WORKFLOW_OUTPUT_KEY];
+  }
+  if (
+    output[AGENT_SWARM_OUTPUT_KEY] !== undefined &&
+    serializedByteLength(output) > MAX_STRUCTURED_OUTPUT_BYTES
+  ) {
+    delete output[AGENT_SWARM_OUTPUT_KEY];
+  }
+  if (
+    output[AGENT_ARTIFACT_OUTPUT_KEY] !== undefined &&
+    serializedByteLength(output) > MAX_STRUCTURED_OUTPUT_BYTES
+  ) {
+    delete output[AGENT_ARTIFACT_OUTPUT_KEY];
   }
   return Object.keys(output).length === 0 ? undefined : output;
 }

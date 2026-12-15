@@ -29,6 +29,9 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { AgentArtifactCard } from "./AgentArtifactCard.tsx";
+import { AgentSwarmCard } from "./AgentSwarmCard.tsx";
+import { AgentWorkflowCard } from "./AgentWorkflowCard.tsx";
 
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
@@ -52,6 +55,9 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
     );
   }
   if (entry.type === "sent-message") return <Markdown text={entry.text} />;
+  if (entry.type === "agent-workflow") return <AgentWorkflowCard workflow={entry.workflow} />;
+  if (entry.type === "agent-artifact") return <AgentArtifactCard artifact={entry.artifact} />;
+  if (entry.type === "agent-swarm") return <AgentSwarmCard swarm={entry.swarm} />;
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
     <View

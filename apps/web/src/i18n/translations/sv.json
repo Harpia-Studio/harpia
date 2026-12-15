@@ -24930,5 +24930,135 @@
   "5a7d5f45bd3d84e5": "Step 2: Personal OAuth token (show today's hours)",
   "cb45f70242643982": "Get OAuth token",
   "d95c0ec500affcbd": "Hide",
-  "c86cbdf8889a91b9": "Configure"
+  "c86cbdf8889a91b9": "Configure",
+  "1168d0b54232a485": "Misslyckades",
+  "de7d757f7e41f63b": "Granskning begärd",
+  "dcc505274992e57c": "Artefakt",
+  "ec08cb4df58d9df2": "Dölj förhandsgranskning",
+  "3b5626bc4691c636": "Visa förhandsgranskning",
+  "29ec12d412a38426": "arbetar",
+  "e6628dc62856a233": "väntar",
+  "c4eb4eac3ec54583": "stoppad",
+  "5c63157e8303edc6": "avslutad",
+  "879e4616c9c496c7": "Svärm",
+  "b1635ba413ddc495": "Körs",
+  "386fca1237e63f9f": "Misslyckades",
+  "30864ea70812f596": "Slutförd",
+  "50754702ce9c8fa7": "Svärmavsnitt",
+  "5ae7fd1fc9c3f5a9": "System",
+  "29f0824614831f53": "Översikt",
+  "5dcae81467692bcb": "Deltagare",
+  "450b349f6047c1fe": "Skärmbilder",
+  "0c9bab50a4a2aed9": "Samordnar svärmtrådar…",
+  "08d670b0fcd5b739": "Inga trådgrupper registrerade.",
+  "2879bc86ed4417dc": "Väntar på att arbetare ska ansluta…",
+  "96d45c685b137c46": "Inga arbetare registrerade.",
+  "f6a2b7f458d3361a": [
+    "Inga meddelanden i #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "e5ca4536d806d0cb": "Inga anslagstavlemeddelanden ännu.",
+  "730862a0dab71dc7": "Inga skärmbilder tagna.",
+  "5cfd66beae8c8a23": "körs",
+  "c6e4ab2d163d7c85": "klar",
+  "4bd6ffd74612888e": "avbruten",
+  "7ed294ef244e7fed": "misslyckades",
+  "ada363866ff7a8b5": "Körs",
+  "03e6288fbba88169": "Misslyckades",
+  "66a0b3a05e8e7fa8": "Slutförd",
+  "ae340eb8df92b85a": "Arbetsflödesfaser",
+  "b94908648a327f78": "Startar fas…",
+  "f8122d59724227bd": "Väntar på att föregående faser ska slutföras.",
+  "d6965eaa7239219c": "Inte nådd.",
+  "a5b31074a7ab6d0e": [
+    "Kör fasen ”",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”…"
+  ],
+  "5f75321bdb91c14a": "Startar arbetsflöde…",
+  "a4e4ee293e53ae14": "Inga agenter registrerade i den här fasen.",
+  "35fb8088406ab1e5": [
+    "Dölj rålogg (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " rad"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " rader"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "b56b93a6952c94ea": [
+    "Visa rålogg (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " rad"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " rader"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "527ce48e3b76d0eb": "Dölj rålogg",
+  "62ad804cbecde660": "Visa rålogg",
+  "dcdd052a4b37a041": "Utdata",
+  "6da9539fc0e74dd6": "Fäll ihop förhandsgranskning",
+  "e84cafd4051580f1": "Expandera förhandsgranskning",
+  "7b3837ceb023f0ff": "Inbäddad förhandsgranskning",
+  "f512c48d3048ef74": "Antigravity-tillägg",
+  "fda503f859877838": "Anpassningssökväg kopierad",
+  "272e1608737675a4": ["Kopiera anpassningssökväg: ", ["path"]],
+  "2418e32afde270c2": "Fäll ihop",
+  "9d09a11ff4697af5": "Expandera",
+  "b725c61c6d7808ab": "Läser in förhandsgranskning…",
+  "1bcbda35a3d59c2f": "Förhandsgranskning är inte tillgänglig för denna inbäddningskälla.",
+  "190bce52f0344ad6": "Antigravity-tillägg",
+  "8109f43011fea6e4": "Antigravity-automatiseringar"
 }

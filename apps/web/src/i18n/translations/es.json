@@ -25080,5 +25080,135 @@
   "5a7d5f45bd3d84e5": "Step 2: Personal OAuth token (show today's hours)",
   "cb45f70242643982": "Get OAuth token",
   "d95c0ec500affcbd": "Hide",
-  "c86cbdf8889a91b9": "Configure"
+  "c86cbdf8889a91b9": "Configure",
+  "1168d0b54232a485": "Falló",
+  "de7d757f7e41f63b": "Revisión solicitada",
+  "dcc505274992e57c": "Artefacto",
+  "ec08cb4df58d9df2": "Ocultar vista previa",
+  "3b5626bc4691c636": "Mostrar vista previa",
+  "29ec12d412a38426": "trabajando",
+  "e6628dc62856a233": "esperando",
+  "c4eb4eac3ec54583": "detenido",
+  "5c63157e8303edc6": "terminado",
+  "879e4616c9c496c7": "Enjambre",
+  "b1635ba413ddc495": "En ejecución",
+  "386fca1237e63f9f": "Falló",
+  "30864ea70812f596": "Completado",
+  "50754702ce9c8fa7": "Secciones del enjambre",
+  "5ae7fd1fc9c3f5a9": "Sistema",
+  "29f0824614831f53": "General",
+  "5dcae81467692bcb": "Equipo",
+  "450b349f6047c1fe": "Capturas de pantalla",
+  "0c9bab50a4a2aed9": "Coordinando hilos del enjambre…",
+  "08d670b0fcd5b739": "No hay grupos de hilos registrados.",
+  "2879bc86ed4417dc": "Esperando a que se unan los workers…",
+  "96d45c685b137c46": "No hay workers registrados.",
+  "f6a2b7f458d3361a": [
+    "No hay mensajes en #",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "e5ca4536d806d0cb": "Aún no hay mensajes en el tablero.",
+  "730862a0dab71dc7": "No se capturaron pantallas.",
+  "5cfd66beae8c8a23": "en ejecución",
+  "c6e4ab2d163d7c85": "listo",
+  "4bd6ffd74612888e": "cancelado",
+  "7ed294ef244e7fed": "falló",
+  "ada363866ff7a8b5": "En ejecución",
+  "03e6288fbba88169": "Falló",
+  "66a0b3a05e8e7fa8": "Completado",
+  "ae340eb8df92b85a": "Fases del flujo de trabajo",
+  "b94908648a327f78": "Iniciando fase…",
+  "f8122d59724227bd": "Esperando a que terminen las fases anteriores.",
+  "d6965eaa7239219c": "No alcanzada.",
+  "a5b31074a7ab6d0e": [
+    "Ejecutando fase «",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "»…"
+  ],
+  "5f75321bdb91c14a": "Iniciando flujo de trabajo…",
+  "a4e4ee293e53ae14": "No hay agentes registrados en esta fase.",
+  "35fb8088406ab1e5": [
+    "Ocultar registro sin procesar (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " línea"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " líneas"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "b56b93a6952c94ea": [
+    "Mostrar registro sin procesar (",
+    {
+      "t": "Plural",
+      "i": 1,
+      "d": {
+        "b": {
+          "one": {
+            "t": "C2",
+            "i": 2,
+            "c": [
+              {
+                "i": 3,
+                "v": "v"
+              },
+              " línea"
+            ]
+          },
+          "other": [
+            {
+              "i": 2,
+              "v": "v"
+            },
+            " líneas"
+          ]
+        },
+        "t": "p"
+      }
+    },
+    ")"
+  ],
+  "527ce48e3b76d0eb": "Ocultar registro sin procesar",
+  "62ad804cbecde660": "Mostrar registro sin procesar",
+  "dcdd052a4b37a041": "Salida",
+  "6da9539fc0e74dd6": "Contraer vista previa",
+  "e84cafd4051580f1": "Expandir vista previa",
+  "7b3837ceb023f0ff": "Vista previa integrada",
+  "f512c48d3048ef74": "Plugin de Antigravity",
+  "fda503f859877838": "Ruta de personalización copiada",
+  "272e1608737675a4": ["Copiar ruta de personalización: ", ["path"]],
+  "2418e32afde270c2": "Contraer",
+  "9d09a11ff4697af5": "Expandir",
+  "b725c61c6d7808ab": "Cargando vista previa…",
+  "1bcbda35a3d59c2f": "Vista previa no disponible para esta fuente integrada.",
+  "190bce52f0344ad6": "Plugin de Antigravity",
+  "8109f43011fea6e4": "Automatizaciones de Antigravity"
 }

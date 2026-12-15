@@ -1,7 +1,12 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's symlink has no type argument, Windows needs a junction to link without elevation, and rule-copy manifests hash file contents with SHA-256.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
-import type { AntigravityAuthMethod, ProviderInstanceId } from "@harpia/contracts";
+import type {
+  AntigravityAuthMethod,
+  AntigravitySettings,
+  ProviderInstanceId,
+} from "@harpia/contracts";
 import * as HostProcess from "@harpia/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@harpia/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
@@ -304,14 +309,26 @@ class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkE
   }
 }
 
+const antigravityUserConfigDirectories = [
+  ["config", "plugins"],
+  ["config", "rules"],
+  ["config", "agents"],
+  ["config", "sidecars"],
+  ["config", "workflows"],
+] as const;
+
 const antigravityUserConfigFiles = [
   ["AGENTS.md"],
   ["GEMINI.md"],
   ["config", "skills.json"],
   ["config", "mcp_config.json"],
+  ["config", "hooks.json"],
+  ["config", "rules.json"],
+  ["config", "config.json"],
+  ["antigravity-cli", "settings.json"],
 ] as const;
 
-/** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
+/** Private GEMINI_HOME isolates credentials; link global skills, rules, plugins, hooks, workflows, and MCP servers from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
@@ -326,6 +343,14 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   for (const [link, target, type] of [
     [links[0], targets[0], directoryType],
     [links[1], targets[1], directoryType],
+    ...antigravityUserConfigDirectories.map(
+      (segments) =>
+        [
+          path.join(input.profileDirectory, ...segments),
+          path.join(userGemini, ...segments),
+          directoryType,
+        ] as const,
+    ),
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []
@@ -391,8 +416,13 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
 const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
 const encodeRuleCopies = Schema.encodeSync(RuleCopiesJson);
+const MAX_USER_CONFIG_COPY_BYTES = 1024 * 1024;
 
-/** Copies refresh each launch; the recorded copy keeps a file the profile owns or edited untouched. */
+function sha256Hex(content: string): string {
+  return NodeCrypto.createHash("sha256").update(content, "utf8").digest("hex");
+}
+
+/** Copies refresh each launch; the recorded SHA-256 digest keeps a file the profile owns or edited untouched. */
 const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles")(
   function* (input: {
     readonly profileDirectory: string;
@@ -401,9 +431,25 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const manifestPath = path.join(input.profileDirectory, ".t3-rule-copies.json");
-    const readOptional = (file: string) =>
-      fs.readFileString(file).pipe(Effect.orElseSucceed((): string | undefined => undefined));
-    const manifestText = yield* readOptional(manifestPath);
+    const readOptionalBounded = Effect.fn("copyAntigravityUserConfigFiles.readOptionalBounded")(
+      function* (file: string) {
+        const info = yield* fs.stat(file).pipe(Effect.orElseSucceed(() => undefined));
+        if (info === undefined || info.type !== "File") {
+          return { status: "missing" as const };
+        }
+        if (Number(info.size) > MAX_USER_CONFIG_COPY_BYTES) {
+          return { status: "oversized" as const };
+        }
+        const text = yield* fs
+          .readFileString(file)
+          .pipe(Effect.orElseSucceed((): string | undefined => undefined));
+        return text === undefined
+          ? { status: "missing" as const }
+          : { status: "ok" as const, text };
+      },
+    );
+    const manifestResult = yield* readOptionalBounded(manifestPath);
+    const manifestText = manifestResult.status === "ok" ? manifestResult.text : undefined;
     const copies: Record<string, string> = {
       ...Option.getOrElse(decodeRuleCopies(manifestText), () => ({})),
     };
@@ -412,20 +458,33 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
       const link = path.join(input.profileDirectory, ...segments);
       const target = path.join(input.userHome, ".gemini", ...segments);
       yield* Effect.gen(function* () {
-        const current = yield* readOptional(link);
-        if (current !== undefined && current !== "" && current !== copies[key]) {
+        const current = yield* readOptionalBounded(link);
+        if (current.status === "oversized") {
           delete copies[key];
           return;
         }
-        const source = yield* readOptional(target);
-        if (source === undefined) {
-          if (current !== undefined) yield* fs.remove(link);
+        const recorded = copies[key];
+        if (
+          current.status === "ok" &&
+          current.text !== "" &&
+          sha256Hex(current.text) !== recorded &&
+          current.text !== recorded
+        ) {
+          delete copies[key];
+          return;
+        }
+        const source = yield* readOptionalBounded(target);
+        if (source.status === "oversized") {
+          return;
+        }
+        if (source.status === "missing") {
+          if (current.status === "ok") yield* fs.remove(link);
           delete copies[key];
           return;
         }
         yield* fs.makeDirectory(path.dirname(link), { recursive: true });
-        yield* fs.writeFileString(link, source);
-        copies[key] = source;
+        yield* fs.writeFileString(link, source.text);
+        copies[key] = sha256Hex(source.text);
       }).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Antigravity user configuration is not copied into the profile.", {
@@ -576,6 +635,28 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   return profile;
 });
 
+const MAX_ADDITIONAL_DIRECTORIES = 32;
+const VALID_ANTIGRAVITY_AGENT_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+function isValidAntigravityDefaultAgent(value: string): boolean {
+  return (
+    value.length > 0 &&
+    !value.startsWith("-") &&
+    !value.includes("..") &&
+    VALID_ANTIGRAVITY_AGENT_PATTERN.test(value)
+  );
+}
+
+function isValidAdditionalDirectory(dir: string, platform: NodeJS.Platform): boolean {
+  if (dir.length === 0 || dir.startsWith("-") || dir.includes("\0")) {
+    return false;
+  }
+  if (platform === "win32") {
+    return /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(dir);
+  }
+  return dir.startsWith("/");
+}
+
 export function buildAntigravityAcpSpawnInput(input: {
   readonly installation: { readonly executablePath: string };
   readonly profile: AntigravityProfile;
@@ -583,7 +664,25 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
   readonly logFile?: string | undefined;
+  readonly settings?: Pick<
+    AntigravitySettings,
+    "sandbox" | "additionalDirectories" | "defaultAgent" | "disableTelemetry"
+  >;
+  readonly includeSessionSettings?: boolean;
 }): AcpSessionRuntime.AcpSpawnInput {
+  const includeSessionSettings = input.includeSessionSettings ?? true;
+  const additionalDirectoryArgs = includeSessionSettings
+    ? (input.settings?.additionalDirectories ?? [])
+        .map((dir) => dir.trim())
+        .filter((dir) => isValidAdditionalDirectory(dir, input.profile.platform))
+        .slice(0, MAX_ADDITIONAL_DIRECTORIES)
+        .flatMap((dir) => ["--add-dir", dir])
+    : [];
+  const rawDefaultAgent = includeSessionSettings ? input.settings?.defaultAgent?.trim() : undefined;
+  const defaultAgent =
+    rawDefaultAgent !== undefined && isValidAntigravityDefaultAgent(rawDefaultAgent)
+      ? rawDefaultAgent
+      : undefined;
   return {
     command: input.installation.executablePath,
     args: [
@@ -594,6 +693,10 @@ export function buildAntigravityAcpSpawnInput(input: {
       // The CLI joins this beneath gemini-dir, including when the value is absolute.
       "antigravity-acp",
       ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
+      ...(includeSessionSettings && input.settings?.sandbox === true ? ["--sandbox"] : []),
+      ...additionalDirectoryArgs,
+      ...(defaultAgent ? ["--agent", defaultAgent] : []),
+      ...(input.settings?.disableTelemetry === true ? ["--disable-telemetry"] : []),
     ],
     cwd: input.cwd,
     env: antigravityEnvironment(

@@ -79,6 +79,9 @@ import { resolveT3McpToolDefinition } from "@harpia/shared/harpiaMcpToolPresenta
 import { compactDynamicToolOutput } from "@harpia/shared/toolOutput";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@harpia/shared/htmlRender";
 import type { StudioArtifactReference } from "@harpia/shared/studioArtifact";
+import type { AgentWorkflowSnapshot } from "@harpia/shared/agentWorkflow";
+import type { AgentSwarmSnapshot } from "@harpia/shared/agentSwarm";
+import type { AgentArtifactCardData } from "@harpia/shared/agentArtifact";
 import { mcpAppReferencesEqual, type McpAppReference } from "@harpia/shared/mcpApp";
 import { formatDuration } from "@harpia/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
@@ -101,6 +104,9 @@ export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (
     entry.kind === "html-render" ||
     entry.kind === "studio-artifact" ||
+    entry.kind === "agent-workflow" ||
+    entry.kind === "agent-swarm" ||
+    entry.kind === "agent-artifact" ||
     entry.kind === "mcp-app" ||
     entry.kind === "sent-message"
   ) {
@@ -744,6 +750,24 @@ type MessagesTimelineRowContent =
       studioArtifact: StudioArtifactReference;
     }
   | {
+      kind: "agent-workflow";
+      id: string;
+      createdAt: string;
+      workflow: AgentWorkflowSnapshot;
+    }
+  | {
+      kind: "agent-swarm";
+      id: string;
+      createdAt: string;
+      swarm: AgentSwarmSnapshot;
+    }
+  | {
+      kind: "agent-artifact";
+      id: string;
+      createdAt: string;
+      artifact: AgentArtifactCardData;
+    }
+  | {
       kind: "sent-message";
       id: string;
       createdAt: string;
@@ -936,6 +960,9 @@ function deriveSupersededAttemptFolds(
       (entry.kind === "event" && entry.projectedItem.item.type === "handoff") ||
       entry.kind === "html-render" ||
       entry.kind === "studio-artifact" ||
+      entry.kind === "agent-workflow" ||
+      entry.kind === "agent-swarm" ||
+      entry.kind === "agent-artifact" ||
       entry.kind === "mcp-app" ||
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
@@ -1928,6 +1955,9 @@ export function deriveMessagesTimelineRows(
     if (
       (entry.kind === "html-render" ||
         entry.kind === "studio-artifact" ||
+        entry.kind === "agent-workflow" ||
+        entry.kind === "agent-swarm" ||
+        entry.kind === "agent-artifact" ||
         entry.kind === "mcp-app") &&
       entry.runId !== null
     ) {
@@ -2660,6 +2690,39 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
+    if (timelineEntry.kind === "agent-workflow") {
+      nextRows.push({
+        kind: "agent-workflow",
+        id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
+        createdAt: timelineEntry.createdAt,
+        workflow: timelineEntry.workflow,
+      });
+      continue;
+    }
+
+    if (timelineEntry.kind === "agent-swarm") {
+      nextRows.push({
+        kind: "agent-swarm",
+        id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
+        createdAt: timelineEntry.createdAt,
+        swarm: timelineEntry.swarm,
+      });
+      continue;
+    }
+
+    if (timelineEntry.kind === "agent-artifact") {
+      nextRows.push({
+        kind: "agent-artifact",
+        id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
+        createdAt: timelineEntry.createdAt,
+        artifact: timelineEntry.artifact,
+      });
+      continue;
+    }
+
     if (timelineEntry.kind === "sent-message") {
       nextRows.push({
         kind: "sent-message",
@@ -3326,6 +3389,21 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.studioArtifact.revision === bs.studioArtifact.revision &&
         a.studioArtifact.manifestAttachmentId === bs.studioArtifact.manifestAttachmentId
       );
+    }
+
+    case "agent-workflow": {
+      const bw = b as typeof a;
+      return a.createdAt === bw.createdAt && Equal.equals(a.workflow, bw.workflow);
+    }
+
+    case "agent-swarm": {
+      const bs = b as typeof a;
+      return a.createdAt === bs.createdAt && Equal.equals(a.swarm, bs.swarm);
+    }
+
+    case "agent-artifact": {
+      const ba = b as typeof a;
+      return a.createdAt === ba.createdAt && Equal.equals(a.artifact, ba.artifact);
     }
 
     case "sent-message": {

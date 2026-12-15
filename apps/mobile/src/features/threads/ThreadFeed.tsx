@@ -321,6 +321,9 @@ import {
   WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
+import { AgentArtifactCard } from "./AgentArtifactCard";
+import { AgentSwarmCard } from "./AgentSwarmCard";
+import { AgentWorkflowCard } from "./AgentWorkflowCard";
 import {
   appendGuestPendingMessages,
   appendPendingThreadMessages,
@@ -2335,6 +2338,18 @@ function renderFeedEntry(
         ) : null}
       </View>
     );
+  }
+
+  if (entry.type === "agent-workflow") {
+    return <AgentWorkflowCard workflow={entry.workflow} />;
+  }
+
+  if (entry.type === "agent-artifact") {
+    return <AgentArtifactCard artifact={entry.artifact} />;
+  }
+
+  if (entry.type === "agent-swarm") {
+    return <AgentSwarmCard swarm={entry.swarm} />;
   }
 
   if (entry.type === "sent-message") {

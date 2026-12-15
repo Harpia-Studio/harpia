@@ -151,6 +151,12 @@ export function rehypePreserveImageSourceMeta() {
       if (node.type === "element" && node.tagName === "picture") {
         moveColorSchemeSourcesToImage(node);
       }
+      if (node.type === "element" && node.tagName === "agent-embed" && typeof src === "string") {
+        node.properties = {
+          ...node.properties,
+          src: normalizeUrlScheme(src),
+        };
+      }
       if (node.type === "element" && node.tagName === "img") {
         node.properties = {
           ...node.properties,
@@ -171,7 +177,12 @@ export function rehypePreserveImageSourceMeta() {
 }
 
 const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
-const NORMALIZED_HREF_SCHEMES = new Set([...(defaultSchema.protocols?.href ?? []), "file"]);
+const NORMALIZED_HREF_SCHEMES = new Set([
+  ...(defaultSchema.protocols?.href ?? []),
+  "file",
+  "customization",
+  "sidecar",
+]);
 
 // The sanitizer compares schemes case-sensitively, so lowercase accepted link schemes first.
 function normalizeHrefScheme(href: string): string {
@@ -211,9 +222,12 @@ export function rehypeNormalizeLocalFileLinks() {
 
 export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
   ...defaultSchema,
+  tagNames: [...(defaultSchema.tagNames ?? []), "agent-embed", "plugin-card"],
   attributes: {
     ...defaultSchema.attributes,
     "*": (defaultSchema.attributes?.["*"] ?? []).filter((attribute) => attribute !== "title"),
+    "agent-embed": ["src", "title", "height"],
+    "plugin-card": ["catalogId", "catalogid", "catalog-id", "name", "description", "status"],
     // Fence languages plus the two math classes the web chat's math plugin emits.
     code: [
       ["className", /^language-./, "math-inline", "math-display"],
@@ -242,6 +256,8 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       "sandbox",
       "t3-citation",
       "t3-context",
+      "customization",
+      "sidecar",
       THREAD_LINK_PROTOCOL,
       // Scheme only: the renderer's URL transform checks the rest of the link shape.
       ...LOCAL_FILE_LINK_SCHEMES,
@@ -285,4 +301,106 @@ export function chatMarkdownImageSource(
     authoredSrc,
     classifiedSrc: typeof localSrc === "string" ? authoredSrc.replaceAll("\\", "/") : authoredSrc,
   };
+}
+
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:/i;
+const HTML_EXTENSION_PATTERN = /\.html?$/i;
+
+function hasParentTraversal(rawPath: string): boolean {
+  return rawPath
+    .replaceAll("\\", "/")
+    .split("/")
+    .some((segment) => segment === "..");
+}
+
+function safeDecodeUriComponent(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+export function parseAntigravityCustomizationHref(href: string): { path: string } | null {
+  const trimmed = href.trim();
+  const match = /^customization:\/\/(.+)$/i.exec(trimmed);
+  if (!match?.[1]) return null;
+  const decoded = safeDecodeUriComponent(match[1]) ?? match[1];
+  const path = decoded.trim();
+  if (!path || CONTROL_CHAR_PATTERN.test(path)) return null;
+  return { path };
+}
+
+export function parseAntigravitySidecarHref(href: string): { target: string } | null {
+  const trimmed = href.trim();
+  const match = /^sidecar:\/\/(.+)$/i.exec(trimmed);
+  if (!match?.[1]) return null;
+  const decoded = safeDecodeUriComponent(match[1]) ?? match[1];
+  const target = decoded.trim().replace(/^\/+|\/+$/g, "");
+  if (!target || CONTROL_CHAR_PATTERN.test(target)) return null;
+  return { target };
+}
+
+export function normalizeAgentEmbedSrc(
+  src: string,
+): { kind: "local-html"; path: string } | { kind: "unsupported"; raw: string } | null {
+  const trimmed = src.trim();
+  if (!trimmed || CONTROL_CHAR_PATTERN.test(trimmed)) return null;
+
+  if (/^file:/i.test(trimmed)) {
+    const rawWithoutScheme = trimmed.replace(/^file:/i, "");
+    const decodedRaw = safeDecodeUriComponent(rawWithoutScheme);
+    if (
+      decodedRaw === null ||
+      hasParentTraversal(rawWithoutScheme) ||
+      hasParentTraversal(decodedRaw)
+    ) {
+      return null;
+    }
+    let url: URL;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== "file:" || (url.hostname !== "" && url.hostname !== "localhost")) {
+      return null;
+    }
+    const decodedPathname = safeDecodeUriComponent(url.pathname);
+    if (
+      decodedPathname === null ||
+      CONTROL_CHAR_PATTERN.test(decodedPathname) ||
+      hasParentTraversal(decodedPathname)
+    ) {
+      return null;
+    }
+    const normalizedPath = decodedPathname.replaceAll("\\", "/");
+    if (!normalizedPath || normalizedPath === "/") return null;
+    return HTML_EXTENSION_PATTERN.test(normalizedPath)
+      ? { kind: "local-html", path: normalizedPath }
+      : { kind: "unsupported", raw: trimmed };
+  }
+
+  if (trimmed.startsWith("//") || SCHEME_PATTERN.test(trimmed)) {
+    return null;
+  }
+
+  const rawPath = trimmed.split(/[?#]/, 1)[0] ?? "";
+  const decodedPath = safeDecodeUriComponent(rawPath);
+  if (
+    decodedPath === null ||
+    CONTROL_CHAR_PATTERN.test(decodedPath) ||
+    hasParentTraversal(rawPath) ||
+    hasParentTraversal(decodedPath)
+  ) {
+    return null;
+  }
+
+  const normalizedPath = decodedPath.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
+  if (!normalizedPath || normalizedPath === ".") return null;
+
+  return HTML_EXTENSION_PATTERN.test(normalizedPath)
+    ? { kind: "local-html", path: normalizedPath }
+    : { kind: "unsupported", raw: trimmed };
 }
