@@ -3535,6 +3535,34 @@ export function buildThreadFeed(
       entryRows.push(index);
     }
   }
+  const swarmEntryIndexByKey = new Map<string, number>();
+  for (let i = 0; i < entries.length;) {
+    const entry = entries[i]!;
+    if (entry.type === "agent-swarm") {
+      const swarmKey =
+        entry.swarm.conversationId ?? (entry.runId !== null ? `run:${entry.runId}` : undefined);
+      if (swarmKey !== undefined) {
+        const existingIdx = swarmEntryIndexByKey.get(swarmKey);
+        if (existingIdx !== undefined) {
+          const existing = entries[existingIdx];
+          if (existing?.type === "agent-swarm") {
+            entries[existingIdx] = {
+              ...existing,
+              historyEndOrdinal: entry.historyEndOrdinal,
+              createdAt: entry.createdAt,
+              swarm: entry.swarm,
+            };
+            entryRows[existingIdx] = entryRows[i]!;
+            entries.splice(i, 1);
+            entryRows.splice(i, 1);
+            continue;
+          }
+        }
+        swarmEntryIndexByKey.set(swarmKey, i);
+      }
+    }
+    i += 1;
+  }
   const retainedMessageIds = new Set([
     ...foldedAnswerRunIdByMessageId.keys(),
     ...entries.flatMap((entry) => (entry.type === "message" ? [entry.id] : [])),

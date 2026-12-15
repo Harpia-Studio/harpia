@@ -204,11 +204,11 @@ async function openRegularFileNonBlocking(
   return { handle, stat };
 }
 
-async function readConfinedBrainJson(
+async function readConfinedBrainText(
   dataDir: string,
   conversationId: string,
   relativeSegments: ReadonlyArray<string>,
-): Promise<unknown> {
+): Promise<string | undefined> {
   if (!isSafeConversationId(conversationId)) return undefined;
   const brainRoot = await resolveBrainRoot(dataDir);
   if (brainRoot === undefined) return undefined;
@@ -230,12 +230,25 @@ async function readConfinedBrainJson(
     }
     const buffer = Buffer.alloc(stat.size);
     const { bytesRead } = await handle.read(buffer, 0, stat.size, 0);
-    const raw = buffer.subarray(0, bytesRead).toString("utf8");
-    return JSON.parse(raw) as unknown;
+    return buffer.subarray(0, bytesRead).toString("utf8");
   } catch {
     return undefined;
   } finally {
     await handle.close().catch(() => undefined);
+  }
+}
+
+async function readConfinedBrainJson(
+  dataDir: string,
+  conversationId: string,
+  relativeSegments: ReadonlyArray<string>,
+): Promise<unknown> {
+  const raw = await readConfinedBrainText(dataDir, conversationId, relativeSegments);
+  if (raw === undefined) return undefined;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return undefined;
   }
 }
 
@@ -365,6 +378,53 @@ export const readAntigravitySwarmPlan = Effect.fn("AntigravitySwarm.readAntigrav
       readConfinedBrainJson(dataDir, conversationId, [".system_generated", "swarm", "plan.json"]),
     );
     return parsePlanJson(raw);
+  },
+);
+
+function parseBoardJsonl(raw: string): Array<AntigravitySwarmMessage> {
+  const messages: Array<AntigravitySwarmMessage> = [];
+  const lines = raw.split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed) as unknown;
+    } catch {
+      continue;
+    }
+    const rec = readRecord(parsed);
+    if (rec === undefined) continue;
+    const body =
+      nonEmptyString(rec.text) ?? nonEmptyString(rec.body) ?? nonEmptyString(rec.message);
+    if (body === undefined) continue;
+    const sender =
+      cleanHandle(rec.agent) ?? cleanHandle(rec.sender) ?? cleanHandle(rec.author) ?? "coordinator";
+    const channel = cleanChannel(rec.channel) ?? "main";
+    const seq =
+      typeof rec.seq === "number" && Number.isFinite(rec.seq) ? String(rec.seq) : undefined;
+    const id = seq ?? nonEmptyString(rec.id) ?? nonEmptyString(rec.request_id);
+    const timestamp = nonEmptyString(rec.time) ?? nonEmptyString(rec.timestamp);
+    messages.push({
+      ...(id === undefined ? {} : { id }),
+      sender,
+      channel,
+      body: truncateSwarmText(body, MAX_SWARM_BODY_CHARS),
+      ...(timestamp === undefined ? {} : { timestamp }),
+    });
+  }
+  return messages.length > MAX_SWARM_MESSAGES ? messages.slice(-MAX_SWARM_MESSAGES) : messages;
+}
+
+export const readAntigravitySwarmBoard = Effect.fn("AntigravitySwarm.readAntigravitySwarmBoard")(
+  function* (
+    dataDir: string,
+    conversationId: string,
+  ): Effect.fn.Return<ReadonlyArray<AntigravitySwarmMessage>> {
+    const raw = yield* Effect.promise(() =>
+      readConfinedBrainText(dataDir, conversationId, [".system_generated", "swarm", "board.jsonl"]),
+    );
+    return raw === undefined ? [] : parseBoardJsonl(raw);
   },
 );
 
@@ -776,6 +836,8 @@ export function makeAntigravitySwarmEnricher(options: AntigravitySwarmEnricherOp
     const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
     const isFailedOrCancelled = isFailedOrCancelledStatus(update.status);
 
+    const candidateScreenshots: Array<AntigravitySwarmScreenshot> = [];
+
     const diskMemberNames = new Set<string>();
     if (dataDir !== undefined && conversationId !== undefined) {
       const diskPlan = yield* readAntigravitySwarmPlan(dataDir, conversationId);
@@ -787,9 +849,21 @@ export function makeAntigravitySwarmEnricher(options: AntigravitySwarmEnricherOp
         diskMemberNames.add(member.name);
         upsertWorker(session, member);
       }
+      const diskBoard = yield* readAntigravitySwarmBoard(dataDir, conversationId);
+      for (let idx = 0; idx < diskBoard.length; idx += 1) {
+        const entry = diskBoard[idx]!;
+        addChannel(session, entry.channel);
+        const dedupeKey = entry.id !== undefined ? `board:${entry.id}` : `board-idx:${idx}`;
+        pushMessage(session, entry, dedupeKey);
+        candidateScreenshots.push(
+          ...parseSwarmScreenshotsFromText(entry.body, {
+            workerName: entry.sender,
+            channel: entry.channel,
+            ...(entry.timestamp === undefined ? {} : { timestamp: entry.timestamp }),
+          }),
+        );
+      }
     }
-
-    const candidateScreenshots: Array<AntigravitySwarmScreenshot> = [];
 
     if (tracked.tool === "swarm") {
       if (!isFailedOrCancelled) {

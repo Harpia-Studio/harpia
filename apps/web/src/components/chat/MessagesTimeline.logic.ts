@@ -1983,6 +1983,7 @@ export function deriveMessagesTimelineRows(
       })
     : new Map<MessageId, number>();
   const nextRows: MessagesTimelineRow[] = [];
+  const swarmRowIndexByKey = new Map<string, number>();
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(timelineEntries);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
@@ -2702,6 +2703,26 @@ export function deriveMessagesTimelineRows(
     }
 
     if (timelineEntry.kind === "agent-swarm") {
+      const swarmKey =
+        timelineEntry.swarm.conversationId ??
+        (timelineEntry.runId !== null ? `run:${timelineEntry.runId}` : undefined);
+      const existingSwarmIndex =
+        swarmKey !== undefined ? swarmRowIndexByKey.get(swarmKey) : undefined;
+      if (existingSwarmIndex !== undefined) {
+        const existingRow = nextRows[existingSwarmIndex];
+        if (existingRow?.kind === "agent-swarm") {
+          nextRows[existingSwarmIndex] = {
+            ...existingRow,
+            historyEndOrdinal: timelineEntry.historyOrdinal,
+            createdAt: timelineEntry.createdAt,
+            swarm: timelineEntry.swarm,
+          };
+          continue;
+        }
+      }
+      if (swarmKey !== undefined) {
+        swarmRowIndexByKey.set(swarmKey, nextRows.length);
+      }
       nextRows.push({
         kind: "agent-swarm",
         id: timelineEntry.id,
