@@ -9,6 +9,7 @@ import {
   resetCountdown,
 } from "@harpia/shared/usageLimits";
 import { limitsNotice } from "@harpia/shared/usageLimitsCopy";
+import type { MessageResolver } from "../../i18n/messages";
 import { providerClients } from "../settings/providerDriverMeta";
 import { barColor } from "../usage/UsageLimits";
 
@@ -30,6 +31,23 @@ export interface SidebarUsageProviderItem {
   readonly accentColor?: string | undefined;
   readonly windows: readonly SidebarUsageWindowItem[];
 }
+
+export interface SidebarUnavailableUsageProvider {
+  readonly id: string;
+  readonly driver: ProviderDriverKind;
+  readonly displayName: string;
+  readonly accentColor?: string | undefined;
+  readonly needsUsageAccess: boolean;
+  readonly notice: string | null;
+}
+
+const DRIVERS_WITH_USAGE_LIMITS = new Set<string>([
+  "claudeAgent",
+  "codex",
+  "antigravity",
+  "cursor",
+  "opencode",
+]);
 
 export type UsageStatusTone = "normal" | "warn" | "crit";
 
@@ -166,6 +184,45 @@ export function buildSidebarUsageItems(
   nowLabel: string,
 ): readonly SidebarUsageProviderItem[] {
   return buildSidebarUsageItemsFromAccounts(collectLimitAccounts(presentations), now, nowLabel);
+}
+
+export function buildSidebarUnavailableUsageProviders(
+  presentations: LimitPresentations,
+  activeItems: readonly SidebarUsageProviderItem[],
+  resolve?: MessageResolver,
+): readonly SidebarUnavailableUsageProvider[] {
+  const activeIds = new Set(activeItems.map((item) => item.id));
+  const seen = new Set<string>();
+  const unavailable: SidebarUnavailableUsageProvider[] = [];
+
+  for (const [environmentId, presentation] of presentations) {
+    for (const provider of presentation.serverConfig?.providers ?? []) {
+      if (!provider.enabled || !provider.installed) continue;
+      if (!provider.usageLimits && !DRIVERS_WITH_USAGE_LIMITS.has(String(provider.driver))) {
+        continue;
+      }
+      const key = `${environmentId}:${provider.instanceId}`;
+      if (activeIds.has(key) || seen.has(key)) continue;
+      seen.add(key);
+
+      const displayName =
+        provider.displayName?.trim() ||
+        providerClients.get(provider.driver)?.label ||
+        String(provider.driver);
+      const notice = provider.usageLimits ? limitsNotice(provider.usageLimits, resolve) : null;
+
+      unavailable.push({
+        id: key,
+        driver: provider.driver,
+        displayName,
+        accentColor: provider.accentColor,
+        needsUsageAccess: provider.usageLimits?.needsUsageAccess === true,
+        notice,
+      });
+    }
+  }
+
+  return unavailable;
 }
 
 export function resolvePinnedUsageItems(

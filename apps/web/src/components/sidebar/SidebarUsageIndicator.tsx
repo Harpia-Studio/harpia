@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { SidebarUsageIndicatorMode } from "@harpia/contracts/settings";
 import { usageLimitDisplayPercent } from "@harpia/shared/usageLimits";
-import { T, useGT } from "gt-react";
-import { PinIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { T, useGT, useMessages } from "gt-react";
+import { ArrowUpRightIcon, PinIcon } from "lucide-react";
 import { memo, useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -12,12 +13,13 @@ import { environmentPresentations } from "../../state/presentation";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { usePaceMark } from "../usage/UsageLimits";
 import {
+  buildSidebarUnavailableUsageProviders,
   buildSidebarUsageItems,
   nextPinnedUsageIds,
   resolvePinnedUsageItems,
+  type SidebarUnavailableUsageProvider,
   type SidebarUsageProviderItem,
   type SidebarUsageWindowItem,
   usageStatusTone,
@@ -84,7 +86,7 @@ function ProviderGlyph({
   item,
   className,
 }: {
-  readonly item: SidebarUsageProviderItem;
+  readonly item: Pick<SidebarUsageProviderItem, "driver" | "displayName" | "accentColor">;
   readonly className?: string;
 }) {
   return (
@@ -279,23 +281,27 @@ function CompactTriggerBody({
 
 export interface SidebarUsageIndicatorSurfaceProps {
   readonly items: readonly SidebarUsageProviderItem[];
+  readonly unavailableItems?: readonly SidebarUnavailableUsageProvider[];
   readonly pinnedIds: readonly string[];
   readonly mode: SidebarUsageIndicatorMode;
   readonly showUsed: boolean;
   readonly onModeChange: (mode: SidebarUsageIndicatorMode) => void;
   readonly onToggleShowUsed: () => void;
   readonly onTogglePin: (providerId: string) => void;
+  readonly onOpenUsage?: () => void;
   readonly className?: string;
 }
 
 export function SidebarUsageIndicatorSurface({
   items,
+  unavailableItems = [],
   pinnedIds,
   mode,
   showUsed,
   onModeChange,
   onToggleShowUsed,
   onTogglePin,
+  onOpenUsage,
   className,
 }: SidebarUsageIndicatorSurfaceProps) {
   const gt = useGT();
@@ -339,31 +345,54 @@ export function SidebarUsageIndicatorSurface({
           align="center"
           sideOffset={6}
           padding="none"
+          initialFocus={false}
           className="w-(--anchor-width) min-w-64 max-w-[calc(100vw-2rem)] overflow-hidden"
         >
           <div className="flex items-center justify-between gap-2 border-b border-border/80 px-3 py-2">
             <span className="text-xs font-semibold text-foreground">
               <T>Limits</T>
             </span>
-            <ToggleGroup
-              value={[mode]}
-              onValueChange={(next) => {
-                const selected = next[0];
-                if (selected === "simple" || selected === "complete") {
-                  onModeChange(selected);
-                }
-              }}
-              size="xs"
-              variant="outline"
+            <div
+              role="radiogroup"
               aria-label={gt`Sidebar usage display mode`}
+              className="relative inline-grid h-6 grid-cols-2 items-center rounded-full bg-sidebar-control-surface p-0.5 ring-1 ring-border/70"
             >
-              <Toggle value="simple">
+              <span
+                aria-hidden
+                className={cn(
+                  "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-background shadow-xs transition-transform duration-150 ease-out motion-reduce:transition-none",
+                  mode === "complete" ? "translate-x-full" : "translate-x-0",
+                )}
+              />
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mode === "simple"}
+                onClick={() => onModeChange("simple")}
+                className={cn(
+                  "relative z-10 flex h-full cursor-pointer items-center justify-center rounded-full px-2.5 text-2xs font-medium leading-none transition-colors select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                  mode === "simple"
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
                 <T>Simple</T>
-              </Toggle>
-              <Toggle value="complete">
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mode === "complete"}
+                onClick={() => onModeChange("complete")}
+                className={cn(
+                  "relative z-10 flex h-full cursor-pointer items-center justify-center rounded-full px-2.5 text-2xs font-medium leading-none transition-colors select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                  mode === "complete"
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
                 <T>Complete</T>
-              </Toggle>
-            </ToggleGroup>
+              </button>
+            </div>
           </div>
 
           <div className="max-h-72 divide-y divide-border/70 overflow-y-auto">
@@ -446,6 +475,34 @@ export function SidebarUsageIndicatorSurface({
                 </div>
               );
             })}
+            {unavailableItems.map((item) => (
+              <div key={item.id} className="flex flex-col gap-1 px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <ProviderGlyph item={item} />
+                    <span className="truncate">{item.displayName}</span>
+                  </span>
+                  {item.needsUsageAccess && onOpenUsage ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onOpenUsage();
+                      }}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-1.5 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
+                      <T>Enable</T>
+                      <ArrowUpRightIcon className="size-3" aria-hidden />
+                    </button>
+                  ) : null}
+                </div>
+                <span className="text-3xs text-muted-foreground/85">
+                  {item.needsUsageAccess
+                    ? gt`Allow usage access in Usage to show limits.`
+                    : (item.notice ?? gt`Limits unavailable.`)}
+                </span>
+              </div>
+            ))}
           </div>
 
           <div className="flex items-center justify-between gap-2 border-t border-border/80 bg-muted/30 px-3 py-1.5 text-2xs text-muted-foreground">
@@ -472,6 +529,8 @@ export function SidebarUsageIndicatorSurface({
 
 export const SidebarUsageIndicator = memo(function SidebarUsageIndicator() {
   const gt = useGT();
+  const messages = useMessages();
+  const navigate = useNavigate();
   const visible = useClientSettings((settings) => settings.sidebarUsageIndicatorVisible);
   const mode = useClientSettings((settings) => settings.sidebarUsageIndicatorMode);
   const pinnedIds = useClientSettings((settings) => settings.sidebarUsageIndicatorPinnedIds);
@@ -485,11 +544,13 @@ export const SidebarUsageIndicator = memo(function SidebarUsageIndicator() {
   const items = buildSidebarUsageItems(presentations, now, gt`now`);
   if (items.length === 0) return null;
 
+  const unavailableItems = buildSidebarUnavailableUsageProviders(presentations, items, messages);
   const availableIds = items.map((item) => item.id);
 
   return (
     <SidebarUsageIndicatorSurface
       items={items}
+      unavailableItems={unavailableItems}
       pinnedIds={pinnedIds}
       mode={mode}
       showUsed={showUsed}
@@ -505,6 +566,9 @@ export const SidebarUsageIndicator = memo(function SidebarUsageIndicator() {
             ...nextPinnedUsageIds(pinnedIds, providerId, availableIds),
           ],
         });
+      }}
+      onOpenUsage={() => {
+        void navigate({ to: "/usage" });
       }}
     />
   );
