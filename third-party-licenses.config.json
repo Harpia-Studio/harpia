@@ -1,6 +1,21 @@
 {
   "customNotices": [
     {
+      "bundles": ["desktop", "mobile", "web"],
+      "license": "MIT",
+      "name": "T3 Code",
+      "sourceUrl": "https://github.com/pingdotgg/t3code",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "preamble": [
+            "Harpia is an independent, unofficial fork derived from the MIT-licensed T3 Code source code and is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. All T3 Code trademarks, logos, wordmarks, icons, and branding have been removed and replaced with Harpia Studio branding."
+          ],
+          "copyrights": ["Copyright (c) 2026 T3 Tools Inc."]
+        }
+      ]
+    },
+    {
       "bundles": ["desktop", "mobile"],
       "license": "MIT",
       "name": "Apple Speech engine (adapted from @react-native-ai/apple)",

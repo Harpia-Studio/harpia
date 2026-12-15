@@ -2812,25 +2812,6 @@ export function AboutSettingsPanel() {
 
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow
-          title={gt`Attribution`}
-          description={gt`Harpia is an independent, unofficial fork based on the MIT-licensed T3 Code source code (Copyright (c) 2026 T3 Tools Inc.) and is not affiliated with or endorsed by T3 Tools, Inc.`}
-          control={
-            <Button
-              render={
-                <a
-                  href="https://github.com/Harpia-Studio/harpia"
-                  target="_blank"
-                  rel="noreferrer noopener"
-                />
-              }
-              size="sm"
-              variant="outline"
-            >
-              <T>GitHub</T>
-            </Button>
-          }
-        />
-        <SettingsRow
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
