@@ -3,6 +3,7 @@ import {
   IssueCommentAudience,
   IssueListState,
   IssueOperationError,
+  IssuePriority,
   IssueState,
   IssueTrackerKind,
   IssueUnavailableError,
@@ -296,6 +297,9 @@ const CreateIssueTool = Tool.make("create_issue", {
     body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
     labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
     assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+    state: Schema.optional(TrimmedNonEmptyString),
+    priority: Schema.optional(IssuePriority),
+    dueDate: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   }),
   success: CreateIssueResult,
   failure: IssueToolError,
@@ -362,6 +366,49 @@ const LinkIssueTool = Tool.make("link_issue", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const UpdateIssueTool = Tool.make("update_issue", {
+  description:
+    "Update an issue's fields (title, body, labels, assignees, priority, dueDate). Pass its url or key.",
+  parameters: Schema.Struct({
+    ...IssueTargetInput.fields,
+    title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
+    body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
+    labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
+    assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+    priority: Schema.optional(IssuePriority),
+    dueDate: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  }),
+  success: IssueWriteResult,
+  failure: IssueToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Update issue")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinkIssuesResult = Schema.Struct({
+  linked: Schema.Array(LinkIssueResult),
+});
+
+const LinkIssuesTool = Tool.make("link_issues", {
+  description:
+    "Link one or more issues (e.g., multiple Linear tasks) to a thread in a single call so Harpia shows all of them in the thread sidebar.",
+  parameters: Schema.Struct({
+    issues: Schema.Array(IssueTargetInput).check(Schema.isMinLength(1), Schema.isMaxLength(25)),
+    ...ThreadTargetInput.fields,
+  }),
+  success: LinkIssuesResult,
+  failure: IssueToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Link multiple issues to thread")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
 const UnlinkIssueTool = Tool.make("unlink_issue", {
   description: "Remove an issue link from a thread. The issue itself is not changed.",
   parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
@@ -392,9 +439,11 @@ export const IssuesToolkit = Toolkit.make(
   ListIssuesTool,
   ReadIssueTool,
   CreateIssueTool,
+  UpdateIssueTool,
   CommentOnIssueTool,
   SetIssueStateTool,
   LinkIssueTool,
+  LinkIssuesTool,
   UnlinkIssueTool,
   ListThreadIssuesTool,
 );

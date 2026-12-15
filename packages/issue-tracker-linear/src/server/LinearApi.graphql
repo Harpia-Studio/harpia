@@ -16,6 +16,7 @@ fragment LinearWorkflowState on WorkflowState {
   id
   name
   type
+  color
   position
 }
 
@@ -60,6 +61,9 @@ fragment LinearIssue on Issue {
   number
   title
   url
+  priority
+  dueDate
+  estimate
   createdAt
   updatedAt
   completedAt
@@ -304,6 +308,315 @@ query T3CommentReactions($id: String!) {
     }
     reactions {
       ...LinearReaction
+    }
+  }
+}
+
+fragment LinearProjectSummary on Project {
+  id
+  name
+  description
+  state
+  progress
+  targetDate
+  startDate
+  url
+  lead {
+    ...LinearUser
+  }
+  teams(first: 20) {
+    nodes {
+      id
+      key
+      name
+    }
+  }
+}
+
+fragment LinearCycleSummary on Cycle {
+  id
+  number
+  name
+  startsAt
+  endsAt
+  progress
+  team {
+    id
+    key
+    name
+  }
+}
+
+fragment LinearDocumentSummary on Document {
+  id
+  title
+  slugId
+  url
+  createdAt
+  updatedAt
+  creator {
+    ...LinearUser
+  }
+  project {
+    id
+    name
+  }
+}
+
+query T3IssueRich($id: String!, $comments: Int!) {
+  issue(id: $id) {
+    ...LinearIssue
+    allLabels: labels(first: 250) {
+      nodes {
+        ...LinearLabel
+      }
+    }
+    description
+    branchName
+    project {
+      id
+      name
+      state
+      url
+    }
+    cycle {
+      id
+      number
+      name
+      startsAt
+      endsAt
+    }
+    parent {
+      id
+      identifier
+      title
+      state {
+        ...LinearWorkflowState
+      }
+    }
+    children(first: 50) {
+      nodes {
+        id
+        identifier
+        title
+        priority
+        url
+        state {
+          ...LinearWorkflowState
+        }
+        assignee {
+          ...LinearUser
+        }
+      }
+    }
+    relations(first: 50) {
+      nodes {
+        id
+        type
+        relatedIssue {
+          id
+          identifier
+          title
+          url
+        }
+      }
+    }
+    team {
+      id
+      key
+      name
+      states(first: 100) {
+        nodes {
+          ...LinearWorkflowState
+        }
+      }
+    }
+    comments(first: $comments, orderBy: createdAt) {
+      nodes {
+        ...LinearComment
+      }
+      pageInfo {
+        ...LinearPageInfo
+      }
+    }
+    attachments(first: 50) {
+      nodes {
+        id
+        url
+        title
+        subtitle
+        sourceType
+      }
+    }
+  }
+}
+
+mutation T3IssueArchive($id: String!) {
+  issueArchive(id: $id) {
+    success
+  }
+}
+
+mutation T3IssueDelete($id: String!) {
+  issueDelete(id: $id) {
+    success
+  }
+}
+
+mutation T3CommentUpdate($id: String!, $input: CommentUpdateInput!) {
+  commentUpdate(id: $id, input: $input) {
+    success
+    comment {
+      ...LinearComment
+    }
+  }
+}
+
+mutation T3CommentDelete($id: String!) {
+  commentDelete(id: $id) {
+    success
+  }
+}
+
+mutation T3IssueRelationCreate($input: IssueRelationCreateInput!) {
+  issueRelationCreate(input: $input) {
+    success
+    issueRelation {
+      id
+      type
+    }
+  }
+}
+
+mutation T3IssueRelationDelete($id: String!) {
+  issueRelationDelete(id: $id) {
+    success
+  }
+}
+
+mutation T3AttachmentCreate($input: AttachmentCreateInput!) {
+  attachmentCreate(input: $input) {
+    success
+    attachment {
+      id
+      url
+      title
+    }
+  }
+}
+
+mutation T3AttachmentDelete($id: String!) {
+  attachmentDelete(id: $id) {
+    success
+  }
+}
+
+mutation T3LabelCreate($input: IssueLabelCreateInput!) {
+  issueLabelCreate(input: $input) {
+    success
+    issueLabel {
+      ...LinearTeamLabel
+    }
+  }
+}
+
+query T3Projects($first: Int!, $after: String, $includeArchived: Boolean) {
+  projects(first: $first, after: $after, includeArchived: $includeArchived) {
+    nodes {
+      ...LinearProjectSummary
+    }
+    pageInfo {
+      ...LinearPageInfo
+    }
+  }
+}
+
+query T3Project($id: String!) {
+  project(id: $id) {
+    ...LinearProjectSummary
+    content
+    issues(first: 50) {
+      nodes {
+        ...LinearIssue
+      }
+    }
+  }
+}
+
+mutation T3ProjectCreate($input: ProjectCreateInput!) {
+  projectCreate(input: $input) {
+    success
+    project {
+      ...LinearProjectSummary
+    }
+  }
+}
+
+mutation T3ProjectUpdate($id: String!, $input: ProjectUpdateInput!) {
+  projectUpdate(id: $id, input: $input) {
+    success
+    project {
+      ...LinearProjectSummary
+    }
+  }
+}
+
+query T3Cycles($first: Int!, $after: String, $filter: CycleFilter) {
+  cycles(first: $first, after: $after, filter: $filter) {
+    nodes {
+      ...LinearCycleSummary
+    }
+    pageInfo {
+      ...LinearPageInfo
+    }
+  }
+}
+
+query T3Users($first: Int!, $after: String, $includeDisabled: Boolean) {
+  users(first: $first, after: $after, includeDisabled: $includeDisabled) {
+    nodes {
+      ...LinearUser
+      active
+      admin
+    }
+    pageInfo {
+      ...LinearPageInfo
+    }
+  }
+}
+
+query T3Documents($first: Int!, $after: String, $includeArchived: Boolean) {
+  documents(first: $first, after: $after, includeArchived: $includeArchived) {
+    nodes {
+      ...LinearDocumentSummary
+    }
+    pageInfo {
+      ...LinearPageInfo
+    }
+  }
+}
+
+query T3Document($id: String!) {
+  document(id: $id) {
+    ...LinearDocumentSummary
+    content
+  }
+}
+
+mutation T3DocumentCreate($input: DocumentCreateInput!) {
+  documentCreate(input: $input) {
+    success
+    document {
+      ...LinearDocumentSummary
+    }
+  }
+}
+
+mutation T3DocumentUpdate($id: String!, $input: DocumentUpdateInput!) {
+  documentUpdate(id: $id, input: $input) {
+    success
+    document {
+      ...LinearDocumentSummary
     }
   }
 }

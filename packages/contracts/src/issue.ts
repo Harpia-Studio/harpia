@@ -55,9 +55,26 @@ export type IssueLabel = typeof IssueLabel.Type;
 export const IssueStateCategory = Schema.Literals(["open", "closed"]);
 export type IssueStateCategory = typeof IssueStateCategory.Type;
 
+export const IssueStateType = Schema.Literals([
+  "triage",
+  "backlog",
+  "unstarted",
+  "started",
+  "completed",
+  "canceled",
+]);
+export type IssueStateType = typeof IssueStateType.Type;
+
+export const IssuePriority = Schema.Literals(["none", "urgent", "high", "medium", "low"]);
+export type IssuePriority = typeof IssuePriority.Type;
+
 export const IssueState = Schema.Struct({
   category: IssueStateCategory,
   name: TrimmedNonEmptyString,
+  /** Linear-style workflow stage so boards can group custom state names reliably. */
+  type: Schema.optional(IssueStateType),
+  /** Optional hex colour reported by the tracker for this workflow state. */
+  color: Schema.optional(TrimmedNonEmptyString),
   /** How a closed state ended, where the tracker says: `completed`, or its word for not done. */
   closeReason: Schema.optional(TrimmedNonEmptyString),
 });
@@ -132,6 +149,9 @@ export const IssueSummary = Schema.Struct({
   assignees: Schema.Array(IssueActor),
   labels: Schema.Array(IssueLabel),
   commentCount: NonNegativeInt,
+  priority: Schema.optional(IssuePriority),
+  dueDate: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  estimate: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 export type IssueSummary = typeof IssueSummary.Type;
 
@@ -399,6 +419,9 @@ export const IssueCreateInput = Schema.Struct({
   body: IssueBody,
   labels: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50)),
   assignees: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25)),
+  state: Schema.optional(TrimmedNonEmptyString),
+  priority: Schema.optional(IssuePriority),
+  dueDate: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
 });
 export type IssueCreateInput = typeof IssueCreateInput.Type;
 
@@ -428,6 +451,8 @@ export const IssueUpdateInput = Schema.Struct({
   body: Schema.optional(IssueBody),
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+  priority: Schema.optional(IssuePriority),
+  dueDate: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
 });
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 

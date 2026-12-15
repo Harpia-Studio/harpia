@@ -242,6 +242,9 @@ const make = Effect.gen(function* () {
           body: input.body ?? "",
           labels: input.labels ?? [],
           assignees: input.assignees ?? [],
+          ...(input.state === undefined ? {} : { state: input.state }),
+          ...(input.priority === undefined ? {} : { priority: input.priority }),
+          ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
         });
         return {
           ...scope,
@@ -249,6 +252,21 @@ const make = Effect.gen(function* () {
           url: created.url,
           displayKey: created.displayKey,
         };
+      }),
+    ),
+    update_issue: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const target = yield* resolveTarget(input);
+        yield* issues.update({
+          ...refOf(target),
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(input.body === undefined ? {} : { body: input.body }),
+          ...(input.labels === undefined ? {} : { labels: input.labels }),
+          ...(input.assignees === undefined ? {} : { assignees: input.assignees }),
+          ...(input.priority === undefined ? {} : { priority: input.priority }),
+          ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
+        });
+        return identityOf(target);
       }),
     ),
     comment_on_issue: McpToolAccess.writesWithCapability((input) =>
@@ -295,6 +313,40 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.catchCause(linkFailure));
         return { ...identityOf(target), url, alreadyLinked };
+      }),
+    ),
+    link_issues: writesThread((input) =>
+      Effect.gen(function* () {
+        const thread = yield* requireThread(input.threadId);
+        const linked = yield* Effect.forEach(
+          input.issues,
+          (item) =>
+            Effect.gen(function* () {
+              const projectId = item.projectId ?? thread.projectId;
+              const target: ResolvedTarget = yield* resolveTarget({ ...item, projectId });
+              if (!target.writable && target.projectId !== projectId) {
+                return yield* new IssueOperationError({
+                  operation: "link",
+                  detail: `Project ${projectId} has no ${target.host} issue tracker for ${target.scope}.`,
+                });
+              }
+              const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
+              const url = target.url ?? issue.url;
+              const { alreadyLinked } = yield* threadIssues
+                .link({
+                  threadId: thread.id,
+                  ref: refOf(target),
+                  url,
+                  displayKey: issue.displayKey,
+                  title: issue.title,
+                  source: "agent",
+                })
+                .pipe(Effect.catchCause(linkFailure));
+              return { ...identityOf(target), url, alreadyLinked };
+            }),
+          { concurrency: 1 },
+        );
+        return { linked };
       }),
     ),
     unlink_issue: writesThread((input) =>

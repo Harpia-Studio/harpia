@@ -764,6 +764,9 @@ const make = Effect.gen(function* () {
                 body: input.body,
                 labels: input.labels,
                 assignees: input.assignees,
+                ...(input.state === undefined ? {} : { state: input.state }),
+                ...(input.priority === undefined ? {} : { priority: input.priority }),
+                ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
               })
               .pipe(Effect.mapError(toIssueError("create"))),
       ),
@@ -803,13 +806,19 @@ const make = Effect.gen(function* () {
       Effect.flatMap((project) => {
         const { capabilities } = project.api;
         const wantsWords = input.title !== undefined || input.body !== undefined;
-        if (!wantsWords && input.labels === undefined && input.assignees === undefined) {
+        const wantsTaskFields = input.priority !== undefined || input.dueDate !== undefined;
+        if (
+          !wantsWords &&
+          !wantsTaskFields &&
+          input.labels === undefined &&
+          input.assignees === undefined
+        ) {
           return Effect.fail(
             new IssueOperationError({ operation: "update", detail: "Nothing to change." }),
           );
         }
         if (project.api.update === undefined) return Effect.fail(unsupported("update", "edits"));
-        if (wantsWords && !capabilities.edit)
+        if ((wantsWords || wantsTaskFields) && !capabilities.edit)
           return Effect.fail(unsupported("update", "editing the title or body"));
         if (input.labels !== undefined && !capabilities.labels)
           return Effect.fail(unsupported("update", "labels"));
@@ -825,6 +834,8 @@ const make = Effect.gen(function* () {
             body: input.body,
             labels: input.labels,
             assignees: input.assignees,
+            ...(input.priority === undefined ? {} : { priority: input.priority }),
+            ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
           })
           .pipe(
             Effect.mapError(toIssueError("update")),

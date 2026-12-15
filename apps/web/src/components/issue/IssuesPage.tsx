@@ -19,6 +19,7 @@ import type {
   IssueListInput,
   IssueListSort,
   IssueListState,
+  IssuePriority,
   IssueTrackerKind,
   IssueTrackerSummary,
   ProjectId,
@@ -30,9 +31,13 @@ import {
   CalendarArrowDownIcon,
   CircleCheckIcon,
   ClockIcon,
+  KanbanIcon,
   LayersIcon,
+  ListIcon,
   PenLineIcon,
   Plug2Icon,
+  PlusIcon,
+  SlidersHorizontalIcon,
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
@@ -51,6 +56,19 @@ import {
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
+import { TaskBoard, type BoardSortMode } from "~/components/issue/board/TaskBoard";
+import type { BoardIssueItem } from "~/components/issue/board/TaskBoardCard";
+import type { ScopedIssueScope } from "~/components/issue/board/TaskBoardQuickAdd";
+import { TaskCreateModal } from "~/components/issue/board/TaskCreateModal";
+import {
+  PRIORITY_ORDER,
+  priorityLabel,
+  stageToLinearStateType,
+  TaskPriorityIcon,
+  type TaskBoardStage,
+} from "~/components/issue/TaskVisuals";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
+import { cn } from "~/lib/utils";
 import {
   issuePanelReference,
   useIssueIntentPrefetch,
@@ -118,7 +136,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
-import { issueEnvironment, useIssueList } from "~/state/issues";
+import { issueEnvironment, refreshIssueLists, useIssueList } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
@@ -211,6 +229,22 @@ function hostOptionsFor(
   ];
 }
 
+const VIEW_MODE_STORAGE_KEY = "harpia:issues-view-mode";
+
+function omitKey<V>(record: Readonly<Record<string, V>>, key: string): Record<string, V> {
+  const next: Record<string, V> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (k !== key) next[k] = v;
+  }
+  return next;
+}
+
+function readInitialViewMode(): "board" | "list" {
+  if (typeof window === "undefined") return "board";
+  const saved = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+  return saved === "list" ? "list" : "board";
+}
+
 export function IssuesPage() {
   const gt = useGT();
   const resolve = useMessages();
@@ -220,6 +254,31 @@ export function IssuesPage() {
   const projects = useProjects();
   const issuesSupported = useIssuesSupported();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+
+  const [viewMode, setViewModeState] = useState<"board" | "list">(readInitialViewMode);
+  const [boardSort, setBoardSort] = useState<BoardSortMode>("priority");
+  const [showCanceled, setShowCanceled] = useState(false);
+  const [priorityFilter, setPriorityFilter] = useState<ReadonlySet<IssuePriority>>(new Set());
+  const [priorityMenuOpen, setPriorityMenuOpen] = useState(false);
+  const [myTasksExpanded, setMyTasksExpanded] = useState(search.who !== "all");
+  const [createModalStage, setCreateModalStage] = useState<TaskBoardStage | null>(null);
+  const [optimisticStages, setOptimisticStages] = useState<
+    Readonly<Record<string, TaskBoardStage>>
+  >({});
+  const [optimisticPriorities, setOptimisticPriorities] = useState<
+    Readonly<Record<string, IssuePriority>>
+  >({});
+
+  const setViewMode = (mode: "board" | "list") => {
+    setViewModeState(mode);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
+    }
+  };
+
+  const setStateCommand = useAtomCommand(issueEnvironment.setState);
+  const updateIssueCommand = useAtomCommand(issueEnvironment.update);
+  const createIssueCommand = useAtomCommand(issueEnvironment.create);
 
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
@@ -235,7 +294,7 @@ export function IssuesPage() {
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
   const listInput: IssueListInput = {
-    state: search.status,
+    state: viewMode === "board" ? "all" : search.status,
     involvement: search.who,
     limit: PAGE_SIZE,
     ...(search.host ? { host: search.host } : {}),
@@ -575,7 +634,160 @@ export function IssuesPage() {
     return () => document.removeEventListener("keydown", onRightPanelKeyDown);
   }, []);
 
-  // Every writable scope the workspace has, for the composer.
+  // Every writable scope the workspace has, for quick-add & create modal.
+  const writableScopes: ScopedIssueScope[] = filterScopes.map((item) => ({
+    environmentId: item.environmentId,
+    scope: item.input,
+  }));
+
+  const boardItems: BoardIssueItem[] = groups.flatMap((group) =>
+    group.rows
+      .map((row) => {
+        const key = `${row.environmentId}:${issueEntryKey(row)}`;
+        const stageOverride = optimisticStages[key];
+        const priorityOverride = optimisticPriorities[key];
+        const nextEntry =
+          stageOverride !== undefined || priorityOverride !== undefined
+            ? {
+                ...row,
+                ...(stageOverride !== undefined
+                  ? {
+                      state: {
+                        ...row.state,
+                        category:
+                          stageOverride === "completed" || stageOverride === "canceled"
+                            ? ("closed" as const)
+                            : ("open" as const),
+                        type: stageToLinearStateType(stageOverride),
+                      },
+                    }
+                  : {}),
+                ...(priorityOverride !== undefined ? { priority: priorityOverride } : {}),
+              }
+            : row;
+        return { environmentId: row.environmentId, entry: nextEntry };
+      })
+      .filter((item) =>
+        priorityFilter.size === 0 ? true : priorityFilter.has(item.entry.priority ?? "none"),
+      ),
+  );
+
+  const selectedBoardKey = panelListEntry
+    ? `${panelListEntry.environmentId}:${issueEntryKey(panelListEntry)}`
+    : null;
+
+  const handleBoardMoveStage = async (item: BoardIssueItem, targetStage: TaskBoardStage) => {
+    const key = `${item.environmentId}:${issueEntryKey(item.entry)}`;
+    setOptimisticStages((prev) => ({ ...prev, [key]: targetStage }));
+    const desiredState =
+      item.entry.tracker === "linear"
+        ? stageToLinearStateType(targetStage)
+        : targetStage === "completed" || targetStage === "canceled"
+          ? "closed"
+          : "open";
+    const result = await setStateCommand({
+      environmentId: item.environmentId,
+      input: {
+        projectId: item.entry.projectId,
+        tracker: item.entry.tracker,
+        host: item.entry.host,
+        scope: item.entry.scope,
+        key: item.entry.key,
+        state: desiredState,
+      },
+    });
+    if (result._tag === "Failure") {
+      setOptimisticStages((prev) => omitKey(prev, key));
+      return;
+    }
+    refreshIssueLists(item.environmentId);
+    setOptimisticStages((prev) => omitKey(prev, key));
+  };
+
+  const handleBoardChangePriority = async (item: BoardIssueItem, priority: IssuePriority) => {
+    const key = `${item.environmentId}:${issueEntryKey(item.entry)}`;
+    setOptimisticPriorities((prev) => ({ ...prev, [key]: priority }));
+    const result = await updateIssueCommand({
+      environmentId: item.environmentId,
+      input: {
+        projectId: item.entry.projectId,
+        tracker: item.entry.tracker,
+        host: item.entry.host,
+        scope: item.entry.scope,
+        key: item.entry.key,
+        priority,
+      },
+    });
+    if (result._tag === "Failure") {
+      setOptimisticPriorities((prev) => omitKey(prev, key));
+      return;
+    }
+    refreshIssueLists(item.environmentId);
+    setOptimisticPriorities((prev) => omitKey(prev, key));
+  };
+
+  const handleQuickCreate = async (input: {
+    readonly target: ScopedIssueScope;
+    readonly title: string;
+    readonly stage: TaskBoardStage;
+  }): Promise<boolean> => {
+    const activePriority = priorityFilter.size === 1 ? [...priorityFilter][0] : undefined;
+    const result = await createIssueCommand({
+      environmentId: input.target.environmentId,
+      input: {
+        ...input.target.scope,
+        title: input.title,
+        body: "",
+        labels: search.label ?? [],
+        assignees: search.assignee ? [search.assignee] : [],
+        ...(input.target.scope.tracker === "linear"
+          ? { state: stageToLinearStateType(input.stage) }
+          : {}),
+        ...(activePriority !== undefined ? { priority: activePriority } : {}),
+      },
+    });
+    if (result._tag === "Failure") return false;
+    refreshIssueLists(input.target.environmentId);
+    return true;
+  };
+
+  const handleModalCreate = async (input: {
+    readonly target: ScopedIssueScope;
+    readonly title: string;
+    readonly body: string;
+    readonly stage: TaskBoardStage;
+    readonly priority: IssuePriority;
+    readonly dueDate: string | null;
+    readonly labels: ReadonlyArray<string>;
+  }): Promise<boolean> => {
+    const result = await createIssueCommand({
+      environmentId: input.target.environmentId,
+      input: {
+        ...input.target.scope,
+        title: input.title,
+        body: input.body,
+        labels: [...input.labels],
+        assignees: search.assignee ? [search.assignee] : [],
+        ...(input.target.scope.tracker === "linear"
+          ? { state: stageToLinearStateType(input.stage) }
+          : {}),
+        priority: input.priority,
+        dueDate: input.dueDate,
+      },
+    });
+    if (result._tag === "Failure") return false;
+    refreshIssueLists(input.target.environmentId);
+    return true;
+  };
+
+  const togglePriorityFilter = (level: IssuePriority) => {
+    setPriorityFilter((prev) => {
+      const next = new Set(prev);
+      if (next.has(level)) next.delete(level);
+      else next.add(level);
+      return next;
+    });
+  };
 
   const showTracker = groups.length > 1;
   const noneAnswered = list.answers.length === 0;
@@ -778,13 +990,17 @@ export function IssuesPage() {
           </WorkspacePageHeader>
 
           <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-            <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
+            <WorkspacePageContainer
+              width="expanded"
+              className={cn("min-h-full gap-4", viewMode === "board" && "max-w-none px-4")}
+            >
+              {/* BidChex-inspired compact toolbar */}
               <div className="flex flex-wrap items-center gap-2">
                 <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
                   <PullRequestSearchInput
                     value={search.q ?? ""}
                     label={gt`Search issues`}
-                    placeholder={gt`Search issues`}
+                    placeholder={gt`Search tasks & issues...`}
                     busy={
                       (search.q ?? "") !== debouncedQuery ||
                       (debouncedQuery.length > 0 && list.isPending)
@@ -793,17 +1009,172 @@ export function IssuesPage() {
                     onSubmit={(q) => updateSearch({ q: q || undefined })}
                   />
                 </div>
-                <PullRequestCompactFilterMenu
-                  label={gt`Sort issues`}
-                  triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-                  triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
-                  outlined
-                  value={search.order ?? "updated"}
-                  options={resolveFilterOptions(SORT_OPTIONS, resolve)}
-                  onChange={(order) =>
-                    updateSearch({ order: order === "created" ? "created" : undefined })
-                  }
-                />
+
+                {/* Expandable My Tasks pill (BidChex signature) */}
+                <div className="inline-flex h-8 items-center rounded-md border border-border/80 bg-card p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (myTasksExpanded) {
+                        setMyTasksExpanded(false);
+                        if (search.who !== "all") updateSearch({ who: "all" });
+                      } else {
+                        setMyTasksExpanded(true);
+                        if (search.who === "all") updateSearch({ who: "assigned" });
+                      }
+                    }}
+                    className={cn(
+                      "inline-flex h-full items-center gap-1.5 rounded px-2 font-medium transition-colors",
+                      search.who !== "all"
+                        ? "bg-primary/15 text-primary"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <UserCheckIcon className="size-3.5" />
+                    <span>
+                      <T>My Tasks</T>
+                    </span>
+                  </button>
+                  {myTasksExpanded ? (
+                    <div className="ms-0.5 flex items-center gap-0.5 border-s border-border/60 ps-1">
+                      {(
+                        [
+                          { value: "assigned", label: msg("Assigned") },
+                          { value: "authored", label: msg("Created") },
+                          { value: "mentioned", label: msg("Mentioned") },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => updateSearch({ who: opt.value })}
+                          className={cn(
+                            "rounded px-1.5 py-0.5 text-2xs transition-colors",
+                            search.who === opt.value
+                              ? "bg-accent font-medium text-foreground"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {resolve(opt.label)}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+
+                <Popover open={priorityMenuOpen} onOpenChange={setPriorityMenuOpen}>
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        size="sm"
+                        variant={priorityFilter.size > 0 ? "secondary" : "outline"}
+                      />
+                    }
+                  >
+                    <SlidersHorizontalIcon className="size-3.5" />
+                    <span>
+                      {priorityFilter.size > 0
+                        ? gt`Priority · ${{ count: priorityFilter.size }}`
+                        : gt`Priority`}
+                    </span>
+                  </PopoverTrigger>
+                  <PopoverPopup
+                    align="start"
+                    side="bottom"
+                    sideOffset={4}
+                    width="auto"
+                    padding="none"
+                  >
+                    <div className="flex min-w-40 flex-col p-1">
+                      {PRIORITY_ORDER.map((level) => {
+                        const active = priorityFilter.has(level);
+                        return (
+                          <button
+                            key={level}
+                            type="button"
+                            onClick={() => togglePriorityFilter(level)}
+                            className={cn(
+                              "flex items-center justify-between gap-2 rounded px-2 py-1.5 text-xs hover:bg-accent",
+                              active && "bg-accent/60 font-medium",
+                            )}
+                          >
+                            <span className="flex items-center gap-2">
+                              <TaskPriorityIcon priority={level} />
+                              <span>{priorityLabel(level)}</span>
+                            </span>
+                            {active ? (
+                              <span aria-hidden className="text-3xs text-primary">
+                                ✓
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                      {priorityFilter.size > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setPriorityFilter(new Set())}
+                          className="mt-1 border-t border-border/60 px-2 py-1 text-center text-2xs text-muted-foreground hover:text-foreground"
+                        >
+                          <T>Clear priority</T>
+                        </button>
+                      ) : null}
+                    </div>
+                  </PopoverPopup>
+                </Popover>
+
+                {viewMode === "board" ? (
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <Button size="sm" variant="outline">
+                          <ArrowDownUpIcon aria-hidden className="size-3.5" />
+                          <span>
+                            {boardSort === "priority"
+                              ? gt`Priority`
+                              : boardSort === "dueDate"
+                                ? gt`Due date`
+                                : boardSort === "created"
+                                  ? gt`Newest`
+                                  : gt`Updated`}
+                          </span>
+                        </Button>
+                      }
+                    />
+                    <MenuPopup align="end">
+                      <MenuRadioGroup
+                        value={boardSort}
+                        onValueChange={(val) => setBoardSort(val as BoardSortMode)}
+                      >
+                        <MenuRadioItem value="priority">
+                          <T>Priority</T>
+                        </MenuRadioItem>
+                        <MenuRadioItem value="dueDate">
+                          <T>Due date</T>
+                        </MenuRadioItem>
+                        <MenuRadioItem value="updated">
+                          <T>Recently updated</T>
+                        </MenuRadioItem>
+                        <MenuRadioItem value="created">
+                          <T>Newest</T>
+                        </MenuRadioItem>
+                      </MenuRadioGroup>
+                    </MenuPopup>
+                  </Menu>
+                ) : (
+                  <PullRequestCompactFilterMenu
+                    label={gt`Sort issues`}
+                    triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
+                    triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
+                    outlined
+                    value={search.order ?? "updated"}
+                    options={resolveFilterOptions(SORT_OPTIONS, resolve)}
+                    onChange={(order) =>
+                      updateSearch({ order: order === "created" ? "created" : undefined })
+                    }
+                  />
+                )}
+
                 <IssueFiltersMenu
                   state={search.status}
                   stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
@@ -845,6 +1216,63 @@ export function IssuesPage() {
                     onChange={(host) => updateSearch({ host: host || undefined })}
                   />
                 ) : null}
+
+                {viewMode === "board" ? (
+                  <Button
+                    size="sm"
+                    variant={showCanceled ? "secondary" : "outline"}
+                    onClick={() => setShowCanceled((prev) => !prev)}
+                  >
+                    <span>
+                      <T>Canceled</T>
+                    </span>
+                  </Button>
+                ) : null}
+
+                <div className="inline-flex h-8 items-center rounded-md border border-border/80 bg-card p-0.5">
+                  <button
+                    type="button"
+                    aria-label={gt`Board view`}
+                    onClick={() => setViewMode("board")}
+                    className={cn(
+                      "inline-flex h-full items-center gap-1 rounded px-2 text-xs font-medium transition-colors",
+                      viewMode === "board"
+                        ? "bg-accent text-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <KanbanIcon className="size-3.5" />
+                    <span>
+                      <T>Board</T>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={gt`List view`}
+                    onClick={() => setViewMode("list")}
+                    className={cn(
+                      "inline-flex h-full items-center gap-1 rounded px-2 text-xs font-medium transition-colors",
+                      viewMode === "list"
+                        ? "bg-accent text-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <ListIcon className="size-3.5" />
+                    <span>
+                      <T>List</T>
+                    </span>
+                  </button>
+                </div>
+
+                {writableScopes.length > 0 ? (
+                  <Button size="sm" onClick={() => setCreateModalStage("todo")}>
+                    <PlusIcon className="size-3.5" />
+                    <span>
+                      <T>New task</T>
+                    </span>
+                  </Button>
+                ) : null}
+
                 <Button
                   size="icon"
                   variant="outline"
@@ -855,9 +1283,47 @@ export function IssuesPage() {
                   <RefreshIcon size="md" refreshing={list.isPending} />
                 </Button>
               </div>
-              {listBody}
+
+              {viewMode === "board" &&
+              issuesSupported &&
+              !everyProjectHidden &&
+              groups.length > 0 ? (
+                <TaskBoard
+                  items={boardItems}
+                  loading={noneAnswered && list.isPending}
+                  sortMode={boardSort}
+                  showCanceled={showCanceled}
+                  selectedKey={selectedBoardKey}
+                  writableScopes={writableScopes}
+                  onSelectItem={(item) =>
+                    selectEntry({ ...item.entry, environmentId: item.environmentId })
+                  }
+                  onHoverItem={(item) =>
+                    prefetchEntry({ ...item.entry, environmentId: item.environmentId })
+                  }
+                  onMoveStage={(item, stage) => void handleBoardMoveStage(item, stage)}
+                  onChangePriority={(item, priority) =>
+                    void handleBoardChangePriority(item, priority)
+                  }
+                  onQuickCreate={handleQuickCreate}
+                  onOpenCreateModal={(stage) => setCreateModalStage(stage)}
+                />
+              ) : (
+                listBody
+              )}
             </WorkspacePageContainer>
           </div>
+          {createModalStage !== null ? (
+            <TaskCreateModal
+              open
+              initialStage={createModalStage}
+              scopes={writableScopes}
+              defaultLabels={search.label ?? []}
+              {...(priorityFilter.size === 1 ? { defaultPriority: [...priorityFilter][0]! } : {})}
+              onClose={() => setCreateModalStage(null)}
+              onCreate={handleModalCreate}
+            />
+          ) : null}
         </div>
 
         {presence.present &&

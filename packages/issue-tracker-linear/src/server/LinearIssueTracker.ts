@@ -12,9 +12,11 @@ import {
   type IssueEvent,
   type IssueExternalTemplate,
   type IssueLinkedPullRequest,
+  type IssuePriority,
   type IssueReaction,
   type IssueReactionContent,
   type IssueState,
+  type IssueStateType,
   type IssueTemplate,
   type IssueViewerPermissions,
   type StandaloneIssueTrackerDescriptor,
@@ -126,10 +128,67 @@ function parseIdentifier(key: string): string | null {
   return /^[A-Za-z][A-Za-z0-9]*-[1-9]\d*$/.test(key.trim()) ? key.trim().toUpperCase() : null;
 }
 
+const LINEAR_STATE_TYPES = new Set<IssueStateType>([
+  "triage",
+  "backlog",
+  "unstarted",
+  "started",
+  "completed",
+  "canceled",
+]);
+
+function toStateType(raw: string): IssueStateType | undefined {
+  if (raw === "duplicate") return "canceled";
+  return LINEAR_STATE_TYPES.has(raw as IssueStateType) ? (raw as IssueStateType) : undefined;
+}
+
+function toPriority(priority: number): IssuePriority {
+  switch (priority) {
+    case 1:
+      return "urgent";
+    case 2:
+      return "high";
+    case 3:
+      return "medium";
+    case 4:
+      return "low";
+    default:
+      return "none";
+  }
+}
+
+function fromPriority(priority: IssuePriority): number {
+  switch (priority) {
+    case "urgent":
+      return 1;
+    case "high":
+      return 2;
+    case "medium":
+      return 3;
+    case "low":
+      return 4;
+    case "none":
+      return 0;
+  }
+}
+
 function toState(state: LinearApi.LinearWorkflowState): IssueState {
+  const type = toStateType(state.type);
+  const color = state.color?.trim() ? state.color : undefined;
   return CLOSED_STATE_TYPES.includes(state.type)
-    ? { category: "closed", name: state.name, closeReason: state.type }
-    : { category: "open", name: state.name };
+    ? {
+        category: "closed",
+        name: state.name,
+        ...(type === undefined ? {} : { type }),
+        ...(color === undefined ? {} : { color }),
+        closeReason: state.type,
+      }
+    : {
+        category: "open",
+        name: state.name,
+        ...(type === undefined ? {} : { type }),
+        ...(color === undefined ? {} : { color }),
+      };
 }
 
 /**
@@ -177,6 +236,9 @@ function toSummary(issue: LinearApi.LinearIssue, commentCount = 0): TrackerIssue
     assignees: issue.assignee === null ? [] : [toActor(issue.assignee)],
     labels: issue.labels.nodes.map((label) => ({ name: label.name, color: label.color })),
     commentCount,
+    priority: toPriority(issue.priority),
+    dueDate: issue.dueDate ?? null,
+    estimate: issue.estimate ?? null,
   };
 }
 
@@ -543,12 +605,23 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         const scope = yield* requireTeam("create", input.scope);
         const labels = yield* labelIds("create", scope, input.labels);
         const assignee = yield* assigneeId("create", scope, input.assignees);
+        const stateMatch =
+          input.state === undefined
+            ? undefined
+            : scope.team.states.nodes.find(
+                (state) =>
+                  state.name.toLowerCase() === input.state!.trim().toLowerCase() ||
+                  state.type === input.state!.trim().toLowerCase(),
+              );
         const created = yield* linear.createIssue({
           teamId: scope.team.id,
           title: input.title,
           description: input.body,
           labelIds: labels,
           ...(assignee === null ? {} : { assigneeId: assignee }),
+          ...(stateMatch === undefined ? {} : { stateId: stateMatch.id }),
+          ...(input.priority === undefined ? {} : { priority: fromPriority(input.priority) }),
+          ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
         });
         return { key: created.identifier, displayKey: created.identifier, url: created.url };
       }),
@@ -573,13 +646,20 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           ...(scope === null || input.assignees === undefined
             ? {}
             : { assigneeId: yield* assigneeId("update", scope, input.assignees) }),
+          ...(input.priority === undefined ? {} : { priority: fromPriority(input.priority) }),
+          ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
         });
       }),
 
       setState: Effect.fn("LinearIssueTracker.setState")(function* (input) {
         const { identifier } = yield* requireTeamIssue("setState", input);
         const scope = yield* requireTeam("setState", input.scope);
-        const wanted = scope.team.states.nodes.find((state) => state.name === input.state);
+        const target = input.state.trim().toLowerCase();
+        const ordered = inWorkflowOrder(scope.team.states.nodes);
+        const wanted =
+          ordered.find((state) => state.name === input.state) ??
+          ordered.find((state) => state.name.toLowerCase() === target) ??
+          ordered.find((state) => state.type === target);
         if (wanted === undefined)
           return yield* failed("setState", `This team's workflow has no "${input.state}" state.`);
         yield* linear.updateIssue(identifier, { stateId: wanted.id });

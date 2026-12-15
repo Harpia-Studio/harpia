@@ -46,7 +46,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useProject, useServerConfigs, useThreadShell } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
-import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
+import { ThreadDetailsIssuesSection } from "./ThreadDetailsIssuesSection";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
@@ -269,14 +269,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
                 ) : null}
                 {show.pullRequests ? (
-                  <>
-                    <ThreadDetailsThreadPrRows
-                      threadRef={activeThreadRef}
-                      project={project}
-                      composerTarget={props.composerDraftTarget}
-                    />
-                    <ThreadDetailsThreadIssueRows threadRef={activeThreadRef} />
-                  </>
+                  <ThreadDetailsThreadPrRows
+                    threadRef={activeThreadRef}
+                    project={project}
+                    composerTarget={props.composerDraftTarget}
+                  />
                 ) : null}
               </>
             ) : null,
@@ -319,6 +316,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           wakatime:
             density === "full" && visible.wakatime ? (
               <ThreadDetailsWakaTime environmentId={props.environmentId} />
+            ) : null,
+          linkedIssues:
+            !props.draftId && visible.linkedIssues ? (
+              <ThreadDetailsIssuesSection
+                environmentId={props.environmentId}
+                projectId={props.projectId}
+                threadRef={activeThreadRef}
+              />
             ) : null,
           automations:
             density === "full" && !props.draftId && visible.automations ? (

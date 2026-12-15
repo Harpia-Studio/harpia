@@ -37,6 +37,60 @@ export const CyclePeriod = Schema.Literals(["after", "before", "during"])
 export type CyclePeriod = typeof CyclePeriod.Type
 
 /**
+ * By which resolution is a date defined.
+ *
+ * - `halfYear`
+ * - `month`
+ * - `quarter`
+ * - `year`
+ */
+export const DateResolutionType = Schema.Literals(["halfYear", "month", "quarter", "year"])
+export type DateResolutionType = typeof DateResolutionType.Type
+
+/**
+ * The day of the week.
+ *
+ * - `Friday`
+ * - `Monday`
+ * - `Saturday`
+ * - `Sunday`
+ * - `Thursday`
+ * - `Tuesday`
+ * - `Wednesday`
+ */
+export const Day = Schema.Literals(["Friday", "Monday", "Saturday", "Sunday", "Thursday", "Tuesday", "Wednesday"])
+export type Day = typeof Day.Type
+
+/**
+ * By which resolution is frequency defined.
+ *
+ * - `daily`
+ * - `weekly`
+ */
+export const FrequencyResolutionType = Schema.Literals(["daily", "weekly"])
+export type FrequencyResolutionType = typeof FrequencyResolutionType.Type
+
+/**
+ * The type of the issue relation.
+ *
+ * - `blocks`
+ * - `duplicate`
+ * - `related`
+ * - `similar`
+ */
+export const IssueRelationType = Schema.Literals(["blocks", "duplicate", "related", "similar"])
+export type IssueRelationType = typeof IssueRelationType.Type
+
+/**
+ * The selection mode of a label group.
+ *
+ * - `multiSelect`
+ * - `singleSelect`
+ */
+export const LabelGroupType = Schema.Literals(["multiSelect", "singleSelect"])
+export type LabelGroupType = typeof LabelGroupType.Type
+
+/**
  * By which field should the pagination order by
  *
  * - `createdAt`
@@ -95,6 +149,35 @@ export type SlaStatus = typeof SlaStatus.Type
 export const TeamVisibility = Schema.Literals(["private", "public", "restricted"])
 export type TeamVisibility = typeof TeamVisibility.Type
 
+/** Input for creating a new issue attachment. */
+export const AttachmentCreateInput = Schema.Struct({
+  /** Create a linked comment with markdown body. */
+  commentBody: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] Create a linked comment with Prosemirror body. Please use `commentBody` instead. */
+  commentBodyData: Schema.optional(Schema.NullOr(JSONObject)),
+  /** Create attachment as a user with the provided name. This option is only available to OAuth applications creating attachments in `actor=application` mode. */
+  createAsUser: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Provide an external user avatar URL. Can only be used in conjunction with the `createAsUser` options. This option is only available to OAuth applications creating attachments in `actor=app` mode. */
+  displayIconUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Indicates if attachments for the same source application should be grouped in the Linear UI. */
+  groupBySource: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** An icon url to display with the attachment. Should be of jpg or png format. Maximum of 1MB in size. Dimensions should be 20x20px for optimal display quality. */
+  iconUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifier in UUID v4 format. If none is provided, the backend will generate one. */
+  id: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The issue to associate the attachment with. Can be a UUID or issue identifier (e.g., 'LIN-123'). */
+  issueId: Schema.String,
+  /** Attachment metadata object with string and number values. */
+  metadata: Schema.optional(Schema.NullOr(JSONObject)),
+  /** The attachment subtitle. */
+  subtitle: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The attachment title. */
+  title: Schema.String,
+  /** Attachment location which is also used as an unique identifier for the attachment. If another attachment is created with the same `url` value, existing record is updated instead. */
+  url: Schema.String
+})
+export interface AttachmentCreateInput extends Schema.Struct.Type<typeof AttachmentCreateInput.fields> {}
+
 /** Input for creating a new comment. */
 export const CommentCreateInput = Schema.Struct({
   /** The comment content in markdown format. */
@@ -140,105 +223,24 @@ export const CommentCreateInput = Schema.Struct({
 })
 export interface CommentCreateInput extends Schema.Struct.Type<typeof CommentCreateInput.fields> {}
 
-/** Input for creating a new issue. At minimum, a team must be specified. A title is required unless a template is provided. All other fields are optional and will use defaults from the team or template if not specified. */
-export const IssueCreateInput = Schema.Struct({
-  /** The identifier of the user to assign the issue to. */
-  assigneeId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The time at which the issue was completed (e.g. if importing from another system). Must be a time in the past and after createdAt. Cannot be provided with an incompatible workflow state. */
-  completedAt: Schema.optional(Schema.NullOr(DateTime)),
-  /** Create issue as a user with the provided name. This option is only available to OAuth applications creating issues in `actor=app` mode. */
-  createAsUser: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The time at which the issue was created (e.g. if importing from another system). Must be a time in the past. If none is provided, the backend will generate the time as now. */
-  createdAt: Schema.optional(Schema.NullOr(DateTime)),
-  /** The cycle associated with the issue. */
-  cycleId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The identifier of the agent user to delegate the issue to. */
-  delegateId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The issue description in markdown format. */
-  description: Schema.optional(Schema.NullOr(Schema.String)),
-  /** [Internal] The issue description as a Prosemirror document. */
-  descriptionData: Schema.optional(Schema.NullOr(JSON)),
-  /** Provide an external user avatar URL. Can only be used in conjunction with the `createAsUser` options. This option is only available to OAuth applications creating comments in `actor=app` mode. */
-  displayIconUrl: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The date at which the issue is due. */
-  dueDate: Schema.optional(Schema.NullOr(TimelessDate)),
-  /** The estimated complexity of the issue. */
-  estimate: Schema.optional(Schema.NullOr(Int)),
-  /** The identifier in UUID v4 format. If none is provided, the backend will generate one. */
-  id: Schema.optional(Schema.NullOr(Schema.String)),
-  /** [Internal] Whether this issue should inherit shared access from its parent issue. Set to false to opt out of automatic shared access inheritance when creating a sub-issue. */
-  inheritsSharedAccess: Schema.optional(Schema.NullOr(Schema.Boolean)),
-  /** The identifiers of the issue labels associated with this ticket. */
-  labelIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-  /** The ID of the last template applied to the issue. */
-  lastAppliedTemplateId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The identifier of the parent issue. Can be a UUID or issue identifier (e.g., 'LIN-123'). */
-  parentId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** Whether the passed sort order should be preserved. */
-  preserveSortOrderOnCreate: Schema.optional(Schema.NullOr(Schema.Boolean)),
-  /** The priority of the issue. 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low. */
-  priority: Schema.optional(Schema.NullOr(Int)),
-  /** The position of the issue related to other issues, when ordered by priority. */
-  prioritySortOrder: Schema.optional(Schema.NullOr(Float)),
-  /** The project associated with the issue. Can be a UUID or project identifier (e.g., 'P-LIN-123'). */
-  projectId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The project milestone associated with the issue. */
-  projectMilestoneId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The comment the issue is referencing. */
-  referenceCommentId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The identifiers of the releases to associate with this issue. */
-  releaseIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-  /** [Internal] The time at which an issue will be considered in breach of SLA. */
-  slaBreachesAt: Schema.optional(Schema.NullOr(DateTime)),
-  /** [Internal] The time at which the issue's SLA was started. */
-  slaStartedAt: Schema.optional(Schema.NullOr(DateTime)),
-  /** The SLA day count type for the issue. Whether SLA should be business days only or calendar days (default). */
-  slaType: Schema.optional(Schema.NullOr(SLADayCountType)),
-  /** The position of the issue related to other issues. */
-  sortOrder: Schema.optional(Schema.NullOr(Float)),
-  /** The comment the issue is created from. */
-  sourceCommentId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** [Internal] The pull request comment the issue is created from. */
-  sourcePullRequestCommentId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The team state of the issue. */
-  stateId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The position of the issue in parent's sub-issue list. */
-  subIssueSortOrder: Schema.optional(Schema.NullOr(Float)),
-  /** The identifiers of the users subscribing to this ticket. */
-  subscriberIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-  /** The identifier of the team associated with the issue. */
-  teamId: Schema.String,
-  /** The identifier of a template the issue should be created from. If other values are provided in the input, they will override template values. */
-  templateId: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The title of the issue. */
-  title: Schema.optional(Schema.NullOr(Schema.String)),
-  /** Whether to use the default template for the team. When set to true, the default template of this team based on user's membership will be applied. */
-  useDefaultTemplate: Schema.optional(Schema.NullOr(Schema.Boolean))
+/** Input for updating an existing comment. */
+export const CommentUpdateInput = Schema.Struct({
+  /** The comment content. */
+  body: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The comment content as a Prosemirror document. */
+  bodyData: Schema.optional(Schema.NullOr(JSON)),
+  /** [INTERNAL] Flag to prevent auto subscription to the issue the comment is updated on. */
+  doNotSubscribeToIssue: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** The text that this comment references. Only defined for inline comments. */
+  quotedText: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [INTERNAL] The child comment that resolves this thread. */
+  resolvingCommentId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [INTERNAL] The user who resolved this thread. */
+  resolvingUserId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [INTERNAL] The identifiers of the users subscribing to this comment. */
+  subscriberIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String)))
 })
-export interface IssueCreateInput extends Schema.Struct.Type<typeof IssueCreateInput.fields> {}
-
-/** Comparator for optional dates. */
-export const NullableDateComparator = Schema.Struct({
-  /** Equals constraint. */
-  eq: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
-  /** Greater-than constraint. Matches any values that are greater than the given value. */
-  gt: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
-  /** Greater-than-or-equal constraint. Matches any values that are greater than or equal to the given value. */
-  gte: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
-  /** In-array constraint. */
-  in: Schema.optional(Schema.NullOr(Schema.Array(DateTimeOrDuration))),
-  /** Less-than constraint. Matches any values that are less than the given value. */
-  lt: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
-  /** Less-than-or-equal constraint. Matches any values that are less than or equal to the given value. */
-  lte: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
-  /** Not-equals constraint. */
-  neq: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
-  /** Not-in-array constraint. */
-  nin: Schema.optional(Schema.NullOr(Schema.Array(DateTimeOrDuration))),
-  /** Null constraint. Matches any non-null values if the given value is false, otherwise it matches null values. */
-  null: Schema.optional(Schema.NullOr(Schema.Boolean))
-})
-export interface NullableDateComparator extends Schema.Struct.Type<typeof NullableDateComparator.fields> {}
+export interface CommentUpdateInput extends Schema.Struct.Type<typeof CommentUpdateInput.fields> {}
 
 /** Comparator for dates. */
 export const DateComparator = Schema.Struct({
@@ -283,43 +285,28 @@ export const BooleanComparator = Schema.Struct({
 })
 export interface BooleanComparator extends Schema.Struct.Type<typeof BooleanComparator.fields> {}
 
-/** Comparator for period when issue was added to a cycle. */
-export const CyclePeriodComparator = Schema.Struct({
+/** Comparator for optional dates. */
+export const NullableDateComparator = Schema.Struct({
   /** Equals constraint. */
-  eq: Schema.optional(Schema.NullOr(CyclePeriod)),
-  /** In-array constraint. */
-  in: Schema.optional(Schema.NullOr(Schema.Array(CyclePeriod))),
-  /** Not-equals constraint. */
-  neq: Schema.optional(Schema.NullOr(CyclePeriod)),
-  /** Not-in-array constraint. */
-  nin: Schema.optional(Schema.NullOr(Schema.Array(CyclePeriod))),
-  /** Null constraint. Matches any non-null values if the given value is false, otherwise it matches null values. */
-  null: Schema.optional(Schema.NullOr(Schema.Boolean))
-})
-export interface CyclePeriodComparator extends Schema.Struct.Type<typeof CyclePeriodComparator.fields> {}
-
-/** Nullable comparator for optional durations. */
-export const NullableDurationComparator = Schema.Struct({
-  /** Equals constraint. */
-  eq: Schema.optional(Schema.NullOr(Duration)),
+  eq: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
   /** Greater-than constraint. Matches any values that are greater than the given value. */
-  gt: Schema.optional(Schema.NullOr(Duration)),
+  gt: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
   /** Greater-than-or-equal constraint. Matches any values that are greater than or equal to the given value. */
-  gte: Schema.optional(Schema.NullOr(Duration)),
+  gte: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
   /** In-array constraint. */
-  in: Schema.optional(Schema.NullOr(Schema.Array(Duration))),
+  in: Schema.optional(Schema.NullOr(Schema.Array(DateTimeOrDuration))),
   /** Less-than constraint. Matches any values that are less than the given value. */
-  lt: Schema.optional(Schema.NullOr(Duration)),
+  lt: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
   /** Less-than-or-equal constraint. Matches any values that are less than or equal to the given value. */
-  lte: Schema.optional(Schema.NullOr(Duration)),
+  lte: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
   /** Not-equals constraint. */
-  neq: Schema.optional(Schema.NullOr(Duration)),
+  neq: Schema.optional(Schema.NullOr(DateTimeOrDuration)),
   /** Not-in-array constraint. */
-  nin: Schema.optional(Schema.NullOr(Schema.Array(Duration))),
+  nin: Schema.optional(Schema.NullOr(Schema.Array(DateTimeOrDuration))),
   /** Null constraint. Matches any non-null values if the given value is false, otherwise it matches null values. */
   null: Schema.optional(Schema.NullOr(Schema.Boolean))
 })
-export interface NullableDurationComparator extends Schema.Struct.Type<typeof NullableDurationComparator.fields> {}
+export interface NullableDateComparator extends Schema.Struct.Type<typeof NullableDateComparator.fields> {}
 
 /** Comparator for strings. */
 export const StringComparator = Schema.Struct({
@@ -357,6 +344,65 @@ export const StringComparator = Schema.Struct({
   startsWithIgnoreCase: Schema.optional(Schema.NullOr(Schema.String))
 })
 export interface StringComparator extends Schema.Struct.Type<typeof StringComparator.fields> {}
+
+/** Comparator for numbers. */
+export const NumberComparator = Schema.Struct({
+  /** Equals constraint. */
+  eq: Schema.optional(Schema.NullOr(Float)),
+  /** Greater-than constraint. Matches any values that are greater than the given value. */
+  gt: Schema.optional(Schema.NullOr(Float)),
+  /** Greater-than-or-equal constraint. Matches any values that are greater than or equal to the given value. */
+  gte: Schema.optional(Schema.NullOr(Float)),
+  /** In-array constraint. */
+  in: Schema.optional(Schema.NullOr(Schema.Array(Float))),
+  /** Less-than constraint. Matches any values that are less than the given value. */
+  lt: Schema.optional(Schema.NullOr(Float)),
+  /** Less-than-or-equal constraint. Matches any values that are less than or equal to the given value. */
+  lte: Schema.optional(Schema.NullOr(Float)),
+  /** Not-equals constraint. */
+  neq: Schema.optional(Schema.NullOr(Float)),
+  /** Not-in-array constraint. */
+  nin: Schema.optional(Schema.NullOr(Schema.Array(Float)))
+})
+export interface NumberComparator extends Schema.Struct.Type<typeof NumberComparator.fields> {}
+
+/** Comparator for period when issue was added to a cycle. */
+export const CyclePeriodComparator = Schema.Struct({
+  /** Equals constraint. */
+  eq: Schema.optional(Schema.NullOr(CyclePeriod)),
+  /** In-array constraint. */
+  in: Schema.optional(Schema.NullOr(Schema.Array(CyclePeriod))),
+  /** Not-equals constraint. */
+  neq: Schema.optional(Schema.NullOr(CyclePeriod)),
+  /** Not-in-array constraint. */
+  nin: Schema.optional(Schema.NullOr(Schema.Array(CyclePeriod))),
+  /** Null constraint. Matches any non-null values if the given value is false, otherwise it matches null values. */
+  null: Schema.optional(Schema.NullOr(Schema.Boolean))
+})
+export interface CyclePeriodComparator extends Schema.Struct.Type<typeof CyclePeriodComparator.fields> {}
+
+/** Nullable comparator for optional durations. */
+export const NullableDurationComparator = Schema.Struct({
+  /** Equals constraint. */
+  eq: Schema.optional(Schema.NullOr(Duration)),
+  /** Greater-than constraint. Matches any values that are greater than the given value. */
+  gt: Schema.optional(Schema.NullOr(Duration)),
+  /** Greater-than-or-equal constraint. Matches any values that are greater than or equal to the given value. */
+  gte: Schema.optional(Schema.NullOr(Duration)),
+  /** In-array constraint. */
+  in: Schema.optional(Schema.NullOr(Schema.Array(Duration))),
+  /** Less-than constraint. Matches any values that are less than the given value. */
+  lt: Schema.optional(Schema.NullOr(Duration)),
+  /** Less-than-or-equal constraint. Matches any values that are less than or equal to the given value. */
+  lte: Schema.optional(Schema.NullOr(Duration)),
+  /** Not-equals constraint. */
+  neq: Schema.optional(Schema.NullOr(Duration)),
+  /** Not-in-array constraint. */
+  nin: Schema.optional(Schema.NullOr(Schema.Array(Duration))),
+  /** Null constraint. Matches any non-null values if the given value is false, otherwise it matches null values. */
+  null: Schema.optional(Schema.NullOr(Schema.Boolean))
+})
+export interface NullableDurationComparator extends Schema.Struct.Type<typeof NullableDurationComparator.fields> {}
 
 /** Comparator for `sourceType` field. */
 export const SourceTypeComparator = Schema.Struct({
@@ -433,55 +479,6 @@ export const NullableStringComparator = Schema.Struct({
   startsWithIgnoreCase: Schema.optional(Schema.NullOr(Schema.String))
 })
 export interface NullableStringComparator extends Schema.Struct.Type<typeof NullableStringComparator.fields> {}
-
-/** Comparator for numbers. */
-export const NumberComparator = Schema.Struct({
-  /** Equals constraint. */
-  eq: Schema.optional(Schema.NullOr(Float)),
-  /** Greater-than constraint. Matches any values that are greater than the given value. */
-  gt: Schema.optional(Schema.NullOr(Float)),
-  /** Greater-than-or-equal constraint. Matches any values that are greater than or equal to the given value. */
-  gte: Schema.optional(Schema.NullOr(Float)),
-  /** In-array constraint. */
-  in: Schema.optional(Schema.NullOr(Schema.Array(Float))),
-  /** Less-than constraint. Matches any values that are less than the given value. */
-  lt: Schema.optional(Schema.NullOr(Float)),
-  /** Less-than-or-equal constraint. Matches any values that are less than or equal to the given value. */
-  lte: Schema.optional(Schema.NullOr(Float)),
-  /** Not-equals constraint. */
-  neq: Schema.optional(Schema.NullOr(Float)),
-  /** Not-in-array constraint. */
-  nin: Schema.optional(Schema.NullOr(Schema.Array(Float)))
-})
-export interface NumberComparator extends Schema.Struct.Type<typeof NumberComparator.fields> {}
-
-/** Comparator for release pipeline type. */
-export const ReleasePipelineTypeComparator = Schema.Struct({
-  /** Equals constraint. */
-  eq: Schema.optional(Schema.NullOr(ReleasePipelineType)),
-  /** In-array constraint. */
-  in: Schema.optional(Schema.NullOr(Schema.Array(ReleasePipelineType))),
-  /** Not-equals constraint. */
-  neq: Schema.optional(Schema.NullOr(ReleasePipelineType)),
-  /** Not-in-array constraint. */
-  nin: Schema.optional(Schema.NullOr(Schema.Array(ReleasePipelineType))),
-  /** Null constraint. Matches any non-null values if the given value is false, otherwise it matches null values. */
-  null: Schema.optional(Schema.NullOr(Schema.Boolean))
-})
-export interface ReleasePipelineTypeComparator extends Schema.Struct.Type<typeof ReleasePipelineTypeComparator.fields> {}
-
-/** Comparator for team visibility. */
-export const TeamVisibilityComparator = Schema.Struct({
-  /** Equals constraint. */
-  eq: Schema.optional(Schema.NullOr(TeamVisibility)),
-  /** In-array constraint. */
-  in: Schema.optional(Schema.NullOr(Schema.Array(TeamVisibility))),
-  /** Not-equals constraint. */
-  neq: Schema.optional(Schema.NullOr(TeamVisibility)),
-  /** Not-in-array constraint. */
-  nin: Schema.optional(Schema.NullOr(Schema.Array(TeamVisibility)))
-})
-export interface TeamVisibilityComparator extends Schema.Struct.Type<typeof TeamVisibilityComparator.fields> {}
 
 /** Comparator for project and initiative identifiers. Accepts UUIDs and human-readable identifiers (e.g. "PROJ-123"). */
 export const EntityIdentifierIDComparator = Schema.Struct({
@@ -563,6 +560,34 @@ export interface InitiativeUpdatesCollectionFilterEncoded {
   readonly some?: InitiativeUpdatesFilterEncoded | null | undefined
   readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
 }
+
+/** Comparator for release pipeline type. */
+export const ReleasePipelineTypeComparator = Schema.Struct({
+  /** Equals constraint. */
+  eq: Schema.optional(Schema.NullOr(ReleasePipelineType)),
+  /** In-array constraint. */
+  in: Schema.optional(Schema.NullOr(Schema.Array(ReleasePipelineType))),
+  /** Not-equals constraint. */
+  neq: Schema.optional(Schema.NullOr(ReleasePipelineType)),
+  /** Not-in-array constraint. */
+  nin: Schema.optional(Schema.NullOr(Schema.Array(ReleasePipelineType))),
+  /** Null constraint. Matches any non-null values if the given value is false, otherwise it matches null values. */
+  null: Schema.optional(Schema.NullOr(Schema.Boolean))
+})
+export interface ReleasePipelineTypeComparator extends Schema.Struct.Type<typeof ReleasePipelineTypeComparator.fields> {}
+
+/** Comparator for team visibility. */
+export const TeamVisibilityComparator = Schema.Struct({
+  /** Equals constraint. */
+  eq: Schema.optional(Schema.NullOr(TeamVisibility)),
+  /** In-array constraint. */
+  in: Schema.optional(Schema.NullOr(Schema.Array(TeamVisibility))),
+  /** Not-equals constraint. */
+  neq: Schema.optional(Schema.NullOr(TeamVisibility)),
+  /** Not-in-array constraint. */
+  nin: Schema.optional(Schema.NullOr(Schema.Array(TeamVisibility)))
+})
+export interface TeamVisibilityComparator extends Schema.Struct.Type<typeof TeamVisibilityComparator.fields> {}
 
 /** Comparator for optional numbers. */
 export const NullableNumberComparator = Schema.Struct({
@@ -1084,439 +1109,87 @@ export interface CustomerTierFilterEncoded {
   readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
 }
 
-/** Issue filtering options. */
-export const IssueFilter: Schema.Codec<IssueFilter, IssueFilterEncoded> = Schema.Struct({
-  accumulatedStateUpdatedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  activity: Schema.optional(Schema.NullOr(Schema.suspend(() => ActivityCollectionFilter))),
-  addedToCycleAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  addedToCyclePeriod: Schema.optional(Schema.NullOr(CyclePeriodComparator)),
-  ageTime: Schema.optional(Schema.NullOr(NullableDurationComparator)),
-  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => IssueFilter)))),
-  archivedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  assignee: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableUserFilter))),
-  attachments: Schema.optional(Schema.NullOr(Schema.suspend(() => AttachmentCollectionFilter))),
-  autoArchivedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  autoClosedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  canceledAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  children: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
-  comments: Schema.optional(Schema.NullOr(Schema.suspend(() => CommentCollectionFilter))),
-  completedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+/** Cycle filtering options. */
+export const CycleFilter: Schema.Codec<CycleFilter, CycleFilterEncoded> = Schema.Struct({
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => CycleFilter)))),
+  completedAt: Schema.optional(Schema.NullOr(DateComparator)),
   createdAt: Schema.optional(Schema.NullOr(DateComparator)),
-  creator: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableUserFilter))),
-  customerCount: Schema.optional(Schema.NullOr(NumberComparator)),
-  customerImportantCount: Schema.optional(Schema.NullOr(NumberComparator)),
-  cycle: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableCycleFilter))),
-  cycleTime: Schema.optional(Schema.NullOr(NullableDurationComparator)),
-  delegate: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableUserFilter))),
-  description: Schema.optional(Schema.NullOr(NullableStringComparator)),
-  dueDate: Schema.optional(Schema.NullOr(NullableTimelessDateComparator)),
-  estimate: Schema.optional(Schema.NullOr(EstimateComparator)),
-  hasActiveAgentSessions: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasBlockedByRelations: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasBlockingRelations: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasDismissedAgentSessions: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasDuplicateRelations: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasErroredAgentSessions: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasMergedAgentPullRequests: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasRelatedRelations: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasSharedUsers: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasSuggestedAssignees: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasSuggestedLabels: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasSuggestedProjects: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasSuggestedRelatedIssues: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasSuggestedSimilarIssues: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  hasSuggestedTeams: Schema.optional(Schema.NullOr(RelationExistsComparator)),
-  id: Schema.optional(Schema.NullOr(IssueIDComparator)),
-  labels: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueLabelCollectionFilter))),
-  lastAppliedTemplate: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTemplateFilter))),
-  leadTime: Schema.optional(Schema.NullOr(NullableDurationComparator)),
-  needs: Schema.optional(Schema.NullOr(Schema.suspend(() => CustomerNeedCollectionFilter))),
-  number: Schema.optional(Schema.NullOr(NumberComparator)),
-  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => IssueFilter)))),
-  parent: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableIssueFilter))),
-  priority: Schema.optional(Schema.NullOr(NullableNumberComparator)),
-  project: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableProjectFilter))),
-  projectMilestone: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableProjectMilestoneFilter))),
-  reactions: Schema.optional(Schema.NullOr(ReactionCollectionFilter)),
-  recurringIssueTemplate: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTemplateFilter))),
-  releases: Schema.optional(Schema.NullOr(Schema.suspend(() => ReleaseCollectionFilter))),
-  searchableContent: Schema.optional(Schema.NullOr(ContentComparator)),
-  sharedWith: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
-  slaBreachesAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  slaStatus: Schema.optional(Schema.NullOr(SlaStatusComparator)),
-  snoozedBy: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableUserFilter))),
-  snoozedUntilAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  sourceMetadata: Schema.optional(Schema.NullOr(SourceMetadataComparator)),
-  startedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  state: Schema.optional(Schema.NullOr(Schema.suspend(() => WorkflowStateFilter))),
-  subscribers: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
-  suggestions: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueSuggestionCollectionFilter))),
-  team: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamFilter))),
-  title: Schema.optional(Schema.NullOr(StringComparator)),
-  triageTime: Schema.optional(Schema.NullOr(NullableDurationComparator)),
-  triagedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
-})
-export interface IssueFilter {
-  /** [Internal] Comparator for the issue's accumulatedStateUpdatedAt date. */
-  readonly accumulatedStateUpdatedAt?: NullableDateComparator | null | undefined
-  /** Filters that the issue's activities must satisfy. */
-  readonly activity?: ActivityCollectionFilter | null | undefined
-  /** Comparator for the issues added to cycle at date. */
-  readonly addedToCycleAt?: NullableDateComparator | null | undefined
-  /** Comparator for the period when issue was added to a cycle. */
-  readonly addedToCyclePeriod?: CyclePeriodComparator | null | undefined
-  /** [Internal] Age (created -> now) comparator, defined if the issue is still open. */
-  readonly ageTime?: NullableDurationComparator | null | undefined
-  /** Compound filters, all of which need to be matched by the issue. */
-  readonly and?: readonly IssueFilter[] | null | undefined
-  /** Comparator for the issues archived at date. */
-  readonly archivedAt?: NullableDateComparator | null | undefined
-  /** Filters that the issues assignee must satisfy. */
-  readonly assignee?: NullableUserFilter | null | undefined
-  /** Filters that the issues attachments must satisfy. */
-  readonly attachments?: AttachmentCollectionFilter | null | undefined
-  /** Comparator for the issues auto archived at date. */
-  readonly autoArchivedAt?: NullableDateComparator | null | undefined
-  /** Comparator for the issues auto closed at date. */
-  readonly autoClosedAt?: NullableDateComparator | null | undefined
-  /** Comparator for the issues canceled at date. */
-  readonly canceledAt?: NullableDateComparator | null | undefined
-  /** Filters that the child issues must satisfy. */
-  readonly children?: IssueCollectionFilter | null | undefined
-  /** Filters that the issues comments must satisfy. */
-  readonly comments?: CommentCollectionFilter | null | undefined
-  /** Comparator for the issues completed at date. */
-  readonly completedAt?: NullableDateComparator | null | undefined
-  /** Comparator for the created at date. */
-  readonly createdAt?: DateComparator | null | undefined
-  /** Filters that the issues creator must satisfy. */
-  readonly creator?: NullableUserFilter | null | undefined
-  /** Count of customers */
-  readonly customerCount?: NumberComparator | null | undefined
-  /** Count of important customers */
-  readonly customerImportantCount?: NumberComparator | null | undefined
-  /** Filters that the issues cycle must satisfy. */
-  readonly cycle?: NullableCycleFilter | null | undefined
-  /** [Internal] Cycle time (started -> completed) comparator. */
-  readonly cycleTime?: NullableDurationComparator | null | undefined
-  /** Filters that the issue's delegated agent must satisfy. */
-  readonly delegate?: NullableUserFilter | null | undefined
-  /** Comparator for the issues description. */
-  readonly description?: NullableStringComparator | null | undefined
-  /** Comparator for the issues due date. */
-  readonly dueDate?: NullableTimelessDateComparator | null | undefined
-  /** Comparator for the issues estimate. */
-  readonly estimate?: EstimateComparator | null | undefined
-  /** [Internal] Comparator for filtering issues bucketed as having active agent sessions, no closed agent pull requests, and no merged agent pull requests. */
-  readonly hasActiveAgentSessions?: RelationExistsComparator | null | undefined
-  /** Comparator for filtering issues which are blocked. */
-  readonly hasBlockedByRelations?: RelationExistsComparator | null | undefined
-  /** Comparator for filtering issues which are blocking. */
-  readonly hasBlockingRelations?: RelationExistsComparator | null | undefined
-  /** [Internal] Comparator for filtering issues bucketed as having all agent sessions dismissed or closed, and no merged agent pull requests. */
-  readonly hasDismissedAgentSessions?: RelationExistsComparator | null | undefined
-  /** Comparator for filtering issues which are duplicates. */
-  readonly hasDuplicateRelations?: RelationExistsComparator | null | undefined
-  /** [Internal] Comparator for filtering issues bucketed as having an errored agent session, no active sessions, and no merged agent pull requests. */
-  readonly hasErroredAgentSessions?: RelationExistsComparator | null | undefined
-  /** [Internal] Comparator for filtering issues which have agent-session-linked pull requests that were merged. */
-  readonly hasMergedAgentPullRequests?: RelationExistsComparator | null | undefined
-  /** Comparator for filtering issues with relations. */
-  readonly hasRelatedRelations?: RelationExistsComparator | null | undefined
-  /** Comparator for filtering issues which have been shared with users outside of the team. */
-  readonly hasSharedUsers?: RelationExistsComparator | null | undefined
-  /** [Internal] Comparator for filtering issues which have suggested assignees. */
-  readonly hasSuggestedAssignees?: RelationExistsComparator | null | undefined
-  /** [Internal] Comparator for filtering issues which have suggested labels. */
-  readonly hasSuggestedLabels?: RelationExistsComparator | null | undefined
-  /** [Internal] Comparator for filtering issues which have suggested projects. */
-  readonly hasSuggestedProjects?: RelationExistsComparator | null | undefined
-  /** [Internal] Comparator for filtering issues which have suggested related issues. */
-  readonly hasSuggestedRelatedIssues?: RelationExistsComparator | null | undefined
-  /** [Internal] Comparator for filtering issues which have suggested similar issues. */
-  readonly hasSuggestedSimilarIssues?: RelationExistsComparator | null | undefined
-  /** [Internal] Comparator for filtering issues which have suggested teams. */
-  readonly hasSuggestedTeams?: RelationExistsComparator | null | undefined
-  /** Comparator for the identifier. */
-  readonly id?: IssueIDComparator | null | undefined
-  /** Filters that issue labels must satisfy. */
-  readonly labels?: IssueLabelCollectionFilter | null | undefined
-  /** Filters that the last applied template must satisfy. */
-  readonly lastAppliedTemplate?: NullableTemplateFilter | null | undefined
-  /** [Internal] Lead time (created -> completed) comparator. */
-  readonly leadTime?: NullableDurationComparator | null | undefined
-  /** Filters that the issue's customer needs must satisfy. */
-  readonly needs?: CustomerNeedCollectionFilter | null | undefined
-  /** Comparator for the issues number. */
-  readonly number?: NumberComparator | null | undefined
-  /** Compound filters, one of which need to be matched by the issue. */
-  readonly or?: readonly IssueFilter[] | null | undefined
-  /** Filters that the issue parent must satisfy. */
-  readonly parent?: NullableIssueFilter | null | undefined
-  /** Comparator for the issues priority. 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low. */
-  readonly priority?: NullableNumberComparator | null | undefined
-  /** Filters that the issues project must satisfy. */
-  readonly project?: NullableProjectFilter | null | undefined
-  /** Filters that the issues project milestone must satisfy. */
-  readonly projectMilestone?: NullableProjectMilestoneFilter | null | undefined
-  /** Filters that the issues reactions must satisfy. */
-  readonly reactions?: ReactionCollectionFilter | null | undefined
-  /** [ALPHA] Filters that the recurring issue template must satisfy. */
-  readonly recurringIssueTemplate?: NullableTemplateFilter | null | undefined
-  /** Filters that the issue's releases must satisfy. */
-  readonly releases?: ReleaseCollectionFilter | null | undefined
-  /** [Internal] Comparator for the issues content. */
-  readonly searchableContent?: ContentComparator | null | undefined
-  /** Filters that users the issue has been shared with must satisfy. */
-  readonly sharedWith?: UserCollectionFilter | null | undefined
-  /** Comparator for the issue's SLA breach date. */
-  readonly slaBreachesAt?: NullableDateComparator | null | undefined
-  /** Comparator for the issues sla status. */
-  readonly slaStatus?: SlaStatusComparator | null | undefined
-  /** Filters that the issues snoozer must satisfy. */
-  readonly snoozedBy?: NullableUserFilter | null | undefined
-  /** Comparator for the issues snoozed until date. */
-  readonly snoozedUntilAt?: NullableDateComparator | null | undefined
-  /** Filters that the source must satisfy. */
-  readonly sourceMetadata?: SourceMetadataComparator | null | undefined
-  /** Comparator for the issues started at date. */
-  readonly startedAt?: NullableDateComparator | null | undefined
-  /** Filters that the issues state must satisfy. */
-  readonly state?: WorkflowStateFilter | null | undefined
-  /** Filters that issue subscribers must satisfy. */
-  readonly subscribers?: UserCollectionFilter | null | undefined
-  /** [Internal] Filters that the issue's suggestions must satisfy. */
-  readonly suggestions?: IssueSuggestionCollectionFilter | null | undefined
-  /** Filters that the issues team must satisfy. */
-  readonly team?: TeamFilter | null | undefined
-  /** Comparator for the issues title. */
-  readonly title?: StringComparator | null | undefined
-  /** [Internal] Triage time (entered triaged -> triaged) comparator. */
-  readonly triageTime?: NullableDurationComparator | null | undefined
-  /** Comparator for the issues triaged at date. */
-  readonly triagedAt?: NullableDateComparator | null | undefined
-  /** Comparator for the updated at date. */
-  readonly updatedAt?: DateComparator | null | undefined
-}
-export interface IssueFilterEncoded {
-  readonly accumulatedStateUpdatedAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly activity?: ActivityCollectionFilterEncoded | null | undefined
-  readonly addedToCycleAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly addedToCyclePeriod?: typeof CyclePeriodComparator.Encoded | null | undefined
-  readonly ageTime?: typeof NullableDurationComparator.Encoded | null | undefined
-  readonly and?: readonly IssueFilterEncoded[] | null | undefined
-  readonly archivedAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly assignee?: NullableUserFilterEncoded | null | undefined
-  readonly attachments?: AttachmentCollectionFilterEncoded | null | undefined
-  readonly autoArchivedAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly autoClosedAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly canceledAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly children?: IssueCollectionFilterEncoded | null | undefined
-  readonly comments?: CommentCollectionFilterEncoded | null | undefined
-  readonly completedAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
-  readonly creator?: NullableUserFilterEncoded | null | undefined
-  readonly customerCount?: typeof NumberComparator.Encoded | null | undefined
-  readonly customerImportantCount?: typeof NumberComparator.Encoded | null | undefined
-  readonly cycle?: NullableCycleFilterEncoded | null | undefined
-  readonly cycleTime?: typeof NullableDurationComparator.Encoded | null | undefined
-  readonly delegate?: NullableUserFilterEncoded | null | undefined
-  readonly description?: typeof NullableStringComparator.Encoded | null | undefined
-  readonly dueDate?: typeof NullableTimelessDateComparator.Encoded | null | undefined
-  readonly estimate?: typeof EstimateComparator.Encoded | null | undefined
-  readonly hasActiveAgentSessions?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasBlockedByRelations?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasBlockingRelations?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasDismissedAgentSessions?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasDuplicateRelations?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasErroredAgentSessions?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasMergedAgentPullRequests?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasRelatedRelations?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasSharedUsers?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasSuggestedAssignees?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasSuggestedLabels?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasSuggestedProjects?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasSuggestedRelatedIssues?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasSuggestedSimilarIssues?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly hasSuggestedTeams?: typeof RelationExistsComparator.Encoded | null | undefined
-  readonly id?: typeof IssueIDComparator.Encoded | null | undefined
-  readonly labels?: IssueLabelCollectionFilterEncoded | null | undefined
-  readonly lastAppliedTemplate?: NullableTemplateFilterEncoded | null | undefined
-  readonly leadTime?: typeof NullableDurationComparator.Encoded | null | undefined
-  readonly needs?: CustomerNeedCollectionFilterEncoded | null | undefined
-  readonly number?: typeof NumberComparator.Encoded | null | undefined
-  readonly or?: readonly IssueFilterEncoded[] | null | undefined
-  readonly parent?: NullableIssueFilterEncoded | null | undefined
-  readonly priority?: typeof NullableNumberComparator.Encoded | null | undefined
-  readonly project?: NullableProjectFilterEncoded | null | undefined
-  readonly projectMilestone?: NullableProjectMilestoneFilterEncoded | null | undefined
-  readonly reactions?: ReactionCollectionFilterEncoded | null | undefined
-  readonly recurringIssueTemplate?: NullableTemplateFilterEncoded | null | undefined
-  readonly releases?: ReleaseCollectionFilterEncoded | null | undefined
-  readonly searchableContent?: typeof ContentComparator.Encoded | null | undefined
-  readonly sharedWith?: UserCollectionFilterEncoded | null | undefined
-  readonly slaBreachesAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly slaStatus?: typeof SlaStatusComparator.Encoded | null | undefined
-  readonly snoozedBy?: NullableUserFilterEncoded | null | undefined
-  readonly snoozedUntilAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly sourceMetadata?: typeof SourceMetadataComparator.Encoded | null | undefined
-  readonly startedAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly state?: WorkflowStateFilterEncoded | null | undefined
-  readonly subscribers?: UserCollectionFilterEncoded | null | undefined
-  readonly suggestions?: IssueSuggestionCollectionFilterEncoded | null | undefined
-  readonly team?: TeamFilterEncoded | null | undefined
-  readonly title?: typeof StringComparator.Encoded | null | undefined
-  readonly triageTime?: typeof NullableDurationComparator.Encoded | null | undefined
-  readonly triagedAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
-}
-
-/** Activity collection filtering options. */
-export const ActivityCollectionFilter: Schema.Codec<ActivityCollectionFilter, ActivityCollectionFilterEncoded> = Schema.Struct({
-  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ActivityCollectionFilter)))),
-  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
-  every: Schema.optional(Schema.NullOr(Schema.suspend(() => ActivityFilter))),
+  endsAt: Schema.optional(Schema.NullOr(DateComparator)),
   id: Schema.optional(Schema.NullOr(IDComparator)),
-  length: Schema.optional(Schema.NullOr(NumberComparator)),
-  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ActivityCollectionFilter)))),
-  some: Schema.optional(Schema.NullOr(Schema.suspend(() => ActivityFilter))),
-  updatedAt: Schema.optional(Schema.NullOr(DateComparator)),
-  user: Schema.optional(Schema.NullOr(Schema.suspend(() => UserFilter)))
-})
-export interface ActivityCollectionFilter {
-  /** Compound filters, all of which need to be matched by the activity. */
-  readonly and?: readonly ActivityCollectionFilter[] | null | undefined
-  /** Comparator for the created at date. */
-  readonly createdAt?: DateComparator | null | undefined
-  /** Filters that needs to be matched by all activities. */
-  readonly every?: ActivityFilter | null | undefined
-  /** Comparator for the identifier. */
-  readonly id?: IDComparator | null | undefined
-  /** Comparator for the collection length. */
-  readonly length?: NumberComparator | null | undefined
-  /** Compound filters, one of which need to be matched by the activity. */
-  readonly or?: readonly ActivityCollectionFilter[] | null | undefined
-  /** Filters that needs to be matched by some activities. */
-  readonly some?: ActivityFilter | null | undefined
-  /** Comparator for the updated at date. */
-  readonly updatedAt?: DateComparator | null | undefined
-  /** Filters that the activity's user must satisfy. */
-  readonly user?: UserFilter | null | undefined
-}
-export interface ActivityCollectionFilterEncoded {
-  readonly and?: readonly ActivityCollectionFilterEncoded[] | null | undefined
-  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
-  readonly every?: ActivityFilterEncoded | null | undefined
-  readonly id?: typeof IDComparator.Encoded | null | undefined
-  readonly length?: typeof NumberComparator.Encoded | null | undefined
-  readonly or?: readonly ActivityCollectionFilterEncoded[] | null | undefined
-  readonly some?: ActivityFilterEncoded | null | undefined
-  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
-  readonly user?: UserFilterEncoded | null | undefined
-}
-
-/** Activity filtering options. */
-export const ActivityFilter: Schema.Codec<ActivityFilter, ActivityFilterEncoded> = Schema.Struct({
-  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ActivityFilter)))),
-  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
-  id: Schema.optional(Schema.NullOr(IDComparator)),
-  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ActivityFilter)))),
-  updatedAt: Schema.optional(Schema.NullOr(DateComparator)),
-  user: Schema.optional(Schema.NullOr(Schema.suspend(() => UserFilter)))
-})
-export interface ActivityFilter {
-  /** Compound filters, all of which need to be matched by the activity. */
-  readonly and?: readonly ActivityFilter[] | null | undefined
-  /** Comparator for the created at date. */
-  readonly createdAt?: DateComparator | null | undefined
-  /** Comparator for the identifier. */
-  readonly id?: IDComparator | null | undefined
-  /** Compound filters, one of which need to be matched by the activity. */
-  readonly or?: readonly ActivityFilter[] | null | undefined
-  /** Comparator for the updated at date. */
-  readonly updatedAt?: DateComparator | null | undefined
-  /** Filters that the activity's user must satisfy. */
-  readonly user?: UserFilter | null | undefined
-}
-export interface ActivityFilterEncoded {
-  readonly and?: readonly ActivityFilterEncoded[] | null | undefined
-  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
-  readonly id?: typeof IDComparator.Encoded | null | undefined
-  readonly or?: readonly ActivityFilterEncoded[] | null | undefined
-  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
-  readonly user?: UserFilterEncoded | null | undefined
-}
-
-/** User filtering options. */
-export const UserFilter: Schema.Codec<UserFilter, UserFilterEncoded> = Schema.Struct({
-  active: Schema.optional(Schema.NullOr(BooleanComparator)),
-  admin: Schema.optional(Schema.NullOr(BooleanComparator)),
-  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => UserFilter)))),
-  app: Schema.optional(Schema.NullOr(BooleanComparator)),
-  assignedIssues: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
-  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
-  displayName: Schema.optional(Schema.NullOr(StringComparator)),
-  email: Schema.optional(Schema.NullOr(StringComparator)),
-  id: Schema.optional(Schema.NullOr(IDComparator)),
-  invited: Schema.optional(Schema.NullOr(BooleanComparator)),
-  isInvited: Schema.optional(Schema.NullOr(BooleanComparator)),
-  isMe: Schema.optional(Schema.NullOr(BooleanComparator)),
+  inheritedFromId: Schema.optional(Schema.NullOr(IDComparator)),
+  isActive: Schema.optional(Schema.NullOr(BooleanComparator)),
+  isFuture: Schema.optional(Schema.NullOr(BooleanComparator)),
+  isInCooldown: Schema.optional(Schema.NullOr(BooleanComparator)),
+  isNext: Schema.optional(Schema.NullOr(BooleanComparator)),
+  isPast: Schema.optional(Schema.NullOr(BooleanComparator)),
+  isPrevious: Schema.optional(Schema.NullOr(BooleanComparator)),
+  issues: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
   name: Schema.optional(Schema.NullOr(StringComparator)),
-  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => UserFilter)))),
-  owner: Schema.optional(Schema.NullOr(BooleanComparator)),
+  number: Schema.optional(Schema.NullOr(NumberComparator)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => CycleFilter)))),
+  startsAt: Schema.optional(Schema.NullOr(DateComparator)),
+  team: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamFilter))),
   updatedAt: Schema.optional(Schema.NullOr(DateComparator))
 })
-export interface UserFilter {
-  /** Comparator for the user's activity status. */
-  readonly active?: BooleanComparator | null | undefined
-  /** Comparator for the user's admin status. */
-  readonly admin?: BooleanComparator | null | undefined
-  /** Compound filters, all of which need to be matched by the user. */
-  readonly and?: readonly UserFilter[] | null | undefined
-  /** Comparator for the user's app status. */
-  readonly app?: BooleanComparator | null | undefined
-  /** Filters that the users assigned issues must satisfy. */
-  readonly assignedIssues?: IssueCollectionFilter | null | undefined
+export interface CycleFilter {
+  /** Compound filters, all of which need to be matched by the cycle. */
+  readonly and?: readonly CycleFilter[] | null | undefined
+  /** Comparator for the cycle completed at date. */
+  readonly completedAt?: DateComparator | null | undefined
   /** Comparator for the created at date. */
   readonly createdAt?: DateComparator | null | undefined
-  /** Comparator for the user's display name. */
-  readonly displayName?: StringComparator | null | undefined
-  /** Comparator for the user's email. */
-  readonly email?: StringComparator | null | undefined
+  /** Comparator for the cycle ends at date. */
+  readonly endsAt?: DateComparator | null | undefined
   /** Comparator for the identifier. */
   readonly id?: IDComparator | null | undefined
-  /** Comparator for the user's invited status. */
-  readonly invited?: BooleanComparator | null | undefined
-  /** Comparator for the user's invited status. */
-  readonly isInvited?: BooleanComparator | null | undefined
-  /** Filter based on the currently authenticated user. Set to true to filter for the authenticated user, false for any other user. */
-  readonly isMe?: BooleanComparator | null | undefined
-  /** Comparator for the user's name. */
+  /** Comparator for the inherited cycle ID. */
+  readonly inheritedFromId?: IDComparator | null | undefined
+  /** Comparator for the filtering active cycle. */
+  readonly isActive?: BooleanComparator | null | undefined
+  /** Comparator for the filtering future cycles. */
+  readonly isFuture?: BooleanComparator | null | undefined
+  /** Comparator for filtering for whether the cycle is currently in cooldown. */
+  readonly isInCooldown?: BooleanComparator | null | undefined
+  /** Comparator for the filtering next cycle. */
+  readonly isNext?: BooleanComparator | null | undefined
+  /** Comparator for the filtering past cycles. */
+  readonly isPast?: BooleanComparator | null | undefined
+  /** Comparator for the filtering previous cycle. */
+  readonly isPrevious?: BooleanComparator | null | undefined
+  /** Filters that the cycles issues must satisfy. */
+  readonly issues?: IssueCollectionFilter | null | undefined
+  /** Comparator for the cycle name. */
   readonly name?: StringComparator | null | undefined
-  /** Compound filters, one of which need to be matched by the user. */
-  readonly or?: readonly UserFilter[] | null | undefined
-  /** Comparator for the user's owner status. */
-  readonly owner?: BooleanComparator | null | undefined
+  /** Comparator for the cycle number. */
+  readonly number?: NumberComparator | null | undefined
+  /** Compound filters, one of which need to be matched by the cycle. */
+  readonly or?: readonly CycleFilter[] | null | undefined
+  /** Comparator for the cycle start date. */
+  readonly startsAt?: DateComparator | null | undefined
+  /** Filters that the cycles team must satisfy. */
+  readonly team?: TeamFilter | null | undefined
   /** Comparator for the updated at date. */
   readonly updatedAt?: DateComparator | null | undefined
 }
-export interface UserFilterEncoded {
-  readonly active?: typeof BooleanComparator.Encoded | null | undefined
-  readonly admin?: typeof BooleanComparator.Encoded | null | undefined
-  readonly and?: readonly UserFilterEncoded[] | null | undefined
-  readonly app?: typeof BooleanComparator.Encoded | null | undefined
-  readonly assignedIssues?: IssueCollectionFilterEncoded | null | undefined
+export interface CycleFilterEncoded {
+  readonly and?: readonly CycleFilterEncoded[] | null | undefined
+  readonly completedAt?: typeof DateComparator.Encoded | null | undefined
   readonly createdAt?: typeof DateComparator.Encoded | null | undefined
-  readonly displayName?: typeof StringComparator.Encoded | null | undefined
-  readonly email?: typeof StringComparator.Encoded | null | undefined
+  readonly endsAt?: typeof DateComparator.Encoded | null | undefined
   readonly id?: typeof IDComparator.Encoded | null | undefined
-  readonly invited?: typeof BooleanComparator.Encoded | null | undefined
-  readonly isInvited?: typeof BooleanComparator.Encoded | null | undefined
-  readonly isMe?: typeof BooleanComparator.Encoded | null | undefined
+  readonly inheritedFromId?: typeof IDComparator.Encoded | null | undefined
+  readonly isActive?: typeof BooleanComparator.Encoded | null | undefined
+  readonly isFuture?: typeof BooleanComparator.Encoded | null | undefined
+  readonly isInCooldown?: typeof BooleanComparator.Encoded | null | undefined
+  readonly isNext?: typeof BooleanComparator.Encoded | null | undefined
+  readonly isPast?: typeof BooleanComparator.Encoded | null | undefined
+  readonly isPrevious?: typeof BooleanComparator.Encoded | null | undefined
+  readonly issues?: IssueCollectionFilterEncoded | null | undefined
   readonly name?: typeof StringComparator.Encoded | null | undefined
-  readonly or?: readonly UserFilterEncoded[] | null | undefined
-  readonly owner?: typeof BooleanComparator.Encoded | null | undefined
+  readonly number?: typeof NumberComparator.Encoded | null | undefined
+  readonly or?: readonly CycleFilterEncoded[] | null | undefined
+  readonly startsAt?: typeof DateComparator.Encoded | null | undefined
+  readonly team?: TeamFilterEncoded | null | undefined
   readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
 }
 
@@ -1817,6 +1490,154 @@ export interface IssueCollectionFilterEncoded {
   readonly title?: typeof StringComparator.Encoded | null | undefined
   readonly triageTime?: typeof NullableDurationComparator.Encoded | null | undefined
   readonly triagedAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
+}
+
+/** Activity collection filtering options. */
+export const ActivityCollectionFilter: Schema.Codec<ActivityCollectionFilter, ActivityCollectionFilterEncoded> = Schema.Struct({
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ActivityCollectionFilter)))),
+  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
+  every: Schema.optional(Schema.NullOr(Schema.suspend(() => ActivityFilter))),
+  id: Schema.optional(Schema.NullOr(IDComparator)),
+  length: Schema.optional(Schema.NullOr(NumberComparator)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ActivityCollectionFilter)))),
+  some: Schema.optional(Schema.NullOr(Schema.suspend(() => ActivityFilter))),
+  updatedAt: Schema.optional(Schema.NullOr(DateComparator)),
+  user: Schema.optional(Schema.NullOr(Schema.suspend(() => UserFilter)))
+})
+export interface ActivityCollectionFilter {
+  /** Compound filters, all of which need to be matched by the activity. */
+  readonly and?: readonly ActivityCollectionFilter[] | null | undefined
+  /** Comparator for the created at date. */
+  readonly createdAt?: DateComparator | null | undefined
+  /** Filters that needs to be matched by all activities. */
+  readonly every?: ActivityFilter | null | undefined
+  /** Comparator for the identifier. */
+  readonly id?: IDComparator | null | undefined
+  /** Comparator for the collection length. */
+  readonly length?: NumberComparator | null | undefined
+  /** Compound filters, one of which need to be matched by the activity. */
+  readonly or?: readonly ActivityCollectionFilter[] | null | undefined
+  /** Filters that needs to be matched by some activities. */
+  readonly some?: ActivityFilter | null | undefined
+  /** Comparator for the updated at date. */
+  readonly updatedAt?: DateComparator | null | undefined
+  /** Filters that the activity's user must satisfy. */
+  readonly user?: UserFilter | null | undefined
+}
+export interface ActivityCollectionFilterEncoded {
+  readonly and?: readonly ActivityCollectionFilterEncoded[] | null | undefined
+  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
+  readonly every?: ActivityFilterEncoded | null | undefined
+  readonly id?: typeof IDComparator.Encoded | null | undefined
+  readonly length?: typeof NumberComparator.Encoded | null | undefined
+  readonly or?: readonly ActivityCollectionFilterEncoded[] | null | undefined
+  readonly some?: ActivityFilterEncoded | null | undefined
+  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
+  readonly user?: UserFilterEncoded | null | undefined
+}
+
+/** Activity filtering options. */
+export const ActivityFilter: Schema.Codec<ActivityFilter, ActivityFilterEncoded> = Schema.Struct({
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ActivityFilter)))),
+  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
+  id: Schema.optional(Schema.NullOr(IDComparator)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ActivityFilter)))),
+  updatedAt: Schema.optional(Schema.NullOr(DateComparator)),
+  user: Schema.optional(Schema.NullOr(Schema.suspend(() => UserFilter)))
+})
+export interface ActivityFilter {
+  /** Compound filters, all of which need to be matched by the activity. */
+  readonly and?: readonly ActivityFilter[] | null | undefined
+  /** Comparator for the created at date. */
+  readonly createdAt?: DateComparator | null | undefined
+  /** Comparator for the identifier. */
+  readonly id?: IDComparator | null | undefined
+  /** Compound filters, one of which need to be matched by the activity. */
+  readonly or?: readonly ActivityFilter[] | null | undefined
+  /** Comparator for the updated at date. */
+  readonly updatedAt?: DateComparator | null | undefined
+  /** Filters that the activity's user must satisfy. */
+  readonly user?: UserFilter | null | undefined
+}
+export interface ActivityFilterEncoded {
+  readonly and?: readonly ActivityFilterEncoded[] | null | undefined
+  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
+  readonly id?: typeof IDComparator.Encoded | null | undefined
+  readonly or?: readonly ActivityFilterEncoded[] | null | undefined
+  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
+  readonly user?: UserFilterEncoded | null | undefined
+}
+
+/** User filtering options. */
+export const UserFilter: Schema.Codec<UserFilter, UserFilterEncoded> = Schema.Struct({
+  active: Schema.optional(Schema.NullOr(BooleanComparator)),
+  admin: Schema.optional(Schema.NullOr(BooleanComparator)),
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => UserFilter)))),
+  app: Schema.optional(Schema.NullOr(BooleanComparator)),
+  assignedIssues: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
+  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
+  displayName: Schema.optional(Schema.NullOr(StringComparator)),
+  email: Schema.optional(Schema.NullOr(StringComparator)),
+  id: Schema.optional(Schema.NullOr(IDComparator)),
+  invited: Schema.optional(Schema.NullOr(BooleanComparator)),
+  isInvited: Schema.optional(Schema.NullOr(BooleanComparator)),
+  isMe: Schema.optional(Schema.NullOr(BooleanComparator)),
+  name: Schema.optional(Schema.NullOr(StringComparator)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => UserFilter)))),
+  owner: Schema.optional(Schema.NullOr(BooleanComparator)),
+  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
+})
+export interface UserFilter {
+  /** Comparator for the user's activity status. */
+  readonly active?: BooleanComparator | null | undefined
+  /** Comparator for the user's admin status. */
+  readonly admin?: BooleanComparator | null | undefined
+  /** Compound filters, all of which need to be matched by the user. */
+  readonly and?: readonly UserFilter[] | null | undefined
+  /** Comparator for the user's app status. */
+  readonly app?: BooleanComparator | null | undefined
+  /** Filters that the users assigned issues must satisfy. */
+  readonly assignedIssues?: IssueCollectionFilter | null | undefined
+  /** Comparator for the created at date. */
+  readonly createdAt?: DateComparator | null | undefined
+  /** Comparator for the user's display name. */
+  readonly displayName?: StringComparator | null | undefined
+  /** Comparator for the user's email. */
+  readonly email?: StringComparator | null | undefined
+  /** Comparator for the identifier. */
+  readonly id?: IDComparator | null | undefined
+  /** Comparator for the user's invited status. */
+  readonly invited?: BooleanComparator | null | undefined
+  /** Comparator for the user's invited status. */
+  readonly isInvited?: BooleanComparator | null | undefined
+  /** Filter based on the currently authenticated user. Set to true to filter for the authenticated user, false for any other user. */
+  readonly isMe?: BooleanComparator | null | undefined
+  /** Comparator for the user's name. */
+  readonly name?: StringComparator | null | undefined
+  /** Compound filters, one of which need to be matched by the user. */
+  readonly or?: readonly UserFilter[] | null | undefined
+  /** Comparator for the user's owner status. */
+  readonly owner?: BooleanComparator | null | undefined
+  /** Comparator for the updated at date. */
+  readonly updatedAt?: DateComparator | null | undefined
+}
+export interface UserFilterEncoded {
+  readonly active?: typeof BooleanComparator.Encoded | null | undefined
+  readonly admin?: typeof BooleanComparator.Encoded | null | undefined
+  readonly and?: readonly UserFilterEncoded[] | null | undefined
+  readonly app?: typeof BooleanComparator.Encoded | null | undefined
+  readonly assignedIssues?: IssueCollectionFilterEncoded | null | undefined
+  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
+  readonly displayName?: typeof StringComparator.Encoded | null | undefined
+  readonly email?: typeof StringComparator.Encoded | null | undefined
+  readonly id?: typeof IDComparator.Encoded | null | undefined
+  readonly invited?: typeof BooleanComparator.Encoded | null | undefined
+  readonly isInvited?: typeof BooleanComparator.Encoded | null | undefined
+  readonly isMe?: typeof BooleanComparator.Encoded | null | undefined
+  readonly name?: typeof StringComparator.Encoded | null | undefined
+  readonly or?: readonly UserFilterEncoded[] | null | undefined
+  readonly owner?: typeof BooleanComparator.Encoded | null | undefined
   readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
 }
 
@@ -2216,494 +2037,6 @@ export interface DocumentFilterEncoded {
   readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
 }
 
-/** Cycle filtering options. */
-export const CycleFilter: Schema.Codec<CycleFilter, CycleFilterEncoded> = Schema.Struct({
-  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => CycleFilter)))),
-  completedAt: Schema.optional(Schema.NullOr(DateComparator)),
-  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
-  endsAt: Schema.optional(Schema.NullOr(DateComparator)),
-  id: Schema.optional(Schema.NullOr(IDComparator)),
-  inheritedFromId: Schema.optional(Schema.NullOr(IDComparator)),
-  isActive: Schema.optional(Schema.NullOr(BooleanComparator)),
-  isFuture: Schema.optional(Schema.NullOr(BooleanComparator)),
-  isInCooldown: Schema.optional(Schema.NullOr(BooleanComparator)),
-  isNext: Schema.optional(Schema.NullOr(BooleanComparator)),
-  isPast: Schema.optional(Schema.NullOr(BooleanComparator)),
-  isPrevious: Schema.optional(Schema.NullOr(BooleanComparator)),
-  issues: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
-  name: Schema.optional(Schema.NullOr(StringComparator)),
-  number: Schema.optional(Schema.NullOr(NumberComparator)),
-  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => CycleFilter)))),
-  startsAt: Schema.optional(Schema.NullOr(DateComparator)),
-  team: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamFilter))),
-  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
-})
-export interface CycleFilter {
-  /** Compound filters, all of which need to be matched by the cycle. */
-  readonly and?: readonly CycleFilter[] | null | undefined
-  /** Comparator for the cycle completed at date. */
-  readonly completedAt?: DateComparator | null | undefined
-  /** Comparator for the created at date. */
-  readonly createdAt?: DateComparator | null | undefined
-  /** Comparator for the cycle ends at date. */
-  readonly endsAt?: DateComparator | null | undefined
-  /** Comparator for the identifier. */
-  readonly id?: IDComparator | null | undefined
-  /** Comparator for the inherited cycle ID. */
-  readonly inheritedFromId?: IDComparator | null | undefined
-  /** Comparator for the filtering active cycle. */
-  readonly isActive?: BooleanComparator | null | undefined
-  /** Comparator for the filtering future cycles. */
-  readonly isFuture?: BooleanComparator | null | undefined
-  /** Comparator for filtering for whether the cycle is currently in cooldown. */
-  readonly isInCooldown?: BooleanComparator | null | undefined
-  /** Comparator for the filtering next cycle. */
-  readonly isNext?: BooleanComparator | null | undefined
-  /** Comparator for the filtering past cycles. */
-  readonly isPast?: BooleanComparator | null | undefined
-  /** Comparator for the filtering previous cycle. */
-  readonly isPrevious?: BooleanComparator | null | undefined
-  /** Filters that the cycles issues must satisfy. */
-  readonly issues?: IssueCollectionFilter | null | undefined
-  /** Comparator for the cycle name. */
-  readonly name?: StringComparator | null | undefined
-  /** Comparator for the cycle number. */
-  readonly number?: NumberComparator | null | undefined
-  /** Compound filters, one of which need to be matched by the cycle. */
-  readonly or?: readonly CycleFilter[] | null | undefined
-  /** Comparator for the cycle start date. */
-  readonly startsAt?: DateComparator | null | undefined
-  /** Filters that the cycles team must satisfy. */
-  readonly team?: TeamFilter | null | undefined
-  /** Comparator for the updated at date. */
-  readonly updatedAt?: DateComparator | null | undefined
-}
-export interface CycleFilterEncoded {
-  readonly and?: readonly CycleFilterEncoded[] | null | undefined
-  readonly completedAt?: typeof DateComparator.Encoded | null | undefined
-  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
-  readonly endsAt?: typeof DateComparator.Encoded | null | undefined
-  readonly id?: typeof IDComparator.Encoded | null | undefined
-  readonly inheritedFromId?: typeof IDComparator.Encoded | null | undefined
-  readonly isActive?: typeof BooleanComparator.Encoded | null | undefined
-  readonly isFuture?: typeof BooleanComparator.Encoded | null | undefined
-  readonly isInCooldown?: typeof BooleanComparator.Encoded | null | undefined
-  readonly isNext?: typeof BooleanComparator.Encoded | null | undefined
-  readonly isPast?: typeof BooleanComparator.Encoded | null | undefined
-  readonly isPrevious?: typeof BooleanComparator.Encoded | null | undefined
-  readonly issues?: IssueCollectionFilterEncoded | null | undefined
-  readonly name?: typeof StringComparator.Encoded | null | undefined
-  readonly number?: typeof NumberComparator.Encoded | null | undefined
-  readonly or?: readonly CycleFilterEncoded[] | null | undefined
-  readonly startsAt?: typeof DateComparator.Encoded | null | undefined
-  readonly team?: TeamFilterEncoded | null | undefined
-  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
-}
-
-/** Team filtering options. */
-export const TeamFilter: Schema.Codec<TeamFilter, TeamFilterEncoded> = Schema.Struct({
-  ancestors: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamCollectionFilter))),
-  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => TeamFilter)))),
-  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
-  description: Schema.optional(Schema.NullOr(NullableStringComparator)),
-  id: Schema.optional(Schema.NullOr(IDComparator)),
-  issues: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
-  key: Schema.optional(Schema.NullOr(StringComparator)),
-  members: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
-  name: Schema.optional(Schema.NullOr(StringComparator)),
-  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => TeamFilter)))),
-  owners: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
-  parent: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTeamFilter))),
-  private: Schema.optional(Schema.NullOr(BooleanComparator)),
-  releasePipelines: Schema.optional(Schema.NullOr(Schema.suspend(() => ReleasePipelineCollectionFilter))),
-  restrictedBy: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTeamFilter))),
-  retiredAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  updatedAt: Schema.optional(Schema.NullOr(DateComparator)),
-  users: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
-  visibility: Schema.optional(Schema.NullOr(TeamVisibilityComparator))
-})
-export interface TeamFilter {
-  /** Filters that the team's ancestors must satisfy. */
-  readonly ancestors?: TeamCollectionFilter | null | undefined
-  /** Compound filters, all of which need to be matched by the team. */
-  readonly and?: readonly TeamFilter[] | null | undefined
-  /** Comparator for the created at date. */
-  readonly createdAt?: DateComparator | null | undefined
-  /** Comparator for the team description. */
-  readonly description?: NullableStringComparator | null | undefined
-  /** Comparator for the identifier. */
-  readonly id?: IDComparator | null | undefined
-  /** Filters that the team's issues must satisfy. */
-  readonly issues?: IssueCollectionFilter | null | undefined
-  /** Comparator for the team key. */
-  readonly key?: StringComparator | null | undefined
-  /** Filters that the team's members must satisfy. */
-  readonly members?: UserCollectionFilter | null | undefined
-  /** Comparator for the team name. */
-  readonly name?: StringComparator | null | undefined
-  /** Compound filters, one of which need to be matched by the team. */
-  readonly or?: readonly TeamFilter[] | null | undefined
-  /** Filters that the team's owners must satisfy. */
-  readonly owners?: UserCollectionFilter | null | undefined
-  /** Filters that the team's parent must satisfy. */
-  readonly parent?: NullableTeamFilter | null | undefined
-  /** [DEPRECATED] Comparator for the team privacy. */
-  readonly private?: BooleanComparator | null | undefined
-  /** Filters that the team's release pipelines must satisfy. */
-  readonly releasePipelines?: ReleasePipelineCollectionFilter | null | undefined
-  /** [Internal] Filters that the private team forming this team's visibility boundary must satisfy. Only relevant for non-public teams. */
-  readonly restrictedBy?: NullableTeamFilter | null | undefined
-  /** Comparator for the time at which the team was retired. */
-  readonly retiredAt?: NullableDateComparator | null | undefined
-  /** Comparator for the updated at date. */
-  readonly updatedAt?: DateComparator | null | undefined
-  /** [Internal] Filters that the team's members must satisfy. Alias of `members` matching the filter shape produced by the app; prefer `members`. */
-  readonly users?: UserCollectionFilter | null | undefined
-  /** Comparator for the team visibility. */
-  readonly visibility?: TeamVisibilityComparator | null | undefined
-}
-export interface TeamFilterEncoded {
-  readonly ancestors?: TeamCollectionFilterEncoded | null | undefined
-  readonly and?: readonly TeamFilterEncoded[] | null | undefined
-  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
-  readonly description?: typeof NullableStringComparator.Encoded | null | undefined
-  readonly id?: typeof IDComparator.Encoded | null | undefined
-  readonly issues?: IssueCollectionFilterEncoded | null | undefined
-  readonly key?: typeof StringComparator.Encoded | null | undefined
-  readonly members?: UserCollectionFilterEncoded | null | undefined
-  readonly name?: typeof StringComparator.Encoded | null | undefined
-  readonly or?: readonly TeamFilterEncoded[] | null | undefined
-  readonly owners?: UserCollectionFilterEncoded | null | undefined
-  readonly parent?: NullableTeamFilterEncoded | null | undefined
-  readonly private?: typeof BooleanComparator.Encoded | null | undefined
-  readonly releasePipelines?: ReleasePipelineCollectionFilterEncoded | null | undefined
-  readonly restrictedBy?: NullableTeamFilterEncoded | null | undefined
-  readonly retiredAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
-  readonly users?: UserCollectionFilterEncoded | null | undefined
-  readonly visibility?: typeof TeamVisibilityComparator.Encoded | null | undefined
-}
-
-/** Team collection filtering options. */
-export const TeamCollectionFilter: Schema.Codec<TeamCollectionFilter, TeamCollectionFilterEncoded> = Schema.Struct({
-  ancestors: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamCollectionFilter))),
-  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => TeamCollectionFilter)))),
-  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
-  every: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamFilter))),
-  id: Schema.optional(Schema.NullOr(IDComparator)),
-  length: Schema.optional(Schema.NullOr(NumberComparator)),
-  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => TeamCollectionFilter)))),
-  parent: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTeamFilter))),
-  some: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamFilter))),
-  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
-})
-export interface TeamCollectionFilter {
-  /** Filters that the team's ancestors must satisfy. */
-  readonly ancestors?: TeamCollectionFilter | null | undefined
-  /** Compound filters, all of which need to be matched by the team. */
-  readonly and?: readonly TeamCollectionFilter[] | null | undefined
-  /** Comparator for the created at date. */
-  readonly createdAt?: DateComparator | null | undefined
-  /** Filters that needs to be matched by all teams. */
-  readonly every?: TeamFilter | null | undefined
-  /** Comparator for the identifier. */
-  readonly id?: IDComparator | null | undefined
-  /** Comparator for the collection length. */
-  readonly length?: NumberComparator | null | undefined
-  /** Compound filters, one of which need to be matched by the team. */
-  readonly or?: readonly TeamCollectionFilter[] | null | undefined
-  /** Filters that the teams parent must satisfy. */
-  readonly parent?: NullableTeamFilter | null | undefined
-  /** Filters that needs to be matched by some teams. */
-  readonly some?: TeamFilter | null | undefined
-  /** Comparator for the updated at date. */
-  readonly updatedAt?: DateComparator | null | undefined
-}
-export interface TeamCollectionFilterEncoded {
-  readonly ancestors?: TeamCollectionFilterEncoded | null | undefined
-  readonly and?: readonly TeamCollectionFilterEncoded[] | null | undefined
-  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
-  readonly every?: TeamFilterEncoded | null | undefined
-  readonly id?: typeof IDComparator.Encoded | null | undefined
-  readonly length?: typeof NumberComparator.Encoded | null | undefined
-  readonly or?: readonly TeamCollectionFilterEncoded[] | null | undefined
-  readonly parent?: NullableTeamFilterEncoded | null | undefined
-  readonly some?: TeamFilterEncoded | null | undefined
-  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
-}
-
-/** Team filtering options. */
-export const NullableTeamFilter: Schema.Codec<NullableTeamFilter, NullableTeamFilterEncoded> = Schema.Struct({
-  ancestors: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamCollectionFilter))),
-  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => NullableTeamFilter)))),
-  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
-  description: Schema.optional(Schema.NullOr(NullableStringComparator)),
-  id: Schema.optional(Schema.NullOr(IDComparator)),
-  issues: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
-  key: Schema.optional(Schema.NullOr(StringComparator)),
-  members: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
-  name: Schema.optional(Schema.NullOr(StringComparator)),
-  null: Schema.optional(Schema.NullOr(Schema.Boolean)),
-  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => NullableTeamFilter)))),
-  owners: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
-  parent: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTeamFilter))),
-  private: Schema.optional(Schema.NullOr(BooleanComparator)),
-  releasePipelines: Schema.optional(Schema.NullOr(Schema.suspend(() => ReleasePipelineCollectionFilter))),
-  restrictedBy: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTeamFilter))),
-  retiredAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
-  updatedAt: Schema.optional(Schema.NullOr(DateComparator)),
-  users: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
-  visibility: Schema.optional(Schema.NullOr(TeamVisibilityComparator))
-})
-export interface NullableTeamFilter {
-  /** Filters that the team's ancestors must satisfy. */
-  readonly ancestors?: TeamCollectionFilter | null | undefined
-  /** Compound filters, all of which need to be matched by the team. */
-  readonly and?: readonly NullableTeamFilter[] | null | undefined
-  /** Comparator for the created at date. */
-  readonly createdAt?: DateComparator | null | undefined
-  /** Comparator for the team description. */
-  readonly description?: NullableStringComparator | null | undefined
-  /** Comparator for the identifier. */
-  readonly id?: IDComparator | null | undefined
-  /** Filters that the team's issues must satisfy. */
-  readonly issues?: IssueCollectionFilter | null | undefined
-  /** Comparator for the team key. */
-  readonly key?: StringComparator | null | undefined
-  /** Filters that the team's members must satisfy. */
-  readonly members?: UserCollectionFilter | null | undefined
-  /** Comparator for the team name. */
-  readonly name?: StringComparator | null | undefined
-  /** Filter based on the existence of the relation. */
-  readonly null?: boolean | null | undefined
-  /** Compound filters, one of which need to be matched by the team. */
-  readonly or?: readonly NullableTeamFilter[] | null | undefined
-  /** Filters that the team's owners must satisfy. */
-  readonly owners?: UserCollectionFilter | null | undefined
-  /** Filters that the team's parent must satisfy. */
-  readonly parent?: NullableTeamFilter | null | undefined
-  /** [DEPRECATED] Comparator for the team privacy. */
-  readonly private?: BooleanComparator | null | undefined
-  /** Filters that the team's release pipelines must satisfy. */
-  readonly releasePipelines?: ReleasePipelineCollectionFilter | null | undefined
-  /** [Internal] Filters that the private team forming this team's visibility boundary must satisfy. Only relevant for non-public teams. */
-  readonly restrictedBy?: NullableTeamFilter | null | undefined
-  /** Comparator for the time at which the team was retired. */
-  readonly retiredAt?: NullableDateComparator | null | undefined
-  /** Comparator for the updated at date. */
-  readonly updatedAt?: DateComparator | null | undefined
-  /** [Internal] Filters that the team's members must satisfy. Alias of `members` matching the filter shape produced by the app; prefer `members`. */
-  readonly users?: UserCollectionFilter | null | undefined
-  /** Comparator for the team visibility. */
-  readonly visibility?: TeamVisibilityComparator | null | undefined
-}
-export interface NullableTeamFilterEncoded {
-  readonly ancestors?: TeamCollectionFilterEncoded | null | undefined
-  readonly and?: readonly NullableTeamFilterEncoded[] | null | undefined
-  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
-  readonly description?: typeof NullableStringComparator.Encoded | null | undefined
-  readonly id?: typeof IDComparator.Encoded | null | undefined
-  readonly issues?: IssueCollectionFilterEncoded | null | undefined
-  readonly key?: typeof StringComparator.Encoded | null | undefined
-  readonly members?: UserCollectionFilterEncoded | null | undefined
-  readonly name?: typeof StringComparator.Encoded | null | undefined
-  readonly null?: boolean | null | undefined
-  readonly or?: readonly NullableTeamFilterEncoded[] | null | undefined
-  readonly owners?: UserCollectionFilterEncoded | null | undefined
-  readonly parent?: NullableTeamFilterEncoded | null | undefined
-  readonly private?: typeof BooleanComparator.Encoded | null | undefined
-  readonly releasePipelines?: ReleasePipelineCollectionFilterEncoded | null | undefined
-  readonly restrictedBy?: NullableTeamFilterEncoded | null | undefined
-  readonly retiredAt?: typeof NullableDateComparator.Encoded | null | undefined
-  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
-  readonly users?: UserCollectionFilterEncoded | null | undefined
-  readonly visibility?: typeof TeamVisibilityComparator.Encoded | null | undefined
-}
-
-/** User filtering options. */
-export const UserCollectionFilter: Schema.Codec<UserCollectionFilter, UserCollectionFilterEncoded> = Schema.Struct({
-  active: Schema.optional(Schema.NullOr(BooleanComparator)),
-  admin: Schema.optional(Schema.NullOr(BooleanComparator)),
-  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => UserCollectionFilter)))),
-  app: Schema.optional(Schema.NullOr(BooleanComparator)),
-  assignedIssues: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
-  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
-  displayName: Schema.optional(Schema.NullOr(StringComparator)),
-  email: Schema.optional(Schema.NullOr(StringComparator)),
-  every: Schema.optional(Schema.NullOr(Schema.suspend(() => UserFilter))),
-  id: Schema.optional(Schema.NullOr(IDComparator)),
-  invited: Schema.optional(Schema.NullOr(BooleanComparator)),
-  isInvited: Schema.optional(Schema.NullOr(BooleanComparator)),
-  isMe: Schema.optional(Schema.NullOr(BooleanComparator)),
-  length: Schema.optional(Schema.NullOr(NumberComparator)),
-  name: Schema.optional(Schema.NullOr(StringComparator)),
-  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => UserCollectionFilter)))),
-  owner: Schema.optional(Schema.NullOr(BooleanComparator)),
-  some: Schema.optional(Schema.NullOr(Schema.suspend(() => UserFilter))),
-  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
-})
-export interface UserCollectionFilter {
-  /** Comparator for the user's activity status. */
-  readonly active?: BooleanComparator | null | undefined
-  /** Comparator for the user's admin status. */
-  readonly admin?: BooleanComparator | null | undefined
-  /** Compound filters, all of which need to be matched by the user. */
-  readonly and?: readonly UserCollectionFilter[] | null | undefined
-  /** Comparator for the user's app status. */
-  readonly app?: BooleanComparator | null | undefined
-  /** Filters that the users assigned issues must satisfy. */
-  readonly assignedIssues?: IssueCollectionFilter | null | undefined
-  /** Comparator for the created at date. */
-  readonly createdAt?: DateComparator | null | undefined
-  /** Comparator for the user's display name. */
-  readonly displayName?: StringComparator | null | undefined
-  /** Comparator for the user's email. */
-  readonly email?: StringComparator | null | undefined
-  /** Filters that needs to be matched by all users. */
-  readonly every?: UserFilter | null | undefined
-  /** Comparator for the identifier. */
-  readonly id?: IDComparator | null | undefined
-  /** Comparator for the user's invited status. */
-  readonly invited?: BooleanComparator | null | undefined
-  /** Comparator for the user's invited status. */
-  readonly isInvited?: BooleanComparator | null | undefined
-  /** Filter based on the currently authenticated user. Set to true to filter for the authenticated user, false for any other user. */
-  readonly isMe?: BooleanComparator | null | undefined
-  /** Comparator for the collection length. */
-  readonly length?: NumberComparator | null | undefined
-  /** Comparator for the user's name. */
-  readonly name?: StringComparator | null | undefined
-  /** Compound filters, one of which need to be matched by the user. */
-  readonly or?: readonly UserCollectionFilter[] | null | undefined
-  /** Comparator for the user's owner status. */
-  readonly owner?: BooleanComparator | null | undefined
-  /** Filters that needs to be matched by some users. */
-  readonly some?: UserFilter | null | undefined
-  /** Comparator for the updated at date. */
-  readonly updatedAt?: DateComparator | null | undefined
-}
-export interface UserCollectionFilterEncoded {
-  readonly active?: typeof BooleanComparator.Encoded | null | undefined
-  readonly admin?: typeof BooleanComparator.Encoded | null | undefined
-  readonly and?: readonly UserCollectionFilterEncoded[] | null | undefined
-  readonly app?: typeof BooleanComparator.Encoded | null | undefined
-  readonly assignedIssues?: IssueCollectionFilterEncoded | null | undefined
-  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
-  readonly displayName?: typeof StringComparator.Encoded | null | undefined
-  readonly email?: typeof StringComparator.Encoded | null | undefined
-  readonly every?: UserFilterEncoded | null | undefined
-  readonly id?: typeof IDComparator.Encoded | null | undefined
-  readonly invited?: typeof BooleanComparator.Encoded | null | undefined
-  readonly isInvited?: typeof BooleanComparator.Encoded | null | undefined
-  readonly isMe?: typeof BooleanComparator.Encoded | null | undefined
-  readonly length?: typeof NumberComparator.Encoded | null | undefined
-  readonly name?: typeof StringComparator.Encoded | null | undefined
-  readonly or?: readonly UserCollectionFilterEncoded[] | null | undefined
-  readonly owner?: typeof BooleanComparator.Encoded | null | undefined
-  readonly some?: UserFilterEncoded | null | undefined
-  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
-}
-
-/** Release pipeline collection filtering options. */
-export const ReleasePipelineCollectionFilter: Schema.Codec<ReleasePipelineCollectionFilter, ReleasePipelineCollectionFilterEncoded> = Schema.Struct({
-  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ReleasePipelineCollectionFilter)))),
-  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
-  every: Schema.optional(Schema.NullOr(Schema.suspend(() => ReleasePipelineFilter))),
-  id: Schema.optional(Schema.NullOr(IDComparator)),
-  isProduction: Schema.optional(Schema.NullOr(BooleanComparator)),
-  length: Schema.optional(Schema.NullOr(NumberComparator)),
-  name: Schema.optional(Schema.NullOr(StringComparator)),
-  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ReleasePipelineCollectionFilter)))),
-  some: Schema.optional(Schema.NullOr(Schema.suspend(() => ReleasePipelineFilter))),
-  teams: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamCollectionFilter))),
-  type: Schema.optional(Schema.NullOr(ReleasePipelineTypeComparator)),
-  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
-})
-export interface ReleasePipelineCollectionFilter {
-  /** Compound filters, all of which need to be matched by the release pipeline. */
-  readonly and?: readonly ReleasePipelineCollectionFilter[] | null | undefined
-  /** Comparator for the created at date. */
-  readonly createdAt?: DateComparator | null | undefined
-  /** Filters that needs to be matched by all release pipelines. */
-  readonly every?: ReleasePipelineFilter | null | undefined
-  /** Comparator for the identifier. */
-  readonly id?: IDComparator | null | undefined
-  /** Comparator for the pipeline production flag. */
-  readonly isProduction?: BooleanComparator | null | undefined
-  /** Comparator for the collection length. */
-  readonly length?: NumberComparator | null | undefined
-  /** Comparator for the pipeline name. */
-  readonly name?: StringComparator | null | undefined
-  /** Compound filters, one of which need to be matched by the release pipeline. */
-  readonly or?: readonly ReleasePipelineCollectionFilter[] | null | undefined
-  /** Filters that needs to be matched by some release pipelines. */
-  readonly some?: ReleasePipelineFilter | null | undefined
-  /** Filters that the release pipeline's teams must satisfy. */
-  readonly teams?: TeamCollectionFilter | null | undefined
-  /** Comparator for the pipeline type. */
-  readonly type?: ReleasePipelineTypeComparator | null | undefined
-  /** Comparator for the updated at date. */
-  readonly updatedAt?: DateComparator | null | undefined
-}
-export interface ReleasePipelineCollectionFilterEncoded {
-  readonly and?: readonly ReleasePipelineCollectionFilterEncoded[] | null | undefined
-  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
-  readonly every?: ReleasePipelineFilterEncoded | null | undefined
-  readonly id?: typeof IDComparator.Encoded | null | undefined
-  readonly isProduction?: typeof BooleanComparator.Encoded | null | undefined
-  readonly length?: typeof NumberComparator.Encoded | null | undefined
-  readonly name?: typeof StringComparator.Encoded | null | undefined
-  readonly or?: readonly ReleasePipelineCollectionFilterEncoded[] | null | undefined
-  readonly some?: ReleasePipelineFilterEncoded | null | undefined
-  readonly teams?: TeamCollectionFilterEncoded | null | undefined
-  readonly type?: typeof ReleasePipelineTypeComparator.Encoded | null | undefined
-  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
-}
-
-/** Release pipeline filtering options. */
-export const ReleasePipelineFilter: Schema.Codec<ReleasePipelineFilter, ReleasePipelineFilterEncoded> = Schema.Struct({
-  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ReleasePipelineFilter)))),
-  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
-  id: Schema.optional(Schema.NullOr(IDComparator)),
-  isProduction: Schema.optional(Schema.NullOr(BooleanComparator)),
-  name: Schema.optional(Schema.NullOr(StringComparator)),
-  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ReleasePipelineFilter)))),
-  teams: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamCollectionFilter))),
-  type: Schema.optional(Schema.NullOr(ReleasePipelineTypeComparator)),
-  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
-})
-export interface ReleasePipelineFilter {
-  /** Compound filters, all of which need to be matched by the pipeline. */
-  readonly and?: readonly ReleasePipelineFilter[] | null | undefined
-  /** Comparator for the created at date. */
-  readonly createdAt?: DateComparator | null | undefined
-  /** Comparator for the identifier. */
-  readonly id?: IDComparator | null | undefined
-  /** Comparator for the pipeline production flag. */
-  readonly isProduction?: BooleanComparator | null | undefined
-  /** Comparator for the pipeline name. */
-  readonly name?: StringComparator | null | undefined
-  /** Compound filters, one of which need to be matched by the pipeline. */
-  readonly or?: readonly ReleasePipelineFilter[] | null | undefined
-  /** Filters that the release pipeline's teams must satisfy. */
-  readonly teams?: TeamCollectionFilter | null | undefined
-  /** Comparator for the pipeline type. */
-  readonly type?: ReleasePipelineTypeComparator | null | undefined
-  /** Comparator for the updated at date. */
-  readonly updatedAt?: DateComparator | null | undefined
-}
-export interface ReleasePipelineFilterEncoded {
-  readonly and?: readonly ReleasePipelineFilterEncoded[] | null | undefined
-  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
-  readonly id?: typeof IDComparator.Encoded | null | undefined
-  readonly isProduction?: typeof BooleanComparator.Encoded | null | undefined
-  readonly name?: typeof StringComparator.Encoded | null | undefined
-  readonly or?: readonly ReleasePipelineFilterEncoded[] | null | undefined
-  readonly teams?: TeamCollectionFilterEncoded | null | undefined
-  readonly type?: typeof ReleasePipelineTypeComparator.Encoded | null | undefined
-  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
-}
-
 /** Initiative filtering options. */
 export const InitiativeFilter: Schema.Codec<InitiativeFilter, InitiativeFilterEncoded> = Schema.Struct({
   activityType: Schema.optional(Schema.NullOr(StringComparator)),
@@ -3033,6 +2366,410 @@ export interface InitiativeLabelFilterEncoded {
   readonly name?: typeof StringComparator.Encoded | null | undefined
   readonly or?: readonly InitiativeLabelFilterEncoded[] | null | undefined
   readonly parent?: InitiativeLabelFilterEncoded | null | undefined
+  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
+}
+
+/** Team filtering options. */
+export const NullableTeamFilter: Schema.Codec<NullableTeamFilter, NullableTeamFilterEncoded> = Schema.Struct({
+  ancestors: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamCollectionFilter))),
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => NullableTeamFilter)))),
+  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
+  description: Schema.optional(Schema.NullOr(NullableStringComparator)),
+  id: Schema.optional(Schema.NullOr(IDComparator)),
+  issues: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
+  key: Schema.optional(Schema.NullOr(StringComparator)),
+  members: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
+  name: Schema.optional(Schema.NullOr(StringComparator)),
+  null: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => NullableTeamFilter)))),
+  owners: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
+  parent: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTeamFilter))),
+  private: Schema.optional(Schema.NullOr(BooleanComparator)),
+  releasePipelines: Schema.optional(Schema.NullOr(Schema.suspend(() => ReleasePipelineCollectionFilter))),
+  restrictedBy: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTeamFilter))),
+  retiredAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  updatedAt: Schema.optional(Schema.NullOr(DateComparator)),
+  users: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
+  visibility: Schema.optional(Schema.NullOr(TeamVisibilityComparator))
+})
+export interface NullableTeamFilter {
+  /** Filters that the team's ancestors must satisfy. */
+  readonly ancestors?: TeamCollectionFilter | null | undefined
+  /** Compound filters, all of which need to be matched by the team. */
+  readonly and?: readonly NullableTeamFilter[] | null | undefined
+  /** Comparator for the created at date. */
+  readonly createdAt?: DateComparator | null | undefined
+  /** Comparator for the team description. */
+  readonly description?: NullableStringComparator | null | undefined
+  /** Comparator for the identifier. */
+  readonly id?: IDComparator | null | undefined
+  /** Filters that the team's issues must satisfy. */
+  readonly issues?: IssueCollectionFilter | null | undefined
+  /** Comparator for the team key. */
+  readonly key?: StringComparator | null | undefined
+  /** Filters that the team's members must satisfy. */
+  readonly members?: UserCollectionFilter | null | undefined
+  /** Comparator for the team name. */
+  readonly name?: StringComparator | null | undefined
+  /** Filter based on the existence of the relation. */
+  readonly null?: boolean | null | undefined
+  /** Compound filters, one of which need to be matched by the team. */
+  readonly or?: readonly NullableTeamFilter[] | null | undefined
+  /** Filters that the team's owners must satisfy. */
+  readonly owners?: UserCollectionFilter | null | undefined
+  /** Filters that the team's parent must satisfy. */
+  readonly parent?: NullableTeamFilter | null | undefined
+  /** [DEPRECATED] Comparator for the team privacy. */
+  readonly private?: BooleanComparator | null | undefined
+  /** Filters that the team's release pipelines must satisfy. */
+  readonly releasePipelines?: ReleasePipelineCollectionFilter | null | undefined
+  /** [Internal] Filters that the private team forming this team's visibility boundary must satisfy. Only relevant for non-public teams. */
+  readonly restrictedBy?: NullableTeamFilter | null | undefined
+  /** Comparator for the time at which the team was retired. */
+  readonly retiredAt?: NullableDateComparator | null | undefined
+  /** Comparator for the updated at date. */
+  readonly updatedAt?: DateComparator | null | undefined
+  /** [Internal] Filters that the team's members must satisfy. Alias of `members` matching the filter shape produced by the app; prefer `members`. */
+  readonly users?: UserCollectionFilter | null | undefined
+  /** Comparator for the team visibility. */
+  readonly visibility?: TeamVisibilityComparator | null | undefined
+}
+export interface NullableTeamFilterEncoded {
+  readonly ancestors?: TeamCollectionFilterEncoded | null | undefined
+  readonly and?: readonly NullableTeamFilterEncoded[] | null | undefined
+  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
+  readonly description?: typeof NullableStringComparator.Encoded | null | undefined
+  readonly id?: typeof IDComparator.Encoded | null | undefined
+  readonly issues?: IssueCollectionFilterEncoded | null | undefined
+  readonly key?: typeof StringComparator.Encoded | null | undefined
+  readonly members?: UserCollectionFilterEncoded | null | undefined
+  readonly name?: typeof StringComparator.Encoded | null | undefined
+  readonly null?: boolean | null | undefined
+  readonly or?: readonly NullableTeamFilterEncoded[] | null | undefined
+  readonly owners?: UserCollectionFilterEncoded | null | undefined
+  readonly parent?: NullableTeamFilterEncoded | null | undefined
+  readonly private?: typeof BooleanComparator.Encoded | null | undefined
+  readonly releasePipelines?: ReleasePipelineCollectionFilterEncoded | null | undefined
+  readonly restrictedBy?: NullableTeamFilterEncoded | null | undefined
+  readonly retiredAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
+  readonly users?: UserCollectionFilterEncoded | null | undefined
+  readonly visibility?: typeof TeamVisibilityComparator.Encoded | null | undefined
+}
+
+/** Team collection filtering options. */
+export const TeamCollectionFilter: Schema.Codec<TeamCollectionFilter, TeamCollectionFilterEncoded> = Schema.Struct({
+  ancestors: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamCollectionFilter))),
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => TeamCollectionFilter)))),
+  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
+  every: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamFilter))),
+  id: Schema.optional(Schema.NullOr(IDComparator)),
+  length: Schema.optional(Schema.NullOr(NumberComparator)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => TeamCollectionFilter)))),
+  parent: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTeamFilter))),
+  some: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamFilter))),
+  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
+})
+export interface TeamCollectionFilter {
+  /** Filters that the team's ancestors must satisfy. */
+  readonly ancestors?: TeamCollectionFilter | null | undefined
+  /** Compound filters, all of which need to be matched by the team. */
+  readonly and?: readonly TeamCollectionFilter[] | null | undefined
+  /** Comparator for the created at date. */
+  readonly createdAt?: DateComparator | null | undefined
+  /** Filters that needs to be matched by all teams. */
+  readonly every?: TeamFilter | null | undefined
+  /** Comparator for the identifier. */
+  readonly id?: IDComparator | null | undefined
+  /** Comparator for the collection length. */
+  readonly length?: NumberComparator | null | undefined
+  /** Compound filters, one of which need to be matched by the team. */
+  readonly or?: readonly TeamCollectionFilter[] | null | undefined
+  /** Filters that the teams parent must satisfy. */
+  readonly parent?: NullableTeamFilter | null | undefined
+  /** Filters that needs to be matched by some teams. */
+  readonly some?: TeamFilter | null | undefined
+  /** Comparator for the updated at date. */
+  readonly updatedAt?: DateComparator | null | undefined
+}
+export interface TeamCollectionFilterEncoded {
+  readonly ancestors?: TeamCollectionFilterEncoded | null | undefined
+  readonly and?: readonly TeamCollectionFilterEncoded[] | null | undefined
+  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
+  readonly every?: TeamFilterEncoded | null | undefined
+  readonly id?: typeof IDComparator.Encoded | null | undefined
+  readonly length?: typeof NumberComparator.Encoded | null | undefined
+  readonly or?: readonly TeamCollectionFilterEncoded[] | null | undefined
+  readonly parent?: NullableTeamFilterEncoded | null | undefined
+  readonly some?: TeamFilterEncoded | null | undefined
+  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
+}
+
+/** Team filtering options. */
+export const TeamFilter: Schema.Codec<TeamFilter, TeamFilterEncoded> = Schema.Struct({
+  ancestors: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamCollectionFilter))),
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => TeamFilter)))),
+  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
+  description: Schema.optional(Schema.NullOr(NullableStringComparator)),
+  id: Schema.optional(Schema.NullOr(IDComparator)),
+  issues: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
+  key: Schema.optional(Schema.NullOr(StringComparator)),
+  members: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
+  name: Schema.optional(Schema.NullOr(StringComparator)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => TeamFilter)))),
+  owners: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
+  parent: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTeamFilter))),
+  private: Schema.optional(Schema.NullOr(BooleanComparator)),
+  releasePipelines: Schema.optional(Schema.NullOr(Schema.suspend(() => ReleasePipelineCollectionFilter))),
+  restrictedBy: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTeamFilter))),
+  retiredAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  updatedAt: Schema.optional(Schema.NullOr(DateComparator)),
+  users: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
+  visibility: Schema.optional(Schema.NullOr(TeamVisibilityComparator))
+})
+export interface TeamFilter {
+  /** Filters that the team's ancestors must satisfy. */
+  readonly ancestors?: TeamCollectionFilter | null | undefined
+  /** Compound filters, all of which need to be matched by the team. */
+  readonly and?: readonly TeamFilter[] | null | undefined
+  /** Comparator for the created at date. */
+  readonly createdAt?: DateComparator | null | undefined
+  /** Comparator for the team description. */
+  readonly description?: NullableStringComparator | null | undefined
+  /** Comparator for the identifier. */
+  readonly id?: IDComparator | null | undefined
+  /** Filters that the team's issues must satisfy. */
+  readonly issues?: IssueCollectionFilter | null | undefined
+  /** Comparator for the team key. */
+  readonly key?: StringComparator | null | undefined
+  /** Filters that the team's members must satisfy. */
+  readonly members?: UserCollectionFilter | null | undefined
+  /** Comparator for the team name. */
+  readonly name?: StringComparator | null | undefined
+  /** Compound filters, one of which need to be matched by the team. */
+  readonly or?: readonly TeamFilter[] | null | undefined
+  /** Filters that the team's owners must satisfy. */
+  readonly owners?: UserCollectionFilter | null | undefined
+  /** Filters that the team's parent must satisfy. */
+  readonly parent?: NullableTeamFilter | null | undefined
+  /** [DEPRECATED] Comparator for the team privacy. */
+  readonly private?: BooleanComparator | null | undefined
+  /** Filters that the team's release pipelines must satisfy. */
+  readonly releasePipelines?: ReleasePipelineCollectionFilter | null | undefined
+  /** [Internal] Filters that the private team forming this team's visibility boundary must satisfy. Only relevant for non-public teams. */
+  readonly restrictedBy?: NullableTeamFilter | null | undefined
+  /** Comparator for the time at which the team was retired. */
+  readonly retiredAt?: NullableDateComparator | null | undefined
+  /** Comparator for the updated at date. */
+  readonly updatedAt?: DateComparator | null | undefined
+  /** [Internal] Filters that the team's members must satisfy. Alias of `members` matching the filter shape produced by the app; prefer `members`. */
+  readonly users?: UserCollectionFilter | null | undefined
+  /** Comparator for the team visibility. */
+  readonly visibility?: TeamVisibilityComparator | null | undefined
+}
+export interface TeamFilterEncoded {
+  readonly ancestors?: TeamCollectionFilterEncoded | null | undefined
+  readonly and?: readonly TeamFilterEncoded[] | null | undefined
+  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
+  readonly description?: typeof NullableStringComparator.Encoded | null | undefined
+  readonly id?: typeof IDComparator.Encoded | null | undefined
+  readonly issues?: IssueCollectionFilterEncoded | null | undefined
+  readonly key?: typeof StringComparator.Encoded | null | undefined
+  readonly members?: UserCollectionFilterEncoded | null | undefined
+  readonly name?: typeof StringComparator.Encoded | null | undefined
+  readonly or?: readonly TeamFilterEncoded[] | null | undefined
+  readonly owners?: UserCollectionFilterEncoded | null | undefined
+  readonly parent?: NullableTeamFilterEncoded | null | undefined
+  readonly private?: typeof BooleanComparator.Encoded | null | undefined
+  readonly releasePipelines?: ReleasePipelineCollectionFilterEncoded | null | undefined
+  readonly restrictedBy?: NullableTeamFilterEncoded | null | undefined
+  readonly retiredAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
+  readonly users?: UserCollectionFilterEncoded | null | undefined
+  readonly visibility?: typeof TeamVisibilityComparator.Encoded | null | undefined
+}
+
+/** User filtering options. */
+export const UserCollectionFilter: Schema.Codec<UserCollectionFilter, UserCollectionFilterEncoded> = Schema.Struct({
+  active: Schema.optional(Schema.NullOr(BooleanComparator)),
+  admin: Schema.optional(Schema.NullOr(BooleanComparator)),
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => UserCollectionFilter)))),
+  app: Schema.optional(Schema.NullOr(BooleanComparator)),
+  assignedIssues: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
+  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
+  displayName: Schema.optional(Schema.NullOr(StringComparator)),
+  email: Schema.optional(Schema.NullOr(StringComparator)),
+  every: Schema.optional(Schema.NullOr(Schema.suspend(() => UserFilter))),
+  id: Schema.optional(Schema.NullOr(IDComparator)),
+  invited: Schema.optional(Schema.NullOr(BooleanComparator)),
+  isInvited: Schema.optional(Schema.NullOr(BooleanComparator)),
+  isMe: Schema.optional(Schema.NullOr(BooleanComparator)),
+  length: Schema.optional(Schema.NullOr(NumberComparator)),
+  name: Schema.optional(Schema.NullOr(StringComparator)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => UserCollectionFilter)))),
+  owner: Schema.optional(Schema.NullOr(BooleanComparator)),
+  some: Schema.optional(Schema.NullOr(Schema.suspend(() => UserFilter))),
+  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
+})
+export interface UserCollectionFilter {
+  /** Comparator for the user's activity status. */
+  readonly active?: BooleanComparator | null | undefined
+  /** Comparator for the user's admin status. */
+  readonly admin?: BooleanComparator | null | undefined
+  /** Compound filters, all of which need to be matched by the user. */
+  readonly and?: readonly UserCollectionFilter[] | null | undefined
+  /** Comparator for the user's app status. */
+  readonly app?: BooleanComparator | null | undefined
+  /** Filters that the users assigned issues must satisfy. */
+  readonly assignedIssues?: IssueCollectionFilter | null | undefined
+  /** Comparator for the created at date. */
+  readonly createdAt?: DateComparator | null | undefined
+  /** Comparator for the user's display name. */
+  readonly displayName?: StringComparator | null | undefined
+  /** Comparator for the user's email. */
+  readonly email?: StringComparator | null | undefined
+  /** Filters that needs to be matched by all users. */
+  readonly every?: UserFilter | null | undefined
+  /** Comparator for the identifier. */
+  readonly id?: IDComparator | null | undefined
+  /** Comparator for the user's invited status. */
+  readonly invited?: BooleanComparator | null | undefined
+  /** Comparator for the user's invited status. */
+  readonly isInvited?: BooleanComparator | null | undefined
+  /** Filter based on the currently authenticated user. Set to true to filter for the authenticated user, false for any other user. */
+  readonly isMe?: BooleanComparator | null | undefined
+  /** Comparator for the collection length. */
+  readonly length?: NumberComparator | null | undefined
+  /** Comparator for the user's name. */
+  readonly name?: StringComparator | null | undefined
+  /** Compound filters, one of which need to be matched by the user. */
+  readonly or?: readonly UserCollectionFilter[] | null | undefined
+  /** Comparator for the user's owner status. */
+  readonly owner?: BooleanComparator | null | undefined
+  /** Filters that needs to be matched by some users. */
+  readonly some?: UserFilter | null | undefined
+  /** Comparator for the updated at date. */
+  readonly updatedAt?: DateComparator | null | undefined
+}
+export interface UserCollectionFilterEncoded {
+  readonly active?: typeof BooleanComparator.Encoded | null | undefined
+  readonly admin?: typeof BooleanComparator.Encoded | null | undefined
+  readonly and?: readonly UserCollectionFilterEncoded[] | null | undefined
+  readonly app?: typeof BooleanComparator.Encoded | null | undefined
+  readonly assignedIssues?: IssueCollectionFilterEncoded | null | undefined
+  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
+  readonly displayName?: typeof StringComparator.Encoded | null | undefined
+  readonly email?: typeof StringComparator.Encoded | null | undefined
+  readonly every?: UserFilterEncoded | null | undefined
+  readonly id?: typeof IDComparator.Encoded | null | undefined
+  readonly invited?: typeof BooleanComparator.Encoded | null | undefined
+  readonly isInvited?: typeof BooleanComparator.Encoded | null | undefined
+  readonly isMe?: typeof BooleanComparator.Encoded | null | undefined
+  readonly length?: typeof NumberComparator.Encoded | null | undefined
+  readonly name?: typeof StringComparator.Encoded | null | undefined
+  readonly or?: readonly UserCollectionFilterEncoded[] | null | undefined
+  readonly owner?: typeof BooleanComparator.Encoded | null | undefined
+  readonly some?: UserFilterEncoded | null | undefined
+  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
+}
+
+/** Release pipeline collection filtering options. */
+export const ReleasePipelineCollectionFilter: Schema.Codec<ReleasePipelineCollectionFilter, ReleasePipelineCollectionFilterEncoded> = Schema.Struct({
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ReleasePipelineCollectionFilter)))),
+  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
+  every: Schema.optional(Schema.NullOr(Schema.suspend(() => ReleasePipelineFilter))),
+  id: Schema.optional(Schema.NullOr(IDComparator)),
+  isProduction: Schema.optional(Schema.NullOr(BooleanComparator)),
+  length: Schema.optional(Schema.NullOr(NumberComparator)),
+  name: Schema.optional(Schema.NullOr(StringComparator)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ReleasePipelineCollectionFilter)))),
+  some: Schema.optional(Schema.NullOr(Schema.suspend(() => ReleasePipelineFilter))),
+  teams: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamCollectionFilter))),
+  type: Schema.optional(Schema.NullOr(ReleasePipelineTypeComparator)),
+  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
+})
+export interface ReleasePipelineCollectionFilter {
+  /** Compound filters, all of which need to be matched by the release pipeline. */
+  readonly and?: readonly ReleasePipelineCollectionFilter[] | null | undefined
+  /** Comparator for the created at date. */
+  readonly createdAt?: DateComparator | null | undefined
+  /** Filters that needs to be matched by all release pipelines. */
+  readonly every?: ReleasePipelineFilter | null | undefined
+  /** Comparator for the identifier. */
+  readonly id?: IDComparator | null | undefined
+  /** Comparator for the pipeline production flag. */
+  readonly isProduction?: BooleanComparator | null | undefined
+  /** Comparator for the collection length. */
+  readonly length?: NumberComparator | null | undefined
+  /** Comparator for the pipeline name. */
+  readonly name?: StringComparator | null | undefined
+  /** Compound filters, one of which need to be matched by the release pipeline. */
+  readonly or?: readonly ReleasePipelineCollectionFilter[] | null | undefined
+  /** Filters that needs to be matched by some release pipelines. */
+  readonly some?: ReleasePipelineFilter | null | undefined
+  /** Filters that the release pipeline's teams must satisfy. */
+  readonly teams?: TeamCollectionFilter | null | undefined
+  /** Comparator for the pipeline type. */
+  readonly type?: ReleasePipelineTypeComparator | null | undefined
+  /** Comparator for the updated at date. */
+  readonly updatedAt?: DateComparator | null | undefined
+}
+export interface ReleasePipelineCollectionFilterEncoded {
+  readonly and?: readonly ReleasePipelineCollectionFilterEncoded[] | null | undefined
+  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
+  readonly every?: ReleasePipelineFilterEncoded | null | undefined
+  readonly id?: typeof IDComparator.Encoded | null | undefined
+  readonly isProduction?: typeof BooleanComparator.Encoded | null | undefined
+  readonly length?: typeof NumberComparator.Encoded | null | undefined
+  readonly name?: typeof StringComparator.Encoded | null | undefined
+  readonly or?: readonly ReleasePipelineCollectionFilterEncoded[] | null | undefined
+  readonly some?: ReleasePipelineFilterEncoded | null | undefined
+  readonly teams?: TeamCollectionFilterEncoded | null | undefined
+  readonly type?: typeof ReleasePipelineTypeComparator.Encoded | null | undefined
+  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
+}
+
+/** Release pipeline filtering options. */
+export const ReleasePipelineFilter: Schema.Codec<ReleasePipelineFilter, ReleasePipelineFilterEncoded> = Schema.Struct({
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ReleasePipelineFilter)))),
+  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
+  id: Schema.optional(Schema.NullOr(IDComparator)),
+  isProduction: Schema.optional(Schema.NullOr(BooleanComparator)),
+  name: Schema.optional(Schema.NullOr(StringComparator)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ReleasePipelineFilter)))),
+  teams: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamCollectionFilter))),
+  type: Schema.optional(Schema.NullOr(ReleasePipelineTypeComparator)),
+  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
+})
+export interface ReleasePipelineFilter {
+  /** Compound filters, all of which need to be matched by the pipeline. */
+  readonly and?: readonly ReleasePipelineFilter[] | null | undefined
+  /** Comparator for the created at date. */
+  readonly createdAt?: DateComparator | null | undefined
+  /** Comparator for the identifier. */
+  readonly id?: IDComparator | null | undefined
+  /** Comparator for the pipeline production flag. */
+  readonly isProduction?: BooleanComparator | null | undefined
+  /** Comparator for the pipeline name. */
+  readonly name?: StringComparator | null | undefined
+  /** Compound filters, one of which need to be matched by the pipeline. */
+  readonly or?: readonly ReleasePipelineFilter[] | null | undefined
+  /** Filters that the release pipeline's teams must satisfy. */
+  readonly teams?: TeamCollectionFilter | null | undefined
+  /** Comparator for the pipeline type. */
+  readonly type?: ReleasePipelineTypeComparator | null | undefined
+  /** Comparator for the updated at date. */
+  readonly updatedAt?: DateComparator | null | undefined
+}
+export interface ReleasePipelineFilterEncoded {
+  readonly and?: readonly ReleasePipelineFilterEncoded[] | null | undefined
+  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
+  readonly id?: typeof IDComparator.Encoded | null | undefined
+  readonly isProduction?: typeof BooleanComparator.Encoded | null | undefined
+  readonly name?: typeof StringComparator.Encoded | null | undefined
+  readonly or?: readonly ReleasePipelineFilterEncoded[] | null | undefined
+  readonly teams?: TeamCollectionFilterEncoded | null | undefined
+  readonly type?: typeof ReleasePipelineTypeComparator.Encoded | null | undefined
   readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
 }
 
@@ -5264,6 +5001,294 @@ export interface CustomerNeedFilterEncoded {
   readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
 }
 
+/** Issue filtering options. */
+export const IssueFilter: Schema.Codec<IssueFilter, IssueFilterEncoded> = Schema.Struct({
+  accumulatedStateUpdatedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  activity: Schema.optional(Schema.NullOr(Schema.suspend(() => ActivityCollectionFilter))),
+  addedToCycleAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  addedToCyclePeriod: Schema.optional(Schema.NullOr(CyclePeriodComparator)),
+  ageTime: Schema.optional(Schema.NullOr(NullableDurationComparator)),
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => IssueFilter)))),
+  archivedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  assignee: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableUserFilter))),
+  attachments: Schema.optional(Schema.NullOr(Schema.suspend(() => AttachmentCollectionFilter))),
+  autoArchivedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  autoClosedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  canceledAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  children: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueCollectionFilter))),
+  comments: Schema.optional(Schema.NullOr(Schema.suspend(() => CommentCollectionFilter))),
+  completedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
+  creator: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableUserFilter))),
+  customerCount: Schema.optional(Schema.NullOr(NumberComparator)),
+  customerImportantCount: Schema.optional(Schema.NullOr(NumberComparator)),
+  cycle: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableCycleFilter))),
+  cycleTime: Schema.optional(Schema.NullOr(NullableDurationComparator)),
+  delegate: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableUserFilter))),
+  description: Schema.optional(Schema.NullOr(NullableStringComparator)),
+  dueDate: Schema.optional(Schema.NullOr(NullableTimelessDateComparator)),
+  estimate: Schema.optional(Schema.NullOr(EstimateComparator)),
+  hasActiveAgentSessions: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasBlockedByRelations: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasBlockingRelations: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasDismissedAgentSessions: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasDuplicateRelations: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasErroredAgentSessions: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasMergedAgentPullRequests: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasRelatedRelations: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasSharedUsers: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasSuggestedAssignees: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasSuggestedLabels: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasSuggestedProjects: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasSuggestedRelatedIssues: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasSuggestedSimilarIssues: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  hasSuggestedTeams: Schema.optional(Schema.NullOr(RelationExistsComparator)),
+  id: Schema.optional(Schema.NullOr(IssueIDComparator)),
+  labels: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueLabelCollectionFilter))),
+  lastAppliedTemplate: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTemplateFilter))),
+  leadTime: Schema.optional(Schema.NullOr(NullableDurationComparator)),
+  needs: Schema.optional(Schema.NullOr(Schema.suspend(() => CustomerNeedCollectionFilter))),
+  number: Schema.optional(Schema.NullOr(NumberComparator)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => IssueFilter)))),
+  parent: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableIssueFilter))),
+  priority: Schema.optional(Schema.NullOr(NullableNumberComparator)),
+  project: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableProjectFilter))),
+  projectMilestone: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableProjectMilestoneFilter))),
+  reactions: Schema.optional(Schema.NullOr(ReactionCollectionFilter)),
+  recurringIssueTemplate: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableTemplateFilter))),
+  releases: Schema.optional(Schema.NullOr(Schema.suspend(() => ReleaseCollectionFilter))),
+  searchableContent: Schema.optional(Schema.NullOr(ContentComparator)),
+  sharedWith: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
+  slaBreachesAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  slaStatus: Schema.optional(Schema.NullOr(SlaStatusComparator)),
+  snoozedBy: Schema.optional(Schema.NullOr(Schema.suspend(() => NullableUserFilter))),
+  snoozedUntilAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  sourceMetadata: Schema.optional(Schema.NullOr(SourceMetadataComparator)),
+  startedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  state: Schema.optional(Schema.NullOr(Schema.suspend(() => WorkflowStateFilter))),
+  subscribers: Schema.optional(Schema.NullOr(Schema.suspend(() => UserCollectionFilter))),
+  suggestions: Schema.optional(Schema.NullOr(Schema.suspend(() => IssueSuggestionCollectionFilter))),
+  team: Schema.optional(Schema.NullOr(Schema.suspend(() => TeamFilter))),
+  title: Schema.optional(Schema.NullOr(StringComparator)),
+  triageTime: Schema.optional(Schema.NullOr(NullableDurationComparator)),
+  triagedAt: Schema.optional(Schema.NullOr(NullableDateComparator)),
+  updatedAt: Schema.optional(Schema.NullOr(DateComparator))
+})
+export interface IssueFilter {
+  /** [Internal] Comparator for the issue's accumulatedStateUpdatedAt date. */
+  readonly accumulatedStateUpdatedAt?: NullableDateComparator | null | undefined
+  /** Filters that the issue's activities must satisfy. */
+  readonly activity?: ActivityCollectionFilter | null | undefined
+  /** Comparator for the issues added to cycle at date. */
+  readonly addedToCycleAt?: NullableDateComparator | null | undefined
+  /** Comparator for the period when issue was added to a cycle. */
+  readonly addedToCyclePeriod?: CyclePeriodComparator | null | undefined
+  /** [Internal] Age (created -> now) comparator, defined if the issue is still open. */
+  readonly ageTime?: NullableDurationComparator | null | undefined
+  /** Compound filters, all of which need to be matched by the issue. */
+  readonly and?: readonly IssueFilter[] | null | undefined
+  /** Comparator for the issues archived at date. */
+  readonly archivedAt?: NullableDateComparator | null | undefined
+  /** Filters that the issues assignee must satisfy. */
+  readonly assignee?: NullableUserFilter | null | undefined
+  /** Filters that the issues attachments must satisfy. */
+  readonly attachments?: AttachmentCollectionFilter | null | undefined
+  /** Comparator for the issues auto archived at date. */
+  readonly autoArchivedAt?: NullableDateComparator | null | undefined
+  /** Comparator for the issues auto closed at date. */
+  readonly autoClosedAt?: NullableDateComparator | null | undefined
+  /** Comparator for the issues canceled at date. */
+  readonly canceledAt?: NullableDateComparator | null | undefined
+  /** Filters that the child issues must satisfy. */
+  readonly children?: IssueCollectionFilter | null | undefined
+  /** Filters that the issues comments must satisfy. */
+  readonly comments?: CommentCollectionFilter | null | undefined
+  /** Comparator for the issues completed at date. */
+  readonly completedAt?: NullableDateComparator | null | undefined
+  /** Comparator for the created at date. */
+  readonly createdAt?: DateComparator | null | undefined
+  /** Filters that the issues creator must satisfy. */
+  readonly creator?: NullableUserFilter | null | undefined
+  /** Count of customers */
+  readonly customerCount?: NumberComparator | null | undefined
+  /** Count of important customers */
+  readonly customerImportantCount?: NumberComparator | null | undefined
+  /** Filters that the issues cycle must satisfy. */
+  readonly cycle?: NullableCycleFilter | null | undefined
+  /** [Internal] Cycle time (started -> completed) comparator. */
+  readonly cycleTime?: NullableDurationComparator | null | undefined
+  /** Filters that the issue's delegated agent must satisfy. */
+  readonly delegate?: NullableUserFilter | null | undefined
+  /** Comparator for the issues description. */
+  readonly description?: NullableStringComparator | null | undefined
+  /** Comparator for the issues due date. */
+  readonly dueDate?: NullableTimelessDateComparator | null | undefined
+  /** Comparator for the issues estimate. */
+  readonly estimate?: EstimateComparator | null | undefined
+  /** [Internal] Comparator for filtering issues bucketed as having active agent sessions, no closed agent pull requests, and no merged agent pull requests. */
+  readonly hasActiveAgentSessions?: RelationExistsComparator | null | undefined
+  /** Comparator for filtering issues which are blocked. */
+  readonly hasBlockedByRelations?: RelationExistsComparator | null | undefined
+  /** Comparator for filtering issues which are blocking. */
+  readonly hasBlockingRelations?: RelationExistsComparator | null | undefined
+  /** [Internal] Comparator for filtering issues bucketed as having all agent sessions dismissed or closed, and no merged agent pull requests. */
+  readonly hasDismissedAgentSessions?: RelationExistsComparator | null | undefined
+  /** Comparator for filtering issues which are duplicates. */
+  readonly hasDuplicateRelations?: RelationExistsComparator | null | undefined
+  /** [Internal] Comparator for filtering issues bucketed as having an errored agent session, no active sessions, and no merged agent pull requests. */
+  readonly hasErroredAgentSessions?: RelationExistsComparator | null | undefined
+  /** [Internal] Comparator for filtering issues which have agent-session-linked pull requests that were merged. */
+  readonly hasMergedAgentPullRequests?: RelationExistsComparator | null | undefined
+  /** Comparator for filtering issues with relations. */
+  readonly hasRelatedRelations?: RelationExistsComparator | null | undefined
+  /** Comparator for filtering issues which have been shared with users outside of the team. */
+  readonly hasSharedUsers?: RelationExistsComparator | null | undefined
+  /** [Internal] Comparator for filtering issues which have suggested assignees. */
+  readonly hasSuggestedAssignees?: RelationExistsComparator | null | undefined
+  /** [Internal] Comparator for filtering issues which have suggested labels. */
+  readonly hasSuggestedLabels?: RelationExistsComparator | null | undefined
+  /** [Internal] Comparator for filtering issues which have suggested projects. */
+  readonly hasSuggestedProjects?: RelationExistsComparator | null | undefined
+  /** [Internal] Comparator for filtering issues which have suggested related issues. */
+  readonly hasSuggestedRelatedIssues?: RelationExistsComparator | null | undefined
+  /** [Internal] Comparator for filtering issues which have suggested similar issues. */
+  readonly hasSuggestedSimilarIssues?: RelationExistsComparator | null | undefined
+  /** [Internal] Comparator for filtering issues which have suggested teams. */
+  readonly hasSuggestedTeams?: RelationExistsComparator | null | undefined
+  /** Comparator for the identifier. */
+  readonly id?: IssueIDComparator | null | undefined
+  /** Filters that issue labels must satisfy. */
+  readonly labels?: IssueLabelCollectionFilter | null | undefined
+  /** Filters that the last applied template must satisfy. */
+  readonly lastAppliedTemplate?: NullableTemplateFilter | null | undefined
+  /** [Internal] Lead time (created -> completed) comparator. */
+  readonly leadTime?: NullableDurationComparator | null | undefined
+  /** Filters that the issue's customer needs must satisfy. */
+  readonly needs?: CustomerNeedCollectionFilter | null | undefined
+  /** Comparator for the issues number. */
+  readonly number?: NumberComparator | null | undefined
+  /** Compound filters, one of which need to be matched by the issue. */
+  readonly or?: readonly IssueFilter[] | null | undefined
+  /** Filters that the issue parent must satisfy. */
+  readonly parent?: NullableIssueFilter | null | undefined
+  /** Comparator for the issues priority. 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low. */
+  readonly priority?: NullableNumberComparator | null | undefined
+  /** Filters that the issues project must satisfy. */
+  readonly project?: NullableProjectFilter | null | undefined
+  /** Filters that the issues project milestone must satisfy. */
+  readonly projectMilestone?: NullableProjectMilestoneFilter | null | undefined
+  /** Filters that the issues reactions must satisfy. */
+  readonly reactions?: ReactionCollectionFilter | null | undefined
+  /** [ALPHA] Filters that the recurring issue template must satisfy. */
+  readonly recurringIssueTemplate?: NullableTemplateFilter | null | undefined
+  /** Filters that the issue's releases must satisfy. */
+  readonly releases?: ReleaseCollectionFilter | null | undefined
+  /** [Internal] Comparator for the issues content. */
+  readonly searchableContent?: ContentComparator | null | undefined
+  /** Filters that users the issue has been shared with must satisfy. */
+  readonly sharedWith?: UserCollectionFilter | null | undefined
+  /** Comparator for the issue's SLA breach date. */
+  readonly slaBreachesAt?: NullableDateComparator | null | undefined
+  /** Comparator for the issues sla status. */
+  readonly slaStatus?: SlaStatusComparator | null | undefined
+  /** Filters that the issues snoozer must satisfy. */
+  readonly snoozedBy?: NullableUserFilter | null | undefined
+  /** Comparator for the issues snoozed until date. */
+  readonly snoozedUntilAt?: NullableDateComparator | null | undefined
+  /** Filters that the source must satisfy. */
+  readonly sourceMetadata?: SourceMetadataComparator | null | undefined
+  /** Comparator for the issues started at date. */
+  readonly startedAt?: NullableDateComparator | null | undefined
+  /** Filters that the issues state must satisfy. */
+  readonly state?: WorkflowStateFilter | null | undefined
+  /** Filters that issue subscribers must satisfy. */
+  readonly subscribers?: UserCollectionFilter | null | undefined
+  /** [Internal] Filters that the issue's suggestions must satisfy. */
+  readonly suggestions?: IssueSuggestionCollectionFilter | null | undefined
+  /** Filters that the issues team must satisfy. */
+  readonly team?: TeamFilter | null | undefined
+  /** Comparator for the issues title. */
+  readonly title?: StringComparator | null | undefined
+  /** [Internal] Triage time (entered triaged -> triaged) comparator. */
+  readonly triageTime?: NullableDurationComparator | null | undefined
+  /** Comparator for the issues triaged at date. */
+  readonly triagedAt?: NullableDateComparator | null | undefined
+  /** Comparator for the updated at date. */
+  readonly updatedAt?: DateComparator | null | undefined
+}
+export interface IssueFilterEncoded {
+  readonly accumulatedStateUpdatedAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly activity?: ActivityCollectionFilterEncoded | null | undefined
+  readonly addedToCycleAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly addedToCyclePeriod?: typeof CyclePeriodComparator.Encoded | null | undefined
+  readonly ageTime?: typeof NullableDurationComparator.Encoded | null | undefined
+  readonly and?: readonly IssueFilterEncoded[] | null | undefined
+  readonly archivedAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly assignee?: NullableUserFilterEncoded | null | undefined
+  readonly attachments?: AttachmentCollectionFilterEncoded | null | undefined
+  readonly autoArchivedAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly autoClosedAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly canceledAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly children?: IssueCollectionFilterEncoded | null | undefined
+  readonly comments?: CommentCollectionFilterEncoded | null | undefined
+  readonly completedAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
+  readonly creator?: NullableUserFilterEncoded | null | undefined
+  readonly customerCount?: typeof NumberComparator.Encoded | null | undefined
+  readonly customerImportantCount?: typeof NumberComparator.Encoded | null | undefined
+  readonly cycle?: NullableCycleFilterEncoded | null | undefined
+  readonly cycleTime?: typeof NullableDurationComparator.Encoded | null | undefined
+  readonly delegate?: NullableUserFilterEncoded | null | undefined
+  readonly description?: typeof NullableStringComparator.Encoded | null | undefined
+  readonly dueDate?: typeof NullableTimelessDateComparator.Encoded | null | undefined
+  readonly estimate?: typeof EstimateComparator.Encoded | null | undefined
+  readonly hasActiveAgentSessions?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasBlockedByRelations?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasBlockingRelations?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasDismissedAgentSessions?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasDuplicateRelations?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasErroredAgentSessions?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasMergedAgentPullRequests?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasRelatedRelations?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasSharedUsers?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasSuggestedAssignees?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasSuggestedLabels?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasSuggestedProjects?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasSuggestedRelatedIssues?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasSuggestedSimilarIssues?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly hasSuggestedTeams?: typeof RelationExistsComparator.Encoded | null | undefined
+  readonly id?: typeof IssueIDComparator.Encoded | null | undefined
+  readonly labels?: IssueLabelCollectionFilterEncoded | null | undefined
+  readonly lastAppliedTemplate?: NullableTemplateFilterEncoded | null | undefined
+  readonly leadTime?: typeof NullableDurationComparator.Encoded | null | undefined
+  readonly needs?: CustomerNeedCollectionFilterEncoded | null | undefined
+  readonly number?: typeof NumberComparator.Encoded | null | undefined
+  readonly or?: readonly IssueFilterEncoded[] | null | undefined
+  readonly parent?: NullableIssueFilterEncoded | null | undefined
+  readonly priority?: typeof NullableNumberComparator.Encoded | null | undefined
+  readonly project?: NullableProjectFilterEncoded | null | undefined
+  readonly projectMilestone?: NullableProjectMilestoneFilterEncoded | null | undefined
+  readonly reactions?: ReactionCollectionFilterEncoded | null | undefined
+  readonly recurringIssueTemplate?: NullableTemplateFilterEncoded | null | undefined
+  readonly releases?: ReleaseCollectionFilterEncoded | null | undefined
+  readonly searchableContent?: typeof ContentComparator.Encoded | null | undefined
+  readonly sharedWith?: UserCollectionFilterEncoded | null | undefined
+  readonly slaBreachesAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly slaStatus?: typeof SlaStatusComparator.Encoded | null | undefined
+  readonly snoozedBy?: NullableUserFilterEncoded | null | undefined
+  readonly snoozedUntilAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly sourceMetadata?: typeof SourceMetadataComparator.Encoded | null | undefined
+  readonly startedAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly state?: WorkflowStateFilterEncoded | null | undefined
+  readonly subscribers?: UserCollectionFilterEncoded | null | undefined
+  readonly suggestions?: IssueSuggestionCollectionFilterEncoded | null | undefined
+  readonly team?: TeamFilterEncoded | null | undefined
+  readonly title?: typeof StringComparator.Encoded | null | undefined
+  readonly triageTime?: typeof NullableDurationComparator.Encoded | null | undefined
+  readonly triagedAt?: typeof NullableDateComparator.Encoded | null | undefined
+  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
+}
+
 /** Comment filtering options. */
 export const CommentFilter: Schema.Codec<CommentFilter, CommentFilterEncoded> = Schema.Struct({
   and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => CommentFilter)))),
@@ -5335,6 +5360,205 @@ export interface CommentFilterEncoded {
   readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
   readonly user?: UserFilterEncoded | null | undefined
 }
+
+/** Input for creating a new document. */
+export const DocumentCreateInput = Schema.Struct({
+  /** The color of the icon. */
+  color: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The document content as markdown. */
+  content: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] Related cycle for the document. */
+  cycleId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The icon of the document. */
+  icon: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifier in UUID v4 format. If none is provided, the backend will generate one. */
+  id: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] Related initiative for the document. Can be a UUID or initiative identifier (e.g., 'I-12'). */
+  initiativeId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Related issue for the document. Can be a UUID or issue identifier (e.g., 'LIN-123'). */
+  issueId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The ID of the last template applied to the document. */
+  lastAppliedTemplateId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The owner of the document. Set to null to create a document without an owner. */
+  ownerId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The parent document of the sub-document. The container of the document must match the container of the parent document. */
+  parentDocumentId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Related project for the document. Can be a UUID or project identifier (e.g., 'P-LIN-123'). */
+  projectId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Related release for the document. */
+  releaseId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The resource folder containing the document. */
+  resourceFolderId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The order of the item in the resources list. */
+  sortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** [Internal] The sort order of the sub-document among its siblings. Defaults to the last position. Requires `parentDocumentId`. */
+  subDocumentSortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** [INTERNAL] The identifiers of the users subscribing to this document. */
+  subscriberIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** [Internal] Related team for the document. */
+  teamId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The title of the document. */
+  title: Schema.String
+})
+export interface DocumentCreateInput extends Schema.Struct.Type<typeof DocumentCreateInput.fields> {}
+
+/** Input for updating an existing document. */
+export const DocumentUpdateInput = Schema.Struct({
+  /** The color of the icon. */
+  color: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The document content as markdown. */
+  content: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] Related cycle for the document. */
+  cycleId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The time at which the document was hidden. Set to null to unhide. */
+  hiddenAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** The icon of the document. */
+  icon: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] Related initiative for the document. Can be a UUID or initiative identifier (e.g., 'I-12'). */
+  initiativeId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Related issue for the document. Can be a UUID or issue identifier (e.g., 'LIN-123'). */
+  issueId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The ID of the last template applied to the document. */
+  lastAppliedTemplateId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The owner of the document. Set to null to clear. */
+  ownerId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The parent document of the sub-document. The document and its sub-documents move to the container of the parent document. Set to null to make the document a top-level document in its container. */
+  parentDocumentId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] Moves the document and its sub-documents into this user's personal space. Must be the acting user. */
+  personalUserId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Related project for the document. Can be a UUID or project identifier (e.g., 'P-LIN-123'). */
+  projectId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Related release for the document. */
+  releaseId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The resource folder containing the document. */
+  resourceFolderId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The order of the item in the resources list. */
+  sortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** [Internal] The sort order of the sub-document among its siblings. */
+  subDocumentSortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** [INTERNAL] The identifiers of the users subscribing to this document. */
+  subscriberIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** [Internal] Related team for the document. */
+  teamId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The title of the document. */
+  title: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Whether the document has been trashed. Set to true to trash, or null to restore from trash. */
+  trashed: Schema.optional(Schema.NullOr(Schema.Boolean))
+})
+export interface DocumentUpdateInput extends Schema.Struct.Type<typeof DocumentUpdateInput.fields> {}
+
+/** Input for creating a new issue. At minimum, a team must be specified. A title is required unless a template is provided. All other fields are optional and will use defaults from the team or template if not specified. */
+export const IssueCreateInput = Schema.Struct({
+  /** The identifier of the user to assign the issue to. */
+  assigneeId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The time at which the issue was completed (e.g. if importing from another system). Must be a time in the past and after createdAt. Cannot be provided with an incompatible workflow state. */
+  completedAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** Create issue as a user with the provided name. This option is only available to OAuth applications creating issues in `actor=app` mode. */
+  createAsUser: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The time at which the issue was created (e.g. if importing from another system). Must be a time in the past. If none is provided, the backend will generate the time as now. */
+  createdAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** The cycle associated with the issue. */
+  cycleId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifier of the agent user to delegate the issue to. */
+  delegateId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The issue description in markdown format. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The issue description as a Prosemirror document. */
+  descriptionData: Schema.optional(Schema.NullOr(JSON)),
+  /** Provide an external user avatar URL. Can only be used in conjunction with the `createAsUser` options. This option is only available to OAuth applications creating comments in `actor=app` mode. */
+  displayIconUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The date at which the issue is due. */
+  dueDate: Schema.optional(Schema.NullOr(TimelessDate)),
+  /** The estimated complexity of the issue. */
+  estimate: Schema.optional(Schema.NullOr(Int)),
+  /** The identifier in UUID v4 format. If none is provided, the backend will generate one. */
+  id: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] Whether this issue should inherit shared access from its parent issue. Set to false to opt out of automatic shared access inheritance when creating a sub-issue. */
+  inheritsSharedAccess: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** The identifiers of the issue labels associated with this ticket. */
+  labelIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** The ID of the last template applied to the issue. */
+  lastAppliedTemplateId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifier of the parent issue. Can be a UUID or issue identifier (e.g., 'LIN-123'). */
+  parentId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Whether the passed sort order should be preserved. */
+  preserveSortOrderOnCreate: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** The priority of the issue. 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low. */
+  priority: Schema.optional(Schema.NullOr(Int)),
+  /** The position of the issue related to other issues, when ordered by priority. */
+  prioritySortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The project associated with the issue. Can be a UUID or project identifier (e.g., 'P-LIN-123'). */
+  projectId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The project milestone associated with the issue. */
+  projectMilestoneId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The comment the issue is referencing. */
+  referenceCommentId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifiers of the releases to associate with this issue. */
+  releaseIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** [Internal] The time at which an issue will be considered in breach of SLA. */
+  slaBreachesAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** [Internal] The time at which the issue's SLA was started. */
+  slaStartedAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** The SLA day count type for the issue. Whether SLA should be business days only or calendar days (default). */
+  slaType: Schema.optional(Schema.NullOr(SLADayCountType)),
+  /** The position of the issue related to other issues. */
+  sortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The comment the issue is created from. */
+  sourceCommentId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The pull request comment the issue is created from. */
+  sourcePullRequestCommentId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The team state of the issue. */
+  stateId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The position of the issue in parent's sub-issue list. */
+  subIssueSortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The identifiers of the users subscribing to this ticket. */
+  subscriberIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** The identifier of the team associated with the issue. */
+  teamId: Schema.String,
+  /** The identifier of a template the issue should be created from. If other values are provided in the input, they will override template values. */
+  templateId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The title of the issue. */
+  title: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Whether to use the default template for the team. When set to true, the default template of this team based on user's membership will be applied. */
+  useDefaultTemplate: Schema.optional(Schema.NullOr(Schema.Boolean))
+})
+export interface IssueCreateInput extends Schema.Struct.Type<typeof IssueCreateInput.fields> {}
+
+/** Input for creating a new label. A name is required. If no team is specified, the label is created as a workspace-level label available to all teams. */
+export const IssueLabelCreateInput = Schema.Struct({
+  /** The color of the label. */
+  color: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The description of the label. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The selection mode of the label group. Defaults to singleSelect for groups and null for regular labels. */
+  groupType: Schema.optional(Schema.NullOr(LabelGroupType)),
+  /** The identifier in UUID v4 format. If none is provided, the backend will generate one. */
+  id: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Whether the label is a group. */
+  isGroup: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** The name of the label. */
+  name: Schema.String,
+  /** The identifier of the parent label. */
+  parentId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The time at which the label was retired. Set to null to restore a retired label. */
+  retiredAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** The team associated with the label. If not given, the label will be associated with the entire workspace. */
+  teamId: Schema.optional(Schema.NullOr(Schema.String))
+})
+export interface IssueLabelCreateInput extends Schema.Struct.Type<typeof IssueLabelCreateInput.fields> {}
+
+/** Input for creating a new issue relation between two issues. Both the source issue and related issue must be specified along with the relationship type. */
+export const IssueRelationCreateInput = Schema.Struct({
+  /** The identifier in UUID v4 format. If none is provided, the backend will generate one. */
+  id: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifier of the issue that is related to another issue. Can be a UUID or issue identifier (e.g., 'LIN-123'). */
+  issueId: Schema.String,
+  /** The identifier of the related issue. Can be a UUID or issue identifier (e.g., 'LIN-123'). */
+  relatedIssueId: Schema.String,
+  /** The type of relation of the issue to the related issue. */
+  type: IssueRelationType
+})
+export interface IssueRelationCreateInput extends Schema.Struct.Type<typeof IssueRelationCreateInput.fields> {}
 
 /** Input for updating an existing issue. All fields are optional; only provided fields will be updated. Setting a field to null (where supported) will clear the value. */
 export const IssueUpdateInput = Schema.Struct({
@@ -5408,6 +5632,126 @@ export const IssueUpdateInput = Schema.Struct({
   trusted: Schema.optional(Schema.NullOr(Schema.Boolean))
 })
 export interface IssueUpdateInput extends Schema.Struct.Type<typeof IssueUpdateInput.fields> {}
+
+/** Input for creating a new project. A name and at least one team are required. All other fields are optional and will use defaults if not specified. */
+export const ProjectCreateInput = Schema.Struct({
+  /** The color of the project. */
+  color: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The project content as markdown. */
+  content: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The ID of the issue that was converted into this project. */
+  convertedFromIssueId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The description for the project. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The icon of the project. */
+  icon: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifier in UUID v4 format. If none is provided, the backend will generate one. */
+  id: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifiers of the project labels associated with this project. */
+  labelIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** The ID of the last template applied to the project. */
+  lastAppliedTemplateId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifier of the project lead. */
+  leadId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The identifier of the team that leads the project. */
+  leadTeamId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifiers of the members of this project. */
+  memberIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** The name of the project. */
+  name: Schema.String,
+  /** The priority of the project. 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low. */
+  priority: Schema.optional(Schema.NullOr(Int)),
+  /** The sort order for the project within shared views, when ordered by priority. */
+  prioritySortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The sort order for the project within shared views. */
+  sortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The planned start date of the project. */
+  startDate: Schema.optional(Schema.NullOr(TimelessDate)),
+  /** The resolution of the project's start date. */
+  startDateResolution: Schema.optional(Schema.NullOr(DateResolutionType)),
+  /** The ID of the project status. */
+  statusId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The planned target date of the project. */
+  targetDate: Schema.optional(Schema.NullOr(TimelessDate)),
+  /** The resolution of the project's estimated completion date. */
+  targetDateResolution: Schema.optional(Schema.NullOr(DateResolutionType)),
+  /** The identifiers of the teams this project is associated with. */
+  teamIds: Schema.Array(Schema.String),
+  /** The ID of a project template to apply when creating the project. Overrides useDefaultTemplate if both are provided. */
+  templateId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** When set to true, the default project template of the first team provided will be applied. If templateId is provided, this will be ignored. */
+  useDefaultTemplate: Schema.optional(Schema.NullOr(Schema.Boolean))
+})
+export interface ProjectCreateInput extends Schema.Struct.Type<typeof ProjectCreateInput.fields> {}
+
+/** Input for updating an existing project. All fields are optional; only provided fields will be updated. Setting a field to null (where supported) will clear the value. */
+export const ProjectUpdateInput = Schema.Struct({
+  /** The time at which the project was canceled. */
+  canceledAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** The color of the project. */
+  color: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The time at which the project was completed. */
+  completedAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** The project content as markdown. */
+  content: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The ID of the issue from which that project is created. */
+  convertedFromIssueId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The description for the project. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The resolution type for the update reminder frequency (e.g., weekly, biweekly). */
+  frequencyResolution: Schema.optional(Schema.NullOr(FrequencyResolutionType)),
+  /** The icon of the project. */
+  icon: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifiers of the project labels associated with this project. */
+  labelIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** The ID of the last template applied to the project. */
+  lastAppliedTemplateId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifier of the project lead. */
+  leadId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The identifier of the team that leads the project. */
+  leadTeamId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifiers of the members of this project. */
+  memberIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** The name of the project. */
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The priority of the project. 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low. */
+  priority: Schema.optional(Schema.NullOr(Int)),
+  /** The sort order for the project within shared views, when ordered by priority. */
+  prioritySortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The time until which project update reminders are paused. Set to null to resume reminders. */
+  projectUpdateRemindersPausedUntilAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** Whether to send new issue comment notifications to Slack. */
+  slackIssueComments: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** Whether to send issue status update notifications to Slack. */
+  slackIssueStatuses: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** Whether to send new issue notifications to Slack. */
+  slackNewIssue: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** The sort order for the project in shared views. */
+  sortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The planned start date of the project. */
+  startDate: Schema.optional(Schema.NullOr(TimelessDate)),
+  /** The resolution of the project's start date. */
+  startDateResolution: Schema.optional(Schema.NullOr(DateResolutionType)),
+  /** The ID of the project status. */
+  statusId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The planned target date of the project. */
+  targetDate: Schema.optional(Schema.NullOr(TimelessDate)),
+  /** The resolution of the project's estimated completion date. */
+  targetDateResolution: Schema.optional(Schema.NullOr(DateResolutionType)),
+  /** The identifiers of the teams this project is associated with. */
+  teamIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** Whether the project has been trashed. Set to true to trash, or null to restore. */
+  trashed: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** The frequency at which to prompt for project updates. When not set, reminders are inherited from workspace settings. */
+  updateReminderFrequency: Schema.optional(Schema.NullOr(Float)),
+  /** The n-weekly frequency at which to prompt for project updates. When not set, reminders are inherited from workspace settings. */
+  updateReminderFrequencyInWeeks: Schema.optional(Schema.NullOr(Float)),
+  /** The day of the week on which to prompt for project updates. */
+  updateRemindersDay: Schema.optional(Schema.NullOr(Day)),
+  /** The hour of the day (0-23) at which to prompt for project updates. */
+  updateRemindersHour: Schema.optional(Schema.NullOr(Int))
+})
+export interface ProjectUpdateInput extends Schema.Struct.Type<typeof ProjectUpdateInput.fields> {}
 
 /** Input for creating a new reaction. */
 export const ReactionCreateInput = Schema.Struct({

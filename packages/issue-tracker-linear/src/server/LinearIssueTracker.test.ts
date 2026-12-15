@@ -20,10 +20,11 @@ const user = (id: string, displayName: string) => ({
 const JULIUS = user("usr_julius", "julius");
 const THEO = user("usr_theo", "theo");
 
-const state = (name: string, type: string, position = 0) => ({
+const state = (name: string, type: string, position = 0, color = "#95a2b3") => ({
   id: `st_${name.toLowerCase().replaceAll(" ", "-")}`,
   name,
   type,
+  color,
   position,
 });
 
@@ -36,6 +37,9 @@ const issue = (
   number: Number(identifier.split("-")[1]),
   title: `Issue ${identifier}`,
   url: `https://linear.app/acme/issue/${identifier}`,
+  priority: 0,
+  dueDate: null,
+  estimate: null,
   description: "body",
   createdAt: "2026-07-01T00:00:00.000Z",
   updatedAt: "2026-07-02T00:00:00.000Z",
@@ -225,8 +229,22 @@ describe("LinearIssueTracker", () => {
       });
       expect(page.nextCursor).toBe("cur_2");
       expect(page.items.map((item) => [item.key, item.displayKey, item.state])).toEqual([
-        ["ENG-2", "ENG-2", { category: "closed", name: "Done", closeReason: "completed" }],
-        ["ENG-1", "ENG-1", { category: "open", name: "In Progress" }],
+        [
+          "ENG-2",
+          "ENG-2",
+          {
+            category: "closed",
+            name: "Done",
+            type: "completed",
+            color: "#95a2b3",
+            closeReason: "completed",
+          },
+        ],
+        [
+          "ENG-1",
+          "ENG-1",
+          { category: "open", name: "In Progress", type: "started", color: "#95a2b3" },
+        ],
       ]);
       // A listing carries no comment totals, whatever the row's position.
       expect(page.items.map((item) => item.commentCount)).toEqual([0, 0]);
