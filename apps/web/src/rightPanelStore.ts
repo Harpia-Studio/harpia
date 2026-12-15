@@ -253,7 +253,11 @@ interface RightPanelStoreState {
     keepSource?: boolean,
   ) => void;
   openAttachment: (ref: ScopedThreadRef, attachment: ChatFileAttachment) => void;
-  openStudio: (ref: ScopedThreadRef, artifact: StudioArtifactReference) => void;
+  openStudio: (
+    ref: ScopedThreadRef,
+    artifact: StudioArtifactReference,
+    options?: { readonly replaceActiveSameDomain?: boolean },
+  ) => void;
   openPullRequest: (
     ref: ScopedThreadRef,
     target: {
@@ -1388,11 +1392,62 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             );
           }),
         ),
-      openStudio: (ref, artifact) =>
+      openStudio: (ref, artifact, options) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) =>
-            upsertSurface(current, studioSurface(artifact)),
-          ),
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const nextSurface = studioSurface(artifact);
+            const exactIdx = current.surfaces.findIndex((entry) => entry.id === nextSurface.id);
+            if (exactIdx >= 0) {
+              return {
+                ...current,
+                isOpen: true,
+                surfaces: current.surfaces.map((entry, idx) =>
+                  idx === exactIdx ? nextSurface : entry,
+                ),
+                activeSurfaceId: nextSurface.id,
+              };
+            }
+            const blankAttachmentId = artifact.domain === "db" ? "__blank_db__" : "__blank_ui__";
+            const blankIdx = current.surfaces.findIndex(
+              (entry) =>
+                entry.kind === "studio" &&
+                entry.artifact.manifestAttachmentId === blankAttachmentId,
+            );
+            if (blankIdx >= 0) {
+              return {
+                ...current,
+                isOpen: true,
+                surfaces: current.surfaces.map((entry, idx) =>
+                  idx === blankIdx ? nextSurface : entry,
+                ),
+                activeSurfaceId: nextSurface.id,
+              };
+            }
+            if (options?.replaceActiveSameDomain) {
+              const activeIdx = current.surfaces.findIndex(
+                (entry) =>
+                  entry.id === current.activeSurfaceId &&
+                  entry.kind === "studio" &&
+                  entry.artifact.domain === artifact.domain,
+              );
+              if (activeIdx >= 0) {
+                return {
+                  ...current,
+                  isOpen: true,
+                  surfaces: current.surfaces.map((entry, idx) =>
+                    idx === activeIdx ? nextSurface : entry,
+                  ),
+                  activeSurfaceId: nextSurface.id,
+                };
+              }
+            }
+            return {
+              ...current,
+              isOpen: true,
+              surfaces: [...current.surfaces, nextSurface],
+              activeSurfaceId: nextSurface.id,
+            };
+          }),
         ),
       openTerminal: (ref, terminalId) =>
         set((state) =>

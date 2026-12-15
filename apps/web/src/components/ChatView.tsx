@@ -1948,6 +1948,32 @@ export default function ChatView(props: ChatViewProps) {
     }
     return [...byId.values()].reverse();
   })();
+  const studioSyncThreadKeyRef = useRef<string | null>(null);
+  const seenStudioManifestsRef = useRef<Set<string>>(new Set());
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- live-opens/updates newly published UI or DB Studio artifacts in the Right Sidebar even when scrolled up past the virtualized timeline row
+  useEffect(() => {
+    if (!activeThreadRef || !activeThreadKey) return;
+    if (studioSyncThreadKeyRef.current !== activeThreadKey) {
+      studioSyncThreadKeyRef.current = activeThreadKey;
+      seenStudioManifestsRef.current = new Set(
+        sessionStudioArtifacts.map((a) => a.manifestAttachmentId),
+      );
+      return;
+    }
+    const newlyArrived = sessionStudioArtifacts.filter(
+      (a) => !seenStudioManifestsRef.current.has(a.manifestAttachmentId),
+    );
+    if (newlyArrived.length === 0) return;
+    for (const artifact of newlyArrived) {
+      seenStudioManifestsRef.current.add(artifact.manifestAttachmentId);
+    }
+    const latest = newlyArrived[0];
+    if (latest) {
+      useRightPanelStore
+        .getState()
+        .openStudio(activeThreadRef, latest, { replaceActiveSameDomain: true });
+    }
+  }, [activeThreadKey, activeThreadRef, sessionStudioArtifacts]);
   const readPromptHistory = createPromptHistoryReader({
     threadRef: isServerThread ? routeThreadDetailRef : null,
     entries: timelineEntries,

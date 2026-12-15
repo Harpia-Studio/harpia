@@ -2,14 +2,10 @@ import type { ScopedThreadRef } from "@harpia/contracts";
 import type { StudioArtifactReference } from "@harpia/shared/studioArtifact";
 import { T, useGT } from "gt-react";
 import { ArrowUpRightIcon, DatabaseIcon, LayersIcon } from "lucide-react";
-import { useEffect } from "react";
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 
 import { Badge } from "../ui/badge";
-
-// Remember which manifest attachments already auto-opened so scroll/remount never re-opens a closed panel.
-const autoOpenedManifestIds = new Set<string>();
 
 /**
  * Compact, sleek artifact launcher card inside the chat timeline.
@@ -32,14 +28,6 @@ export function StudioArtifactFrame(props: {
     if (!threadRef) return;
     useRightPanelStore.getState().openStudio(threadRef, artifact);
   };
-
-  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- auto-opens newly published studio artifacts in the Right Sidebar once per attachment
-  useEffect(() => {
-    if (!threadRef) return;
-    if (autoOpenedManifestIds.has(artifact.manifestAttachmentId)) return;
-    autoOpenedManifestIds.add(artifact.manifestAttachmentId);
-    useRightPanelStore.getState().openStudio(threadRef, artifact);
-  }, [threadRef, artifact]);
 
   const summary = artifact.summary;
   const metaParts: Array<string> = [

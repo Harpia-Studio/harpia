@@ -2,7 +2,7 @@ import type { EnvironmentId, StudioArtifactDocument, StudioDbManifest } from "@h
 import type { StudioArtifactReference } from "@harpia/shared/studioArtifact";
 import { T, useGT } from "gt-react";
 import { BotIcon, LayersIcon, MousePointer2Icon, PencilIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 
@@ -138,46 +138,73 @@ function StudioRightPanelContent(props: {
     disposition: "inline" as const,
   };
 
-  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
-  const assetUrl = useLongLivedAssetUrl(
-    !isBlank && loadedUrl === null ? props.environmentId : null,
-    resource,
-  );
-  if (!isBlank && loadedUrl === null && assetUrl._tag === "Success") {
-    setLoadedUrl(assetUrl.url);
+  const [fetchedUrlFor, setFetchedUrlFor] = useState<{
+    readonly attachmentId: string;
+    readonly url: string;
+  } | null>(null);
+  const needsUrl = !isBlank && fetchedUrlFor?.attachmentId !== props.artifact.manifestAttachmentId;
+  const assetUrl = useLongLivedAssetUrl(needsUrl ? props.environmentId : null, resource);
+  if (needsUrl && assetUrl._tag === "Success") {
+    setFetchedUrlFor({
+      attachmentId: props.artifact.manifestAttachmentId,
+      url: assetUrl.url,
+    });
   }
+  const activeUrl =
+    !isBlank && fetchedUrlFor?.attachmentId === props.artifact.manifestAttachmentId
+      ? fetchedUrlFor.url
+      : null;
 
   const [manifest, setManifest] = useState<StudioArtifactDocument | null>(() =>
     isBlankDb ? createBlankDbManifest(props.artifact) : null,
   );
   const [error, setError] = useState<string | null>(null);
+  const [isUpdating, setIsUpdating] = useState(false);
   const [dbTool, setDbTool] = useState<"interact" | "edit">(isBlankDb ? "edit" : "interact");
+  const lastLoadedAttachmentRef = useRef<string | null>(isBlankDb ? BLANK_DB_ATTACHMENT_ID : null);
 
-  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- fetches the signed JSON manifest attachment once over HTTP
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- fetches updated JSON manifest in background while keeping previous manifest mounted (zero flicker)
   useEffect(() => {
-    if (isBlank || !loadedUrl) return;
+    if (isBlankDb) {
+      if (lastLoadedAttachmentRef.current !== BLANK_DB_ATTACHMENT_ID) {
+        lastLoadedAttachmentRef.current = BLANK_DB_ATTACHMENT_ID;
+        setManifest(createBlankDbManifest(props.artifact));
+        setError(null);
+        setIsUpdating(false);
+      }
+      return;
+    }
+    if (isBlankUi || !activeUrl) return;
+    if (lastLoadedAttachmentRef.current === props.artifact.manifestAttachmentId) return;
     let cancelled = false;
-    void fetch(loadedUrl)
+    setIsUpdating(true);
+    void fetch(activeUrl)
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json() as Promise<StudioArtifactDocument>;
       })
       .then((data) => {
-        if (!cancelled) setManifest(data);
+        if (cancelled) return;
+        lastLoadedAttachmentRef.current = props.artifact.manifestAttachmentId;
+        setManifest(data);
+        setError(null);
+        setIsUpdating(false);
       })
       .catch((cause) => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+        if (cancelled) return;
+        setIsUpdating(false);
+        setError(cause instanceof Error ? cause.message : String(cause));
       });
     return () => {
       cancelled = true;
     };
-  }, [isBlank, loadedUrl]);
+  }, [isBlankDb, isBlankUi, activeUrl, props.artifact]);
 
   if (isBlankUi) {
     return <BlankUiStudioCanvas title={props.artifact.title} onSendMessage={props.onSendMessage} />;
   }
 
-  if (error || (!isBlank && loadedUrl === null && assetUrl._tag === "Failure")) {
+  if ((error || (!isBlank && activeUrl === null && assetUrl._tag === "Failure")) && !manifest) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
         <Badge variant="outline">
@@ -204,12 +231,19 @@ function StudioRightPanelContent(props: {
   }
 
   const shareButton = !isBlank ? (
-    <ShareToCollabButton
-      environmentId={props.environmentId}
-      domain={manifest.domain}
-      title={manifest.title}
-      manifestAttachmentId={props.artifact.manifestAttachmentId}
-    />
+    <div className="flex items-center gap-1.5">
+      {isUpdating ? (
+        <Badge variant="outline" size="sm">
+          <T>Updating...</T>
+        </Badge>
+      ) : null}
+      <ShareToCollabButton
+        environmentId={props.environmentId}
+        domain={manifest.domain}
+        title={manifest.title}
+        manifestAttachmentId={props.artifact.manifestAttachmentId}
+      />
+    </div>
   ) : null;
 
   if (manifest.domain === "ui") {
@@ -302,7 +336,6 @@ export function StudioRightPanel(props: {
 }) {
   return (
     <StudioRightPanelContent
-      key={props.artifact.manifestAttachmentId}
       environmentId={props.environmentId}
       artifact={props.artifact}
       onSendMessage={props.onSendMessage}

@@ -273,7 +273,7 @@ export function RightPanelSurfaceContent(props: {
     case "studio":
       return (
         <StudioRightPanel
-          key={surface.artifact.manifestAttachmentId}
+          key={surface.id}
           environmentId={props.environmentId}
           artifact={surface.artifact}
           onSendMessage={props.onSendStudioMessage}
