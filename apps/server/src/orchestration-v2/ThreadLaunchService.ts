@@ -33,6 +33,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -55,7 +56,7 @@ import {
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
-import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -364,7 +365,9 @@ const make = Effect.gen(function* () {
       ? git.currentBranch(workspaceRoot).pipe(Effect.orElseSucceed(() => null))
       : Effect.succeed(strategy.branch ?? null);
   const preparationScope = yield* Scope.make("sequential");
-  const scheduledLaunches = yield* Ref.make<ReadonlySet<CommandId>>(new Set());
+  const scheduledLaunches = yield* Ref.make<ReadonlyMap<ThreadId, Deferred.Deferred<void>>>(
+    new Map(),
+  );
   yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
 
   const mapError =
@@ -549,13 +552,12 @@ const make = Effect.gen(function* () {
         // The remote may have deleted the branch; ask it rather than trusting the name.
         if (
           remote !== null &&
-          (yield* git.fetchWorktreeBaseCommit({ cwd: repository, refName: baseRef, remote })) !==
-            null
+          (yield* git
+            .fetchWorktreeBaseCommit({ cwd: repository, refName: baseRef, remote })
+            .pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }))) !== null
         )
           return true;
       }
-      // git worktree add accepts remote-tracking branches; let Git decide when any matching ref exists.
-      if (yield* git.hasRefNamed({ cwd: repository, refName: baseRef })) return true;
       return !(yield* git.hasCommit({ cwd: repository, refName: "HEAD" }));
     });
     let baseResolves =
@@ -725,6 +727,16 @@ const make = Effect.gen(function* () {
       });
     }
     const projectCommandsNow = projectCommandsFor(input, threadId);
+    const withRepositoryHooksNow = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      projectCommandsNow.pipe(
+        Effect.flatMap((policy) =>
+          Effect.provideService(
+            effect,
+            GitVcsDriver.RepositoryHooks,
+            policy === "permitted" ? { _tag: "all" } : { _tag: "none" },
+          ),
+        ),
+      );
     yield* Effect.gen(function* () {
       const initialMessage = input.initialMessage;
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
@@ -842,7 +854,10 @@ const make = Effect.gen(function* () {
               refName: input.workspaceStrategy.baseRef,
               remote,
             })
-            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+            .pipe(
+              withRepositoryHooksNow,
+              Effect.mapError(mapError(input, "provision-worktree", threadId)),
+            );
           if (remoteBase !== null) {
             startRef = remoteBase.commitSha;
             baseRefName = `refs/remotes/${remoteBase.remoteRefName}`;
@@ -870,6 +885,7 @@ const make = Effect.gen(function* () {
               .resolvePrimaryRemoteName(project.workspaceRoot)
               .pipe(Effect.orElseSucceed(() => null)));
           const fallback = yield* worktreeFallbackBase(project.workspaceRoot, remoteName).pipe(
+            withRepositoryHooksNow,
             Effect.orElseSucceed(() => null),
           );
           if (fallback !== null) {
@@ -960,6 +976,7 @@ const make = Effect.gen(function* () {
                   { progress },
                 )
                 .pipe(
+                  withRepositoryHooksNow,
                   Effect.catchIf(
                     (error) => error.reason === "ref_not_found",
                     (cause) =>
@@ -996,6 +1013,7 @@ const make = Effect.gen(function* () {
                     }),
                 })
                 .pipe(
+                  withRepositoryHooksNow,
                   Effect.map((created) => {
                     leftOutDetail = TaskFolders.leftOutRepositoriesDetail(
                       created.skippedRepositories,
@@ -1030,11 +1048,21 @@ const make = Effect.gen(function* () {
       if (reused === undefined) {
         // An existing worktree launched without a branch records its checkout's. Kept out of
         // `branch` so a checkout on a temporary branch is not renamed below.
+        const existingTaskFolder =
+          branch !== null || worktreePath === null
+            ? null
+            : yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
+        const branchLookupCwd =
+          worktreePath === null
+            ? null
+            : existingTaskFolder === null || existingTaskFolder.projectIsWorktree
+              ? worktreePath
+              : (existingTaskFolder.repositories[0]?.worktreePath ?? null);
         const recordedBranch =
           branch ??
-          (worktreePath === null
+          (branchLookupCwd === null
             ? null
-            : yield* git.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null)));
+            : yield* git.currentBranch(branchLookupCwd).pipe(Effect.orElseSucceed(() => null)));
         yield* threads
           .dispatch({
             type: "thread.metadata.update",
@@ -1069,6 +1097,12 @@ const make = Effect.gen(function* () {
           branchName === null
             ? generateBranchNameFor(worktreeCwd, initialMessage)
             : Fiber.join(branchName);
+        const taskFolderRoot =
+          createdTaskFolder ??
+          (yield* taskFolders.find(worktreeCwd).pipe(
+            Effect.map((found) => found?.root ?? null),
+            Effect.orElseSucceed(() => null),
+          ));
         branchRename = yield* generatedName.pipe(
           Effect.flatMap(({ branch: newBranch, exactName }) =>
             Effect.suspend(
@@ -1076,7 +1110,7 @@ const make = Effect.gen(function* () {
                 { readonly branch: string },
                 GitManagerServiceError | TaskFolderError
               > =>
-                createdTaskFolder === null
+                taskFolderRoot === null
                   ? git.renameBranch({
                       cwd: worktreeCwd,
                       oldBranch,
@@ -1084,12 +1118,13 @@ const make = Effect.gen(function* () {
                       ...(exactName ? { exactName: true } : {}),
                     })
                   : taskFolders.renameBranch({
-                      root: createdTaskFolder,
+                      root: taskFolderRoot,
                       oldBranch,
                       newBranch,
                       ...(exactName ? { exactName: true } : {}),
                     }),
             ).pipe(
+              withRepositoryHooksNow,
               // A cancel must see the renamed branch, or its cleanup deletes the old name.
               Effect.tap((renamed) =>
                 Effect.sync(() => {
@@ -1210,7 +1245,7 @@ const make = Effect.gen(function* () {
               })
               .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
 
-      let awaitAsyncSetup = Effect.void;
+      let asyncSetupCompletion: Effect.Effect<void, ThreadLaunchError> | null = null;
       if (setup.status === "started") {
         setupTerminalId = setup.terminalId;
         yield* setupTracker.update(threadId, (snapshot) => ({
@@ -1242,19 +1277,8 @@ const make = Effect.gen(function* () {
               )(`Setup script exited with ${completion.exitCode ?? "no exit code"}.`);
           });
           if (setup.async) {
-            // Record the result when the script ends, not after the agent starts.
-            const asyncSetup = yield* awaitCompletion.pipe(
-              Effect.catchCause((cause) =>
-                setupTracker.stageStatus(
-                  threadId,
-                  "setup-script",
-                  "failed",
-                  failureDetail(Cause.squash(cause)),
-                ),
-              ),
-              Effect.forkChild,
-            );
-            awaitAsyncSetup = Fiber.join(asyncSetup);
+            // Record the result when the script ends in preparationScope, outside the turn-interruption race.
+            asyncSetupCompletion = awaitCompletion;
           } else {
             yield* awaitCompletion;
           }
@@ -1281,11 +1305,28 @@ const make = Effect.gen(function* () {
         }
         workspaceReleased = true;
         yield* releaseWorkspace;
+        yield* setupTracker.stageStatus(threadId, "agent", "done");
+        if (asyncSetupCompletion === null) {
+          yield* setupTracker.finish(threadId, "done");
+        } else {
+          const pendingAsyncSetup = asyncSetupCompletion;
+          yield* pendingAsyncSetup.pipe(
+            Effect.catchCause((cause) =>
+              setupTracker.stageStatus(
+                threadId,
+                "setup-script",
+                "failed",
+                failureDetail(Cause.squash(cause)),
+              ),
+            ),
+            Effect.andThen(setupTracker.finish(threadId, "done")),
+            Effect.ignoreCause,
+            Effect.forkIn(preparationScope),
+          );
+        }
       }).pipe(Effect.uninterruptible);
-      yield* setupTracker.stageStatus(threadId, "agent", "done");
-      yield* awaitAsyncSetup;
-      yield* setupTracker.finish(threadId, "done");
     }).pipe(
+      Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
       Effect.onError((cause) =>
         Effect.gen(function* () {
           const cancelled = Cause.hasInterruptsOnly(cause);
@@ -1357,7 +1398,7 @@ const make = Effect.gen(function* () {
               // An explicit launch can bind a repository inside a task folder during setup.
               if (yield* worktreeIsShared(removedTaskFolder ?? removedPath, threadId)) return;
               // Keep the binding if removal fails so a retry can find the checkout.
-              yield* remove;
+              yield* remove.pipe(withRepositoryHooksNow);
               yield* threads
                 .dispatch({
                   type: "thread.metadata.update",
@@ -1463,26 +1504,40 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const reservePreparation = (commandId: CommandId) =>
+  const reservePreparation = (threadId: ThreadId) =>
     Ref.modify(scheduledLaunches, (scheduled) => {
-      if (scheduled.has(commandId)) return [false, scheduled] as const;
-      const next = new Set(scheduled);
-      next.add(commandId);
+      if (scheduled.has(threadId)) return [false, scheduled] as const;
+      const next = new Map(scheduled);
+      next.set(threadId, Deferred.makeUnsafe<void>());
       return [true, next] as const;
     });
 
-  const releasePreparation = (commandId: CommandId) =>
-    Ref.update(scheduledLaunches, (scheduled) => {
-      const next = new Set(scheduled);
-      next.delete(commandId);
-      return next;
-    });
+  const releasePreparation = (threadId: ThreadId) =>
+    Ref.modify(scheduledLaunches, (scheduled) => {
+      const done = scheduled.get(threadId);
+      if (done === undefined) return [undefined, scheduled] as const;
+      const next = new Map(scheduled);
+      next.delete(threadId);
+      return [done, next] as const;
+    }).pipe(
+      Effect.flatMap((done) =>
+        done === undefined ? Effect.void : Deferred.succeed(done, undefined).pipe(Effect.asVoid),
+      ),
+    );
+
+  const awaitPreparationRelease = (threadId: ThreadId) =>
+    Ref.get(scheduledLaunches).pipe(
+      Effect.flatMap((scheduled) => {
+        const done = scheduled.get(threadId);
+        return done === undefined ? Effect.void : Deferred.await(done);
+      }),
+    );
 
   const schedulePreparation = Effect.fn("ThreadLaunchService.schedulePreparation")(function* (
     input: PreparationInput,
     threadId: ThreadId,
     runId: RunId | null,
-    reservation: CommandId = input.commandId,
+    reservation: ThreadId = threadId,
   ) {
     // Hold before forking, so a message sent once the launch returns sees the pending worktree.
     const holdsWorkspace =
@@ -1532,7 +1587,7 @@ const make = Effect.gen(function* () {
         ),
       ),
       Effect.ignoreCause,
-      Effect.ensuring(Effect.andThen(releaseWorkspace, releasePreparation(reservation))),
+      Effect.ensuring(Effect.andThen(releasePreparation(reservation), releaseWorkspace)),
       Effect.forkIn(preparationScope),
     );
   });
@@ -1758,13 +1813,14 @@ const make = Effect.gen(function* () {
       // Fork preparation before the full projection read; it is only part of the reply.
       // An empty launch has no run to resume: its retry prepares the worktree again
       // while the thread has none, as an interrupted or cancelled setup leaves it.
+      const launchReplayed = Option.isSome(launchReceipt) || claimed.replayed === true;
       const resumesEmptyWorktree =
         runId === null &&
-        Option.isSome(launchReceipt) &&
+        launchReplayed &&
         workspaceStrategy.type === "worktree" &&
         committedThread.worktreePath === null;
-      const shouldSchedule = runId !== null || Option.isNone(launchReceipt) || resumesEmptyWorktree;
-      if (shouldSchedule && (yield* reservePreparation(input.commandId))) {
+      const shouldSchedule = runId !== null || !launchReplayed || resumesEmptyWorktree;
+      if (shouldSchedule && (yield* reservePreparation(threadId))) {
         yield* Effect.gen(function* () {
           // An overlapping retry may have bound a worktree and released the reservation
           // since `committedThread` was read; only a read under the reservation is current.
@@ -1773,7 +1829,7 @@ const make = Effect.gen(function* () {
               .getThreadShell(threadId)
               .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
             if (latest?.worktreePath !== null) {
-              return yield* releasePreparation(input.commandId);
+              return yield* releasePreparation(threadId);
             }
           }
           const current =
@@ -1786,29 +1842,42 @@ const make = Effect.gen(function* () {
             current !== null &&
             !current.runs.some((run) => run.id === runId && run.status === "preparing")
           ) {
-            return yield* releasePreparation(input.commandId);
+            return yield* releasePreparation(threadId);
           }
           const boundWorktreePath = current?.thread.worktreePath ?? null;
+          const boundBranch = current?.thread.branch ?? null;
           // A retry prepares the workspace the accepted launch asked for, not the
           // retry's own strategy, whose defaults may resolve differently.
           const accepted = current?.runs.find((run) => run.id === runId)?.workspacePreparation;
           const retryStrategy =
-            Option.isSome(launchReceipt) && accepted?.type === "root"
-              ? accepted
-              : workspaceStrategy;
-          const preparationStrategy: ThreadLaunchWorkspaceStrategy =
-            Option.isSome(launchReceipt) &&
-            (accepted?.type === "worktree" || accepted?.type === "existing_worktree")
-              ? accepted
-              : Option.isSome(launchReceipt) &&
-                  retryStrategy.type === "root" &&
-                  boundWorktreePath !== null
-                ? {
-                    type: "existing_worktree",
+            launchReplayed && accepted?.type === "root" ? accepted : workspaceStrategy;
+          const reuseBoundWorktree =
+            launchReplayed &&
+            accepted?.type === "worktree" &&
+            boundWorktreePath !== null &&
+            boundBranch !== null
+              ? {
+                  strategy: {
+                    type: "existing_worktree" as const,
                     worktreePath: boundWorktreePath,
-                    branch: retryStrategy.branch,
-                  }
-                : retryStrategy;
+                    branch: boundBranch,
+                  },
+                  reusedWorktree: { baseRef: accepted.baseRef },
+                }
+              : null;
+          const preparationStrategy: ThreadLaunchWorkspaceStrategy =
+            reuseBoundWorktree !== null
+              ? reuseBoundWorktree.strategy
+              : launchReplayed &&
+                  (accepted?.type === "worktree" || accepted?.type === "existing_worktree")
+                ? accepted
+                : launchReplayed && retryStrategy.type === "root" && boundWorktreePath !== null
+                  ? {
+                      type: "existing_worktree",
+                      worktreePath: boundWorktreePath,
+                      branch: retryStrategy.branch,
+                    }
+                  : retryStrategy;
           // The thread's link decides, as it does when preparation is retried: a request
           // that reuses a thread names none.
           const { linkOrigin: _requestLinkOrigin, ...preparation } = input;
@@ -1843,15 +1912,18 @@ const make = Effect.gen(function* () {
               commandId,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
+              ...(reuseBoundWorktree === null
+                ? {}
+                : { reusedWorktree: reuseBoundWorktree.reusedWorktree }),
               ...(committedThread.linkOrigin === undefined
                 ? {}
                 : { linkOrigin: committedThread.linkOrigin }),
             },
             threadId,
             runId,
-            input.commandId,
+            threadId,
           );
-        }).pipe(Effect.onError(() => releasePreparation(input.commandId)));
+        }).pipe(Effect.onError(() => releasePreparation(threadId)));
       }
       const projection = yield* threads
         .getThreadProjection(threadId)
@@ -1884,9 +1956,9 @@ const make = Effect.gen(function* () {
       const run = runs.find((candidate) => candidate.id === input.runId);
       const workspacePreparation = run?.workspacePreparation;
       if (run?.status !== "preparing" || workspacePreparation === undefined) return;
-      if (!(yield* reservePreparation(input.commandId))) return;
+      if (!(yield* reservePreparation(input.threadId))) return;
       yield* scheduleRunPreparation(input, thread, run, workspacePreparation).pipe(
-        Effect.onError(() => releasePreparation(input.commandId)),
+        Effect.onError(() => releasePreparation(input.threadId)),
       );
     }).pipe(Effect.exit);
     if (Exit.isFailure(scheduled)) {
@@ -1912,9 +1984,18 @@ const make = Effect.gen(function* () {
             new Orchestrator.OrchestratorProjectionError({ threadId: input.threadId, cause }),
         ),
       );
-    // The interrupted preparation can still be removing its checkout.
-    if (runs[0]?.status === "interrupted")
-      yield* Effect.raceFirst(setupTracker.awaitWorkspaceRelease(input.threadId), retry.awaitStop);
+    // The interrupted or failed preparation can still be releasing its reservation or checkout.
+    if (runs[0]?.status === "interrupted" || runs[0]?.status === "failed")
+      yield* Effect.raceFirst(
+        Effect.all(
+          [
+            setupTracker.awaitWorkspaceRelease(input.threadId),
+            awaitPreparationRelease(input.threadId),
+          ],
+          { discard: true },
+        ),
+        retry.awaitStop,
+      );
     return yield* Effect.gen(function* () {
       const dispatched = yield* threads
         .dispatch({

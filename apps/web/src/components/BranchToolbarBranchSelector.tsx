@@ -7,15 +7,20 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@harpia/client-runtime/state/runtime";
+import { threadRuntimeIsActive } from "@harpia/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  DEFAULT_SERVER_SETTINGS,
+  GitCommandError,
   trimAsciiWhitespace,
   type ContextMenuItem,
   type EnvironmentId,
   type VcsRef,
   type ThreadId,
 } from "@harpia/contracts";
+import { resolveProjectSettings } from "@harpia/shared/projectSettings";
+import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { GitBranchIcon } from "lucide-react";
 import {
@@ -36,7 +41,15 @@ import { readLocalApi } from "../localApi";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { usePaginatedBranches } from "../state/queries";
 import { useProjectClone } from "../state/projectClones";
-import { readThreadShell, useProject, useQuietThreadShell } from "../state/entities";
+import {
+  readThreadShell,
+  readThreadShells,
+  useProject,
+  useQuietThreadShell,
+} from "../state/entities";
+import { resolveNewDraftStartFromOrigin } from "../lib/chatThreadActions";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentServerConfigsAtom } from "../state/server";
 import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "../state/threads";
@@ -519,6 +532,49 @@ export function BranchToolbarBranchSelector({
     return resolveConfirmedSelectedRef(listedRef, result._tag === "Success" ? result.value : null);
   };
 
+  const isGitCommandError = Schema.is(GitCommandError);
+
+  const switchDraftToNewWorktreeFromBusyCheckout = (input: {
+    readonly draftTarget: DraftId | ReturnType<typeof scopeThreadRef>;
+    readonly environmentId: EnvironmentId;
+    readonly projectId: NonNullable<ReturnType<typeof useProject>>["id"];
+    readonly project: NonNullable<ReturnType<typeof useProject>>;
+    readonly currentEnvironmentSelection: "auto" | "manual" | undefined;
+    readonly refName: VcsRef;
+    readonly setDraftThreadContext: ReturnType<
+      typeof useComposerDraftStore.getState
+    >["setDraftThreadContext"];
+    readonly gt: ReturnType<typeof useGT>;
+  }) => {
+    const serverSettings =
+      appAtomRegistry.get(environmentServerConfigsAtom).get(input.environmentId)?.settings ??
+      DEFAULT_SERVER_SETTINGS;
+    const projectSettings = resolveProjectSettings(serverSettings, input.projectId, input.project);
+    input.setDraftThreadContext(input.draftTarget, {
+      branch: input.refName.name,
+      worktreePath: null,
+      envMode: "worktree",
+      workspaceExplicit: true,
+      startFromOrigin: resolveNewDraftStartFromOrigin({
+        envMode: "worktree",
+        newWorktreesStartFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
+      }),
+      environmentSelection: resolveEnvironmentSelectionAfterBranchChange({
+        automatic: false,
+        remoteBase: input.refName.isRemote === true,
+        current: input.currentEnvironmentSelection,
+      }),
+      projectRef: scopeProjectRef(input.environmentId, input.projectId),
+    });
+    toastManager.add(
+      stackedThreadToast({
+        type: "info",
+        title: input.gt`Switched to New worktree`,
+        description: input.gt`Current checkout is busy with another thread, so this new thread will start in a worktree from ${{ branch: input.refName.name }}.`,
+      }),
+    );
+  };
+
   const selectBranch = async (listedRef: VcsRef) => {
     if (!canUpdateThreadBranch || !branchCwd || !activeProjectCwd || isBranchActionPending) return;
     const isCurrentPick = beginBranchPick();
@@ -559,12 +615,34 @@ export function BranchToolbarBranchSelector({
     )
       return;
 
-    if (
-      selectionTarget.reuseExistingWorktree &&
-      !(selectionTarget.staysInActiveCheckout && canWriteSourceControl)
-    ) {
+    if (selectionTarget.reuseExistingWorktree) {
       setThreadBranch(refName.name, selectionTarget.nextWorktreePath);
       return;
+    }
+
+    const canFallbackDraftToWorktree =
+      !hasServerThread && !envLocked && latest.worktreePath === null && activeProject !== null;
+    if (canFallbackDraftToWorktree) {
+      const localCheckoutBusy = readThreadShells().some(
+        (thread) =>
+          thread.environmentId === environmentId &&
+          thread.projectId === activeProject.id &&
+          thread.worktreePath === null &&
+          threadRuntimeIsActive(thread.runtime),
+      );
+      if (localCheckoutBusy) {
+        switchDraftToNewWorktreeFromBusyCheckout({
+          draftTarget: draftId ?? threadRef,
+          environmentId,
+          projectId: activeProject.id,
+          project: activeProject,
+          currentEnvironmentSelection: draftThread?.environmentSelection,
+          refName,
+          setDraftThreadContext,
+          gt,
+        });
+        return;
+      }
     }
 
     const selectedBranchName = refName.isRemote
@@ -626,11 +704,30 @@ export function BranchToolbarBranchSelector({
       pickerCheckouts.delete(checkoutKey);
       setOptimisticBranch(previousBranch);
       if (!isAtomCommandInterrupted(checkoutResult)) {
+        const squashed = squashAtomCommandFailure(checkoutResult);
+        if (
+          canFallbackDraftToWorktree &&
+          isCurrentPick() &&
+          isGitCommandError(squashed) &&
+          squashed.reason === "checkout_busy"
+        ) {
+          switchDraftToNewWorktreeFromBusyCheckout({
+            draftTarget: draftId ?? threadRef,
+            environmentId,
+            projectId: activeProject.id,
+            project: activeProject,
+            currentEnvironmentSelection: draftThread?.environmentSelection,
+            refName,
+            setDraftThreadContext,
+            gt,
+          });
+          return;
+        }
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: gt`Failed to switch ref.`,
-            description: toBranchActionErrorMessage(squashAtomCommandFailure(checkoutResult)),
+            description: toBranchActionErrorMessage(squashed),
           }),
         );
       }

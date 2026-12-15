@@ -205,7 +205,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
     if (switching !== null || project === null) return;
     dismissKeyboard();
     if (worktree) {
-      updateNewChat({ baseBranch: branch.name });
+      updateNewChat({ workspaceMode: "worktree", baseBranch: branch.name });
       navigation.goBack();
       return;
     }
@@ -248,7 +248,12 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
           <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
             <GroupedSection>
               <Pressable
-                onPress={() => updateNewChat({ startFromOrigin: !context.startFromOrigin })}
+                onPress={() =>
+                  updateNewChat({
+                    workspaceMode: "worktree",
+                    startFromOrigin: !context.startFromOrigin,
+                  })
+                }
                 layout={{
                   flexDirection: "row",
                   alignItems: "center",

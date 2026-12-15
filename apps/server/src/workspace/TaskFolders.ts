@@ -214,6 +214,7 @@ export class TaskFolders extends Context.Service<
       readonly repositoryPath: string;
       readonly startFromOrigin?: boolean | undefined;
       readonly runSetupScript?: boolean | undefined;
+      readonly canWriteCommand?: Effect.Effect<boolean> | undefined;
     }) => Effect.Effect<TaskFolder, TaskFolderError>;
     /**
      * Removes a single repository worktree from a thread's task folder, running the project's
@@ -226,6 +227,7 @@ export class TaskFolders extends Context.Service<
       readonly force?: boolean | undefined;
       readonly allowForceUnmerged?: boolean | undefined;
       readonly runSettleScript?: boolean | undefined;
+      readonly canWriteCommand?: Effect.Effect<boolean> | undefined;
     }) => Effect.Effect<TaskFolder, TaskFolderError>;
     /** Reports whether a worktree has commits not merged into its repository's default branch. */
     readonly checkUnmergedCommits: (input: {
@@ -1471,6 +1473,9 @@ const make = Effect.gen(function* () {
         }
         if (taskPlan.projectIsRepository) {
           yield* fileSystem.makeDirectory(path.dirname(empty.projectPath), { recursive: true });
+          let madeBranch = false;
+          const recordProjectBranch = recordBranch(taskPlan.projectRoot);
+          const originalOnBranchCreated = input.projectProgress?.onBranchCreated;
           yield* git
             .createWorktree(
               {
@@ -1480,9 +1485,29 @@ const make = Effect.gen(function* () {
                 baseRefName: input.projectStart.baseRefName,
                 path: empty.projectPath,
               },
-              input.projectProgress === undefined ? {} : { progress: input.projectProgress },
+              {
+                progress: {
+                  ...input.projectProgress,
+                  onBranchCreated: () =>
+                    Effect.sync(() => {
+                      madeBranch = true;
+                    }).pipe(
+                      Effect.andThen(
+                        originalOnBranchCreated === undefined
+                          ? Effect.void
+                          : originalOnBranchCreated(),
+                      ),
+                    ),
+                },
+              },
             )
-            .pipe(Effect.onExit(recordBranch(taskPlan.projectRoot)));
+            .pipe(
+              Effect.onExit((exit) =>
+                Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && !madeBranch
+                  ? Effect.void
+                  : recordProjectBranch(exit),
+              ),
+            );
         } else {
           yield* linkFolder(taskPlan.projectRoot, empty.projectPath, taskPlan.trackedRepositories);
         }
@@ -1863,6 +1888,9 @@ const make = Effect.gen(function* () {
             HARPIA_WORKTREE_BRANCH: added.branch,
           },
           observeCompletion: {},
+          ...(input.canWriteCommand === undefined
+            ? {}
+            : { canWriteCommand: input.canWriteCommand }),
         })
         .pipe(
           Effect.flatMap((result) =>
@@ -1900,9 +1928,23 @@ const make = Effect.gen(function* () {
           Option.isSome(result) && result.value.exitCode === 0 ? result.value.stdout.trim() : null,
         ),
       );
-    const headSha = yield* resolveCommit(worktreePath, "HEAD");
-    if (headSha === null || headSha === "") {
-      return { unmergedCommits: 0, baseRef: null };
+    const headResult = yield* runGit(worktreePath, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      "HEAD^{commit}",
+    ]);
+    if (Option.isNone(headResult)) {
+      return { unmergedCommits: null, baseRef: null };
+    }
+    const headSha = headResult.value.exitCode === 0 ? headResult.value.stdout.trim() : "";
+    if (headSha === "") {
+      // Only treat as 0 unmerged commits when HEAD is confirmed to be an unborn symbolic ref.
+      const symbolicHead = yield* runGit(worktreePath, ["symbolic-ref", "--quiet", "HEAD"]);
+      if (Option.isSome(symbolicHead) && symbolicHead.value.exitCode === 0) {
+        return { unmergedCommits: 0, baseRef: null };
+      }
+      return { unmergedCommits: null, baseRef: null };
     }
     const defaultBranch = yield* gitDriver
       .resolveDefaultBranchName(repositoryPath, "origin")
@@ -2014,9 +2056,10 @@ const make = Effect.gen(function* () {
           `${target.name} contains the ${nested.name} worktree. Remove ${nested.name} first.`,
         );
       }
-      const branch =
-        (yield* git.currentBranch(target.worktreePath).pipe(Effect.orElseSucceed(() => null))) ??
-        recordedBranch;
+      const liveBranch = yield* git
+        .currentBranch(target.worktreePath)
+        .pipe(Effect.orElseSucceed(() => null));
+      const branch = liveBranch ?? recordedBranch;
       const worktreeExists = yield* exists(target.worktreePath);
       if (worktreeExists) {
         const allowForceUnmerged = input.allowForceUnmerged !== false;
@@ -2038,6 +2081,7 @@ const make = Effect.gen(function* () {
           }
         }
         if (input.force !== true) {
+          yield* git.invalidateLocalStatus(target.worktreePath);
           const status = yield* git
             .localStatus({ cwd: target.worktreePath })
             .pipe(Effect.mapError(fail("remove-repository", `Could not inspect ${target.name}`)));
@@ -2048,7 +2092,7 @@ const make = Effect.gen(function* () {
           }
         }
       }
-      return { target, branch, worktreeExists };
+      return { target, branch, liveBranch, worktreeExists };
     });
     const prepared = yield* locked(
       found,
@@ -2077,6 +2121,9 @@ const make = Effect.gen(function* () {
             HARPIA_WORKTREE_BRANCH: prepared.branch,
           },
           observeCompletion: {},
+          ...(input.canWriteCommand === undefined
+            ? {}
+            : { canWriteCommand: input.canWriteCommand }),
         })
         .pipe(
           Effect.flatMap((result) =>
@@ -2097,7 +2144,7 @@ const make = Effect.gen(function* () {
       found,
       Effect.gen(function* () {
         const taskFolder = yield* requireTaskFolder("remove-repository", found.root);
-        const { target, branch, worktreeExists } = yield* validateRemoval(taskFolder);
+        const { target, branch, liveBranch, worktreeExists } = yield* validateRemoval(taskFolder);
         if (worktreeExists) {
           yield* git
             .removeWorktree({
@@ -2116,13 +2163,23 @@ const make = Effect.gen(function* () {
             .pruneWorktrees({ cwd: target.repositoryPath })
             .pipe(Effect.ignoreCause({ log: true }));
         }
-        yield* git
-          .deleteLocalBranch({
-            cwd: target.repositoryPath,
-            refName: branch,
-            force: input.force === true && input.allowForceUnmerged !== false,
-          })
-          .pipe(Effect.ignore);
+        // Only delete the local branch when HEAD was actually on the thread's branch (not detached
+        // or switched to another branch such as the repository's default branch).
+        const defaultBranch =
+          liveBranch !== null && liveBranch === recordedBranch
+            ? yield* gitDriver
+                .resolveDefaultBranchName(target.repositoryPath, "origin")
+                .pipe(Effect.orElseSucceed(() => null))
+            : null;
+        if (liveBranch !== null && liveBranch === recordedBranch && liveBranch !== defaultBranch) {
+          yield* git
+            .deleteLocalBranch({
+              cwd: target.repositoryPath,
+              refName: branch,
+              force: input.force === true && input.allowForceUnmerged !== false,
+            })
+            .pipe(Effect.ignore);
+        }
         const updated: TaskFolder = {
           ...taskFolder,
           repositories: taskFolder.repositories.filter(
@@ -2142,13 +2199,26 @@ const make = Effect.gen(function* () {
   });
 
   // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
+  // Walks up to the nearest existing ancestor so deleted task folders under symlinked parents match.
   const withRealPath = (value: string) =>
     isWslSharePath(value)
       ? Effect.succeed([value])
-      : fileSystem.realPath(value).pipe(
-          Effect.map((real) => [value, real]),
-          Effect.orElseSucceed(() => [value]),
-        );
+      : Effect.gen(function* () {
+          let current = value;
+          const tail: string[] = [];
+          while (true) {
+            const resolved = yield* fileSystem.realPath(current).pipe(Effect.option);
+            if (Option.isSome(resolved)) {
+              const real =
+                tail.length === 0 ? resolved.value : path.join(resolved.value, ...tail.reverse());
+              return real === value ? [value] : [value, real];
+            }
+            const parent = path.dirname(current);
+            if (parent === current) return [value];
+            tail.push(path.basename(current));
+            current = parent;
+          }
+        });
 
   const worktreeThreadIds: TaskFolders["Service"]["worktreeThreadIds"] = Effect.fn(
     "TaskFolders.worktreeThreadIds",
@@ -2166,8 +2236,22 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const target = path.resolve(input.cwd, input.path);
     const found = yield* store.findContaining(target);
-    const taskFolder =
-      found !== null && (target === found.root || target === found.projectPath) ? found : null;
+    const sameResolvedPath = (left: string, right: string) =>
+      isSameOrInsideProjectPath(left, right) && isSameOrInsideProjectPath(right, left);
+    let matchesTaskFolderRoot = false;
+    if (found !== null) {
+      const [targetPaths, rootPaths, projectPaths] = yield* Effect.all([
+        withRealPath(target),
+        withRealPath(found.root),
+        withRealPath(found.projectPath),
+      ]);
+      matchesTaskFolderRoot = targetPaths.some(
+        (targetPath) =>
+          rootPaths.some((rootPath) => sameResolvedPath(targetPath, rootPath)) ||
+          projectPaths.some((projectPath) => sameResolvedPath(targetPath, projectPath)),
+      );
+    }
+    const taskFolder = matchesTaskFolderRoot ? found : null;
     // A project added through a symbolic link into the worktree only matches once resolved.
     const removedPaths = (yield* Effect.forEach(
       taskFolder === null
@@ -2193,11 +2277,18 @@ const make = Effect.gen(function* () {
     if (taskFolder === null) {
       return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
     }
-    const { kept } = yield* removeLocked(taskFolder, {
-      force: input.force,
-      forget: true,
-      projectCommands: input.projectCommands,
-    });
+    const { kept } = yield* locked(
+      taskFolder,
+      Effect.gen(function* () {
+        const current = yield* store.findContaining(taskFolder.root);
+        if (current === null || current.root !== taskFolder.root) return { removed: [], kept: [] };
+        return yield* removeLocked(current, {
+          force: input.force,
+          forget: true,
+          projectCommands: input.projectCommands,
+        });
+      }),
+    );
     if (kept.length > 0) {
       return yield* new TaskFolderError({
         operation: "remove",
@@ -2209,47 +2300,63 @@ const make = Effect.gen(function* () {
   const renameBranch: TaskFolders["Service"]["renameBranch"] = Effect.fn(
     "TaskFolders.renameBranch",
   )(function* (input) {
-    const taskFolder = yield* requireTaskFolder("create", input.root);
-    const cwds = [
-      ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
-      ...taskFolder.repositories.map((repository) => repository.worktreePath),
-    ];
-    if (cwds.length === 0 || input.oldBranch === input.newBranch)
-      return { branch: input.oldBranch };
-    const renameFailed = fail("create", "Could not rename the branch");
-    const branch =
-      input.exactName === true
-        ? input.newBranch
-        : yield* freeBranchName(
-            "create",
-            input.newBranch,
-            (yield* branchNames(cwds).pipe(Effect.mapError(renameFailed))).map((list) =>
-              list.filter((existing) => existing !== input.oldBranch),
-            ),
-          );
-    const renamed: string[] = [];
-    yield* Effect.forEach(
-      cwds,
-      (cwd) =>
-        git
-          .renameBranch({ cwd, oldBranch: input.oldBranch, newBranch: branch, exactName: true })
-          .pipe(Effect.tap(() => Effect.sync(() => renamed.push(cwd)))),
-      { discard: true },
-    ).pipe(
-      // One name everywhere or the old one everywhere.
-      Effect.onError(() =>
-        Effect.forEach(
-          renamed,
+    const found = yield* requireTaskFolder("create", input.root);
+    return yield* locked(
+      found,
+      Effect.gen(function* () {
+        const taskFolder = yield* requireTaskFolder("create", found.root);
+        const cwds = [
+          ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
+          ...taskFolder.repositories.map((repository) => repository.worktreePath),
+        ];
+        if (cwds.length === 0 || input.oldBranch === input.newBranch)
+          return { branch: input.oldBranch };
+        const renameFailed = fail("create", "Could not rename the branch");
+        const branch =
+          input.exactName === true
+            ? input.newBranch
+            : yield* freeBranchName(
+                "create",
+                input.newBranch,
+                (yield* branchNames(cwds).pipe(Effect.mapError(renameFailed))).map((list) =>
+                  list.filter((existing) => existing !== input.oldBranch),
+                ),
+              );
+        const renamed: string[] = [];
+        yield* Effect.forEach(
+          cwds,
           (cwd) =>
             git
-              .renameBranch({ cwd, oldBranch: branch, newBranch: input.oldBranch, exactName: true })
-              .pipe(Effect.ignoreCause({ log: true })),
+              .renameBranch({
+                cwd,
+                oldBranch: input.oldBranch,
+                newBranch: branch,
+                exactName: true,
+              })
+              .pipe(Effect.tap(() => Effect.sync(() => renamed.push(cwd)))),
           { discard: true },
-        ),
-      ),
-      Effect.mapError(renameFailed),
+        ).pipe(
+          // One name everywhere or the old one everywhere.
+          Effect.onError(() =>
+            Effect.forEach(
+              renamed,
+              (cwd) =>
+                git
+                  .renameBranch({
+                    cwd,
+                    oldBranch: branch,
+                    newBranch: input.oldBranch,
+                    exactName: true,
+                  })
+                  .pipe(Effect.ignoreCause({ log: true })),
+              { discard: true },
+            ),
+          ),
+          Effect.mapError(renameFailed),
+        );
+        return { branch };
+      }),
     );
-    return { branch };
   });
 
   const restore: TaskFolders["Service"]["restore"] = Effect.fn("TaskFolders.restore")(function* ({

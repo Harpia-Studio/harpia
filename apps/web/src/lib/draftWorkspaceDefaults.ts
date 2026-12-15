@@ -1,7 +1,10 @@
 import type { ScopedProjectRef } from "@harpia/contracts";
 import { flushSync } from "react-dom";
 
+import { resolveDefaultWorktreeBaseBranch } from "../components/BranchToolbar.logic";
 import { type DraftId, type DraftSessionState, useComposerDraftStore } from "../composerDraftStore";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readProject } from "../state/entities";
 
 type DraftWorkspaceDefault = Pick<DraftSessionState, "envMode" | "startFromOrigin">;
 
@@ -88,20 +91,61 @@ export function trackPendingWorkspaceDefault(
 ) {
   const { getDraftSession, setDraftThreadContext } = useComposerDraftStore.getState();
   const settled = resolution
-    .then((resolved) => {
+    .then(async (resolved) => {
       const draft = getDraftSession(draftId);
       if (pendingDefaults.get(draftId) !== pending || !acceptsWorkspaceDefault(draft, pending))
         return;
       if (
         resolved.envMode === workspace.envMode &&
-        resolved.startFromOrigin === workspace.startFromOrigin
+        resolved.startFromOrigin === workspace.startFromOrigin &&
+        !(resolved.envMode === "worktree" && draft.branch === null)
+      )
+        return;
+      // Resolve the default base branch before settling so a fast Send in New worktree mode does
+      // not beat BranchToolbarBranchSelector's ref listing and fail with missingWorktreeBaseBranch.
+      let defaultBranch: string | null = null;
+      if (resolved.envMode === "worktree" && draft.branch === null) {
+        const cwd = readProject(projectRef)?.workspaceRoot;
+        if (cwd) {
+          const modules = await Promise.all([
+            import("@harpia/client-runtime/state/runtime"),
+            import("../state/vcs"),
+          ]).catch(() => null);
+          if (modules !== null) {
+            const [{ executeAtomQuery }, { vcsEnvironment }] = modules;
+            const result = await executeAtomQuery(
+              appAtomRegistry,
+              vcsEnvironment.listRefs({
+                environmentId: projectRef.environmentId,
+                input: { cwd, limit: 2 },
+              }),
+              { reportDefect: false, reportFailure: false, signal: AbortSignal.timeout(5_000) },
+            ).catch(() => null);
+            if (result !== null && result._tag === "Success") {
+              defaultBranch = resolveDefaultWorktreeBaseBranch(result.value.refs);
+            }
+          }
+        }
+      }
+      const latestDraft = getDraftSession(draftId);
+      if (
+        pendingDefaults.get(draftId) !== pending ||
+        !acceptsWorkspaceDefault(latestDraft, pending)
       )
         return;
       // A send waiting on this promise must see the resolved workspace when it resumes.
       flushSync(() =>
         setDraftThreadContext(draftId, {
           envMode: resolved.envMode,
-          ...(draft.startFromOrigin === workspace.startFromOrigin
+          ...(defaultBranch !== null && latestDraft.branch === null
+            ? {
+                branch: defaultBranch,
+                environmentSelection: latestDraft.environmentSelection ?? "auto",
+              }
+            : resolved.envMode === "local" && workspace.envMode !== "local"
+              ? { branch: null }
+              : {}),
+          ...(latestDraft.startFromOrigin === workspace.startFromOrigin
             ? { startFromOrigin: resolved.startFromOrigin }
             : {}),
         }),

@@ -433,6 +433,38 @@ const make = Effect.gen(function* () {
     // Mask interruption after worktree creation through setup; binding can detach and interrupt the caller.
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        let claimedWorktreePath: string | null = null;
+        let claimedTaskFolderRoot: string | null = null;
+        let claimedBranch = input.branch;
+        const removeClaimedWorktree = Effect.suspend(
+          (): Effect.Effect<unknown, GitCommandError | TaskFolderError> => {
+            if (claimedTaskFolderRoot !== null) {
+              return taskFolders.remove({
+                root: claimedTaskFolderRoot,
+                force: true,
+                forget: true,
+                projectCommands: projectCommandsNow,
+                deleteBranch: claimedBranch,
+              });
+            }
+            if (claimedWorktreePath === null) return Effect.void;
+            const targetPath = claimedWorktreePath;
+            return gitWorkflow
+              .removeWorktree({ cwd: projectCwd, path: targetPath, force: true })
+              .pipe(
+                Effect.andThen(
+                  Effect.suspend(() =>
+                    gitWorkflow.deleteLocalBranch({
+                      cwd: projectCwd,
+                      refName: claimedBranch,
+                      force: true,
+                    }),
+                  ),
+                ),
+              );
+          },
+        ).pipe(withRepositoryHooksNow, Effect.ignoreCause({ log: true }));
+
         const worktree = yield* restore(
           Effect.suspend(
             (): Effect.Effect<
@@ -445,13 +477,23 @@ const make = Effect.gen(function* () {
             > =>
               taskPlan === null
                 ? gitWorkflow
-                    .createWorktree({
-                      cwd: projectCwd,
-                      refName: worktreeBaseRef,
-                      newRefName: input.branch,
-                      baseRefName,
-                      path: null,
-                    })
+                    .createWorktree(
+                      {
+                        cwd: projectCwd,
+                        refName: worktreeBaseRef,
+                        newRefName: input.branch,
+                        baseRefName,
+                        path: null,
+                      },
+                      {
+                        progress: {
+                          onWorktreeClaimed: (claimedPath) =>
+                            Effect.sync(() => {
+                              claimedWorktreePath = claimedPath;
+                            }),
+                        },
+                      },
+                    )
                     .pipe(Effect.map((created) => ({ ...created.worktree, taskFolder: null })))
                 : taskFolders
                     .create({
@@ -461,6 +503,11 @@ const make = Effect.gen(function* () {
                       baseBranch: input.baseRef,
                       startFromOrigin,
                       projectCommands: projectCommandsNow,
+                      onClaimed: (taskFolder, branch) =>
+                        Effect.sync(() => {
+                          claimedTaskFolderRoot = taskFolder.root;
+                          claimedBranch = branch;
+                        }),
                     })
                     .pipe(
                       Effect.map((created) => {
@@ -479,7 +526,7 @@ const make = Effect.gen(function* () {
                       }),
                     ),
           ).pipe(withRepositoryHooksNow, asOperationFailed("Unable to create the worktree")),
-        );
+        ).pipe(Effect.onError(() => removeClaimedWorktree));
         const worktreePath = worktree.path;
 
         const reportFailed = (logMessage: string) =>
@@ -675,24 +722,29 @@ const make = Effect.gen(function* () {
 
       const defaultStartFromOrigin = yield* readDefaultStartFromOrigin(project.id);
       const { worktreePath, branch: recordedBranch } = projection.thread;
-      // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
-      const checkedOutBranch =
-        worktreePath === null
-          ? null
-          : yield* gitWorkflow.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null));
-      if (
-        worktreePath !== null &&
-        checkedOutBranch !== null &&
-        checkedOutBranch !== recordedBranch
-      ) {
-        // Publishing the branch lets WorktreeBranchSync update every thread on this worktree.
-        yield* vcsStatusBroadcaster.refreshAfterCheckout(worktreePath);
-      }
-
       const taskFolder =
         worktreePath === null
           ? null
           : yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
+      const branchCheckCwd =
+        worktreePath === null
+          ? null
+          : taskFolder === null || taskFolder.projectIsWorktree
+            ? worktreePath
+            : (taskFolder.repositories[0]?.worktreePath ?? null);
+      // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
+      const checkedOutBranch =
+        branchCheckCwd === null
+          ? null
+          : yield* gitWorkflow.currentBranch(branchCheckCwd).pipe(Effect.orElseSucceed(() => null));
+      if (
+        branchCheckCwd !== null &&
+        checkedOutBranch !== null &&
+        checkedOutBranch !== recordedBranch
+      ) {
+        // Publishing the branch lets WorktreeBranchSync update every thread on this worktree.
+        yield* vcsStatusBroadcaster.refreshAfterCheckout(branchCheckCwd);
+      }
       const repositories =
         taskFolder === null
           ? undefined
@@ -767,12 +819,24 @@ const make = Effect.gen(function* () {
     );
     const hooksPolicy: GitVcsDriver.RepositoryHooksPolicy =
       policy === "permitted" ? { _tag: "all" } : { _tag: "none" };
+    const canWriteCommand = loadThread(scope).pipe(
+      Effect.map(
+        (current) =>
+          TaskFolders.projectCommandsForAgent(
+            current.thread.linkOrigin,
+            current.thread,
+            maxRuntimeMode,
+          ) === "permitted",
+      ),
+      Effect.orElseSucceed(() => false),
+    );
     const updated = yield* taskFolders
       .addRepository({
         threadId: scope.thread.threadId,
         repositoryPath,
         startFromOrigin: input.startFromOrigin,
         runSetupScript: policy === "permitted",
+        canWriteCommand,
       })
       .pipe(
         Effect.provideService(GitVcsDriver.RepositoryHooks, hooksPolicy),
@@ -832,6 +896,17 @@ const make = Effect.gen(function* () {
     );
     const hooksPolicy: GitVcsDriver.RepositoryHooksPolicy =
       policy === "permitted" ? { _tag: "all" } : { _tag: "none" };
+    const canWriteCommand = loadThread(scope).pipe(
+      Effect.map(
+        (current) =>
+          TaskFolders.projectCommandsForAgent(
+            current.thread.linkOrigin,
+            current.thread,
+            maxRuntimeMode,
+          ) === "permitted",
+      ),
+      Effect.orElseSucceed(() => false),
+    );
     const updated = yield* taskFolders
       .removeRepository({
         threadId: scope.thread.threadId,
@@ -839,6 +914,7 @@ const make = Effect.gen(function* () {
         force: input.force,
         allowForceUnmerged: false,
         runSettleScript: policy === "permitted",
+        canWriteCommand,
       })
       .pipe(
         Effect.provideService(GitVcsDriver.RepositoryHooks, hooksPolicy),
@@ -887,6 +963,13 @@ const make = Effect.gen(function* () {
         "Could not determine the thread's current branch to rename.",
       );
     }
+    const policy = TaskFolders.projectCommandsForAgent(
+      projection.thread.linkOrigin,
+      projection.thread,
+      maxRuntimeMode,
+    );
+    const hooksPolicy: GitVcsDriver.RepositoryHooksPolicy =
+      policy === "permitted" ? { _tag: "all" } : { _tag: "none" };
     const renamed =
       taskFolder === null
         ? yield* gitWorkflow
@@ -897,6 +980,7 @@ const make = Effect.gen(function* () {
               ...(input.exactName === undefined ? {} : { exactName: input.exactName }),
             })
             .pipe(
+              Effect.provideService(GitVcsDriver.RepositoryHooks, hooksPolicy),
               Effect.map((result) => ({ branch: result.branch })),
               asOperationFailed("Unable to rename the branch"),
             )
@@ -907,27 +991,54 @@ const make = Effect.gen(function* () {
               newBranch: input.newBranch,
               ...(input.exactName === undefined ? {} : { exactName: input.exactName }),
             })
-            .pipe(Effect.mapError((error) => failure("operation_failed", error.detail)));
+            .pipe(
+              Effect.provideService(GitVcsDriver.RepositoryHooks, hooksPolicy),
+              Effect.mapError((error) => failure("operation_failed", error.detail)),
+            );
+    const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+    const baseCommandId = [
+      "command",
+      "mcp",
+      encodeURIComponent(scope.thread.providerSessionId),
+      "worktree-rename",
+      uuid,
+    ].join(":");
     if (renamed.branch !== projection.thread.branch) {
-      const uuid = yield* random.uuidV4().pipe(Effect.orDie);
-      const commandId = CommandId.make(
-        [
-          "command",
-          "mcp",
-          encodeURIComponent(scope.thread.providerSessionId),
-          "worktree-rename",
-          uuid,
-        ].join(":"),
-      );
       yield* threadManagement
         .dispatch({
           type: "thread.metadata.update",
-          commandId,
+          commandId: CommandId.make(baseCommandId),
           threadId: scope.thread.threadId,
           branch: renamed.branch,
+          worktreePath,
+          expectedWorktreePath: worktreePath,
         })
         .pipe(Effect.ignoreCause({ log: true }));
     }
+    const siblingSnapshot = yield* threadManagement
+      .getShellSnapshot({ worktreePath })
+      .pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] })));
+    const siblings = [...siblingSnapshot.threads, ...siblingSnapshot.archivedThreads].filter(
+      (candidate) =>
+        candidate.id !== scope.thread.threadId &&
+        candidate.branch === oldBranch &&
+        candidate.branch !== renamed.branch,
+    );
+    yield* Effect.forEach(
+      siblings,
+      (sibling) =>
+        threadManagement
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`${baseCommandId}:sibling:${sibling.id}`),
+            threadId: sibling.id,
+            branch: renamed.branch,
+            worktreePath,
+            expectedWorktreePath: worktreePath,
+          })
+          .pipe(Effect.ignoreCause({ log: true })),
+      { discard: true },
+    );
     const refreshPaths = [
       worktreePath,
       ...(taskFolder?.repositories.map((repo) => repo.worktreePath) ?? []),

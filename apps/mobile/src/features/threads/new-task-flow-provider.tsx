@@ -738,7 +738,7 @@ export function NewTaskFlowProvider(
       workspaceSelection: {
         mode,
         branch: mode === "local" ? localSelection.branch : selectedBranchName,
-        worktreePath: mode === "local" ? localSelection.worktreePath : selectedWorktreePath,
+        worktreePath: mode === "local" ? localSelection.worktreePath : null,
         ...(draftStartFromOrigin !== undefined ? { startFromOrigin: draftStartFromOrigin } : {}),
         ...(draftRepositories !== undefined ? { repositories: draftRepositories } : {}),
         // Refs have not named the current branch yet; the selection follows it.
@@ -779,6 +779,9 @@ export function NewTaskFlowProvider(
         worktreePath: selectedWorktreePath,
         startFromOrigin: value,
         ...(draftRepositories !== undefined ? { repositories: draftRepositories } : {}),
+        ...(workspaceSelection.pullRequestReference !== undefined
+          ? { pullRequestReference: workspaceSelection.pullRequestReference }
+          : {}),
         ...(selectedBranchName === null && workspaceSelection.followsCurrentCheckout
           ? { followsCurrentCheckout: true }
           : {}),

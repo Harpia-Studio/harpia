@@ -1,3 +1,4 @@
+import { threadRuntimeIsActive } from "@harpia/client-runtime/state/shell";
 import {
   DEFAULT_SERVER_SETTINGS,
   type ScopedProjectRef,
@@ -56,6 +57,13 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
         [{ environmentId: projectRef.environmentId, id: projectRef.projectId }],
         [],
       ) > 0,
+    localCheckoutBusy: readThreadShells().some(
+      (thread) =>
+        thread.environmentId === projectRef.environmentId &&
+        thread.projectId === projectRef.projectId &&
+        thread.worktreePath === null &&
+        threadRuntimeIsActive(thread.runtime),
+    ),
   });
   return {
     envMode,

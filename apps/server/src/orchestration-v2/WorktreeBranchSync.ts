@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -17,19 +18,43 @@ export const makeReconcile = Effect.gen(function* () {
   const git = yield* GitWorkflowService.GitWorkflowService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fs = yield* FileSystem.FileSystem;
+  const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
   return Effect.fn("WorktreeBranchSync.reconcile")(function* (input: {
     readonly cwd: string;
     readonly refName: string | null;
   }) {
     if (input.refName === null) return;
+    const targetCwds = new Set<string>([input.cwd]);
+    if (taskFolders._tag === "Some") {
+      const taskFolder = yield* taskFolders.value
+        .find(input.cwd)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (taskFolder !== null && !taskFolder.projectIsWorktree) {
+        const primaryRepoPath = taskFolder.repositories[0]?.worktreePath;
+        if (primaryRepoPath !== undefined) {
+          const primaryRealPath =
+            primaryRepoPath === input.cwd
+              ? primaryRepoPath
+              : yield* fs.realPath(primaryRepoPath).pipe(Effect.orElseSucceed(() => null));
+          if (primaryRealPath === input.cwd) {
+            targetCwds.add(taskFolder.projectPath);
+            const projectRealPath = yield* fs
+              .realPath(taskFolder.projectPath)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (projectRealPath !== null) targetCwds.add(projectRealPath);
+          }
+        }
+      }
+    }
     const paths = yield* projections.getThreadWorktreePaths({ includeArchived: true });
     const matchingPaths = new Set<string>();
     for (const worktreePath of new Set(paths.map((thread) => thread.worktreePath))) {
-      const realPath =
-        worktreePath === input.cwd
-          ? worktreePath
-          : yield* fs.realPath(worktreePath).pipe(Effect.orElseSucceed(() => null));
-      if (realPath === input.cwd) matchingPaths.add(worktreePath);
+      if (targetCwds.has(worktreePath)) {
+        matchingPaths.add(worktreePath);
+        continue;
+      }
+      const realPath = yield* fs.realPath(worktreePath).pipe(Effect.orElseSucceed(() => null));
+      if (realPath !== null && targetCwds.has(realPath)) matchingPaths.add(worktreePath);
     }
     const matchingThreads = new Map(
       paths

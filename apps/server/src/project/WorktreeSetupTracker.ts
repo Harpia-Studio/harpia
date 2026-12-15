@@ -176,16 +176,22 @@ export const make = Effect.gen(function* () {
     return fiber ? Fiber.interrupt(fiber).pipe(Effect.ignore) : Effect.void;
   };
 
-  const remove = (threadId: ThreadId) =>
-    Ref.update(setups, (current) => {
-      if (!current.has(threadId)) return current;
+  const remove = (threadId: ThreadId, attemptId: string | undefined) =>
+    Ref.modify(setups, (current) => {
+      const existing = current.get(threadId);
+      if (!existing || existing.snapshot.attemptId !== attemptId) return [false, current] as const;
       const next = new Map(current);
       next.delete(threadId);
-      return next;
+      return [true, next] as const;
     }).pipe(
-      Effect.andThen(publish(threadId, null)),
-      // After retention, subscribers see null and accept any sequence; the counter can reset.
-      Effect.tap(() => Effect.sync(() => lastSequenceByThread.delete(threadId))),
+      Effect.flatMap((removed) =>
+        removed
+          ? publish(threadId, null).pipe(
+              // After retention, subscribers see null and accept any sequence; the counter can reset.
+              Effect.tap(() => Effect.sync(() => lastSequenceByThread.delete(threadId))),
+            )
+          : Effect.void,
+      ),
     );
 
   const begin: WorktreeSetupTracker["Service"]["begin"] = Effect.fn("WorktreeSetupTracker.begin")(
@@ -315,7 +321,11 @@ export const make = Effect.gen(function* () {
     }));
     if (!snapshot) return null;
     yield* clearRetention(threadId);
-    const fiber = yield* remove(threadId).pipe(
+    const currentAfterClear = yield* Ref.get(setups);
+    if (currentAfterClear.get(threadId)?.snapshot.attemptId !== snapshot.attemptId) {
+      return snapshot;
+    }
+    const fiber = yield* remove(threadId, snapshot.attemptId).pipe(
       Effect.delay(FINISHED_RETENTION),
       Effect.ensuring(
         Effect.sync(() => {
@@ -380,9 +390,17 @@ export const make = Effect.gen(function* () {
       return hold === undefined ? Effect.void : Deferred.await(hold.released);
     });
 
+  const MAX_WORKSPACE_FAILURES = 256;
   const failWorkspace = (threadId: ThreadId, detail: string) =>
     Effect.sync(() => {
+      // Re-insert so the most recent failures stay at the end of insertion order.
+      workspaceFailures.delete(threadId);
       workspaceFailures.set(threadId, detail);
+      while (workspaceFailures.size > MAX_WORKSPACE_FAILURES) {
+        const oldest = workspaceFailures.keys().next().value;
+        if (oldest === undefined) break;
+        workspaceFailures.delete(oldest);
+      }
     });
 
   const workspaceFailure = (threadId: ThreadId) =>

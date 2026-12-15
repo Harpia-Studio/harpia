@@ -202,8 +202,22 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     cwd: string,
     commonDir: string,
   ) {
-    const config =
-      (yield* git("fingerprint", cwd, ["config", "--null", "--get-regexp", CHECKOUT_CONFIG])) ?? "";
+    const configResult = yield* execute({
+      operation: "WorktreeCheckoutCache.git.fingerprint",
+      cwd,
+      args: ["config", "--null", "--get-regexp", CHECKOUT_CONFIG],
+      allowNonZeroExit: true,
+      timeoutMs: null,
+      maxOutputBytes: MAX_LIST_BYTES,
+    }).pipe(Effect.orElseSucceed(() => null));
+    if (
+      configResult === null ||
+      configResult.stdoutTruncated ||
+      (configResult.exitCode !== 0 && configResult.exitCode !== 1)
+    ) {
+      return null;
+    }
+    const config = configResult.exitCode === 0 ? configResult.stdout : "";
     const pairs = config
       .split("\0")
       .filter(Boolean)

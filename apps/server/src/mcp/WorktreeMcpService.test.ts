@@ -291,6 +291,13 @@ const makeHarness = (options: HarnessOptions = {}) => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           dispatch,
           getThreadRecords,
+          getShellSnapshot: () =>
+            Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: 0,
+              threads: [],
+              archivedThreads: [],
+            }),
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         Layer.mock(ProjectService.ProjectService)({
           getById,
@@ -464,6 +471,7 @@ describe("harpia_worktree_handoff", () => {
       });
       expect(harness.createWorktree).toHaveBeenCalledWith(
         expect.objectContaining({ refName: "dev", baseRefName: "dev" }),
+        expect.anything(),
       );
       expect(result.startedFromOrigin).toBe(false);
     });
@@ -539,7 +547,10 @@ describe("harpia_worktree_handoff", () => {
         path: "/home/user/.ssh/checkout",
       });
       const result = yield* runHandoff(harness, input);
-      expect(harness.createWorktree).toHaveBeenCalledWith(expect.objectContaining({ path: null }));
+      expect(harness.createWorktree).toHaveBeenCalledWith(
+        expect.objectContaining({ path: null }),
+        expect.anything(),
+      );
       expect(result.worktreePath).toBe("/worktrees/project/feature/elsewhere");
     });
   });
@@ -699,12 +710,12 @@ describe("harpia_worktree_add_repo and harpia_worktree_remove_repo", () => {
       });
       expect(added.worktreePath).toBe("/worktrees/workspace/feat-multi/frontend");
       expect(addCalls).toEqual([
-        {
+        expect.objectContaining({
           threadId,
           repositoryPath: "/repo/project/frontend",
           startFromOrigin: false,
           runSetupScript: false,
-        },
+        }),
       ]);
 
       const removed = yield* service.removeRepository(harness.scope, {
@@ -713,13 +724,13 @@ describe("harpia_worktree_add_repo and harpia_worktree_remove_repo", () => {
       });
       expect(removed.removedRepositoryPath).toBe("/repo/project/backend");
       expect(removeCalls).toEqual([
-        {
+        expect.objectContaining({
           threadId,
           repositoryPath: "/repo/project/backend",
           force: true,
           allowForceUnmerged: false,
           runSettleScript: false,
-        },
+        }),
       ]);
     }).pipe(Effect.provide(harness.layer));
   });

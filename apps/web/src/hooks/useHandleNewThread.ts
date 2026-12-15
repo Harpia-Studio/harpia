@@ -43,7 +43,7 @@ import {
   resolveNewThreadModelSelectionOverride,
   threadHasStarted,
 } from "../lib/chatThreadActions";
-import type { EnvironmentProject } from "@harpia/client-runtime/state/shell";
+import { threadRuntimeIsActive, type EnvironmentProject } from "@harpia/client-runtime/state/shell";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { peekHarpiaProjectFile, readHarpiaProjectFile } from "../lib/harpiaProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -210,6 +210,14 @@ export function createNewThreadHandler(router: AnyRouter) {
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
+    const isLocalCheckoutBusy = () =>
+      readThreadShells().some(
+        (thread) =>
+          thread.environmentId === projectRef.environmentId &&
+          thread.projectId === projectRef.projectId &&
+          thread.worktreePath === null &&
+          threadRuntimeIsActive(thread.runtime),
+      );
     const envModeFor = (projectFile: HarpiaProjectFile | null): DraftThreadEnvMode =>
       resolveNewThreadEnvMode({
         projectSettings: resolveProjectSettings(
@@ -230,6 +238,7 @@ export function createNewThreadHandler(router: AnyRouter) {
             [{ environmentId: projectRef.environmentId, id: projectRef.projectId }],
             [],
           ) > 0,
+        localCheckoutBusy: isLocalCheckoutBusy(),
       });
     const startFromOriginFor = (envMode: DraftThreadEnvMode) =>
       resolveNewDraftStartFromOrigin({
@@ -240,14 +249,20 @@ export function createNewThreadHandler(router: AnyRouter) {
     // Its workspace default lands afterwards unless the user picked a workspace or sent first.
     const resolveDefaultEnvMode = () => {
       // Environment queries wait for a connection, so an offline machine's file is never read.
+      // When the local checkout is already busy, worktree mode wins regardless of harpia.json.
       const consultProjectFile =
         project !== undefined &&
+        !isLocalCheckoutBusy() &&
         projectSettings.settings.defaultThreadEnvMode === null &&
         appAtomRegistry
           .get(environmentSummaries.connectedEnvironmentIdsAtom)
           .includes(project.environmentId);
       if (!consultProjectFile) return { envMode: envModeFor(null), applyProjectFile: () => {} };
-      const projectFileRead = readHarpiaProjectFile(project.environmentId, project.workspaceRoot);
+      const projectFileRead = readHarpiaProjectFile(
+        project.environmentId,
+        project.workspaceRoot,
+        AbortSignal.timeout(5_000),
+      );
       const cachedProjectFile = peekHarpiaProjectFile(project.environmentId, project.workspaceRoot);
       if (cachedProjectFile !== undefined) {
         return { envMode: envModeFor(cachedProjectFile), applyProjectFile: () => {} };
@@ -303,13 +318,17 @@ export function createNewThreadHandler(router: AnyRouter) {
         const isDraftAlreadyOpen =
           currentRouteTarget?.kind === "draft" &&
           currentRouteTarget.draftId === emptyStoredDraftThread.draftId;
+        const physicalProjectChanged =
+          emptyStoredDraftThread.environmentId !== projectRef.environmentId ||
+          emptyStoredDraftThread.projectId !== projectRef.projectId;
         const hasExplicitWorkspaceOption =
           hasBranchOption || hasWorktreePathOption || hasEnvModeOption || hasStartFromOriginOption;
         let workspaceContext: NewThreadWorkspaceOptions | null = null;
         let applyProjectFile: ((draftId: DraftId) => void) | null = null;
+        const resetStaleDraftState = !isDraftAlreadyOpen || physicalProjectChanged;
         if (hasExplicitWorkspaceOption) {
           workspaceContext = pickExplicitWorkspaceOptions(options);
-        } else if (!isDraftAlreadyOpen) {
+        } else if (resetStaleDraftState) {
           const defaultEnvMode = resolveDefaultEnvMode();
           applyProjectFile = defaultEnvMode.applyProjectFile;
           workspaceContext = {
@@ -323,6 +342,14 @@ export function createNewThreadHandler(router: AnyRouter) {
         if (workspaceContext) {
           setDraftThreadContext(emptyStoredDraftThread.draftId, {
             ...workspaceContext,
+            ...(resetStaleDraftState && !hasExplicitWorkspaceOption
+              ? {
+                  environmentSelection: "auto" as const,
+                  loadBalancedEnvironmentId: null,
+                  checkoutPullRequest: null,
+                  worktreeRepositories: null,
+                }
+              : {}),
             ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
           });
@@ -386,21 +413,38 @@ export function createNewThreadHandler(router: AnyRouter) {
       latestActiveDraftThread.promotedTo == null &&
       !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
     ) {
-      if (
-        hasBranchOption ||
-        hasWorktreePathOption ||
-        hasEnvModeOption ||
-        hasStartFromOriginOption
-      ) {
-        setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
+      const physicalProjectChanged =
+        latestActiveDraftThread.environmentId !== projectRef.environmentId ||
+        latestActiveDraftThread.projectId !== projectRef.projectId;
+      const hasExplicitWorkspaceOption =
+        hasBranchOption || hasWorktreePathOption || hasEnvModeOption || hasStartFromOriginOption;
+      let workspacePatch: NewThreadWorkspaceOptions & {
+        environmentSelection?: "auto" | "manual";
+      } = pickExplicitWorkspaceOptions(options);
+      let applyProjectFile: ((draftId: DraftId) => void) | null = null;
+      if (!hasExplicitWorkspaceOption && physicalProjectChanged) {
+        const defaultEnvMode = resolveDefaultEnvMode();
+        applyProjectFile = defaultEnvMode.applyProjectFile;
+        workspacePatch = {
+          branch: null,
+          worktreePath: null,
+          envMode: defaultEnvMode.envMode,
+          startFromOrigin: startFromOriginFor(defaultEnvMode.envMode),
+          workspaceExplicit: false,
+          environmentSelection: "auto",
+        };
+      }
+      if (hasExplicitWorkspaceOption || physicalProjectChanged) {
+        setDraftThreadContext(currentRouteTarget.draftId, workspacePatch);
       }
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
         threadId: latestActiveDraftThread.threadId,
         createdAt: latestActiveDraftThread.createdAt,
         runtimeMode: latestActiveDraftThread.runtimeMode,
         interactionMode: latestActiveDraftThread.interactionMode,
-        ...pickExplicitWorkspaceOptions(options),
+        ...workspacePatch,
       });
+      applyProjectFile?.(currentRouteTarget.draftId);
       seedPrompt(currentRouteTarget.draftId);
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,

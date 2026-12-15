@@ -14,7 +14,13 @@ import { useMemo } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
-import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
+import {
+  defaultWorkspaceMode,
+  type NewChatDraft,
+  projectHasThreadsAtomFor,
+  projectLocalCheckoutBusyAtomFor,
+  projectSettingsOf,
+} from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -162,7 +168,7 @@ export function useNewChatContext(draft: NewChatDraft) {
       : NO_RESULT,
   );
   const branchList = AsyncResult.getOrElse(branchesResult, () => null);
-  const isGitRepo = !isScratchDraft && (branchList?.isRepo ?? false);
+  const isGitRepo = project !== null && !isScratchDraft && (branchList?.isRepo ?? true);
   const currentBranch =
     branchList?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null;
   // The default may only exist as origin/<default>, so remote refs count too.
@@ -170,8 +176,13 @@ export function useNewChatContext(draft: NewChatDraft) {
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
   // A non-Git project folder can still start a worktree of each tracked repository.
   const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
+  const projectHasThreads = useAtomValue(projectHasThreadsAtomFor(isScratchDraft ? null : project));
+  const localCheckoutBusy = useAtomValue(
+    projectLocalCheckoutBusyAtomFor(isScratchDraft ? null : project),
+  );
   const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+    ? (draft.workspaceMode ??
+      defaultWorkspaceMode(config, project, { projectHasThreads, localCheckoutBusy }))
     : "local";
   // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
   const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;

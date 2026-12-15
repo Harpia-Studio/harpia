@@ -45,5 +45,36 @@ export function removeWorktreeContents(worktreePath: string) {
     }
     throw cause;
   }
-  fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
+  // Clear read-only attributes (e.g., Git pack/object files on Windows) so rmSync can unlink them.
+  const makeWritable = (target: string) => {
+    try {
+      const stat = fs.lstatSync(target);
+      if (stat.isSymbolicLink()) return;
+      if (stat.isDirectory()) {
+        fs.chmodSync(target, stat.mode | 0o700);
+        for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
+          makeWritable(NodePath.join(target, entry.name));
+        }
+      } else {
+        fs.chmodSync(target, stat.mode | 0o200);
+      }
+    } catch {
+      // Best-effort; fs.rmSync below will handle remaining cleanup.
+    }
+  };
+  try {
+    // oxlint-disable-next-line harpia/no-global-process-runtime -- isolated CLI worker; no Effect runtime is loaded here
+    if (process.platform === "win32") makeWritable(aside);
+    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === "EPERM" || code === "EACCES") {
+      makeWritable(aside);
+      try {
+        fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        // worktreePath is already gone; leave aside cleanup best-effort so Git still prunes metadata.
+      }
+    }
+  }
 }

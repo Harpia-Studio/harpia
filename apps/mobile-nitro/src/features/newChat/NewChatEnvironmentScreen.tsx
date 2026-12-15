@@ -167,6 +167,9 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         environmentId: chosen,
         projectId: match?.id ?? null,
         baseBranch: base,
+        ...(base !== null
+          ? { workspaceMode: "worktree", startFromOrigin: props.draft.startFromOrigin }
+          : {}),
         repositories: null,
       });
       if (match !== undefined && base !== null) {

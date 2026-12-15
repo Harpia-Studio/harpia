@@ -130,6 +130,7 @@ describe("assertCheckoutIdle", () => {
               ? input.taskFolder
               : null) as never,
           ),
+        worktreeThreadIds: () => Effect.succeed([]),
       }),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         getShellSnapshot: (options) =>

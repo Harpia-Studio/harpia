@@ -246,7 +246,11 @@ export function resolveNewThreadEnvMode(input: {
   readonly workspaceRoot: string | null;
   readonly newProjectsRoot: string | null | undefined;
   readonly projectHasThreads: boolean;
+  readonly localCheckoutBusy?: boolean;
 }): ThreadEnvMode {
+  if (input.localCheckoutBusy === true) {
+    return "worktree";
+  }
   const configured = input.projectSettings.settings.defaultThreadEnvMode;
   if (
     configured === "local" ||

@@ -23,7 +23,9 @@ const isGitCommandError = Schema.is(GitCommandError);
 // rather than the message's operation and cwd prefix.
 export function toBranchActionErrorMessage(error: unknown): string {
   if (isGitCommandError(error)) {
-    return error.reason === undefined ? error.detail : `${error.detail} (${error.reason})`;
+    return error.reason === undefined || error.reason === "checkout_busy"
+      ? error.detail
+      : `${error.detail} (${error.reason})`;
   }
   return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
 }

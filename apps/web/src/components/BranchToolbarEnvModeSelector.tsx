@@ -25,6 +25,7 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
+const CURRENT_WORKTREE_SELECT_VALUE = "current-worktree";
 const PREVIOUS_WORKTREE_SELECT_VALUE = "previous-worktree";
 
 interface BranchToolbarEnvModeSelectorProps {
@@ -57,9 +58,17 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   );
   const showPreviousWorktree = Boolean(previousWorktreeLabel && onUsePreviousWorktree);
   const envModeItems = [
+    ...(activeWorktreePath
+      ? [
+          {
+            value: CURRENT_WORKTREE_SELECT_VALUE,
+            label: resolveCurrentWorkspaceLabel(activeWorktreePath, m),
+          },
+        ]
+      : []),
     {
       value: "local",
-      label: resolveCurrentWorkspaceLabel(activeWorktreePath, m),
+      label: resolveEnvModeLabel("local", m),
     },
     { value: "worktree", label: resolveEnvModeLabel("worktree", m) },
     ...(showPreviousWorktree && previousWorktreeLabel
@@ -110,8 +119,13 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   return (
     <Select
       modal={false}
-      value={effectiveEnvMode}
+      value={
+        effectiveEnvMode === "local" && activeWorktreePath
+          ? CURRENT_WORKTREE_SELECT_VALUE
+          : effectiveEnvMode
+      }
       onValueChange={(value: string | null) => {
+        if (value === CURRENT_WORKTREE_SELECT_VALUE) return;
         if (value === PREVIOUS_WORKTREE_SELECT_VALUE) {
           onUsePreviousWorktree?.();
           return;
@@ -160,14 +174,18 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           <SelectGroupLabel>
             <T>Workspace</T>
           </SelectGroupLabel>
+          {activeWorktreePath ? (
+            <SelectItem value={CURRENT_WORKTREE_SELECT_VALUE}>
+              <span className="inline-flex items-center gap-1.5">
+                <FolderGitIcon className="size-3" />
+                {resolveCurrentWorkspaceLabel(activeWorktreePath, m)}
+              </span>
+            </SelectItem>
+          ) : null}
           <SelectItem value="local">
             <span className="inline-flex items-center gap-1.5">
-              {activeWorktreePath ? (
-                <FolderGitIcon className="size-3" />
-              ) : (
-                <FolderIcon className="size-3" />
-              )}
-              {resolveCurrentWorkspaceLabel(activeWorktreePath, m)}
+              <FolderIcon className="size-3" />
+              {resolveEnvModeLabel("local", m)}
             </span>
           </SelectItem>
           <SelectItem value="worktree">

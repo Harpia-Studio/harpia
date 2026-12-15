@@ -193,6 +193,7 @@ const LOCAL_FAILURE_CODES = {
   authentication_failed: "PullRequestGitAuthenticationFailed",
   branch_already_exists: "PullRequestGitBranchAlreadyExists",
   branch_checked_out_in_worktree: "PullRequestGitBranchCheckedOutInWorktree",
+  checkout_busy: "PullRequestGitCheckoutBusy",
   config_locked: "PullRequestGitConfigLocked",
   host_key_unverified: "PullRequestGitHostKeyUnverified",
   not_a_repository: "PullRequestGitNotARepository",

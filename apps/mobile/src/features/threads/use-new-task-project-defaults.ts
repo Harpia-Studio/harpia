@@ -9,7 +9,7 @@ import { parseHarpiaProjectFile } from "@harpia/shared/harpiaProjectFile";
 import { m } from "../../i18n/messages";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentPresentation } from "../../state/presentation";
-import { useProjectHasThreads } from "../../state/project-has-threads";
+import { useProjectHasThreads, useProjectLocalCheckoutBusy } from "../../state/project-has-threads";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession } from "../../state/session";
@@ -25,8 +25,15 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
   const isScratch =
     project !== null && isScratchProject(project, serverConfig?.scratchWorkspaceRoot);
   const hasWorkspace = project !== null && project.workspaceRoot !== "";
+  const baseSettings = resolveProjectSettings(
+    serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
+    project?.id ?? null,
+    project,
+  );
+  const needsProjectFile =
+    !isScratch && hasWorkspace && baseSettings.settings.defaultThreadEnvMode === null;
   const fileAccessSession = useEnvironmentQuery(
-    hasWorkspace ? environmentSession.sessionStateAtom(project.environmentId) : null,
+    needsProjectFile ? environmentSession.sessionStateAtom(project.environmentId) : null,
   );
   const fileEnvironment = useEnvironmentPresentation(project?.environmentId ?? null);
   const fileAccess = resolveFilesystemReadAccess(
@@ -38,9 +45,9 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
     },
     m,
   );
-  const fileAccessPending = hasWorkspace && fileAccess.isPending;
+  const fileAccessPending = needsProjectFile && fileAccess.isPending;
   const harpiaProjectFileQuery = useEnvironmentQuery(
-    fileAccess.canReadFiles && hasWorkspace
+    needsProjectFile && fileAccess.canReadFiles
       ? projectEnvironment.readFile({
           environmentId: project.environmentId,
           input: {
@@ -65,6 +72,7 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
     harpiaProjectFile,
   );
   const projectHasThreads = useProjectHasThreads(project);
+  const localCheckoutBusy = useProjectLocalCheckoutBusy(project);
   const defaultWorkspaceMode = isScratch
     ? "local"
     : resolveNewThreadEnvMode({
@@ -72,11 +80,11 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
         workspaceRoot: project?.workspaceRoot ?? null,
         newProjectsRoot: serverConfig?.newProjectsRoot,
         projectHasThreads,
+        localCheckoutBusy,
       });
   // While harpia.json loads, the environment default is provisional; harpia.json may replace it.
   const defaultWorkspaceModeSettled =
-    projectSettings.sources.defaultThreadEnvMode !== "environment" ||
-    (!harpiaProjectFileQuery.isPending && !fileAccessPending);
+    !needsProjectFile || (!harpiaProjectFileQuery.isPending && !fileAccessPending);
   return {
     serverConfig,
     isScratch,

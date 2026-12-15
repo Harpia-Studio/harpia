@@ -476,8 +476,13 @@ const RunContextSelector = memo(function RunContextSelector({
               <T>Workspace</T>
             </MenuGroupLabel>
             <MenuRadioGroup
-              value={effectiveEnvMode}
+              value={
+                effectiveEnvMode === "local" && activeWorktreePath
+                  ? "current-worktree"
+                  : effectiveEnvMode
+              }
               onValueChange={(value) => {
+                if (value === "current-worktree") return;
                 if (value === "previous-worktree") {
                   onUsePreviousWorktree();
                   return;
@@ -485,18 +490,26 @@ const RunContextSelector = memo(function RunContextSelector({
                 onEnvModeChange(value as EnvMode);
               }}
             >
+              {activeWorktreePath ? (
+                <MenuRadioItem
+                  disabled={envModeLocked || forceNewWorktree}
+                  value="current-worktree"
+                  closeOnClick
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <FolderGitIcon className="size-3" />
+                    <MiddleTruncate value={resolveCurrentWorkspaceLabel(activeWorktreePath, m)} />
+                  </span>
+                </MenuRadioItem>
+              ) : null}
               <MenuRadioItem
                 disabled={envModeLocked || forceNewWorktree}
                 value="local"
                 closeOnClick
               >
                 <span className="flex min-w-0 items-center gap-1.5">
-                  {activeWorktreePath ? (
-                    <FolderGitIcon className="size-3" />
-                  ) : (
-                    <FolderIcon className="size-3" />
-                  )}
-                  <MiddleTruncate value={resolveCurrentWorkspaceLabel(activeWorktreePath, m)} />
+                  <FolderIcon className="size-3" />
+                  <MiddleTruncate value={resolveEnvModeLabel("local", m)} />
                 </span>
               </MenuRadioItem>
               <MenuRadioItem disabled={envModeLocked} value="worktree" closeOnClick>

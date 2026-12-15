@@ -23,6 +23,7 @@ function RepositoriesChecklist(props: { readonly draft: NewChatDraft }) {
   const toggle = (path: string) => {
     if (choices === null) return;
     updateNewChat({
+      workspaceMode: "worktree",
       repositories: choices.flatMap((choice) =>
         (choice.repositoryPath === path) !== selected.has(choice.repositoryPath)
           ? [choice.repositoryPath]
@@ -55,14 +56,17 @@ function RepositoriesChecklist(props: { readonly draft: NewChatDraft }) {
               compact
               disabled={selected.size === choices.length}
               onPress={() =>
-                updateNewChat({ repositories: choices.map((choice) => choice.repositoryPath) })
+                updateNewChat({
+                  workspaceMode: "worktree",
+                  repositories: choices.map((choice) => choice.repositoryPath),
+                })
               }
             />
             <Button
               label={m(msg("Select none"))}
               compact
               disabled={!selection.needsChoice && selected.size === 0}
-              onPress={() => updateNewChat({ repositories: [] })}
+              onPress={() => updateNewChat({ workspaceMode: "worktree", repositories: [] })}
             />
           </View>
           <GroupedSection key="choices">

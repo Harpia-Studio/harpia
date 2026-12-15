@@ -1,4 +1,4 @@
-import type { EnvironmentProject } from "@harpia/client-runtime/state/shell";
+import { threadRuntimeIsActive, type EnvironmentProject } from "@harpia/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@harpia/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@harpia/client-runtime/operations";
 import {
@@ -14,7 +14,7 @@ import {
   type ServerConfig,
   ThreadId,
 } from "@harpia/contracts";
-import { resolveProjectSettings } from "@harpia/shared/projectSettings";
+import { resolveNewThreadEnvMode, resolveProjectSettings } from "@harpia/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@harpia/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -30,7 +30,7 @@ import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { takeReviewComments } from "./reviewComments.ts";
 import { enqueueNewChat } from "./threadOutbox.ts";
-import { composerSettingsAtom, environmentProjects } from "./threads.ts";
+import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
 
 /**
  * The new-thread draft, like apps/mobile's new-task flow: where it runs and on which branch. The
@@ -103,12 +103,16 @@ export function beginNewChatFromPullRequest(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly pullRequestReference: string;
+  readonly baseBranch?: string | null;
+  readonly startFromOrigin?: boolean | null;
 }): NewChatDraft {
   const draft: NewChatDraft = {
     ...freshDraft(),
     environmentId: input.environmentId,
     projectId: input.projectId,
     workspaceMode: "worktree",
+    ...(input.baseBranch !== undefined ? { baseBranch: input.baseBranch } : {}),
+    ...(input.startFromOrigin !== undefined ? { startFromOrigin: input.startFromOrigin } : {}),
     pullRequestReference: input.pullRequestReference,
   };
   appAtomRegistry.set(newChatDraftAtom, draft);
@@ -119,13 +123,16 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
   const { pullRequestReference, ...rest } = current;
-  // A pull request belongs to the project it was opened on.
+  // A pull request belongs to the project it was opened on and is cleared on explicit branch/local picks.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
+  const keepPullRequest =
+    sameProject && pullRequestReference !== undefined && patch.baseBranch === undefined;
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
-    ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+    ...(sameProject ? {} : { workspaceMode: null, startFromOrigin: null }),
+    ...(keepPullRequest ? { pullRequestReference } : {}),
     ...patch,
   });
 }
@@ -176,13 +183,75 @@ export function defaultNewThreadRuntimeMode(
   return projectSettingsOf(config, project).defaultRuntimeMode;
 }
 
+const projectHasThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.family((projectId: ProjectId) =>
+    Atom.make((get) =>
+      get(environmentThreadShells.threadShellsAtom).some(
+        (thread) => thread.environmentId === environmentId && thread.projectId === projectId,
+      ),
+    ).pipe(Atom.withLabel(`nitro:project-has-threads:${environmentId}:${projectId}`)),
+  ),
+);
+
+const projectLocalCheckoutBusyAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.family((projectId: ProjectId) =>
+    Atom.make((get) =>
+      get(environmentThreadShells.threadShellsAtom).some(
+        (thread) =>
+          thread.environmentId === environmentId &&
+          thread.projectId === projectId &&
+          thread.worktreePath === null &&
+          threadRuntimeIsActive(thread.runtime),
+      ),
+    ).pipe(Atom.withLabel(`nitro:project-local-checkout-busy:${environmentId}:${projectId}`)),
+  ),
+);
+
+const NO_PROJECT_BOOLEAN = Atom.make(false).pipe(Atom.withLabel("nitro:project-boolean:none"));
+
+export function projectHasThreadsAtomFor(
+  project: { readonly environmentId: EnvironmentId; readonly id: ProjectId } | null,
+): Atom.Atom<boolean> {
+  return project === null
+    ? NO_PROJECT_BOOLEAN
+    : projectHasThreadsAtom(project.environmentId)(project.id);
+}
+
+export function projectLocalCheckoutBusyAtomFor(
+  project: { readonly environmentId: EnvironmentId; readonly id: ProjectId } | null,
+): Atom.Atom<boolean> {
+  return project === null
+    ? NO_PROJECT_BOOLEAN
+    : projectLocalCheckoutBusyAtom(project.environmentId)(project.id);
+}
+
 export function defaultWorkspaceMode(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
+  overrides?: {
+    readonly projectHasThreads?: boolean;
+    readonly localCheckoutBusy?: boolean;
+  },
 ): "local" | "worktree" {
-  return projectSettingsOf(config, project).defaultThreadEnvMode === "worktree"
-    ? "worktree"
-    : "local";
+  const projectSettings = resolveProjectSettings(
+    config?.settings ?? DEFAULT_SERVER_SETTINGS,
+    project?.id ?? null,
+    project,
+    null,
+  );
+  const projectHasThreads =
+    overrides?.projectHasThreads ??
+    (project !== null && appAtomRegistry.get(projectHasThreadsAtomFor(project)));
+  const localCheckoutBusy =
+    overrides?.localCheckoutBusy ??
+    (project !== null && appAtomRegistry.get(projectLocalCheckoutBusyAtomFor(project)));
+  return resolveNewThreadEnvMode({
+    projectSettings,
+    workspaceRoot: project?.workspaceRoot ?? null,
+    newProjectsRoot: config?.newProjectsRoot,
+    projectHasThreads,
+    localCheckoutBusy,
+  });
 }
 
 /**

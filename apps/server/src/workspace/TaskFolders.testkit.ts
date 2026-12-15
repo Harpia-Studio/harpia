@@ -81,6 +81,7 @@ export const layerTaskFoldersWithGit = (
             Effect.map((commit) => commit !== null),
           ),
         currentBranch: (cwd) => succeeds(cwd, ["symbolic-ref", "--short", "--quiet", "HEAD"]),
+        invalidateLocalStatus: () => Effect.void,
         localStatus: ({ cwd }) =>
           git
             .execute({
