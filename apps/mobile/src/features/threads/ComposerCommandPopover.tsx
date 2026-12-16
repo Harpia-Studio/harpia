@@ -1,3 +1,4 @@
+import { hasContiguousPathSections } from "@harpia/client-runtime/composerThreadItems";
 import {
   resolveProviderSkillSourceKind,
   type ProviderSkillSourceKind,
@@ -13,7 +14,7 @@ import type {
 import type { ComposerTriggerKind } from "@harpia/shared/composerTrigger";
 import { formatProviderSkillDisplayName } from "@harpia/shared/inlineSkills";
 import { msg, useMessages } from "gt-react-native";
-import { memo } from "react";
+import { Fragment, memo } from "react";
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -143,6 +144,7 @@ function itemIcon(item: ComposerCommandItem): AppSymbolName | null {
 function groupLabel(
   triggerKind: ComposerTriggerKind | null,
   items: ReadonlyArray<ComposerCommandItem>,
+  showPathSectionHeaders: boolean,
   resolve: MessageResolver,
 ): string | null {
   switch (triggerKind) {
@@ -153,9 +155,10 @@ function groupLabel(
     case "skill":
       return resolve(msg("Skills"));
     case "path":
-      return items.every((item) => item.type === "path")
-        ? resolve(msg("Files"))
-        : resolve(msg("Mentions"));
+      if (items.every((item) => item.type === "path")) {
+        return showPathSectionHeaders ? null : resolve(msg("Files"));
+      }
+      return resolve(msg("Mentions"));
     default:
       return null;
   }
@@ -247,7 +250,9 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
   props: ComposerCommandPopoverProps,
 ) {
   const m = useMessages();
-  const label = groupLabel(props.triggerKind, props.items, m);
+  const showPathSectionHeaders =
+    props.triggerKind === "path" && hasContiguousPathSections(props.items);
+  const label = groupLabel(props.triggerKind, props.items, showPathSectionHeaders, m);
 
   return (
     <PopoverSurface>
@@ -264,15 +269,34 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
           keyboardShouldPersistTaps="always"
           showsVerticalScrollIndicator={false}
         >
-          {props.items.map((item, index) => (
-            <CommandRow
-              key={item.id}
-              item={item}
-              onPress={() => props.onSelect(item)}
-              isLast={index === props.items.length - 1}
-              isSlashSkill={props.triggerKind === "slash-command" && item.type === "skill"}
-            />
-          ))}
+          {props.items.map((item, index) => {
+            const previousItem = props.items[index - 1];
+            const sectionLabel =
+              showPathSectionHeaders &&
+              item.type === "path" &&
+              !(previousItem?.type === "path" && previousItem.kind === item.kind)
+                ? item.kind === "directory"
+                  ? m(msg("Directories"))
+                  : m(msg("Files"))
+                : null;
+            return (
+              <Fragment key={item.id}>
+                {sectionLabel ? (
+                  <View className="px-3.5 pt-2.5 pb-1">
+                    <Text className="text-3xs font-t3-bold tracking-[0.8px] uppercase text-foreground-muted">
+                      {sectionLabel}
+                    </Text>
+                  </View>
+                ) : null}
+                <CommandRow
+                  item={item}
+                  onPress={() => props.onSelect(item)}
+                  isLast={index === props.items.length - 1}
+                  isSlashSkill={props.triggerKind === "slash-command" && item.type === "skill"}
+                />
+              </Fragment>
+            );
+          })}
         </ScrollView>
       ) : (
         <View className="px-3.5 py-2.5">

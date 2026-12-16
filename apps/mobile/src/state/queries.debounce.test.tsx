@@ -152,7 +152,7 @@ it.each([{ query: "src", expected: "src" }])(
     act(() => vi.advanceTimersByTime(1));
     expect(mocks.searchEntries).toHaveBeenLastCalledWith({
       environmentId: target.environmentId,
-      input: { cwd: target.cwd, query: expected, limit: 20 },
+      input: { cwd: target.cwd, query: expected, limit: 20, ordering: "directoriesFirst" },
     });
   },
 );
@@ -181,7 +181,12 @@ it.each([
   act(() => vi.advanceTimersByTime(1));
   expect(mocks.searchEntries).toHaveBeenLastCalledWith({
     environmentId: changed.environmentId,
-    input: { cwd: changed.cwd, query: changed.query.slice(0, 256), limit: 20 },
+    input: {
+      cwd: changed.cwd,
+      query: changed.query.slice(0, 256),
+      limit: 20,
+      ordering: "directoriesFirst",
+    },
   });
 });
 

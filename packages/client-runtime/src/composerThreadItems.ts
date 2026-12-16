@@ -2,11 +2,16 @@ import {
   isListedThreadLineage,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type ProjectSearchEntriesOrdering,
   type ScopedThreadRef,
   type ThreadId,
 } from "@harpia/contracts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@harpia/shared/paletteSearch";
-import { fileBasename } from "@harpia/shared/path";
+import {
+  fileBasename,
+  isWindowsAbsolutePath,
+  normalizeProjectPathForComparison,
+} from "@harpia/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
 import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearch.ts";
@@ -14,6 +19,71 @@ import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const COMPOSER_THREAD_RESULT_LIMIT = 5;
+
+export const COMPOSER_PATH_SEARCH_ORDERING: ProjectSearchEntriesOrdering = "directoriesFirst";
+export const COMPOSER_PATH_SEARCH_LIMIT_WEB = 80;
+export const COMPOSER_PATH_SEARCH_LIMIT_MOBILE = 20;
+
+export function hasContiguousPathSections(
+  items: ReadonlyArray<{ readonly type: string; readonly kind?: "file" | "directory" | undefined }>,
+): boolean {
+  let phase: "other" | "directory" | "file" = "other";
+  let hasDirectory = false;
+  let hasFile = false;
+  for (const item of items) {
+    if (item.type !== "path") {
+      if (phase !== "other") return false;
+      continue;
+    }
+    if (item.kind === "directory") {
+      if (phase === "file") return false;
+      phase = "directory";
+      hasDirectory = true;
+    } else if (item.kind === "file") {
+      phase = "file";
+      hasFile = true;
+    } else {
+      return false;
+    }
+  }
+  return hasDirectory && hasFile;
+}
+
+function resolveWorkspaceEntryComparisonKey(
+  cwd: string | null | undefined,
+  entryPath: string,
+): string {
+  const trimmed = entryPath.trim();
+  if (trimmed.startsWith("/") || isWindowsAbsolutePath(trimmed) || !cwd) {
+    return normalizeProjectPathForComparison(trimmed);
+  }
+  const normalizedRelative = trimmed.replace(/^(?:\.[/\\])+/, "").replace(/^[/\\]+/, "");
+  const separator = isWindowsAbsolutePath(cwd) ? "\\" : "/";
+  const base = cwd.replace(/[/\\]+$/, "");
+  const joined =
+    normalizedRelative.length === 0
+      ? base || separator
+      : `${base}${separator}${normalizedRelative}`;
+  return normalizeProjectPathForComparison(joined);
+}
+
+export function dedupeComposerProjectItems<T extends { readonly path: string }>(input: {
+  projectItems: ReadonlyArray<T>;
+  workspaceDirectoryPaths: ReadonlyArray<string>;
+  cwd?: string | null | undefined;
+}): T[] {
+  if (input.projectItems.length === 0 || input.workspaceDirectoryPaths.length === 0) {
+    return [...input.projectItems];
+  }
+  const directoryKeys = new Set(
+    input.workspaceDirectoryPaths.map((directoryPath) =>
+      resolveWorkspaceEntryComparisonKey(input.cwd, directoryPath),
+    ),
+  );
+  return input.projectItems.filter(
+    (item) => !directoryKeys.has(normalizeProjectPathForComparison(item.path)),
+  );
+}
 
 export type ComposerProjectCandidate = Pick<
   EnvironmentProject,

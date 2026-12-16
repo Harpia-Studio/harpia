@@ -31,7 +31,7 @@ import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../compo
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
-import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
+import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -114,6 +114,40 @@ function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget |
     node instanceof Element &&
     (list.contains(node) || node.closest(`[aria-controls="${CSS.escape(listId)}"]`) !== null)
   );
+}
+
+function splitPathMenuSections(
+  items: ReadonlyArray<ComposerCommandItem>,
+  triggerKind: ComposerTriggerKind | null,
+): ReadonlyArray<{
+  readonly key: string;
+  readonly kind: "other" | "directory" | "file";
+  readonly items: ReadonlyArray<ComposerCommandItem>;
+}> | null {
+  if (triggerKind !== "path") return null;
+  const other: ComposerCommandItem[] = [];
+  const directories: ComposerCommandItem[] = [];
+  const files: ComposerCommandItem[] = [];
+  let phase: "other" | "directory" | "file" = "other";
+  for (const item of items) {
+    if (item.type !== "path") {
+      if (phase !== "other") return null;
+      other.push(item);
+    } else if (item.pathKind === "directory") {
+      if (phase === "file") return null;
+      phase = "directory";
+      directories.push(item);
+    } else {
+      phase = "file";
+      files.push(item);
+    }
+  }
+  if (directories.length === 0 || files.length === 0) return null;
+  return [
+    ...(other.length > 0 ? [{ key: "other", kind: "other" as const, items: other }] : []),
+    { key: "directory", kind: "directory" as const, items: directories },
+    { key: "file", kind: "file" as const, items: files },
+  ];
 }
 
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
@@ -206,6 +240,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     };
   }, [props.listId]);
 
+  const pathSections = splitPathMenuSections(props.items, props.triggerKind);
+
   return (
     <Command
       autoHighlight={false}
@@ -244,22 +280,48 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-            <CommandGroup>
-              {props.items.map((item) => (
-                <ComposerCommandMenuItem
-                  key={item.id}
-                  optionId={composerSuggestionOptionId(props.listId, item.id)}
-                  item={item}
-                  triggerKind={props.triggerKind}
-                  resolvedTheme={props.resolvedTheme}
-                  isActive={props.activeItemId === item.id}
-                  descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                  onDescriptionDismissedChange={setDescriptionDismissed}
-                  onPointerHighlight={onPointerHighlight}
-                  onSelect={props.onSelect}
-                />
-              ))}
-            </CommandGroup>
+            {pathSections ? (
+              pathSections.map((section) => (
+                <CommandGroup key={section.key}>
+                  {section.kind === "directory" ? (
+                    <CommandGroupLabel>{gt`Directories`}</CommandGroupLabel>
+                  ) : section.kind === "file" ? (
+                    <CommandGroupLabel>{gt`Files`}</CommandGroupLabel>
+                  ) : null}
+                  {section.items.map((item) => (
+                    <ComposerCommandMenuItem
+                      key={item.id}
+                      optionId={composerSuggestionOptionId(props.listId, item.id)}
+                      item={item}
+                      triggerKind={props.triggerKind}
+                      resolvedTheme={props.resolvedTheme}
+                      isActive={props.activeItemId === item.id}
+                      descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+                      onDescriptionDismissedChange={setDescriptionDismissed}
+                      onPointerHighlight={onPointerHighlight}
+                      onSelect={props.onSelect}
+                    />
+                  ))}
+                </CommandGroup>
+              ))
+            ) : (
+              <CommandGroup>
+                {props.items.map((item) => (
+                  <ComposerCommandMenuItem
+                    key={item.id}
+                    optionId={composerSuggestionOptionId(props.listId, item.id)}
+                    item={item}
+                    triggerKind={props.triggerKind}
+                    resolvedTheme={props.resolvedTheme}
+                    isActive={props.activeItemId === item.id}
+                    descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+                    onDescriptionDismissedChange={setDescriptionDismissed}
+                    onPointerHighlight={onPointerHighlight}
+                    onSelect={props.onSelect}
+                  />
+                ))}
+              </CommandGroup>
+            )}
           </CommandList>
         ) : (
           <div className="px-5 pt-3.5 pb-7">

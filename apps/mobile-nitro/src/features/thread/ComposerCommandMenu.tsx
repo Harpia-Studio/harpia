@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  COMPOSER_PATH_SEARCH_LIMIT_MOBILE,
+  COMPOSER_PATH_SEARCH_ORDERING,
   type ComposerEnvironmentCandidate,
+  dedupeComposerProjectItems,
+  hasContiguousPathSections,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
@@ -97,7 +101,6 @@ import { useComposerLocalCommands } from "./composerLocalCommands.ts";
 
 // apps/mobile's useComposerPathSearch.
 const PATH_SEARCH_DEBOUNCE_MS = 200;
-const PATH_SEARCH_LIMIT = 20;
 const PULL_REQUEST_SEARCH_DEBOUNCE_MS = 180;
 const MAX_LIST_HEIGHT = 180;
 
@@ -476,7 +479,8 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
           input: {
             cwd: settledCwd,
             query: settledQuery.slice(0, 256).replace(/[\uD800-\uDBFF]$/, ""),
-            limit: PATH_SEARCH_LIMIT,
+            limit: COMPOSER_PATH_SEARCH_LIMIT_MOBILE,
+            ordering: COMPOSER_PATH_SEARCH_ORDERING,
           },
         })
       : NO_ENTRIES,
@@ -603,6 +607,7 @@ function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) 
 function groupLabel(
   kind: ComposerTriggerKind,
   items: ReadonlyArray<CommandItem>,
+  showPathSectionHeaders: boolean,
   resolve: MessageResolver,
 ): string | null {
   switch (kind) {
@@ -611,9 +616,10 @@ function groupLabel(
     case "skill":
       return resolve(msg("Skills"));
     case "path":
-      return items.every((item) => item.type === "path")
-        ? resolve(msg("Files"))
-        : resolve(msg("Mentions"));
+      if (items.every((item) => item.type === "path")) {
+        return showPathSectionHeaders ? null : resolve(msg("Files"));
+      }
+      return resolve(msg("Mentions"));
     case "pull-request":
       return resolve(msg("Pull requests"));
   }
@@ -816,10 +822,16 @@ function MenuPopover(props: {
                 m,
               ),
               ...modelItems(props.options, props.providers, trigger.query),
-              ...matchComposerProjectItems({
-                projects,
-                environmentId,
-                query: trigger.query,
+              ...dedupeComposerProjectItems({
+                projectItems: matchComposerProjectItems({
+                  projects,
+                  environmentId,
+                  query: trigger.query,
+                }),
+                workspaceDirectoryPaths: pathEntries
+                  .filter((entry) => entry.kind === "directory")
+                  .map((entry) => entry.path),
+                cwd: props.cwd,
               }).map((item): CommandItem => ({ ...item, kind: "directory" })),
               ...pathEntries.map((entry): CommandItem => {
                 const parts = entry.path.normalize("NFC").split("/");
@@ -842,7 +854,9 @@ function MenuPopover(props: {
           ? m(msg("Loading…"))
           : m(msg("No matching pull requests."));
   if (items.length === 0 && pullRequestNotice === null) return null;
-  const label = groupLabel(trigger.kind, items, m)?.toLocaleUpperCase() ?? null;
+  const showPathSectionHeaders = trigger.kind === "path" && hasContiguousPathSections(items);
+  const label =
+    groupLabel(trigger.kind, items, showPathSectionHeaders, m)?.toLocaleUpperCase() ?? null;
   // Mentions put their chip in the text and the record it names in the draft's context.
   const attach = (record: ComposerContextRecord) => {
     if (!addComposerDraftRecord(props.draftKey, record)) {
@@ -919,18 +933,45 @@ function MenuPopover(props: {
       {pullRequestNotice === null ? (
         <ScrollView layout={{ flex: undefined, maxHeight: MAX_LIST_HEIGHT }}>
           <ScrollViewContent>
-            {items.map((item, index) => (
-              <View key={item.id}>
-                {index === 0 ? null : (
-                  <View layout={{ height: 0.5 }} style={{ background: theme.border }} />
-                )}
-                <Row
-                  item={item}
-                  slashSkill={trigger.kind === "slash-command" && item.type === "skill"}
-                  onPress={() => select(item)}
-                />
-              </View>
-            ))}
+            {items.map((item, index) => {
+              const previousItem = items[index - 1];
+              const sectionLabel =
+                showPathSectionHeaders &&
+                item.type === "path" &&
+                !(previousItem?.type === "path" && previousItem.kind === item.kind)
+                  ? (item.kind === "directory"
+                      ? m(msg("Directories"))
+                      : m(msg("Files"))
+                    ).toLocaleUpperCase()
+                  : null;
+              return (
+                <View key={item.id}>
+                  {index === 0 ? null : (
+                    <View layout={{ height: 0.5 }} style={{ background: theme.border }} />
+                  )}
+                  {sectionLabel === null ? null : (
+                    <Text
+                      fontSize={11}
+                      fontWeight="bold"
+                      color={theme.muted}
+                      layout={{
+                        paddingLeft: 14,
+                        paddingRight: 14,
+                        paddingTop: 10,
+                        paddingBottom: 4,
+                      }}
+                    >
+                      {sectionLabel}
+                    </Text>
+                  )}
+                  <Row
+                    item={item}
+                    slashSkill={trigger.kind === "slash-command" && item.type === "skill"}
+                    onPress={() => select(item)}
+                  />
+                </View>
+              );
+            })}
           </ScrollViewContent>
         </ScrollView>
       ) : (

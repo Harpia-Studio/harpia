@@ -2,6 +2,10 @@ import { errorDisplayMessage } from "@harpia/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
 import {
+  COMPOSER_PATH_SEARCH_LIMIT_WEB,
+  COMPOSER_PATH_SEARCH_ORDERING,
+} from "@harpia/client-runtime/composerThreadItems";
+import {
   type CheckpointDiffTarget,
   type ComposerPathSearchTarget,
 } from "@harpia/client-runtime/state/threads";
@@ -29,6 +33,7 @@ import type {
   ProjectContentMatch,
   ProjectEntry,
   ProjectEntryKind,
+  ProjectSearchEntriesOrdering,
   ThreadId,
   TurnItemId,
   VcsListRefsResult,
@@ -50,7 +55,6 @@ import { useEnvironmentQuery } from "./query";
 import { vcsEnvironment } from "./vcs";
 
 const PROJECT_PATH_SEARCH_DEBOUNCE_MS = 120;
-const COMPOSER_PATH_SEARCH_LIMIT = 80;
 const PROJECT_CONTENT_SEARCH_DEBOUNCE_MS = 120;
 const PROJECT_CONTENT_SEARCH_LIMIT = 500;
 const PROJECT_CONTENT_SEARCH_SCAN_RETRY_MS = 30_000;
@@ -346,6 +350,7 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
 type ProjectPathSearchTarget = ComposerPathSearchTarget & {
   readonly kind?: ProjectEntryKind | undefined;
   readonly imageOnly?: boolean | undefined;
+  readonly ordering?: ProjectSearchEntriesOrdering | undefined;
 };
 
 function areProjectPathSearchTargetsEqual(
@@ -357,7 +362,8 @@ function areProjectPathSearchTargetsEqual(
     left.cwd === right.cwd &&
     left.query === right.query &&
     left.kind === right.kind &&
-    left.imageOnly === right.imageOnly
+    left.imageOnly === right.imageOnly &&
+    left.ordering === right.ordering
   );
 }
 
@@ -374,6 +380,7 @@ export function useProjectPathSearch(
     query: target.query == null ? null : target.query.trim(),
     kind: target.kind,
     imageOnly: target.imageOnly,
+    ordering: target.ordering,
   };
   const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
   const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
@@ -391,6 +398,7 @@ export function useProjectPathSearch(
             limit,
             ...(debouncedTarget.kind ? { kind: debouncedTarget.kind } : {}),
             ...(debouncedTarget.imageOnly ? { imageOnly: true } : {}),
+            ...(debouncedTarget.ordering ? { ordering: debouncedTarget.ordering } : {}),
           },
         }
       : null;
@@ -408,6 +416,7 @@ export function useProjectPathSearch(
           searchTarget.input.cwd,
           debouncedTarget.kind ?? null,
           debouncedTarget.imageOnly === true,
+          debouncedTarget.ordering ?? null,
         ]);
   const [settled, setSettled] = useState<{
     readonly sourceKey: string;
@@ -448,8 +457,8 @@ export function useComposerPathSearch(
   resolve: MessageResolver = m,
 ) {
   return useProjectPathSearch(
-    target,
-    COMPOSER_PATH_SEARCH_LIMIT,
+    { ...target, ordering: COMPOSER_PATH_SEARCH_ORDERING },
+    COMPOSER_PATH_SEARCH_LIMIT_WEB,
     { allowEmptyQuery: true },
     resolve,
   );

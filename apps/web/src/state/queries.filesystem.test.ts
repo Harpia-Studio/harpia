@@ -107,7 +107,7 @@ it.each([{ query: "src", expected: "src" }])(
 
     expect(state.searchRequests).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { cwd: target.cwd, query: expected, limit: 80 },
+      input: { cwd: target.cwd, query: expected, limit: 80, ordering: "directoriesFirst" },
     });
     expect(result.searchedTarget).toMatchObject({ ...target, query });
     expect(result.searchedQuery).toBe(query);

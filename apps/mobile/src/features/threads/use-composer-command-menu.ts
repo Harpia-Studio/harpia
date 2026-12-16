@@ -10,6 +10,7 @@ import type {
 import {
   type ComposerEnvironmentCandidate,
   type ComposerProjectCandidate,
+  dedupeComposerProjectItems,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
@@ -562,15 +563,25 @@ export function useComposerCommandMenu({
         modelOptions && modelProviders
           ? buildComposerModelItems(modelOptions, trigger.query, modelProviders)
           : [];
+      const workspaceDirectoryPaths = pathSearch.entries
+        .filter((entry) => entry.kind === "directory")
+        .map((entry) => entry.path);
+      const projectItems = environmentId
+        ? dedupeComposerProjectItems({
+            projectItems: matchComposerProjectItems({
+              projects,
+              environmentId,
+              query: trigger.query,
+            }),
+            workspaceDirectoryPaths,
+            cwd: projectCwd,
+          }).map((item) => ({ ...item, kind: "directory" as const }))
+        : [];
       return [
         ...threadItems,
         ...environmentItems,
         ...modelItems,
-        ...(environmentId
-          ? matchComposerProjectItems({ projects, environmentId, query: trigger.query }).map(
-              (item) => ({ ...item, kind: "directory" as const }),
-            )
-          : []),
+        ...projectItems,
         ...pathSearch.entries.map((entry) => {
           const parts = entry.path.normalize("NFC").split("/");
           return {

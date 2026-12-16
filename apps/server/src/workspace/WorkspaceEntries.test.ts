@@ -1,14 +1,20 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- test spies on NodeFSP.stat to deterministically verify the symlink target stat cap
+import * as NodeFSP from "node:fs/promises";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { FileFinder } from "@ff-labs/fff-node";
 import { it, afterEach, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
 
+import type { ProjectSearchEntriesOrdering } from "@harpia/contracts";
 import * as ServerConfig from "../config.ts";
 import * as HostProcess from "@harpia/shared/HostProcess";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -17,7 +23,7 @@ import * as WorkspacePaths from "./WorkspacePaths.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, readdir: vi.fn(actual.readdir) };
+  return { ...actual, readdir: vi.fn(actual.readdir), stat: vi.fn(actual.stat) };
 });
 
 const layerTest = Layer.empty.pipe(
@@ -76,6 +82,7 @@ const searchWorkspaceEntries = (input: {
   query: string;
   limit: number;
   kind?: "file" | "directory";
+  ordering?: ProjectSearchEntriesOrdering;
 }) =>
   Effect.gen(function* () {
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -447,6 +454,128 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect(
+      "inserts single-repo worktree files after directories under directoriesFirst ordering",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTempDir({
+            prefix: "harpia-workspace-wt-dirs-first-",
+            git: true,
+          });
+          yield* writeTextFile(cwd, ".gitignore", ".worktrees/\n");
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+          yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* writeTextFile(cwd, "src/only.ts/nested.txt", "nested");
+          yield* writeTextFile(cwd, ".worktrees/x/src/only.ts", "export {};");
+          yield* fs.makeDirectory(path.join(cwd, "a1/pkg/bar.rs"), { recursive: true });
+          yield* fs.makeDirectory(path.join(cwd, "a2/pkg/bar.rs"), { recursive: true });
+          yield* fs.makeDirectory(path.join(cwd, "a3/pkg/bar.rs"), { recursive: true });
+          yield* writeTextFile(cwd, ".worktrees/x/pkg/bar.rs", "fn main() {}");
+
+          const result = yield* searchWorkspaceEntries({
+            cwd,
+            query: "src/only.ts",
+            limit: 10,
+            ordering: "directoriesFirst",
+          });
+
+          const firstFileIndex = result.entries.findIndex((entry) => entry.kind !== "directory");
+          expect(firstFileIndex).toBeGreaterThan(0);
+          expect(result.entries.slice(0, firstFileIndex).every((e) => e.kind === "directory")).toBe(
+            true,
+          );
+          expect(result.entries[firstFileIndex]).toEqual({
+            path: ".worktrees/x/src/only.ts",
+            kind: "file",
+          });
+
+          const truncated = yield* searchWorkspaceEntries({
+            cwd,
+            query: "src/only.ts",
+            limit: firstFileIndex + 1,
+            ordering: "directoriesFirst",
+          });
+          expect(truncated.entries).toHaveLength(firstFileIndex + 1);
+          expect(truncated.entries.at(-1)).toEqual({
+            path: ".worktrees/x/src/only.ts",
+            kind: "file",
+          });
+          expect(truncated.truncated).toBe(true);
+
+          const dirsFull = yield* searchWorkspaceEntries({
+            cwd,
+            query: "pkg/bar.rs",
+            limit: 2,
+            ordering: "directoriesFirst",
+          });
+          expect(dirsFull.entries).toHaveLength(2);
+          expect(dirsFull.entries[0]?.kind).toBe("directory");
+          expect(dirsFull.entries[1]).toEqual({
+            path: ".worktrees/x/pkg/bar.rs",
+            kind: "file",
+          });
+          expect(dirsFull.truncated).toBe(true);
+        }),
+    );
+
+    it.effect(
+      "matches prefixed multi-root worktree files without fanning out on unprefixed queries",
+      () =>
+        Effect.gen(function* () {
+          const vcsProcess = yield* VcsProcess.VcsProcess;
+          const runSpy = vi.spyOn(vcsProcess, "run");
+          const cwd = yield* makeTempDir({ prefix: "harpia-workspace-multiroot-wt-" });
+          const path = yield* Path.Path;
+          const repoA = path.join(cwd, "repo-a");
+          const repoB = path.join(cwd, "repo-b");
+
+          yield* writeTextFile(cwd, "repo-a/.gitignore", ".worktrees/\n");
+          yield* git(repoA, ["init"]);
+          yield* git(repoA, ["add", "."]);
+          yield* git(repoA, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+          yield* git(repoA, ["worktree", "add", ".worktrees/x"]);
+          yield* writeTextFile(cwd, "repo-a/src/only.ts/nested.txt", "nested");
+          yield* writeTextFile(cwd, "repo-a/.worktrees/x/src/only.ts", "export {};");
+
+          yield* writeTextFile(cwd, "repo-b/readme.md", "hi");
+          yield* git(repoB, ["init"]);
+          yield* git(repoB, ["add", "."]);
+          yield* git(repoB, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+
+          runSpy.mockClear();
+          const prefixed = yield* searchWorkspaceEntries({
+            cwd,
+            query: "repo-a/src/only.ts",
+            limit: 10,
+            ordering: "directoriesFirst",
+          });
+          const firstFileIndex = prefixed.entries.findIndex((entry) => entry.kind !== "directory");
+          expect(firstFileIndex).toBeGreaterThan(0);
+          expect(prefixed.entries[firstFileIndex]).toEqual({
+            path: "repo-a/.worktrees/x/src/only.ts",
+            kind: "file",
+          });
+
+          runSpy.mockClear();
+          const unprefixed = yield* searchWorkspaceEntries({
+            cwd,
+            query: "src/only.ts",
+            limit: 10,
+            ordering: "directoriesFirst",
+          });
+          expect(
+            unprefixed.entries.some((entry) => entry.path === "repo-a/.worktrees/x/src/only.ts"),
+          ).toBe(false);
+          const listings = runSpy.mock.calls.filter(
+            ([input]) => input.operation === "WorkspaceEntries.listWorktrees",
+          );
+          expect(listings).toHaveLength(1);
+        }),
+    );
+
     it.effect("indexes symlinked files and directories inside the workspace", () =>
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
@@ -744,5 +873,210 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         ]);
       }),
     );
+
+    it.effect(
+      "caps pending symlink target stats at 1 per root (including omitted cwd) and 2 globally",
+      () =>
+        Effect.gen(function* () {
+          if ((yield* HostProcess.Platform) === "win32") return;
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const target = yield* makeTempDir({ prefix: "harpia-workspace-symlink-cap-target-" });
+          const rootA = yield* makeTempDir({ prefix: "harpia-workspace-symlink-cap-a-" });
+          const rootB = yield* makeTempDir({ prefix: "harpia-workspace-symlink-cap-b-" });
+          const rootC = yield* makeTempDir({ prefix: "harpia-workspace-symlink-cap-c-" });
+
+          const linkA = path.join(rootA, "link-a");
+          const linkB = path.join(rootB, "link-b");
+          const linkC = path.join(rootC, "link-c");
+          yield* fileSystem.symlink(target, linkA);
+          yield* fileSystem.symlink(target, linkB);
+          yield* fileSystem.symlink(target, linkC);
+
+          const actualStat = vi.mocked(NodeFSP.stat).getMockImplementation()!;
+          const startedA = Promise.withResolvers<void>();
+          const releaseA = Promise.withResolvers<Awaited<ReturnType<typeof NodeFSP.stat>>>();
+          const startedB = Promise.withResolvers<void>();
+          const releaseB = Promise.withResolvers<Awaited<ReturnType<typeof NodeFSP.stat>>>();
+          const statCalls: string[] = [];
+
+          vi.spyOn(NodeFSP, "stat").mockImplementation(((
+            targetPath: Parameters<typeof NodeFSP.stat>[0],
+            options?: Parameters<typeof NodeFSP.stat>[1],
+          ) => {
+            const p = String(targetPath);
+            if (p === linkA || p === linkB || p === linkC) {
+              statCalls.push(p);
+            }
+            if (p === linkA && statCalls.filter((x) => x === linkA).length === 1) {
+              startedA.resolve();
+              return releaseA.promise;
+            }
+            if (p === linkB && statCalls.filter((x) => x === linkB).length === 1) {
+              startedB.resolve();
+              return releaseB.promise;
+            }
+            return actualStat(targetPath, options);
+          }) as typeof NodeFSP.stat);
+
+          const fiberA = yield* Effect.forkChild(
+            workspaceEntries.browse({ partialPath: yield* appendSeparator(rootA) }),
+          );
+          yield* Effect.promise(() => startedA.promise);
+
+          // Same root with cwd omitted: per-root cap of 1 blocks a second concurrent stat.
+          const concurrentSameRoot = yield* workspaceEntries.browse({
+            partialPath: yield* appendSeparator(rootA),
+          });
+          expect(concurrentSameRoot.entries).toEqual([]);
+          expect(statCalls.filter((x) => x === linkA)).toHaveLength(1);
+
+          // Different root: uses the second global slot.
+          const fiberB = yield* Effect.forkChild(
+            workspaceEntries.browse({ partialPath: yield* appendSeparator(rootB) }),
+          );
+          yield* Effect.promise(() => startedB.promise);
+          expect(statCalls.filter((x) => x === linkB)).toHaveLength(1);
+
+          // Third root: global cap of 2 blocks stat immediately.
+          const blockedByGlobal = yield* workspaceEntries.browse({
+            partialPath: yield* appendSeparator(rootC),
+          });
+          expect(blockedByGlobal.entries).toEqual([]);
+          expect(statCalls.filter((x) => x === linkC)).toHaveLength(0);
+
+          // Release A with failure and B with success to verify both paths free their slots.
+          releaseA.reject(new Error("network mount timeout"));
+          const realStats = yield* Effect.promise(() => actualStat(target));
+          releaseB.resolve(realStats);
+          const [resultA, resultB] = yield* Effect.all([Fiber.join(fiberA), Fiber.join(fiberB)]);
+          expect(resultA.entries).toEqual([]);
+          expect(resultB.entries).toEqual([{ name: "link-b", fullPath: linkB }]);
+
+          // After cleanup, rootC can stat and resolve its symlink.
+          const afterRelease = yield* workspaceEntries.browse({
+            partialPath: yield* appendSeparator(rootC),
+          });
+          expect(afterRelease.entries).toEqual([{ name: "link-c", fullPath: linkC }]);
+        }),
+    );
   });
+});
+
+describe("WorkspaceEntries lifecycle", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const makeMockFinder = (state: { destroyed: boolean; refreshes: number }) =>
+    ({
+      destroy: vi.fn(() => {
+        state.destroyed = true;
+      }),
+      waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
+      getScanProgressAsync: async () => ({
+        ok: true as const,
+        value: { isScanning: false, isWarmupComplete: true },
+      }),
+      watchAsync: vi.fn(async () => ({ ok: true as const, value: () => undefined })),
+      scanFilesAsync: vi.fn(async () => {
+        state.refreshes += 1;
+        return { ok: true as const, value: undefined };
+      }),
+      directorySearchAsync: vi.fn(async () => ({
+        ok: true as const,
+        value: { items: [], scores: [], totalMatched: 0, totalDirs: 0 },
+      })),
+      fileSearchAsync: vi.fn(async () => ({
+        ok: true as const,
+        value: { items: [], scores: [], totalMatched: 0, totalFiles: 0 },
+      })),
+      mixedSearchAsync: vi.fn(async () => ({
+        ok: true as const,
+        value: { items: [], scores: [], totalMatched: 0, totalFiles: 0, totalDirs: 0 },
+      })),
+      grepAsync: vi.fn(async () => ({
+        ok: true as const,
+        value: { items: [], nextCursor: null },
+      })),
+    }) as unknown as FileFinder;
+
+  it.effect(
+    "evicts idle content indexes after 3 minutes while keeping paths until 15 minutes",
+    () =>
+      Effect.gen(function* () {
+        const finders = new Map<string, { destroyed: boolean; refreshes: number }>();
+        vi.spyOn(FileFinder, "create").mockImplementation((options) => {
+          const variant = options.disableContentIndexing ? "paths" : "content";
+          const state = { destroyed: false, refreshes: 0 };
+          finders.set(`${variant}\n${options.basePath}`, state);
+          return { ok: true, value: makeMockFinder(state) };
+        });
+
+        const cwd = yield* makeTempDir({ prefix: "harpia-workspace-idle-ttl-" });
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+
+        yield* workspaceEntries.search({ cwd, query: "", limit: 10 });
+        yield* workspaceEntries.searchContents({
+          cwd,
+          query: "needle",
+          limit: 10,
+          caseSensitive: false,
+          wholeWord: false,
+          useRegex: false,
+        });
+
+        const pathsKey = `paths\n${cwd}`;
+        const contentKey = `content\n${cwd}`;
+        expect(finders.get(pathsKey)?.destroyed).toBe(false);
+        expect(finders.get(contentKey)?.destroyed).toBe(false);
+
+        // At 3 minutes, refresh evicts the idle content finder while refreshing paths.
+        yield* TestClock.adjust("3 minutes");
+        yield* workspaceEntries.refresh(cwd);
+        expect(finders.get(contentKey)?.destroyed).toBe(true);
+        expect(finders.get(pathsKey)?.destroyed).toBe(false);
+        expect(finders.get(pathsKey)?.refreshes).toBe(1);
+
+        // At 15 minutes from last search (12m after refresh), refresh evicts paths too.
+        yield* TestClock.adjust("12 minutes");
+        yield* workspaceEntries.refresh(cwd);
+        expect(finders.get(pathsKey)?.destroyed).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("evicts least-recently-used finder when active finders exceed 16", () =>
+    Effect.gen(function* () {
+      const finders = new Map<string, { destroyed: boolean; refreshes: number }>();
+      vi.spyOn(FileFinder, "create").mockImplementation((options) => {
+        const variant = options.disableContentIndexing ? "paths" : "content";
+        const state = { destroyed: false, refreshes: 0 };
+        finders.set(`${variant}\n${options.basePath}`, state);
+        return { ok: true, value: makeMockFinder(state) };
+      });
+
+      const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+      const dirs: string[] = [];
+      for (let index = 0; index < 17; index += 1) {
+        dirs.push(yield* makeTempDir({ prefix: `harpia-workspace-lru-${index}-` }));
+      }
+
+      for (let index = 0; index < 16; index += 1) {
+        yield* workspaceEntries.search({ cwd: dirs[index]!, query: "", limit: 5 });
+        yield* TestClock.adjust("1 seconds");
+      }
+      expect([...finders.values()].every((state) => !state.destroyed)).toBe(true);
+
+      // Promote dirs[0] so dirs[1] becomes the least-recently-used finder.
+      yield* workspaceEntries.search({ cwd: dirs[0]!, query: "", limit: 5 });
+      yield* TestClock.adjust("1 seconds");
+
+      // Opening the 17th finder evicts dirs[1] while keeping dirs[0] and dirs[16].
+      yield* workspaceEntries.search({ cwd: dirs[16]!, query: "", limit: 5 });
+      expect(finders.get(`paths\n${dirs[1]!}`)?.destroyed).toBe(true);
+      expect(finders.get(`paths\n${dirs[0]!}`)?.destroyed).toBe(false);
+      expect(finders.get(`paths\n${dirs[16]!}`)?.destroyed).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
 });

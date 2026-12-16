@@ -1,7 +1,13 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@harpia/contracts";
+import { EnvironmentId, ProjectId, ProjectSearchEntriesInput, ThreadId } from "@harpia/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  COMPOSER_PATH_SEARCH_LIMIT_MOBILE,
+  COMPOSER_PATH_SEARCH_LIMIT_WEB,
+  COMPOSER_PATH_SEARCH_ORDERING,
+  dedupeComposerProjectItems,
+  hasContiguousPathSections,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
@@ -196,5 +202,78 @@ describe("matchComposerEnvironmentItems", () => {
       }).map((item) => item.label);
     expect(labelsFor("Ada’s MacBook Pro", "ada's")).toEqual(["Ada’s MacBook Pro"]);
     expect(labelsFor("Café Mac", "cafe")).toEqual(["Café Mac"]);
+  });
+});
+
+describe("composer path search defaults and project deduplication", () => {
+  it("exports directories-first defaults and wire-compatible ProjectSearchEntriesInput decoding", () => {
+    expect(COMPOSER_PATH_SEARCH_ORDERING).toBe("directoriesFirst");
+    expect(COMPOSER_PATH_SEARCH_LIMIT_WEB).toBe(80);
+    expect(COMPOSER_PATH_SEARCH_LIMIT_MOBILE).toBe(20);
+
+    const decode = Schema.decodeUnknownSync(ProjectSearchEntriesInput);
+    expect(decode({ cwd: "/work/repos", query: "frontend", limit: 20 })).toEqual({
+      cwd: "/work/repos",
+      query: "frontend",
+      limit: 20,
+    });
+    expect(
+      decode({
+        cwd: "/work/repos",
+        query: "frontend",
+        limit: 80,
+        ordering: "directoriesFirst",
+      }),
+    ).toEqual({
+      cwd: "/work/repos",
+      query: "frontend",
+      limit: 80,
+      ordering: "directoriesFirst",
+    });
+  });
+
+  it("deduplicates matched project items against workspace directories across POSIX and Windows paths", () => {
+    const posixProjects = [
+      { id: "p1", path: "/work/bidchex-repos/bidchex-frontend/" },
+      { id: "p2", path: "/work/bidchex-repos/bidchex-backend" },
+      { id: "p3", path: "/other/standalone" },
+    ];
+    expect(
+      dedupeComposerProjectItems({
+        projectItems: posixProjects,
+        workspaceDirectoryPaths: ["./bidchex-frontend/", "bidchex-backend"],
+        cwd: "/work/bidchex-repos/",
+      }).map((item) => item.id),
+    ).toEqual(["p3"]);
+
+    const windowsProjects = [
+      { id: "w1", path: "C:\\Work\\BidChex\\bidchex-frontend\\" },
+      { id: "w2", path: "C:/Work/BidChex/bidchex-mobile" },
+    ];
+    expect(
+      dedupeComposerProjectItems({
+        projectItems: windowsProjects,
+        workspaceDirectoryPaths: ["BIDCHEX-FRONTEND/"],
+        cwd: "C:\\Work\\BidChex\\",
+      }).map((item) => item.id),
+    ).toEqual(["w2"]);
+  });
+
+  it("requires contiguous [other*, directory+, file+] ordering before showing path section headers", () => {
+    const other = { type: "thread" as const };
+    const dir = { type: "path" as const, kind: "directory" as const };
+    const file = { type: "path" as const, kind: "file" as const };
+
+    expect(hasContiguousPathSections([dir, file])).toBe(true);
+    expect(hasContiguousPathSections([other, dir, dir, file, file])).toBe(true);
+
+    expect(hasContiguousPathSections([])).toBe(false);
+    expect(hasContiguousPathSections([dir, dir])).toBe(false);
+    expect(hasContiguousPathSections([file, file])).toBe(false);
+    expect(hasContiguousPathSections([file, dir])).toBe(false);
+    expect(hasContiguousPathSections([file, dir, file, dir])).toBe(false);
+    expect(hasContiguousPathSections([dir, file, dir])).toBe(false);
+    expect(hasContiguousPathSections([dir, other, file])).toBe(false);
+    expect(hasContiguousPathSections([dir, file, other])).toBe(false);
   });
 });

@@ -160,6 +160,7 @@ const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
 // A timed-out stat cannot be cancelled and keeps a libuv worker (4 by default) busy,
 // so cap target stats in flight to leave most of the pool to other fs work.
 const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
+const MAX_PENDING_SYMLINK_TARGET_STATS_PER_ROOT = 1;
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -167,19 +168,40 @@ export const make = Effect.gen(function* () {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
   let pendingSymlinkTargetStats = 0;
-  const statSymlinkTarget = (candidate: { readonly name: string; readonly fullPath: string }) => {
-    if (pendingSymlinkTargetStats >= MAX_PENDING_SYMLINK_TARGET_STATS) {
+  const pendingSymlinkTargetStatsByRoot = new Map<string, number>();
+  const statSymlinkTarget = (
+    rootKey: string,
+    candidate: { readonly name: string; readonly fullPath: string },
+  ) => {
+    const pendingForRoot = pendingSymlinkTargetStatsByRoot.get(rootKey) ?? 0;
+    if (
+      pendingSymlinkTargetStats >= MAX_PENDING_SYMLINK_TARGET_STATS ||
+      pendingForRoot >= MAX_PENDING_SYMLINK_TARGET_STATS_PER_ROOT
+    ) {
       return Promise.resolve(null);
     }
     pendingSymlinkTargetStats++;
-    return NodeFSP.stat(candidate.fullPath)
-      .then(
-        (stats) => (stats.isDirectory() ? candidate : null),
-        () => null,
-      )
-      .finally(() => {
-        pendingSymlinkTargetStats--;
-      });
+    pendingSymlinkTargetStatsByRoot.set(rootKey, pendingForRoot + 1);
+    const release = () => {
+      pendingSymlinkTargetStats--;
+      const remaining = (pendingSymlinkTargetStatsByRoot.get(rootKey) ?? 1) - 1;
+      if (remaining <= 0) {
+        pendingSymlinkTargetStatsByRoot.delete(rootKey);
+      } else {
+        pendingSymlinkTargetStatsByRoot.set(rootKey, remaining);
+      }
+    };
+    try {
+      return NodeFSP.stat(candidate.fullPath)
+        .then(
+          (stats) => (stats.isDirectory() ? candidate : null),
+          () => null,
+        )
+        .finally(release);
+    } catch {
+      release();
+      return Promise.resolve(null);
+    }
   };
   const vcsProcess = yield* VcsProcess.VcsProcess;
 
@@ -191,29 +213,27 @@ export const make = Effect.gen(function* () {
 
   // Refreshing goes through `get`, which restarts the map's idle timer, so idleness is measured
   // from the last search, not the last refresh.
-  const lastSearchedAt = new Map<string, number>();
-  const indexIdleMillis = Duration.toMillis(WorkspaceSearchIndex.WORKSPACE_INDEX_IDLE_TTL);
-  const markSearched = (indexKey: string, now: number) => {
-    // A record older than the timeout counts the same as none, so it can go.
-    for (const [key, searchedAt] of lastSearchedAt) {
-      if (now - searchedAt >= indexIdleMillis) lastSearchedAt.delete(key);
-    }
-    lastSearchedAt.set(indexKey, now);
-  };
+  const searchIndexLru = WorkspaceSearchIndex.createWorkspaceSearchIndexLru({
+    invalidate: (indexKey) => workspaceSearchIndexes.invalidate(indexKey),
+  });
+  const markSearched = Effect.fn("WorkspaceEntries.markSearched")(function* (indexKey: string) {
+    yield* searchIndexLru.touch(indexKey, yield* Clock.currentTimeMillis);
+  });
 
   const refresh: WorkspaceEntries["Service"]["refresh"] = Effect.fn("WorkspaceEntries.refresh")(
     function* (cwd, mode) {
       const normalizedCwd = yield* normalizeWorkspaceRoot(cwd).pipe(
         Effect.orElseSucceed(() => cwd),
       );
+      const now = yield* Clock.currentTimeMillis;
       for (const variant of WorkspaceSearchIndex.WORKSPACE_SEARCH_INDEX_VARIANTS) {
         const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, variant);
         if (!(yield* RcMap.has(workspaceSearchIndexes.rcMap, indexKey))) {
+          searchIndexLru.delete(indexKey);
           continue;
         }
-        const searchedAt = lastSearchedAt.get(indexKey) ?? 0;
-        if ((yield* Clock.currentTimeMillis) - searchedAt >= indexIdleMillis) {
-          lastSearchedAt.delete(indexKey);
+        if (searchIndexLru.isIdleExpired(indexKey, now)) {
+          searchIndexLru.delete(indexKey);
           yield* workspaceSearchIndexes.invalidate(indexKey);
           continue;
         }
@@ -228,6 +248,7 @@ export const make = Effect.gen(function* () {
               variant,
               cause,
             });
+            searchIndexLru.delete(indexKey);
             yield* workspaceSearchIndexes.invalidate(indexKey);
           },
         );
@@ -292,14 +313,15 @@ export const make = Effect.gen(function* () {
         }
       }
       if (symlinkCandidates.length > 0) {
+        const symlinkRootKey = input.cwd ?? parentPath;
         const resolvedSymlinks = yield* Effect.forEach(
           symlinkCandidates,
           (candidate) =>
-            Effect.promise(() => statSymlinkTarget(candidate)).pipe(
+            Effect.promise(() => statSymlinkTarget(symlinkRootKey, candidate)).pipe(
               Effect.timeoutOption(SYMLINK_TARGET_STAT_TIMEOUT),
               Effect.map(Option.getOrNull),
             ),
-          { concurrency: MAX_PENDING_SYMLINK_TARGET_STATS },
+          { concurrency: MAX_PENDING_SYMLINK_TARGET_STATS_PER_ROOT },
         );
         for (const candidate of resolvedSymlinks) {
           if (candidate !== null) entries.push(candidate);
@@ -319,10 +341,16 @@ export const make = Effect.gen(function* () {
       const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
       const normalizedQuery = input.query.trim().replace(PATH_QUERY_PREFIX_PATTERN, "");
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
-      markSearched(indexKey, yield* Clock.currentTimeMillis);
+      yield* markSearched(indexKey);
       const result = yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-        return yield* searchIndex.search(normalizedQuery, input.limit, input.kind, input.imageOnly);
+        return yield* searchIndex.search(
+          normalizedQuery,
+          input.limit,
+          input.kind,
+          input.imageOnly,
+          input.ordering,
+        );
       }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
       if (input.kind === "directory" || input.imageOnly) return result;
       const worktreeFiles = yield* findNestedWorktreeFiles(
@@ -331,6 +359,24 @@ export const make = Effect.gen(function* () {
         result.entries,
       );
       if (worktreeFiles.length === 0) return result;
+      if (input.ordering === "directoriesFirst") {
+        const firstFileIndex = result.entries.findIndex((entry) => entry.kind !== "directory");
+        const dirEntries =
+          firstFileIndex === -1 ? result.entries : result.entries.slice(0, firstFileIndex);
+        const fileEntries = firstFileIndex === -1 ? [] : result.entries.slice(firstFileIndex);
+        const mergedFiles = [...worktreeFiles, ...fileEntries];
+        const dirQuota = Math.min(
+          dirEntries.length,
+          Math.max(Math.ceil(input.limit / 2), input.limit - mergedFiles.length),
+        );
+        return {
+          entries: [
+            ...dirEntries.slice(0, dirQuota),
+            ...mergedFiles.slice(0, input.limit - dirQuota),
+          ],
+          truncated: result.truncated || dirEntries.length + mergedFiles.length > input.limit,
+        };
+      }
       const entries = [...worktreeFiles, ...result.entries];
       return {
         entries: entries.slice(0, input.limit),
@@ -365,48 +411,90 @@ export const make = Effect.gen(function* () {
     ) {
       return [];
     }
-    const listWorktrees = (args: ReadonlyArray<string>) =>
-      vcsProcess
-        .run({
-          operation: "WorkspaceEntries.listWorktrees",
-          command: "git",
-          args: ["worktree", "list", "--porcelain", ...args],
-          cwd,
-          allowNonZeroExit: true,
-          timeoutMs: 5_000,
-        })
-        .pipe(Effect.orElseSucceed(() => undefined));
-    // Only NUL framing keeps a newline in a worktree path. Pre-2.36 Git rejects `-z` as a usage
-    // error (129); outside a repository both forms exit 128, so only a usage error retries.
-    const framed = yield* listWorktrees(["-z"]);
-    const plain = framed?.exitCode === 129 ? yield* listWorktrees([]) : undefined;
-    const listed =
-      framed?.exitCode === 0
+    const listWorktreesOutput = Effect.fn("WorkspaceEntries.listWorktreesOutput")(function* (
+      repoCwd: string,
+    ) {
+      const listWorktrees = (args: ReadonlyArray<string>) =>
+        vcsProcess
+          .run({
+            operation: "WorkspaceEntries.listWorktrees",
+            command: "git",
+            args: ["worktree", "list", "--porcelain", ...args],
+            cwd: repoCwd,
+            allowNonZeroExit: true,
+            timeoutMs: 5_000,
+          })
+          .pipe(Effect.orElseSucceed(() => undefined));
+      // Only NUL framing keeps a newline in a worktree path. Pre-2.36 Git rejects `-z` as a usage
+      // error (129); outside a repository both forms exit 128, so only a usage error retries.
+      const framed = yield* listWorktrees(["-z"]);
+      const plain = framed?.exitCode === 129 ? yield* listWorktrees([]) : undefined;
+      return framed?.exitCode === 0
         ? framed.stdout
         : plain?.exitCode === 0
           ? plain.stdout.replaceAll("\n", "\0")
           : undefined;
-    if (listed === undefined) return [];
-    const realCwd = yield* Effect.promise(() => NodeFSP.realpath(cwd).catch(() => cwd));
-    const worktreeRoots = listed.split("\0\0").flatMap((record) => {
-      const fields = record.split("\0");
-      const worktree = fields.find((field) => field.startsWith("worktree "));
-      // A `prunable` record's directory is gone; another checkout may now sit there.
-      if (worktree === undefined || fields.some((field) => field.startsWith("prunable"))) return [];
-      const root = worktree.slice("worktree ".length);
-      const relativeRoot = path.relative(realCwd, root);
-      return relativeRoot === "" ||
-        relativeRoot === ".." ||
-        relativeRoot.startsWith(`..${path.sep}`) ||
-        path.isAbsolute(relativeRoot)
-        ? []
-        : [relativeRoot.split(path.sep).join("/")];
     });
+    const extractWorktreeRoots = (listed: string, realRepoCwd: string): ReadonlyArray<string> =>
+      listed.split("\0\0").flatMap((record) => {
+        const fields = record.split("\0");
+        const worktree = fields.find((field) => field.startsWith("worktree "));
+        // A `prunable` record's directory is gone; another checkout may now sit there.
+        if (worktree === undefined || fields.some((field) => field.startsWith("prunable"))) {
+          return [];
+        }
+        const root = worktree.slice("worktree ".length);
+        const relativeRoot = path.relative(realRepoCwd, root);
+        return relativeRoot === "" ||
+          relativeRoot === ".." ||
+          relativeRoot.startsWith(`..${path.sep}`) ||
+          path.isAbsolute(relativeRoot)
+          ? []
+          : [relativeRoot.split(path.sep).join("/")];
+      });
+
+    const realCwd = yield* Effect.promise(() => NodeFSP.realpath(cwd).catch(() => cwd));
+    const rootListed = yield* listWorktreesOutput(cwd);
+    if (rootListed !== undefined) {
+      const worktreeRoots = extractWorktreeRoots(rootListed, realCwd);
+      const matches = yield* Effect.forEach(
+        worktreeRoots,
+        (relativeRoot) =>
+          Effect.promise(async () => {
+            const candidate = `${relativeRoot}/${relativePath}`;
+            const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
+            return stat?.isFile() ? candidate : null;
+          }),
+        { concurrency: "unbounded" },
+      );
+      return matches
+        .filter((candidate) => candidate !== null)
+        .map((candidate): ProjectEntry => ({ path: candidate, kind: "file" }));
+    }
+
+    const nestedRepos = yield* WorkspaceSearchIndex.discoverNestedGitRepos(path, realCwd);
+    let matchedRepo: string | undefined;
+    for (const repoRelPath of nestedRepos) {
+      if (
+        relativePath.startsWith(`${repoRelPath}/`) &&
+        (matchedRepo === undefined || repoRelPath.length > matchedRepo.length)
+      ) {
+        matchedRepo = repoRelPath;
+      }
+    }
+    if (matchedRepo === undefined) return [];
+    const repoRelativePath = relativePath.slice(matchedRepo.length + 1);
+    if (repoRelativePath.length === 0) return [];
+    const repoCwd = path.join(realCwd, matchedRepo);
+    const nestedListed = yield* listWorktreesOutput(repoCwd);
+    if (nestedListed === undefined) return [];
+    const realRepoCwd = yield* Effect.promise(() => NodeFSP.realpath(repoCwd).catch(() => repoCwd));
+    const worktreeRoots = extractWorktreeRoots(nestedListed, realRepoCwd);
     const matches = yield* Effect.forEach(
       worktreeRoots,
-      (relativeRoot) =>
+      (worktreeRelToRepo) =>
         Effect.promise(async () => {
-          const candidate = `${relativeRoot}/${relativePath}`;
+          const candidate = `${matchedRepo}/${worktreeRelToRepo}/${repoRelativePath}`;
           const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
           return stat?.isFile() ? candidate : null;
         }),
@@ -422,7 +510,7 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
     const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "content");
-    markSearched(indexKey, yield* Clock.currentTimeMillis);
+    yield* markSearched(indexKey);
     return yield* Effect.gen(function* () {
       const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
       return yield* searchIndex.searchContents(input);
@@ -682,7 +770,7 @@ export const make = Effect.gen(function* () {
         };
       }
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
-      markSearched(indexKey, yield* Clock.currentTimeMillis);
+      yield* markSearched(indexKey);
       return yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
         return yield* searchIndex.list();

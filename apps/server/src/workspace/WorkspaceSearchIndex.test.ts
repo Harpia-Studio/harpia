@@ -1,4 +1,4 @@
-import { FileFinder, type GrepResult } from "@ff-labs/fff-node";
+import { FileFinder, type GrepResult, type Score, type WatchEvent } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as HostProcess from "@harpia/shared/HostProcess";
@@ -7,6 +7,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -763,4 +764,468 @@ it.live(
       yield* runChecks();
       expect(grep).toHaveBeenCalled();
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+const makeScore = (total: number): Score => ({
+  total,
+  baseScore: total,
+  filenameBonus: 0,
+  specialFilenameBonus: 0,
+  frecencyBoost: 0,
+  distancePenalty: 0,
+  currentFilePenalty: 0,
+  comboMatchBoost: 0,
+  exactMatch: false,
+  matchType: "fuzzy",
+});
+
+it.live(
+  "ranks directories first with balanced quota and shallow-first empty query under directoriesFirst",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-dirs-first-" });
+
+      yield* fileSystem.makeDirectory(path.join(cwd, "bidchex-frontend/src/components"), {
+        recursive: true,
+      });
+      yield* fileSystem.makeDirectory(path.join(cwd, "bidchex-docs/guides"), { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(cwd, "bidchex-backend/src"), { recursive: true });
+      yield* fileSystem.writeFileString(path.join(cwd, "frontend-notes.txt"), "notes\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "README.md"), "root readme\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "bidchex-docs/frontend.md"), "doc\n");
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "bidchex-frontend/src/components/app.tsx"),
+        "export const App = () => null;\n",
+      );
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "bidchex-backend/src/main.ts"),
+        "export {};\n",
+      );
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "paths");
+
+      // `@frontend` ranks `bidchex-frontend` first, followed by matching files.
+      const frontend = yield* searchIndex.search(
+        "frontend",
+        10,
+        undefined,
+        false,
+        "directoriesFirst",
+      );
+      const firstFileIndex = frontend.entries.findIndex((entry) => entry.kind === "file");
+      expect(frontend.entries[0]).toEqual({ path: "bidchex-frontend", kind: "directory" });
+      expect(firstFileIndex).toBeGreaterThan(0);
+      expect(
+        frontend.entries.slice(0, firstFileIndex).every((entry) => entry.kind === "directory"),
+      ).toBe(true);
+      expect(frontend.entries.slice(firstFileIndex).every((entry) => entry.kind === "file")).toBe(
+        true,
+      );
+      expect(frontend.entries.map((entry) => entry.path)).toEqual(
+        expect.arrayContaining([
+          "bidchex-frontend",
+          "frontend-notes.txt",
+          "bidchex-docs/frontend.md",
+        ]),
+      );
+
+      // Bare `@` ranks top-level directories shallowest-first, then files without starving files.
+      const bare = yield* searchIndex.search("", 6, undefined, false, "directoriesFirst");
+      const bareDirs = bare.entries.filter((entry) => entry.kind === "directory");
+      const bareFiles = bare.entries.filter((entry) => entry.kind === "file");
+      expect(bareDirs.map((entry) => entry.path)).toEqual([
+        "bidchex-backend",
+        "bidchex-docs",
+        "bidchex-frontend",
+      ]);
+      expect(bareFiles.length).toBe(3);
+      expect(bareFiles.slice(0, 2).map((entry) => entry.path)).toEqual([
+        "frontend-notes.txt",
+        "README.md",
+      ]);
+      expect(bare.truncated).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live(
+  "backfills balanced quota, breaks exact score ties when scores align, and falls back when scores are empty",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-quota-scores-" });
+
+      let dirItems: Array<{ relativePath: string; dirName: string; maxAccessFrecency: number }> =
+        [];
+      let dirScores: Score[] = [];
+      let fileItems: Array<{ relativePath: string; fileName: string }> = [];
+      let fileScores: Score[] = [];
+      const mixedSearchAsync = vi.fn(async () => ({
+        ok: true as const,
+        value: {
+          items: [
+            {
+              type: "file" as const,
+              item: { relativePath: "frontend-notes.txt", fileName: "frontend-notes.txt" },
+            },
+            {
+              type: "directory" as const,
+              item: {
+                relativePath: "bidchex-frontend/",
+                dirName: "bidchex-frontend/",
+                maxAccessFrecency: 0,
+              },
+            },
+          ],
+          scores: [makeScore(100), makeScore(90)],
+          totalMatched: 2,
+          totalFiles: 1,
+          totalDirs: 1,
+        },
+      }));
+
+      const finder = {
+        destroy: vi.fn(),
+        waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
+        getScanProgressAsync: async () => ({
+          ok: true as const,
+          value: { isScanning: false, isWarmupComplete: true },
+        }),
+        watchAsync: async () => ({ ok: true as const, value: () => undefined }),
+        directorySearchAsync: vi.fn(async (query: string) => ({
+          ok: true as const,
+          value: {
+            items: query === "" ? [] : dirItems,
+            scores: query === "" ? [] : dirScores,
+            totalMatched: query === "" ? 0 : dirItems.length,
+            totalDirs: query === "" ? 0 : dirItems.length,
+          },
+        })),
+        fileSearchAsync: vi.fn(async () => ({
+          ok: true as const,
+          value: {
+            items: fileItems,
+            scores: fileScores,
+            totalMatched: fileItems.length,
+            totalFiles: fileItems.length,
+          },
+        })),
+        mixedSearchAsync,
+      } as unknown as FileFinder;
+      vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "paths");
+
+      // Default ordering (undefined and "relevance") preserves mixedSearch behavior.
+      const defaultResult = yield* searchIndex.search("frontend", 10);
+      expect(defaultResult.entries).toEqual([
+        { path: "frontend-notes.txt", kind: "file" },
+        { path: "bidchex-frontend", kind: "directory" },
+      ]);
+      const relevanceResult = yield* searchIndex.search(
+        "frontend",
+        10,
+        undefined,
+        false,
+        "relevance",
+      );
+      expect(relevanceResult.entries).toEqual(defaultResult.entries);
+      expect(mixedSearchAsync).toHaveBeenCalledTimes(2);
+
+      // Score tie-breaking when scores.length === items.length favors shallower paths within equal scores.
+      dirItems = [
+        { relativePath: "a/b/frontend/", dirName: "frontend/", maxAccessFrecency: 0 },
+        { relativePath: "frontend/", dirName: "frontend/", maxAccessFrecency: 0 },
+        { relativePath: "x/frontend/", dirName: "frontend/", maxAccessFrecency: 0 },
+      ];
+      dirScores = [makeScore(100), makeScore(100), makeScore(80)];
+      fileItems = [
+        { relativePath: "deep/nested/frontend.ts", fileName: "frontend.ts" },
+        { relativePath: "frontend.ts", fileName: "frontend.ts" },
+      ];
+      fileScores = [makeScore(95), makeScore(95)];
+      const tied = yield* searchIndex.search("frontend", 6, undefined, false, "directoriesFirst");
+      expect(tied.entries.map((entry) => entry.path)).toEqual([
+        "frontend",
+        "a/b/frontend",
+        "x/frontend",
+        "frontend.ts",
+        "deep/nested/frontend.ts",
+      ]);
+
+      // When scores are empty (fff-node patch skips scores for >200 items), fall back to item order.
+      dirScores = [];
+      fileScores = [];
+      const noScores = yield* searchIndex.search(
+        "frontend",
+        6,
+        undefined,
+        false,
+        "directoriesFirst",
+      );
+      expect(noScores.entries.map((entry) => entry.path)).toEqual([
+        "a/b/frontend",
+        "frontend",
+        "x/frontend",
+        "deep/nested/frontend.ts",
+        "frontend.ts",
+      ]);
+
+      // Quota backfill: only directories match -> fills up to limit.
+      dirItems = Array.from({ length: 5 }, (_, index) => ({
+        relativePath: `dir-${index}/`,
+        dirName: `dir-${index}/`,
+        maxAccessFrecency: 0,
+      }));
+      fileItems = [];
+      const dirsOnly = yield* searchIndex.search("dir", 4, undefined, false, "directoriesFirst");
+      expect(dirsOnly.entries).toHaveLength(4);
+      expect(dirsOnly.entries.every((entry) => entry.kind === "directory")).toBe(true);
+      expect(dirsOnly.truncated).toBe(true);
+
+      // Quota backfill: only files match -> fills up to limit.
+      dirItems = [];
+      fileItems = Array.from({ length: 5 }, (_, index) => ({
+        relativePath: `file-${index}.ts`,
+        fileName: `file-${index}.ts`,
+      }));
+      const filesOnly = yield* searchIndex.search("file", 4, undefined, false, "directoriesFirst");
+      expect(filesOnly.entries).toHaveLength(4);
+      expect(filesOnly.entries.every((entry) => entry.kind === "file")).toBe(true);
+      expect(filesOnly.truncated).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("filters nested .git/info/exclude entries in a non-git multi-root workspace", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-search-multiroot-ignore-",
+    });
+
+    const repoA = path.join(cwd, "repo-a");
+    const repoB = path.join(cwd, "group", "repo-b");
+    yield* fileSystem.makeDirectory(repoA, { recursive: true });
+    yield* fileSystem.makeDirectory(repoB, { recursive: true });
+    yield* vcsProcess.run({
+      operation: "test.gitInit",
+      command: "git",
+      args: ["init"],
+      cwd: repoA,
+    });
+    yield* vcsProcess.run({
+      operation: "test.gitInit",
+      command: "git",
+      args: ["init"],
+      cwd: repoB,
+    });
+
+    yield* fileSystem.writeFileString(
+      path.join(repoA, ".git/info/exclude"),
+      "local-secret.txt\nprivate-dir/\n",
+    );
+    yield* fileSystem.writeFileString(path.join(repoB, ".git/info/exclude"), "nested-secret.txt\n");
+    yield* fileSystem.writeFileString(path.join(repoA, "local-secret.txt"), "secret\n");
+    yield* fileSystem.makeDirectory(path.join(repoA, "private-dir"));
+    yield* fileSystem.writeFileString(path.join(repoA, "private-dir/hidden.ts"), "secret\n");
+    yield* fileSystem.writeFileString(path.join(repoA, "visible.ts"), "ok\n");
+    yield* fileSystem.writeFileString(path.join(repoB, "nested-secret.txt"), "secret\n");
+    yield* fileSystem.writeFileString(path.join(repoB, "visible-b.ts"), "ok\n");
+
+    expect((yield* WorkspaceSearchIndex.discoverNestedGitRepos(path, cwd)).toSorted()).toEqual([
+      "group/repo-b",
+      "repo-a",
+    ]);
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "paths");
+    const result = yield* searchIndex.search("secret", 20, undefined, false, "directoriesFirst");
+    expect(result.entries).toEqual([]);
+
+    const visible = yield* searchIndex.search("visible", 20, undefined, false, "directoriesFirst");
+    expect(visible.entries.map((entry) => entry.path).toSorted()).toEqual([
+      "group/repo-b/visible-b.ts",
+      "repo-a/visible.ts",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect("backs off unwatched symlink scans exponentially and resets on watch recovery", () =>
+  Effect.gen(function* () {
+    expect(WorkspaceSearchIndex.unwatchedSymlinkScanTtlMs(0)).toBe(5_000);
+    expect(WorkspaceSearchIndex.unwatchedSymlinkScanTtlMs(1)).toBe(5_000);
+    expect(WorkspaceSearchIndex.unwatchedSymlinkScanTtlMs(2)).toBe(10_000);
+    expect(WorkspaceSearchIndex.unwatchedSymlinkScanTtlMs(3)).toBe(20_000);
+    expect(WorkspaceSearchIndex.unwatchedSymlinkScanTtlMs(4)).toBe(40_000);
+    expect(WorkspaceSearchIndex.unwatchedSymlinkScanTtlMs(5)).toBe(60_000);
+    expect(WorkspaceSearchIndex.unwatchedSymlinkScanTtlMs(6)).toBe(60_000);
+
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-watch-backoff-" });
+    let watchAttempts = 0;
+    const watchAsync = vi.fn(async () => {
+      watchAttempts += 1;
+      if (watchAttempts <= 2) {
+        return { ok: false as const, error: "watcher unavailable" };
+      }
+      return { ok: true as const, value: () => undefined };
+    });
+    const finder = {
+      destroy: vi.fn(),
+      waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
+      getScanProgressAsync: async () => ({
+        ok: true as const,
+        value: { isScanning: false, isWarmupComplete: true },
+      }),
+      watchAsync,
+      directorySearchAsync: vi.fn(async () => ({
+        ok: true as const,
+        value: { items: [], scores: [], totalMatched: 0, totalDirs: 0 },
+      })),
+      mixedSearchAsync: vi.fn(async () => ({
+        ok: true as const,
+        value: { items: [], scores: [], totalMatched: 0, totalFiles: 0, totalDirs: 0 },
+      })),
+    } as unknown as FileFinder;
+    vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "paths");
+    // 1st search fails watch -> 5s TTL.
+    yield* searchIndex.search("a", 5);
+    expect(watchAsync).toHaveBeenCalledTimes(1);
+
+    // At +4s still cached (no retry yet).
+    yield* TestClock.adjust("4 seconds");
+    yield* searchIndex.search("a", 5);
+    expect(watchAsync).toHaveBeenCalledTimes(1);
+
+    // At +5s expires -> 2nd watch attempt fails -> 10s TTL.
+    yield* TestClock.adjust("1 seconds");
+    yield* searchIndex.search("a", 5);
+    expect(watchAsync).toHaveBeenCalledTimes(2);
+
+    // At +9s after 2nd failure still cached (10s backoff).
+    yield* TestClock.adjust("9 seconds");
+    yield* searchIndex.search("a", 5);
+    expect(watchAsync).toHaveBeenCalledTimes(2);
+
+    // At +10s after 2nd failure -> 3rd attempt succeeds and stops retrying.
+    yield* TestClock.adjust("1 seconds");
+    yield* searchIndex.search("a", 5);
+    expect(watchAsync).toHaveBeenCalledTimes(3);
+
+    yield* TestClock.adjust("2 minutes");
+    yield* searchIndex.search("a", 5);
+    expect(watchAsync).toHaveBeenCalledTimes(3);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect("coalesces bursty onWatchBatch symlink invalidations into one rescan", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-watch-coalesce-" });
+    let capturedBatchCallback: ((events: ReadonlyArray<WatchEvent>) => void) | undefined;
+    let symlinkScanCalls = 0;
+
+    const finder = {
+      destroy: vi.fn(),
+      waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
+      getScanProgressAsync: async () => ({
+        ok: true as const,
+        value: { isScanning: false, isWarmupComplete: true },
+      }),
+      watchAsync: vi.fn(async (callback: (events: ReadonlyArray<WatchEvent>) => void) => {
+        capturedBatchCallback = callback;
+        return { ok: true as const, value: () => undefined };
+      }),
+      directorySearchAsync: vi.fn(async () => {
+        symlinkScanCalls += 1;
+        return {
+          ok: true as const,
+          value: { items: [], scores: [], totalMatched: 0, totalDirs: 0 },
+        };
+      }),
+      mixedSearchAsync: vi.fn(async () => ({
+        ok: true as const,
+        value: { items: [], scores: [], totalMatched: 0, totalFiles: 0, totalDirs: 0 },
+      })),
+    } as unknown as FileFinder;
+    vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "paths");
+    yield* searchIndex.search("a", 5);
+    expect(symlinkScanCalls).toBe(1);
+    expect(capturedBatchCallback).toBeDefined();
+
+    // Emit a burst of create events; searches during the coalesce window must not trigger rescans.
+    for (let index = 0; index < 10; index += 1) {
+      capturedBatchCallback!([{ kind: "created", path: `${cwd}/file-${index}.ts` }]);
+    }
+    yield* TestClock.adjust("100 millis");
+    yield* searchIndex.search("a", 5);
+    expect(symlinkScanCalls).toBe(1);
+
+    // Another batch mid-window extends the coalesce window.
+    capturedBatchCallback!([{ kind: "created", path: `${cwd}/file-late.ts` }]);
+    yield* TestClock.adjust("200 millis");
+    yield* searchIndex.search("a", 5);
+    expect(symlinkScanCalls).toBe(1);
+
+    // After the coalesce window settles, one rescan runs.
+    yield* TestClock.adjust("250 millis");
+    yield* searchIndex.search("a", 5);
+    expect(symlinkScanCalls).toBe(2);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect("enforces per-variant idle TTLs and 16-finder LRU eviction order", () =>
+  Effect.gen(function* () {
+    expect(WorkspaceSearchIndex.workspaceSearchIndexIdleTtl("paths")).toBe("15 minutes");
+    expect(WorkspaceSearchIndex.workspaceSearchIndexIdleTtl("content")).toBe("3 minutes");
+    expect(WorkspaceSearchIndex.workspaceSearchIndexIdleTtlMs("paths")).toBe(15 * 60 * 1_000);
+    expect(WorkspaceSearchIndex.workspaceSearchIndexIdleTtlMs("content")).toBe(3 * 60 * 1_000);
+    expect(WorkspaceSearchIndex.WORKSPACE_SEARCH_INDEX_MAX_ACTIVE).toBe(16);
+
+    const invalidated: string[] = [];
+    const lru = WorkspaceSearchIndex.createWorkspaceSearchIndexLru({
+      invalidate: (key) =>
+        Effect.sync(() => {
+          invalidated.push(key);
+        }),
+    });
+
+    const contentKey = WorkspaceSearchIndex.workspaceSearchIndexKey("/ws/0", "content");
+    const pathsKey = WorkspaceSearchIndex.workspaceSearchIndexKey("/ws/0", "paths");
+    yield* lru.touch(contentKey, 0);
+    yield* lru.touch(pathsKey, 0);
+
+    // At 3 minutes, content expires while paths stays active.
+    const atThreeMin = 3 * 60 * 1_000;
+    expect(lru.isIdleExpired(contentKey, atThreeMin)).toBe(true);
+    expect(lru.isIdleExpired(pathsKey, atThreeMin)).toBe(false);
+    expect(yield* lru.sweepExpired(atThreeMin)).toEqual([contentKey]);
+    expect(invalidated).toEqual([contentKey]);
+
+    // Fill to 16 active finders, touch the oldest to promote it, then add a 17th.
+    const baseTime = atThreeMin + 1_000;
+    const keys = [pathsKey];
+    for (let index = 1; index < 16; index += 1) {
+      const key = WorkspaceSearchIndex.workspaceSearchIndexKey(`/ws/${index}`, "paths");
+      keys.push(key);
+      yield* lru.touch(key, baseTime + index);
+    }
+    expect(lru.keys()).toHaveLength(16);
+
+    // Promote pathsKey (/ws/0) so /ws/1 becomes the oldest.
+    yield* lru.touch(pathsKey, baseTime + 20);
+    const seventeenthKey = WorkspaceSearchIndex.workspaceSearchIndexKey("/ws/16", "paths");
+    const evicted = yield* lru.touch(seventeenthKey, baseTime + 21);
+    expect(evicted).toEqual([keys[1]]);
+    expect(lru.keys()).toHaveLength(16);
+    expect(lru.keys()).toContain(pathsKey);
+    expect(lru.keys()).toContain(seventeenthKey);
+    expect(lru.keys()).not.toContain(keys[1]);
+  }),
 );

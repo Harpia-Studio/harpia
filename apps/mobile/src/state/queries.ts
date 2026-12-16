@@ -1,4 +1,8 @@
 import {
+  COMPOSER_PATH_SEARCH_LIMIT_MOBILE,
+  COMPOSER_PATH_SEARCH_ORDERING,
+} from "@harpia/client-runtime/composerThreadItems";
+import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
 } from "@harpia/client-runtime/thread-pull-requests";
@@ -56,7 +60,6 @@ import {
 import { normalizeComposerPathSearchQuery } from "./queryTargets";
 
 const COMPOSER_PATH_SEARCH_DEBOUNCE_MS = 200;
-const COMPOSER_PATH_SEARCH_LIMIT = 20;
 const THREAD_SEARCH_DEBOUNCE_MS = 120;
 const THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS = 180;
 const VCS_REF_LIST_LIMIT = 100;
@@ -503,7 +506,8 @@ export function useComposerPathSearch(target: ComposerPathSearchTarget) {
           input: {
             cwd: debouncedTarget.cwd,
             query: debouncedTarget.query.slice(0, 256).replace(/[\uD800-\uDBFF]$/, ""),
-            limit: COMPOSER_PATH_SEARCH_LIMIT,
+            limit: COMPOSER_PATH_SEARCH_LIMIT_MOBILE,
+            ordering: COMPOSER_PATH_SEARCH_ORDERING,
           },
         }
       : null;
@@ -518,7 +522,11 @@ export function useComposerPathSearch(target: ComposerPathSearchTarget) {
   const sourceKey =
     searchTarget === null
       ? null
-      : JSON.stringify([searchTarget.environmentId, searchTarget.input.cwd]);
+      : JSON.stringify([
+          searchTarget.environmentId,
+          searchTarget.input.cwd,
+          searchTarget.input.ordering,
+        ]);
   const [settled, setSettled] = useState<{
     readonly sourceKey: string;
     readonly data: NonNullable<typeof result.data>;

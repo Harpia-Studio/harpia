@@ -4,6 +4,7 @@ import {
   threadPullRequestKeyOf,
 } from "@harpia/client-runtime/thread-pull-requests";
 import {
+  dedupeComposerProjectItems,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
@@ -216,6 +217,18 @@ export function useComposerMenuItems({
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
+      const workspaceDirectoryPaths = workspaceEntries.entries
+        .filter((entry) => entry.kind === "directory")
+        .map((entry) => entry.path);
+      const projectItems = dedupeComposerProjectItems({
+        projectItems: matchComposerProjectItems({
+          projects,
+          environmentId,
+          query: composerTrigger.query,
+        }),
+        workspaceDirectoryPaths,
+        cwd: workspaceEntries.searchedTarget.cwd ?? gitCwd,
+      });
       return [
         ...matchComposerThreadItems(
           {
@@ -245,11 +258,7 @@ export function useComposerMenuItems({
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
           query: composerTrigger.query,
         }),
-        ...matchComposerProjectItems({
-          projects,
-          environmentId,
-          query: composerTrigger.query,
-        }).map((item) => ({
+        ...projectItems.map((item) => ({
           ...item,
           pathKind: "directory" as const,
           searchTarget: { environmentId, cwd: gitCwd, query: composerTrigger.query.trim() },
