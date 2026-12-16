@@ -1,4 +1,9 @@
-import type { AntigravityHookGroupSummary, HookCommandEntry, HookHarness } from "@harpia/contracts";
+import type {
+  AgentWorkflowSummary,
+  AntigravityHookGroupSummary,
+  HookCommandEntry,
+  HookHarness,
+} from "@harpia/contracts";
 
 export const COMMON_ANTIGRAVITY_EVENTS = [
   "PreToolUse",
@@ -152,4 +157,25 @@ export function parseMultilineArgs(text: string): readonly string[] {
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
+}
+
+export function summarizeEvents(events: readonly string[], maxVisible = 3): string {
+  const unique: string[] = [];
+  for (const event of events) {
+    if (!unique.includes(event)) unique.push(event);
+  }
+  if (unique.length === 0) return "";
+  if (unique.length <= maxVisible) return unique.join(", ");
+  return `${unique.slice(0, maxVisible).join(", ")} +${unique.length - maxVisible}`;
+}
+
+export function filterWorkflows(
+  workflows: readonly AgentWorkflowSummary[],
+  query: string,
+): readonly AgentWorkflowSummary[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return workflows;
+  return workflows.filter((wf) =>
+    `${wf.name} ${wf.description ?? ""}`.toLowerCase().includes(normalized),
+  );
 }

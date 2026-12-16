@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveEnvironmentMachineKind } from "@harpia/contracts";
 import { fileDisplayName, foldSearchText } from "@harpia/shared/path";
-import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, FolderIcon, GlobeIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
@@ -39,6 +39,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { PickerRowContent } from "../ui/picker-row-content";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
@@ -74,6 +75,9 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/open-source-licenses",
 ]);
 
+/** Pages whose files apply globally across all projects on a single environment. */
+export const SETTINGS_ENVIRONMENT_ONLY_PATHS: ReadonlySet<string> = new Set(["/settings/hooks"]);
+
 interface SettingsScopeMenuProps {
   readonly value: SettingsScopeSearch;
   readonly groups: readonly SidebarProjectSnapshot[];
@@ -86,20 +90,43 @@ export function SettingsScopeSentence() {
   const scope = useOptionalSettingsScope();
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
+  const gt = useGT();
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+  const environmentOnly = SETTINGS_ENVIRONMENT_ONLY_PATHS.has(pathname);
   const props: SettingsScopeMenuProps = {
-    value: scope.search,
+    value: environmentOnly
+      ? { ...scope.search, project: undefined, checkout: undefined }
+      : scope.search,
     singleEnvironment: scope.singleEnvironment,
     groups: scope.groups,
     environments,
     onChange: scope.selectScope,
   };
-  const group = scope.groups.find((candidate) => candidate.projectKey === scope.search.project);
+  const group = environmentOnly
+    ? undefined
+    : scope.groups.find((candidate) => candidate.projectKey === scope.search.project);
   const hasCheckouts = group ? settingsScopeCheckoutChoices(group, scope.search).length > 0 : false;
-  const project = <ProjectScopeMenu {...props} />;
+  const project = environmentOnly ? (
+    <Tooltip>
+      <TooltipTrigger
+        delay={200}
+        render={
+          <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 text-xs font-medium text-foreground/85 select-none">
+            <GlobeIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <span>{gt`Global`}</span>
+          </span>
+        }
+      />
+      <TooltipPopup side="bottom">
+        {gt`Applies globally to all projects on this environment`}
+      </TooltipPopup>
+    </Tooltip>
+  ) : (
+    <ProjectScopeMenu {...props} />
+  );
   const environment = <EnvironmentScopeMenu {...props} />;
   const checkout = <CheckoutScopeMenu {...props} />;
-  const onEnvironment = scope.search.machine || scope.scope.kind === "checkout";
+  const onEnvironment = environmentOnly || scope.search.machine || scope.scope.kind === "checkout";
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
       {onEnvironment && hasCheckouts ? (

@@ -1,10 +1,15 @@
-import type { AntigravityHookGroupSummary, HookCommandEntry } from "@harpia/contracts";
+import type {
+  AgentWorkflowSummary,
+  AntigravityHookGroupSummary,
+  HookCommandEntry,
+} from "@harpia/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   antigravityEventUsesMatcher,
   collectDistinctEvents,
   filterHooks,
+  filterWorkflows,
   formatBytes,
   groupAntigravityHooks,
   groupClaudeHooks,
@@ -12,6 +17,7 @@ import {
   isValidEventName,
   isValidWorkflowFilename,
   parseMultilineArgs,
+  summarizeEvents,
 } from "./hooksWorkflows.logic";
 
 const SAMPLE_GROUPS: readonly AntigravityHookGroupSummary[] = [
@@ -154,9 +160,32 @@ describe("hooksWorkflows.logic", () => {
     expect(collectDistinctEvents(SAMPLE_HOOKS)).toEqual(["PreToolUse", "Stop", "UserPromptSubmit"]);
   });
 
-  it("formats bytes and parses multiline args", () => {
+  it("formats bytes, parses multiline args, summarizes events, and filters workflows", () => {
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(2048)).toBe("2.0 KB");
     expect(parseMultilineArgs(" --harness \n\n claude \n")).toEqual(["--harness", "claude"]);
+    expect(summarizeEvents(["PreToolUse", "Stop", "PreToolUse"])).toBe("PreToolUse, Stop");
+    expect(
+      summarizeEvents(["PreToolUse", "PostToolUse", "SessionStart", "PreInvocation", "Stop"], 3),
+    ).toBe("PreToolUse, PostToolUse, SessionStart +2");
+
+    const workflows: readonly AgentWorkflowSummary[] = [
+      {
+        name: "review-3x.py",
+        path: "/home/u/.agents/workflows/review-3x.py",
+        sizeBytes: 1200,
+        updatedAt: "2026-12-16T00:00:00.000Z",
+        description: "Three-round fresh-context High code review",
+      },
+      {
+        name: "lint-check.py",
+        path: "/home/u/.agents/workflows/lint-check.py",
+        sizeBytes: 400,
+        updatedAt: "2026-12-16T00:00:00.000Z",
+        description: null,
+      },
+    ];
+    expect(filterWorkflows(workflows, "review").map((w) => w.name)).toEqual(["review-3x.py"]);
+    expect(filterWorkflows(workflows, "")).toHaveLength(2);
   });
 });
