@@ -39,6 +39,9 @@ const oauthServer = (
     readonly oversizedMetadata?: boolean;
     /** Answer MCP `POST /mcp` initialize without OAuth (optional-OAuth server like Context7). */
     readonly acceptsInitialize?: "sse" | "json" | "api-key";
+    /** Scopes advertised on the protected-resource vs authorization-server metadata. */
+    readonly resourceScopes?: ReadonlyArray<string>;
+    readonly authServerScopes?: ReadonlyArray<string>;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -73,6 +76,7 @@ const oauthServer = (
               const resourceDocument = {
                 resource: `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
+                ...(options.resourceScopes ? { scopes_supported: options.resourceScopes } : {}),
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
                 return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
@@ -117,6 +121,9 @@ const oauthServer = (
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
                   registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
+                  ...(options.authServerScopes
+                    ? { scopes_supported: options.authServerScopes }
+                    : {}),
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
                     : {}),
@@ -614,32 +621,47 @@ it.effect("reports declined loopback sign-in in the browser page and closes the 
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect("marks optional-OAuth and header-authenticated MCP servers as noSignIn", () =>
-  Effect.gen(function* () {
-    const sse = yield* oauthServer({ acceptsInitialize: "sse" });
-    const apiKey = yield* oauthServer({ acceptsInitialize: "api-key" });
-    const oauth = yield* McpClientOAuth.McpClientOAuth;
+it.effect(
+  "distinguishes optional-OAuth servers from header-authenticated and required-OAuth ones",
+  () =>
+    Effect.gen(function* () {
+      const sse = yield* oauthServer({
+        acceptsInitialize: "sse",
+        resourceScopes: ["profile", "email"],
+        authServerScopes: ["openid", "profile", "email", "offline_access"],
+      });
+      const apiKey = yield* oauthServer({ acceptsInitialize: "api-key" });
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
 
-    const optionalServer: ResolvedMcpServer = {
-      name: "context7",
-      transport: { type: "http", url: sse.url, headers: [] },
-    };
-    assert.strictEqual(yield* oauth.status(optionalServer), "noSignIn");
+      const optionalServer: ResolvedMcpServer = {
+        name: "context7",
+        transport: { type: "http", url: sse.url, headers: [] },
+      };
+      assert.strictEqual(yield* oauth.status(optionalServer), "optionalSignIn");
 
-    const missingKey: ResolvedMcpServer = {
-      name: "keyed",
-      transport: { type: "http", url: apiKey.url, headers: [] },
-    };
-    assert.strictEqual(yield* oauth.status(missingKey), "signedOut");
+      // Signing in to an optional-OAuth server still works and requests `offline_access` when advertised.
+      const started = yield* oauth.start(optionalServer);
+      const scopes = new URL(started.authorizationUrl).searchParams.get("scope")?.split(" ") ?? [];
+      assert.include(scopes, "offline_access");
+      yield* oauth.complete(optionalServer, approve(started.authorizationUrl).toString());
+      assert.strictEqual(yield* oauth.status(optionalServer), "signedIn");
+      yield* oauth.signOut(optionalServer);
+      assert.strictEqual(yield* oauth.status(optionalServer), "optionalSignIn");
 
-    const withKey: ResolvedMcpServer = {
-      name: "keyed",
-      transport: {
-        type: "http",
-        url: apiKey.url,
-        headers: [{ name: "X-Api-Key", value: "secret-key", sensitive: true }],
-      },
-    };
-    assert.strictEqual(yield* oauth.status(withKey), "noSignIn");
-  }).pipe(Effect.scoped, Effect.provide(layer)),
+      const missingKey: ResolvedMcpServer = {
+        name: "keyed",
+        transport: { type: "http", url: apiKey.url, headers: [] },
+      };
+      assert.strictEqual(yield* oauth.status(missingKey), "signedOut");
+
+      const withKey: ResolvedMcpServer = {
+        name: "keyed",
+        transport: {
+          type: "http",
+          url: apiKey.url,
+          headers: [{ name: "X-Api-Key", value: "secret-key", sensitive: true }],
+        },
+      };
+      assert.strictEqual(yield* oauth.status(withKey), "noSignIn");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );

@@ -1,7 +1,12 @@
 import { suggestMcpServerName, type AgentMcpServer, type McpServerConfig } from "@harpia/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { detectBuiltinMcpOverlap, isAgentMcpServerInT3 } from "./toolsSettings.logic";
+import {
+  classifyMcpServerGroup,
+  detectBuiltinMcpOverlap,
+  isAgentMcpServerInT3,
+  mcpServerNote,
+} from "./toolsSettings.logic";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (name: string): AgentMcpServer => ({
@@ -124,5 +129,20 @@ describe("detectBuiltinMcpOverlap", () => {
         env: [],
       }),
     ).toBeNull();
+  });
+});
+
+describe("optional-sign-in MCP server classification", () => {
+  it("groups optional-sign-in servers under other with a ready optional-sign-in note", () => {
+    const context7 = {
+      name: "context7",
+      summary: "https://mcp.context7.com/mcp",
+      signIn: "optional-sign-in" as const,
+    };
+    expect(classifyMcpServerGroup(context7)).toBe("other");
+    expect(mcpServerNote(context7, undefined)).toEqual({
+      kind: "optional-sign-in",
+      tone: "ready",
+    });
   });
 });

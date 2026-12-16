@@ -63,7 +63,7 @@ function StaticStatusIcon({
   if (status === "running" || status === "working") {
     return (
       <span className="flex size-3.5 shrink-0 items-center justify-center">
-        <span aria-hidden className="size-2 rounded-full bg-warning" />
+        <span aria-hidden className="size-2 rounded-full bg-primary" />
       </span>
     );
   }
@@ -104,7 +104,7 @@ function PhaseSidebarTab({
       className={cn(
         "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         selected
-          ? "border-border bg-card font-medium text-foreground"
+          ? "border-primary/40 bg-primary/10 font-medium text-foreground"
           : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
       )}
     >
@@ -115,7 +115,12 @@ function PhaseSidebarTab({
       >
         {phase.name}
       </SharedTooltipTrigger>
-      <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
+      <span
+        className={cn(
+          "shrink-0 font-mono text-2xs tabular-nums",
+          selected ? "text-primary" : "text-muted-foreground",
+        )}
+      >
         {countLabel}
       </span>
     </button>
@@ -162,7 +167,7 @@ function InspectorAgentRow({ agent }: { readonly agent: AgentWorkflowAgent }) {
           agent.state === "failed"
             ? "text-destructive"
             : agent.state === "working"
-              ? "text-warning-foreground"
+              ? "text-primary"
               : "text-muted-foreground",
         )}
       >
@@ -213,7 +218,7 @@ export function AgentWorkflowCard({ workflow }: { readonly workflow: AgentWorkfl
         <span
           className={cn(
             "flex size-4 shrink-0 items-center justify-center",
-            isRunning && "text-warning-foreground",
+            isRunning && "text-primary",
           )}
         >
           {isRunning ? (
@@ -409,7 +414,7 @@ export function AgentWorkflowCard({ workflow }: { readonly workflow: AgentWorkfl
                 />
               </button>
               {logsOpen ? (
-                <div className="mt-1.5 max-h-64 overflow-auto rounded-md border border-border bg-muted/30 p-2 font-mono text-xs text-muted-foreground">
+                <div className="mt-1.5 max-h-64 overflow-auto rounded-md border border-border bg-code p-2 font-mono text-xs text-muted-foreground">
                   {visibleLogs.length > 0 ? (
                     <pre className="whitespace-pre-wrap [overflow-wrap:anywhere]">{joinedLogs}</pre>
                   ) : null}

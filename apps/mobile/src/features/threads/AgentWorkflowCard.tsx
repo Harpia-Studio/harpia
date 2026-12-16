@@ -87,7 +87,7 @@ function phaseIconTintClass(status: AgentWorkflowPhaseStatus, selected: boolean)
   if (selected) return "accent-primary-foreground";
   switch (status) {
     case "running":
-      return "accent-adaptive-sky-600-400";
+      return "accent-primary-text";
     case "done":
       return "accent-adaptive-emerald-600-400";
     case "failed":
@@ -100,7 +100,7 @@ function phaseIconTintClass(status: AgentWorkflowPhaseStatus, selected: boolean)
 function agentIconTintClass(state: AgentWorkflowAgentState): string {
   switch (state) {
     case "working":
-      return "accent-adaptive-sky-600-400";
+      return "accent-primary-text";
     case "done":
       return "accent-adaptive-emerald-600-400";
     case "failed":
@@ -113,7 +113,7 @@ function agentIconTintClass(state: AgentWorkflowAgentState): string {
 function agentStatusTextClass(state: AgentWorkflowAgentState): string {
   switch (state) {
     case "working":
-      return "text-adaptive-sky-600-400";
+      return "text-primary-text";
     case "done":
       return "text-adaptive-emerald-600-400";
     case "failed":
@@ -130,8 +130,8 @@ function runStateBadgeClasses(state: AgentWorkflowRunState): {
   switch (state) {
     case "running":
       return {
-        container: "bg-subtle",
-        text: "text-adaptive-sky-600-400",
+        container: "bg-inline-skill-background",
+        text: "text-inline-skill-foreground",
       };
     case "completed":
       return {
@@ -215,7 +215,7 @@ export function AgentWorkflowCard(props: { readonly workflow: AgentWorkflowSnaps
         <SymbolView
           name="point.3.connected.trianglepath.dotted"
           size={15}
-          tintColorClassName="accent-icon"
+          tintColorClassName="accent-primary-text"
         />
         <Text numberOfLines={2} className="min-w-0 flex-1 font-t3-semibold text-xs text-foreground">
           {workflow.description}

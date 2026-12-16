@@ -554,6 +554,36 @@ describe("IssueService with a standalone tracker", () => {
       calls.length = 0;
       yield* service.list({ state: "open", cursors: { "linear.app second/eng": "second-next" } });
       expect(calls).toEqual(["second second-next"]);
+
+      // Filtering by `accountId` narrows listing strictly to that workspace account (`null` = first).
+      calls.length = 0;
+      const firstOnly = yield* service.list({
+        state: "open",
+        host: "linear.app",
+        accountId: null,
+      });
+      expect(calls).toEqual(["first "]);
+      expect(firstOnly.entries.map((entry) => [entry.projectId, entry.accountId])).toEqual([
+        ["work", undefined],
+      ]);
+      expect(firstOnly.scopes?.map((scope) => [scope.projectId, scope.accountId])).toEqual([
+        ["work", undefined],
+      ]);
+
+      calls.length = 0;
+      const secondOnly = yield* service.list({
+        state: "open",
+        host: "linear.app",
+        accountId: IssueTrackerAccountId.make("second"),
+      });
+      expect(calls).toEqual(["second "]);
+      expect(secondOnly.entries.map((entry) => [entry.projectId, entry.accountId])).toEqual([
+        ["home", "second"],
+      ]);
+      expect(secondOnly.scopes?.map((scope) => [scope.projectId, scope.accountId])).toEqual([
+        ["home", "second"],
+      ]);
+
       const ref = { tracker: LINEAR, scope: "ENG", key: "ENG-1", projectId: "home" as ProjectId };
       expect(yield* service.detail(ref)).toMatchObject({ title: "second" });
 

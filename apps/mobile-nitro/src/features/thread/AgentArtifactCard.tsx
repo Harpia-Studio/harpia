@@ -1,4 +1,5 @@
 import type { AgentArtifactCardData } from "@harpia/shared/agentArtifact";
+import { themeColorWithAlpha } from "@harpia/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -19,7 +20,7 @@ export function AgentArtifactCard(props: { readonly artifact: AgentArtifactCardD
   const badgeColors = isFailed
     ? { background: theme.dangerBackground, color: theme.danger }
     : artifact.requestFeedback
-      ? { background: theme.warningBackground, color: theme.warningForeground }
+      ? { background: themeColorWithAlpha(theme.primary, 0.15), color: theme.primaryText }
       : { background: theme.subtle, color: theme.secondary };
 
   const badgeLabel = isFailed
@@ -50,7 +51,7 @@ export function AgentArtifactCard(props: { readonly artifact: AgentArtifactCardD
           <Icon
             name={isFailed ? "exclamationmark.triangle" : "doc.text"}
             size={14}
-            color={isFailed ? theme.danger : theme.icon}
+            color={isFailed ? theme.danger : theme.primaryText}
           />
           <Text
             fontSize={12}

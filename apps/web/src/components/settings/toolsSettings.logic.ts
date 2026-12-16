@@ -17,6 +17,7 @@ export type McpServerNoteKind =
   | "signed-in-insecure"
   | "unreachable"
   | "headers"
+  | "optional-sign-in"
   | "no-sign-in"
   | "local"
   | "insecure"
@@ -87,6 +88,9 @@ export function mcpServerNote(
     default:
       if (server.signIn === "unreachable") {
         return { kind: "unreachable", tone: "error" };
+      }
+      if (server.signIn === "optional-sign-in") {
+        return { kind: "optional-sign-in", tone: "ready" };
       }
       if (server.signIn === "no-sign-in") {
         return config?.transport.type === "http" && config.transport.headers.length > 0

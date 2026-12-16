@@ -1,13 +1,16 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
+  IssueTrackerAccountId,
   IssueTrackerKind,
   ProjectId,
   type IssueListInput,
   type IssueListResult,
+  type IssueTrackerConnectionList,
 } from "@harpia/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@harpia/shared/keybindings";
+import { page } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -33,6 +36,9 @@ const state = vi.hoisted(() => ({
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
+const trackerConnections = Atom.make<
+  ReadonlyArray<readonly [EnvironmentId, IssueTrackerConnectionList]>
+>([]);
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
@@ -62,6 +68,10 @@ vi.mock(import("~/state/environments"), async (original) => ({
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
+}));
+vi.mock(import("~/state/issueTrackers"), async (original) => ({
+  ...(await original()),
+  useIssueTrackerConnections: () => useAtomValue(trackerConnections),
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const actual = await original();
@@ -124,6 +134,7 @@ function setup() {
   state.search = null;
   const registry = AtomRegistry.make();
   state.registry = registry;
+  registry.set(trackerConnections, []);
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
   return { registry, [Symbol.dispose]: () => registry.dispose() };
 }
@@ -236,5 +247,140 @@ describe("IssuesPage selection", () => {
     });
 
     expect(writeText).toHaveBeenCalledWith("https://github.com/owner/repo/issues/7");
+  });
+
+  it("shows a workspace switcher when multiple Linear workspaces are connected and filters to the chosen one", async () => {
+    using setupState = setup();
+    const linear = IssueTrackerKind.make("linear");
+    const secondId = IssueTrackerAccountId.make("harpia-acc");
+    setupState.registry.set(trackerConnections, [
+      [
+        environmentId,
+        {
+          trackers: [
+            {
+              tracker: linear,
+              displayName: "Linear",
+              host: "linear.app",
+              scopeNoun: "team",
+              credential: { label: "Personal API key", helpUrl: null },
+              connected: true,
+              account: "jpster",
+              detail: null,
+              workspace: "bidchex",
+              scopes: [{ key: "BID", name: "BidChex" }],
+            },
+          ],
+          accounts: [
+            {
+              tracker: linear,
+              accountId: secondId,
+              displayName: "Linear",
+              host: "linear.app",
+              scopeNoun: "team",
+              credential: { label: "Personal API key", helpUrl: null },
+              connected: true,
+              account: "joao",
+              detail: null,
+              workspace: "harpia-ade",
+              scopes: [{ key: "HAR", name: "Harpia" }],
+            },
+          ],
+          bindings: { [ProjectId.make("p1")]: { tracker: linear, scope: "BID" } },
+          accountBindings: {
+            [ProjectId.make("p2")]: { tracker: linear, accountId: secondId, scope: "HAR" },
+          },
+        },
+      ],
+    ]);
+    setupState.registry.set(answers, [
+      [
+        environmentId,
+        {
+          viewers: {},
+          trackers: [
+            {
+              tracker: linear,
+              host: "linear.app",
+              projectCount: 2,
+              configured: true,
+              capabilities: null,
+              detail: null,
+            },
+          ],
+          errors: [],
+          entries: [
+            {
+              tracker: linear,
+              host: "linear.app",
+              scope: "BID",
+              key: "BID-1",
+              displayKey: "BID-1",
+              title: "BidChex issue",
+              url: "https://linear.app/bidchex/issue/BID-1",
+              projectId: ProjectId.make("p1"),
+              projectTitle: "bidchex",
+              state: { category: "open", name: "Todo", type: "unstarted" },
+              createdAt: "2026-10-01T00:00:00.000Z",
+              updatedAt: "2026-10-01T00:00:00.000Z",
+              closedAt: null,
+              author: null,
+              assignees: [],
+              labels: [],
+              commentCount: 0,
+            },
+            {
+              tracker: linear,
+              host: "linear.app",
+              accountId: secondId,
+              scope: "HAR",
+              key: "HAR-1",
+              displayKey: "HAR-1",
+              title: "Harpia issue",
+              url: "https://linear.app/harpia-ade/issue/HAR-1",
+              projectId: ProjectId.make("p2"),
+              projectTitle: "harpia",
+              state: { category: "open", name: "Todo", type: "unstarted" },
+              createdAt: "2026-10-01T00:00:00.000Z",
+              updatedAt: "2026-10-01T00:00:00.000Z",
+              closedAt: null,
+              author: null,
+              assignees: [],
+              labels: [],
+              commentCount: 0,
+            },
+          ],
+          nextCursors: {},
+        },
+      ],
+    ]);
+    state.search = { who: "all", status: "open" };
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+
+    // Header workspace switcher appears and lists both workspaces.
+    const switcher = screen.getByRole("button", { name: "Switch workspace" });
+    await expect.element(switcher).toHaveTextContent("All workspaces");
+    await expect.element(screen.getByText("BidChex issue")).toBeVisible();
+    await expect.element(screen.getByText("Harpia issue")).toBeVisible();
+
+    await act(() => (switcher.element() as HTMLButtonElement).click());
+    const harpiaOption = page.getByRole("menuitemradio", { name: /harpia-ade/ });
+    await act(() => (harpiaOption.element() as HTMLElement).click());
+
+    expect(state.navigate).toHaveBeenCalledWith({
+      search: expect.objectContaining({ host: "linear.app", account: "harpia-acc" }),
+    });
+
+    // When narrowed to `harpia-ade`, only its issue is shown and switcher shows its name.
+    state.search = { who: "all", status: "open", host: "linear.app", account: "harpia-acc" };
+    await screen.rerender(ui());
+    await expect.element(switcher).toHaveTextContent("harpia-ade");
+    await expect.element(screen.getByText("Harpia issue")).toBeVisible();
+    expect(screen.getByText("BidChex issue").query()).toBeNull();
   });
 });

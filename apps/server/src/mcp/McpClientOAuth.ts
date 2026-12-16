@@ -412,7 +412,25 @@ function discoveryFrom(
   const authorizationEndpoint = endpoint(authServer?.authorization_endpoint);
   const tokenEndpoint = endpoint(authServer?.token_endpoint);
   if (authorizationEndpoint === undefined || tokenEndpoint === undefined) return null;
-  const scopes = protectedResource?.scopes_supported;
+  const resourceScopes = Array.isArray(protectedResource?.scopes_supported)
+    ? protectedResource.scopes_supported.filter(
+        (scope): scope is string => typeof scope === "string",
+      )
+    : [];
+  const authScopes = Array.isArray(authServer?.scopes_supported)
+    ? authServer.scopes_supported.filter((scope): scope is string => typeof scope === "string")
+    : [];
+  const grantTypes = authServer?.grant_types_supported;
+  const supportsRefreshToken =
+    grantTypes === undefined || (Array.isArray(grantTypes) && grantTypes.includes("refresh_token"));
+  // Request `offline_access` when the authorization server advertises it with refresh tokens so
+  // providers such as Clerk (Context7) issue a refresh token instead of expiring after one hour.
+  const scopes =
+    supportsRefreshToken &&
+    authScopes.includes("offline_access") &&
+    !resourceScopes.includes("offline_access")
+      ? [...resourceScopes, "offline_access"]
+      : resourceScopes;
   const methods = authServer?.token_endpoint_auth_methods_supported;
   return {
     issuer,
@@ -421,9 +439,7 @@ function discoveryFrom(
     // Like the token endpoint, wherever the issuer's verified metadata puts it: registration
     // sends no secret, and any secret it issues is the issuer's own.
     registrationEndpoint: endpoint(authServer?.registration_endpoint),
-    scopes: Array.isArray(scopes)
-      ? scopes.filter((scope): scope is string => typeof scope === "string")
-      : [],
+    scopes,
     // RFC 8414 §2: without the list, the server takes `client_secret_basic`.
     basicAuthOnly:
       methods === undefined ||
@@ -451,12 +467,15 @@ export class McpClientOAuth extends Context.Service<
       callbackUrl?: string,
     ) => Effect.Effect<void, McpClientOAuthError>;
     /**
-     * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
+     * `optionalSignIn`: works anonymously, but also offers OAuth sign-in; `noSignIn`: answers
+     * without OAuth (or authenticated via configured headers); `unreachable`: nothing answered.
      * Undefined for a server with no address, which runs as a command.
      */
     readonly status: (
       server: ResolvedMcpServer,
-    ) => Effect.Effect<"signedIn" | "signedOut" | "noSignIn" | "unreachable" | undefined>;
+    ) => Effect.Effect<
+      "signedIn" | "signedOut" | "optionalSignIn" | "noSignIn" | "unreachable" | undefined
+    >;
     /** A fresh access token; undefined when T3 holds no usable sign-in for the server's URL. */
     readonly accessToken: (
       server: ResolvedMcpServer,
@@ -1156,7 +1175,10 @@ const make = Effect.gen(function* () {
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
     if ((yield* discover(url)) !== null) {
-      if (yield* acceptsWithoutOAuth(server, url)) return "noSignIn" as const;
+      if (yield* acceptsWithoutOAuth(server, url)) {
+        const hasHeaders = server.transport.type === "http" && server.transport.headers.length > 0;
+        return hasHeaders ? ("noSignIn" as const) : ("optionalSignIn" as const);
+      }
       return "signedOut" as const;
     }
     if (yield* answers(url)) return "noSignIn" as const;

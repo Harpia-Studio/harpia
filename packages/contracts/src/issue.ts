@@ -117,6 +117,8 @@ export const IssueScopeRef = Schema.Struct({
   tracker: IssueTrackerKind,
   host: Schema.optional(TrimmedNonEmptyString),
   scope: TrimmedNonEmptyString,
+  /** Saved standalone tracker account that serves this scope; absent for git hosts and first accounts. */
+  accountId: Schema.optional(IssueTrackerAccountId),
 });
 export type IssueScopeRef = typeof IssueScopeRef.Type;
 
@@ -170,6 +172,8 @@ export const IssueListEntry = Schema.Struct({
   ...IssueSummary.fields,
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
+  /** Saved standalone tracker account that served this issue; absent for git hosts and first accounts. */
+  accountId: Schema.optional(IssueTrackerAccountId),
 });
 export type IssueListEntry = typeof IssueListEntry.Type;
 
@@ -349,6 +353,11 @@ export const IssueListInput = Schema.Struct({
   ),
   /** Narrows to one host, named as the host itself. Absent means every host the workspace has. */
   host: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Narrows a standalone tracker host to one saved account: `null` for the tracker's first
+   * account, or an added account's id. Absent means every account on the host.
+   */
+  accountId: Schema.optional(Schema.NullOr(IssueTrackerAccountId)),
   /** Rows per scope, which with a continuation is rows per slice. */
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
   /** Carry on from an earlier answer: only the scopes named here are read, one slice each. */

@@ -92,7 +92,7 @@ function AgentEmbedFrame(props: {
     >
       <div className="flex items-center justify-between gap-2 border-border/60 border-b bg-muted/40 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
-          <FileCode2Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <FileCode2Icon aria-hidden className="size-3.5 shrink-0 text-primary" />
           <span className="truncate font-medium text-foreground text-xs">{props.displayTitle}</span>
         </div>
         <Button
@@ -188,7 +188,7 @@ export function AgentEmbedBlock(props: AgentEmbedBlockProps) {
       data-slot="agent-embed-fallback"
       className="my-2.5 flex items-start gap-2.5 rounded-lg border border-border/80 bg-card/60 px-3.5 py-2.5"
     >
-      <FileCode2Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+      <FileCode2Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="truncate font-medium text-foreground text-xs">{displayTitle}</div>
         {fallbackPath ? (
@@ -223,7 +223,7 @@ export function PluginCardBlock(props: PluginCardBlockProps) {
       data-slot="plugin-card"
       className="my-2.5 flex items-start gap-3 rounded-lg border border-border/80 bg-card/60 px-3.5 py-3"
     >
-      <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/60 text-muted-foreground">
+      <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/10 text-primary">
         <PuzzleIcon aria-hidden className="size-4" />
       </div>
       <div className="min-w-0 flex-1 space-y-1">
@@ -240,7 +240,7 @@ export function PluginCardBlock(props: PluginCardBlockProps) {
         </div>
         {catalogId ? (
           <div className="truncate">
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+            <code className="rounded bg-code px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
               {catalogId}
             </code>
           </div>
@@ -302,11 +302,11 @@ function CustomizationSchemeChip(props: { readonly path: string; readonly childr
           data-slot="antigravity-customization-link"
           aria-label={gt`Copy customization path: ${{ path: props.path }}`}
           onClick={handleCopy}
-          className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 align-baseline font-mono text-foreground text-xs leading-tight transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 align-baseline font-mono text-foreground text-xs leading-tight transition-colors hover:border-primary/40 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />
       }
     >
-      <FolderCogIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+      <FolderCogIcon aria-hidden className="size-3 shrink-0 text-primary" />
       <span className="truncate">{label}</span>
       {copied ? (
         <CheckIcon aria-hidden className="size-3 shrink-0 text-success-foreground" />
@@ -337,11 +337,11 @@ export function AntigravitySchemeLink(props: AntigravitySchemeLinkProps) {
         render={
           <span
             data-slot="antigravity-sidecar-link"
-            className="inline-flex max-w-full items-center gap-1 rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 align-baseline font-medium text-foreground text-xs leading-tight"
+            className="inline-flex max-w-full items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 align-baseline font-medium text-foreground text-xs leading-tight"
           />
         }
       >
-        <ClockIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+        <ClockIcon aria-hidden className="size-3 shrink-0 text-primary" />
         <span className="truncate">
           {showDefaultLabel ? <T>Antigravity Automations</T> : (props.children ?? sidecar.target)}
         </span>

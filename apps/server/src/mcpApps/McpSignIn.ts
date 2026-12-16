@@ -586,9 +586,11 @@ const make = Effect.gen(function* () {
                   ? ("signed-out" as const)
                   : signIn === "signedOut"
                     ? ("signed-out" as const)
-                    : signIn === "unreachable"
-                      ? ("unreachable" as const)
-                      : ("no-sign-in" as const),
+                    : signIn === "optionalSignIn"
+                      ? ("optional-sign-in" as const)
+                      : signIn === "unreachable"
+                        ? ("unreachable" as const)
+                        : ("no-sign-in" as const),
           };
         }),
       { concurrency: 4 },
