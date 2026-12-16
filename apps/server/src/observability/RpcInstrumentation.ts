@@ -389,6 +389,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.emailConfigure]: "email",
   [WS_METHODS.emailTest]: "email",
   [WS_METHODS.emailDisconnect]: "email",
+  [WS_METHODS.emailSetDefault]: "email",
   [WS_METHODS.studioContextualDb]: "studio",
   [WS_METHODS.hooksWorkflowsGetSnapshot]: "hooksWorkflows",
   [WS_METHODS.hooksWorkflowsUpsertHook]: "hooksWorkflows",

@@ -5300,8 +5300,10 @@ export const layerWsRpc = (
           Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.configure(input))),
         [WS_METHODS.emailTest]: (input) =>
           Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.test(input))),
-        [WS_METHODS.emailDisconnect]: () =>
-          Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.disconnect())),
+        [WS_METHODS.emailDisconnect]: (input) =>
+          Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.disconnect(input))),
+        [WS_METHODS.emailSetDefault]: (input) =>
+          Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.setDefault(input))),
         [WS_METHODS.collabListMembers]: () =>
           Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.listMembers())),
         [WS_METHODS.collabCreateInvite]: Effect.fn("Ws.collabCreateInvite")(function* (input) {

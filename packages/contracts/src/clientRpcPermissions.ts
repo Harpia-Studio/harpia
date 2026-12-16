@@ -51,6 +51,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.emailConfigure]: AuthProvidersManageScope,
   [WS_METHODS.emailTest]: AuthProvidersManageScope,
   [WS_METHODS.emailDisconnect]: AuthProvidersManageScope,
+  [WS_METHODS.emailSetDefault]: AuthProvidersManageScope,
   // Hooks and agent workflows write executable commands or Python scripts on the host.
   [WS_METHODS.hooksWorkflowsUpsertHook]: AuthTerminalOperateScope,
   [WS_METHODS.hooksWorkflowsDeleteHook]: AuthTerminalOperateScope,

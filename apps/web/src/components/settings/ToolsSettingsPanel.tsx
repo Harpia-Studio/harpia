@@ -2064,10 +2064,16 @@ function BuiltInHarpiaMcpSection({
             </span>
             <EmailFeatureInfo />
             {emailStatus !== null && emailStatus !== undefined ? (
-              emailStatus.status === "connected" ? (
+              emailStatus.connected ? (
                 <>
                   <Badge variant="success" size="sm">
-                    <T>Connected</T>
+                    {emailStatus.connectedCount > 1 ? (
+                      <T>
+                        Connected (<Var>{emailStatus.connectedCount}</Var>)
+                      </T>
+                    ) : (
+                      <T>Connected</T>
+                    )}
                   </Badge>
                   <Badge variant="secondary" size="sm">
                     {emailStatus.sendMode === "allow_send" ? (

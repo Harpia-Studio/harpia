@@ -1,6 +1,6 @@
 import { HarpiaWordmark as HarpiaBrandWordmark } from "@harpia/brand/react";
 import { T } from "gt-react";
-import { CircleHelpIcon } from "lucide-react";
+import { CheckIcon, CircleHelpIcon, TriangleAlertIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -132,6 +132,21 @@ export interface HarpiaFeatureDetailSection {
   readonly items: ReadonlyArray<HarpiaFeatureDetailItem>;
 }
 
+export interface HarpiaFeatureMatrixRow {
+  readonly id: string;
+  readonly label: ReactNode;
+  readonly before: ReactNode;
+  readonly beforeTone?: "warning" | "muted";
+  readonly after: ReactNode;
+}
+
+export interface HarpiaFeatureComparisonMatrix {
+  readonly aspectHeader: ReactNode;
+  readonly beforeHeader: ReactNode;
+  readonly afterHeader: ReactNode;
+  readonly rows: ReadonlyArray<HarpiaFeatureMatrixRow>;
+}
+
 export interface HarpiaFeatureInfoDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -142,6 +157,7 @@ export interface HarpiaFeatureInfoDialogProps {
     readonly before: HarpiaFeatureComparisonCard;
     readonly after: HarpiaFeatureComparisonCard;
   };
+  readonly matrix?: HarpiaFeatureComparisonMatrix;
   readonly steps?: {
     readonly heading: ReactNode;
     readonly items: ReadonlyArray<HarpiaFeatureStep>;
@@ -194,6 +210,43 @@ function ComparisonCard({
   );
 }
 
+function ComparisonMatrix({ matrix }: { readonly matrix: HarpiaFeatureComparisonMatrix }) {
+  return (
+    <div className="overflow-hidden rounded-lg border border-border/60">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.15fr)] bg-muted/35 text-2xs font-medium text-muted-foreground">
+        <div className="px-3 py-2">{matrix.aspectHeader}</div>
+        <div className="px-3 py-2">{matrix.beforeHeader}</div>
+        <div className="px-3 py-2 text-success-foreground">{matrix.afterHeader}</div>
+      </div>
+      <div className="divide-y divide-border/50">
+        {matrix.rows.map((row) => (
+          <div
+            key={row.id}
+            className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.15fr)] text-xs"
+          >
+            <div className="flex items-center px-3 py-2 text-muted-foreground">{row.label}</div>
+            <div
+              className={cn(
+                "flex items-center gap-1.5 px-3 py-2",
+                row.beforeTone === "warning" ? "text-warning-foreground" : "text-muted-foreground",
+              )}
+            >
+              {row.beforeTone === "warning" ? (
+                <TriangleAlertIcon aria-hidden className="size-3 shrink-0" />
+              ) : null}
+              <span>{row.before}</span>
+            </div>
+            <div className="flex items-center gap-1.5 bg-success/5 px-3 py-2 font-medium text-foreground">
+              <CheckIcon aria-hidden className="size-3 shrink-0 text-success-foreground" />
+              <span>{row.after}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Standard explainer modal for branded Harpia features. */
 export function HarpiaFeatureInfoDialog({
   open,
@@ -202,6 +255,7 @@ export function HarpiaFeatureInfoDialog({
   badge,
   tagline,
   comparison,
+  matrix,
   steps,
   sections,
   children,
@@ -223,6 +277,10 @@ export function HarpiaFeatureInfoDialog({
                 <ComparisonCard card={comparison.before} emphasized={false} />
                 <ComparisonCard card={comparison.after} emphasized />
               </div>
+            ) : null}
+
+            {matrix !== undefined && matrix.rows.length > 0 ? (
+              <ComparisonMatrix matrix={matrix} />
             ) : null}
 
             {steps !== undefined && steps.items.length > 0 ? (

@@ -1,21 +1,15 @@
 import {
   EMAIL_PROVIDER_PRESETS,
+  type EmailAccountSummary,
   type EmailConfigureInput,
   type EmailProviderPreset,
   type EmailSendMode,
-  type EmailStatusSnapshot,
   type EmailTlsMode,
 } from "@harpia/contracts";
 
-export interface StoredEmailCredentialScope {
-  readonly imapHost: string;
-  readonly smtpHost: string;
-  readonly username: string;
-  readonly imapTls: EmailTlsMode;
-  readonly smtpTls: EmailTlsMode;
-}
-
 export interface EmailSettingsDraft {
+  readonly accountId: string | null;
+  readonly label: string;
   readonly preset: EmailProviderPreset;
   readonly email: string;
   readonly username: string;
@@ -30,70 +24,56 @@ export interface EmailSettingsDraft {
   readonly draftsFolder: string;
   readonly sendMode: EmailSendMode;
   readonly hasStoredPassword: boolean;
-  readonly storedCredentialScope: StoredEmailCredentialScope | null;
+  readonly storedImapHost: string | null;
+  readonly storedSmtpHost: string | null;
+  readonly storedUsername: string | null;
+  readonly storedImapTls: EmailTlsMode | null;
+  readonly storedSmtpTls: EmailTlsMode | null;
 }
 
-function normalizeHost(host: string): string {
-  return host
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "")
-    .replace(/%[^/\s]*$/, "")
-    .replace(/\.+$/, "");
+export function createEmailSettingsDraftFromAccount(
+  account: EmailAccountSummary | null | undefined,
+  initialPreset: EmailProviderPreset = "gmail",
+): EmailSettingsDraft {
+  const preset: EmailProviderPreset = account?.preset ?? initialPreset;
+  const meta = EMAIL_PROVIDER_PRESETS[preset];
+  const hasStoredPassword = account !== null && account !== undefined;
+  return {
+    accountId: account?.id ?? null,
+    label: account?.label ?? "",
+    preset,
+    email: account?.email ?? "",
+    username: account?.username && account.username !== account.email ? account.username : "",
+    displayName: account?.displayName ?? "",
+    password: "",
+    imapHost: account?.imapHost ?? meta.imapHost,
+    imapPort: String(account?.imapPort ?? meta.imapPort),
+    imapTls: account?.imapTls ?? meta.imapTls,
+    smtpHost: account?.smtpHost ?? meta.smtpHost,
+    smtpPort: String(account?.smtpPort ?? meta.smtpPort),
+    smtpTls: account?.smtpTls ?? meta.smtpTls,
+    draftsFolder: account?.draftsFolder ?? meta.draftsFolder,
+    sendMode: account?.sendMode ?? "draft_only",
+    hasStoredPassword,
+    storedImapHost: account?.imapHost ?? null,
+    storedSmtpHost: account?.smtpHost ?? null,
+    storedUsername: account?.username ?? null,
+    storedImapTls: account?.imapTls ?? null,
+    storedSmtpTls: account?.smtpTls ?? null,
+  };
 }
 
-export function canReuseStoredPassword(draft: EmailSettingsDraft): boolean {
+export function canReuseStoredEmailPassword(draft: EmailSettingsDraft): boolean {
   if (!draft.hasStoredPassword) return false;
-  const scope = draft.storedCredentialScope;
-  if (!scope) return true;
+  const normalizeHost = (value: string | null) => (value ?? "").trim().toLowerCase();
   const effectiveUsername = draft.username.trim() || draft.email.trim();
   return (
-    normalizeHost(draft.imapHost) === normalizeHost(scope.imapHost) &&
-    normalizeHost(draft.smtpHost) === normalizeHost(scope.smtpHost) &&
-    effectiveUsername === scope.username.trim() &&
-    !(scope.imapTls !== "none" && draft.imapTls === "none") &&
-    !(scope.smtpTls !== "none" && draft.smtpTls === "none")
+    normalizeHost(draft.storedImapHost) === normalizeHost(draft.imapHost) &&
+    normalizeHost(draft.storedSmtpHost) === normalizeHost(draft.smtpHost) &&
+    (draft.storedUsername ?? "").trim() === effectiveUsername &&
+    !(draft.storedImapTls !== "none" && draft.imapTls === "none") &&
+    !(draft.storedSmtpTls !== "none" && draft.smtpTls === "none")
   );
-}
-
-export function createEmailSettingsDraft(
-  status: EmailStatusSnapshot | null | undefined,
-): EmailSettingsDraft {
-  const preset: EmailProviderPreset = status?.preset ?? "gmail";
-  const meta = EMAIL_PROVIDER_PRESETS[preset];
-  const hasStoredPassword =
-    status !== null && status !== undefined && status.status !== "not_connected";
-  const imapHost = status?.imapHost ?? meta.imapHost;
-  const smtpHost = status?.smtpHost ?? meta.smtpHost;
-  const imapTls = status?.imapTls ?? meta.imapTls;
-  const smtpTls = status?.smtpTls ?? meta.smtpTls;
-  const email = status?.email ?? "";
-  const storedUsername = status?.username ?? email;
-  return {
-    preset,
-    email,
-    username: status?.username && status.username !== status.email ? status.username : "",
-    displayName: status?.displayName ?? "",
-    password: "",
-    imapHost,
-    imapPort: String(status?.imapPort ?? meta.imapPort),
-    imapTls,
-    smtpHost,
-    smtpPort: String(status?.smtpPort ?? meta.smtpPort),
-    smtpTls,
-    draftsFolder: status?.draftsFolder ?? meta.draftsFolder,
-    sendMode: status?.sendMode ?? "draft_only",
-    hasStoredPassword,
-    storedCredentialScope: hasStoredPassword
-      ? {
-          imapHost,
-          smtpHost,
-          username: storedUsername,
-          imapTls,
-          smtpTls,
-        }
-      : null,
-  };
 }
 
 export function applyEmailPreset(
@@ -131,7 +111,7 @@ export type EmailDraftValidationError =
 export function validateEmailDraft(draft: EmailSettingsDraft): EmailDraftValidationError | null {
   const email = draft.email.trim();
   if (email.length < 3 || !email.includes("@")) return "missing_email";
-  if (!canReuseStoredPassword(draft) && draft.password.trim().length === 0) {
+  if (!canReuseStoredEmailPassword(draft) && draft.password.trim().length === 0) {
     return "missing_password";
   }
   if (draft.imapHost.trim().length === 0) return "missing_imap_host";
@@ -145,11 +125,14 @@ export function buildEmailConfigureInput(draft: EmailSettingsDraft): EmailConfig
   const imapPort = parsePort(draft.imapPort);
   const smtpPort = parsePort(draft.smtpPort);
   if (imapPort === null || smtpPort === null) return null;
+  const label = draft.label.trim();
   const username = draft.username.trim();
   const displayName = draft.displayName.trim();
   const password = draft.password.trim();
   const draftsFolder = draft.draftsFolder.trim();
   return {
+    ...(draft.accountId ? { accountId: draft.accountId } : {}),
+    ...(label.length > 0 ? { label } : {}),
     preset: draft.preset,
     email: draft.email.trim(),
     ...(username.length > 0 ? { username } : {}),

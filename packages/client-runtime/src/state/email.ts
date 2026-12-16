@@ -36,5 +36,10 @@ export function createEmailEnvironmentAtoms<R, E>(
       tag: WS_METHODS.emailDisconnect,
       onSuccess: ({ environmentId }, registry) => refreshStatus(registry, environmentId),
     }),
+    setDefault: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:email:set-default",
+      tag: WS_METHODS.emailSetDefault,
+      onSuccess: ({ environmentId }, registry) => refreshStatus(registry, environmentId),
+    }),
   };
 }

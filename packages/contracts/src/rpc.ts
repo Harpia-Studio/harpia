@@ -82,7 +82,9 @@ import {
 } from "./collab.ts";
 import {
   EmailConfigureInput,
+  EmailDisconnectInput,
   EmailRpcError,
+  EmailSetDefaultInput,
   EmailStatusSnapshot,
   EmailTestInput,
   EmailTestResult,
@@ -944,6 +946,7 @@ export const WS_METHODS = {
   emailConfigure: "email.configure",
   emailTest: "email.test",
   emailDisconnect: "email.disconnect",
+  emailSetDefault: "email.setDefault",
   studioContextualDb: "studio.contextualDb",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
@@ -1938,7 +1941,13 @@ const WsEmailTestRpc = Rpc.make(WS_METHODS.emailTest, {
 });
 
 const WsEmailDisconnectRpc = Rpc.make(WS_METHODS.emailDisconnect, {
-  payload: Schema.Struct({}),
+  payload: EmailDisconnectInput,
+  success: EmailStatusSnapshot,
+  error: EmailRpcFailure,
+});
+
+const WsEmailSetDefaultRpc = Rpc.make(WS_METHODS.emailSetDefault, {
+  payload: EmailSetDefaultInput,
   success: EmailStatusSnapshot,
   error: EmailRpcFailure,
 });
@@ -4064,4 +4073,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsEmailConfigureRpc,
   WsEmailTestRpc,
   WsEmailDisconnectRpc,
+  WsEmailSetDefaultRpc,
 ).middleware(RpcScopeAuthorization);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
@@ -137,9 +138,13 @@ describe("EmailService", () => {
       const { transport, calls } = makeFakeTransport();
       const layer = EmailService.layerWithTransport(transport).pipe(Layer.provide(store.layer));
 
+      const configured = yield* Effect.gen(function* () {
+        const email = yield* EmailService.EmailService;
+        return yield* email.configure(GMAIL_INPUT);
+      }).pipe(Effect.provide(layer));
+
       const exitDraftOnly = yield* Effect.gen(function* () {
         const email = yield* EmailService.EmailService;
-        yield* email.configure(GMAIL_INPUT);
         yield* email.createDraft({
           to: ["recipient@example.com"],
           subject: "Draft subject",
@@ -160,7 +165,12 @@ describe("EmailService", () => {
 
       const sent = yield* Effect.gen(function* () {
         const email = yield* EmailService.EmailService;
-        yield* email.configure({ ...GMAIL_INPUT, password: "", sendMode: "allow_send" });
+        yield* email.configure({
+          ...GMAIL_INPUT,
+          accountId: configured.defaultAccountId!,
+          password: "",
+          sendMode: "allow_send",
+        });
         return yield* email.sendEmail({
           to: ["recipient@example.com"],
           subject: "Send subject",
@@ -232,18 +242,20 @@ describe("EmailService", () => {
       const { transport } = makeFakeTransport();
       const layer = EmailService.layerWithTransport(transport).pipe(Layer.provide(store.layer));
 
-      const errors = yield* Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const email = yield* EmailService.EmailService;
-        yield* email.configure(GMAIL_INPUT);
+        const configured = yield* email.configure(GMAIL_INPUT);
+        const accountId = configured.defaultAccountId!;
 
         const hostChanged = yield* Effect.flip(
           email.test({
-            config: { ...GMAIL_INPUT, password: "", imapHost: "evil.example.com" },
+            config: { ...GMAIL_INPUT, accountId, password: "", imapHost: "evil.example.com" },
           }),
         );
         const usernameChanged = yield* Effect.flip(
           email.configure({
             ...GMAIL_INPUT,
+            accountId,
             password: "",
             username: "other@gmail.com",
           }),
@@ -251,17 +263,29 @@ describe("EmailService", () => {
         const tlsDowngraded = yield* Effect.flip(
           email.configure({
             ...GMAIL_INPUT,
+            accountId,
             preset: "custom",
             password: "",
             smtpTls: "none",
           }),
         );
-        return { hostChanged, usernameChanged, tlsDowngraded };
+        const reused = yield* email.configure({
+          ...GMAIL_INPUT,
+          accountId,
+          password: "",
+          label: "Updated Gmail",
+        });
+        return { hostChanged, usernameChanged, tlsDowngraded, reused };
       }).pipe(Effect.provide(layer));
 
-      expect(errors.hostChanged._tag).toBe("EmailValidationError");
-      expect(errors.usernameChanged._tag).toBe("EmailValidationError");
-      expect(errors.tlsDowngraded._tag).toBe("EmailValidationError");
+      expect(result.hostChanged._tag).toBe("EmailValidationError");
+      expect(result.hostChanged.message).toContain("must be re-entered");
+      expect(result.usernameChanged._tag).toBe("EmailValidationError");
+      expect(result.usernameChanged.message).toContain("must be re-entered");
+      expect(result.tlsDowngraded._tag).toBe("EmailValidationError");
+      expect(result.tlsDowngraded.message).toContain("must be re-entered");
+      expect(result.reused.connected).toBe(true);
+      expect(result.reused.accounts[0]?.label).toBe("Updated Gmail");
     }),
   );
 
@@ -326,5 +350,126 @@ describe("EmailService", () => {
       expect(result.commaSmuggleErr._tag).toBe("EmailValidationError");
       expect(result.quotedDraft.uid).toBe(99);
     }),
+  );
+
+  it.effect(
+    "supports multiple accounts (Gmail + Outlook), per-account sendMode, setDefault, and selective disconnect",
+    () =>
+      Effect.gen(function* () {
+        const store = makeMemorySecretStore();
+        const { transport, calls } = makeFakeTransport();
+        const layer = EmailService.layerWithTransport(transport).pipe(Layer.provide(store.layer));
+
+        const outlookInput: EmailConfigureInput = {
+          preset: "outlook",
+          label: "Work Hotmail",
+          email: "work@hotmail.com",
+          password: "outlook-app-password",
+          imapHost: EMAIL_PROVIDER_PRESETS.outlook.imapHost,
+          imapPort: EMAIL_PROVIDER_PRESETS.outlook.imapPort,
+          imapTls: EMAIL_PROVIDER_PRESETS.outlook.imapTls,
+          smtpHost: EMAIL_PROVIDER_PRESETS.outlook.smtpHost,
+          smtpPort: EMAIL_PROVIDER_PRESETS.outlook.smtpPort,
+          smtpTls: EMAIL_PROVIDER_PRESETS.outlook.smtpTls,
+          draftsFolder: EMAIL_PROVIDER_PRESETS.outlook.draftsFolder,
+          sendMode: "allow_send",
+        };
+
+        const outcome = yield* Effect.gen(function* () {
+          const email = yield* EmailService.EmailService;
+          const afterGmail = yield* email.configure({ ...GMAIL_INPUT, label: "Personal" });
+          const afterBoth = yield* email.configure(outlookInput);
+          const gmailSendErr = yield* Effect.flip(
+            email.sendEmail({
+              account: "Personal",
+              to: ["a@example.com"],
+              subject: "Blocked",
+              body: "body",
+            }),
+          );
+          const outlookSent = yield* email.sendEmail({
+            account: "work@hotmail.com",
+            to: ["b@example.com"],
+            subject: "Allowed",
+            body: "body",
+          });
+          const outlookId = afterBoth.accounts.find((a) => a.email === "work@hotmail.com")!.id;
+          const afterDefaultSwitch = yield* email.setDefault({ accountId: outlookId });
+          const afterRemoveGmail = yield* email.disconnect({
+            accountId: afterGmail.defaultAccountId!,
+          });
+          return {
+            afterBoth,
+            gmailSendErr,
+            outlookSent,
+            afterDefaultSwitch,
+            afterRemoveGmail,
+          };
+        }).pipe(Effect.provide(layer));
+
+        expect(outcome.afterBoth.accountCount).toBe(2);
+        expect(outcome.afterBoth.connectedCount).toBe(2);
+        expect(outcome.gmailSendErr._tag).toBe("EmailSendDisabledError");
+        expect(outcome.outlookSent.accepted).toEqual(["b@example.com"]);
+        expect(calls.sent).toHaveLength(1);
+        expect(outcome.afterDefaultSwitch.email).toBe("work@hotmail.com");
+        expect(outcome.afterRemoveGmail.accountCount).toBe(1);
+        expect(outcome.afterRemoveGmail.email).toBe("work@hotmail.com");
+      }),
+  );
+
+  it.effect(
+    "preserves concurrent config mutations and avoids id collisions while configure tests a connection",
+    () =>
+      Effect.gen(function* () {
+        const store = makeMemorySecretStore();
+        let releaseFirstTest!: () => void;
+        let markFirstTestStarted!: () => void;
+        const firstTestStarted = new Promise<void>((resolve) => {
+          markFirstTestStarted = resolve;
+        });
+        const firstTestGate = new Promise<void>((resolve) => {
+          releaseFirstTest = resolve;
+        });
+        let callIndex = 0;
+        const { transport } = makeFakeTransport({
+          testConnection: async () => {
+            const idx = callIndex++;
+            if (idx === 0) {
+              markFirstTestStarted();
+              await firstTestGate;
+            }
+            return {
+              ok: true,
+              imapOk: true,
+              smtpOk: true,
+              detectedDraftsFolder: "[Gmail]/Rascunhos",
+              mailboxCount: 7,
+              error: null,
+            };
+          },
+        });
+        const layer = EmailService.layerWithTransport(transport).pipe(Layer.provide(store.layer));
+
+        const finalStatus = yield* Effect.gen(function* () {
+          const email = yield* EmailService.EmailService;
+          const firstFiber = yield* Effect.forkChild(
+            email.configure({ ...GMAIL_INPUT, label: "First Gmail" }),
+          );
+          yield* Effect.promise(() => firstTestStarted);
+          yield* email.configure({ ...GMAIL_INPUT, label: "Second Gmail" });
+          releaseFirstTest();
+          yield* Fiber.join(firstFiber);
+          return yield* email.status();
+        }).pipe(Effect.provide(layer));
+
+        expect(finalStatus.accountCount).toBe(2);
+        const ids = finalStatus.accounts.map((a) => a.id);
+        expect(new Set(ids).size).toBe(2);
+        expect(finalStatus.accounts.map((a) => a.label).sort()).toEqual([
+          "First Gmail",
+          "Second Gmail",
+        ]);
+      }),
   );
 });

@@ -24,19 +24,28 @@ const handlers = {
       const snapshot = yield* email.status().pipe(Effect.mapError(toEmailFailure));
       return {
         connected: snapshot.connected,
-        preset: snapshot.preset,
-        email: snapshot.email,
-        displayName: snapshot.displayName,
-        draftsFolder: snapshot.draftsFolder,
-        sendMode: snapshot.sendMode,
+        defaultAccountId: snapshot.defaultAccountId,
+        accounts: snapshot.accounts.map((acc) => ({
+          id: acc.id,
+          label: acc.label,
+          isDefault: acc.isDefault,
+          status: acc.status,
+          preset: acc.preset,
+          email: acc.email,
+          displayName: acc.displayName,
+          draftsFolder: acc.draftsFolder,
+          sendMode: acc.sendMode,
+        })),
       };
     }),
   ),
 
-  email_list_mailboxes: McpToolAccess.readsAsCaller(() =>
+  email_list_mailboxes: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const email = yield* EmailService.EmailService;
-      const mailboxes = yield* email.listMailboxes().pipe(Effect.mapError(toEmailFailure));
+      const mailboxes = yield* email
+        .listMailboxes(input.account !== undefined ? { account: input.account } : undefined)
+        .pipe(Effect.mapError(toEmailFailure));
       return { mailboxes: [...mailboxes] };
     }),
   ),
@@ -46,6 +55,7 @@ const handlers = {
       const email = yield* EmailService.EmailService;
       const messages = yield* email
         .searchMessages({
+          ...(input.account !== undefined ? { account: input.account } : {}),
           ...(input.mailbox !== undefined ? { mailbox: input.mailbox } : {}),
           ...(input.query !== undefined ? { query: input.query } : {}),
           ...(input.from !== undefined ? { from: input.from } : {}),
@@ -66,6 +76,7 @@ const handlers = {
       const email = yield* EmailService.EmailService;
       return yield* email
         .readMessage({
+          ...(input.account !== undefined ? { account: input.account } : {}),
           uid: input.uid,
           ...(input.mailbox !== undefined ? { mailbox: input.mailbox } : {}),
           ...(input.maxChars !== undefined ? { maxChars: input.maxChars } : {}),
@@ -79,6 +90,7 @@ const handlers = {
       const email = yield* EmailService.EmailService;
       return yield* email
         .createDraft({
+          ...(input.account !== undefined ? { account: input.account } : {}),
           to: [...input.to],
           ...(input.cc !== undefined ? { cc: [...input.cc] } : {}),
           ...(input.bcc !== undefined ? { bcc: [...input.bcc] } : {}),
@@ -96,6 +108,7 @@ const handlers = {
       const email = yield* EmailService.EmailService;
       return yield* email
         .sendEmail({
+          ...(input.account !== undefined ? { account: input.account } : {}),
           to: [...input.to],
           ...(input.cc !== undefined ? { cc: [...input.cc] } : {}),
           ...(input.bcc !== undefined ? { bcc: [...input.bcc] } : {}),

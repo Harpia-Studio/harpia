@@ -85,7 +85,7 @@ export const EMAIL_PROVIDER_PRESETS: Readonly<
   },
   outlook: {
     id: "outlook",
-    label: "Outlook / Microsoft 365",
+    label: "Outlook / Hotmail / M365",
     imapHost: "outlook.office365.com",
     imapPort: 993,
     imapTls: "tls",
@@ -145,9 +145,35 @@ const EmailPort = Schema.Int.check(
   Schema.isLessThanOrEqualTo(65535),
 );
 
+export const EmailAccountSummary = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  isDefault: Schema.Boolean,
+  status: EmailConnectionStatus,
+  preset: EmailProviderPreset,
+  email: Schema.String,
+  username: Schema.String,
+  displayName: Schema.NullOr(Schema.String),
+  imapHost: Schema.String,
+  imapPort: EmailPort,
+  imapTls: EmailTlsMode,
+  smtpHost: Schema.String,
+  smtpPort: EmailPort,
+  smtpTls: EmailTlsMode,
+  draftsFolder: Schema.String,
+  sendMode: EmailSendMode,
+  lastVerifiedAt: Schema.NullOr(Schema.String),
+  lastError: Schema.NullOr(Schema.String),
+});
+export type EmailAccountSummary = typeof EmailAccountSummary.Type;
+
 export const EmailStatusSnapshot = Schema.Struct({
   connected: Schema.Boolean,
   status: EmailConnectionStatus,
+  defaultAccountId: Schema.NullOr(Schema.String),
+  accountCount: Schema.Int,
+  connectedCount: Schema.Int,
+  accounts: Schema.Array(EmailAccountSummary),
   preset: Schema.NullOr(EmailProviderPreset),
   email: Schema.NullOr(Schema.String),
   username: Schema.NullOr(Schema.String),
@@ -166,6 +192,10 @@ export const EmailStatusSnapshot = Schema.Struct({
 export type EmailStatusSnapshot = typeof EmailStatusSnapshot.Type;
 
 export const EmailConfigureInput = Schema.Struct({
+  /** Existing account id when updating; omit to add a new account. */
+  accountId: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
+  label: Schema.optional(Schema.String.check(Schema.isMaxLength(80))),
+  setAsDefault: Schema.optional(Schema.Boolean),
   preset: EmailProviderPreset,
   email: Schema.String.check(Schema.isMinLength(3), Schema.isMaxLength(320)),
   username: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
@@ -184,9 +214,21 @@ export const EmailConfigureInput = Schema.Struct({
 export type EmailConfigureInput = typeof EmailConfigureInput.Type;
 
 export const EmailTestInput = Schema.Struct({
+  accountId: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
   config: Schema.optional(EmailConfigureInput),
 });
 export type EmailTestInput = typeof EmailTestInput.Type;
+
+export const EmailDisconnectInput = Schema.Struct({
+  /** Omit to disconnect all accounts; pass an accountId to remove just that account. */
+  accountId: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
+});
+export type EmailDisconnectInput = typeof EmailDisconnectInput.Type;
+
+export const EmailSetDefaultInput = Schema.Struct({
+  accountId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+});
+export type EmailSetDefaultInput = typeof EmailSetDefaultInput.Type;
 
 export const EmailTestResult = Schema.Struct({
   ok: Schema.Boolean,
