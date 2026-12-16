@@ -4622,19 +4622,27 @@ const make = Effect.gen(function* () {
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
+      const commandId = stableCommandId({
+        scope,
+        requestKey: key,
+        operation: "thread-send",
+      });
       const messageId = stableOperationMessageId({
         scope,
         requestKey: key,
         operation: "thread-send",
       });
+      yield* threadLaunch
+        .ensureRequiredWorktreeForThread({
+          threadId: input.threadId,
+          commandId,
+          createdBy: "agent",
+        })
+        .pipe(Effect.mapError(threadManagementFailure));
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
+          commandId,
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           ...(senderMetadata === undefined ? {} : { senderMetadata }),

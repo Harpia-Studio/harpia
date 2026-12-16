@@ -506,7 +506,9 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
-          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            ensureRequiredWorktreeForThread: () => Effect.void,
+          }),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             sendToThread: () =>
               Deferred.succeed(started, undefined).pipe(
@@ -580,7 +582,9 @@ it.effect.each([
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
-          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            ensureRequiredWorktreeForThread: () => Effect.void,
+          }),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
@@ -673,7 +677,9 @@ it.effect("a one-time task is removed once its turn completes", () =>
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
-          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            ensureRequiredWorktreeForThread: () => Effect.void,
+          }),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
@@ -747,6 +753,7 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
               Ref.update(launches, (n) => n + 1).pipe(
                 Effect.as({ threadId: launched, resumed: false } as never),
               ),
+            ensureRequiredWorktreeForThread: () => Effect.void,
           }),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadShell: () =>
@@ -898,7 +905,9 @@ it.effect.each([
         Layer.provide(
           Layer.mergeAll(
             ManagedPolicy.layerTest(),
-            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              ensureRequiredWorktreeForThread: () => Effect.void,
+            }),
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadShell: () => Effect.succeed(threadShell(projectId)),
               sendToThread: (input) =>

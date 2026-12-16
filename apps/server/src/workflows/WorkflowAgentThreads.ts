@@ -195,6 +195,13 @@ const make = Effect.gen(function* () {
             reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
           });
         }
+        yield* launches
+          .ensureRequiredWorktreeForThread({
+            threadId,
+            commandId,
+            createdBy: "system",
+          })
+          .pipe(Effect.mapError(failed("Could not prepare a worktree for the thread")));
         const sent = yield* threads
           .sendToThread({
             projectId: shell.projectId,

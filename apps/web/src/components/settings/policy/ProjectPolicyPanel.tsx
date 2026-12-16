@@ -98,7 +98,10 @@ function ProjectGuardHookRow({
   const installHook = useAtomCommand(projectPolicyEnvironment.installGuardHook, {
     reportFailure: false,
   });
-  const [installingTarget, setInstallingTarget] = useState<string | null>(null);
+  const uninstallHook = useAtomCommand(projectPolicyEnvironment.uninstallGuardHook, {
+    reportFailure: false,
+  });
+  const [busyTarget, setBusyTarget] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
 
   const status = statusQuery.data;
@@ -112,7 +115,7 @@ function ProjectGuardHookRow({
     force: boolean,
     includeTrackedRepoPaths: boolean,
   ) => {
-    setInstallingTarget(targetRepoPath);
+    setBusyTarget(targetRepoPath);
     void installHook({
       environmentId,
       input: {
@@ -121,7 +124,7 @@ function ProjectGuardHookRow({
         force,
       },
     }).then((result) => {
-      setInstallingTarget(null);
+      setBusyTarget(null);
       if (result._tag === "Success") {
         statusQuery.refresh();
         toastManager.add({
@@ -133,6 +136,33 @@ function ProjectGuardHookRow({
         toastManager.add({
           type: "error",
           title: gt`Unable to install guard hooks`,
+          description: formatEnvironmentQueryError(result.cause),
+        });
+      }
+    });
+  };
+
+  const handleUninstall = (targetRepoPath: string, includeTrackedRepoPaths: boolean) => {
+    setBusyTarget(targetRepoPath);
+    void uninstallHook({
+      environmentId,
+      input: {
+        repoPath: targetRepoPath,
+        ...(includeTrackedRepoPaths && repoPaths ? { repoPaths } : {}),
+      },
+    }).then((result) => {
+      setBusyTarget(null);
+      if (result._tag === "Success") {
+        statusQuery.refresh();
+        toastManager.add({
+          type: "success",
+          title: gt`Policy guard hooks removed`,
+          description: targetRepoPath,
+        });
+      } else {
+        toastManager.add({
+          type: "error",
+          title: gt`Unable to remove guard hooks`,
           description: formatEnvironmentQueryError(result.cause),
         });
       }
@@ -233,7 +263,7 @@ function ProjectGuardHookRow({
             <Button
               size="xs"
               variant="outline"
-              disabled={!canEdit || installingTarget !== null || allReposUpToDate}
+              disabled={!canEdit || busyTarget !== null || allReposUpToDate}
               onClick={() => handleInstall(workspaceRoot, false, true)}
             >
               {anyRepoManaged ? <T>Update hooks</T> : <T>Install hooks</T>}
@@ -242,10 +272,20 @@ function ProjectGuardHookRow({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={!canEdit || installingTarget !== null}
+                disabled={!canEdit || busyTarget !== null}
                 onClick={() => handleInstall(workspaceRoot, true, true)}
               >
                 <T>Replace hooks</T>
+              </Button>
+            ) : null}
+            {anyRepoManaged ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canEdit || busyTarget !== null}
+                onClick={() => handleUninstall(workspaceRoot, true)}
+              >
+                <T>Remove hooks</T>
               </Button>
             ) : null}
           </div>
@@ -279,7 +319,7 @@ function ProjectGuardHookRow({
                     <Button
                       size="xs"
                       variant="outline"
-                      disabled={!canEdit || installingTarget !== null || repoAllUpToDate}
+                      disabled={!canEdit || busyTarget !== null || repoAllUpToDate}
                       onClick={() => handleInstall(repo.repoPath, false, false)}
                     >
                       {repoHasManaged ? <T>Update</T> : <T>Install</T>}
@@ -288,10 +328,20 @@ function ProjectGuardHookRow({
                       <Button
                         size="xs"
                         variant="outline"
-                        disabled={!canEdit || installingTarget !== null}
+                        disabled={!canEdit || busyTarget !== null}
                         onClick={() => handleInstall(repo.repoPath, true, false)}
                       >
                         <T>Replace</T>
+                      </Button>
+                    ) : null}
+                    {repoHasManaged ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={!canEdit || busyTarget !== null}
+                        onClick={() => handleUninstall(repo.repoPath, false)}
+                      >
+                        <T>Remove</T>
                       </Button>
                     ) : null}
                   </div>
@@ -355,7 +405,7 @@ function ProjectGuardHookRow({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={!canEdit || installingTarget !== null || allUpToDate}
+                disabled={!canEdit || busyTarget !== null || allUpToDate}
                 onClick={() => handleInstall(workspaceRoot, false, true)}
               >
                 {hasAnyManaged ? <T>Update hooks</T> : <T>Install hooks</T>}
@@ -364,10 +414,20 @@ function ProjectGuardHookRow({
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={!canEdit || installingTarget !== null}
+                  disabled={!canEdit || busyTarget !== null}
                   onClick={() => handleInstall(workspaceRoot, true, true)}
                 >
                   <T>Replace hooks</T>
+                </Button>
+              ) : null}
+              {hasAnyManaged ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canEdit || busyTarget !== null}
+                  onClick={() => handleUninstall(workspaceRoot, true)}
+                >
+                  <T>Remove hooks</T>
                 </Button>
               ) : null}
             </>
@@ -905,7 +965,7 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
       <SettingsSection
         {...searchableSetting("policy-hooks")}
         title={gt`Git guard hooks`}
-        description={gt`Install Harpia-managed pre-push, pre-commit, and post-merge hooks to block unsafe pushes and primary-checkout agent commits, and sweep merged worktrees.`}
+        description={gt`Install Harpia-managed pre-push, pre-commit, and post-merge hooks to block force pushes and primary-checkout agent commits, and sweep merged worktrees.`}
         headerAction={
           <Button
             size="xs"

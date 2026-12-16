@@ -1347,21 +1347,28 @@ export const layer = Layer.effect(
           projectId: ProjectId,
           retries: number,
         ): ReturnType<typeof threadManagement.sendToThread> =>
-          threadManagement
-            .sendToThread({
-              projectId,
-              commandId,
+          threadLaunch
+            .ensureRequiredWorktreeForThread({
               threadId,
-              messageId,
-              scheduledTaskId: active.id,
-              text: prompt,
-              attachments: [],
-              mode: "queue",
-              ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
+              commandId,
               createdBy: active.createdBy,
-              creationSource: active.creationSource,
             })
             .pipe(
+              Effect.andThen(
+                threadManagement.sendToThread({
+                  projectId,
+                  commandId,
+                  threadId,
+                  messageId,
+                  scheduledTaskId: active.id,
+                  text: prompt,
+                  attachments: [],
+                  mode: "queue",
+                  ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
+                  createdBy: active.createdBy,
+                  creationSource: active.creationSource,
+                }),
+              ),
               Effect.catchTags({
                 ThreadManagementThreadNotFoundError: (error) =>
                   retries === 0

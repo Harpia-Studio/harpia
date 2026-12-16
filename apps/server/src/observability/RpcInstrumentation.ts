@@ -342,6 +342,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.policyDecideApproval]: "policy",
   [WS_METHODS.policyCheckGuardHook]: "policy",
   [WS_METHODS.policyInstallGuardHook]: "policy",
+  [WS_METHODS.policyUninstallGuardHook]: "policy",
   [WS_METHODS.globalRulesGetSnapshot]: "globalRules",
   [WS_METHODS.globalRulesSaveContent]: "globalRules",
   [WS_METHODS.globalRulesSyncTargets]: "globalRules",

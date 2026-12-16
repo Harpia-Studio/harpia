@@ -391,19 +391,28 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             }
           }).pipe(Effect.provide(makePolicyLayer(rootDir)));
 
-          // 1. Primary checkout `main` blocks human commit unless T3_ALLOW_PROTECTED_COMMIT=1.
+          // 1. Primary checkout `main` blocks AI agent commits (`HARPIA_AGENT_SESSION=1`) unless
+          // T3_ALLOW_PROTECTED_COMMIT=1, while human terminal commits remain allowed.
           yield* fs.writeFileString(path.join(repoDir, "README.md"), "blocked main\n");
           expect((yield* runRealGit(repoDir, ["add", "README.md"])).exitCode).toBe(0);
-          const blockedMain = yield* runRealGit(repoDir, ["commit", "-m", "blocked on main"]);
+          const blockedMain = yield* runRealGit(repoDir, ["commit", "-m", "blocked on main"], {
+            HARPIA_AGENT_SESSION: "1",
+          });
           expect(blockedMain.exitCode).not.toBe(0);
           expect(blockedMain.stderr).toContain("harpia_worktree_handoff");
           expect(blockedMain.stderr).toContain("harpia_worktree_land");
           expect(blockedMain.stderr).toContain("T3_ALLOW_PROTECTED_COMMIT=1");
 
           const overrideMain = yield* runRealGit(repoDir, ["commit", "-m", "override main"], {
+            HARPIA_AGENT_SESSION: "1",
             T3_ALLOW_PROTECTED_COMMIT: "1",
           });
           expect(overrideMain.exitCode).toBe(0);
+
+          yield* fs.writeFileString(path.join(repoDir, "README.md"), "human main\n");
+          expect((yield* runRealGit(repoDir, ["add", "README.md"])).exitCode).toBe(0);
+          const humanMain = yield* runRealGit(repoDir, ["commit", "-m", "human commit on main"]);
+          expect(humanMain.exitCode).toBe(0);
 
           // 2. Primary checkout feature branch blocks HARPIA_AGENT_SESSION=1, allows human HARPIA_THREAD_ID.
           expect(
@@ -497,31 +506,33 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             expect(absContent.includes("\r\n")).toBe(false);
           }).pipe(Effect.provide(makePolicyLayer(rootDir)));
 
-          // Relative core.hooksPath: blocked on main BEFORE user hook runs.
+          // Relative core.hooksPath: blocked for agent sessions in primary checkout BEFORE user hook runs.
           yield* fs.writeFileString(path.join(relRepo, "a.txt"), "blocked\n");
           expect((yield* runRealGit(relRepo, ["add", "a.txt"])).exitCode).toBe(0);
           expect(
-            (yield* runRealGit(relRepo, ["commit", "-m", "blocked on main"])).exitCode,
+            (yield* runRealGit(relRepo, ["commit", "-m", "blocked agent commit"], {
+              HARPIA_AGENT_SESSION: "1",
+            })).exitCode,
           ).not.toBe(0);
           expect(yield* fs.exists(markerFile)).toBe(false);
 
-          // Relative core.hooksPath: allowed on feature branch and chains user hook.
+          // Relative core.hooksPath: allowed for human commits and chains user hook.
           expect(
-            (yield* runRealGit(relRepo, ["checkout", "-b", "feat/chained-hook"])).exitCode,
-          ).toBe(0);
-          expect(
-            (yield* runRealGit(relRepo, ["commit", "-m", "allowed feature commit"])).exitCode,
+            (yield* runRealGit(relRepo, ["commit", "-m", "allowed human commit"])).exitCode,
           ).toBe(0);
           expect((yield* fs.readFileString(markerFile)).trim()).toBe("user-hook-ok");
 
-          // Absolute core.hooksPath: blocks main unless T3_ALLOW_PROTECTED_COMMIT=1.
+          // Absolute core.hooksPath: blocks agent commits in primary checkout unless T3_ALLOW_PROTECTED_COMMIT=1.
           yield* fs.writeFileString(path.join(absRepo, "b.txt"), "abs\n");
           expect((yield* runRealGit(absRepo, ["add", "b.txt"])).exitCode).toBe(0);
-          expect((yield* runRealGit(absRepo, ["commit", "-m", "abs blocked"])).exitCode).not.toBe(
-            0,
-          );
+          expect(
+            (yield* runRealGit(absRepo, ["commit", "-m", "abs blocked"], {
+              HARPIA_AGENT_SESSION: "1",
+            })).exitCode,
+          ).not.toBe(0);
           expect(
             (yield* runRealGit(absRepo, ["commit", "-m", "abs override"], {
+              HARPIA_AGENT_SESSION: "1",
               T3_ALLOW_PROTECTED_COMMIT: "1",
             })).exitCode,
           ).toBe(0);
@@ -895,14 +906,349 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             expect(installed.repositories?.map((repo) => repo.name)).toEqual(["repo-a", "repo-b"]);
           }).pipe(Effect.provide(makePolicyLayer(rootDir)));
 
-          // Real `git commit` on `main` is blocked in BOTH child repos.
+          // Real `git commit` as an AI agent in primary checkout is blocked in BOTH child repos.
           for (const repoDir of [repoA, repoB]) {
             yield* fs.writeFileString(path.join(repoDir, "README.md"), "blocked multi-root\n");
             expect((yield* runRealGit(repoDir, ["add", "README.md"])).exitCode).toBe(0);
-            const blocked = yield* runRealGit(repoDir, ["commit", "-m", "blocked on main"]);
+            const blocked = yield* runRealGit(repoDir, ["commit", "-m", "blocked agent on main"], {
+              HARPIA_AGENT_SESSION: "1",
+            });
             expect(blocked.exitCode).not.toBe(0);
             expect(blocked.stderr).toContain("harpia_worktree_handoff");
           }
+
+          // Uninstalling guard hooks removes Harpia hooks cleanly across all multi-root child repos.
+          yield* Effect.gen(function* () {
+            const policy = yield* ProjectPolicyService.ProjectPolicyService;
+            const uninstalled = yield* policy.uninstallGuardHook({ repoPath: containerDir });
+            expect(uninstalled.isMultiRoot).toBe(true);
+            expect(uninstalled.managedByT3).toBe(false);
+            expect(uninstalled.repositories?.every((repo) => !repo.managedByT3)).toBe(true);
+          }).pipe(Effect.provide(makePolicyLayer(rootDir)));
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "allows normal fast-forward pushes to main while blocking force pushes, wraps tracked .githooks without dirtying git status, and uninstalls cleanly",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pyramid-push-wrap-" });
+          const bareRemote = path.join(rootDir, "origin.git");
+          const repoDir = path.join(rootDir, "tracked-hooks-repo");
+
+          expect((yield* runRealGit(rootDir, ["init", "--bare", bareRemote])).exitCode).toBe(0);
+          yield* initRealRepo(repoDir);
+          expect(
+            (yield* runRealGit(repoDir, ["remote", "add", "origin", bareRemote])).exitCode,
+          ).toBe(0);
+          expect((yield* runRealGit(repoDir, ["push", "-u", "origin", "main"])).exitCode).toBe(0);
+
+          // Set up a Git-tracked `.githooks/` directory (just like `bidchex-tofu`).
+          const trackedHooksDir = path.join(repoDir, ".githooks");
+          const preCommitMarker = path.join(rootDir, ".tracked-pre-commit-ran");
+          const commitMsgMarker = path.join(rootDir, ".tracked-commit-msg-ran");
+          yield* fs.makeDirectory(trackedHooksDir, { recursive: true });
+          yield* fs.writeFileString(
+            path.join(trackedHooksDir, "pre-commit"),
+            `#!/bin/sh\necho "tracked-pre-commit" > ${JSON.stringify(preCommitMarker)}\n`,
+          );
+          yield* fs.chmod(path.join(trackedHooksDir, "pre-commit"), 0o755);
+          yield* fs.writeFileString(
+            path.join(trackedHooksDir, "commit-msg"),
+            `#!/bin/sh\necho "tracked-commit-msg" > ${JSON.stringify(commitMsgMarker)}\n`,
+          );
+          yield* fs.chmod(path.join(trackedHooksDir, "commit-msg"), 0o755);
+          expect((yield* runRealGit(repoDir, ["add", "--chmod=+x", ".githooks"])).exitCode).toBe(0);
+          expect((yield* runRealGit(repoDir, ["commit", "-m", "track .githooks"])).exitCode).toBe(
+            0,
+          );
+          expect((yield* runRealGit(repoDir, ["push", "origin", "main"])).exitCode).toBe(0);
+          expect(
+            (yield* runRealGit(repoDir, ["config", "core.hooksPath", ".githooks"])).exitCode,
+          ).toBe(0);
+
+          yield* Effect.gen(function* () {
+            const policy = yield* ProjectPolicyService.ProjectPolicyService;
+            const installed = yield* policy.installGuardHook({ repoPath: repoDir });
+            expect(installed.managedByT3).toBe(true);
+            expect(installed.upToDate).toBe(true);
+            expect(installed.hooks?.["pre-commit"]?.hookPath).toBe(
+              path.join(repoDir, ".git", "harpia-hooks", "pre-commit"),
+            );
+          }).pipe(Effect.provide(makePolicyLayer(rootDir)));
+
+          // Tracked `.githooks/` must stay 100% untouched and `git status` must stay clean!
+          const statusAfterInstall = yield* runRealGit(repoDir, ["status", "--porcelain"]);
+          expect(statusAfterInstall.exitCode).toBe(0);
+          expect(statusAfterInstall.stdout.trim()).toBe("");
+          expect(
+            (yield* fs.readFileString(path.join(trackedHooksDir, "pre-commit"))).includes(
+              ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN,
+            ),
+          ).toBe(false);
+
+          // Agent commit in primary checkout is blocked BEFORE tracked `.githooks/pre-commit` runs.
+          yield* fs.writeFileString(path.join(repoDir, "README.md"), "update 1\n");
+          expect((yield* runRealGit(repoDir, ["add", "README.md"])).exitCode).toBe(0);
+          const blockedAgent = yield* runRealGit(repoDir, ["commit", "-m", "agent blocked"], {
+            HARPIA_AGENT_SESSION: "1",
+          });
+          expect(blockedAgent.exitCode).not.toBe(0);
+          expect(yield* fs.exists(preCommitMarker)).toBe(false);
+
+          // Human commit succeeds and chains BOTH tracked `pre-commit` and pass-through `commit-msg`.
+          expect((yield* runRealGit(repoDir, ["commit", "-m", "human allowed"])).exitCode).toBe(0);
+          expect((yield* fs.readFileString(preCommitMarker)).trim()).toBe("tracked-pre-commit");
+          expect((yield* fs.readFileString(commitMsgMarker)).trim()).toBe("tracked-commit-msg");
+
+          // Normal fast-forward push to `main` is ALLOWED (even with HARPIA_AGENT_SESSION=1).
+          const normalPush = yield* runRealGit(repoDir, ["push", "origin", "main"], {
+            HARPIA_AGENT_SESSION: "1",
+          });
+          expect(normalPush.exitCode).toBe(0);
+
+          // Destructive non-fast-forward force push is still BLOCKED.
+          expect(
+            (yield* runRealGit(repoDir, ["commit", "--amend", "-m", "amended"])).exitCode,
+          ).toBe(0);
+          const forcePush = yield* runRealGit(repoDir, ["push", "--force", "origin", "main"], {
+            HARPIA_AGENT_SESSION: "1",
+          });
+          expect(forcePush.exitCode).not.toBe(0);
+          expect(forcePush.stderr).toContain("non-fast-forward (force) push");
+
+          // Uninstalling fails with storage_error if `.git/config.lock` prevents restoring `core.hooksPath`,
+          // preserving `.git/harpia-hooks` so user hooks keep running.
+          const configLockPath = path.join(repoDir, ".git", "config.lock");
+          yield* fs.writeFileString(configLockPath, "locked\n");
+          yield* Effect.gen(function* () {
+            const policy = yield* ProjectPolicyService.ProjectPolicyService;
+            const lockedErr = yield* policy
+              .uninstallGuardHook({ repoPath: repoDir })
+              .pipe(Effect.flip);
+            expect(lockedErr.code).toBe("storage_error");
+          }).pipe(Effect.provide(makePolicyLayer(rootDir)));
+          expect(yield* fs.exists(path.join(repoDir, ".git", "harpia-hooks"))).toBe(true);
+          yield* fs.remove(configLockPath, { force: true });
+
+          // Uninstalling restores `core.hooksPath` back to `.githooks` and removes `.git/harpia-hooks`.
+          yield* Effect.gen(function* () {
+            const policy = yield* ProjectPolicyService.ProjectPolicyService;
+            const removed = yield* policy.uninstallGuardHook({ repoPath: repoDir });
+            expect(removed.managedByT3).toBe(false);
+            expect(removed.hooks?.["pre-commit"]?.hookPath).toBe(
+              path.join(trackedHooksDir, "pre-commit"),
+            );
+          }).pipe(Effect.provide(makePolicyLayer(rootDir)));
+          expect(yield* fs.exists(path.join(repoDir, ".git", "harpia-hooks"))).toBe(false);
+          expect(
+            (yield* runRealGit(repoDir, ["config", "--get", "core.hooksPath"])).stdout.trim(),
+          ).toBe(".githooks");
+          expect((yield* runRealGit(repoDir, ["status", "--porcelain"])).stdout.trim()).toBe("");
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "strips pre-existing V1 blocks from tracked .githooks on upgrade and resolves relative hooks dynamically across worktrees",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pyramid-upgrade-wt-" });
+          const repoDir = path.join(rootDir, "tracked-upgrade-repo");
+          const wtInstall = path.join(rootDir, "wt-install");
+          const wtSecond = path.join(rootDir, "wt-second");
+          yield* initRealRepo(repoDir);
+
+          // Tracked `.githooks/pre-commit` that writes the active checkout root into a marker.
+          const trackedHooksDir = path.join(repoDir, ".githooks");
+          const hookMarker = path.join(rootDir, "active-toplevel.txt");
+          const originalPreCommit = `#!/bin/sh\ngit rev-parse --show-toplevel > ${JSON.stringify(hookMarker)}\n`;
+          yield* fs.makeDirectory(trackedHooksDir, { recursive: true });
+          yield* fs.writeFileString(path.join(trackedHooksDir, "pre-commit"), originalPreCommit);
+          yield* fs.chmod(path.join(trackedHooksDir, "pre-commit"), 0o755);
+          expect((yield* runRealGit(repoDir, ["add", "--chmod=+x", ".githooks"])).exitCode).toBe(0);
+          expect((yield* runRealGit(repoDir, ["commit", "-m", "add .githooks"])).exitCode).toBe(0);
+          expect(
+            (yield* runRealGit(repoDir, ["config", "core.hooksPath", ".githooks"])).exitCode,
+          ).toBe(0);
+
+          // Simulate legacy V1 Harpia blocks written directly into tracked `.githooks/`.
+          yield* fs.writeFileString(
+            path.join(trackedHooksDir, "pre-commit"),
+            [
+              "#!/bin/sh",
+              ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN,
+              ProjectPolicyService.T3_POLICY_GUARD_HOOK_MARKER,
+              'echo "stale V1 block" >&2',
+              "exit 1",
+              ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_END,
+              `git rev-parse --show-toplevel > ${JSON.stringify(hookMarker)}`,
+              "",
+            ].join("\n"),
+          );
+          yield* fs.writeFileString(
+            path.join(trackedHooksDir, "post-merge"),
+            [
+              "#!/bin/sh",
+              ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN,
+              ProjectPolicyService.T3_POLICY_GUARD_HOOK_MARKER,
+              "exit 0",
+              ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_END,
+              "",
+            ].join("\n"),
+          );
+
+          // Upgrading from primary strips stale V1 blocks/files from `.githooks/` and restores clean status.
+          yield* Effect.gen(function* () {
+            const policy = yield* ProjectPolicyService.ProjectPolicyService;
+            const upgraded = yield* policy.installGuardHook({ repoPath: repoDir });
+            expect(upgraded.managedByT3).toBe(true);
+            expect(upgraded.upToDate).toBe(true);
+          }).pipe(Effect.provide(makePolicyLayer(rootDir)));
+          expect(yield* fs.exists(path.join(trackedHooksDir, "post-merge"))).toBe(false);
+          expect(yield* fs.readFileString(path.join(trackedHooksDir, "pre-commit"))).toBe(
+            originalPreCommit,
+          );
+          expect((yield* runRealGit(repoDir, ["status", "--porcelain"])).stdout.trim()).toBe("");
+
+          // Reinstall from an ephemeral linked worktree, then remove it: hooks must still resolve dynamically.
+          expect(
+            (yield* runRealGit(repoDir, ["worktree", "add", "-b", "feat/wt-install", wtInstall]))
+              .exitCode,
+          ).toBe(0);
+          yield* Effect.gen(function* () {
+            const policy = yield* ProjectPolicyService.ProjectPolicyService;
+            const reinstalled = yield* policy.installGuardHook({ repoPath: wtInstall });
+            expect(reinstalled.managedByT3).toBe(true);
+            expect(reinstalled.upToDate).toBe(true);
+          }).pipe(Effect.provide(makePolicyLayer(rootDir)));
+          const wrapperPreCommit = yield* fs.readFileString(
+            path.join(repoDir, ".git", "harpia-hooks", "pre-commit"),
+          );
+          expect(wrapperPreCommit).toContain("git rev-parse --show-toplevel");
+          expect(wrapperPreCommit).not.toContain(wtInstall);
+          expect((yield* runRealGit(repoDir, ["worktree", "remove", wtInstall])).exitCode).toBe(0);
+
+          // Primary checkout human commit still invokes primary `.githooks/pre-commit`.
+          yield* fs.writeFileString(path.join(repoDir, "README.md"), "primary commit\n");
+          expect((yield* runRealGit(repoDir, ["add", "README.md"])).exitCode).toBe(0);
+          expect((yield* runRealGit(repoDir, ["commit", "-m", "primary ok"])).exitCode).toBe(0);
+          expect(yield* fs.realPath((yield* fs.readFileString(hookMarker)).trim())).toBe(
+            yield* fs.realPath(repoDir),
+          );
+
+          // A second linked worktree invokes its own `.githooks/pre-commit`, not the primary checkout's.
+          yield* fs.remove(hookMarker, { force: true });
+          expect(
+            (yield* runRealGit(repoDir, ["worktree", "add", "-b", "feat/wt-second", wtSecond]))
+              .exitCode,
+          ).toBe(0);
+          yield* fs.writeFileString(path.join(wtSecond, "README.md"), "wt commit\n");
+          expect((yield* runRealGit(wtSecond, ["add", "README.md"])).exitCode).toBe(0);
+          expect((yield* runRealGit(wtSecond, ["commit", "-m", "wt ok"])).exitCode).toBe(0);
+          expect(yield* fs.exists(hookMarker)).toBe(true);
+          expect(yield* fs.realPath((yield* fs.readFileString(hookMarker)).trim())).toBe(
+            yield* fs.realPath(wtSecond),
+          );
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "resolves symlinked primary checkouts, linked worktrees, and absolute tracked core.hooksPath consistently",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pyramid-symlink-wt-" });
+          const realWorkspace = path.join(rootDir, "real-workspace");
+          const symlinkWorkspace = path.join(rootDir, "symlink-workspace");
+          const realRepo = path.join(realWorkspace, "repo");
+          const symlinkRepo = path.join(symlinkWorkspace, "repo");
+          const linkedWt = path.join(realWorkspace, "wt");
+          yield* fs.makeDirectory(realWorkspace, { recursive: true });
+          yield* fs.symlink(realWorkspace, symlinkWorkspace);
+          yield* initRealRepo(realRepo);
+
+          const trackedHooksDir = path.join(realRepo, ".githooks");
+          yield* fs.makeDirectory(trackedHooksDir, { recursive: true });
+          const preCommitContent = "#!/bin/sh\nexit 0\n";
+          yield* fs.writeFileString(path.join(trackedHooksDir, "pre-commit"), preCommitContent);
+          yield* fs.chmod(path.join(trackedHooksDir, "pre-commit"), 0o755);
+          expect((yield* runRealGit(realRepo, ["add", "--chmod=+x", ".githooks"])).exitCode).toBe(
+            0,
+          );
+          expect((yield* runRealGit(realRepo, ["commit", "-m", "track .githooks"])).exitCode).toBe(
+            0,
+          );
+          const realTrackedHooksDir = yield* fs.realPath(trackedHooksDir);
+          expect(
+            (yield* runRealGit(realRepo, ["config", "core.hooksPath", realTrackedHooksDir]))
+              .exitCode,
+          ).toBe(0);
+          expect(
+            (yield* runRealGit(realRepo, ["worktree", "add", "-b", "feat/symlink-wt", linkedWt]))
+              .exitCode,
+          ).toBe(0);
+
+          yield* Effect.gen(function* () {
+            const policy = yield* ProjectPolicyService.ProjectPolicyService;
+
+            // 1. Install through the symlinked primary checkout when core.hooksPath points to the
+            //    canonical realpath of tracked `.githooks`: must wrap via `.git/harpia-hooks`.
+            const installedPrimary = yield* policy.installGuardHook({ repoPath: symlinkRepo });
+            expect(installedPrimary.managedByT3).toBe(true);
+            expect(installedPrimary.upToDate).toBe(true);
+            expect(
+              yield* fs.exists(path.join(realRepo, ".git", "harpia-hooks", "pre-commit")),
+            ).toBe(true);
+            expect(yield* fs.readFileString(path.join(trackedHooksDir, "pre-commit"))).toBe(
+              preCommitContent,
+            );
+
+            // 2. Uninstall from the linked worktree (which resolves `.git` via canonical realpath):
+            //    must detect the managed wrapper, restore core.hooksPath, unset originalHooksPath,
+            //    and remove `.git/harpia-hooks`.
+            const uninstalledFromWt = yield* policy.uninstallGuardHook({ repoPath: linkedWt });
+            expect(uninstalledFromWt.managedByT3).toBe(false);
+            expect(yield* fs.exists(path.join(realRepo, ".git", "harpia-hooks"))).toBe(false);
+            expect(
+              (yield* runRealGit(realRepo, ["config", "--get", "core.hooksPath"])).stdout.trim(),
+            ).toBe(realTrackedHooksDir);
+            expect(
+              (yield* runRealGit(realRepo, ["config", "--get", "harpia.originalHooksPath"]))
+                .exitCode,
+            ).not.toBe(0);
+
+            // 3. Reverse direction: install from the linked worktree, then uninstall from the
+            //    symlinked primary checkout.
+            const installedFromWt = yield* policy.installGuardHook({ repoPath: linkedWt });
+            expect(installedFromWt.managedByT3).toBe(true);
+            expect(
+              yield* fs.exists(path.join(realRepo, ".git", "harpia-hooks", "pre-commit")),
+            ).toBe(true);
+
+            const uninstalledFromSymlink = yield* policy.uninstallGuardHook({
+              repoPath: symlinkRepo,
+            });
+            expect(uninstalledFromSymlink.managedByT3).toBe(false);
+            expect(yield* fs.exists(path.join(realRepo, ".git", "harpia-hooks"))).toBe(false);
+            expect(
+              (yield* runRealGit(realRepo, ["config", "--get", "core.hooksPath"])).stdout.trim(),
+            ).toBe(realTrackedHooksDir);
+            expect(
+              (yield* runRealGit(realRepo, ["config", "--get", "harpia.originalHooksPath"]))
+                .exitCode,
+            ).not.toBe(0);
+          }).pipe(Effect.provide(makePolicyLayer(rootDir)));
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );

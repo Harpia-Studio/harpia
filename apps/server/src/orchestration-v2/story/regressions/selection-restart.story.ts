@@ -105,6 +105,92 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
       }),
   );
 
+  it.effect.each(["pooled", "exclusive"] as const)(
+    "mid-turn thread.worktree.landed (clearWorktree=false) on a %s session completes cleanly without Provider error",
+    (mode) =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace(`story-land-${mode}`);
+        const exclusive = mode === "exclusive";
+        const story = Story.make({
+          name: `worktree-land-${mode}`,
+          defaultModel: codexModel,
+          providers: {
+            codex: {
+              driver: "codex",
+              capabilities: exclusive
+                ? {
+                    sessions: {
+                      supportsMultipleProviderThreadsPerSession: false,
+                      supportsModelSwitchInSession: false,
+                    },
+                  }
+                : {},
+            },
+          },
+        });
+        const t1 = Thread.ref(`land-${mode}`);
+        const landToolId = TurnItemId.make(`turn-item:land:${mode}:tool`);
+
+        yield* story(
+          Story.when(Thread.create(t1, { worktreePath: cwd })),
+          Story.when(Thread.send(t1, "land this worktree")),
+          Story.call(Provider.startTurn, { threadId: t1, text: "land this worktree", cwd }),
+          Story.succeed(Provider.startTurn),
+          Story.emit(Provider.turnRunning(t1)),
+          ...(exclusive
+            ? [
+                Story.emit(
+                  Provider.turnItem(t1, {
+                    id: landToolId,
+                    type: "dynamic_tool",
+                    status: "running",
+                    toolName: "harpia.harpia_worktree_land",
+                    input: {},
+                    output: null,
+                  }),
+                ),
+              ]
+            : []),
+
+          // Landing settles the thread and detaches the live provider session while keeping
+          // `worktreePath` populated until the directory removal completes.
+          Story.when(
+            Thread.worktreeLanded(t1, {
+              expectedWorktreePath: cwd,
+              targetBranch: "main",
+              clearWorktree: false,
+            }),
+          ),
+          ...(exclusive
+            ? []
+            : [
+                Story.call(Provider.interruptTurn, { threadId: t1 }),
+                Story.succeed(Provider.interruptTurn),
+                Story.emit(Provider.noWait(Provider.turnInterrupted(t1))),
+                Story.call(Provider.unloadThread, { threadId: t1 }),
+                Story.succeed(Provider.unloadThread),
+              ]),
+
+          Story.runs(t1, ["completed"]),
+          Story.projection(t1, (p) => {
+            assert.equal(p.thread.settledOverride, "settled");
+            assert.isNotNull(p.thread.settledAt);
+            assert.isFalse(
+              p.turnItems.some(
+                (item) => item.type === "run_interrupt_result" || item.type === "error",
+              ),
+            );
+            if (exclusive) {
+              assert.equal(
+                p.turnItems.find((item) => item.id === landToolId)?.status,
+                "interrupted",
+              );
+            }
+          }),
+        );
+      }),
+  );
+
   it.effect(
     "[PR #27141] Stop during a restart interrupts the turn the restart could not stop",
     () => {

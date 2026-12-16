@@ -1079,6 +1079,57 @@ it.live(
             })
             .pipe(Effect.flip);
           assert.equal(forkFromRoot._tag, "OrchestratorWorktreeRequiredError");
+
+          // Sending a follow-up message to a landed/legacy root thread auto-provisions a fresh
+          // isolated worktree so the thread recovers seamlessly instead of deadlocking.
+          yield* launches.ensureRequiredWorktreeForThread({
+            threadId: legacyRootThreadId,
+            commandId: CommandId.make("command:iso:auto-recover-followup"),
+            createdBy: "user",
+          });
+          const recovered = yield* projectionStore.getThread(legacyRootThreadId);
+          assert.isNotNull(recovered.worktreePath);
+          assert.notEqual(recovered.worktreePath, repo);
+          assert.isTrue(yield* fs.exists(path.join(recovered.worktreePath!, ".git")));
+
+          // A second call on the now-attached thread is a clean no-op.
+          yield* launches.ensureRequiredWorktreeForThread({
+            threadId: legacyRootThreadId,
+            commandId: CommandId.make("command:iso:auto-recover-noop"),
+            createdBy: "user",
+          });
+          const stillRecovered = yield* projectionStore.getThread(legacyRootThreadId);
+          assert.equal(stillRecovered.worktreePath, recovered.worktreePath);
+
+          // A legacy thread whose worktreePath was stored as the primary checkout root also recovers.
+          const legacyPrimaryPathThreadId = ThreadId.make("thread:iso-legacy-primary-path");
+          yield* projectionStore.apply({
+            id: EventId.make("event:iso-legacy-primary-path-created"),
+            type: "thread.created",
+            threadId: legacyPrimaryPathThreadId,
+            occurredAt: existingThread.createdAt,
+            payload: {
+              ...existingThread,
+              id: legacyPrimaryPathThreadId,
+              title: "Legacy primary-path thread",
+              branch: "main",
+              worktreePath: repo,
+              lineage: {
+                rootThreadId: legacyPrimaryPathThreadId,
+                parentThreadId: null,
+                relationshipToParent: null,
+              },
+            },
+          });
+          yield* launches.ensureRequiredWorktreeForThread({
+            threadId: legacyPrimaryPathThreadId,
+            commandId: CommandId.make("command:iso:auto-recover-primary-path"),
+            createdBy: "user",
+          });
+          const recoveredPrimary = yield* projectionStore.getThread(legacyPrimaryPathThreadId);
+          assert.isNotNull(recoveredPrimary.worktreePath);
+          assert.notEqual(recoveredPrimary.worktreePath, repo);
+          assert.isTrue(yield* fs.exists(path.join(recoveredPrimary.worktreePath!, ".git")));
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),

@@ -557,7 +557,15 @@ export const layer: Layer.Layer<
             .pipe(Effect.catchCause(() => Effect.succeed(false))),
         hasWorkspaceMoved: () =>
           projectionStore.getThread(input.threadId).pipe(
-            Effect.map((current) => current.worktreePath !== input.worktreePath),
+            Effect.map(
+              (current) =>
+                current.worktreePath !== input.worktreePath ||
+                // `thread.worktree.landed` settles the thread and detaches the live session
+                // before clearing `worktreePath` once directory removal completes.
+                (input.worktreePath !== null &&
+                  current.settledOverride === "settled" &&
+                  current.settledAt !== null),
+            ),
             Effect.catchCause(() => Effect.succeed(false)),
           ),
         loadUnsettledWork: (threadId: ThreadId, nodeIds: ReadonlyArray<NodeId>) =>

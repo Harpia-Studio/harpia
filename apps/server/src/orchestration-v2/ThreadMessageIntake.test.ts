@@ -310,6 +310,7 @@ it.effect(
             resumed: false,
           } as never);
         },
+        ensureRequiredWorktreeForThread: () => Effect.void,
       });
       const testLayer = Layer.mergeAll(
         layerIntakeTest,

@@ -123,6 +123,7 @@ const layerLaunches = Layer.effect(
             })),
             Effect.orDie,
           ),
+      ensureRequiredWorktreeForThread: () => Effect.void,
     } as unknown as ThreadLaunch.ThreadLaunchService["Service"]);
   }),
 );

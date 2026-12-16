@@ -50,6 +50,7 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import {
   buildTemporaryWorktreeBranchName,
@@ -359,6 +360,16 @@ export class ThreadLaunchService extends Context.Service<
       | ThreadManagement.ThreadManagementProviderInstanceDisabledError
     >;
     readonly prepareRun: (input: ThreadLaunchPreparationInput) => Effect.Effect<void>;
+    /**
+     * When a thread has no attached worktree (for example after `harpia_worktree_land` or on a
+     * legacy root thread) in a project that requires worktree isolation, provision and attach a
+     * fresh linked worktree or multi-root task folder before dispatching a follow-up message.
+     */
+    readonly ensureRequiredWorktreeForThread: (input: {
+      readonly threadId: ThreadId;
+      readonly commandId: CommandId;
+      readonly createdBy?: OrchestrationV2Actor;
+    }) => Effect.Effect<void, ThreadManagement.ThreadManagementWorktreeRestoreError>;
   }
 >()("harpia/orchestration-v2/ThreadLaunchService") {}
 
@@ -408,6 +419,34 @@ const make = Effect.gen(function* () {
   const scheduledLaunches = yield* Ref.make<ReadonlyMap<ThreadId, Deferred.Deferred<void>>>(
     new Map(),
   );
+  const worktreeRecoveryLocks = new Map<
+    ThreadId,
+    { readonly semaphore: Semaphore.Semaphore; waiters: number }
+  >();
+  const withWorktreeRecoveryLock = <A, E, R>(
+    threadId: ThreadId,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const existing = worktreeRecoveryLocks.get(threadId);
+        if (existing !== undefined) {
+          existing.waiters += 1;
+          return existing;
+        }
+        const created = { semaphore: Semaphore.makeUnsafe(1), waiters: 1 };
+        worktreeRecoveryLocks.set(threadId, created);
+        return created;
+      }),
+      (entry) => entry.semaphore.withPermits(1)(effect),
+      (entry) =>
+        Effect.sync(() => {
+          entry.waiters -= 1;
+          if (entry.waiters <= 0 && worktreeRecoveryLocks.get(threadId) === entry) {
+            worktreeRecoveryLocks.delete(threadId);
+          }
+        }),
+    );
   yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
 
   const mapError =
@@ -2278,6 +2317,396 @@ const make = Effect.gen(function* () {
       return repositories;
     });
 
+  const hasUnpushedLocalCommits = Effect.fn("ThreadLaunchService.hasUnpushedLocalCommits")(
+    function* (cwd: string, currentBranch: string | null) {
+      const divergence = yield* git
+        .upstreamDivergence(cwd)
+        .pipe(Effect.catchCause(() => Effect.succeed(null)));
+      if (divergence !== null) {
+        return divergence.aheadCount > 0;
+      }
+      if (currentBranch === null) {
+        return false;
+      }
+      const localRef = `refs/heads/${currentBranch}`;
+      const hasLocalCommit = yield* git
+        .hasCommit({ cwd, refName: localRef })
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!hasLocalCommit) {
+        return false;
+      }
+      const remoteName = yield* git
+        .resolvePrimaryRemoteName(cwd)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (remoteName === null) {
+        return true;
+      }
+      const remoteRef = `refs/remotes/${remoteName}/${currentBranch}`;
+      const hasRemoteRef = yield* git
+        .hasCommit({ cwd, refName: remoteRef })
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!hasRemoteRef) {
+        return true;
+      }
+      const reachableFromRemote = yield* git
+        .isAncestor({
+          cwd,
+          ancestorRef: localRef,
+          descendantRef: remoteRef,
+        })
+        .pipe(Effect.catchCause(() => Effect.succeed(false)));
+      return !reachableFromRemote;
+    },
+  );
+
+  const ensureRequiredWorktreeForThread: ThreadLaunchService["Service"]["ensureRequiredWorktreeForThread"] =
+    Effect.fn("ThreadLaunchService.ensureRequiredWorktreeForThread")(function* (input) {
+      return yield* withWorktreeRecoveryLock(
+        input.threadId,
+        Effect.gen(function* () {
+          const acceptedReplay = yield* receipts.getByCommandId(input.commandId).pipe(
+            Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
+            Effect.orElseSucceed(() => false),
+          );
+          if (acceptedReplay) return;
+
+          const projection = yield* threads
+            .getThreadRecords(input.threadId, [])
+            .pipe(Effect.option);
+          if (Option.isNone(projection)) return;
+          const { thread } = projection.value;
+          if (thread.archivedAt !== null || thread.deletedAt !== null) {
+            return;
+          }
+
+          const projectOption = yield* projects
+            .getById(thread.projectId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isNone(projectOption)) return;
+          const project = projectOption.value;
+          const onPrimaryCheckout =
+            thread.worktreePath === null ||
+            (yield* isSameCheckoutPath(
+              thread.worktreePath,
+              project.workspaceRoot,
+              isolationServices,
+            ));
+          if (!onPrimaryCheckout) return;
+          if (!(yield* requiresWorktreeIsolation(project))) return;
+
+          const mapRestoreError = (cause: unknown) =>
+            new ThreadManagement.ThreadManagementWorktreeRestoreError({
+              threadId: input.threadId,
+              cause,
+            });
+
+          const settings = yield* serverSettings.getSettings.pipe(
+            Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+          );
+          const resolvedProjectSettings = resolveProjectSettings(
+            settings,
+            project.id,
+            project,
+          ).settings;
+          const startFromOrigin = resolvedProjectSettings.newWorktreesStartFromOrigin;
+
+          const taskPlan = yield* taskFolders
+            .plan({ projectId: project.id })
+            .pipe(Effect.mapError(mapRestoreError));
+          const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
+          const projectCommandsPolicy =
+            input.createdBy === "agent"
+              ? TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode)
+              : TaskFolders.projectCommandsForLink(thread.linkOrigin);
+          const projectCommandsNow = Effect.succeed(projectCommandsPolicy);
+          const hooksPolicy: GitVcsDriver.RepositoryHooksPolicy =
+            projectCommandsPolicy === "permitted" ? { _tag: "all" } : { _tag: "none" };
+          const withRepositoryHooksNow = Effect.provideService(
+            GitVcsDriver.RepositoryHooks,
+            hooksPolicy,
+          );
+
+          const uuid = yield* randomUuidV4;
+          let branch = buildTemporaryWorktreeBranchName(() => uuid.replaceAll("-", ""));
+          if (
+            resolvedProjectSettings.branchNamingMode === "static" ||
+            resolvedProjectSettings.branchNamingMode === "custom"
+          ) {
+            branch = formatGeneratedBranchName(branch.slice(-8), {
+              mode: resolvedProjectSettings.branchNamingMode,
+              prefix: resolvedProjectSettings.branchNamePrefix,
+              instructions: "",
+            });
+          }
+          if (projectIsRepository) {
+            const parts = branch.split("/");
+            for (let depth = 1; depth < parts.length; depth++) {
+              if (
+                yield* git
+                  .hasCommit({
+                    cwd: project.workspaceRoot,
+                    refName: `refs/heads/${parts.slice(0, depth).join("/")}`,
+                  })
+                  .pipe(Effect.orElseSucceed(() => false))
+              ) {
+                branch = branch.replaceAll("/", "-");
+                break;
+              }
+            }
+          }
+
+          let startRef = "HEAD";
+          let baseRefName: string | undefined;
+          let preserveLocalAhead = false;
+          if (projectIsRepository) {
+            const currentBranch = yield* git
+              .currentBranch(project.workspaceRoot)
+              .pipe(Effect.orElseSucceed(() => null));
+            // Keep unpushed local commits (e.g. a branch just landed locally onto main) when
+            // continuing the same thread, otherwise honor `newWorktreesStartFromOrigin`.
+            preserveLocalAhead = startFromOrigin
+              ? yield* hasUnpushedLocalCommits(project.workspaceRoot, currentBranch)
+              : false;
+            if (startFromOrigin && !preserveLocalAhead) {
+              const remoteName = yield* git
+                .resolvePrimaryRemoteName(project.workspaceRoot)
+                .pipe(Effect.orElseSucceed(() => null));
+              const fallback = yield* worktreeFallbackBase(project.workspaceRoot, remoteName).pipe(
+                withRepositoryHooksNow,
+                Effect.orElseSucceed(() => null),
+              );
+              if (fallback === null) {
+                return yield* mapRestoreError(
+                  new Error(
+                    `Cannot create an isolated worktree for project "${project.title}" because the repository has no commits yet.`,
+                  ),
+                );
+              }
+              startRef = fallback.startRef;
+              baseRefName = fallback.baseRefName;
+            } else if (currentBranch !== null) {
+              const hasCurrent = yield* git
+                .hasCommit({ cwd: project.workspaceRoot, refName: currentBranch })
+                .pipe(Effect.orElseSucceed(() => false));
+              if (!hasCurrent) {
+                return yield* mapRestoreError(
+                  new Error(
+                    `Cannot create an isolated worktree for project "${project.title}" because the repository has no commits yet.`,
+                  ),
+                );
+              }
+              startRef = currentBranch;
+              baseRefName = currentBranch;
+            } else if (
+              yield* git
+                .hasCommit({ cwd: project.workspaceRoot, refName: "HEAD" })
+                .pipe(Effect.orElseSucceed(() => false))
+            ) {
+              startRef = "HEAD";
+              baseRefName = "HEAD";
+            } else {
+              return yield* mapRestoreError(
+                new Error(
+                  `Cannot create an isolated worktree for project "${project.title}" because the repository has no commits yet.`,
+                ),
+              );
+            }
+          }
+
+          let taskFolderStartFromOrigin = startFromOrigin && !preserveLocalAhead;
+          if (taskPlan !== null && taskFolderStartFromOrigin && taskPlan.repositories.length > 0) {
+            const childAheadFlags = yield* Effect.forEach(
+              taskPlan.repositories,
+              (repo) =>
+                git.currentBranch(repo.path).pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.flatMap((childBranch) => hasUnpushedLocalCommits(repo.path, childBranch)),
+                ),
+              { concurrency: 4 },
+            );
+            if (childAheadFlags.some(Boolean)) {
+              taskFolderStartFromOrigin = false;
+            }
+          }
+
+          let createdWorktreePath: string | null = null;
+          let createdBranch: string | null = null;
+          let createdTaskFolder: string | null = null;
+
+          const cleanupCreatedWorktree = Effect.suspend(() => {
+            if (createdTaskFolder !== null) {
+              return taskFolders
+                .remove({
+                  root: createdTaskFolder,
+                  force: true,
+                  forget: true,
+                  projectCommands: projectCommandsNow,
+                  ...(createdBranch === null ? {} : { deleteBranch: createdBranch }),
+                })
+                .pipe(withRepositoryHooksNow, Effect.ignoreCause({ log: true }));
+            }
+            if (createdWorktreePath === null) return Effect.void;
+            const pathToRemove = createdWorktreePath;
+            const branchToDelete = createdBranch;
+            return git
+              .removeWorktree({
+                cwd: project.workspaceRoot,
+                path: pathToRemove,
+                force: true,
+              })
+              .pipe(
+                withRepositoryHooksNow,
+                Effect.andThen(
+                  branchToDelete === null
+                    ? Effect.void
+                    : git
+                        .deleteLocalBranch({
+                          cwd: project.workspaceRoot,
+                          refName: branchToDelete,
+                          force: true,
+                        })
+                        .pipe(withRepositoryHooksNow),
+                ),
+                Effect.ignoreCause({ log: true }),
+              );
+          });
+
+          const created = yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const createdResult = yield* restore(
+                Effect.suspend(
+                  (): Effect.Effect<
+                    { readonly worktreePath: string; readonly branch: string },
+                    GitCommandError | TaskFolderError
+                  > =>
+                    taskPlan === null
+                      ? git
+                          .createWorktree(
+                            {
+                              cwd: project.workspaceRoot,
+                              refName: startRef,
+                              newRefName: branch,
+                              ...(baseRefName === undefined ? {} : { baseRefName }),
+                              path: null,
+                            },
+                            {
+                              progress: {
+                                onWorktreeClaimed: (claimedPath) =>
+                                  Effect.sync(() => {
+                                    createdWorktreePath = claimedPath;
+                                    createdBranch = branch;
+                                  }),
+                              },
+                            },
+                          )
+                          .pipe(
+                            withRepositoryHooksNow,
+                            Effect.map(({ worktree }) => {
+                              createdWorktreePath = worktree.path;
+                              createdBranch = worktree.refName;
+                              return { worktreePath: worktree.path, branch: worktree.refName };
+                            }),
+                          )
+                      : taskFolders
+                          .create({
+                            plan: taskPlan,
+                            branch,
+                            projectStart: {
+                              refName: startRef,
+                              baseRefName: baseRefName ?? startRef,
+                            },
+                            baseBranch: startRef,
+                            startFromOrigin: taskFolderStartFromOrigin,
+                            projectCommands: projectCommandsNow,
+                            onClaimed: (taskFolder, claimedBranch) =>
+                              Effect.sync(() => {
+                                createdTaskFolder = taskFolder.root;
+                                createdWorktreePath = taskFolder.projectPath;
+                                createdBranch = claimedBranch;
+                              }),
+                          })
+                          .pipe(
+                            withRepositoryHooksNow,
+                            Effect.map((result) => {
+                              createdTaskFolder = result.taskFolder.root;
+                              createdWorktreePath = result.taskFolder.projectPath;
+                              createdBranch = result.branch;
+                              return {
+                                worktreePath: result.taskFolder.projectPath,
+                                branch: result.branch,
+                              };
+                            }),
+                          ),
+                ),
+              ).pipe(
+                Effect.onError(() => cleanupCreatedWorktree),
+                Effect.mapError(mapRestoreError),
+              );
+
+              const bindExit = yield* Effect.exit(
+                restore(
+                  threads.dispatch({
+                    type: "thread.metadata.update",
+                    commandId: CommandId.make(`command:auto-worktree:${input.commandId}`),
+                    threadId: input.threadId,
+                    branch: createdResult.branch,
+                    worktreePath: createdResult.worktreePath,
+                    expectedWorktreePath: thread.worktreePath,
+                  }),
+                ),
+              );
+              if (Exit.isFailure(bindExit)) {
+                const recheck = yield* threads
+                  .getThreadRecords(input.threadId, [])
+                  .pipe(Effect.option);
+                const boundOurWorktree =
+                  Option.isSome(recheck) &&
+                  recheck.value.thread.worktreePath === createdResult.worktreePath;
+                if (!boundOurWorktree) {
+                  yield* cleanupCreatedWorktree;
+                }
+                if (Cause.hasInterruptsOnly(bindExit.cause)) {
+                  return yield* Effect.failCause(bindExit.cause as Cause.Cause<never>);
+                }
+                const recheckOnPrimaryCheckout =
+                  Option.isNone(recheck) ||
+                  recheck.value.thread.worktreePath === null ||
+                  (yield* isSameCheckoutPath(
+                    recheck.value.thread.worktreePath,
+                    project.workspaceRoot,
+                    isolationServices,
+                  ));
+                if (!recheckOnPrimaryCheckout) {
+                  return null;
+                }
+                return yield* mapRestoreError(Cause.squash(bindExit.cause));
+              }
+              return createdResult;
+            }),
+          );
+          if (created === null) {
+            return;
+          }
+
+          if (projectCommandsPolicy === "permitted") {
+            yield* setupScripts
+              .runForThread({
+                threadId: input.threadId,
+                projectId: project.id,
+                projectCwd: project.workspaceRoot,
+                worktreePath: created.worktreePath,
+                project: {
+                  id: project.id,
+                  workspaceRoot: project.workspaceRoot,
+                  scripts: project.scripts,
+                },
+              })
+              .pipe(Effect.ignoreCause({ log: true }));
+          }
+        }),
+      );
+    });
+
   return ThreadLaunchService.of({
     launch,
     checkWorktreeBase,
@@ -2286,6 +2715,7 @@ const make = Effect.gen(function* () {
     resolveClientWorkspaceStrategy,
     retryPreparation,
     prepareRun,
+    ensureRequiredWorktreeForThread,
   });
 });
 

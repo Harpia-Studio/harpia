@@ -923,6 +923,7 @@ export const WS_METHODS = {
   policyDecideApproval: "policy.decideApproval",
   policyCheckGuardHook: "policy.checkGuardHook",
   policyInstallGuardHook: "policy.installGuardHook",
+  policyUninstallGuardHook: "policy.uninstallGuardHook",
   globalRulesGetSnapshot: "globalRules.getSnapshot",
   globalRulesSaveContent: "globalRules.saveContent",
   globalRulesSyncTargets: "globalRules.syncTargets",
@@ -1848,6 +1849,12 @@ const WsPolicyCheckGuardHookRpc = Rpc.make(WS_METHODS.policyCheckGuardHook, {
 });
 
 const WsPolicyInstallGuardHookRpc = Rpc.make(WS_METHODS.policyInstallGuardHook, {
+  payload: PolicyGuardHookInput,
+  success: PolicyGuardHookStatus,
+  error: Schema.Union([ProjectPolicyError, EnvironmentAuthorizationError]),
+});
+
+const WsPolicyUninstallGuardHookRpc = Rpc.make(WS_METHODS.policyUninstallGuardHook, {
   payload: PolicyGuardHookInput,
   success: PolicyGuardHookStatus,
   error: Schema.Union([ProjectPolicyError, EnvironmentAuthorizationError]),
@@ -3890,6 +3897,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPolicyDecideApprovalRpc,
   WsPolicyCheckGuardHookRpc,
   WsPolicyInstallGuardHookRpc,
+  WsPolicyUninstallGuardHookRpc,
   WsGlobalRulesGetSnapshotRpc,
   WsGlobalRulesSaveContentRpc,
   WsGlobalRulesSyncTargetsRpc,

@@ -32,7 +32,10 @@ export interface CommandContext {
   readonly nextMessageId: (prefix: string) => MessageId;
 }
 
-type Built = Effect.Effect<OrchestrationV2Command, StepFailed>;
+type Built = Effect.Effect<
+  Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
+  StepFailed
+>;
 
 interface CommandBuilderBase {
   readonly _tag: "CommandBuilder";
@@ -721,6 +724,28 @@ export const Thread = {
             }),
       });
     },
+  }),
+
+  worktreeLanded: (
+    threadId: ThreadId,
+    fields: {
+      readonly expectedWorktreePath: string;
+      readonly targetBranch: string;
+      readonly clearWorktree?: boolean;
+    },
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.worktree.landed",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.worktree.landed",
+        commandId: ctx.nextCommandId("worktree-landed"),
+        threadId: tid,
+        expectedWorktreePath: fields.expectedWorktreePath,
+        targetBranch: fields.targetBranch,
+        ...(fields.clearWorktree === undefined ? {} : { clearWorktree: fields.clearWorktree }),
+      }),
   }),
 };
 

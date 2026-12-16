@@ -52,6 +52,9 @@ const MAX_AUDIT_ENTRIES = 200;
 export const T3_POLICY_GUARD_HOOK_MARKER = "# HARPIA-POLICY-GUARD-HOOK-V1";
 export const HARPIA_POLICY_GUARD_BLOCK_BEGIN = "# BEGIN HARPIA-POLICY-GUARD-V1";
 export const HARPIA_POLICY_GUARD_BLOCK_END = "# END HARPIA-POLICY-GUARD-V1";
+const HARPIA_POLICY_GUARD_SHIM_MARKER = "# HARPIA-POLICY-GUARD-SHIM-V1";
+const HARPIA_MANAGED_HOOKS_DIRNAME = "harpia-hooks";
+const HARPIA_ORIGINAL_HOOKS_PATH_CONFIG = "harpia.originalHooksPath";
 
 export const ALL_GUARD_HOOK_KINDS: readonly PolicyGuardHookKind[] = [
   "pre-push",
@@ -62,23 +65,22 @@ export const ALL_GUARD_HOOK_KINDS: readonly PolicyGuardHookKind[] = [
 const POSIX_SHELL_SHEBANG_RE =
   /^#!\s*(?:\/(?:usr\/)?bin\/(?:sh|bash)|\/usr\/bin\/env\s+(?:sh|bash))(?:\s+.*)?$/;
 
+function shellSingleQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 const GUARD_HOOK_BLOCKS: Readonly<Record<PolicyGuardHookKind, string>> = {
   "pre-push": [
     HARPIA_POLICY_GUARD_BLOCK_BEGIN,
     T3_POLICY_GUARD_HOOK_MARKER,
     "# Managed by Harpia Project Policy & Guardrails.",
+    "# Blocks destructive non-fast-forward (force) pushes while allowing normal pushes.",
     "# Set T3_ALLOW_PROTECTED_PUSH=1 to intentionally bypass for a single push.",
     'if [ "${T3_ALLOW_PROTECTED_PUSH:-0}" != "1" ]; then',
     '  _harpia_stdin="$(mktemp)"',
     "  trap 'rm -f \"$_harpia_stdin\"' EXIT",
     '  cat > "$_harpia_stdin"',
     "  while read -r local_ref local_sha remote_ref remote_sha; do",
-    '    case "$remote_ref" in',
-    "      refs/heads/main|refs/heads/master)",
-    '        echo "Harpia Policy Guard: direct push to protected branch $remote_ref is blocked. Set T3_ALLOW_PROTECTED_PUSH=1 to override." >&2',
-    "        exit 1",
-    "        ;;",
-    "    esac",
     '    if [ "$remote_sha" != "0000000000000000000000000000000000000000" ] && [ -n "$remote_sha" ] && [ -n "$local_sha" ]; then',
     '      if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then',
     '        echo "Harpia Policy Guard: non-fast-forward (force) push to $remote_ref is blocked. Set T3_ALLOW_PROTECTED_PUSH=1 to override." >&2',
@@ -94,8 +96,9 @@ const GUARD_HOOK_BLOCKS: Readonly<Record<PolicyGuardHookKind, string>> = {
     HARPIA_POLICY_GUARD_BLOCK_BEGIN,
     T3_POLICY_GUARD_HOOK_MARKER,
     "# Managed by Harpia Project Policy & Guardrails.",
+    "# Blocks AI agent commits in the primary checkout so agents work in isolated worktrees.",
     "# Set T3_ALLOW_PROTECTED_COMMIT=1 to intentionally bypass for a single commit.",
-    'if [ "${T3_ALLOW_PROTECTED_COMMIT:-0}" != "1" ]; then',
+    'if [ "${T3_ALLOW_PROTECTED_COMMIT:-0}" != "1" ] && [ "${HARPIA_AGENT_SESSION:-0}" = "1" ]; then',
     '  _harpia_git_dir="$(git rev-parse --git-dir 2>/dev/null || true)"',
     '  _harpia_common_dir="$(git rev-parse --git-common-dir 2>/dev/null || true)"',
     "  _harpia_is_primary=0",
@@ -107,17 +110,8 @@ const GUARD_HOOK_BLOCKS: Readonly<Record<PolicyGuardHookKind, string>> = {
     "    fi",
     "  fi",
     '  if [ "$_harpia_is_primary" = "1" ]; then',
-    '    _harpia_branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"',
-    '    case "$_harpia_branch" in',
-    "      main|master)",
-    '        echo "Harpia Policy Guard: direct commit to protected branch $_harpia_branch in the primary checkout is blocked. Use harpia_worktree_handoff and harpia_worktree_land, or set T3_ALLOW_PROTECTED_COMMIT=1 to override." >&2',
-    "        exit 1",
-    "        ;;",
-    "    esac",
-    '    if [ "${HARPIA_AGENT_SESSION:-0}" = "1" ]; then',
-    '      echo "Harpia Policy Guard: agent commits in the primary checkout are blocked. Move to an isolated worktree using harpia_worktree_handoff and land with harpia_worktree_land, or set T3_ALLOW_PROTECTED_COMMIT=1 to override." >&2',
-    "      exit 1",
-    "    fi",
+    '    echo "Harpia Policy Guard: agent commits in the primary checkout are blocked. Move to an isolated worktree using harpia_worktree_handoff and land with harpia_worktree_land, or set T3_ALLOW_PROTECTED_COMMIT=1 to override." >&2',
+    "    exit 1",
     "  fi",
     "fi",
     HARPIA_POLICY_GUARD_BLOCK_END,
@@ -138,6 +132,93 @@ const GUARD_HOOK_BLOCKS: Readonly<Record<PolicyGuardHookKind, string>> = {
 
 function renderStandaloneHook(kind: PolicyGuardHookKind): string {
   return `#!/bin/sh\n${GUARD_HOOK_BLOCKS[kind]}\nexit 0\n`;
+}
+
+type WrapperOriginalHookTarget =
+  | { readonly kind: "relative"; readonly hooksPath: string; readonly hookName: string }
+  | { readonly kind: "absolute"; readonly hookPath: string };
+
+function renderWrapperOriginalLines(target: WrapperOriginalHookTarget): ReadonlyArray<string> {
+  if (target.kind === "relative") {
+    const normalizedHooksPath = target.hooksPath.replaceAll("\\", "/").replace(/\/+$/, "");
+    const relPath =
+      normalizedHooksPath.length > 0
+        ? `${normalizedHooksPath}/${target.hookName}`
+        : target.hookName;
+    return [
+      '_harpia_top="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"',
+      `_harpia_orig="\${_harpia_top%/}/"${shellSingleQuote(relPath)}`,
+    ];
+  }
+  return [`_harpia_orig=${shellSingleQuote(target.hookPath)}`];
+}
+
+function renderWrapperChainedHook(
+  kind: PolicyGuardHookKind,
+  originalHook: WrapperOriginalHookTarget,
+): string {
+  return [
+    "#!/bin/sh",
+    GUARD_HOOK_BLOCKS[kind],
+    ...renderWrapperOriginalLines(originalHook),
+    'if [ -x "$_harpia_orig" ]; then',
+    '  "$_harpia_orig" "$@"',
+    "  exit $?",
+    "fi",
+    "exit 0",
+    "",
+  ].join("\n");
+}
+
+function renderPassThroughShim(originalHook: WrapperOriginalHookTarget): string {
+  return [
+    "#!/bin/sh",
+    HARPIA_POLICY_GUARD_SHIM_MARKER,
+    ...renderWrapperOriginalLines(originalHook),
+    'if [ -x "$_harpia_orig" ]; then',
+    '  "$_harpia_orig" "$@"',
+    "  exit $?",
+    "fi",
+    "exit 0",
+    "",
+  ].join("\n");
+}
+
+function stripManagedBlockFromHook(
+  rawBytes: Uint8Array,
+):
+  | { readonly action: "unchanged" }
+  | { readonly action: "delete" }
+  | { readonly action: "write"; readonly content: string } {
+  if (rawBytes.includes(0)) {
+    return { action: "unchanged" };
+  }
+  const normalizedText = new TextDecoder().decode(rawBytes).replaceAll("\r\n", "\n");
+  const beginIdx = normalizedText.indexOf(HARPIA_POLICY_GUARD_BLOCK_BEGIN);
+  const endIdx =
+    beginIdx >= 0 ? normalizedText.indexOf(HARPIA_POLICY_GUARD_BLOCK_END, beginIdx) : -1;
+  if (beginIdx < 0 || endIdx <= beginIdx) {
+    if (normalizedText.includes(T3_POLICY_GUARD_HOOK_MARKER)) {
+      return { action: "delete" };
+    }
+    return { action: "unchanged" };
+  }
+  const afterEnd = endIdx + HARPIA_POLICY_GUARD_BLOCK_END.length;
+  const trailingStart = normalizedText[afterEnd] === "\n" ? afterEnd + 1 : afterEnd;
+  const stripped = normalizedText.slice(0, beginIdx) + normalizedText.slice(trailingStart);
+  const meaningfulLines = stripped
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(
+      (line) => line.length > 0 && !line.startsWith("#!") && line !== "exit 0" && line !== ":",
+    );
+  if (meaningfulLines.length === 0) {
+    return { action: "delete" };
+  }
+  return {
+    action: "write",
+    content: stripped.endsWith("\n") ? stripped : `${stripped}\n`,
+  };
 }
 
 function parseCoreHooksPathFromGitConfig(configText: string): string | null {
@@ -368,6 +449,9 @@ export interface ProjectPolicyServiceShape {
   readonly installGuardHook: (
     input: PolicyGuardHookInput,
   ) => Effect.Effect<PolicyGuardHookStatus, ProjectPolicyError>;
+  readonly uninstallGuardHook: (
+    input: PolicyGuardHookInput,
+  ) => Effect.Effect<PolicyGuardHookStatus, ProjectPolicyError>;
 }
 
 export class ProjectPolicyService extends Context.Service<
@@ -565,29 +649,48 @@ const make = Effect.gen(function* () {
     } satisfies PolicyIntegrityStatus;
   });
 
+  const runGitCommand = Effect.fn("ProjectPolicyService.runGitCommand")(function* (
+    resolvedRepo: string,
+    args: ReadonlyArray<string>,
+  ) {
+    if (Option.isNone(spawnerOption)) {
+      return null;
+    }
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const child = yield* spawnerOption.value.spawn(
+          ChildProcess.make("git", ["-C", resolvedRepo, ...args], {
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "ignore",
+          }),
+        );
+        const [stdout, exitCode] = yield* Effect.all(
+          [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
+          { concurrency: 2 },
+        );
+        return { exitCode, stdout };
+      }),
+    ).pipe(Effect.orElseSucceed(() => null));
+  });
+
+  const readGitConfigValue = Effect.fn("ProjectPolicyService.readGitConfigValue")(function* (
+    resolvedRepo: string,
+    key: string,
+  ) {
+    const result = yield* runGitCommand(resolvedRepo, ["config", "--get", key]);
+    if (result === null || result.exitCode !== 0) {
+      return null;
+    }
+    const trimmed = result.stdout.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  });
+
   const readConfiguredHooksPath = Effect.fn("ProjectPolicyService.readConfiguredHooksPath")(
     function* (resolvedRepo: string, gitConfigDir: string) {
-      if (Option.isSome(spawnerOption)) {
-        const fromGit = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const child = yield* spawnerOption.value.spawn(
-              ChildProcess.make("git", ["-C", resolvedRepo, "config", "--get", "core.hooksPath"], {
-                stdin: "ignore",
-                stdout: "pipe",
-                stderr: "ignore",
-              }),
-            );
-            const [stdout, exitCode] = yield* Effect.all(
-              [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
-              { concurrency: 2 },
-            );
-            const trimmed = stdout.trim();
-            return exitCode === 0 && trimmed.length > 0 ? trimmed : null;
-          }),
-        ).pipe(Effect.orElseSucceed(() => null));
-        if (fromGit !== null) {
-          return fromGit;
-        }
+      const fromGit = yield* readGitConfigValue(resolvedRepo, "core.hooksPath");
+      if (fromGit !== null) {
+        return fromGit;
       }
       const configPath = path.join(gitConfigDir, "config");
       const configText = yield* fs.readFileString(configPath).pipe(Effect.orElseSucceed(() => ""));
@@ -595,9 +698,88 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const resolveGitHooksDir = Effect.fn("ProjectPolicyService.resolveGitHooksDir")(function* (
-    repoPath: string,
+  const expandConfiguredHooksDir = Effect.fn("ProjectPolicyService.expandConfiguredHooksDir")(
+    function* (resolvedRepo: string, rawHooksPath: string) {
+      const expanded = rawHooksPath.startsWith("~")
+        ? yield* expandHomePath(rawHooksPath).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.orElseSucceed(() => rawHooksPath),
+          )
+        : rawHooksPath;
+      return path.resolve(resolvedRepo, expanded);
+    },
+  );
+
+  const canonicalizePath = Effect.fn("ProjectPolicyService.canonicalizePath")(function* (
+    targetPath: string,
   ) {
+    const resolved = path.resolve(targetPath);
+    const direct = yield* fs.realPath(resolved).pipe(Effect.orElseSucceed(() => null));
+    if (direct !== null) {
+      return direct;
+    }
+    let cursor = resolved;
+    const missingSegments: Array<string> = [];
+    for (let parent = path.dirname(cursor); parent !== cursor; parent = path.dirname(cursor)) {
+      missingSegments.unshift(path.basename(cursor));
+      cursor = parent;
+      const ancestorReal = yield* fs.realPath(cursor).pipe(Effect.orElseSucceed(() => null));
+      if (ancestorReal !== null) {
+        return path.join(ancestorReal, ...missingSegments);
+      }
+    }
+    return resolved;
+  });
+
+  const hasTrackedFilesInHooksDir = Effect.fn("ProjectPolicyService.hasTrackedFilesInHooksDir")(
+    function* (resolvedRepo: string, resolvedHooksDir: string, gitCommonDir: string) {
+      const [canonicalRepo, canonicalHooksDir, canonicalGitCommonDir] = yield* Effect.all([
+        canonicalizePath(resolvedRepo),
+        canonicalizePath(resolvedHooksDir),
+        canonicalizePath(gitCommonDir),
+      ]);
+      if (
+        canonicalHooksDir === canonicalGitCommonDir ||
+        canonicalHooksDir.startsWith(`${canonicalGitCommonDir}${path.sep}`)
+      ) {
+        return false;
+      }
+      const candidateRoots = [canonicalRepo];
+      if (path.basename(canonicalGitCommonDir) === ".git") {
+        const primaryRoot = path.dirname(canonicalGitCommonDir);
+        if (primaryRoot !== canonicalRepo) {
+          candidateRoots.push(primaryRoot);
+        }
+      }
+      for (const candidateRoot of candidateRoots) {
+        const relative = path.relative(candidateRoot, canonicalHooksDir);
+        if (relative.length === 0 || relative.startsWith("..") || path.isAbsolute(relative)) {
+          continue;
+        }
+        const result = yield* runGitCommand(candidateRoot, ["ls-files", "--", relative]);
+        if (result !== null && result.exitCode === 0 && result.stdout.trim().length > 0) {
+          return true;
+        }
+      }
+      return false;
+    },
+  );
+
+  interface ResolvedGitHookTarget {
+    readonly resolvedRepo: string;
+    readonly gitCommonDir: string;
+    readonly hooksDir: string;
+    readonly managedWrapperDir: string;
+    readonly usesManagedWrapper: boolean;
+    readonly shouldWrapTrackedHooksDir: boolean;
+    readonly configuredHooksPath: string | null;
+    readonly originalHooksPath: string | null;
+    readonly originalHooksDir: string | null;
+  }
+
+  const resolveGitHookTarget = Effect.fn("ProjectPolicyService.resolveGitHookTarget")(function* (
+    repoPath: string,
+  ): Effect.fn.Return<ResolvedGitHookTarget | null, ProjectPolicyError> {
     const resolvedRepo = path.resolve(repoPath);
     const dotGitPath = path.join(resolvedRepo, ".git");
     const exists = yield* fs.exists(dotGitPath).pipe(Effect.orElseSucceed(() => false));
@@ -671,17 +853,47 @@ const make = Effect.gen(function* () {
       }
     }
 
+    const managedWrapperDir = path.join(gitConfigDir, HARPIA_MANAGED_HOOKS_DIRNAME);
     const configuredHooksPath = yield* readConfiguredHooksPath(resolvedRepo, gitConfigDir);
-    if (configuredHooksPath !== null) {
-      const expanded = configuredHooksPath.startsWith("~")
-        ? yield* expandHomePath(configuredHooksPath).pipe(
-            Effect.provideService(Path.Path, path),
-            Effect.orElseSucceed(() => configuredHooksPath),
-          )
-        : configuredHooksPath;
-      return path.resolve(resolvedRepo, expanded);
-    }
-    return defaultHooksDir;
+    const hooksDir =
+      configuredHooksPath !== null
+        ? yield* expandConfiguredHooksDir(resolvedRepo, configuredHooksPath)
+        : defaultHooksDir;
+    const [canonicalHooksDir, canonicalManagedWrapperDir] = yield* Effect.all([
+      canonicalizePath(hooksDir),
+      canonicalizePath(managedWrapperDir),
+    ]);
+    const usesManagedWrapper = canonicalHooksDir === canonicalManagedWrapperDir;
+    const originalHooksPath = yield* readGitConfigValue(
+      resolvedRepo,
+      HARPIA_ORIGINAL_HOOKS_PATH_CONFIG,
+    );
+    const originalHooksDir =
+      originalHooksPath !== null
+        ? yield* expandConfiguredHooksDir(resolvedRepo, originalHooksPath)
+        : usesManagedWrapper
+          ? null
+          : configuredHooksPath !== null
+            ? hooksDir
+            : null;
+    // Never write into a Git-tracked hooks directory (e.g. `.githooks`) because doing so dirties
+    // `git status`. Route tracked hook dirs through `<gitCommonDir>/harpia-hooks` instead.
+    const shouldWrapTrackedHooksDir =
+      !usesManagedWrapper &&
+      configuredHooksPath !== null &&
+      (yield* hasTrackedFilesInHooksDir(resolvedRepo, hooksDir, gitConfigDir));
+
+    return {
+      resolvedRepo,
+      gitCommonDir: gitConfigDir,
+      hooksDir,
+      managedWrapperDir,
+      usesManagedWrapper,
+      shouldWrapTrackedHooksDir,
+      configuredHooksPath,
+      originalHooksPath,
+      originalHooksDir,
+    };
   });
 
   const getSnapshot = Effect.fn("ProjectPolicyService.getSnapshot")(function* () {
@@ -1212,17 +1424,17 @@ const make = Effect.gen(function* () {
       const discovered: Array<{
         readonly name: string;
         readonly repoPath: string;
-        readonly hooksDir: string;
+        readonly target: ResolvedGitHookTarget;
       }> = [];
       for (const candidate of candidatePaths) {
-        const hooksDir = yield* resolveGitHooksDir(candidate).pipe(
+        const target = yield* resolveGitHookTarget(candidate).pipe(
           Effect.orElseSucceed(() => null),
         );
-        if (hooksDir !== null) {
+        if (target !== null) {
           discovered.push({
             name: path.basename(candidate),
             repoPath: candidate,
-            hooksDir,
+            target,
           });
         }
       }
@@ -1242,16 +1454,16 @@ const make = Effect.gen(function* () {
       input.hooks && input.hooks.length > 0
         ? Array.from(new Set(input.hooks))
         : ALL_GUARD_HOOK_KINDS;
-    const hooksDir = yield* resolveGitHooksDir(resolvedRepo);
-    if (hooksDir !== null) {
-      const hooks = yield* inspectAllGuardHooks(hooksDir);
+    const hookTarget = yield* resolveGitHookTarget(resolvedRepo);
+    if (hookTarget !== null) {
+      const hooks = yield* inspectAllGuardHooks(hookTarget.hooksDir);
       return buildHookStatus(resolvedRepo, hooks, targetHooks);
     }
 
     const childRepos = yield* discoverMultiRootGitRepos(resolvedRepo, input.repoPaths);
     if (childRepos.length > 0) {
       const repositories = yield* Effect.forEach(childRepos, (repo) =>
-        Effect.map(inspectAllGuardHooks(repo.hooksDir), (hooks) =>
+        Effect.map(inspectAllGuardHooks(repo.target.hooksDir), (hooks) =>
           buildRepoHookStatus(repo.name, repo.repoPath, hooks, targetHooks),
         ),
       );
@@ -1268,6 +1480,64 @@ const make = Effect.gen(function* () {
     } satisfies PolicyGuardHookStatus;
   });
 
+  const resolveWrapperOriginalHookTarget = (
+    hookTarget: ResolvedGitHookTarget,
+    hookName: string,
+  ): WrapperOriginalHookTarget | null => {
+    if (hookTarget.originalHooksDir === null) {
+      return null;
+    }
+    const rawOriginalHooksPath = hookTarget.usesManagedWrapper
+      ? hookTarget.originalHooksPath
+      : hookTarget.configuredHooksPath;
+    if (
+      rawOriginalHooksPath !== null &&
+      !rawOriginalHooksPath.startsWith("~") &&
+      !path.isAbsolute(rawOriginalHooksPath)
+    ) {
+      return { kind: "relative", hooksPath: rawOriginalHooksPath, hookName };
+    }
+    return { kind: "absolute", hookPath: path.join(hookTarget.originalHooksDir, hookName) };
+  };
+
+  const stripManagedHooksInDir = Effect.fn("ProjectPolicyService.stripManagedHooksInDir")(
+    function* (hooksDir: string, kinds: readonly PolicyGuardHookKind[]) {
+      for (const kind of kinds) {
+        const hookPath = path.join(hooksDir, kind);
+        const exists = yield* fs.exists(hookPath).pipe(Effect.orElseSucceed(() => false));
+        if (!exists) {
+          continue;
+        }
+        const rawBytes = yield* fs
+          .readFile(hookPath)
+          .pipe(Effect.orElseSucceed(() => new Uint8Array()));
+        const stripped = stripManagedBlockFromHook(rawBytes);
+        if (stripped.action === "delete") {
+          yield* fs.remove(hookPath, { force: true }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectPolicyError({
+                  code: "storage_error",
+                  detail: `Unable to remove ${kind} hook at ${hookPath}: ${cause.message}`,
+                }),
+            ),
+          );
+        } else if (stripped.action === "write") {
+          yield* fs.writeFileString(hookPath, stripped.content).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectPolicyError({
+                  code: "storage_error",
+                  detail: `Unable to update ${kind} hook at ${hookPath}: ${cause.message}`,
+                }),
+            ),
+          );
+          yield* fs.chmod(hookPath, 0o755).pipe(Effect.ignore);
+        }
+      }
+    },
+  );
+
   const installGuardHook = Effect.fn("ProjectPolicyService.installGuardHook")(function* (
     input: PolicyGuardHookInput,
   ) {
@@ -1277,17 +1547,109 @@ const make = Effect.gen(function* () {
         ? Array.from(new Set(input.hooks))
         : ALL_GUARD_HOOK_KINDS;
 
+    interface PlannedRepoInstall {
+      readonly targetDir: string;
+      readonly switchToWrapper?: {
+        readonly repoPath: string;
+        readonly originalHooksPath: string;
+        readonly originalHooksDir: string;
+        readonly wrapperDir: string;
+      };
+      readonly writes: ReadonlyArray<{
+        readonly name: string;
+        readonly hookPath: string;
+        readonly content: string;
+      }>;
+    }
+
     const planWritesForRepo = Effect.fn("ProjectPolicyService.planWritesForRepo")(function* (
       repoName: string | null,
-      repoHooksDir: string,
-    ) {
+      hookTarget: ResolvedGitHookTarget,
+    ): Effect.fn.Return<PlannedRepoInstall, ProjectPolicyError> {
+      const useWrapper = hookTarget.usesManagedWrapper || hookTarget.shouldWrapTrackedHooksDir;
+      if (useWrapper) {
+        const wrapperDir = hookTarget.managedWrapperDir;
+        const originalDir = hookTarget.originalHooksDir;
+        const planned: Array<{
+          readonly name: string;
+          readonly hookPath: string;
+          readonly content: string;
+        }> = [];
+        const targetSet = new Set<string>(targetHooks);
+        for (const kind of targetHooks) {
+          const hookPath = path.join(wrapperDir, kind);
+          const originalTarget = resolveWrapperOriginalHookTarget(hookTarget, kind);
+          const content =
+            originalTarget !== null
+              ? renderWrapperChainedHook(kind, originalTarget)
+              : renderStandaloneHook(kind);
+          planned.push({ name: kind, hookPath, content });
+        }
+        if (originalDir !== null) {
+          const originalEntries = yield* fs
+            .readDirectory(originalDir)
+            .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+          for (const entry of originalEntries) {
+            if (targetSet.has(entry) || entry.startsWith(".")) {
+              continue;
+            }
+            const originalFile = path.join(originalDir, entry);
+            const stat = yield* fs.stat(originalFile).pipe(Effect.orElseSucceed(() => null));
+            if (stat?.type !== "File") {
+              continue;
+            }
+            if (
+              hookTarget.shouldWrapTrackedHooksDir &&
+              (ALL_GUARD_HOOK_KINDS as ReadonlyArray<string>).includes(entry)
+            ) {
+              const rawBytes = yield* fs
+                .readFile(originalFile)
+                .pipe(Effect.orElseSucceed(() => new Uint8Array()));
+              if (stripManagedBlockFromHook(rawBytes).action === "delete") {
+                continue;
+              }
+            }
+            const shimPath = path.join(wrapperDir, entry);
+            const existingShim = yield* fs
+              .readFileString(shimPath)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (existingShim !== null && existingShim.includes(T3_POLICY_GUARD_HOOK_MARKER)) {
+              continue;
+            }
+            const originalTarget = resolveWrapperOriginalHookTarget(hookTarget, entry);
+            if (originalTarget === null) {
+              continue;
+            }
+            planned.push({
+              name: entry,
+              hookPath: shimPath,
+              content: renderPassThroughShim(originalTarget),
+            });
+          }
+        }
+        return {
+          targetDir: wrapperDir,
+          ...(hookTarget.shouldWrapTrackedHooksDir && hookTarget.configuredHooksPath !== null
+            ? {
+                switchToWrapper: {
+                  repoPath: hookTarget.resolvedRepo,
+                  originalHooksPath: hookTarget.configuredHooksPath,
+                  originalHooksDir: hookTarget.originalHooksDir ?? hookTarget.hooksDir,
+                  wrapperDir,
+                },
+              }
+            : {}),
+          writes: planned,
+        };
+      }
+
       const planned: Array<{
-        readonly kind: PolicyGuardHookKind;
+        readonly name: string;
         readonly hookPath: string;
         readonly content: string;
       }> = [];
       for (const kind of targetHooks) {
-        const hookPath = path.join(repoHooksDir, kind);
+        const hookPath = path.join(hookTarget.hooksDir, kind);
         const exists = yield* fs.exists(hookPath).pipe(Effect.orElseSucceed(() => false));
         const existingBytes = exists
           ? yield* fs.readFile(hookPath).pipe(Effect.orElseSucceed(() => new Uint8Array()))
@@ -1304,23 +1666,18 @@ const make = Effect.gen(function* () {
             detail: repoName ? `[${repoName}] ${rendered.detail}` : rendered.detail,
           });
         }
-        planned.push({ kind, hookPath, content: rendered.content });
+        planned.push({ name: kind, hookPath, content: rendered.content });
       }
-      return planned;
+      return { targetDir: hookTarget.hooksDir, writes: planned };
     });
 
-    const applyPlannedWrites = Effect.fn("ProjectPolicyService.applyPlannedWrites")(function* (
-      repoHooksDir: string,
-      plannedWrites: ReadonlyArray<{
-        readonly kind: PolicyGuardHookKind;
-        readonly hookPath: string;
-        readonly content: string;
-      }>,
+    const applyPlannedInstall = Effect.fn("ProjectPolicyService.applyPlannedInstall")(function* (
+      plan: PlannedRepoInstall,
     ) {
-      yield* fs.makeDirectory(repoHooksDir, { recursive: true }).pipe(
+      yield* fs.makeDirectory(plan.targetDir, { recursive: true }).pipe(
         Effect.tapError((cause) =>
           Effect.logWarning("Failed to create git hooks directory", {
-            hooksDir: repoHooksDir,
+            hooksDir: plan.targetDir,
             cause,
           }),
         ),
@@ -1328,16 +1685,16 @@ const make = Effect.gen(function* () {
           (cause) =>
             new ProjectPolicyError({
               code: "storage_error",
-              detail: `Unable to create hooks directory ${repoHooksDir}: ${cause.message}`,
+              detail: `Unable to create hooks directory ${plan.targetDir}: ${cause.message}`,
             }),
         ),
       );
-      for (const write of plannedWrites) {
+      for (const write of plan.writes) {
         yield* fs.writeFileString(write.hookPath, write.content).pipe(
           Effect.tapError((cause) =>
             Effect.logWarning("Failed to write policy guard hook", {
               hookPath: write.hookPath,
-              kind: write.kind,
+              kind: write.name,
               cause,
             }),
           ),
@@ -1345,18 +1702,46 @@ const make = Effect.gen(function* () {
             (cause) =>
               new ProjectPolicyError({
                 code: "storage_error",
-                detail: `Unable to write ${write.kind} hook at ${write.hookPath}: ${cause.message}`,
+                detail: `Unable to write ${write.name} hook at ${write.hookPath}: ${cause.message}`,
               }),
           ),
         );
         yield* fs.chmod(write.hookPath, 0o755).pipe(Effect.ignore);
       }
+      if (plan.switchToWrapper !== undefined) {
+        const { repoPath, originalHooksPath, originalHooksDir, wrapperDir } = plan.switchToWrapper;
+        const saveOrig = yield* runGitCommand(repoPath, [
+          "config",
+          "--local",
+          HARPIA_ORIGINAL_HOOKS_PATH_CONFIG,
+          originalHooksPath,
+        ]);
+        if (saveOrig === null || saveOrig.exitCode !== 0) {
+          return yield* new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Unable to save ${HARPIA_ORIGINAL_HOOKS_PATH_CONFIG} in ${repoPath}.`,
+          });
+        }
+        const setHooksPath = yield* runGitCommand(repoPath, [
+          "config",
+          "--local",
+          "core.hooksPath",
+          wrapperDir,
+        ]);
+        if (setHooksPath === null || setHooksPath.exitCode !== 0) {
+          return yield* new ProjectPolicyError({
+            code: "storage_error",
+            detail: `Unable to point core.hooksPath to ${wrapperDir} in ${repoPath}.`,
+          });
+        }
+        yield* stripManagedHooksInDir(originalHooksDir, ALL_GUARD_HOOK_KINDS);
+      }
     });
 
-    const hooksDir = yield* resolveGitHooksDir(resolvedRepo);
-    if (hooksDir !== null) {
-      const plannedWrites = yield* planWritesForRepo(null, hooksDir);
-      yield* applyPlannedWrites(hooksDir, plannedWrites);
+    const hookTarget = yield* resolveGitHookTarget(resolvedRepo);
+    if (hookTarget !== null) {
+      const plan = yield* planWritesForRepo(null, hookTarget);
+      yield* applyPlannedInstall(plan);
       yield* sealedAudit.appendBestEffort({
         domain: "policy",
         actor: "user",
@@ -1364,10 +1749,10 @@ const make = Effect.gen(function* () {
         targetType: "git_hook",
         targetName: resolvedRepo,
         outcome: "allowed",
-        detail: `Installed ${targetHooks.join(", ")} guard hooks in ${hooksDir}`,
+        detail: `Installed ${targetHooks.join(", ")} guard hooks in ${plan.targetDir}`,
       });
 
-      const hooks = yield* inspectAllGuardHooks(hooksDir);
+      const hooks = yield* inspectAllGuardHooks(plan.targetDir);
       return buildHookStatus(resolvedRepo, hooks, targetHooks);
     }
 
@@ -1381,13 +1766,13 @@ const make = Effect.gen(function* () {
 
     // Preflight all child repositories before mutating any hook file on disk.
     const plannedByRepo = yield* Effect.forEach(childRepos, (repo) =>
-      Effect.map(planWritesForRepo(repo.name, repo.hooksDir), (plannedWrites) => ({
+      Effect.map(planWritesForRepo(repo.name, repo.target), (plan) => ({
         repo,
-        plannedWrites,
+        plan,
       })),
     );
-    for (const { repo, plannedWrites } of plannedByRepo) {
-      yield* applyPlannedWrites(repo.hooksDir, plannedWrites);
+    for (const { plan } of plannedByRepo) {
+      yield* applyPlannedInstall(plan);
     }
 
     yield* sealedAudit.appendBestEffort({
@@ -1400,8 +1785,143 @@ const make = Effect.gen(function* () {
       detail: `Installed ${targetHooks.join(", ")} guard hooks across ${childRepos.length} repositories in ${resolvedRepo}`,
     });
 
-    const repositories = yield* Effect.forEach(childRepos, (repo) =>
-      Effect.map(inspectAllGuardHooks(repo.hooksDir), (hooks) =>
+    const repositories = yield* Effect.forEach(plannedByRepo, ({ repo, plan }) =>
+      Effect.map(inspectAllGuardHooks(plan.targetDir), (hooks) =>
+        buildRepoHookStatus(repo.name, repo.repoPath, hooks, targetHooks),
+      ),
+    );
+    return buildMultiRootHookStatus(resolvedRepo, repositories);
+  });
+
+  const uninstallGuardHook = Effect.fn("ProjectPolicyService.uninstallGuardHook")(function* (
+    input: PolicyGuardHookInput,
+  ) {
+    const resolvedRepo = path.resolve(input.repoPath);
+    const targetHooks =
+      input.hooks && input.hooks.length > 0
+        ? Array.from(new Set(input.hooks))
+        : ALL_GUARD_HOOK_KINDS;
+
+    const uninstallFromRepo = Effect.fn("ProjectPolicyService.uninstallFromRepo")(function* (
+      hookTarget: ResolvedGitHookTarget,
+    ) {
+      if (hookTarget.usesManagedWrapper) {
+        const targetHookSet = new Set<string>(targetHooks);
+        const existingEntries = yield* fs
+          .readDirectory(hookTarget.managedWrapperDir)
+          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+        let hasRemainingManagedHooks = false;
+        for (const entry of existingEntries) {
+          if (targetHookSet.has(entry)) continue;
+          const entryText = yield* fs
+            .readFileString(path.join(hookTarget.managedWrapperDir, entry))
+            .pipe(Effect.orElseSucceed(() => ""));
+          if (entryText.includes(T3_POLICY_GUARD_HOOK_MARKER)) {
+            hasRemainingManagedHooks = true;
+            break;
+          }
+        }
+        if (!hasRemainingManagedHooks) {
+          const restoreResult =
+            hookTarget.originalHooksPath !== null
+              ? yield* runGitCommand(hookTarget.resolvedRepo, [
+                  "config",
+                  "--local",
+                  "core.hooksPath",
+                  hookTarget.originalHooksPath,
+                ])
+              : yield* runGitCommand(hookTarget.resolvedRepo, [
+                  "config",
+                  "--local",
+                  "--unset",
+                  "core.hooksPath",
+                ]);
+          if (restoreResult === null || restoreResult.exitCode !== 0) {
+            return yield* new ProjectPolicyError({
+              code: "storage_error",
+              detail:
+                hookTarget.originalHooksPath !== null
+                  ? `Unable to restore core.hooksPath to ${hookTarget.originalHooksPath} in ${hookTarget.resolvedRepo}.`
+                  : `Unable to unset core.hooksPath in ${hookTarget.resolvedRepo}.`,
+            });
+          }
+          yield* runGitCommand(hookTarget.resolvedRepo, [
+            "config",
+            "--local",
+            "--unset",
+            HARPIA_ORIGINAL_HOOKS_PATH_CONFIG,
+          ]);
+          yield* fs
+            .remove(hookTarget.managedWrapperDir, { recursive: true, force: true })
+            .pipe(Effect.ignore);
+        } else {
+          for (const kind of targetHooks) {
+            const hookPath = path.join(hookTarget.managedWrapperDir, kind);
+            if (hookTarget.originalHooksDir !== null) {
+              const origFile = path.join(hookTarget.originalHooksDir, kind);
+              const origExists = yield* fs.exists(origFile).pipe(Effect.orElseSucceed(() => false));
+              const originalTarget = origExists
+                ? resolveWrapperOriginalHookTarget(hookTarget, kind)
+                : null;
+              if (originalTarget !== null) {
+                yield* fs
+                  .writeFileString(hookPath, renderPassThroughShim(originalTarget))
+                  .pipe(Effect.ignore);
+                yield* fs.chmod(hookPath, 0o755).pipe(Effect.ignore);
+                continue;
+              }
+            }
+            yield* fs.remove(hookPath, { force: true }).pipe(Effect.ignore);
+          }
+        }
+        const refreshed = yield* resolveGitHookTarget(hookTarget.resolvedRepo);
+        return refreshed?.hooksDir ?? hookTarget.hooksDir;
+      }
+
+      yield* stripManagedHooksInDir(hookTarget.hooksDir, targetHooks);
+      return hookTarget.hooksDir;
+    });
+
+    const hookTarget = yield* resolveGitHookTarget(resolvedRepo);
+    if (hookTarget !== null) {
+      const currentHooksDir = yield* uninstallFromRepo(hookTarget);
+      yield* sealedAudit.appendBestEffort({
+        domain: "policy",
+        actor: "user",
+        action: "policy.guard_hook.uninstalled",
+        targetType: "git_hook",
+        targetName: resolvedRepo,
+        outcome: "allowed",
+        detail: `Removed ${targetHooks.join(", ")} guard hooks in ${resolvedRepo}`,
+      });
+      const hooks = yield* inspectAllGuardHooks(currentHooksDir);
+      return buildHookStatus(resolvedRepo, hooks, targetHooks);
+    }
+
+    const childRepos = yield* discoverMultiRootGitRepos(resolvedRepo, input.repoPaths);
+    if (childRepos.length === 0) {
+      return yield* new ProjectPolicyError({
+        code: "invalid_request",
+        detail: `"${resolvedRepo}" is not a Git repository and contains no Git repositories.`,
+      });
+    }
+
+    const refreshedDirs = yield* Effect.forEach(childRepos, (repo) =>
+      Effect.map(uninstallFromRepo(repo.target), (hooksDir) => ({ repo, hooksDir })),
+    );
+
+    yield* sealedAudit.appendBestEffort({
+      domain: "policy",
+      actor: "user",
+      action: "policy.guard_hook.uninstalled",
+      targetType: "git_hook",
+      targetName: resolvedRepo,
+      outcome: "allowed",
+      detail: `Removed ${targetHooks.join(", ")} guard hooks across ${childRepos.length} repositories in ${resolvedRepo}`,
+    });
+
+    const repositories = yield* Effect.forEach(refreshedDirs, ({ repo, hooksDir }) =>
+      Effect.map(inspectAllGuardHooks(hooksDir), (hooks) =>
         buildRepoHookStatus(repo.name, repo.repoPath, hooks, targetHooks),
       ),
     );
@@ -1417,6 +1937,7 @@ const make = Effect.gen(function* () {
     decideApproval,
     checkGuardHook,
     installGuardHook,
+    uninstallGuardHook,
   });
 });
 

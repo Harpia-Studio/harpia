@@ -91,6 +91,7 @@ it.effect(
         decideApproval: unused,
         checkGuardHook: unused,
         installGuardHook: unused,
+        uninstallGuardHook: unused,
         evaluateAction: (input) =>
           Effect.succeed(
             input.actionKind === "peer_message" && input.projectId === deniedProjectId

@@ -466,6 +466,30 @@ const hookInstallCommand = Command.make("hook-install", {
   ),
 );
 
+const hookUninstallCommand = Command.make("hook-uninstall", {
+  ...projectLocationFlags,
+  repoPath: Argument.String("repoPath").pipe(
+    Argument.withDescription("Git repository path (defaults to current working directory)."),
+    Argument.withDefault("."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Remove Harpia-managed pre-push, pre-commit, and post-merge policy guard hooks while preserving custom hooks.",
+  ),
+  Command.withHandler(
+    Effect.fn("cli.policy.hookUninstall")(function* (flags) {
+      const targetPath = yield* expandHomePath(flags.repoPath);
+      const status = yield* runWithProjectPolicy(
+        flags,
+        Effect.flatMap(ProjectPolicyService.ProjectPolicyService, (service) =>
+          service.uninstallGuardHook({ repoPath: targetPath }),
+        ),
+      );
+      yield* Console.log(`Removed Harpia policy guard hooks:\n${formatGuardHookStatus(status)}`);
+    }),
+  ),
+);
+
 const CLEANUP_SWEEP_TIMEOUT = Duration.seconds(10);
 
 export const triggerLiveCleanupSweep = Effect.fn("cli.policy.triggerLiveCleanupSweep")(function* (
@@ -523,6 +547,7 @@ export const policyCommand = Command.make("policy").pipe(
     denyCommand,
     hookStatusCommand,
     hookInstallCommand,
+    hookUninstallCommand,
     cleanupSweepCommand,
   ]),
 );

@@ -59,7 +59,9 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
                 ),
               ),
       }),
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        ensureRequiredWorktreeForThread: () => Effect.void,
+      }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         namedProjectsRoot: "/projects",
         isScratchProject: () => Effect.succeed(false),
@@ -441,7 +443,9 @@ it.effect(
                   ),
                 ),
         }),
-        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+          ensureRequiredWorktreeForThread: () => Effect.void,
+        }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/projects",
           isScratchProject: () => Effect.succeed(false),

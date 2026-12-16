@@ -259,6 +259,16 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       }
     }
   }
+  if (command.type === "message.dispatch") {
+    const launches = yield* Effect.serviceOption(ThreadLaunch.ThreadLaunchService);
+    if (Option.isSome(launches)) {
+      yield* launches.value.ensureRequiredWorktreeForThread({
+        threadId: command.threadId,
+        commandId: command.commandId,
+        ...(command.createdBy === undefined ? {} : { createdBy: command.createdBy }),
+      });
+    }
+  }
   const claimed = yield* AttachmentClaims.claimPendingAttachments({
     threadId: command.threadId,
     attachments: command.attachments ?? [],
@@ -347,6 +357,14 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
           ...(input.peerHopDepth === undefined ? {} : { peerHopDepth: input.peerHopDepth }),
         })
       : input.peerHopDepth;
+  const launches = yield* Effect.serviceOption(ThreadLaunch.ThreadLaunchService);
+  if (Option.isSome(launches)) {
+    yield* launches.value.ensureRequiredWorktreeForThread({
+      threadId: input.threadId,
+      commandId: input.commandId,
+      createdBy: input.createdBy,
+    });
+  }
   const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
   return yield* threads
     .sendToThread({

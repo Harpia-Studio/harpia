@@ -90,5 +90,41 @@ export function createProjectPolicyEnvironmentAtoms<R, E>(
           }
         }),
     }),
+    uninstallGuardHook: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:project-policy:uninstall-guard-hook",
+      tag: WS_METHODS.policyUninstallGuardHook,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(
+            guardHookStatus({
+              environmentId,
+              input: {
+                repoPath: input.repoPath,
+                ...(input.repoPaths !== undefined ? { repoPaths: input.repoPaths } : {}),
+              },
+            }),
+          );
+          if (input.repoPaths !== undefined) {
+            registry.refresh(
+              guardHookStatus({
+                environmentId,
+                input: { repoPath: input.repoPath },
+              }),
+            );
+          }
+          if (input.hooks !== undefined) {
+            registry.refresh(
+              guardHookStatus({
+                environmentId,
+                input: {
+                  repoPath: input.repoPath,
+                  ...(input.repoPaths !== undefined ? { repoPaths: input.repoPaths } : {}),
+                  hooks: input.hooks,
+                },
+              }),
+            );
+          }
+        }),
+    }),
   };
 }

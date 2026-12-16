@@ -180,6 +180,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.policyEvaluateAction]: AuthProvidersManageScope,
   [WS_METHODS.policyDecideApproval]: AuthProvidersManageScope,
   [WS_METHODS.policyInstallGuardHook]: AuthProvidersManageScope,
+  [WS_METHODS.policyUninstallGuardHook]: AuthProvidersManageScope,
   // Global rules sync writes to provider instruction files in the user's home directory.
   [WS_METHODS.globalRulesSaveContent]: AuthProvidersManageScope,
   [WS_METHODS.globalRulesSyncTargets]: AuthProvidersManageScope,
@@ -279,6 +280,7 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.policyUpdatePeerGuard ||
     method === WS_METHODS.policyDecideApproval ||
     method === WS_METHODS.policyInstallGuardHook ||
+    method === WS_METHODS.policyUninstallGuardHook ||
     method === WS_METHODS.globalRulesSaveContent ||
     method === WS_METHODS.globalRulesSyncTargets ||
     method === WS_METHODS.globalRulesUpdatePreferences ||
