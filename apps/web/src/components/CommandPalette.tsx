@@ -86,6 +86,7 @@ import {
   PinOffIcon,
   PlugIcon,
   PuzzleIcon,
+  WebhookIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
@@ -2134,6 +2135,25 @@ function OpenCommandPaletteDialog(props: {
     icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/settings/skills" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:settings-hooks",
+    searchTerms: [
+      "hooks",
+      "workflows",
+      "pretooluse",
+      "posttooluse",
+      "stop",
+      "lifecycle",
+      "settings",
+    ],
+    title: gt`Open Hooks & Workflows settings`,
+    icon: <WebhookIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/hooks" });
     },
   });
 
