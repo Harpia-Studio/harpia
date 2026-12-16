@@ -419,16 +419,17 @@ export function acpPerTurnPromptUsage(
   if (usage == null) {
     return { usageScope: "main_agent", usageStatus: "unavailable", hasSubagents };
   }
-  const inputTokens = geminiUsage
-    ? usage.inputTokens + (usage.cachedReadTokens ?? 0)
-    : usage.inputTokens;
-  const outputTokens = usage.outputTokens;
+  const inputTokens = Math.max(
+    0,
+    geminiUsage ? usage.inputTokens + (usage.cachedReadTokens ?? 0) : usage.inputTokens,
+  );
+  const outputTokens = Math.max(0, usage.outputTokens);
   // TurnTokenUsage contract: input includes cache read + write and reasoning
   // is a subset of output, so clamp counters that exceed their parent and
   // drop the ones the agent left unset. Cache writes are capped at whatever
   // cache reads leave of input, so the pair cannot exceed it.
   const clampSubset = (value: number | null | undefined, parent: number) =>
-    value == null ? undefined : Math.min(value, parent);
+    value == null ? undefined : Math.max(0, Math.min(value, parent));
   const cachedInputTokens = clampSubset(usage.cachedReadTokens, inputTokens);
   const cacheCreationTokens = clampSubset(
     usage.cachedWriteTokens,
@@ -1017,6 +1018,8 @@ export interface AcpAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
   readonly flavor: AcpAdapterV2Flavor;
   readonly selfInvocation: SelfInvocation;
+  /** Overrides `flavor.reportsPerTurnPromptUsage` when an ACP driver opts into per-turn usage. */
+  readonly reportsPerTurnPromptUsage?: boolean;
   readonly clientTerminals?: {
     readonly environment?: NodeJS.ProcessEnv;
     readonly shellCommands?: boolean;
@@ -2789,6 +2792,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   yield* mcpSessions.recoversToolResultImages(options.instanceId);
   const { flavor, selfInvocation: self } = options;
+  const reportsPerTurnPromptUsage =
+    options.reportsPerTurnPromptUsage ?? flavor.reportsPerTurnPromptUsage ?? false;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
   const resolveExecutable = yield* SpawnExecutableResolution;
   const hostPlatform = yield* HostProcess.Platform;
@@ -12051,7 +12056,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // response must not flip a settled turn.
             Effect.tap((result) =>
               Effect.suspend(() => {
-                if (flavor.reportsPerTurnPromptUsage === true && !context.finalized) {
+                if (reportsPerTurnPromptUsage && !context.finalized) {
                   context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
                 }
                 return superseded()

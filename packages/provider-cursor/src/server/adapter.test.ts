@@ -376,8 +376,13 @@ describe("CursorAdapterV2", () => {
         if (usage !== undefined) {
           const completed = harness.providerTurns().find((t) => t.completedAt !== null);
           assert.isDefined(completed);
-          assert.deepInclude(completed.turnTokenUsage, usage);
+          assert.deepInclude(completed.turnTokenUsage, { ...usage, models: ["claude-fable-5"] });
           assert.deepInclude(completed.tokenUsage, contextFill);
+          const updatedThread = harness.eventsOf("provider_thread.updated").at(-1)?.providerThread;
+          assert.deepInclude(updatedThread?.contextUsage, {
+            usedTokens: contextFill.usedTokens,
+            maxTokens: contextFill.maxTokens,
+          });
         }
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );

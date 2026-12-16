@@ -43,6 +43,7 @@ import {
   mcpServerVariableRecord,
   type ProviderInstanceId,
   type RunId,
+  type ThreadTokenUsageSnapshot,
   type RuntimeRequestId,
   ThreadId,
 } from "@harpia/contracts";
@@ -876,6 +877,18 @@ const stepTokenUsage = (step: Tokens, maxTokens: number | undefined, updatedAt: 
   outputTokens: step.output,
   reasoningOutputTokens: step.reasoning,
   updatedAt: DateTime.formatIso(updatedAt),
+});
+
+export const stepContextUsage = (
+  step: Tokens,
+  maxTokens: number | undefined,
+): ThreadTokenUsageSnapshot => ({
+  usedTokens: step.input + step.cache.read + step.cache.write + step.output,
+  ...(typeof maxTokens === "number" && maxTokens > 0 ? { maxTokens } : {}),
+  inputTokens: step.input + step.cache.read + step.cache.write,
+  cachedInputTokens: step.cache.read,
+  outputTokens: step.output,
+  reasoningOutputTokens: step.reasoning,
 });
 
 export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
@@ -2657,6 +2670,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.providerThread = {
         ...state.providerThread,
         status: threadDisposition === "broken" ? "error" : "idle",
+        ...(lastStep === undefined ? {} : { contextUsage: stepContextUsage(lastStep, window) }),
         updatedAt: completedAt,
       };
       yield* emitProviderThread(state);
@@ -3221,10 +3235,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (stepWindow === undefined) {
             yield* startModelRefresh(directoryOf(turn.input.runtimePolicy.cwd));
           }
+          const updatedAt = yield* DateTime.now;
+          if (state.subagent === undefined) {
+            state.providerThread = {
+              ...state.providerThread,
+              contextUsage: stepContextUsage(tokens, stepWindow),
+              updatedAt,
+            };
+            yield* emitProviderThread(state);
+          }
           // A long turn, like a subagent's only one, would otherwise show no context usage until it ends.
           return yield* emitProviderTurn(turn, {
             ...turn.providerTurn,
-            tokenUsage: stepTokenUsage(tokens, stepWindow, yield* DateTime.now),
+            tokenUsage: stepTokenUsage(tokens, stepWindow, updatedAt),
           });
         }
         case "session.retry.scheduled":

@@ -1786,6 +1786,98 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "hooks-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked agent hooks ${{ count }} time`,
+                other: part`Checked agent hooks ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check agent hooks ${{ count }} time`,
+                other: part`Tried to check agent hooks ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "hooks-update": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated agent hooks ${{ count }} time`,
+                other: part`Updated agent hooks ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update agent hooks ${{ count }} time`,
+                other: part`Tried to update agent hooks ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "workflows-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked agent workflows ${{ count }} time`,
+                other: part`Checked agent workflows ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check agent workflows ${{ count }} time`,
+                other: part`Tried to check agent workflows ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "workflows-update": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated agent workflows ${{ count }} time`,
+                other: part`Updated agent workflows ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update agent workflows ${{ count }} time`,
+                other: part`Tried to update agent workflows ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "mcp-server-update": {
       const count = countEntities(mcpServerIds);
       label = done

@@ -26,13 +26,15 @@ import {
 } from "../../keybindings";
 import { getKeyboardLayoutMap } from "../../keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";
-import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
+import { METRIC_OPTIONS, TELEMETRY_TAB_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
 
 // Rank every usage command; mixing rank and alphabetical comparisons makes order input-dependent.
 const usageCommandOrder = new Map<KeybindingCommand, number>(
   [
     "usage.open" as const,
-    ...[...METRIC_OPTIONS, ...WINDOW_OPTIONS].map((option) => option.command),
+    ...[...METRIC_OPTIONS, ...TELEMETRY_TAB_OPTIONS].map((option) => option.command),
+    "usage.analyst" as const,
+    ...WINDOW_OPTIONS.map((option) => option.command),
   ].map((command, index) => [command, index]),
 );
 
@@ -557,12 +559,19 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
 
 // Whole labels: search titles keep the encoded message, which cannot nest another one.
 const USAGE_COMMAND_LABELS: Record<
-  (typeof METRIC_OPTIONS)[number]["command"] | (typeof WINDOW_OPTIONS)[number]["command"],
+  | (typeof METRIC_OPTIONS)[number]["command"]
+  | (typeof TELEMETRY_TAB_OPTIONS)[number]["command"]
+  | (typeof WINDOW_OPTIONS)[number]["command"]
+  | "usage.analyst",
   string
 > = {
   "usage.cost": msg("Usage: Cost"),
   "usage.tokens": msg("Usage: Tokens"),
   "usage.limits": msg("Usage: Limits"),
+  "usage.actions": msg("Usage: Search Agent Actions"),
+  "usage.sessions": msg("Usage: Session Telemetry"),
+  "usage.scopes": msg("Usage: Telemetry Scopes & Export"),
+  "usage.analyst": msg("Usage: Launch Harness Analyst"),
   "usage.period.day": msg("Usage: Period: Past 24h"),
   "usage.period.week": msg("Usage: Period: 7 days"),
   "usage.period.month": msg("Usage: Period: 30 days"),

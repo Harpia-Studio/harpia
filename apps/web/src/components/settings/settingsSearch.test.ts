@@ -96,10 +96,15 @@ describe("searchSettings", () => {
       });
       const mcpSearchPaths = searchSettings("mcp", available).map((item) => item.to);
       const skillsSearchPaths = searchSettings("skills", available).map((item) => item.to);
+      const hooksSearchPaths = searchSettings("hooks", available).map((item) => item.to);
+      const workflowsSearchPaths = searchSettings("workflows", available).map((item) => item.to);
       expect(navPaths.includes("/settings/tools")).toBe(true);
       expect(navPaths.includes("/settings/skills")).toBe(true);
+      expect(navPaths.includes("/settings/hooks")).toBe(true);
       expect(mcpSearchPaths.includes("/settings/tools")).toBe(true);
       expect(skillsSearchPaths.includes("/settings/skills")).toBe(true);
+      expect(hooksSearchPaths.includes("/settings/hooks")).toBe(true);
+      expect(workflowsSearchPaths.includes("/settings/hooks")).toBe(true);
     }
   });
 

@@ -129,6 +129,13 @@ describe("detectBuiltinMcpOverlap", () => {
         env: [],
       }),
     ).toBeNull();
+    expect(
+      detectBuiltinMcpOverlap("gmail", {
+        type: "http",
+        url: "https://gmail.mcp.claude.com/mcp",
+        headers: [],
+      }),
+    ).toEqual({ id: "email" });
   });
 });
 

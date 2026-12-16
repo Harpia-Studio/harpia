@@ -27,6 +27,18 @@ import {
   GlobalRulesUpdatePreferencesInput,
 } from "./globalRules.ts";
 import {
+  AgentWorkflowDocument,
+  HooksWorkflowsDeleteHookInput,
+  HooksWorkflowsDeleteWorkflowInput,
+  HooksWorkflowsError,
+  HooksWorkflowsGetSnapshotInput,
+  HooksWorkflowsReadWorkflowInput,
+  HooksWorkflowsSaveWorkflowInput,
+  HooksWorkflowsSnapshot,
+  HooksWorkflowsToggleAntigravityGroupInput,
+  HooksWorkflowsUpsertHookInput,
+} from "./hooksWorkflows.ts";
+import {
   AiMemoryConnectionStatus,
   AiMemoryError,
   AiMemoryPage,
@@ -68,6 +80,13 @@ import {
   CollabHostStatus,
   StudioContextualDbResult,
 } from "./collab.ts";
+import {
+  EmailConfigureInput,
+  EmailRpcError,
+  EmailStatusSnapshot,
+  EmailTestInput,
+  EmailTestResult,
+} from "./email.ts";
 import {
   WakaTimeError,
   WakaTimeFlushResult,
@@ -540,6 +559,29 @@ import {
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import {
+  TelemetryActionDetailInput,
+  TelemetryActionDetailResult,
+  TelemetryActionsSearchInput,
+  TelemetryActionsSearchResult,
+  TelemetryCostInput,
+  TelemetryCostResult,
+  TelemetryExportAtelInput,
+  TelemetryExportAtelLocalInput,
+  TelemetryExportAtelLocalResult,
+  TelemetryExportAtelResult,
+  TelemetryOverviewInput,
+  TelemetryOverviewResult,
+  TelemetryRpcError,
+  TelemetryScopeCreateInput,
+  TelemetryScopeGetInput,
+  TelemetryScopeListInput,
+  TelemetryScopeListResult,
+  TelemetryScopeReportResult,
+  TelemetryScopeSummary,
+  TelemetrySessionTimelineInput,
+  TelemetrySessionTimelineResult,
+} from "./telemetry.ts";
+import {
   StorageCleanupReport,
   DatabaseReclaimError,
   DatabaseStorageStatus,
@@ -855,6 +897,13 @@ export const WS_METHODS = {
   globalRulesSyncTargets: "globalRules.syncTargets",
   globalRulesUpdatePreferences: "globalRules.updatePreferences",
   globalRulesRestoreBackup: "globalRules.restoreBackup",
+  hooksWorkflowsGetSnapshot: "hooksWorkflows.getSnapshot",
+  hooksWorkflowsUpsertHook: "hooksWorkflows.upsertHook",
+  hooksWorkflowsDeleteHook: "hooksWorkflows.deleteHook",
+  hooksWorkflowsToggleAntigravityGroup: "hooksWorkflows.toggleAntigravityGroup",
+  hooksWorkflowsReadWorkflow: "hooksWorkflows.readWorkflow",
+  hooksWorkflowsSaveWorkflow: "hooksWorkflows.saveWorkflow",
+  hooksWorkflowsDeleteWorkflow: "hooksWorkflows.deleteWorkflow",
   aiMemoryGetSnapshot: "aiMemory.getSnapshot",
   aiMemoryUpdateConfig: "aiMemory.updateConfig",
   aiMemoryTestConnection: "aiMemory.testConnection",
@@ -891,6 +940,10 @@ export const WS_METHODS = {
   collabHostStart: "collab.hostStart",
   collabHostStop: "collab.hostStop",
   collabSubscribe: "collab.subscribe",
+  emailStatus: "email.status",
+  emailConfigure: "email.configure",
+  emailTest: "email.test",
+  emailDisconnect: "email.disconnect",
   studioContextualDb: "studio.contextualDb",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
@@ -916,6 +969,16 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  serverTelemetryOverview: "server.telemetryOverview",
+  serverTelemetrySearchActions: "server.telemetrySearchActions",
+  serverTelemetryActionDetail: "server.telemetryActionDetail",
+  serverTelemetrySessionTimeline: "server.telemetrySessionTimeline",
+  serverTelemetryCost: "server.telemetryCost",
+  serverTelemetryListScopes: "server.telemetryListScopes",
+  serverTelemetryCreateScope: "server.telemetryCreateScope",
+  serverTelemetryScopeReport: "server.telemetryScopeReport",
+  serverTelemetryExportAtel: "server.telemetryExportAtel",
+  serverTelemetryExportAtelLocal: "server.telemetryExportAtelLocal",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1721,6 +1784,51 @@ const WsGlobalRulesRestoreBackupRpc = Rpc.make(WS_METHODS.globalRulesRestoreBack
   error: Schema.Union([GlobalRulesError, EnvironmentAuthorizationError]),
 });
 
+const WsHooksWorkflowsGetSnapshotRpc = Rpc.make(WS_METHODS.hooksWorkflowsGetSnapshot, {
+  payload: HooksWorkflowsGetSnapshotInput,
+  success: HooksWorkflowsSnapshot,
+  error: Schema.Union([HooksWorkflowsError, EnvironmentAuthorizationError]),
+});
+
+const WsHooksWorkflowsUpsertHookRpc = Rpc.make(WS_METHODS.hooksWorkflowsUpsertHook, {
+  payload: HooksWorkflowsUpsertHookInput,
+  success: HooksWorkflowsSnapshot,
+  error: Schema.Union([HooksWorkflowsError, EnvironmentAuthorizationError]),
+});
+
+const WsHooksWorkflowsDeleteHookRpc = Rpc.make(WS_METHODS.hooksWorkflowsDeleteHook, {
+  payload: HooksWorkflowsDeleteHookInput,
+  success: HooksWorkflowsSnapshot,
+  error: Schema.Union([HooksWorkflowsError, EnvironmentAuthorizationError]),
+});
+
+const WsHooksWorkflowsToggleAntigravityGroupRpc = Rpc.make(
+  WS_METHODS.hooksWorkflowsToggleAntigravityGroup,
+  {
+    payload: HooksWorkflowsToggleAntigravityGroupInput,
+    success: HooksWorkflowsSnapshot,
+    error: Schema.Union([HooksWorkflowsError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsHooksWorkflowsReadWorkflowRpc = Rpc.make(WS_METHODS.hooksWorkflowsReadWorkflow, {
+  payload: HooksWorkflowsReadWorkflowInput,
+  success: AgentWorkflowDocument,
+  error: Schema.Union([HooksWorkflowsError, EnvironmentAuthorizationError]),
+});
+
+const WsHooksWorkflowsSaveWorkflowRpc = Rpc.make(WS_METHODS.hooksWorkflowsSaveWorkflow, {
+  payload: HooksWorkflowsSaveWorkflowInput,
+  success: HooksWorkflowsSnapshot,
+  error: Schema.Union([HooksWorkflowsError, EnvironmentAuthorizationError]),
+});
+
+const WsHooksWorkflowsDeleteWorkflowRpc = Rpc.make(WS_METHODS.hooksWorkflowsDeleteWorkflow, {
+  payload: HooksWorkflowsDeleteWorkflowInput,
+  success: HooksWorkflowsSnapshot,
+  error: Schema.Union([HooksWorkflowsError, EnvironmentAuthorizationError]),
+});
+
 const WsAiMemoryGetSnapshotRpc = Rpc.make(WS_METHODS.aiMemoryGetSnapshot, {
   payload: Schema.Struct({}),
   success: AiMemorySnapshot,
@@ -1807,6 +1915,32 @@ const WsCollabDisconnectRpc = Rpc.make(WS_METHODS.collabDisconnect, {
   payload: Schema.Struct({}),
   success: CollabStatusSnapshot,
   error: CollabRpcFailure,
+});
+
+const EmailRpcFailure = Schema.Union([EmailRpcError, EnvironmentAuthorizationError]);
+
+const WsEmailStatusRpc = Rpc.make(WS_METHODS.emailStatus, {
+  payload: Schema.Struct({}),
+  success: EmailStatusSnapshot,
+  error: EmailRpcFailure,
+});
+
+const WsEmailConfigureRpc = Rpc.make(WS_METHODS.emailConfigure, {
+  payload: EmailConfigureInput,
+  success: EmailStatusSnapshot,
+  error: EmailRpcFailure,
+});
+
+const WsEmailTestRpc = Rpc.make(WS_METHODS.emailTest, {
+  payload: EmailTestInput,
+  success: EmailTestResult,
+  error: EmailRpcFailure,
+});
+
+const WsEmailDisconnectRpc = Rpc.make(WS_METHODS.emailDisconnect, {
+  payload: Schema.Struct({}),
+  success: EmailStatusSnapshot,
+  error: EmailRpcFailure,
 });
 
 const WsCollabListMembersRpc = Rpc.make(WS_METHODS.collabListMembers, {
@@ -2086,6 +2220,68 @@ const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates
   payload: Schema.Struct({}),
   success: UsagePricing,
   error: EnvironmentAuthorizationError,
+});
+
+const TelemetryRpcFailure = Schema.Union([EnvironmentAuthorizationError, TelemetryRpcError]);
+
+const WsServerTelemetryOverviewRpc = Rpc.make(WS_METHODS.serverTelemetryOverview, {
+  payload: TelemetryOverviewInput,
+  success: TelemetryOverviewResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetrySearchActionsRpc = Rpc.make(WS_METHODS.serverTelemetrySearchActions, {
+  payload: TelemetryActionsSearchInput,
+  success: TelemetryActionsSearchResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryActionDetailRpc = Rpc.make(WS_METHODS.serverTelemetryActionDetail, {
+  payload: TelemetryActionDetailInput,
+  success: TelemetryActionDetailResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetrySessionTimelineRpc = Rpc.make(WS_METHODS.serverTelemetrySessionTimeline, {
+  payload: TelemetrySessionTimelineInput,
+  success: TelemetrySessionTimelineResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryCostRpc = Rpc.make(WS_METHODS.serverTelemetryCost, {
+  payload: TelemetryCostInput,
+  success: TelemetryCostResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryListScopesRpc = Rpc.make(WS_METHODS.serverTelemetryListScopes, {
+  payload: TelemetryScopeListInput,
+  success: TelemetryScopeListResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryCreateScopeRpc = Rpc.make(WS_METHODS.serverTelemetryCreateScope, {
+  payload: TelemetryScopeCreateInput,
+  success: TelemetryScopeSummary,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryScopeReportRpc = Rpc.make(WS_METHODS.serverTelemetryScopeReport, {
+  payload: TelemetryScopeGetInput,
+  success: TelemetryScopeReportResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryExportAtelRpc = Rpc.make(WS_METHODS.serverTelemetryExportAtel, {
+  payload: TelemetryExportAtelInput,
+  success: TelemetryExportAtelResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryExportAtelLocalRpc = Rpc.make(WS_METHODS.serverTelemetryExportAtelLocal, {
+  payload: TelemetryExportAtelLocalInput,
+  success: TelemetryExportAtelLocalResult,
+  error: TelemetryRpcFailure,
 });
 
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
@@ -3585,6 +3781,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsGlobalRulesSyncTargetsRpc,
   WsGlobalRulesUpdatePreferencesRpc,
   WsGlobalRulesRestoreBackupRpc,
+  WsHooksWorkflowsGetSnapshotRpc,
+  WsHooksWorkflowsUpsertHookRpc,
+  WsHooksWorkflowsDeleteHookRpc,
+  WsHooksWorkflowsToggleAntigravityGroupRpc,
+  WsHooksWorkflowsReadWorkflowRpc,
+  WsHooksWorkflowsSaveWorkflowRpc,
+  WsHooksWorkflowsDeleteWorkflowRpc,
   WsAiMemoryGetSnapshotRpc,
   WsAiMemoryUpdateConfigRpc,
   WsAiMemoryTestConnectionRpc,
@@ -3824,6 +4027,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
   WsSubscribeResourceTelemetryRpc,
+  WsServerTelemetryOverviewRpc,
+  WsServerTelemetrySearchActionsRpc,
+  WsServerTelemetryActionDetailRpc,
+  WsServerTelemetrySessionTimelineRpc,
+  WsServerTelemetryCostRpc,
+  WsServerTelemetryListScopesRpc,
+  WsServerTelemetryCreateScopeRpc,
+  WsServerTelemetryScopeReportRpc,
+  WsServerTelemetryExportAtelRpc,
+  WsServerTelemetryExportAtelLocalRpc,
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,
   WsOrchestrationV2GetNativeChildWorkRpc,
@@ -3847,4 +4060,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsEmailStatusRpc,
+  WsEmailConfigureRpc,
+  WsEmailTestRpc,
+  WsEmailDisconnectRpc,
 ).middleware(RpcScopeAuthorization);

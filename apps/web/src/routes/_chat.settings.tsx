@@ -152,6 +152,7 @@ function SettingsContentLayout() {
     pathname === "/settings/providers" ||
     pathname === "/settings/tools" ||
     pathname === "/settings/skills" ||
+    pathname === "/settings/hooks" ||
     pathname === "/settings/vault" ||
     pathname === "/settings/project-policy" ||
     pathname === "/settings/global-rules" ||
@@ -202,6 +203,7 @@ function SettingsRouteLayout() {
         pathname === "/settings/secrets" ||
         pathname === "/settings/tools" ||
         pathname === "/settings/skills" ||
+        pathname === "/settings/hooks" ||
         pathname === "/settings/vault" ||
         pathname === "/settings/project-policy" ||
         pathname === "/settings/global-rules" ||

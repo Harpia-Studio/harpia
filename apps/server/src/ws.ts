@@ -1,6 +1,7 @@
 import {
   AgentToolsListError,
   GitCommandError,
+  HooksWorkflowsError,
   OrchestrationDispatchCommandError,
   WakaTimeError,
 } from "@harpia/contracts";
@@ -27,12 +28,18 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ProjectPolicyService from "./policy/ProjectPolicyService.ts";
 import * as GlobalRulesService from "./rules/GlobalRulesService.ts";
-import { CollabRpcError } from "@harpia/contracts";
+import { CollabRpcError, EmailRpcError } from "@harpia/contracts";
+import * as HooksWorkflowsService from "./hooks/HooksWorkflowsService.ts";
 import * as CollabClientService from "./collab/CollabClientService.ts";
+import * as EmailService from "./email/EmailService.ts";
 import * as CollabHostService from "./collab/CollabHostService.ts";
 import * as AiMemoryService from "./memory/AiMemoryService.ts";
 import { buildContextualDbDiagram } from "./studio/ContextualDbService.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
+import * as TelemetryCostEngine from "./telemetry/TelemetryCostEngine.ts";
+import * as TelemetryExportService from "./telemetry/TelemetryExportService.ts";
+import * as TelemetryQueryService from "./telemetry/TelemetryQueryService.ts";
+import * as TelemetryScopeService from "./telemetry/TelemetryScopeService.ts";
 import * as WakaTimeService from "./wakatime/WakaTimeService.ts";
 
 import * as DateTime from "effect/DateTime";
@@ -118,6 +125,9 @@ import {
   ProjectPolicyError,
   GlobalRulesError,
   AiMemoryError,
+  TelemetryRpcError,
+  type TelemetryScopeSummary,
+  type TelemetryOutcomeRecord,
   ProviderUploadFeedbackError,
   ProviderSetupError,
   RelayClientInstallFailedError,
@@ -271,7 +281,7 @@ import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
-import { issueAssetUrl } from "./assets/AssetAccess.ts";
+import { issueAssetUrl, issueTelemetryExportAssetUrl } from "./assets/AssetAccess.ts";
 import {
   attachmentRelativePath,
   chatAttachmentStableKey,
@@ -1236,7 +1246,15 @@ type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
-const COLLAB_WS_RPC_PREFIXES = ["collab", "studio", "policy", "vault", "git"] as const;
+const COLLAB_WS_RPC_PREFIXES = [
+  "collab",
+  "studio",
+  "email",
+  "hooksWorkflows",
+  "policy",
+  "vault",
+  "git",
+] as const;
 type CollabWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof COLLAB_WS_RPC_PREFIXES)[number]}.${string}` }
@@ -2256,6 +2274,22 @@ export const layerWsRpc = (
               }),
           ),
         );
+      const hooksWorkflowsOption = yield* Effect.serviceOption(
+        HooksWorkflowsService.HooksWorkflowsService,
+      );
+      const requireHooksWorkflows = () =>
+        Effect.fromOption(hooksWorkflowsOption).pipe(
+          Effect.tapError((cause) =>
+            Effect.logDebug("HooksWorkflowsService is not provided", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new HooksWorkflowsError({
+                code: "storage_error",
+                detail: "Hooks and workflows service is not available on this server.",
+              }),
+          ),
+        );
       const aiMemoryOption = yield* Effect.serviceOption(AiMemoryService.AiMemoryService);
       const requireAiMemory = () =>
         Effect.fromOption(aiMemoryOption).pipe(
@@ -2295,6 +2329,18 @@ export const layerWsRpc = (
         eff: Effect.Effect<A, E>,
       ): Effect.Effect<A, CollabRpcError> =>
         eff.pipe(Effect.mapError((err) => new CollabRpcError({ message: err.message })));
+      const emailOption = yield* Effect.serviceOption(EmailService.EmailService);
+      const requireEmail = () =>
+        Effect.fromOption(emailOption).pipe(
+          Effect.tapError((cause) => Effect.logDebug("EmailService is not provided", { cause })),
+          Effect.mapError(
+            () => new EmailRpcError({ message: "Email service is not available on this server." }),
+          ),
+        );
+      const mapEmailErr = <A, E extends { readonly message: string }>(
+        eff: Effect.Effect<A, E>,
+      ): Effect.Effect<A, EmailRpcError> =>
+        eff.pipe(Effect.mapError((err) => new EmailRpcError({ message: err.message })));
       const requireWakaTime = () =>
         Effect.fromOption(wakatimeOption).pipe(
           Effect.tapError((cause) => Effect.logDebug("WakaTimeService is not provided", { cause })),
@@ -2335,6 +2381,117 @@ export const layerWsRpc = (
       const secretCheck = yield* SecretCheck.SecretCheck;
       const optionalVaultService = yield* Effect.serviceOption(VaultService.VaultService);
       const optionalSealedAudit = yield* Effect.serviceOption(SealedAuditService);
+      const optionalTelemetryQuery = yield* Effect.serviceOption(
+        TelemetryQueryService.TelemetryQueryService,
+      );
+      const optionalTelemetryCost = yield* Effect.serviceOption(
+        TelemetryCostEngine.TelemetryCostEngine,
+      );
+      const optionalTelemetryScopes = yield* Effect.serviceOption(
+        TelemetryScopeService.TelemetryScopeService,
+      );
+      const optionalTelemetryExport = yield* Effect.serviceOption(
+        TelemetryExportService.TelemetryExportService,
+      );
+      const mapTelemetryError = (error: { readonly code: string; readonly detail: string }) => {
+        switch (error.code) {
+          case "not_found":
+          case "scope_not_found":
+            return new TelemetryRpcError({ code: "not_found", detail: error.detail });
+          case "invalid_name":
+          case "invalid_input":
+          case "invalid_pricing_catalog":
+          case "invalid_output_path":
+            return new TelemetryRpcError({ code: "invalid_input", detail: error.detail });
+          case "duplicate_name":
+            return new TelemetryRpcError({ code: "duplicate_name", detail: error.detail });
+          case "conflicting_outcome":
+            return new TelemetryRpcError({ code: "conflicting_outcome", detail: error.detail });
+          case "file_exists":
+            return new TelemetryRpcError({ code: "file_exists", detail: error.detail });
+          case "export_failed":
+            return new TelemetryRpcError({ code: "export_failed", detail: error.detail });
+          default:
+            return new TelemetryRpcError({ code: "storage_error", detail: error.detail });
+        }
+      };
+      const toTelemetryOutcomeRecord = (
+        outcome: TelemetryCostEngine.TelemetryOutcomeInput,
+      ): TelemetryOutcomeRecord => ({
+        outcomeId: outcome.outcomeId,
+        outcomeKind: outcome.outcomeKind,
+        acceptedStatus: outcome.acceptedStatus,
+        threadId: outcome.threadId,
+        externalRef: outcome.externalRef ?? null,
+      });
+      const toTelemetryScopeSummary = (
+        scope: TelemetryScopeService.TelemetryScopeRecord,
+      ): TelemetryScopeSummary => ({
+        id: scope.id,
+        name: scope.name,
+        description: scope.description,
+        sessionIds: scope.sessionIds,
+        throughSequence: scope.throughSequence,
+        accountingVersion: scope.accountingVersion,
+        pricingHash: scope.pricingHash,
+        pricingAt: scope.pricingAt,
+        outcomesHash: scope.outcomesHash,
+        manifestSha256: scope.manifestSha256,
+        createdAt: scope.createdAt,
+        outcomes: scope.outcomes.map(toTelemetryOutcomeRecord),
+      });
+      const withTelemetryQuery = <A>(
+        run: (
+          service: TelemetryQueryService.TelemetryQueryServiceShape,
+        ) => Effect.Effect<A, TelemetryQueryService.TelemetryQueryError>,
+      ): Effect.Effect<A, TelemetryRpcError> =>
+        Option.isSome(optionalTelemetryQuery)
+          ? run(optionalTelemetryQuery.value).pipe(Effect.mapError(mapTelemetryError))
+          : Effect.fail(
+              new TelemetryRpcError({
+                code: "unavailable",
+                detail: "Telemetry query service is not initialized on this server.",
+              }),
+            );
+      const withTelemetryCost = <A>(
+        run: (
+          service: TelemetryCostEngine.TelemetryCostEngineShape,
+        ) => Effect.Effect<A, TelemetryCostEngine.TelemetryCostError>,
+      ): Effect.Effect<A, TelemetryRpcError> =>
+        Option.isSome(optionalTelemetryCost)
+          ? run(optionalTelemetryCost.value).pipe(Effect.mapError(mapTelemetryError))
+          : Effect.fail(
+              new TelemetryRpcError({
+                code: "unavailable",
+                detail: "Telemetry cost engine is not initialized on this server.",
+              }),
+            );
+      const withTelemetryScopes = <A>(
+        run: (
+          service: TelemetryScopeService.TelemetryScopeServiceShape,
+        ) => Effect.Effect<A, TelemetryScopeService.TelemetryScopeError>,
+      ): Effect.Effect<A, TelemetryRpcError> =>
+        Option.isSome(optionalTelemetryScopes)
+          ? run(optionalTelemetryScopes.value).pipe(Effect.mapError(mapTelemetryError))
+          : Effect.fail(
+              new TelemetryRpcError({
+                code: "unavailable",
+                detail: "Telemetry scope service is not initialized on this server.",
+              }),
+            );
+      const withTelemetryExport = <A>(
+        run: (
+          service: TelemetryExportService.TelemetryExportServiceShape,
+        ) => Effect.Effect<A, TelemetryExportService.TelemetryExportError>,
+      ): Effect.Effect<A, TelemetryRpcError> =>
+        Option.isSome(optionalTelemetryExport)
+          ? run(optionalTelemetryExport.value).pipe(Effect.mapError(mapTelemetryError))
+          : Effect.fail(
+              new TelemetryRpcError({
+                code: "unavailable",
+                detail: "Telemetry export service is not initialized on this server.",
+              }),
+            );
       const withVaultService = <A>(
         run: (vault: VaultService.VaultService["Service"]) => Effect.Effect<A, VaultOperationError>,
       ): Effect.Effect<A, VaultOperationError> =>
@@ -3980,6 +4137,74 @@ export const layerWsRpc = (
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
+        [WS_METHODS.serverTelemetryOverview]: (input) =>
+          withTelemetryQuery((service) => service.overview(input)),
+        [WS_METHODS.serverTelemetrySearchActions]: (input) =>
+          withTelemetryQuery((service) => service.searchActions(input)),
+        [WS_METHODS.serverTelemetryActionDetail]: (input) =>
+          withTelemetryQuery((service) => service.getActionDetail(input)),
+        [WS_METHODS.serverTelemetrySessionTimeline]: (input) =>
+          withTelemetryQuery((service) => service.getSessionTimeline(input)),
+        [WS_METHODS.serverTelemetryCost]: (input) =>
+          withTelemetryCost((service) => service.computeCost(input)),
+        [WS_METHODS.serverTelemetryListScopes]: (input) =>
+          withTelemetryScopes((service) =>
+            service.listScopes(input).pipe(
+              Effect.map((result) => ({
+                scopes: result.scopes.map(toTelemetryScopeSummary),
+                nextCursor: result.nextCursor,
+              })),
+            ),
+          ),
+        [WS_METHODS.serverTelemetryCreateScope]: (input) =>
+          withTelemetryScopes((service) =>
+            service.createScope(input).pipe(Effect.map(toTelemetryScopeSummary)),
+          ),
+        [WS_METHODS.serverTelemetryScopeReport]: (input) =>
+          withTelemetryScopes((service) =>
+            service
+              .getScopeReport(input.nameOrId, {
+                groupBy: input.groupBy,
+                basis: input.basis,
+              })
+              .pipe(
+                Effect.map((result) => ({
+                  scope: toTelemetryScopeSummary(result.scope),
+                  report: {
+                    ...result.report,
+                    outcomes: result.report.outcomes.map(toTelemetryOutcomeRecord),
+                  },
+                })),
+              ),
+          ),
+        [WS_METHODS.serverTelemetryExportAtel]: (input) =>
+          withTelemetryExport((service) => service.exportToStagedFile(input)).pipe(
+            Effect.flatMap((staged) =>
+              issueTelemetryExportAssetUrl({
+                exportId: staged.exportId,
+                fileName: staged.filename,
+              }).pipe(
+                Effect.map((signed) => ({
+                  relativeUrl: signed.relativeUrl,
+                  expiresAt: signed.expiresAt,
+                  filename: staged.filename,
+                  sha256: staged.sha256,
+                  byteLength: staged.byteLength,
+                  counts: staged.counts,
+                })),
+                Effect.mapError(
+                  (cause) =>
+                    new TelemetryRpcError({
+                      code: "export_failed",
+                      detail: "Failed to sign telemetry export download URL.",
+                      cause,
+                    }),
+                ),
+              ),
+            ),
+          ),
+        [WS_METHODS.serverTelemetryExportAtelLocal]: (input) =>
+          withTelemetryExport((service) => service.exportToLocalFile(input)),
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -5031,6 +5256,22 @@ export const layerWsRpc = (
           Effect.flatMap(requireGlobalRules(), (service) => service.updatePreferences(input)),
         [WS_METHODS.globalRulesRestoreBackup]: (input) =>
           Effect.flatMap(requireGlobalRules(), (service) => service.restoreBackup(input)),
+        [WS_METHODS.hooksWorkflowsGetSnapshot]: () =>
+          Effect.flatMap(requireHooksWorkflows(), (service) => service.getSnapshot()),
+        [WS_METHODS.hooksWorkflowsUpsertHook]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (service) => service.upsertHook(input)),
+        [WS_METHODS.hooksWorkflowsDeleteHook]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (service) => service.deleteHook(input)),
+        [WS_METHODS.hooksWorkflowsToggleAntigravityGroup]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (service) =>
+            service.toggleAntigravityGroup(input),
+          ),
+        [WS_METHODS.hooksWorkflowsReadWorkflow]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (service) => service.readWorkflow(input)),
+        [WS_METHODS.hooksWorkflowsSaveWorkflow]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (service) => service.saveWorkflow(input)),
+        [WS_METHODS.hooksWorkflowsDeleteWorkflow]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (service) => service.deleteWorkflow(input)),
         [WS_METHODS.aiMemoryGetSnapshot]: () =>
           Effect.flatMap(requireAiMemory(), (service) => service.getSnapshot()),
         [WS_METHODS.aiMemoryUpdateConfig]: (input) =>
@@ -5053,6 +5294,14 @@ export const layerWsRpc = (
           Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.connect(input))),
         [WS_METHODS.collabDisconnect]: () =>
           Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.disconnect())),
+        [WS_METHODS.emailStatus]: () =>
+          Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.status())),
+        [WS_METHODS.emailConfigure]: (input) =>
+          Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.configure(input))),
+        [WS_METHODS.emailTest]: (input) =>
+          Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.test(input))),
+        [WS_METHODS.emailDisconnect]: () =>
+          Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.disconnect())),
         [WS_METHODS.collabListMembers]: () =>
           Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.listMembers())),
         [WS_METHODS.collabCreateInvite]: Effect.fn("Ws.collabCreateInvite")(function* (input) {
@@ -5208,9 +5457,13 @@ export const layer = Layer.unwrap(
       ProjectPolicyService.ProjectPolicyService,
     );
     const globalRulesOption = yield* Effect.serviceOption(GlobalRulesService.GlobalRulesService);
+    const hooksWorkflowsOption = yield* Effect.serviceOption(
+      HooksWorkflowsService.HooksWorkflowsService,
+    );
     const aiMemoryOption = yield* Effect.serviceOption(AiMemoryService.AiMemoryService);
     const wakatimeOption = yield* Effect.serviceOption(WakaTimeService.WakaTimeService);
     const collabOption = yield* Effect.serviceOption(CollabClientService.CollabClientService);
+    const emailOption = yield* Effect.serviceOption(EmailService.EmailService);
     const collabHostOption = yield* Effect.serviceOption(CollabHostService.CollabHostService);
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
@@ -5345,14 +5598,29 @@ export const layer = Layer.unwrap(
                   Option.isSome(globalRulesOption)
                     ? Layer.succeed(GlobalRulesService.GlobalRulesService, globalRulesOption.value)
                     : Layer.empty,
+                  Option.isSome(hooksWorkflowsOption)
+                    ? Layer.succeed(
+                        HooksWorkflowsService.HooksWorkflowsService,
+                        hooksWorkflowsOption.value,
+                      )
+                    : Layer.empty,
                   Option.isSome(aiMemoryOption)
                     ? Layer.succeed(AiMemoryService.AiMemoryService, aiMemoryOption.value)
+                    : Layer.empty,
+                  Option.isSome(hooksWorkflowsOption)
+                    ? Layer.succeed(
+                        HooksWorkflowsService.HooksWorkflowsService,
+                        hooksWorkflowsOption.value,
+                      )
                     : Layer.empty,
                   Option.isSome(wakatimeOption)
                     ? Layer.succeed(WakaTimeService.WakaTimeService, wakatimeOption.value)
                     : Layer.empty,
                   Option.isSome(collabOption)
                     ? Layer.succeed(CollabClientService.CollabClientService, collabOption.value)
+                    : Layer.empty,
+                  Option.isSome(emailOption)
+                    ? Layer.succeed(EmailService.EmailService, emailOption.value)
                     : Layer.empty,
                   Option.isSome(collabHostOption)
                     ? Layer.succeed(CollabHostService.CollabHostService, collabHostOption.value)

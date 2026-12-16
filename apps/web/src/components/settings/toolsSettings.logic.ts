@@ -263,13 +263,17 @@ export function formatAgentSourcesDetail(sources: ReadonlyArray<AgentMcpServerSo
   return lines.join("\n");
 }
 
-export type BuiltinMcpOverlapId = "linear" | "github";
+export type BuiltinMcpOverlapId = "linear" | "github" | "email";
 
-export interface BuiltinMcpOverlap {
-  readonly id: BuiltinMcpOverlapId;
-  readonly to: "/settings/source-control";
-  readonly hash?: string;
-}
+export type BuiltinMcpOverlap =
+  | {
+      readonly id: "linear" | "github";
+      readonly to: "/settings/source-control";
+      readonly hash?: string;
+    }
+  | {
+      readonly id: "email";
+    };
 
 function parseUrlParts(value: string): { readonly host: string; readonly pathname: string } | null {
   try {
@@ -324,6 +328,20 @@ export function detectBuiltinMcpOverlap(
 
   if (isGithub) {
     return { id: "github", to: "/settings/source-control" };
+  }
+
+  const isEmail =
+    /^(?:gmail|email|imap|mail)(?:[-_\s]mcp(?:[-_\s]server)?)?(?:-\d+)?$|^mcp[-_\s](?:gmail|email|imap)(?:-\d+)?$/.test(
+      normalizedName,
+    ) ||
+    host === "gmailmcp.googleapis.com" ||
+    host === "gmail.mcp.claude.com" ||
+    /(?:gmail[-_]mcp|mcp[-_]gmail|imap[-_]mcp|mcp[-_]imap|@gongrzhe\/server-gmail-autoauth-mcp|gmailmcp\.googleapis\.com)/.test(
+      commandLine,
+    );
+
+  if (isEmail) {
+    return { id: "email" };
   }
 
   return null;

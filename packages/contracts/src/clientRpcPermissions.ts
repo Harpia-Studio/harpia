@@ -3,6 +3,7 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -47,6 +48,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   [WS_METHODS.wakatimeUpdateConfig]: AuthProvidersManageScope,
   [WS_METHODS.wakatimeTestConnection]: AuthProvidersManageScope,
+  [WS_METHODS.emailConfigure]: AuthProvidersManageScope,
+  [WS_METHODS.emailTest]: AuthProvidersManageScope,
+  [WS_METHODS.emailDisconnect]: AuthProvidersManageScope,
+  // Hooks and agent workflows write executable commands or Python scripts on the host.
+  [WS_METHODS.hooksWorkflowsUpsertHook]: AuthTerminalOperateScope,
+  [WS_METHODS.hooksWorkflowsDeleteHook]: AuthTerminalOperateScope,
+  [WS_METHODS.hooksWorkflowsToggleAntigravityGroup]: AuthTerminalOperateScope,
+  [WS_METHODS.hooksWorkflowsSaveWorkflow]: AuthTerminalOperateScope,
+  [WS_METHODS.hooksWorkflowsDeleteWorkflow]: AuthTerminalOperateScope,
   [WS_METHODS.wakatimeRecordHeartbeat]: AuthOrchestrationOperateScope,
   [WS_METHODS.wakatimeFlushQueue]: AuthOrchestrationOperateScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
@@ -183,6 +193,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.collabSetVerdict]: AuthOrchestrationOperateScope,
   [WS_METHODS.collabHostStart]: AuthProvidersManageScope,
   [WS_METHODS.collabHostStop]: AuthProvidersManageScope,
+  // Creating a frozen telemetry scope writes persistent scope state; local export writes to disk.
+  [WS_METHODS.serverTelemetryCreateScope]: AuthSettingsWriteScope,
+  [WS_METHODS.serverTelemetryExportAtelLocal]: AuthFilesystemWriteScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
@@ -266,6 +279,15 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.pluginsToggleSkill
   ) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (
+    method === WS_METHODS.hooksWorkflowsUpsertHook ||
+    method === WS_METHODS.hooksWorkflowsDeleteHook ||
+    method === WS_METHODS.hooksWorkflowsToggleAntigravityGroup ||
+    method === WS_METHODS.hooksWorkflowsSaveWorkflow ||
+    method === WS_METHODS.hooksWorkflowsDeleteWorkflow
+  ) {
+    return [AuthSettingsWriteScope, AuthProvidersManageScope, AuthTerminalOperateScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]

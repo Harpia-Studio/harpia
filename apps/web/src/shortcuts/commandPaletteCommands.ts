@@ -16,6 +16,10 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
+import {
+  isUsageShortcutBlockedTarget,
+  type UsageTelemetryTab,
+} from "../components/usage/usageShortcuts";
 
 function consume(event: KeyboardEvent): void {
   event.preventDefault();
@@ -49,6 +53,19 @@ export function installCommandPaletteCommands(
   options: Pick<CommandScopeOptions, "keybindings"> = {},
 ): () => void {
   const readRouteTarget = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+
+  const openUsageTab =
+    (tab: UsageTelemetryTab): CommandHandler =>
+    (event) => {
+      const hasModifier = event.metaKey || event.ctrlKey || event.altKey;
+      if (!hasModifier && isUsageShortcutBlockedTarget(event.target)) {
+        return false;
+      }
+      consume(event);
+      if (event.repeat) return;
+      dispatchCommandPalette({ _tag: "SetOpen", open: false });
+      void router.navigate({ to: "/usage", search: { tab } as never });
+    };
 
   // A child search (files, contents) goes back to the palette on Escape before
   // its own widgets or the dialog can treat the key as a close.
@@ -112,6 +129,10 @@ export function installCommandPaletteCommands(
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
         void router.navigate({ to: "/usage" });
       },
+      "usage.actions": openUsageTab("actions"),
+      "usage.sessions": openUsageTab("sessions"),
+      "usage.scopes": openUsageTab("scopes"),
+      "usage.analyst": openUsageTab("scopes"),
       "commandPalette.toggle": toggleOverlay("commandPalette.toggle"),
       "filePicker.toggle": toggleOverlay("filePicker.toggle"),
       "projectSearch.toggle": toggleOverlay("projectSearch.toggle"),

@@ -6,6 +6,15 @@ import type {
 } from "@harpia/contracts";
 
 import type { UsageRecord, UsageSpeed } from "@harpia/provider-core/server/usage";
+import {
+  DEFAULT_TELEMETRY_PRICING_CATALOG,
+  UNPRICEABLE_MODELS,
+  bareModelName,
+  normalizeRateKey,
+  stripVariantSuffix,
+  toLiteLlmRateDocument,
+  type TelemetryPricingCatalog,
+} from "../telemetry/TelemetryPricing.ts";
 
 export interface TokenRates {
   readonly inputCostPerToken: number;
@@ -269,35 +278,23 @@ function ratesAt(
   return tier?.[speed] ?? rate[speed] ?? tier ?? rate;
 }
 
-function normalizeRateKey(model: string): string {
-  return model.trim().toLowerCase();
-}
-
-function bareModelName(key: string): string {
-  const slash = key.lastIndexOf("/");
-  return slash === -1 ? key : key.slice(slash + 1);
-}
-
 // Only Bedrock's base ID gives a bare alias; its regional (us., eu.) and GovCloud IDs carry markups.
 function bedrockBaseModelName(key: string): string {
   return key.startsWith("anthropic.") ? key.slice("anthropic.".length) : key;
 }
 
-// Price Claude's bracketed context variants at the base tier, the only name the rate table knows.
-function stripVariantSuffix(key: string): string {
-  const bracket = key.indexOf("[");
-  return bracket === -1 ? key : key.slice(0, bracket);
+/**
+ * Builds a RateTable from the shared versioned telemetry pricing catalog so external
+ * transcript pricing and telemetry cost accounting stay aligned.
+ */
+export function createSharedCatalogRateTable(
+  catalog: TelemetryPricingCatalog = DEFAULT_TELEMETRY_PRICING_CATALOG,
+  pricingAt?: number,
+): RateTable {
+  return parseRateTable(toLiteLlmRateDocument(catalog, pricingAt));
 }
 
-// Synthetic messages are unbilled; bare family names are generation-ambiguous and remain unpriced.
-const UNPRICEABLE_MODELS = new Set([
-  "<synthetic>",
-  "synthetic",
-  "opus",
-  "sonnet",
-  "haiku",
-  "fable",
-]);
+export const DEFAULT_SHARED_RATE_TABLE: RateTable = createSharedCatalogRateTable();
 
 // Immutable tables permit caching rates across twice-per-record pricing lookups.
 const resolvedRates = new WeakMap<RateTable, Map<string, ModelRate | null>>();

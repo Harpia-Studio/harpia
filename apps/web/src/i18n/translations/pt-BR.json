@@ -1616,6 +1616,86 @@
       }
     ]
   ],
+  "18fd58eb7fa4f6a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked agent hooks ", ["count"], " time"],
+        "other": ["Checked agent hooks ", ["count"], " times"]
+      }
+    ]
+  ],
+  "beb140f8eb96e37f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check agent hooks ", ["count"], " time"],
+        "other": ["Tried to check agent hooks ", ["count"], " times"]
+      }
+    ]
+  ],
+  "8789fc2f0a3c506b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated agent hooks ", ["count"], " time"],
+        "other": ["Updated agent hooks ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c10cb44bfd3d21a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update agent hooks ", ["count"], " time"],
+        "other": ["Tried to update agent hooks ", ["count"], " times"]
+      }
+    ]
+  ],
+  "f242dec3d90e9ee1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked agent workflows ", ["count"], " time"],
+        "other": ["Checked agent workflows ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7e7822c7a7039358": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check agent workflows ", ["count"], " time"],
+        "other": ["Tried to check agent workflows ", ["count"], " times"]
+      }
+    ]
+  ],
+  "967d98bfce30b4e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated agent workflows ", ["count"], " time"],
+        "other": ["Updated agent workflows ", ["count"], " times"]
+      }
+    ]
+  ],
+  "f074da3484eb5d94": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update agent workflows ", ["count"], " time"],
+        "other": ["Tried to update agent workflows ", ["count"], " times"]
+      }
+    ]
+  ],
   "e9b9f9db57cc859f": [
     [
       "count",
@@ -6161,6 +6241,10 @@
   "97c5edf5963a188d": "Listar servidores MCP",
   "eb9a5eca00ab1289": "Configurar um servidor MCP",
   "8c543c73a3b7c3f5": "Remover um servidor MCP",
+  "8de6e847d43d6d9e": "Read agent hooks",
+  "47b2966cd6b0be68": "Update agent hooks",
+  "bf1b9df92e4d8059": "Read agent workflows",
+  "f05d0e8a19ffd2a2": "Update an agent workflow",
   "5d0073f8f89c6872": "Iniciar uma thread de projeto",
   "4409a4deca3eda41": "Listar os projetos",
   "f9e808763f69d497": "Ler um projeto",
@@ -7038,11 +7122,16 @@
   "cfde4139eddd42c1": "Use Harpia in another app (MCP)",
   "c4a57796810f295b": "Abrir workflows",
   "cb786d50180baabf": "Abrir uso",
+  "8ee70a565ccfffa7": "Usage: Search Agent Actions",
+  "1df1893440b2064c": "Usage: Session Telemetry",
+  "d0489a0e43398621": "Usage: Telemetry Scopes & Export",
+  "394a589d068148ac": "Usage: Launch Harness Analyst",
   "43bf8f748f083289": "Focar a próxima área do workspace",
   "b67bb846c01caafa": "Focar a área anterior do workspace",
   "534ca1f3a56c84db": "Abrir configurações",
   "b9003f89850a9c07": "Open MCPs settings",
   "53db0ea345567bfe": "Open Plugins & Skills settings",
+  "0196802ce52d98e1": "Open Hooks & Workflows settings",
   "61baf378ec5ec79b": "Desafixar projeto",
   "518bcedca1107e81": "Fixar projeto",
   "48ac658eee08010e": "Configurações do projeto",
@@ -18012,6 +18101,69 @@
   "a0115a6c72e4a254": "As sessões são cobradas na conta Expo do projeto. \"Do projeto da thread\" lê extra.eas.projectId da configuração do app do projeto.",
   "0e195fc3051aab63": "O Expo Simulators exige uma conta Expo paga. Uma sessão dura até 115 minutos e para antes quando fica inativa pelos minutos de inatividade, então os minutos de inatividade devem ser menores que os minutos de sessão.",
   "51871067d54921fa": "Salvar reinicia este host e encerra as sessões em execução.",
+  "d31228d4fc7f1fb6": "Connection test failed",
+  "ca58e2f95d2fbb43": "Couldn't connect Email",
+  "7c91004de657c05e": "Email connected",
+  "865c963a3a54d678": "Agents can now read, draft, and send emails.",
+  "6132d55f92bccce6": "Agents can now read emails and create drafts (sending disabled).",
+  "1cd9c75825de5469": "Couldn't disconnect Email",
+  "52af97045e9dc72d": "Email disconnected",
+  "f27262fb2b5a1759": "Jane Doe",
+  "4a6d2894bf07e92e": "Leave blank to keep stored password",
+  "c5fccda9878605c3": "16-character App Password",
+  "a03614c073da440e": "Defaults to email address",
+  "76d7f0433c28024a": "[Gmail]/Drafts",
+  "82927d7fbb3a7960": "Built-in Email (IMAP & SMTP)",
+  "0f3a6840df4a5b9c": "Connect directly from this machine using IMAP and SMTP. Credentials stay in Harpia's local secret store with no external OAuth broker.",
+  "e3eecd572b0f10bb": "Email provider",
+  "6e7b3e6cc75833cd": "Open app password settings",
+  "fc89bf0e1baeb927": "Email address",
+  "a160f0bb94289654": "Sender name (optional)",
+  "91d845435bf60805": "App Password",
+  "6ce28ece9a56e4de": "Agent send permission",
+  "d918c7d1c50df62f": "Read & Drafts only (Recommended)",
+  "363d99c69ee081a9": "Read, Drafts & Send",
+  "54514b6829806afd": "Agents can search, read, and save drafts to your Drafts folder, but email_send_message is hidden and blocked server-side.",
+  "a0b4160ba692c865": "Agents can send emails directly via SMTP in addition to reading and creating drafts.",
+  "9c9ca6f9a2e2ff72": "Advanced IMAP / SMTP settings",
+  "4c53521a48ef71c9": "Login username (optional)",
+  "dba62f655b626f91": "Drafts folder",
+  "59ffd2b21c3cef3a": "IMAP host",
+  "94f03d4b4073fd84": "IMAP port",
+  "4ba12f644757590c": "IMAP security",
+  "b380508aed71be49": "TLS (993)",
+  "2cfe474093be1d56": "STARTTLS (143)",
+  "128e123743c69b54": "None (local only)",
+  "ae5f8d22ef5d49be": "SMTP host",
+  "c34ad01d54f124d4": "SMTP port",
+  "700931a367428082": "SMTP security",
+  "aae56c096f3dc773": "TLS (465)",
+  "4868aaaab7daaa7c": "STARTTLS (587)",
+  "21b9a144ec326235": "IMAP & SMTP verified",
+  "544f1709b020639b": "Connection failed",
+  "f830c818741a0925": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " mailboxes · Drafts:",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "81b0e541d792a2e9": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " mailboxes"
+  ],
+  "62e04897127d98ad": "Disconnecting...",
+  "a0a4357ab2ca560d": "Testing...",
+  "32db31f0dc62bec8": "Connecting...",
+  "220c0191700b8055": "Save & connect",
   "36e52cafc2686202": "Conecte-se a este ambiente para alterar o ícone.",
   "3668294eefc55e68": "Sua sessão neste ambiente não pode alterar as configurações.",
   "9296fad97c2a6585": "detectado",
@@ -22417,6 +22569,10 @@
   "c86cbdf8889a91b9": "Configure",
   "34acbf19a185065c": "GitHub, GitLab & Azure DevOps",
   "bdba2ccd5a56197c": "Native pull request, CI log, review, and issue tools loaded on demand.",
+  "a58ae3bf7dbcf359": "Email (Gmail, IMAP & SMTP)",
+  "ec596e06f1738dc1": "Send enabled",
+  "c273e9c733f1c069": "Drafts only",
+  "94a51c29a93d99cf": "6 native tools to search, read, draft, and send emails via Gmail, iCloud, Fastmail, Outlook, Yahoo, or custom IMAP/SMTP.",
   "73a1f741dd79bf77": "Harpia Collab",
   "b9b8f8529e1f0c22": "Publish UI Studio and database diagram revisions for team review.",
   "b8895c0b32b682be": "Browser, Devices & Studio",
@@ -22424,6 +22580,7 @@
   "e69e34d4f44d4136": "Integrado",
   "5891faa70e2a86d9": "Built-in available",
   "ea3419926bc450de": "Harpia includes native Linear tools on demand. No external MCP needed.",
+  "7f5c6a4145e71429": "Harpia includes native Email tools on demand. No external Gmail MCP needed.",
   "790be769187e86b4": "Harpia includes native GitHub pull request and CI tools on demand.",
   "0242cc5c1c90b35e": "Configure built-in",
   "885c3f0f158e54e3": "Monoespaçada do sistema",
@@ -22774,6 +22931,7 @@
   "769bbf449ffebcad": "Collab",
   "c1d65ff684515b18": "Tarefas agendadas",
   "70d4fb874b7a6bfd": "Plugins & Skills",
+  "da220d42ca6ebb05": "Hooks & Workflows",
   "d539069ef50b4453": "Controle de versão e issues",
   "e3c934558953f8ae": "Compartilhamento e acesso",
   "cb42df13dee0dc91": "Segredos",
@@ -22953,6 +23111,9 @@
   "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuração",
   "c99a80ac41376647": "plugins skills github plugin repositories marketplace install sync update enable disable",
   "cdec6281c69a0159": "individual skills custom skill markdown SKILL.md prompts commands",
+  "8c3961195051c7e8": "hooks lifecycle pretooluse posttooluse preinvocation postinvocation userpromptsubmit stop sessionstart antigravity claude guard",
+  "f92db61a53a061d9": "Agent workflows",
+  "3dd6ce74b582f538": "workflows python run_workflow scripts review-3x automation ~/.agents/workflows",
   "5e87f4e66aec6b14": "akita ai memory wiki knowledge persistent context cli http endpoint token",
   "8a6fa93a971e7495": "Project memory links",
   "fb8185064a9b8dc5": "ai-memory.toml auto-link git remote multi-root workspace project slug",
@@ -23810,6 +23971,98 @@
   "642b2fc0473884a4": "Lê o histórico de conversas e o login para consultar no Google seus limites.",
   "d9ca5b1cbe33f256": "Asks Grok Build for your account's usage, using the API key you gave Harpia.",
   "dd05e52097323d6a": "Lê o histórico de sessões.",
+  "37a1420db429f2cf": "Action detail",
+  "359ba545c57e988e": ["exit ", ["code"]],
+  "0dd4b5b2410a3b40": [["count"], " redacted"],
+  "b845b1aca5400071": "No input payload recorded.",
+  "c4576670a546c663": [["shown"], "/", ["total"], " B"],
+  "f3c1a842aafa7bc6": "No output payload recorded.",
+  "1ec2416ab81485c8": "Search tool names, inputs, outputs…",
+  "a29ac69676cd6cda": "Search actions",
+  "8a30e32580d24c38": "Filter tool name…",
+  "1e60e58c6e4a89b9": "Filter by tool name",
+  "ba0fa25616159a3b": "Filter by status",
+  "d6aea0c65ecc78f6": "All statuses",
+  "a5e6127d3d019c61": "FTS5",
+  "98a578893bc7769c": "LIKE",
+  "c15e9b16e0b1a746": [["count"], " stages"],
+  "99089729423d1477": "Agent telemetry is not available on this server",
+  "33b9ddd323945903": [
+    "The connected server for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " does not expose the telemetry RPC methods yet (METHOD_NOT_FOUND). Update the server to inspect actions, session timelines, and frozen scopes."
+  ],
+  "e1c8e1b8a821f679": "The connected server does not expose the telemetry RPC methods yet (METHOD_NOT_FOUND). Update the server to inspect actions, session timelines, and frozen scopes.",
+  "7838d0b2e60de9b1": "Loading scrubbed action payload and stage timeline.",
+  "84d95f07873c1cfa": "Could not load action detail",
+  "a825a08cf9f9e8ed": "Action ID",
+  "b418501fdcfbb8ec": "Session / Thread",
+  "82f70a50364b9d1d": "Timeline",
+  "eaec50b0e4f01ce9": "Sequences",
+  "6a8597d98146ed91": "Run / Turn",
+  "6c6643c6168f29fb": "Correlated stages",
+  "25971e402fcc1858": "Input",
+  "541ee9f0c01e3883": "Truncated",
+  "220042f54da0d24a": "Connect an environment to inspect agent actions.",
+  "ed940f94b8be9c6b": "Could not search actions",
+  "64db213db73fc6dc": "No actions matched the current filters.",
+  "b18ddcdea5477466": "Tool",
+  "204167c06dc9fb6e": "Status",
+  "8951fc74cc2eb122": "Session",
+  "0038c1446c05d86c": "Exit",
+  "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "59e2cb8caa77614c": [
+    "Contado uma vez entre ambientes que compartilham um diretório de transcrições: ",
+    ["sources"]
+  ],
+  "5758f87ffa26c1a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ambiente"],
+        "other": [["count"], " ambientes"]
+      }
+    ]
+  ],
+  "05df841368f3c7ec": "Alguns ambientes não conseguiram informar o uso",
+  "d66fb5526257009b": "Verificando…",
+  "9e0cde6ba449c59f": "Pronto",
+  "cd31d4062208981f": "Todos os provedores",
+  "8a34e6f68c332c58": "Nenhum provedor",
+  "ad11c55af6f82c01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " provedor"],
+        "other": [["count"], " provedores"]
+      }
+    ]
+  ],
+  "497fe85664b53076": "Telemetry environment",
+  "1c5c9c9f9ad34439": "Select environment",
+  "d87f14c8d9a1e099": "Overview",
+  "99a4c3e88fad5453": "Limites",
+  "a9346ae6fb2973e6": "Sessions",
+  "129ec60ded602890": "Scopes",
+  "5261e23d30fab800": "Atualizar limites",
+  "956bbf714c7aa12a": "Atualizar uso",
+  "225623f13fda46a2": "Refresh telemetry",
+  "40093c0b46900f0d": "Trilha de navegação do uso",
+  "5adbe01453656c71": "Período de uso",
+  "8751a5e7387b6e20": "Métrica de uso",
+  "34b8934d4ec92f35": "Usage sections",
+  "873ae13250e5bc5c": "Todos os ambientes",
+  "e051bdc6c63a0b4b": "Nenhum ambiente conectado.",
+  "b11af3f3da3d494e": "Os totais são parciais enquanto os ambientes selecionados são verificados.",
+  "8062808b87ce6032": "Preços dos modelos",
+  "cf5409d12fc3f53b": "Todos os provedores",
+  "45f839b86fa00e06": "No environments",
+  "19ace67a44293eba": "Uso",
   "7c9ec5cf59c9dbda": "Acima do ritmo: consumindo mais rápido do que a janela passa",
   "5c8b7faca2aff2b3": "No ritmo da janela",
   "3ea87db0d6b77043": "Abaixo do ritmo: sobra margem para o resto da janela",
@@ -23902,6 +24155,8 @@
   ],
   "d78d9b0ac437d80d": "Harpia cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "8bd6f07136317c8f": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
+  "d2da9b34a4ad54f6": "Conecte um ambiente para ver os limites.",
+  "748868c96e771b99": "Selecione um ambiente para ver os limites.",
   "d57eef71f53204b9": "Custo",
   "794c799ae95f95cd": "Sem preço",
   "f22f04439026c7a9": "Tokens",
@@ -23934,18 +24189,33 @@
       }
     }
   ],
-  "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
-  "8b0f4fd2fc72dc41": [["start"], " a ", ["end"]],
-  "40093c0b46900f0d": "Trilha de navegação do uso",
-  "5adbe01453656c71": "Período de uso",
-  "8751a5e7387b6e20": "Métrica de uso",
-  "5261e23d30fab800": "Atualizar limites",
-  "956bbf714c7aa12a": "Atualizar uso",
-  "d2da9b34a4ad54f6": "Conecte um ambiente para ver os limites.",
-  "7c77c69eb7aa0d05": "Conecte um ambiente para ver o uso.",
-  "748868c96e771b99": "Selecione um ambiente para ver os limites.",
-  "9f69134e21a5865e": "Selecione um ambiente para ver o uso.",
-  "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "54da531e93395cd3": "Agent telemetry",
+  "1db5eb33714b82bb": "Projector synced",
+  "2a1b730cdec91dab": ["Lagging by ", ["lag"]],
+  "78ed1ce7689add94": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " assumption"],
+        "other": [["count"], " assumptions"]
+      }
+    ]
+  ],
+  "9142c69ddf079258": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pricing issue"],
+        "other": [["count"], " pricing issues"]
+      }
+    ]
+  ],
+  "78a53b0e8c09faf3": [["completed"], " ok · ", ["failed"], " failed"],
+  "b760d39320796c34": [["accepted"], " accepted · ", ["total"], " total"],
+  "125a999952b2f4f2": [["priced"], "/", ["total"], " priced rows"],
+  "dcb4eac955fe50c0": [["scopes"], " frozen scopes · seq ", ["watermark"]],
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -23986,36 +24256,14 @@
   "867635f7b1a0258b": "Hora",
   "1a0bf0162853daed": "Dia",
   "0aa37dcd9bafb7d8": "Detalhamento do uso por tempo",
-  "59e2cb8caa77614c": [
-    "Contado uma vez entre ambientes que compartilham um diretório de transcrições: ",
-    ["sources"]
-  ],
-  "5758f87ffa26c1a3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ambiente"],
-        "other": [["count"], " ambientes"]
-      }
-    ]
-  ],
-  "05df841368f3c7ec": "Alguns ambientes não conseguiram informar o uso",
-  "d66fb5526257009b": "Verificando…",
-  "9e0cde6ba449c59f": "Pronto",
-  "cd31d4062208981f": "Todos os provedores",
-  "8a34e6f68c332c58": "Nenhum provedor",
-  "ad11c55af6f82c01": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " provedor"],
-        "other": [["count"], " provedores"]
-      }
-    ]
-  ],
-  "19ace67a44293eba": "Uso",
+  "94ee4f48ddda49e5": "Agent telemetry",
+  "1d25f5bd2f1b2fd7": "Clean coverage",
+  "83953e310f2a6d4a": "Inspect actions",
+  "2962ef443f907aa2": "Scopes",
+  "7567f968402e94ff": "Recorded actions",
+  "91e05e0cef9563e0": "Cost per outcome",
+  "f7ebe7f4c693ce42": "Ledger cost",
+  "8c0e64f9a6059071": "Sessions & scopes",
   "735721dc1728e03f": [
     "A estimativa da API exclui ",
     {
@@ -24034,11 +24282,10 @@
   "49c4cd88ca4d260a": "Nenhuma atividade nesta janela.",
   "0a492183a4c7bb3d": "Sem preço",
   "7853bd9e23f25bb6": "Total",
-  "873ae13250e5bc5c": "Todos os ambientes",
-  "e051bdc6c63a0b4b": "Nenhum ambiente conectado.",
-  "b11af3f3da3d494e": "Os totais são parciais enquanto os ambientes selecionados são verificados.",
-  "8062808b87ce6032": "Preços dos modelos",
-  "cf5409d12fc3f53b": "Todos os provedores",
+  "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
+  "8b0f4fd2fc72dc41": [["start"], " a ", ["end"]],
+  "7c77c69eb7aa0d05": "Conecte um ambiente para ver o uso.",
+  "9f69134e21a5865e": "Selecione um ambiente para ver o uso.",
   "624edfb10567d447": "Preços não carregados",
   "2614b8d802282577": "Acesso somente leitura",
   "2ffd304d8c1d42b1": "Informe o ID de um modelo.",
@@ -24088,6 +24335,66 @@
   "c11edf3b18611877": "Custo por hora, por provedor",
   "b29c533ced7a7884": "Tokens processados por dia, por provedor",
   "5785fd3d7b2b3e8d": "Custo por dia, por provedor",
+  "d23891255c28bbbb": "Scope name is required.",
+  "4d51b63fe219e88a": "Could not create scope.",
+  "c72d2abeeab3294e": ["Scope \"", ["name"], "\" frozen at sequence ", ["seq"]],
+  "c7e560bdc772cc05": "Could not export .atel file",
+  "5271cd9a9888bbd2": "Export failed.",
+  "deb061b9760b022a": ["Exported ", ["filename"]],
+  "0f5ffe53bff9d659": [["actions"], " actions · sha256 ", ["hash"]],
+  "b5b3caae7870bb25": "Frozen automatically for Harness Analyst session.",
+  "8425ba0113ad248a": "Could not freeze scope for Harness Analyst",
+  "c6a1b7169bbde864": "Scope creation failed.",
+  "d77609a2f89b7770": "Could not launch Harness Analyst",
+  "76d1351f15f3196a": "No project or scratch workspace is available on this environment.",
+  "74cb15929238670e": "Scope name (e.g. sprint-14-baseline)",
+  "d6e12c761ce844fe": "Scope name",
+  "6de795cb3b88402f": "Optional description",
+  "03d04686ceea0f0c": "Scope description",
+  "dd17b4e3aa7a444c": "Optional session IDs (comma-separated)",
+  "213f9231a692c1f5": "Session IDs filter",
+  "b6670e2004ed871c": "Connect an environment to manage frozen telemetry scopes.",
+  "fe11ac820ec011b9": "Immutable telemetry scopes",
+  "6f0f2a421a9cc98f": "Freeze a reproducible watermark over sessions and outcomes, export scrubbed .atel archives, or launch a grounded Harness Analyst chat.",
+  "b1286925da3cc1e3": "Exporting…",
+  "efea0234f2c60ea0": "Export .atel",
+  "858f5ddc044e95a1": "Launching…",
+  "8eb357b436e32469": "Harness Analyst",
+  "a4fb6271a655f5c6": "Freeze new scope",
+  "c97ba5c693322378": "Collect thread PR and issue outcomes",
+  "6dbeed1e96b13719": "Freezing…",
+  "ef3f45467baa66c8": "Freeze scope",
+  "ae439589fa2893c0": "Saved scopes",
+  "66e0a717fae48b3c": "Could not list scopes",
+  "445b15b3995e0a79": "No frozen scopes yet. Create one above or click Harness Analyst to freeze now.",
+  "9179882f4811a1da": "Select a frozen scope to view its cost-per-outcome report.",
+  "d6beda79d8ce3b8d": "Could not load scope report",
+  "18c3b9a44c52fa36": "Total scope cost",
+  "c707d39ff15021fb": "Accepted outcomes",
+  "392b8fe4fe1515bd": "Watermark",
+  "ea9eda49056dfc02": "Outcomes",
+  "da8cccca8e30e7f7": "No pull request, issue, or custom outcomes recorded in this scope.",
+  "35dfd187a3f73c68": "Kind",
+  "86515ffae070e4e2": "Reference",
+  "08412ff14130cd96": "Recent sessions",
+  "2249270cb0ce4482": "Pick a session",
+  "1dac2a0e5f713e82": "Enter thread / session ID…",
+  "9592185ffc817196": "Session ID",
+  "5ed243567652951e": [["tools"], " distinct tools"],
+  "13e3611bb612d6cb": [["cached"], " cached"],
+  "5f57d0ff7d482d08": "Connect an environment to inspect session timelines.",
+  "5f6f945bcbdb9943": "Inspect",
+  "22c40868f1018d19": "Select a recent session or enter a thread ID to load its telemetry timeline.",
+  "4eef33d8b0829cc7": "Could not load session timeline",
+  "a40cae28c3cdcddd": "Session cost",
+  "8fd76fb760f07d7b": "Actions",
+  "1832cb061646b331": "Total duration",
+  "05799deb38ffbdc5": "Coverage",
+  "8561cf0c9b0651e1": "Pricing assumptions",
+  "21d4ca384b448273": "Pricing issues",
+  "56d9e3a76f1cadbd": "Correlated action stages",
+  "3386d457ae0aa8d9": "No actions recorded for this session.",
+  "65b7fe87ec8db803": "Seq",
   "5012753505e77a68": "Entrada",
   "28b61d66af6934a2": "Leitura de cache",
   "8a51da6d48b38844": "Gravação de cache",
@@ -24106,7 +24413,6 @@
   "ffcc98184d347eb2": ["Os mapeamentos de modelos não podem formar um ciclo em ", ["target"], "."],
   "bb73dd0d9c91a45a": "Atualize o servidor para mapear modelos",
   "00933e00ea3ba26b": "Não foi possível salvar. Tente novamente.",
-  "99a4c3e88fad5453": "Limites",
   "d62deebbf56a21aa": "Últimas 24 h",
   "31d67745f32ff01e": "7 dias",
   "034099202926ab1d": "30 dias",
@@ -24626,7 +24932,6 @@
   "f142e898eac317cc": "bug, frontend…",
   "d95bf7eb9d569ebc": "New Task",
   "822b55ddd4d24581": "Team / Repo",
-  "204167c06dc9fb6e": "Status",
   "e31552ed1f55344a": "Create Task",
   "54be3592ceac7c09": [
     [
@@ -24795,6 +25100,63 @@
   "fa037716d2514a8c": "Self-host on another machine",
   "374fd5549ae63e66": "Configures IP, port, auto-restart, and boot persistence (systemd, launchd, Docker).",
   "ecb50b9c7a1145e0": "Generate Invite",
+  "8e5649c08dbe0a61": "Enter a valid lifecycle event name (letters, digits, hyphens, underscores).",
+  "67e06dcf6ae81517": "Enter a valid group name (letters, digits, dots, hyphens, underscores).",
+  "14a4b99e8125286c": "Timeout must be a number between 1 and 3600 seconds.",
+  "14474da8220b4498": "Edit lifecycle hook",
+  "685733ed8ed6bab8": "Add lifecycle hook",
+  "fe95ae468eea3e3d": "Saved to ~/.gemini/config/hooks.json under its named hook group.",
+  "058fc8b46e21ad30": "Saved under hooks in ~/.claude/settings.json without altering other settings.",
+  "26db0d5be13f2b82": "Harness",
+  "89a6cb00425aa550": "Antigravity",
+  "4c04a4d24e2ad838": "Claude Code",
+  "acc0f06fc5017171": "e.g. gardening",
+  "848176b45e23362a": "Lifecycle event",
+  "c6091004945e68da": "Timeout (seconds, optional)",
+  "bfd540aac442c596": "Tool matcher regex",
+  "07e69766241be6b6": "edit_file|write_file",
+  "e84b502c9424a1ef": "Write|Edit",
+  "91394b4c9b8673bf": "node /path/to/hook.mjs --harness antigravity",
+  "717d7416662201ce": "node",
+  "0cbdf4bf0973f6e0": "Arguments (optional, one per line)",
+  "e2641d22bb72c8be": "On failure (optional)",
+  "a023b7e87f9e68fc": "Condition (if, optional)",
+  "ea1653ea434f6f5d": "Add hook",
+  "08a883ec8cbb278b": "Hook updated",
+  "c9cd1396319fe5c7": "Hook added",
+  "567c90fa20c56aae": "Hook removed",
+  "fd688794b269841b": "Hook group enabled",
+  "89ce79f66bc6cf27": "Hook group disabled",
+  "e38c6e2c2d147741": "Workflow saved",
+  "e12061b492922e21": "Workflow removed",
+  "71e686f8d8d40334": "Manage AI lifecycle hooks and reusable Python agent workflows.",
+  "730ad93daf52a148": "Hooks",
+  "9761a7e659ae0748": "New workflow",
+  "cc61c0e08d01bcfe": "All",
+  "2a94cf61303c053c": "All events",
+  "18f8e405e8ed845d": "Search hooks or commands",
+  "63c6a3a0af5d2b14": "Show system hooks",
+  "b097d1c3018f0d65": "Antigravity hooks.json could not be parsed. Fix syntax errors before editing.",
+  "cf12729801a574c5": "Claude settings.json could not be parsed. Fix syntax errors before editing.",
+  "f49e73647ee9bb93": "No Antigravity hooks match the current filter.",
+  "6d9e35f578d63286": "User",
+  "a99fc482d1ce0615": ["Toggle ", ["name"]],
+  "ff0d71a51165c51c": "No Claude Code hooks match the current filter.",
+  "75803b72fcb4c734": "Reusable Python workflow scripts run via run_workflow.",
+  "ac080006a53ad034": "No workflows found in ~/.agents/workflows yet.",
+  "be53fcb88a74fd09": "Edit",
+  "559b9c2584333c37": "View",
+  "3a3eda807846117c": "Remove?",
+  "795f6b613f378165": "Remove",
+  "4ed6345d446fe77b": "Modify managed system hook?",
+  "009a4c0da1af3482": "This hook is managed by Orca, Harpia, or ai-memory. Changing, disabling, or deleting it may break status tracking, file protection, or memory capture.",
+  "3e4a69701ba1701b": "Proceed anyway",
+  "0b2876768c4f6bea": "Filename must end with .py and use only letters, digits, dots, hyphens, or underscores.",
+  "d42a72f957e074ae": "New agent workflow",
+  "4b047b21d3d05bfa": "Reusable Python workflow script stored in ~/.agents/workflows/.",
+  "2cee0b88f6c00ce7": "Filename (.py)",
+  "4c9194ffd10e72f5": "Workflow script",
+  "9e1c87eaae8a9614": "Save workflow",
   "6a15bbff2a74c0ec": ".ai-memory.toml",
   "e895d3f06de7265f": "Git remote",
   "98b28d934fd1a647": "Folder",
@@ -25163,7 +25525,6 @@
   "e05bfb22213ea0e2": "Variable name",
   "90ca68ec5000e888": "New value (leave blank to keep current)",
   "a60434fe035b9eb1": "Secret value",
-  "35dfd187a3f73c68": "Kind",
   "ea091acc90c17528": "Env variable",
   "dedd17a68f1cf902": "CLI credential",
   "bd4b3727d6fe7bc3": "Sudo",

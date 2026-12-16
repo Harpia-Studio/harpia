@@ -36,6 +36,7 @@ export type SettingsPath =
   | "/settings/providers"
   | "/settings/tools"
   | "/settings/skills"
+  | "/settings/hooks"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -129,6 +130,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("MCPs"),
   "/settings/skills": msg("Plugins & Skills"),
+  "/settings/hooks": msg("Hooks & Workflows"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -186,6 +188,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/providers",
       "/settings/tools",
       "/settings/skills",
+      "/settings/hooks",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -1411,6 +1414,28 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "hooks",
+    title: msg("Hooks & Workflows"),
+    to: "/settings/hooks",
+    targetId: "hooks",
+    scope: "environment",
+    searchTerms: [
+      msg(
+        "hooks lifecycle pretooluse posttooluse preinvocation postinvocation userpromptsubmit stop sessionstart antigravity claude guard",
+      ),
+    ],
+  },
+  {
+    id: "agent-workflows",
+    title: msg("Agent workflows"),
+    to: "/settings/hooks",
+    targetId: "agent-workflows",
+    scope: "environment",
+    searchTerms: [
+      msg("workflows python run_workflow scripts review-3x automation ~/.agents/workflows"),
+    ],
+  },
+  {
     id: "ai-memory",
     title: msg("AI Memory (Akita)"),
     to: "/settings/ai-memory",
@@ -1971,6 +1996,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
   "/settings/skills": null,
+  "/settings/hooks": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,

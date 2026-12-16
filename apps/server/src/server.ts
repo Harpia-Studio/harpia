@@ -83,6 +83,13 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as DelegatedTaskAnalytics from "./telemetry/DelegatedTaskAnalytics.ts";
 import * as ProviderUsageAnalytics from "./telemetry/ProviderUsageAnalytics.ts";
+import * as TelemetryCostEngine from "./telemetry/TelemetryCostEngine.ts";
+import * as TelemetryExportService from "./telemetry/TelemetryExportService.ts";
+import * as TelemetryProjector from "./telemetry/TelemetryProjector.ts";
+import * as TelemetryQueryService from "./telemetry/TelemetryQueryService.ts";
+import * as TelemetryScopeService from "./telemetry/TelemetryScopeService.ts";
+import * as TelemetryScrubber from "./telemetry/TelemetryScrubber.ts";
+import * as EventStoreV2 from "./orchestration-v2/EventStore.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
 import * as EventNdjsonLogger from "./provider/EventNdjsonLogger.ts";
@@ -157,7 +164,9 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectPolicyService from "./policy/ProjectPolicyService.ts";
 import * as PeerMessagingGuard from "./mcp/PeerMessagingGuard.ts";
 import * as GlobalRulesService from "./rules/GlobalRulesService.ts";
+import * as HooksWorkflowsService from "./hooks/HooksWorkflowsService.ts";
 import * as CollabClientService from "./collab/CollabClientService.ts";
+import * as EmailService from "./email/EmailService.ts";
 import * as CollabHostService from "./collab/CollabHostService.ts";
 import * as AiMemoryService from "./memory/AiMemoryService.ts";
 import * as WakaTimeActivityWorker from "./wakatime/WakaTimeActivityWorker.ts";
@@ -808,6 +817,18 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerTelemetryProjector = TelemetryProjector.layer.pipe(
+  Layer.provide(EventStoreV2.layerFromOrchestrationEventStore),
+);
+const layerTelemetryBase = Layer.mergeAll(layerTelemetryProjector, TelemetryCostEngine.layer);
+const layerTelemetryScope = TelemetryScopeService.layer.pipe(
+  Layer.provideMerge(layerTelemetryBase),
+);
+const layerTelemetryServices = Layer.mergeAll(
+  TelemetryQueryService.layer.pipe(Layer.provide(layerTelemetryBase)),
+  TelemetryExportService.layer.pipe(Layer.provide(layerTelemetryScope)),
+).pipe(Layer.provideMerge(layerTelemetryScope));
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -824,6 +845,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerThreadPullRequestWorker,
   KeepAwake.layer,
   DelegatedTaskAnalytics.layer,
+  layerTelemetryServices,
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -898,7 +920,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     ),
     Layer.provideMerge(SecretCheck.layer),
     Layer.provideMerge(SecretResolver.layer),
-    Layer.provideMerge(VaultService.layer),
+    Layer.provideMerge(TelemetryScrubber.layer.pipe(Layer.provideMerge(VaultService.layer))),
     Layer.provideMerge(Layer.mergeAll(ProjectPolicyService.layer, PeerMessagingGuard.layer)),
     Layer.provideMerge(SealedAuditService.layer),
     Layer.provideMerge(KeyringService.layer),
@@ -994,10 +1016,12 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // Layers memoize by reference, so this is the same policy the settings layer reads.
   Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(ManagedPolicy.layer))),
   Layer.provideMerge(GlobalRulesService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+  Layer.provideMerge(HooksWorkflowsService.layer),
   Layer.provideMerge(AiMemoryService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(
-    Layer.merge(
+    Layer.mergeAll(
       CollabClientService.CollabClientServiceLive.pipe(Layer.provide(ServerSecretStore.layer)),
+      EmailService.layer.pipe(Layer.provide(ServerSecretStore.layer)),
       CollabHostService.CollabHostService.layer,
     ),
   ),

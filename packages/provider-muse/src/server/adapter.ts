@@ -1567,19 +1567,27 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             if (result.turnId !== turn.nativeId) break;
             if (result.usage) {
               const usage = result.usage;
+              const activeModel = (session.model ?? turn.input.modelSelection.model).trim();
+              const cachedInputTokens = Math.min(
+                usage.inputTokens,
+                usage.cacheReadTokens ?? usage.cachedTokens,
+              );
+              const cacheCreationTokens =
+                usage.cacheWriteTokens === undefined
+                  ? undefined
+                  : Math.min(usage.inputTokens - cachedInputTokens, usage.cacheWriteTokens);
               turn.providerTurn = {
                 ...turn.providerTurn,
                 turnTokenUsage: {
                   usageScope: "main_agent",
-                  usageStatus: "complete",
+                  usageStatus: result.terminal === "completed" ? "complete" : "partial",
                   hasSubagents: [...turn.items.values()].some((item) => item.kind === "subagent"),
-                  inputTokens: turn.providerTurn.turnTokenUsage?.inputTokens ?? usage.inputTokens,
+                  inputTokens: usage.inputTokens,
                   outputTokens: usage.outputTokens,
-                  cachedInputTokens: usage.cacheReadTokens ?? usage.cachedTokens,
-                  reasoningTokens: usage.reasoningTokens,
-                  ...(usage.cacheWriteTokens === undefined
-                    ? {}
-                    : { cacheCreationTokens: usage.cacheWriteTokens }),
+                  cachedInputTokens,
+                  reasoningTokens: Math.min(usage.outputTokens, usage.reasoningTokens),
+                  ...(cacheCreationTokens === undefined ? {} : { cacheCreationTokens }),
+                  ...(activeModel.length > 0 ? { models: [activeModel] } : {}),
                 },
               };
             }
@@ -1612,6 +1620,16 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             yield* settleRetries(turn, "completed");
             const previous = turn.providerTurn.turnTokenUsage;
             const contextUsage = thread?.contextUsage;
+            const activeModel = (session.model ?? turn.input.modelSelection.model).trim();
+            const stepInputTokens = usage.usage.inputTokens;
+            const stepCachedInputTokens = Math.min(
+              stepInputTokens,
+              usage.usage.cacheReadTokens ?? usage.usage.cachedTokens,
+            );
+            const stepCacheCreationTokens =
+              usage.usage.cacheWriteTokens === undefined
+                ? undefined
+                : Math.min(stepInputTokens - stepCachedInputTokens, usage.usage.cacheWriteTokens);
             turn.providerTurn = {
               ...turn.providerTurn,
               ...(contextUsage
@@ -1619,10 +1637,13 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                     tokenUsage: {
                       ...turn.providerTurn.tokenUsage,
                       usedTokens: contextUsage.usedTokens,
-                      inputTokens: usage.usage.inputTokens,
+                      inputTokens: stepInputTokens,
                       outputTokens: usage.usage.outputTokens,
-                      cachedInputTokens: usage.usage.cacheReadTokens ?? usage.usage.cachedTokens,
-                      reasoningOutputTokens: usage.usage.reasoningTokens,
+                      cachedInputTokens: stepCachedInputTokens,
+                      reasoningOutputTokens: Math.min(
+                        usage.usage.outputTokens,
+                        usage.usage.reasoningTokens,
+                      ),
                       updatedAt: DateTime.formatIso(yield* DateTime.now),
                     },
                   }
@@ -1631,19 +1652,20 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 usageScope: "main_agent",
                 usageStatus: "partial",
                 hasSubagents: [...turn.items.values()].some((item) => item.kind === "subagent"),
-                inputTokens: (previous?.inputTokens ?? 0) + usage.promptTokens,
+                inputTokens: (previous?.inputTokens ?? 0) + stepInputTokens,
                 outputTokens: (previous?.outputTokens ?? 0) + usage.usage.outputTokens,
-                cachedInputTokens:
-                  (previous?.cachedInputTokens ?? 0) +
-                  (usage.usage.cacheReadTokens ?? usage.usage.cachedTokens),
-                ...(usage.usage.cacheWriteTokens === undefined &&
+                cachedInputTokens: (previous?.cachedInputTokens ?? 0) + stepCachedInputTokens,
+                ...(stepCacheCreationTokens === undefined &&
                 previous?.cacheCreationTokens === undefined
                   ? {}
                   : {
                       cacheCreationTokens:
-                        (previous?.cacheCreationTokens ?? 0) + (usage.usage.cacheWriteTokens ?? 0),
+                        (previous?.cacheCreationTokens ?? 0) + (stepCacheCreationTokens ?? 0),
                     }),
-                reasoningTokens: (previous?.reasoningTokens ?? 0) + usage.usage.reasoningTokens,
+                reasoningTokens:
+                  (previous?.reasoningTokens ?? 0) +
+                  Math.min(usage.usage.outputTokens, usage.usage.reasoningTokens),
+                ...(activeModel.length > 0 ? { models: [activeModel] } : {}),
               },
             };
             yield* emit({

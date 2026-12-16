@@ -4521,6 +4521,15 @@
   "1b5bc8f1067541c6": "Sin precio",
   "ed0cb4855d8883bf": "de los registros, excluidos del coste",
   "9a72bddd0bfab649": "Totales",
+  "3494257d47dd6824": ["Agent telemetry · ", ["environment"]],
+  "54da531e93395cd3": "Agent telemetry",
+  "da24c340ec7118ea": "Recorded actions",
+  "78a53b0e8c09faf3": [["completed"], " ok · ", ["failed"], " failed"],
+  "04a304a36c0d05ac": "Cost per outcome",
+  "b760d39320796c34": [["accepted"], " accepted · ", ["total"], " total"],
+  "0185a1a886f15bd0": "Ledger cost",
+  "125a999952b2f4f2": [["priced"], "/", ["total"], " priced rows"],
+  "e14bfef6a44db6ec": "Frozen scopes",
   "e08a6f51e72ab50f": "Coste",
   "79eeb28b12199fd3": "Por tipo",
   "5012753505e77a68": "Entrada",
@@ -6494,6 +6503,86 @@
       {
         "one": ["Intentó revisar los servidores MCP ", ["count"], " vez"],
         "other": ["Intentó revisar los servidores MCP ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "18fd58eb7fa4f6a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked agent hooks ", ["count"], " time"],
+        "other": ["Checked agent hooks ", ["count"], " times"]
+      }
+    ]
+  ],
+  "beb140f8eb96e37f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check agent hooks ", ["count"], " time"],
+        "other": ["Tried to check agent hooks ", ["count"], " times"]
+      }
+    ]
+  ],
+  "8789fc2f0a3c506b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated agent hooks ", ["count"], " time"],
+        "other": ["Updated agent hooks ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c10cb44bfd3d21a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update agent hooks ", ["count"], " time"],
+        "other": ["Tried to update agent hooks ", ["count"], " times"]
+      }
+    ]
+  ],
+  "f242dec3d90e9ee1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked agent workflows ", ["count"], " time"],
+        "other": ["Checked agent workflows ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7e7822c7a7039358": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check agent workflows ", ["count"], " time"],
+        "other": ["Tried to check agent workflows ", ["count"], " times"]
+      }
+    ]
+  ],
+  "967d98bfce30b4e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated agent workflows ", ["count"], " time"],
+        "other": ["Updated agent workflows ", ["count"], " times"]
+      }
+    ]
+  ],
+  "f074da3484eb5d94": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update agent workflows ", ["count"], " time"],
+        "other": ["Tried to update agent workflows ", ["count"], " times"]
       }
     ]
   ],
@@ -10961,6 +11050,10 @@
   "97c5edf5963a188d": "Listar servidores MCP",
   "eb9a5eca00ab1289": "Configurar un servidor MCP",
   "8c543c73a3b7c3f5": "Quitar un servidor MCP",
+  "8de6e847d43d6d9e": "Read agent hooks",
+  "47b2966cd6b0be68": "Update agent hooks",
+  "bf1b9df92e4d8059": "Read agent workflows",
+  "f05d0e8a19ffd2a2": "Update an agent workflow",
   "5d0073f8f89c6872": "Abrir un hilo de proyecto",
   "4409a4deca3eda41": "Listar proyectos",
   "f9e808763f69d497": "Leer un proyecto",

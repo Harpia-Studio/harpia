@@ -2142,6 +2142,22 @@ describe("PiAdapterV2", () => {
         inputTokens: 50_668,
         cachedInputTokens: 40_101,
       });
+      assert.deepInclude(completed.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        hasSubagents: false,
+        inputTokens: 50_668,
+        outputTokens: 123,
+        cachedInputTokens: 40_101,
+        cacheCreationTokens: 10_561,
+      });
+      const updatedThread = harness.eventsOf("provider_thread.updated").at(-1)?.providerThread;
+      assert.deepInclude(updatedThread?.contextUsage, {
+        usedTokens: 50_791,
+        maxTokens: 1_000_000,
+        inputTokens: 50_668,
+        cachedInputTokens: 40_101,
+      });
     }),
   );
 

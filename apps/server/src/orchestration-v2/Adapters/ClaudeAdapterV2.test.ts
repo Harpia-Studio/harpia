@@ -89,6 +89,7 @@ import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import { StudioToolkit } from "../../mcp/toolkits/studio/tools.ts";
 import { CollabToolkit } from "../../mcp/toolkits/collab/tools.ts";
+import { EmailToolkit } from "../../mcp/toolkits/email/tools.ts";
 import { IssuesToolkit } from "../../mcp/toolkits/issues/tools.ts";
 import { LinearToolkit } from "../../mcp/toolkits/linear/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
@@ -762,6 +763,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(StudioToolkit.tools),
       ...Object.values(CollabToolkit.tools),
+      ...Object.values(EmailToolkit.tools),
       ...Object.values(IssuesToolkit.tools),
       ...Object.values(LinearToolkit.tools),
       ...Object.values(MessageToolkit.tools),

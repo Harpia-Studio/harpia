@@ -26,6 +26,8 @@ import {
   type ProviderInstanceId,
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
+  type ThreadTokenUsageSnapshot,
+  type TurnTokenUsage,
 } from "@harpia/contracts";
 import type { PiSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
@@ -404,6 +406,8 @@ interface ActivePiTurn {
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
+  lastMessageCacheCreationTokens: number | undefined;
+  sawSubagent: boolean;
   settleProbeGeneration: number;
   /** An extension may start compaction immediately after Pi emits agent_settled. */
   settleWhenIdle: boolean;
@@ -1159,6 +1163,64 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
+      const toContextUsageSnapshot = (
+        usage: OrchestrationV2ProviderTurnTokenUsage,
+      ): ThreadTokenUsageSnapshot => ({
+        usedTokens: usage.usedTokens,
+        ...(typeof usage.maxTokens === "number" && usage.maxTokens > 0
+          ? { maxTokens: usage.maxTokens }
+          : {}),
+        ...(usage.inputTokens === undefined ? {} : { inputTokens: usage.inputTokens }),
+        ...(usage.cachedInputTokens === undefined
+          ? {}
+          : { cachedInputTokens: usage.cachedInputTokens }),
+        ...(usage.outputTokens === undefined ? {} : { outputTokens: usage.outputTokens }),
+        ...(usage.reasoningOutputTokens === undefined
+          ? {}
+          : { reasoningOutputTokens: usage.reasoningOutputTokens }),
+      });
+
+      const piTurnTokenUsage = (
+        turn: ActivePiTurn,
+        tokenUsage: OrchestrationV2ProviderTurnTokenUsage | undefined,
+        status: OrchestrationV2ProviderTurn["status"],
+      ): TurnTokenUsage => {
+        const inputTokens = tokenUsage?.inputTokens ?? turn.lastMessageUsage?.inputTokens;
+        const outputTokens = tokenUsage?.outputTokens ?? turn.lastMessageUsage?.outputTokens;
+        const cachedInputTokens =
+          tokenUsage?.cachedInputTokens ?? turn.lastMessageUsage?.cachedInputTokens;
+        const cacheCreationTokens = turn.lastMessageCacheCreationTokens;
+        const model = (turn.reportedModel ?? turn.turnInput.modelSelection.model).trim();
+        const models = model.length > 0 ? { models: [model] } : {};
+        if (inputTokens === undefined || outputTokens === undefined) {
+          return {
+            usageScope: "main_agent",
+            usageStatus: "unavailable",
+            hasSubagents: turn.sawSubagent,
+            ...models,
+          };
+        }
+        return {
+          usageScope: "main_agent",
+          usageStatus: status === "completed" ? "complete" : "partial",
+          hasSubagents: turn.sawSubagent,
+          inputTokens,
+          outputTokens,
+          ...(cachedInputTokens === undefined
+            ? {}
+            : { cachedInputTokens: Math.min(cachedInputTokens, inputTokens) }),
+          ...(cacheCreationTokens === undefined
+            ? {}
+            : {
+                cacheCreationTokens: Math.min(
+                  cacheCreationTokens,
+                  inputTokens - Math.min(cachedInputTokens ?? 0, inputTokens),
+                ),
+              }),
+          ...models,
+        };
+      };
+
       /**
        * Pi attaches the current message's cumulative usage to every streaming update (0.84.2+).
        */
@@ -1168,6 +1230,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const usedTokens = nonNegativeInteger(usage, "totalTokens");
           if (usedTokens !== undefined && usedTokens > 0) {
             turn.lastMessageUsage = piMessageTokenUsage(usage);
+            turn.lastMessageCacheCreationTokens = nonNegativeInteger(usage, "cacheWrite");
           }
           if (
             usedTokens === undefined ||
@@ -1180,18 +1243,24 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
           turn.lastLiveUsedTokens = usedTokens;
           const updatedAt = yield* DateTime.now;
+          const liveTokenUsage: OrchestrationV2ProviderTurnTokenUsage = {
+            usedTokens,
+            maxTokens: contextWindow,
+            ...turn.lastMessageUsage,
+            updatedAt: DateTime.formatIso(updatedAt),
+          };
+          if (threadState !== null) {
+            yield* updateProviderThread(threadState, {
+              contextUsage: toContextUsageSnapshot(liveTokenUsage),
+            });
+          }
           yield* emit({
             type: "provider_turn.updated",
             driver: PI_PROVIDER,
             threadId: turn.turnInput.threadId,
             providerTurn: {
               ...turn.providerTurn,
-              tokenUsage: {
-                usedTokens,
-                maxTokens: contextWindow,
-                ...turn.lastMessageUsage,
-                updatedAt: DateTime.formatIso(updatedAt),
-              },
+              tokenUsage: liveTokenUsage,
             },
           });
         });
@@ -1613,6 +1682,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           },
         });
         if (toolName === "subagent") {
+          turn.sawSubagent = true;
           yield* emitSubagentTasks(turn, toolCallId, resultRecord, completed);
           if (completed) {
             yield* closeOpenSubagentTasks(turn, toolCallId, status, isError ? outputText : "");
@@ -2279,6 +2349,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           turn.stopTreeRefs !== undefined ? turn.stopTreeRefs : yield* captureTurnTreeRefs();
         const tokenUsage = readUsage ? yield* readTokenUsage(turn, completedAt) : undefined;
         const failure = interrupted ? null : (turn.rejectedPromptFailure ?? turn.failure);
+        const terminalStatus = interrupted
+          ? "interrupted"
+          : failure !== null
+            ? "failed"
+            : "completed";
         yield* emit({
           type: "provider_turn.updated",
           driver: PI_PROVIDER,
@@ -2291,9 +2366,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ...(state.providerThread.nativeThreadRef === null
               ? {}
               : { nativeThreadRef: state.providerThread.nativeThreadRef }),
-            status: interrupted ? "interrupted" : failure !== null ? "failed" : "completed",
+            status: terminalStatus,
             completedAt,
             ...(tokenUsage === undefined ? {} : { tokenUsage }),
+            turnTokenUsage: piTurnTokenUsage(turn, tokenUsage, terminalStatus),
             ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
           },
         });
@@ -2301,6 +2377,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           state,
           {
             status: "idle",
+            ...(tokenUsage === undefined
+              ? {}
+              : { contextUsage: toContextUsageSnapshot(tokenUsage) }),
             ...(treeRefs === null
               ? {}
               : {
@@ -4113,6 +4192,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               latestCompactionAfterTokens: null,
               lastLiveUsedTokens: null,
               lastMessageUsage: undefined,
+              lastMessageCacheCreationTokens: undefined,
+              sawSubagent: false,
               settleProbeGeneration: 0,
               settleWhenIdle: false,
               compactionCancelled: false,

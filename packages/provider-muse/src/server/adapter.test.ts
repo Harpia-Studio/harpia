@@ -1130,4 +1130,71 @@ describe("MuseAdapterV2", () => {
       ]);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
+
+  it.effect("aligns turnTokenUsage inputTokens with usage.inputTokens and populates models", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake, "Check usage");
+
+      const seenBeforeStep = new Set(harness.eventsOf("provider_turn.updated"));
+      yield* fake.emit("session/tokenUsage", {
+        turnId: nativeId,
+        promptTokens: 999,
+        usage: {
+          inputTokens: 120,
+          outputTokens: 45,
+          cachedTokens: 30,
+          cacheReadTokens: 30,
+          cacheWriteTokens: 20,
+          reasoningTokens: 10,
+        },
+      });
+      const stepUpdate = yield* awaitNext(
+        harness,
+        "provider_turn.updated",
+        seenBeforeStep,
+        (event) => event.providerTurn.turnTokenUsage?.usageStatus === "partial",
+      );
+      assert.deepStrictEqual(stepUpdate.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "partial",
+        hasSubagents: false,
+        inputTokens: 120,
+        outputTokens: 45,
+        cachedInputTokens: 30,
+        cacheCreationTokens: 20,
+        reasoningTokens: 10,
+        models: [MODEL],
+      });
+
+      yield* fake.emit("turn/completed", {
+        turnId: nativeId,
+        terminal: "completed",
+        usage: {
+          inputTokens: 240,
+          outputTokens: 80,
+          cachedTokens: 60,
+          cacheReadTokens: 60,
+          cacheWriteTokens: 25,
+          reasoningTokens: 15,
+        },
+      });
+      yield* turn.awaitTerminal();
+      const completed = harness
+        .eventsOf("provider_turn.updated")
+        .find((event) => event.providerTurn.status === "completed");
+      assert.deepStrictEqual(completed?.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        hasSubagents: false,
+        inputTokens: 240,
+        outputTokens: 80,
+        cachedInputTokens: 60,
+        cacheCreationTokens: 25,
+        reasoningTokens: 15,
+        models: [MODEL],
+      });
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
 });
