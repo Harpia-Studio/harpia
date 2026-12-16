@@ -18,10 +18,6 @@ Orchestrate, isolate, review, and ship with multiple autonomous AI coding agents
 
 ---
 
-> **Unofficial Fork Notice:** Harpia is an independent, unofficial fork based on the MIT-licensed [T3 Code](https://github.com/pingdotgg/t3code) source code (`Copyright (c) 2026 T3 Tools Inc.`). Harpia is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. See [NOTICE](./NOTICE) and [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md).
-
----
-
 ## Overview
 
 **Harpia** is an open-source, cross-platform, local-first **Agent Development Environment (ADE)** for running multiple autonomous AI coding agents in parallel — including Claude Code, OpenAI Codex, Gemini / Antigravity, Cursor, Grok, OpenCode, Kiro, Pi, and Muse — with strong secret isolation, policy guardrails, multi-repo worktrees, persistent AI memory, universal context compaction, and remote/mobile control.
@@ -79,4 +75,4 @@ vp run dev:desktop
 
 ## License
 
-Harpia Studio is licensed under the **[Apache License 2.0](./LICENSE)**. Upstream T3 Code source code notices and MIT license terms are preserved in [NOTICE](./NOTICE) and [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md).
+Harpia Studio is licensed under the **[Apache License 2.0](./LICENSE)**. Third-party notices and licenses are listed in [NOTICE](./NOTICE) and [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md).

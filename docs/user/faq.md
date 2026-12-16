@@ -23,7 +23,7 @@ Nothing. You pay your own model/agent providers. Harpia Connect is free for up t
 
 ## Can I fork or redistribute Harpia?
 
-Yes, for the source code. The [MIT License](https://github.com/pingdotgg/harpia/blob/main/LICENSE) covers source code only—not T3 Code's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with T3 Tools, Inc. See [TRADEMARK.md](https://github.com/pingdotgg/harpia/blob/main/TRADEMARK.md).
+Yes, for the source code. The [Apache License 2.0](https://github.com/Harpia-Studio/harpia/blob/main/LICENSE) covers source code only—not Harpia Studio's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with Harpia Studio. See [TRADEMARK.md](https://github.com/Harpia-Studio/harpia/blob/main/TRADEMARK.md).
 
 ## Can I connect more than 3 machines with Harpia Connect?
 
