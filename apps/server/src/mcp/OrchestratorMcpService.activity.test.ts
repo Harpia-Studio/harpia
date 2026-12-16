@@ -1514,6 +1514,7 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
       status: "completed",
     }) as unknown as OrchestrationV2ThreadShell;
   const sends: Array<ThreadId> = [];
+  const listIncludeSubagents: Array<boolean> = [];
 
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
@@ -1525,7 +1526,13 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
           getRunCount: () => Effect.succeed(1),
-          listProjectThreads: () => Effect.succeed([...threads.keys()].map(shell)),
+          listProjectThreads: (input) => {
+            listIncludeSubagents.push(input.includeSubagents);
+            const ids = input.includeSubagents
+              ? [...threads.keys()]
+              : [parentThreadId, otherParentId];
+            return Effect.succeed(ids.map(shell));
+          },
           getShellSnapshot: () =>
             Effect.succeed({ threads: [...threads.keys()].map(shell) } as never),
           sendToThread: (input) => {
@@ -1556,7 +1563,13 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
 
   await Effect.gen(function* () {
     const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-    const listed = yield* service.listThreads(makeScope(), {});
+    const defaultListed = yield* service.listThreads(makeScope(), {});
+    expect(defaultListed.threads.map((item) => [item.threadId, item.readOnly])).toEqual([
+      [parentThreadId, undefined],
+      [otherParentId, undefined],
+    ]);
+    const listed = yield* service.listThreads(makeScope(), { includeSubagents: true });
+    expect(listIncludeSubagents).toEqual([false, true]);
     expect(listed.threads.map((item) => [item.threadId, item.readOnly])).toEqual([
       [parentThreadId, undefined],
       [otherParentId, undefined],
