@@ -4,14 +4,17 @@ import {
   AuthProvidersManageScope,
   type ChatAttachment,
   type OrchestrationV2Command,
+  ThreadId,
 } from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
+import * as PeerMessagingGuard from "../mcp/PeerMessagingGuard.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
@@ -290,49 +293,134 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     );
 });
 
+const resolveCallerHopDepth = (
+  threads: ThreadManagement.ThreadManagementServiceShape,
+  senderThreadId: ThreadId,
+): Effect.Effect<number> =>
+  threads.getThreadRecords(senderThreadId, ["runs"]).pipe(
+    Effect.map((records) => {
+      const active = ThreadManagement.latestActiveRun(records);
+      if (active !== undefined) return active.peerHopDepth ?? 0;
+      const latest = records.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
+      return latest?.peerHopDepth ?? 0;
+    }),
+    Effect.orElseSucceed(() => 0),
+  );
+
+const checkPeerMessageGuard = Effect.fn("ThreadMessageIntake.checkPeerMessageGuard")(
+  function* (input: {
+    readonly senderThreadId: ThreadId;
+    readonly targetThreadId: ThreadId;
+    readonly text: string;
+    readonly peerHopDepth?: number;
+  }) {
+    const guardOption = yield* Effect.serviceOption(PeerMessagingGuard.PeerMessagingGuard);
+    if (Option.isNone(guardOption)) return input.peerHopDepth;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const callerHopDepth = yield* resolveCallerHopDepth(threads, input.senderThreadId);
+    const checked = yield* guardOption.value.checkPeerSend({
+      senderThreadId: input.senderThreadId,
+      targetThreadId: input.targetThreadId,
+      text: input.text,
+      callerHopDepth,
+    });
+    return checked.nextHopDepth;
+  },
+);
+
 export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   input: ThreadManagement.ThreadManagementSendInput,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const guardSenderThreadId =
+    input.senderThreadId ??
+    (input.linkedSender
+      ? ThreadId.make(`${input.linkedSender.environmentId}:${input.linkedSender.threadId}`)
+      : undefined);
+  const peerHopDepth =
+    input.createdBy === "agent" && guardSenderThreadId !== undefined
+      ? yield* checkPeerMessageGuard({
+          senderThreadId: guardSenderThreadId,
+          targetThreadId: input.threadId,
+          text: input.text,
+          ...(input.peerHopDepth === undefined ? {} : { peerHopDepth: input.peerHopDepth }),
+        })
+      : input.peerHopDepth;
   const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
-  return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
-    Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
-    Effect.tapError((error) =>
-      dispatchWasNotAccepted(error)
-        ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-        : Effect.void,
-    ),
-  );
+  return yield* threads
+    .sendToThread({
+      ...input,
+      ...(peerHopDepth === undefined ? {} : { peerHopDepth }),
+      attachments: claimed.attachments,
+    })
+    .pipe(
+      Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
+      Effect.tapError((error) =>
+        dispatchWasNotAccepted(error)
+          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
+          : Effect.void,
+      ),
+    );
 });
 
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
   input: ThreadLaunch.ThreadLaunchInput,
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
-  yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
-  if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
-    return yield* launches.launch(input);
+  const guardSenderThreadId =
+    input.initialMessage?.senderThreadId ??
+    (input.initialMessage?.linkedSender
+      ? ThreadId.make(
+          `${input.initialMessage.linkedSender.environmentId}:${input.initialMessage.linkedSender.threadId}`,
+        )
+      : undefined);
+  const peerHopDepth =
+    input.createdBy === "agent" &&
+    input.initialMessage !== undefined &&
+    guardSenderThreadId !== undefined
+      ? yield* checkPeerMessageGuard({
+          senderThreadId: guardSenderThreadId,
+          targetThreadId: input.threadId ?? ThreadId.make(`launch:${input.projectId}`),
+          text: input.initialMessage.text,
+          ...(input.initialMessage.peerHopDepth === undefined
+            ? {}
+            : { peerHopDepth: input.initialMessage.peerHopDepth }),
+        })
+      : input.initialMessage?.peerHopDepth;
+  const guardedInput: ThreadLaunch.ThreadLaunchInput =
+    input.initialMessage === undefined || peerHopDepth === input.initialMessage.peerHopDepth
+      ? input
+      : {
+          ...input,
+          initialMessage: {
+            ...input.initialMessage,
+            ...(peerHopDepth === undefined ? {} : { peerHopDepth }),
+          },
+        };
+  yield* AttachmentClaims.validateAttachmentLimits(guardedInput.initialMessage?.attachments ?? []);
+  if (!guardedInput.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
+    return yield* launches.launch(guardedInput);
   }
-  if (input.threadId === undefined) {
+  if (guardedInput.threadId === undefined) {
     return yield* new AttachmentClaims.AttachmentClaimError({
       message: "Uploaded attachments need a thread id at launch.",
     });
   }
   const claimed = yield* AttachmentClaims.claimPendingAttachments({
-    threadId: input.threadId,
-    attachments: input.initialMessage.attachments,
+    threadId: guardedInput.threadId,
+    attachments: guardedInput.initialMessage.attachments,
   });
   return yield* launches
     .launch({
-      ...input,
+      ...guardedInput,
       initialMessage: {
-        ...input.initialMessage,
+        ...guardedInput.initialMessage,
         attachments: claimed.attachments,
-        ...(input.initialMessage.context
+        ...(guardedInput.initialMessage.context
           ? {
               context: remapComposerContextAttachments(
-                input.initialMessage.context,
-                input.initialMessage.attachments,
+                guardedInput.initialMessage.context,
+                guardedInput.initialMessage.attachments,
                 claimed.attachments,
               ),
             }

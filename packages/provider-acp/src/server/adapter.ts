@@ -281,6 +281,7 @@ export interface AcpAdapterV2RuntimeInput {
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
+  readonly agentCliShimDir?: string;
   readonly resumeSessionId?: string;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
@@ -1248,6 +1249,7 @@ interface AcpMcpContext {
   readonly acpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
+  readonly agentCliShimDir?: string;
   readonly endpoint?: string;
   readonly authorization?: string;
   /** Degrades `"deferred"` to `"deferred-proxy"` on stdio and MCP-over-ACP bridges. */
@@ -1414,12 +1416,16 @@ export function acpMcpContext(
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
     ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
+    ...(session.agentCliShimDir === undefined ? {} : { agentCliShimDir: session.agentCliShimDir }),
     processEnvironment: {
       // The thread id every process the agent starts inherits, so a tool run
       // from its shell can find its T3 thread. Claude and Codex sessions set
       // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
       // because this package cannot reach apps/server).
       HARPIA_THREAD_ID: session.threadId,
+      [McpProviderSession.AGENT_CLI_ENDPOINT_ENV]: session.endpoint,
+      [McpProviderSession.AGENT_CLI_TOKEN_ENV]:
+        session.agentCliAuthorizationHeader ?? session.authorizationHeader,
       T3_ACP_MCP_ENDPOINT: session.endpoint,
       T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
       T3_ACP_MCP_NODE: self.command,
@@ -2894,13 +2900,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           itemIdentityVersion = thread.nativeMetadata?.itemIdentityVersion;
         };
         const terminalEnvironmentBySessionId = new Map<string, NodeJS.ProcessEnv>();
+        const terminalShimDirBySessionId = new Map<string, string>();
         interface PendingTerminalEnvironment {
           readonly environment: NodeJS.ProcessEnv | undefined;
+          readonly shimDir: string | undefined;
           readonly claimUnknownSession: boolean;
           readonly sessionId: string | null;
         }
+        const initialMcpContext = yield* readMcpContext(input.threadId);
         let pendingTerminalEnvironment: PendingTerminalEnvironment | null = {
-          environment: (yield* readMcpContext(input.threadId)).processEnvironment,
+          environment: initialMcpContext.processEnvironment,
+          shimDir: initialMcpContext.agentCliShimDir,
           claimUnknownSession: input.initialNativeThreadId === undefined,
           sessionId: input.initialNativeThreadId ?? null,
         };
@@ -2910,6 +2920,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ): void => {
           pendingTerminalEnvironment = {
             environment: mcpContext.processEnvironment,
+            shimDir: mcpContext.agentCliShimDir,
             claimUnknownSession: false,
             sessionId: sessionId ?? null,
           };
@@ -2917,6 +2928,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const prepareClaimableTerminalEnvironment = (mcpContext: AcpMcpContext): void => {
           pendingTerminalEnvironment = {
             environment: mcpContext.processEnvironment,
+            shimDir: mcpContext.agentCliShimDir,
             claimUnknownSession: true,
             sessionId: null,
           };
@@ -2926,11 +2938,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           mcpContext: AcpMcpContext,
         ): void => {
           const environment = mcpContext.processEnvironment;
+          const shimDir = mcpContext.agentCliShimDir;
           pendingTerminalEnvironment = null;
           if (environment === undefined) {
             terminalEnvironmentBySessionId.delete(sessionId);
           } else {
             terminalEnvironmentBySessionId.set(sessionId, environment);
+          }
+          if (shimDir === undefined) {
+            terminalShimDirBySessionId.delete(sessionId);
+          } else {
+            terminalShimDirBySessionId.set(sessionId, shimDir);
           }
         };
         const clientTerminals: AcpClientTerminals | undefined =
@@ -2955,6 +2973,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   return pendingTerminalEnvironment.sessionId === sessionId
                     ? pendingTerminalEnvironment.environment
+                    : undefined;
+                },
+                shimDirForSession: (sessionId) => {
+                  const remembered = terminalShimDirBySessionId.get(sessionId);
+                  if (remembered !== undefined) return remembered;
+                  if (pendingTerminalEnvironment === null) return undefined;
+                  return pendingTerminalEnvironment.sessionId === sessionId
+                    ? pendingTerminalEnvironment.shimDir
                     : undefined;
                 },
               }).pipe(
@@ -4039,6 +4065,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
+            ...(mcpContext.agentCliShimDir === undefined
+              ? {}
+              : { agentCliShimDir: mcpContext.agentCliShimDir }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: flavor.interruptPromptOnCancel ?? false,
             clientCapabilities: {

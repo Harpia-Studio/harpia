@@ -1988,11 +1988,13 @@ export const layerQueryRunner: Layer.Layer<
         endsOnFailedRequest = claudeHistoryEndsOnFailedRequest(history);
         resumeSessionAt = claudeResumeSessionAt(history) ?? resumeSessionAt;
       }
+      const baseEnv =
+        sdkOptions.env ?? McpProviderSession.stripInheritedAgentCliEnv(hostEnvironment);
       const queryOptions = {
         ...sdkOptions,
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
         env: {
-          ...(sdkOptions.env ?? hostEnvironment),
+          ...baseEnv,
           // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
           ...(input.resume && !endsOnFailedRequest
             ? {
@@ -2002,10 +2004,7 @@ export const layerQueryRunner: Layer.Layer<
             : {}),
           [PortScanner.AGENT_THREAD_ENV]: input.threadId,
           // Claude keys task lists by session, so /clear would start an empty one.
-          CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
-            sdkOptions.env ?? hostEnvironment,
-            input.threadId,
-          ),
+          CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(baseEnv, input.threadId),
         },
       };
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.
@@ -3732,15 +3731,18 @@ export function makeClaudeUserMessage(input: {
   readonly skills?: ReadonlyMap<string, ClaudeSkillTarget>;
   readonly skillMentionsFrom?: number;
   readonly uuid?: SDKUserMessage["uuid"];
+  readonly createdBy?: "user" | "agent" | "system" | undefined;
+  readonly creationSource?: string | undefined;
 }): SDKUserMessage {
+  const allowSlashCommands = input.createdBy !== "agent" || input.creationSource === "server";
   // Claude expands a skill only when `/name` starts the last text block.
   // Keep the whole request before that block; see ClaudeSkillDispatch.
   const dispatch =
-    input.skills === undefined
+    !allowSlashCommands || input.skills === undefined
       ? undefined
       : planClaudeSkillDispatch(input.text, input.skills, input.skillMentionsFrom);
   // Claude runs `/goal` only when it opens the prompt, so a goal stays one block.
-  const isGoalCommand = parseGoalCommand({ text: input.text }) !== null;
+  const isGoalCommand = allowSlashCommands && parseGoalCommand({ text: input.text }) !== null;
   return {
     type: "user",
     message: {
@@ -3995,6 +3997,8 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
   readonly skills?: ReadonlyMap<string, ClaudeSkillTarget>;
   readonly skillMentionsFrom?: number;
+  readonly createdBy?: "user" | "agent" | "system" | undefined;
+  readonly creationSource?: string | undefined;
 }) {
   if (input.attachments.length === 0) {
     const message = makeClaudeUserMessage({
@@ -4005,6 +4009,8 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
         : { skillMentionsFrom: input.skillMentionsFrom }),
       ...(input.priority === undefined ? {} : { priority: input.priority }),
       ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
+      ...(input.createdBy === undefined ? {} : { createdBy: input.createdBy }),
+      ...(input.creationSource === undefined ? {} : { creationSource: input.creationSource }),
     });
     const bytes = Buffer.byteLength(encodeClaudeJson(message.message.content));
     input.pdfReservation.budget.pending.bytes += bytes;
@@ -4023,8 +4029,9 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       resolveAttachmentPath({ attachmentsDir: input.attachmentsDir, attachment }),
   });
 
+  const allowSlashCommands = input.createdBy !== "agent" || input.creationSource === "server";
   const dispatch =
-    input.skills === undefined
+    !allowSlashCommands || input.skills === undefined
       ? undefined
       : planClaudeSkillDispatch(textWithAttachmentPaths, input.skills, input.skillMentionsFrom);
   const content: Array<ClaudeUserContentBlock> = [];
@@ -15665,13 +15672,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             promptSuggestions:
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
-            environment: claudeQueryEnvironment(
-              adapterOptions.environment,
-              turnInput.appThread,
-              turnInput.appThread.lineage.relationshipToParent === "subagent"
-                ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
-                : undefined,
-              shouldResume,
+            environment: McpProviderSession.withAgentCliEnvironment(
+              claudeQueryEnvironment(
+                adapterOptions.environment,
+                turnInput.appThread,
+                turnInput.appThread.lineage.relationshipToParent === "subagent"
+                  ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
+                  : undefined,
+                shouldResume,
+              ),
+              mcpSession,
             ),
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
@@ -16112,6 +16122,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       pdfReservation,
                       ...(skills === undefined ? {} : { skills }),
                       uuid: promptUuid,
+                      createdBy: turnInput.message.createdBy,
+                      creationSource: turnInput.message.creationSource,
                     }).pipe(
                       Effect.map((message) => {
                         const withContext = withClaudeAppContext(
@@ -16695,6 +16707,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               attachmentsDir,
               fileSystem,
               pdfReservation,
+              createdBy: turnInput.message.createdBy,
+              creationSource: turnInput.message.creationSource,
             }).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(Path.Path, path),

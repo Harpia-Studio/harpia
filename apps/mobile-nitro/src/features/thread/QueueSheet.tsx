@@ -1,6 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@harpia/client-runtime/composer-model-mentions";
+import { scopeThreadRef } from "@harpia/client-runtime/environment";
+import { getProviderClient } from "@harpia/client-runtime/provider-clients";
 import { queuedRunEditBlockedReason } from "@harpia/client-runtime/queued-run-edit";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
 import { queuedRunMoves } from "@harpia/client-runtime/state/thread-workflows";
 import { resolveUserMessagePresentation } from "@harpia/client-runtime/user-message";
 import {
@@ -55,6 +58,80 @@ type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: T
 type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
 const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
+const NO_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
+
+type QueuedRunMessage = NonNullable<
+  NonNullable<
+    ReturnType<typeof environmentThreadDetails.queueWorkflowAtom> extends Atom.Atom<infer R>
+      ? R
+      : never
+  >["queuedRuns"][number]["message"]
+>;
+
+/** Who sent a queued message, as its sent form shows it in the thread. */
+function QueuedRunSender(props: {
+  readonly environmentId: EnvironmentId;
+  readonly message: QueuedRunMessage;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { attribution, senderMetadata } = resolveUserMessagePresentation(props.message);
+  const linkedSender = attribution === "agent" ? props.message.linkedSender : undefined;
+  const senderThreadId =
+    attribution === "agent"
+      ? (linkedSender?.threadId ?? props.message.senderThreadId ?? senderMetadata?.threadId)
+      : undefined;
+  const senderEnvironmentId =
+    linkedSender?.environmentId ?? senderMetadata?.environmentId ?? props.environmentId;
+  const senderShell = useAtomValue(
+    senderThreadId
+      ? environmentThreadShells.threadShellAtom(scopeThreadRef(senderEnvironmentId, senderThreadId))
+      : NO_THREAD_SHELL_ATOM,
+  );
+  const agentTitle =
+    senderShell?.title.trim() ||
+    senderMetadata?.title?.trim() ||
+    linkedSender?.title.trim() ||
+    m(msg("Agent"));
+  const agentDriverLabel = senderMetadata?.driverKind
+    ? (getProviderClient(senderMetadata.driverKind)?.label ?? senderMetadata.driverKind.trim())
+    : undefined;
+  const agentDetails = [
+    senderMetadata?.projectName?.trim(),
+    agentDriverLabel,
+    senderMetadata?.model?.trim(),
+    senderMetadata?.viaCli ? m(msg("via CLI")) : undefined,
+  ]
+    .filter((item): item is string => Boolean(item))
+    .join(" · ");
+  const sender =
+    attribution === "automation"
+      ? { icon: "calendar.badge.clock" as const, label: m(msg("Automation")) }
+      : attribution === "agent"
+        ? {
+            icon: "bubble.left.and.bubble.right" as const,
+            label: agentDetails ? `${agentTitle} · ${agentDetails}` : agentTitle,
+          }
+        : attribution === "harpia"
+          ? { icon: null, label: m(msg("Sent by Harpia")) }
+          : null;
+  if (sender === null) return null;
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      {sender.icon ? <Icon name={sender.icon} size={11} color={theme.muted} /> : null}
+      <Text
+        fontSize={11}
+        fontWeight="medium"
+        color={theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flexShrink: 1 }}
+      >
+        {sender.label}
+      </Text>
+    </View>
+  );
+}
 
 /** apps/mobile's queue row text: references and citations as plain text, bootstrap prompts blank. */
 function queuedDisplayText(text: string): string {
@@ -220,7 +297,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const title =
           displayText ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
-        const attribution = message ? resolveUserMessagePresentation(message).attribution : null;
         return (
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -237,10 +313,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "harpia" ? (
-                    <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                      {m(msg("Sent by Harpia"))}
-                    </Text>
+                  {message ? (
+                    <QueuedRunSender environmentId={target.environmentId} message={message} />
                   ) : null}
                   <Text
                     fontSize={14}

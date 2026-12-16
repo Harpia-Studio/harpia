@@ -10,6 +10,11 @@ import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isProviderCommand } from "./runOutput.ts";
 
+const isCommandEligible = (message: {
+  readonly createdBy: OrchestrationV2ConversationMessage["createdBy"];
+  readonly creationSource: OrchestrationV2ConversationMessage["creationSource"];
+}): boolean => message.createdBy === "user" || message.creationSource === "server";
+
 export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSteerPrompt")(
   function* (input: {
     readonly attempt: OrchestrationV2RunAttempt;
@@ -25,8 +30,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       attempt.reason === "steering_restart" &&
       input.supportsReceipts &&
       !input.manualResume &&
-      !isSlashCommandMessage(providerMessage) &&
-      !isProviderCommand(providerMessage) &&
+      !(isCommandEligible(providerMessage) && isSlashCommandMessage(providerMessage)) &&
+      !(isCommandEligible(providerMessage) && isProviderCommand(providerMessage)) &&
       input.attempts.some(
         (previous) =>
           previous.runId === attempt.runId &&
@@ -44,7 +49,9 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               item.providerThreadId === attempt.providerThreadId &&
               item.messageId !== providerMessage.id &&
               !item.textOmitted &&
-              !isSlashCommandMessage({ role: "user", text: item.text }) &&
+              !(
+                isCommandEligible(item) && isSlashCommandMessage({ role: "user", text: item.text })
+              ) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
                 ? [item]
                 : [],

@@ -62,6 +62,7 @@ import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
+import * as PeerMessagingGuard from "./PeerMessagingGuard.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@harpia/shared/htmlRender";
@@ -293,7 +294,7 @@ const withModeLimit = (
 const decodeSenderThread = Schema.decodeUnknownOption(OrchestrationV2LinkedSender);
 
 /** Records the thread a linked environment calls for; a malformed header only loses the name. */
-const withSenderThread = (
+export const withSenderThread = (
   invocation: McpInvocationContext.McpInvocationScope,
   request: HttpServerRequest.HttpServerRequest,
 ): McpInvocationContext.McpInvocationScope => {
@@ -305,11 +306,15 @@ const withSenderThread = (
   if (rest.length > 0) return invocation;
   let decoded: Option.Option<OrchestrationV2LinkedSender>;
   try {
-    decoded = decodeSenderThread({
+    const sanitized = PeerMessagingGuard.sanitizeLinkedSenderMetadata({
       environmentId: decodeURIComponent(environmentId),
       threadId: decodeURIComponent(threadId),
       title: decodeURIComponent(title),
     });
+    if (sanitized.environmentId === invocation.environmentId) {
+      return invocation;
+    }
+    decoded = decodeSenderThread(sanitized);
   } catch {
     return invocation;
   }
@@ -1890,6 +1895,16 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         if (name === McpToolExposure.TOOL_CALL || name === McpToolExposure.TOOL_SEARCH) {
           return Effect.fail(
             new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
+          );
+        }
+        if (
+          invocation.tokenKind === "agent-cli" &&
+          !McpInvocationContext.isAgentCliAllowedTool(name)
+        ) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({
+              message: `Tool "${name}" is not available to CLI-scoped agent tokens.`,
+            }),
           );
         }
         const rawArgs = record?.arguments;

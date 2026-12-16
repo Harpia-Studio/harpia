@@ -1,10 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
+  t3CodeOrchestrationSections,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
@@ -124,5 +126,61 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+});
+
+describe("orchestration instruction budget and peer/CLI guidance", () => {
+  it.each([
+    [true, false],
+    [true, true],
+    [false, false],
+    [false, true],
+  ] as const)(
+    "keeps every t3CodeOrchestrationSections entry strictly under 4,000 UTF-8 bytes (nativeSubagents=%s, themeRouting=%s)",
+    (nativeSubagents, themeRouting) => {
+      const sections = t3CodeOrchestrationSections(nativeSubagents, { themeRouting });
+      assert.isAbove(sections.length, 0);
+      for (const section of sections) {
+        assert.isBelow(Buffer.byteLength(section, "utf8"), 4000);
+      }
+    },
+  );
+
+  it("includes bilateral peer-session messaging and cross-model worker guidance", () => {
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "harpia_thread_list");
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "allProjects: true");
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "harpia_thread_send");
+    assert.include(
+      T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+      "[Harpia Peer Agent Message - NOT from the human user]",
+    );
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "<peer_agent_message>");
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "harpia-agent sessions list|read|send|wait");
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "harpia-agent models");
+    assert.include(
+      T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+      "harpia-agent delegate --provider <driver> --model <id>",
+    );
+  });
+
+  it("teaches harpia-agent before acp-mcp-call in ACP fallback instructions", () => {
+    const cliIndex = T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS.indexOf("harpia-agent sessions");
+    const rawFallbackIndex = T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS.indexOf("acp-mcp-call");
+    assert.isAtLeast(cliIndex, 0);
+    assert.isAbove(rawFallbackIndex, cliIndex);
+    assert.include(T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS, "harpia-agent models");
+    assert.include(T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS, "harpia-agent delegate");
+    assert.include(T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS, "harpia-agent raw");
+
+    const prompt = t3AcpPromptWithInstructions({
+      prompt: "List active sessions.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.include(prompt, T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS);
   });
 });

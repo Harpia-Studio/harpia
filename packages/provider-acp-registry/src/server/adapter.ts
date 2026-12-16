@@ -35,6 +35,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@harpia/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
@@ -146,7 +147,7 @@ function makeAcpRegistryRuntime(
     ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
   > =>
     Effect.gen(function* () {
-      const { processEnvironment, ...runtimeInput } = input;
+      const { processEnvironment, agentCliShimDir, ...runtimeInput } = input;
       const resolved = yield* catalog
         .resolve(options.settings, input.cwd, options.environment)
         .pipe(
@@ -158,16 +159,22 @@ function makeAcpRegistryRuntime(
               }),
           ),
         );
+      const baseSpawnEnv = McpProviderSession.stripInheritedAgentCliEnv(resolved.spawn.env ?? {});
+      const mergedSpawnEnv =
+        processEnvironment === undefined
+          ? baseSpawnEnv
+          : { ...baseSpawnEnv, ...processEnvironment };
+      const finalSpawnEnv =
+        agentCliShimDir === undefined
+          ? mergedSpawnEnv
+          : McpProviderSession.prependPathDir(mergedSpawnEnv, agentCliShimDir);
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
-          spawn:
-            processEnvironment === undefined
-              ? resolved.spawn
-              : {
-                  ...resolved.spawn,
-                  env: { ...resolved.spawn.env, ...processEnvironment },
-                },
+          spawn: {
+            ...resolved.spawn,
+            env: finalSpawnEnv,
+          },
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(
             (entry) => entry.slug,

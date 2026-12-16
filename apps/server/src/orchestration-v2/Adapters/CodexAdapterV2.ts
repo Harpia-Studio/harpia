@@ -1945,6 +1945,14 @@ export function codexThreadRuntimeParams(input: {
                 ]),
             ),
           }),
+      ...(mcpSession === undefined
+        ? {}
+        : {
+            [`shell_environment_policy.set.${McpProviderSession.AGENT_CLI_ENDPOINT_ENV}`]:
+              mcpSession.endpoint,
+            [`shell_environment_policy.set.${McpProviderSession.AGENT_CLI_TOKEN_ENV}`]:
+              mcpSession.agentCliAuthorizationHeader ?? mcpSession.authorizationHeader,
+          }),
       ...mcpServerConfig,
       // A partial entry for a server Codex has no definition of fails the thread, so only the
       // names its config defines are switched off.
@@ -2240,10 +2248,35 @@ export const layerAppServerClientFactory: Layer.Layer<
     return CodexAppServerClientFactory.of({
       open: Effect.fn("CodexAdapterV2.open")(function* (input) {
         const scope = yield* Scope.Scope;
-        const environment = {
+        const platform = yield* HostProcess.Platform;
+        const pathService = yield* Effect.serviceOption(Path.Path);
+        const shimDir = yield* Effect.gen(function* () {
+          const executablePath = yield* HostProcess.ExecutablePath;
+          const isExecutable = yield* HostProcess.IsExecutable;
+          const hostArgs = yield* HostProcess.Arguments;
+          const rawEntry = isExecutable ? undefined : hostArgs[1];
+          const entrypoint =
+            rawEntry === undefined
+              ? undefined
+              : Option.isSome(pathService)
+                ? pathService.value.resolve(rawEntry)
+                : rawEntry;
+          return yield* Effect.sync(() =>
+            McpProviderSession.ensureAgentCliShimDir({
+              nodePath: executablePath,
+              entrypoint,
+              platform,
+            }),
+          );
+        }).pipe(Effect.orElseSucceed(() => undefined));
+        const baseEnvironment = McpProviderSession.stripInheritedAgentCliEnv({
           ...codexAppServerEnvironment(input.environment),
           ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
-        };
+        });
+        const environment =
+          shimDir === undefined
+            ? baseEnvironment
+            : McpProviderSession.prependPathDir(baseEnvironment, shimDir, platform);
         const binaryPath = input.settings.binaryPath || "codex";
         const args = yield* resolveCodexAppServerArgs({
           binaryPath,
@@ -9733,7 +9766,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           startTurn: (turnInput) => {
             const continuation =
               turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;
-            const goalCommand = !continuation ? parseGoalCommand(turnInput.message) : null;
+            const goalCommand =
+              !continuation &&
+              (turnInput.message.createdBy !== "agent" ||
+                turnInput.message.creationSource === "server")
+                ? parseGoalCommand(turnInput.message)
+                : null;
             if (goalCommand !== null) return runGoalCommand(turnInput, goalCommand);
             const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
             return Effect.gen(function* () {

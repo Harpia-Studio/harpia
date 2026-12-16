@@ -1922,6 +1922,9 @@ function shouldExcludeTerminalEnvKey(key: string): boolean {
   if (normalizedKey.startsWith("HARPIA_")) {
     return true;
   }
+  if (normalizedKey.startsWith("T3_ACP_MCP_")) {
+    return true;
+  }
   if (normalizedKey.startsWith("VITE_")) {
     return true;
   }

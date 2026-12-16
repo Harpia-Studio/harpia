@@ -70,6 +70,7 @@ import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@harpia/client-runtime/environment";
+import { getProviderClient } from "@harpia/client-runtime/provider-clients";
 import type { HandoffEndpoints } from "@harpia/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
@@ -94,6 +95,7 @@ import {
   isThreadMoveMessage,
   type MessageId,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2SenderMetadata,
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
@@ -1782,6 +1784,7 @@ function AgentMessageFoldHeader(props: {
   readonly senderThreadId?: ThreadId;
   /** A linked environment's sender title, for when this client cannot reach it. */
   readonly senderTitle?: string;
+  readonly senderMetadata?: OrchestrationV2SenderMetadata;
   readonly summary: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
@@ -1791,7 +1794,23 @@ function AgentMessageFoldHeader(props: {
     props.senderThreadId ? scopeThreadRef(props.environmentId, props.senderThreadId) : null,
   );
   const gt = useGT();
-  const label = senderShell?.title.trim() || props.senderTitle?.trim() || gt`Agent`;
+  const label =
+    senderShell?.title.trim() ||
+    props.senderMetadata?.title?.trim() ||
+    props.senderTitle?.trim() ||
+    gt`Agent`;
+  const driverLabel = props.senderMetadata?.driverKind
+    ? (getProviderClient(props.senderMetadata.driverKind)?.label ??
+      props.senderMetadata.driverKind.trim())
+    : undefined;
+  const metaLine = [
+    props.senderMetadata?.projectName?.trim(),
+    driverLabel,
+    props.senderMetadata?.model?.trim(),
+    props.senderMetadata?.viaCli ? gt`via CLI` : undefined,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
   return (
     <Pressable
       accessibilityRole="button"
@@ -1801,34 +1820,41 @@ function AgentMessageFoldHeader(props: {
       }
       accessibilityState={{ expanded: props.expanded }}
       hitSlop={4}
-      className="min-h-10 flex-row items-center gap-1.5 px-3.5 py-2"
+      className="min-h-10 gap-0.5 px-3.5 py-2"
       onPress={() => {
         void Haptics.selectionAsync();
         props.onToggle();
       }}
     >
-      <SymbolView
-        name="bubble.left.and.bubble.right"
-        size={14}
-        weight="medium"
-        tintColorClassName="accent-user-bubble-foreground-muted"
-        type="monochrome"
-      />
-      <Text
-        numberOfLines={1}
-        className="max-w-[50%] shrink-0 font-t3-medium text-sm text-user-bubble-foreground-muted"
-      >
-        {label}
-      </Text>
-      <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
-        {props.summary}
-      </Text>
-      <ThreadDisclosureChevron
-        expanded={props.expanded}
-        collapsedDirection="down"
-        size={11}
-        tintColor={props.iconSubtleColor}
-      />
+      <View className="flex-row items-center gap-1.5">
+        <SymbolView
+          name="bubble.left.and.bubble.right"
+          size={14}
+          weight="medium"
+          tintColorClassName="accent-user-bubble-foreground-muted"
+          type="monochrome"
+        />
+        <Text
+          numberOfLines={1}
+          className="max-w-[50%] shrink-0 font-t3-medium text-sm text-user-bubble-foreground-muted"
+        >
+          {label}
+        </Text>
+        <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
+          {props.summary}
+        </Text>
+        <ThreadDisclosureChevron
+          expanded={props.expanded}
+          collapsedDirection="down"
+          size={11}
+          tintColor={props.iconSubtleColor}
+        />
+      </View>
+      {metaLine ? (
+        <Text numberOfLines={1} className="pl-[20px] text-xs text-user-bubble-foreground-muted">
+          {metaLine}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -2597,11 +2623,19 @@ function renderFeedEntry(
       const enterAnimated = isFreshTimestamp(message.createdAt);
       const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
       // A linked environment's agent sent it from a thread there.
-      const senderRef =
-        message.linkedSender ??
-        (message.senderThreadId
-          ? scopeThreadRef(props.environmentId, message.senderThreadId)
-          : null);
+      const senderThreadId =
+        message.linkedSender?.threadId ??
+        message.senderThreadId ??
+        presentation.senderMetadata?.threadId;
+      const senderEnvironmentId =
+        message.linkedSender?.environmentId ??
+        presentation.senderMetadata?.environmentId ??
+        props.environmentId;
+      const senderRef = senderThreadId ? scopeThreadRef(senderEnvironmentId, senderThreadId) : null;
+      const isLinkedSender =
+        message.linkedSender !== undefined ||
+        (presentation.senderMetadata?.environmentId !== undefined &&
+          presentation.senderMetadata.environmentId !== props.environmentId);
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
       const intentBadge = props.userMessageGrouping.continuesSteer
@@ -2728,6 +2762,9 @@ function renderFeedEntry(
                   environmentId={senderRef?.environmentId ?? props.environmentId}
                   senderThreadId={senderRef?.threadId}
                   {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
+                  {...(presentation.senderMetadata
+                    ? { senderMetadata: presentation.senderMetadata }
+                    : {})}
                   summary={composerFileLinksToPlainText(
                     replaceComposerContextReferences(presentation.text, (ref) => ref.label)
                       .split(/\r?\n/)
@@ -2848,7 +2885,7 @@ function renderFeedEntry(
                 <OpenSenderThreadButton
                   environmentId={senderRef.environmentId}
                   senderThreadId={senderRef.threadId}
-                  linked={message.linkedSender !== undefined}
+                  linked={isLinkedSender}
                 />
               ) : null}
               {intentBadge ? (

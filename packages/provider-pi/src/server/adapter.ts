@@ -48,6 +48,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
 import { providerMessageTextWithAttachmentPaths } from "@harpia/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@harpia/provider-core/server/mcpToolPresentation";
+import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@harpia/provider-core/server/instanceEnvironment";
@@ -575,7 +576,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
-            environment: { ...options.environment, HARPIA_THREAD_ID: input.threadId },
+            environment: {
+              ...McpProviderSession.withAgentCliEnvironment(options.environment, mcpSession),
+              HARPIA_THREAD_ID: input.threadId,
+            },
             mcpSession,
             extensionPath,
             sessionPath,
@@ -3197,7 +3201,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       ) {
         const forkLaunch = buildPiRpcLaunch({
           launchArgs: resolvedLaunchArgs.args,
-          environment: options.environment,
+          environment: McpProviderSession.stripInheritedAgentCliEnv(options.environment),
           mcpSession: undefined,
           extensionPath: undefined,
           shortLived: true,
@@ -3339,7 +3343,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             yield* fileSystem.writeFile(snapshot, bytes.subarray(0, end + 1));
             const launch = buildPiRpcLaunch({
               launchArgs: resolvedLaunchArgs.args,
-              environment: options.environment,
+              environment: McpProviderSession.stripInheritedAgentCliEnv(options.environment),
               mcpSession: undefined,
               extensionPath: undefined,
               shortLived: true,

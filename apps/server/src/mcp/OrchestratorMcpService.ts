@@ -11,6 +11,7 @@ import {
   TurnItemId,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
+  type OrchestrationV2SenderMetadata,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -163,6 +164,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as PeerMessagingGuard from "./PeerMessagingGuard.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -1439,6 +1441,12 @@ function timelineItem(input: {
       message === undefined ? null : idleCompactionOf(message) ? "system" : message.createdBy,
     creationSource: message?.creationSource ?? null,
     ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    ...(() => {
+      const senderMetadata =
+        message?.senderMetadata ??
+        (input.row.item.type === "user_message" ? input.row.item.senderMetadata : undefined);
+      return senderMetadata === undefined ? {} : { senderMetadata };
+    })(),
     type: input.row.item.type,
     status: input.row.item.status,
     title: input.row.item.title,
@@ -1521,6 +1529,150 @@ function timelineItemsWithinBudget(
     : { items, start: 0 };
 }
 
+const MODEL_DISALLOWED_CHARS = /[\u0000-\u001f\u007f-\u009f\s]/;
+const CLAUDE_MODEL_PREFIX = /^claude(?:[-_.]|$)/i;
+const OPENAI_MODEL_PREFIX = /^(?:gpt|o1|o3|o4)(?:[-_.]|$)/i;
+const GEMINI_MODEL_PREFIX = /^gemini(?:[-_.]|$)/i;
+
+const validateCrossProviderModel = (
+  provider: Pick<ServerProvider, "instanceId" | "driver">,
+  model: string,
+): Effect.Effect<void, OrchestratorMcpFailure> => {
+  if (MODEL_DISALLOWED_CHARS.test(model)) {
+    return Effect.fail(
+      failure(
+        "invalid_request",
+        `Model "${model}" contains disallowed whitespace or control characters.`,
+      ),
+    );
+  }
+  const normalized = model.toLowerCase();
+  if (
+    provider.driver === "codex" &&
+    (CLAUDE_MODEL_PREFIX.test(normalized) || GEMINI_MODEL_PREFIX.test(normalized))
+  ) {
+    return Effect.fail(
+      failure(
+        "invalid_request",
+        `Model "${model}" cannot be routed to provider "${provider.instanceId}" (driver "${provider.driver}"). Pick a matching providerInstanceId or call orchestrator_capabilities to list valid provider/model pairs.`,
+      ),
+    );
+  }
+  if (
+    provider.driver === "claudeAgent" &&
+    (OPENAI_MODEL_PREFIX.test(normalized) || GEMINI_MODEL_PREFIX.test(normalized))
+  ) {
+    return Effect.fail(
+      failure(
+        "invalid_request",
+        `Model "${model}" cannot be routed to provider "${provider.instanceId}" (driver "${provider.driver}"). Pick a matching providerInstanceId or call orchestrator_capabilities to list valid provider/model pairs.`,
+      ),
+    );
+  }
+  return Effect.void;
+};
+
+export const peerMessagingGuardFailure = (error: PeerMessagingGuard.PeerMessagingGuardError) =>
+  failure("invalid_request", error.message);
+
+export const resolveServerSenderMetadata = Effect.fn(
+  "OrchestratorMcpService.resolveServerSenderMetadata",
+)(function* (input: {
+  readonly scope: McpInvocationScope;
+  readonly callerThread:
+    | Pick<OrchestrationV2ThreadShell, "id" | "title" | "projectId" | "modelSelection">
+    | undefined;
+  readonly projectService?: ProjectService.ProjectService["Service"] | undefined;
+  readonly providerRegistry?: ProviderRegistry.ProviderRegistry["Service"] | undefined;
+}): Effect.fn.Return<OrchestrationV2SenderMetadata | undefined, never, never> {
+  if (input.callerThread === undefined) return undefined;
+  const { scope, callerThread } = input;
+  const projectServiceOption =
+    input.projectService !== undefined
+      ? Option.some(input.projectService)
+      : yield* Effect.serviceOption(ProjectService.ProjectService);
+  let projectName: string | undefined;
+  if (Option.isSome(projectServiceOption)) {
+    const project = yield* Effect.suspend(() =>
+      projectServiceOption.value.getById(callerThread.projectId),
+    ).pipe(Effect.catchCause(() => Effect.succeedNone));
+    if (Option.isSome(project)) {
+      projectName = project.value.title;
+    }
+  }
+  const registryOption =
+    input.providerRegistry !== undefined
+      ? Option.some(input.providerRegistry)
+      : yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  let driverKind: string | undefined;
+  if (Option.isSome(registryOption)) {
+    const providers = yield* Effect.suspend(() => registryOption.value.getProviders).pipe(
+      Effect.catchCause(() => Effect.succeed([])),
+    );
+    driverKind = providers.find(
+      (provider) => provider.instanceId === callerThread.modelSelection?.instanceId,
+    )?.driver;
+  }
+  const title = callerThread.title?.trim() ?? "";
+  const model = callerThread.modelSelection?.model?.trim() ?? "";
+  return {
+    threadId: callerThread.id,
+    ...(title.length > 0 ? { title } : {}),
+    projectId: callerThread.projectId,
+    ...(projectName !== undefined && projectName.trim().length > 0
+      ? { projectName: projectName.trim() }
+      : {}),
+    ...(driverKind !== undefined && driverKind.trim().length > 0
+      ? { driverKind: driverKind.trim() }
+      : {}),
+    ...(model.length > 0 ? { model } : {}),
+    environmentId: scope.environmentId,
+    viaCli: scope.tokenKind === "agent-cli",
+  };
+});
+
+export const assertCrossProjectPeerMessagePolicy = Effect.fn(
+  "OrchestratorMcpService.assertCrossProjectPeerMessagePolicy",
+)(function* (input: {
+  readonly scope: McpInvocationScope;
+  readonly callerProjectId: ProjectId | undefined;
+  readonly targetProjectId: ProjectId;
+  readonly targetThreadId?: ThreadId | undefined;
+  readonly targetLabel?: string | undefined;
+  readonly detail?: string | undefined;
+  readonly blockOnAsk: boolean;
+  readonly policyService?: ProjectPolicyService.ProjectPolicyServiceShape | undefined;
+}): Effect.fn.Return<void, OrchestratorMcpFailure, never> {
+  if (input.callerProjectId === undefined || input.callerProjectId === input.targetProjectId) {
+    return;
+  }
+  const ambientPolicy = yield* Effect.serviceOption(ProjectPolicyService.ProjectPolicyService);
+  const policy = Option.isSome(ambientPolicy) ? ambientPolicy.value : input.policyService;
+  if (policy === undefined) return;
+  const actor = input.scope.tokenKind === "agent-cli" ? "cli" : "mcp";
+  const decision = yield* policy
+    .evaluateAction({
+      actionKind: "peer_message",
+      target: input.targetLabel ?? input.targetThreadId ?? input.targetProjectId,
+      ...(input.detail === undefined ? {} : { detail: input.detail }),
+      projectId: input.targetProjectId,
+      ...(input.targetThreadId === undefined ? {} : { threadId: input.targetThreadId }),
+      actor,
+      queueApprovalOnAsk: input.blockOnAsk,
+    })
+    .pipe(Effect.mapError((error) => failure("orchestration_error", error.detail)));
+  if (decision.decision === "deny") {
+    return yield* failure("capability_denied", decision.reason);
+  }
+  if (decision.decision === "ask" && input.blockOnAsk) {
+    const approvalHint =
+      decision.approvalId === null
+        ? ""
+        : ` Approval request ${decision.approvalId} is pending in Settings -> Sharing & access.`;
+    return yield* failure("capability_denied", `${decision.reason}${approvalHint}`);
+  }
+});
+
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1532,6 +1684,90 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const defaultProjectPolicy = yield* Effect.serviceOption(
+    ProjectPolicyService.ProjectPolicyService,
+  );
+  const defaultPeerGuard = yield* Effect.serviceOption(PeerMessagingGuard.PeerMessagingGuard);
+
+  const resolveProjectPolicy = Effect.map(
+    Effect.serviceOption(ProjectPolicyService.ProjectPolicyService),
+    (ambient) => (Option.isSome(ambient) ? ambient : defaultProjectPolicy),
+  );
+
+  const resolvePeerGuard = Effect.map(
+    Effect.serviceOption(PeerMessagingGuard.PeerMessagingGuard),
+    (ambient) => (Option.isSome(ambient) ? ambient : defaultPeerGuard),
+  );
+
+  const lookupParentThread = (
+    parentId: ThreadId,
+  ): Effect.Effect<Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "delegatedFrom"> | null> =>
+    Effect.suspend(() => threadManagement.getThreadShell(parentId)).pipe(
+      Effect.catchCause(() => Effect.succeed(null)),
+    );
+
+  const computeCallerWorkerDepth = Effect.fn("OrchestratorMcpService.computeCallerWorkerDepth")(
+    function* (startThread: Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "delegatedFrom">) {
+      let depth = 0;
+      const visited = new Set<ThreadId>([startThread.id]);
+      let current: Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "delegatedFrom"> | null =
+        startThread;
+      while (current !== null && depth <= PeerMessagingGuard.MAX_WORKER_DEPTH + 1) {
+        let nextParentId: ThreadId | null = null;
+        if (
+          current.lineage?.relationshipToParent === "subagent" &&
+          current.lineage.parentThreadId != null
+        ) {
+          depth += 1;
+          nextParentId = current.lineage.parentThreadId;
+        } else if (current.delegatedFrom != null) {
+          depth += 1;
+          nextParentId = current.delegatedFrom.threadId;
+        } else {
+          break;
+        }
+        if (visited.has(nextParentId)) break;
+        visited.add(nextParentId);
+        current = yield* lookupParentThread(nextParentId);
+      }
+      return depth;
+    },
+  );
+
+  const enforceWorkerDepth = Effect.fn("OrchestratorMcpService.enforceWorkerDepth")(function* (
+    startThread: Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "delegatedFrom">,
+  ) {
+    const callerWorkerDepth = yield* computeCallerWorkerDepth(startThread);
+    const guardOption = yield* resolvePeerGuard;
+    if (Option.isSome(guardOption)) {
+      yield* guardOption.value
+        .checkWorkerDepth({ callerWorkerDepth })
+        .pipe(Effect.mapError(peerMessagingGuardFailure));
+      return;
+    }
+    if (callerWorkerDepth + 1 > PeerMessagingGuard.MAX_WORKER_DEPTH) {
+      return yield* failure(
+        "invalid_request",
+        `Worker delegation depth ${callerWorkerDepth + 1} exceeds maximum allowed depth of ${PeerMessagingGuard.MAX_WORKER_DEPTH}.`,
+      );
+    }
+  });
+
+  const enforcePeerSendGuard = Effect.fn("OrchestratorMcpService.enforcePeerSendGuard")(
+    function* (input: {
+      readonly senderThreadId: ThreadId;
+      readonly targetThreadId: ThreadId;
+      readonly text: string;
+      readonly callerHopDepth: number;
+    }) {
+      const guardOption = yield* resolvePeerGuard;
+      if (Option.isNone(guardOption)) return undefined;
+      const checked = yield* guardOption.value
+        .checkPeerSend(input)
+        .pipe(Effect.mapError(peerMessagingGuardFailure));
+      return checked.nextHopDepth;
+    },
+  );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -1987,6 +2223,9 @@ const make = Effect.gen(function* () {
 
     const inheritedSelection = input.parent.thread.modelSelection;
     const requestedModel = input.target?.model;
+    if (requestedModel !== undefined) {
+      yield* validateCrossProviderModel(provider, requestedModel);
+    }
     const antigravityTarget =
       requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
     const model =
@@ -3258,13 +3497,14 @@ const make = Effect.gen(function* () {
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
-        const projectPolicy = yield* Effect.serviceOption(
-          ProjectPolicyService.ProjectPolicyService,
+        const projectPolicy = yield* resolveProjectPolicy;
+        const callerThread = yield* loadCallerRecords(scope.thread.threadId, []).pipe(
+          Effect.option,
         );
+        if (Option.isSome(callerThread)) {
+          yield* enforceWorkerDepth(callerThread.value.thread);
+        }
         if (Option.isSome(projectPolicy)) {
-          const callerThread = yield* loadCallerRecords(scope.thread.threadId, []).pipe(
-            Effect.option,
-          );
           const callerRuntimeMode = Option.isSome(callerThread)
             ? callerThread.value.thread.runtimeMode
             : undefined;
@@ -3335,6 +3575,9 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      if (!isRetryOfAcceptedDelegation) {
+        yield* enforceWorkerDepth(parent.thread);
+      }
       const target = yield* resolveTargetRechecking({
         parent,
         target: input.target,
@@ -3761,6 +4004,13 @@ const make = Effect.gen(function* () {
           );
         }
         const parentNodeId = parentRun.rootNodeId;
+        yield* enforceWorkerDepth(parent.thread);
+        const senderMetadata = yield* resolveServerSenderMetadata({
+          scope,
+          callerThread: parent.thread,
+          projectService: projects,
+          providerRegistry,
+        });
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
@@ -3815,11 +4065,22 @@ const make = Effect.gen(function* () {
                 title: request.title,
                 index,
               });
+              const peerHopDepth =
+                request.prompt === undefined || isRetryOfAcceptedCreation
+                  ? undefined
+                  : yield* enforcePeerSendGuard({
+                      senderThreadId: scope.thread.threadId,
+                      targetThreadId: threadId,
+                      text: request.prompt,
+                      callerHopDepth: parentRun.peerHopDepth ?? 0,
+                    });
               const initialMessage =
                 request.prompt === undefined
                   ? undefined
                   : {
                       senderThreadId: scope.thread.threadId,
+                      ...(senderMetadata === undefined ? {} : { senderMetadata }),
+                      ...(peerHopDepth === undefined ? {} : { peerHopDepth }),
                       messageId: stableMessageId({
                         scope,
                         requestKey: key,
@@ -3984,12 +4245,46 @@ const make = Effect.gen(function* () {
       }
       const listFailure = (error: unknown) =>
         failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
-      const projectThreads = yield* threadManagement
+      const projectThreadsRaw = yield* threadManagement
         .listProjectThreads({
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
         })
         .pipe(Effect.mapError(listFailure));
+      const deniedCrossProjects = new Set<ProjectId>();
+      if (
+        parent !== undefined &&
+        (input.allProjects || (projectId !== null && projectId !== parent.thread.projectId))
+      ) {
+        const policyOption = yield* resolveProjectPolicy;
+        if (Option.isSome(policyOption)) {
+          const actor = scope.tokenKind === "agent-cli" ? "cli" : "mcp";
+          const crossProjectIds = new Set<ProjectId>();
+          for (const thread of projectThreadsRaw) {
+            if (thread.projectId !== parent.thread.projectId) {
+              crossProjectIds.add(thread.projectId);
+            }
+          }
+          for (const candidateProjectId of crossProjectIds) {
+            const decision = yield* policyOption.value
+              .evaluateAction({
+                actionKind: "peer_message",
+                target: candidateProjectId,
+                projectId: candidateProjectId,
+                actor,
+                queueApprovalOnAsk: false,
+              })
+              .pipe(Effect.mapError((error) => failure("orchestration_error", error.detail)));
+            if (decision.decision === "deny") {
+              deniedCrossProjects.add(candidateProjectId);
+            }
+          }
+        }
+      }
+      const projectThreads =
+        deniedCrossProjects.size === 0
+          ? projectThreadsRaw
+          : projectThreadsRaw.filter((thread) => !deniedCrossProjects.has(thread.projectId));
       const nowMs = yield* Clock.currentTimeMillis;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
@@ -4077,6 +4372,15 @@ const make = Effect.gen(function* () {
         input.threadId,
         requestedRunLimit,
       );
+      const readPolicyOption = yield* resolveProjectPolicy;
+      yield* assertCrossProjectPeerMessagePolicy({
+        scope,
+        callerProjectId: parent?.thread.projectId,
+        targetProjectId: target.thread.projectId,
+        targetThreadId: target.thread.id,
+        blockOnAsk: false,
+        policyService: Option.getOrUndefined(readPolicyOption),
+      });
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
@@ -4215,6 +4519,40 @@ const make = Effect.gen(function* () {
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
+      const sendPolicyOption = yield* resolveProjectPolicy;
+      yield* assertCrossProjectPeerMessagePolicy({
+        scope,
+        callerProjectId: parent?.thread.projectId,
+        targetProjectId: target.thread.projectId,
+        targetThreadId: target.thread.id,
+        detail: input.message.slice(0, 500),
+        blockOnAsk: true,
+        policyService: Option.getOrUndefined(sendPolicyOption),
+      });
+      const peerHopDepth =
+        parent !== undefined
+          ? yield* enforcePeerSendGuard({
+              senderThreadId: parent.thread.id,
+              targetThreadId: target.thread.id,
+              text: input.message,
+              callerHopDepth: ThreadManagementService.latestActiveRun(parent)?.peerHopDepth ?? 0,
+            })
+          : scope.client?.senderThread !== undefined
+            ? yield* enforcePeerSendGuard({
+                senderThreadId: ThreadId.make(
+                  `${scope.client.senderThread.environmentId}:${scope.client.senderThread.threadId}`,
+                ),
+                targetThreadId: target.thread.id,
+                text: input.message,
+                callerHopDepth: 0,
+              })
+            : undefined;
+      const senderMetadata = yield* resolveServerSenderMetadata({
+        scope,
+        callerThread: parent?.thread,
+        projectService: projects,
+        providerRegistry,
+      });
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
@@ -4233,6 +4571,8 @@ const make = Effect.gen(function* () {
           }),
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
+          ...(senderMetadata === undefined ? {} : { senderMetadata }),
+          ...(peerHopDepth === undefined ? {} : { peerHopDepth }),
           // A linked environment's agent has no thread here; the link names it.
           ...(parent === undefined && scope.client?.senderThread !== undefined
             ? { linkedSender: scope.client.senderThread }

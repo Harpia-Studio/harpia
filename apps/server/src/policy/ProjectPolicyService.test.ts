@@ -167,6 +167,85 @@ describe("ProjectPolicyEngine", () => {
     expect(remotePeer.matchedRuleId).toBe("builtin:peer-remote-approval");
   });
 
+  it("evaluates peer_message with default allow and honors explicit deny, ask, and allow rules", () => {
+    const now = "2026-12-16T00:00:00.000Z";
+    const defaultRemote = evaluateProjectPolicy({
+      rules: [],
+      peerGuard: DEFAULT_PEER_GUARD_CONFIG,
+      context: {
+        actionKind: "peer_message",
+        target: "project-b",
+        projectId: "project-b",
+        actor: "agent",
+        isRemotePeer: true,
+      },
+    });
+    expect(defaultRemote.decision).toBe("allow");
+    expect(defaultRemote.matchedRuleId).toBeNull();
+
+    const denyRule = {
+      id: PolicyRuleId.make("r-peer-msg-deny"),
+      name: "Block cross-project peer messages",
+      scope: "project" as const,
+      scopeKey: "project-b",
+      actionKind: "peer_message" as const,
+      pattern: "*",
+      decision: "deny" as const,
+      enabled: true,
+      priority: 100,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const denied = evaluateProjectPolicy({
+      rules: [denyRule],
+      peerGuard: DEFAULT_PEER_GUARD_CONFIG,
+      context: {
+        actionKind: "peer_message",
+        target: "project-b",
+        projectId: "project-b",
+        actor: "agent",
+      },
+    });
+    expect(denied.decision).toBe("deny");
+    expect(denied.matchedRuleId).toBe("r-peer-msg-deny");
+
+    const askRule = {
+      ...denyRule,
+      id: PolicyRuleId.make("r-peer-msg-ask"),
+      decision: "ask" as const,
+    };
+    const asked = evaluateProjectPolicy({
+      rules: [askRule],
+      peerGuard: DEFAULT_PEER_GUARD_CONFIG,
+      context: {
+        actionKind: "peer_message",
+        target: "project-b",
+        projectId: "project-b",
+        actor: "agent",
+      },
+    });
+    expect(asked.decision).toBe("ask");
+    expect(asked.matchedRuleId).toBe("r-peer-msg-ask");
+
+    const allowRule = {
+      ...denyRule,
+      id: PolicyRuleId.make("r-peer-msg-allow"),
+      decision: "allow" as const,
+    };
+    const allowed = evaluateProjectPolicy({
+      rules: [allowRule],
+      peerGuard: DEFAULT_PEER_GUARD_CONFIG,
+      context: {
+        actionKind: "peer_message",
+        target: "project-b",
+        projectId: "project-b",
+        actor: "agent",
+      },
+    });
+    expect(allowed.decision).toBe("allow");
+    expect(allowed.matchedRuleId).toBe("r-peer-msg-allow");
+  });
+
   it("applies rule precedence: higher priority, then project scope, then deny > ask > allow", () => {
     const now = "2026-12-13T00:00:00.000Z";
     const globalAllow = {

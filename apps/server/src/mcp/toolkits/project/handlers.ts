@@ -625,6 +625,20 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      if (!replaying) {
+        yield* OrchestrationMcp.assertCrossProjectPeerMessagePolicy({
+          scope,
+          callerProjectId: caller?.projectId,
+          targetProjectId: projectId,
+          targetThreadId: threadId,
+          ...(input.message === undefined ? {} : { detail: input.message.slice(0, 500) }),
+          blockOnAsk: true,
+        });
+      }
+      const senderMetadata = yield* OrchestrationMcp.resolveServerSenderMetadata({
+        scope,
+        callerThread: caller,
+      });
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -645,6 +659,10 @@ const launchesThread = McpToolAccess.startsThreads(
               initialMessage: {
                 messageId,
                 ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+                ...(caller === undefined && scope.client?.senderThread !== undefined
+                  ? { linkedSender: scope.client.senderThread }
+                  : {}),
+                ...(senderMetadata === undefined ? {} : { senderMetadata }),
                 text: input.message ?? "",
                 attachments,
                 ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
@@ -661,6 +679,9 @@ const launchesThread = McpToolAccess.startsThreads(
           : { workflowRun: input.workflowRun }),
       }).pipe(
         Effect.mapError((error) => {
+          if (error._tag === "PeerMessagingGuardError") {
+            return OrchestrationMcp.peerMessagingGuardFailure(error);
+          }
           if (error._tag === "AttachmentClaimError") {
             return new OrchestratorMcpFailure({
               code: "orchestration_error",

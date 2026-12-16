@@ -73,6 +73,8 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as ProjectPolicyService from "../policy/ProjectPolicyService.ts";
+import * as PeerMessagingGuard from "./PeerMessagingGuard.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -4701,5 +4703,569 @@ describe("OrchestratorMcpService thread stop", () => {
         assert.deepEqual(yield* interruptMessages(childThreadId), [stop.message]);
       }).pipe(Effect.provide(layerTest));
     }),
+  );
+});
+
+describe("OrchestratorMcpService peer messaging, policy, and cross-model delegation", () => {
+  const envId = EnvironmentId.make("environment:peer-test");
+  const projectAId = ProjectId.make("project:alpha");
+  const projectBId = ProjectId.make("project:beta");
+  const callerThreadId = ThreadId.make("thread:caller");
+  const targetThreadId = ThreadId.make("thread:target");
+  const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+  const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+  const codexInstanceId = ProviderInstanceId.make("codex");
+
+  const makeProvider = (
+    instanceId: ProviderInstanceId,
+    driver: string,
+    models: ReadonlyArray<string>,
+  ): ServerProvider =>
+    ({
+      instanceId,
+      driver: ProviderDriverKind.make(driver),
+      displayName: driver,
+      enabled: true,
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-12-16T00:00:00.000Z",
+      models: models.map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: {
+          reasoningEffortLevels: [],
+          supportsFastMode: false,
+          supportsThinkingToggle: false,
+          contextWindowOptions: [],
+          promptInjectedEffortLevels: [],
+        },
+      })),
+      slashCommands: [],
+      skills: [],
+    }) as unknown as ServerProvider;
+
+  const providers: ReadonlyArray<ServerProvider> = [
+    makeProvider(antigravityInstanceId, "antigravity", ["gemini-2.5-pro"]),
+    makeProvider(claudeInstanceId, "claudeAgent", ["claude-sonnet-4-6"]),
+    makeProvider(codexInstanceId, "codex", ["gpt-5.4"]),
+  ];
+
+  const makeShell = (overrides: {
+    readonly id: ThreadId;
+    readonly projectId: ProjectId;
+    readonly title: string;
+    readonly instanceId?: ProviderInstanceId;
+    readonly model?: string;
+    readonly parentThreadId?: ThreadId | null;
+    readonly relationshipToParent?: "subagent" | "fork" | null;
+  }): OrchestrationV2ThreadShell =>
+    ({
+      ...liveThreadShell(overrides.id),
+      projectId: overrides.projectId,
+      title: overrides.title,
+      providerInstanceId: overrides.instanceId ?? antigravityInstanceId,
+      modelSelection: {
+        instanceId: overrides.instanceId ?? antigravityInstanceId,
+        model: overrides.model ?? "gemini-2.5-pro",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      lineage: {
+        parentThreadId: overrides.parentThreadId ?? null,
+        relationshipToParent: overrides.relationshipToParent ?? null,
+        rootThreadId: overrides.id,
+      },
+    }) as unknown as OrchestrationV2ThreadShell;
+
+  const makeScope = (tokenKind: "native" | "agent-cli" = "native"): McpInvocationScope => ({
+    environmentId: envId,
+    requestNamespace: `thread:${callerThreadId}`,
+    thread: {
+      threadId: callerThreadId,
+      providerSessionId: "session:caller",
+      providerInstanceId: antigravityInstanceId,
+    },
+    client: undefined,
+    tokenKind,
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  });
+
+  const makeDenyPolicy = (deniedProjects: ReadonlySet<string>) =>
+    Layer.mock(ProjectPolicyService.ProjectPolicyService)({
+      evaluateAction: (input) =>
+        Effect.succeed(
+          input.actionKind === "peer_message" &&
+            input.projectId !== undefined &&
+            deniedProjects.has(input.projectId)
+            ? {
+                decision: "deny" as const,
+                matchedRuleId: "rule:deny-peer",
+                matchedRuleName: "Deny cross-project peer messages",
+                reason: `Cross-project peer access to ${input.projectId} is denied by policy.`,
+                approvalId: null,
+                approvedByGrant: false,
+              }
+            : {
+                decision: "allow" as const,
+                matchedRuleId: null,
+                matchedRuleName: null,
+                reason: "Allowed.",
+                approvalId: null,
+                approvedByGrant: false,
+              },
+        ),
+    });
+
+  it.effect("derives server-verified senderMetadata with viaCli strictly from tokenKind", () =>
+    Effect.gen(function* () {
+      const captured = yield* Ref.make<
+        ReadonlyArray<ThreadManagementService.ThreadManagementSendInput>
+      >([]);
+      const callerShell = makeShell({
+        id: callerThreadId,
+        projectId: projectAId,
+        title: "Planner Session",
+        instanceId: antigravityInstanceId,
+        model: "gemini-2.5-pro",
+      });
+      const targetShell = makeShell({
+        id: targetThreadId,
+        projectId: projectAId,
+        title: "Worker Session",
+        instanceId: claudeInstanceId,
+        model: "claude-sonnet-4-6",
+      });
+      const callerRun = {
+        id: RunId.make("run:caller-active"),
+        status: "running",
+        ordinal: 1,
+        providerInstanceId: antigravityInstanceId,
+        rootNodeId: NodeId.make("node:caller-root"),
+        peerHopDepth: 1,
+      };
+      const testLayer = layerOrchestratorService.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            PeerMessagingGuard.layer,
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: (id) =>
+                Effect.succeed(
+                  id === callerThreadId ? callerShell : id === targetThreadId ? targetShell : null,
+                ),
+              getThreadRecords: (id) =>
+                Effect.succeed({
+                  thread: id === callerThreadId ? callerShell : targetShell,
+                  runs: id === callerThreadId ? [callerRun] : [],
+                  messages: [],
+                  turnItems: [],
+                  subagents: [],
+                  runtimeRequests: [],
+                  contextTransfers: [],
+                } as unknown as OrchestrationV2ThreadProjection),
+              getProjectThreadRecords: (ref) =>
+                Effect.succeed({
+                  thread: ref.threadId === callerThreadId ? callerShell : targetShell,
+                  runs: ref.threadId === callerThreadId ? [callerRun] : [],
+                  messages: [],
+                  turnItems: [],
+                  subagents: [],
+                  runtimeRequests: [],
+                  contextTransfers: [],
+                } as unknown as OrchestrationV2ThreadProjection),
+              sendToThread: (input) =>
+                Ref.update(captured, (items) => [...items, input]).pipe(
+                  Effect.as({
+                    run: { id: RunId.make("run:sent"), status: "queued" },
+                    delivery: "queued",
+                  } as never),
+                ),
+            }),
+            ServerSettings.layerTest(),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed(providers),
+            }),
+            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+              list: () => Effect.succeed([]),
+            }),
+            Layer.mock(ProjectService.ProjectService)({
+              getById: (id) =>
+                Effect.succeed(
+                  id === projectAId
+                    ? Option.some({
+                        id: projectAId,
+                        title: "Alpha Repo",
+                        workspaceRoot: "/tmp/alpha",
+                      } as unknown as Project)
+                    : Option.none(),
+                ),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* mcp.sendToThread(makeScope("native"), {
+          threadId: targetThreadId,
+          message: "Check build status",
+          clientRequestId: "send-native",
+        });
+        yield* mcp.sendToThread(makeScope("agent-cli"), {
+          threadId: targetThreadId,
+          message: "Check build status via CLI",
+          clientRequestId: "send-cli",
+        });
+      }).pipe(Effect.provide(testLayer));
+
+      const calls = yield* Ref.get(captured);
+      assert.equal(calls.length, 2);
+      assert.deepEqual(calls[0]?.senderMetadata, {
+        threadId: callerThreadId,
+        title: "Planner Session",
+        projectId: projectAId,
+        projectName: "Alpha Repo",
+        driverKind: "antigravity",
+        model: "gemini-2.5-pro",
+        environmentId: envId,
+        viaCli: false,
+      });
+      assert.equal(calls[0]?.peerHopDepth, 2);
+      assert.equal(calls[1]?.senderMetadata?.viaCli, true);
+    }),
+  );
+
+  it.effect(
+    "enforces cross-project peer_message policy deny on send, listThreads, and readThread",
+    () =>
+      Effect.gen(function* () {
+        const callerShell = makeShell({
+          id: callerThreadId,
+          projectId: projectAId,
+          title: "Alpha Caller",
+        });
+        const deniedTargetShell = makeShell({
+          id: targetThreadId,
+          projectId: projectBId,
+          title: "Beta Secret Thread",
+        });
+        const callerRun = {
+          id: RunId.make("run:caller-policy"),
+          status: "running",
+          ordinal: 1,
+          providerInstanceId: antigravityInstanceId,
+          rootNodeId: NodeId.make("node:caller-policy"),
+        };
+        const testLayer = layerOrchestratorService.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              makeDenyPolicy(new Set([projectBId])),
+              Layer.mock(ThreadManagementService.ThreadManagementService)({
+                getThreadShell: (id) =>
+                  Effect.succeed(
+                    id === callerThreadId
+                      ? callerShell
+                      : id === targetThreadId
+                        ? deniedTargetShell
+                        : null,
+                  ),
+                getThreadRecords: (id) =>
+                  Effect.succeed({
+                    thread: id === callerThreadId ? callerShell : deniedTargetShell,
+                    runs: id === callerThreadId ? [callerRun] : [],
+                    messages: [],
+                    turnItems: [],
+                    subagents: [],
+                    runtimeRequests: [],
+                    contextTransfers: [],
+                  } as unknown as OrchestrationV2ThreadProjection),
+                getProjectThreadRecords: (ref) =>
+                  Effect.succeed({
+                    thread: ref.threadId === callerThreadId ? callerShell : deniedTargetShell,
+                    runs: [],
+                    messages: [],
+                    turnItems: [],
+                    subagents: [],
+                    runtimeRequests: [],
+                    contextTransfers: [],
+                  } as unknown as OrchestrationV2ThreadProjection),
+                listProjectThreads: () => Effect.succeed([callerShell, deniedTargetShell] as never),
+                getRunCount: () => Effect.succeed(0),
+                getShellSnapshot: (opts) =>
+                  Effect.succeed({
+                    threads: [callerShell, deniedTargetShell].filter(
+                      (shell) => opts?.threadIds === undefined || opts.threadIds.includes(shell.id),
+                    ),
+                  } as never),
+                getTimelinePage: () =>
+                  Effect.succeed({
+                    items: [],
+                    totalItems: 0,
+                    hasMore: false,
+                    hasEarlier: false,
+                  } as never),
+                sendToThread: () => Effect.die("Policy deny should block sendToThread"),
+              }),
+              ServerSettings.layerTest(),
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.succeed(providers),
+                refreshInstance: () => Effect.succeed(providers),
+                refreshWorkspaceSnapshot: () => Effect.succeed(providers),
+              }),
+              Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+                list: () => Effect.succeed([]),
+              }),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: (id) =>
+                  Effect.succeedSome({
+                    id,
+                    title: id === projectAId ? "Alpha" : "Beta",
+                    workspaceRoot: `/tmp/${id}`,
+                  } as unknown as Project),
+              }),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+              Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const scope = makeScope("agent-cli");
+
+          const sendError = yield* mcp
+            .sendToThread(scope, {
+              threadId: targetThreadId,
+              message: "Cross-project ping",
+            })
+            .pipe(Effect.flip);
+          assert.equal(sendError.code, "capability_denied");
+
+          const listed = yield* mcp.listThreads(scope, { allProjects: true });
+          assert.deepEqual(
+            listed.threads.map((thread) => thread.threadId),
+            [callerThreadId],
+          );
+
+          const readError = yield* mcp
+            .readThread(scope, { threadId: targetThreadId })
+            .pipe(Effect.flip);
+          assert.equal(readError.code, "capability_denied");
+        }).pipe(Effect.provide(testLayer));
+      }),
+  );
+
+  it.effect(
+    "validates cross-provider models, allows Antigravity -> Claude, and enforces MAX_WORKER_DEPTH = 3",
+    () =>
+      Effect.gen(function* () {
+        const depth0Id = ThreadId.make("thread:depth-0");
+        const depth1Id = ThreadId.make("thread:depth-1");
+        const depth2Id = ThreadId.make("thread:depth-2");
+        const depth3Id = ThreadId.make("thread:depth-3");
+        const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [
+            depth0Id,
+            makeShell({
+              id: depth0Id,
+              projectId: projectAId,
+              title: "Root Antigravity",
+              instanceId: antigravityInstanceId,
+              model: "gemini-2.5-pro",
+            }),
+          ],
+          [
+            depth1Id,
+            makeShell({
+              id: depth1Id,
+              projectId: projectAId,
+              title: "Worker 1",
+              parentThreadId: depth0Id,
+              relationshipToParent: "subagent",
+            }),
+          ],
+          [
+            depth2Id,
+            makeShell({
+              id: depth2Id,
+              projectId: projectAId,
+              title: "Worker 2",
+              parentThreadId: depth1Id,
+              relationshipToParent: "subagent",
+            }),
+          ],
+          [
+            depth3Id,
+            makeShell({
+              id: depth3Id,
+              projectId: projectAId,
+              title: "Worker 3",
+              parentThreadId: depth2Id,
+              relationshipToParent: "subagent",
+            }),
+          ],
+        ]);
+        const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+        const makeActiveRun = (threadId: ThreadId) => ({
+          id: RunId.make(`run:${threadId}`),
+          status: "running",
+          ordinal: 1,
+          providerInstanceId: antigravityInstanceId,
+          rootNodeId: NodeId.make(`node:${threadId}`),
+        });
+        const makeDelegatedSubagent = (threadId: ThreadId) => ({
+          id: NodeId.make("node:delegated-claude"),
+          threadId,
+          origin: "app_owned",
+          childThreadId: ThreadId.make("thread:delegated-claude"),
+          title: "Claude worker",
+          driver: "claudeAgent",
+          model: "claude-sonnet-4-6",
+          providerInstanceId: claudeInstanceId,
+          status: "running",
+          createdAt: DateTime.makeUnsafe("2026-12-16T00:00:00.000Z"),
+          updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00.000Z"),
+        });
+
+        const testLayer = layerOrchestratorService.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              PeerMessagingGuard.layer,
+              Layer.mock(ThreadManagementService.ThreadManagementService)({
+                getThreadShell: (id) => Effect.succeed(shellsById.get(id) ?? null),
+                getThreadRecords: (id) =>
+                  Effect.succeed({
+                    thread: shellsById.get(id) ?? shellsById.get(depth0Id)!,
+                    runs: [makeActiveRun(id)],
+                    messages: [],
+                    turnItems: [],
+                    providerTurns: [],
+                    subagents: [makeDelegatedSubagent(id)],
+                    runtimeRequests: [],
+                    contextTransfers: [],
+                  } as unknown as OrchestrationV2ThreadProjection),
+                hasReceipt: () => Effect.succeed(false),
+                isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                dispatch: (command) =>
+                  Ref.update(dispatched, (items) => [...items, command]).pipe(
+                    Effect.as({
+                      replayed: false,
+                      storedEvents: [
+                        {
+                          event: {
+                            type: "subagent.updated",
+                            payload: {
+                              id: NodeId.make("node:delegated-claude"),
+                              origin: "app_owned",
+                              childThreadId: ThreadId.make("thread:delegated-claude"),
+                            },
+                          },
+                        },
+                      ],
+                    } as never),
+                  ),
+              }),
+              ServerSettings.layerTest(),
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.succeed(providers),
+                refreshInstance: () => Effect.succeed(providers),
+                refreshWorkspaceSnapshot: () => Effect.succeed(providers),
+              }),
+              Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+                list: () =>
+                  Effect.succeed([antigravityInstanceId, claudeInstanceId, codexInstanceId]),
+              }),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: (id) =>
+                  Effect.succeedSome({
+                    id,
+                    title: "Alpha",
+                    workspaceRoot: "/tmp/alpha",
+                  } as unknown as Project),
+                workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+              }),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+              Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const rootScope: McpInvocationScope = {
+            ...makeScope("native"),
+            requestNamespace: `thread:${depth0Id}`,
+            thread: {
+              threadId: depth0Id,
+              providerSessionId: "session:depth-0",
+              providerInstanceId: antigravityInstanceId,
+            },
+          };
+
+          const claudeOnCodex = yield* mcp
+            .delegateTask(rootScope, {
+              task: "Audit auth",
+              target: { providerInstanceId: codexInstanceId, model: "claude-sonnet-4-6" },
+            })
+            .pipe(Effect.flip);
+          assert.equal(claudeOnCodex.code, "invalid_request");
+
+          const gptOnClaude = yield* mcp
+            .delegateTask(rootScope, {
+              task: "Audit auth",
+              target: { providerInstanceId: claudeInstanceId, model: "gpt-5.4" },
+            })
+            .pipe(Effect.flip);
+          assert.equal(gptOnClaude.code, "invalid_request");
+
+          const whitespaceModel = yield* mcp
+            .delegateTask(rootScope, {
+              task: "Audit auth",
+              target: { providerInstanceId: claudeInstanceId, model: "claude-sonnet 4.6" },
+            })
+            .pipe(Effect.flip);
+          assert.equal(whitespaceModel.code, "invalid_request");
+
+          // Antigravity -> Claude succeeds cleanly.
+          const delegated = yield* mcp.delegateTask(rootScope, {
+            task: "Review PR diff",
+            mode: "async",
+            target: { providerInstanceId: claudeInstanceId, model: "claude-sonnet-4-6" },
+          });
+          assert.equal(delegated.taskId, NodeId.make("node:delegated-claude"));
+
+          // Depth 3 worker attempting to spawn depth 4 is rejected by MAX_WORKER_DEPTH = 3.
+          const depth3Scope: McpInvocationScope = {
+            ...makeScope("native"),
+            requestNamespace: `thread:${depth3Id}`,
+            thread: {
+              threadId: depth3Id,
+              providerSessionId: "session:depth-3",
+              providerInstanceId: antigravityInstanceId,
+            },
+          };
+          const depthError = yield* mcp
+            .delegateTask(depth3Scope, {
+              task: "Nested worker beyond max depth",
+              mode: "async",
+            })
+            .pipe(Effect.flip);
+          assert.equal(depthError.code, "invalid_request");
+          assert.include(depthError.message, "depth");
+        }).pipe(Effect.provide(testLayer));
+      }),
   );
 });

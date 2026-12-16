@@ -261,3 +261,48 @@ it.effect.each(["provider-session", "thread", "all"] as const)(
       expect(yield* registry.resolve(token)).toBeUndefined();
     }),
 );
+
+it.effect(
+  "mints a distinct CLI-scoped bearer token and manages its lifecycle with the native token",
+  () =>
+    Effect.gen(function* () {
+      let timestamp = 1_000;
+      const registry = yield* makeRegistry(() => timestamp);
+      const threadId = ThreadId.make("thread-cli-scope");
+      const issued = yield* registry.issue({
+        threadId,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["preview", "device"]),
+      });
+
+      const nativeToken = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+      const cliToken = issued.config.agentCliAuthorizationHeader?.replace(/^Bearer\s+/, "") ?? "";
+      expect(cliToken.length).toBeGreaterThan(20);
+      expect(cliToken).not.toBe(nativeToken);
+
+      const nativeScope = yield* registry.resolve(nativeToken);
+      const cliScope = yield* registry.resolve(cliToken);
+      expect(nativeScope?.tokenKind).toBe("native");
+      expect(nativeScope?.capabilities.has("preview")).toBe(true);
+      expect(nativeScope?.capabilities.has("device")).toBe(true);
+
+      expect(cliScope?.tokenKind).toBe("agent-cli");
+      expect(cliScope?.thread.threadId).toBe(threadId);
+      expect(cliScope?.thread.providerSessionId).toBe(issued.config.providerSessionId);
+      expect(cliScope?.capabilities).toEqual(new Set(["orchestration"]));
+
+      // Expire both tokens, then touch(threadId) revives both.
+      timestamp += 101;
+      expect(yield* registry.resolve(nativeToken)).toBeUndefined();
+      expect(yield* registry.resolve(cliToken)).toBeUndefined();
+
+      yield* registry.touch(threadId);
+      expect((yield* registry.resolve(nativeToken))?.tokenKind).toBe("native");
+      expect((yield* registry.resolve(cliToken))?.tokenKind).toBe("agent-cli");
+
+      // Revoking provider session revokes both tokens.
+      yield* registry.revokeProviderSession(issued.config.providerSessionId);
+      expect(yield* registry.resolve(nativeToken)).toBeUndefined();
+      expect(yield* registry.resolve(cliToken)).toBeUndefined();
+    }),
+);

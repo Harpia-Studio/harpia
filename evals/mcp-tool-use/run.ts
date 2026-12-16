@@ -52,6 +52,7 @@ import { projectComposerContextForProvider } from "@harpia/shared/composerContex
 import { THEME_GUIDE } from "@harpia/shared/themeCss";
 import { formatThreadLink } from "@harpia/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
+import { T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS } from "@harpia/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@harpia/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
@@ -378,6 +379,8 @@ export const McpToolUseCase = Schema.Struct({
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
+    /** true: simulate an ACP harness with native T3 MCP tools absent and ACP fallback instructions injected. */
+    acpFallback: Schema.optional(Schema.Boolean),
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
@@ -614,14 +617,17 @@ const visibleT3Tools = (options: {
   readonly forge?: boolean;
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
   readonly arm?: Arm;
+  readonly acpFallback?: boolean;
 }) =>
-  harpiaTools.filter(
-    (tool) =>
-      !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
-      ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
-      (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
-      !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
-  );
+  options.acpFallback === true
+    ? []
+    : harpiaTools.filter(
+        (tool) =>
+          !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
+          ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
+          (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
+          !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
+      );
 
 /**
  * T3's Claude Code options for an eval thread: its system prompt append and its hooks. `device` and
@@ -753,6 +759,8 @@ export const buildBase = (
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
     readonly arm?: Arm;
+    /** true: omit native T3 MCP tools and append ACP fallback instructions. */
+    readonly acpFallback?: boolean;
   },
 ) => {
   const t3 = visibleT3Tools(options);
@@ -781,7 +789,7 @@ export const buildBase = (
     : forArm(
         t3SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback),
         options.arm,
-      );
+      ) + (options.acpFallback === true ? `\n\n${T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS}` : "");
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
   const joined = systemTexts.join("\n");
   // The capture's home directory names its user. Cases use `/home/user` paths instead.
@@ -853,6 +861,8 @@ const buildCodexBase = (
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
     readonly arm?: Arm;
+    /** true: omit native T3 MCP tools and include ACP fallback instructions. */
+    readonly acpFallback?: boolean;
   },
 ): Base => {
   const t3 = visibleT3Tools(options);
@@ -898,6 +908,13 @@ const buildCodexBase = (
     ...Object.entries(context).map(([key, entry]) =>
       message(`<${key}>${forArm(entry.value, options.arm)}</${key}>`),
     ),
+    ...(options.acpFallback === true
+      ? [
+          message(
+            `<harpia_acp_fallback>${T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS}</harpia_acp_fallback>`,
+          ),
+        ]
+      : []),
   );
   const nativeTools = input
     .flatMap((item) =>
@@ -3535,6 +3552,7 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     forge: boolean,
     agentFeedback: Contracts.AgentFeedbackMode = "off",
+    acpFallback = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3549,6 +3567,7 @@ const main = Effect.gen(function* () {
               browserAccess,
               agentFeedback,
               arm: flags.arm,
+              acpFallback,
             }),
           ),
         )
@@ -3564,6 +3583,7 @@ const main = Effect.gen(function* () {
               browserAccess,
               agentFeedback,
               arm: flags.arm,
+              acpFallback,
             });
             return role === "native-subagent"
               ? Effect.promise(() =>
@@ -3574,14 +3594,15 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.acpFallback === true}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off", base]]);
+  const bases = new Map<string, Base>([["top:true:true:true:off:false", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback] = key.split(":") as [
+    const [role, device, browser, forge, feedback, acpFallback] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
+      string,
       string,
       string,
       string,
@@ -3595,6 +3616,7 @@ const main = Effect.gen(function* () {
         browser === "true",
         forge === "true",
         feedback as Contracts.AgentFeedbackMode,
+        acpFallback === "true",
       ),
     );
   }

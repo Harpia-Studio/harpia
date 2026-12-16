@@ -16,6 +16,7 @@ import { topOfPinnedRunOrderKey } from "@harpia/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertCrossProjectPeerMessagePolicy } from "../../OrchestratorMcpService.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -231,9 +232,22 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      const targetProjectId = input.projectId ?? caller?.projectId;
+      if (
+        caller !== undefined &&
+        targetProjectId !== undefined &&
+        targetProjectId !== caller.projectId
+      ) {
+        yield* assertCrossProjectPeerMessagePolicy({
+          scope,
+          callerProjectId: caller.projectId,
+          targetProjectId,
+          blockOnAsk: false,
+        });
+      }
       const threadSearch = yield* ThreadSearch.ThreadSearch;
       const { matches } = yield* threadSearch
-        .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
+        .searchThreads({ ...input, projectId: targetProjectId })
         .pipe(Effect.mapError(unavailable));
       return {
         currentThreadId: scope.thread?.threadId ?? null,

@@ -7,7 +7,13 @@ import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { isThreadManagementError, threadManagementFailure } from "../../OrchestratorMcpService.ts";
+import {
+  assertCrossProjectPeerMessagePolicy,
+  isThreadManagementError,
+  peerMessagingGuardFailure,
+  resolveServerSenderMetadata,
+  threadManagementFailure,
+} from "../../OrchestratorMcpService.ts";
 import {
   assertSendableThread,
   dispatchFailure,
@@ -86,7 +92,7 @@ export const layer = McpToolAccess.toLayer(
         (input) => [input.threadId],
         (input) =>
           Effect.gen(function* () {
-            const { caller, projection } = yield* readThread(
+            const { scope, caller, projection } = yield* readThread(
               input.threadId,
               ["messages"],
               input.attachments.every(Claims.attachmentIsPendingUpload)
@@ -94,6 +100,14 @@ export const layer = McpToolAccess.toLayer(
                 : undefined,
             );
             yield* assertSendableThread(projection.thread, caller?.id);
+            yield* assertCrossProjectPeerMessagePolicy({
+              scope,
+              callerProjectId: caller?.projectId,
+              targetProjectId: projection.thread.projectId,
+              targetThreadId: projection.thread.id,
+              ...(input.message === undefined ? {} : { detail: input.message.slice(0, 500) }),
+              blockOnAsk: true,
+            });
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",
@@ -103,6 +117,10 @@ export const layer = McpToolAccess.toLayer(
               input.attachments,
               projection.messages.flatMap((message) => message.attachments),
             );
+            const senderMetadata = yield* resolveServerSenderMetadata({
+              scope,
+              callerThread: caller,
+            });
             const commandId = yield* newCommandId();
             const messageId = MessageId.make(commandId);
             const result = yield* ThreadMessageIntake.sendToThread({
@@ -111,6 +129,10 @@ export const layer = McpToolAccess.toLayer(
               commandId,
               messageId,
               ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+              ...(caller === undefined && scope.client?.senderThread !== undefined
+                ? { linkedSender: scope.client.senderThread }
+                : {}),
+              ...(senderMetadata === undefined ? {} : { senderMetadata }),
               text: input.message ?? "",
               attachments,
               mode: "auto",
@@ -118,14 +140,16 @@ export const layer = McpToolAccess.toLayer(
               creationSource: "mcp",
             }).pipe(
               Effect.mapError((error) =>
-                error._tag === "AttachmentClaimError"
-                  ? new OrchestratorMcpFailure({
-                      code: "orchestration_error",
-                      message: error.message,
-                    })
-                  : isThreadManagementError(error)
-                    ? threadManagementFailure(error)
-                    : dispatchFailure(error),
+                error._tag === "PeerMessagingGuardError"
+                  ? peerMessagingGuardFailure(error)
+                  : error._tag === "AttachmentClaimError"
+                    ? new OrchestratorMcpFailure({
+                        code: "orchestration_error",
+                        message: error.message,
+                      })
+                    : isThreadManagementError(error)
+                      ? threadManagementFailure(error)
+                      : dispatchFailure(error),
               ),
             );
             return {

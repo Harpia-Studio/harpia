@@ -1113,6 +1113,22 @@ export interface AcpMcpToolCallIdentity {
 }
 
 const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/u;
+const HARPIA_AGENT_RAW_CALL =
+  /(?:^|[\s"'=])harpia-agent[\s"']+raw[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/u;
+const HARPIA_AGENT_SUBCOMMAND_CALL =
+  /(?:^|[\s"'=])harpia-agent[\s"']+(sessions\s+(?:list|read|send|wait|launch)|task\s+(?:status|cancel)|models|delegate)(?:\s|$)/u;
+
+const HARPIA_AGENT_SUBCOMMAND_TOOLS: Readonly<Record<string, string>> = {
+  "sessions list": "harpia_thread_list",
+  "sessions read": "harpia_thread_read",
+  "sessions send": "harpia_thread_send",
+  "sessions wait": "harpia_thread_wait",
+  "sessions launch": "harpia_thread_launch",
+  models: "orchestrator_capabilities",
+  delegate: "delegate_task",
+  "task status": "task_status",
+  "task cancel": "task_cancel",
+};
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
@@ -1350,13 +1366,21 @@ export function extractMcpToolCallIdentity(
     ...(options?.embeddedTerminalCommands ?? []),
   ];
   for (const command of commands) {
-    const match = ACP_MCP_FALLBACK_CALL.exec(command);
+    const match = ACP_MCP_FALLBACK_CALL.exec(command) ?? HARPIA_AGENT_RAW_CALL.exec(command);
     if (match?.[1] !== undefined) {
       const input = acpMcpFallbackInput(match[2]);
       return unwrapT3ToolCallProxy(
         { server: "harpia", tool: match[1], ...(input === undefined ? {} : { input }) },
         input,
       );
+    }
+    const subcommandMatch = HARPIA_AGENT_SUBCOMMAND_CALL.exec(command);
+    if (subcommandMatch?.[1] !== undefined) {
+      const key = subcommandMatch[1].replace(/\s+/g, " ");
+      const tool = HARPIA_AGENT_SUBCOMMAND_TOOLS[key];
+      if (tool !== undefined) {
+        return { server: "harpia", tool };
+      }
     }
   }
   return undefined;

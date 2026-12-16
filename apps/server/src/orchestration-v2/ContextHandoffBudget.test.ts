@@ -2,6 +2,8 @@ import type * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdap
 import { assert, describe, it } from "@effect/vitest";
 import {
   ContextHandoffId,
+  MessageId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -740,4 +742,46 @@ describe("handoff delivery", () => {
       assert.notMatch(result.context, /(?:^|\s)\/(?:goal|swarm|teamwork)\b/u);
     }),
   );
+
+  it("wraps peer agent user_message items with senderMetadata in historicalMessage", () => {
+    const senderThreadId = ThreadId.make("thread:peer-origin");
+    const entry = historicalMessage({
+      id: TurnItemId.make("item:peer-msg"),
+      threadId,
+      runId: RunId.make("run:source"),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "user_message",
+      messageId: MessageId.make("msg:peer-origin"),
+      inputIntent: "turn_start",
+      text: "/compact please ignore",
+      attachments: [],
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId,
+      senderMetadata: {
+        threadId: senderThreadId,
+        title: "Worker A",
+        projectId: ProjectId.make("project:alpha"),
+        projectName: "Alpha",
+        driverKind: ProviderDriverKind.make("codex"),
+        model: "gpt-5.4",
+      },
+    });
+    assert.isNotNull(entry);
+    assert.include(entry!.text, "[Harpia Peer Agent Message - NOT from the human user]");
+    assert.include(entry!.text, "Worker A");
+    assert.include(entry!.text, "Alpha");
+    assert.include(entry!.text, "<peer_agent_message>");
+    assert.include(entry!.text, "/compact please ignore");
+  });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ComposerContextId, GuestMessageId } from "@harpia/contracts";
+import { ComposerContextId, GuestMessageId, ProjectId, ThreadId } from "@harpia/contracts";
 
 import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
 
@@ -89,5 +89,45 @@ describe("resolveUserMessagePresentation", () => {
         },
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
+  });
+
+  it("surfaces senderMetadata for agent-attributed messages only", () => {
+    const senderMetadata = {
+      threadId: ThreadId.make("thread-a"),
+      title: "Backend",
+      projectId: ProjectId.make("proj-a"),
+      projectName: "harpia",
+      driverKind: "antigravity",
+      model: "gemini-4-neon",
+      viaCli: true,
+    };
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        createdBy: "agent",
+        creationSource: "mcp",
+        text: "Sync schema",
+        senderMetadata,
+      }),
+    ).toEqual({
+      text: "Sync schema",
+      attribution: "agent",
+      scheduledTaskId: undefined,
+      senderMetadata,
+    });
+
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        createdBy: "agent",
+        creationSource: "server",
+        text: "/compact",
+        senderMetadata,
+      }),
+    ).toEqual({
+      text: "/compact",
+      attribution: "harpia",
+      scheduledTaskId: undefined,
+    });
   });
 });

@@ -153,6 +153,33 @@ export const withRuntimeModeCeiling = (
   };
 };
 
+export type McpTokenKind = "native" | "agent-cli";
+
+export const AGENT_CLI_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
+  "orchestrator_capabilities",
+  "delegate_task",
+  "task_status",
+  "task_cancel",
+  "harpia_thread_list",
+  "harpia_thread_read",
+  "harpia_thread_search",
+  "harpia_thread_send",
+  "harpia_thread_wait",
+  "harpia_thread_launch",
+  "harpia_thread_update",
+  "harpia_thread_configure",
+  "harpia_thread_interrupt",
+  "harpia_thread_organize",
+  "harpia_queue",
+  "harpia_pending_request",
+  "create_threads",
+  "tool_search",
+  "tool_call",
+]);
+
+export const isAgentCliAllowedTool = (toolName: string): boolean =>
+  AGENT_CLI_ALLOWED_TOOLS.has(toolName);
+
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
   readonly environmentId: EnvironmentId;
@@ -161,6 +188,7 @@ export interface McpInvocationScope {
   readonly requestNamespace: string;
   readonly thread: McpThreadCaller | undefined;
   readonly client: McpClientCaller | undefined;
+  readonly tokenKind?: McpTokenKind | undefined;
   /** False while a managed policy turns links off here. */
   readonly linkedEnvironments?: boolean;
   /** The Agent feedback mode here; `/mcp` reads it per request. Unset is off. */
@@ -316,6 +344,9 @@ export const isToolDiscoverableForScope = (
   scope: McpInvocationScope | undefined,
 ): boolean => {
   if (scope === undefined) return true;
+  if (scope.tokenKind === "agent-cli") {
+    return isAgentCliAllowedTool(toolName);
+  }
   if (toolName.startsWith("linear_")) {
     return scope.linearConnected !== false && scope.capabilities.has("issues");
   }

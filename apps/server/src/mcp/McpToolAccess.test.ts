@@ -541,3 +541,59 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
     );
   }),
 );
+
+it.effect("restricts agent-cli tokens strictly to the orchestration tool allowlist", () =>
+  Effect.gen(function* () {
+    const CliScopeToolkit = Toolkit.make(
+      Tool.make("harpia_thread_send", probe),
+      Tool.make("delegate_task", probe),
+      Tool.make("vault_get_secret", probe),
+      Tool.make("preview_navigate", probe),
+    );
+    const cliScopeServer = McpHttpServer.toolkitRegistration(
+      CliScopeToolkit,
+      McpToolAccess.toLayer(CliScopeToolkit, {
+        harpia_thread_send: McpToolAccess.reads(() => ran),
+        delegate_task: McpToolAccess.reads(() => ran),
+        vault_get_secret: McpToolAccess.reads(() => ran),
+        preview_navigate: McpToolAccess.reads(() => ran),
+      }),
+    ).pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provideMerge(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+        }),
+      ),
+    );
+
+    const cliScope: McpInvocationContext.McpInvocationScope = {
+      ...fullAccess,
+      tokenKind: "agent-cli",
+    };
+    const nativeScope: McpInvocationContext.McpInvocationScope = {
+      ...fullAccess,
+      tokenKind: "native",
+    };
+
+    expect(McpInvocationContext.isToolDiscoverableForScope("harpia_thread_send", cliScope)).toBe(
+      true,
+    );
+    expect(McpInvocationContext.isToolDiscoverableForScope("delegate_task", cliScope)).toBe(true);
+    expect(McpInvocationContext.isToolDiscoverableForScope("vault_get_secret", cliScope)).toBe(
+      false,
+    );
+    expect(McpInvocationContext.isToolDiscoverableForScope("preview_navigate", cliScope)).toBe(
+      false,
+    );
+    expect(McpInvocationContext.isToolDiscoverableForScope("device_tap", cliScope)).toBe(false);
+
+    yield* Effect.gen(function* () {
+      expect(yield* call("harpia_thread_send", cliScope)).toBe("ran");
+      expect(yield* call("delegate_task", cliScope)).toBe("ran");
+      expect(yield* call("vault_get_secret", cliScope)).toBe("capability_denied");
+      expect(yield* call("preview_navigate", cliScope)).toBe("capability_denied");
+      expect(yield* call("vault_get_secret", nativeScope)).toBe("ran");
+    }).pipe(Effect.provide(cliScopeServer));
+  }),
+);

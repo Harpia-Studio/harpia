@@ -1,4 +1,5 @@
 import type { AgentMessage, InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
+import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import * as ProviderEventLoggers from "@harpia/provider-core/server/ProviderEventLoggers";
 import { AgentScope } from "@harpia/shared/AgentScope";
 import * as HostProcess from "@harpia/shared/HostProcess";
@@ -170,7 +171,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           Effect.mapError((cause) => toRunnerError("worker.launch", cause)),
         );
         const env: NodeJS.ProcessEnv = {
-          ...hostEnvironment,
+          ...McpProviderSession.stripInheritedAgentCliEnv(hostEnvironment),
           ...launch.env,
           ELECTRON_RUN_AS_NODE: "1",
         };

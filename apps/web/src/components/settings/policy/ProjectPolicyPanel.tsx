@@ -212,6 +212,8 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
         return gt`Network access`;
       case "peer_delegation":
         return gt`Peer delegation`;
+      case "peer_message":
+        return gt`Peer message`;
       case "critical_setting":
         return gt`Critical setting`;
     }
@@ -804,6 +806,7 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
                         value === "git_mutation" ||
                         value === "network_access" ||
                         value === "peer_delegation" ||
+                        value === "peer_message" ||
                         value === "critical_setting"
                       ) {
                         setDraft({ ...draft, actionKind: value });
@@ -824,6 +827,9 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
                       </SelectItem>
                       <SelectItem value="peer_delegation">
                         {actionKindLabel("peer_delegation")}
+                      </SelectItem>
+                      <SelectItem value="peer_message">
+                        {actionKindLabel("peer_message")}
                       </SelectItem>
                       <SelectItem value="critical_setting">
                         {actionKindLabel("critical_setting")}

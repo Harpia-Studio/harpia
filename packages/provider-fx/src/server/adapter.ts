@@ -13,6 +13,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import type * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
 import type * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
 import { makeAcpNativeLoggerFactory } from "@harpia/provider-acp/server/nativeLogging";
@@ -208,12 +209,25 @@ export interface FxAdapterV2Options {
 function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor {
   const makeRuntime =
     options.makeRuntime ??
-    (({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }: AcpAdapterV2RuntimeInput) =>
-      makeFxAcpRuntime({
+    (({
+      runtimePolicy: _runtimePolicy,
+      processEnvironment,
+      agentCliShimDir,
+      ...input
+    }: AcpAdapterV2RuntimeInput) => {
+      const mergedEnvironment = {
+        ...McpProviderSession.stripInheritedAgentCliEnv(options.environment),
+        ...processEnvironment,
+      };
+      return makeFxAcpRuntime({
         ...input,
         fxSettings: options.settings,
-        environment: { ...options.environment, ...processEnvironment },
-      }));
+        environment:
+          agentCliShimDir === undefined
+            ? mergedEnvironment
+            : McpProviderSession.prependPathDir(mergedEnvironment, agentCliShimDir),
+      });
+    });
   // A runtime serves one folder; "Default" resolves there.
   const runtimeCwds = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], string>();
   return {

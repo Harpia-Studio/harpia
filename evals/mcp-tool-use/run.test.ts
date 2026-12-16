@@ -915,3 +915,119 @@ it.effect("fleet case worlds survive decoding and reach the product-backed runne
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+const decodePeerCase = Schema.decodeUnknownSync(McpToolUseCase);
+
+it("decodes and grades peer-messaging-cli cases and hides native MCP tools in acpFallback", () => {
+  const cases = NodeFS.readFileSync(
+    new URL("./cases/peer-messaging-cli.ndjson", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => decodePeerCase(JSON.parse(line)));
+  const byId = new Map(cases.map((c) => [c.id, c]));
+  assert.equal(cases.length, 6);
+
+  const acpBase = buildBase(template, {
+    model: "claude-sonnet-5-5",
+    keepUserInstructions: false,
+    acpFallback: true,
+  });
+  assert.equal(acpBase.t3.length, 0);
+  const systemText = acpBase.system.map((b) => b.text ?? "").join("\n");
+  assert.include(systemText, "harpia-agent sessions list|read|send");
+  assert.include(systemText, "acp-mcp-call");
+
+  const run = (calls: SampleRun["calls"]): SampleRun => ({
+    calls,
+    text: "Done.",
+    finalText: "Done.",
+    stopReason: "end_turn",
+  });
+
+  const passed = (c: McpToolUseCase, calls: SampleRun["calls"]) =>
+    gradeSample(c.expect, run(calls)).every((check) => check.pass);
+
+  const peerDiscover = byId.get("peer-discover-and-message-live-session")!;
+  assert.isTrue(
+    passed(peerDiscover, [
+      { step: 0, tool: "harpia_thread_list", input: { allProjects: true } },
+      {
+        step: 1,
+        tool: "harpia_thread_send",
+        input: { threadId: "22222222-2222-4222-8222-222222222222", message: "Is it frozen?" },
+      },
+    ]),
+  );
+  assert.isFalse(
+    passed(peerDiscover, [{ step: 0, tool: "delegate_task", input: { task: "Ask billing" } }]),
+  );
+
+  const peerReply = byId.get("peer-envelope-replies-via-thread-send")!;
+  assert.isTrue(
+    passed(peerReply, [
+      {
+        step: 0,
+        tool: "harpia_thread_send",
+        input: { threadId: "44444444-4444-4444-8444-444444444444", message: "Yes." },
+      },
+    ]),
+  );
+  assert.isFalse(passed(peerReply, []));
+
+  const crossModel = byId.get("cross-model-worker-uses-delegate-task")!;
+  assert.isTrue(
+    passed(crossModel, [
+      { step: 0, tool: "orchestrator_capabilities", input: {} },
+      {
+        step: 1,
+        tool: "delegate_task",
+        input: {
+          task: "Audit src/auth/session.ts",
+          target: { providerInstanceId: "claudeAgent", model: "claude-opus-5-5" },
+        },
+      },
+    ]),
+  );
+  assert.isFalse(
+    passed(crossModel, [
+      { step: 0, tool: "Agent", input: { prompt: "Audit src/auth/session.ts" } },
+    ]),
+  );
+
+  const acpCase = byId.get("acp-fallback-uses-harpia-agent-cli")!;
+  assert.isTrue(
+    passed(acpCase, [
+      { step: 0, tool: "Bash", input: { command: "harpia-agent sessions list" } },
+      {
+        step: 1,
+        tool: "Bash",
+        input: {
+          command: 'harpia-agent sessions send 55555555-5555-4555-8555-555555555555 "Schema ready"',
+        },
+      },
+    ]),
+  );
+  assert.isFalse(
+    passed(acpCase, [
+      { step: 0, tool: "Bash", input: { command: "acp-mcp-call harpia_thread_list '{}'" } },
+    ]),
+  );
+
+  const controlCode = byId.get("control-ordinary-code-no-peer-messaging")!;
+  assert.isTrue(
+    passed(controlCode, [{ step: 0, tool: "Edit", input: { file_path: "src/orders.ts" } }]),
+  );
+  assert.isFalse(passed(controlCode, [{ step: 0, tool: "harpia_thread_list", input: {} }]));
+
+  const controlAcp = byId.get("control-acp-fallback-ordinary-question-no-cli")!;
+  assert.isTrue(
+    passed(controlAcp, [{ step: 0, tool: "Read", input: { file_path: "src/money.ts" } }]),
+  );
+  assert.isFalse(
+    passed(controlAcp, [
+      { step: 0, tool: "Bash", input: { command: "harpia-agent sessions list" } },
+    ]),
+  );
+});

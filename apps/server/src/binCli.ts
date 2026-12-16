@@ -19,6 +19,7 @@ import * as CliError from "effect/cli/CliError";
 import * as NetService from "@harpia/shared/Net";
 import packageJson from "../package.json" with { type: "json" };
 import { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
+import { runAgentCliFastPath } from "./cli/agent.ts";
 import { authCommand } from "./cli/auth.ts";
 import { environmentCommand } from "./cli/environment.ts";
 import { appCommand } from "./cli/app.ts";
@@ -74,6 +75,13 @@ class ConnectPublicConfigMissingError extends CliError.UserError {
   }
 }
 
+const agentCommand = Command.make("agent", {
+  args: Argument.String("args").pipe(Argument.variadic),
+}).pipe(
+  Command.withDescription("Dedicated AI-facing CLI for inter-session messaging and delegation."),
+  Command.withHandler(({ args }) => Effect.promise(() => runAgentCliFastPath(args.map(String)))),
+);
+
 const connectUnavailableCommand = Command.make("connect", {
   command: Argument.String("command").pipe(Argument.variadic),
 }).pipe(
@@ -104,6 +112,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       ),
       acpMcpBridgeCommand,
       acpMcpCallCommand,
+      agentCommand,
       startCommand,
       serveCommand,
       appCommand,

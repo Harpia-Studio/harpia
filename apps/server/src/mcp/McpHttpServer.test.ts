@@ -2099,3 +2099,42 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it("sanitizes T3-Sender-Thread headers and rejects local environment spoofing", () => {
+  const localEnv = EnvironmentId.make("env:local");
+  const baseScope: McpInvocationContext.McpInvocationScope = {
+    environmentId: localEnv,
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+    requestNamespace: "client:linked",
+    thread: undefined,
+    client: {
+      sessionId: "linked-session",
+      label: "Peer",
+      access: "full-access",
+      linked: true,
+    },
+  };
+  const makeReq = (header: string) =>
+    ({
+      headers: { [McpInvocationContext.SENDER_THREAD_HEADER]: header },
+    }) as unknown as Parameters<typeof McpHttpServer.withSenderThread>[1];
+
+  const dirtyTitle = `\u202eEvil\x07Title\n${"x".repeat(250)}`;
+  const sanitizedScope = McpHttpServer.withSenderThread(
+    baseScope,
+    makeReq(
+      `${encodeURIComponent("env:remote\u200b")}/${encodeURIComponent("thread:1\u202e")}/${encodeURIComponent(dirtyTitle)}`,
+    ),
+  );
+  expect(sanitizedScope.client?.senderThread?.environmentId).toBe("env:remote");
+  expect(sanitizedScope.client?.senderThread?.threadId).toBe("thread:1");
+  expect(sanitizedScope.client?.senderThread?.title.length).toBeLessThanOrEqual(200);
+  expect(sanitizedScope.client?.senderThread?.title.startsWith("EvilTitle ")).toBe(true);
+
+  const spoofedLocal = McpHttpServer.withSenderThread(
+    baseScope,
+    makeReq(`${encodeURIComponent(localEnv)}/${encodeURIComponent("thread:local")}/Spoof`),
+  );
+  expect(spoofedLocal.client?.senderThread).toBeUndefined();
+});

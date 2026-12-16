@@ -10,6 +10,7 @@ import {
   latestProviderTurnForAttempt,
   type CheckpointId,
   type MessageId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
@@ -83,6 +84,11 @@ import {
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+
+const isCommandEligible = (message: {
+  readonly createdBy?: OrchestrationV2ConversationMessage["createdBy"];
+  readonly creationSource?: OrchestrationV2ConversationMessage["creationSource"];
+}): boolean => message.createdBy === "user" || message.creationSource === "server";
 import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
 import { restartSteerPrompt } from "./restartSteerPrompt.ts";
@@ -984,7 +990,9 @@ export const layer: Layer.Layer<
         projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
       );
       const slashCommandMessageIds = new Set(
-        projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
+        projection.messages
+          .filter((candidate) => isCommandEligible(candidate) && isSlashCommandMessage(candidate))
+          .map((candidate) => candidate.id),
       );
       const keptAcceptedRunsAfter = (ordinal: number) => {
         const deliveredRunIds = new Set(
@@ -1706,11 +1714,13 @@ export const layer: Layer.Layer<
             session.compactionThreshold?.(preparedCompaction.sourceNativeThreadId) ??
             Effect.undefined
           ),
-          message: isCompactionCommandMessage(providerMessage)
-            ? "compaction"
-            : isSlashCommandMessage(providerMessage)
-              ? "other_slash"
-              : "normal",
+          message: !isCommandEligible(providerMessage)
+            ? "normal"
+            : isCompactionCommandMessage(providerMessage)
+              ? "compaction"
+              : isSlashCommandMessage(providerMessage)
+                ? "other_slash"
+                : "normal",
           run,
           rootNode,
           attempt,
@@ -1741,12 +1751,16 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const slashCommand = isSlashCommandMessage(providerMessage);
+      const slashCommand =
+        isCommandEligible(providerMessage) && isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
-      const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
+      const goalCommand =
+        goalDriver &&
+        providerMessage.createdBy === "user" &&
+        parseGoalCommand(providerMessage) !== null;
       const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
@@ -1756,7 +1770,9 @@ export const layer: Layer.Layer<
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
-        run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
+        run.outputSchema === undefined ||
+        goalCommand ||
+        (isCommandEligible(providerMessage) && isProviderCommand(providerMessage))
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
@@ -1769,7 +1785,9 @@ export const layer: Layer.Layer<
       let compactionMessageIdSet: ReadonlySet<string> | undefined;
       const compactionMessageIds = () =>
         (compactionMessageIdSet ??= new Set(
-          projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
+          projection.messages
+            .filter((candidate) => isCommandEligible(candidate) && isSlashCommandMessage(candidate))
+            .map((candidate) => candidate.id),
         ));
       const restartCancelledWork = pendingRestartCancelledBackgroundWork({
         runs: projection.runs,
@@ -2019,7 +2037,12 @@ export const layer: Layer.Layer<
             const source = runsById.get(attempt.runId);
             if (source === undefined) continue;
             const message = messagesById.get(source.userMessageId);
-            if (message !== undefined && isSlashCommandMessage(message)) continue;
+            if (
+              message !== undefined &&
+              isCommandEligible(message) &&
+              isSlashCommandMessage(message)
+            )
+              continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
           const attachments = missedHistory.flatMap((item) =>

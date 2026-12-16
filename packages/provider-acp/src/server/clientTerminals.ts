@@ -12,6 +12,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
+import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import * as HostProcess from "@harpia/shared/HostProcess";
 import { gitForWindowsBash, SpawnExecutableResolution } from "@harpia/shared/shell";
 
@@ -132,6 +133,7 @@ export interface AcpClientTerminalsOptions {
   readonly environmentForSession?:
     | ((sessionId: string) => NodeJS.ProcessEnv | undefined)
     | undefined;
+  readonly shimDirForSession?: ((sessionId: string) => string | undefined) | undefined;
   readonly forceKillAfter?: Duration.Input | undefined;
 }
 
@@ -247,19 +249,24 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
             );
           }
           // Thread credentials and identity must come from the requesting session.
-          const inheritedEnvironment = Object.fromEntries(
-            Object.entries(options.environment ?? (yield* HostProcess.Environment)).filter(
-              ([name]) =>
-                !name.toUpperCase().startsWith("T3_ACP_MCP_") &&
-                name.toUpperCase() !== "HARPIA_THREAD_ID",
-            ),
+          const inheritedEnvironment = McpProviderSession.stripInheritedAgentCliEnv(
+            options.environment ?? (yield* HostProcess.Environment),
           );
           const sessionEnvironment = options.environmentForSession?.(request.sessionId);
-          const environment = mergeEnvironments(isWindows, [
+          const mergedEnvironment = mergeEnvironments(isWindows, [
             Object.entries(inheritedEnvironment),
             Object.entries(sessionEnvironment ?? {}),
             (request.env ?? []).map((variable) => [variable.name, variable.value] as const),
           ]);
+          const shimDir = options.shimDirForSession?.(request.sessionId);
+          const environment =
+            shimDir === undefined
+              ? mergedEnvironment
+              : McpProviderSession.prependPathDir(
+                  mergedEnvironment,
+                  shimDir,
+                  isWindows ? "win32" : "linux",
+                );
           // Agents that send shell source write bash; Node's shell on Windows is cmd.exe.
           const gitExecutable =
             isWindows && options.shellCommands === true

@@ -6,6 +6,7 @@ import {
   EventId,
   MessageId,
   type OrchestrationV2Command,
+  type OrchestrationV2SenderMetadata,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -545,3 +546,195 @@ it.effect("forceStopThread refuses once a newer run has started without killing 
     expect(killed).toBe(false);
   }).pipe(Effect.provide(layer));
 });
+
+it.effect(
+  "persists senderMetadata and peerHopDepth on runs/messages, resets peerHopDepth on user messages, and blocks agent /goal and /compact commands",
+  () => {
+    const projectId = ProjectId.make("project:peer-plumbing");
+    const senderThreadId = ThreadId.make("thread:peer-plumbing:sender");
+    const targetThreadId = ThreadId.make("thread:peer-plumbing:target");
+    const senderMetadata: OrchestrationV2SenderMetadata = {
+      threadId: senderThreadId,
+      title: "Coordinator",
+      projectId,
+      projectName: "Harpia",
+      driverKind: driver,
+      model: "gpt-5.4",
+    };
+    const layer = makeLayer();
+
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("peer-plumbing:create"),
+        threadId: targetThreadId,
+        projectId,
+        title: "Target thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      // Agent sends `/goal clear` as an ordinary peer message (must not trigger goal command handling).
+      const agentGoalResult = yield* threads.sendToThread({
+        projectId,
+        commandId: CommandId.make("peer-plumbing:agent-goal"),
+        threadId: targetThreadId,
+        messageId: MessageId.make("peer-plumbing:agent-goal"),
+        senderThreadId,
+        senderMetadata,
+        peerHopDepth: 2,
+        text: "/goal clear",
+        attachments: [],
+        mode: "auto",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      expect(agentGoalResult.message.senderMetadata).toEqual(senderMetadata);
+      expect(agentGoalResult.turnItem?.senderMetadata).toEqual(senderMetadata);
+      expect(agentGoalResult.run.peerHopDepth).toBe(2);
+
+      // Mark the run completed so a human message starts a new run and resets peerHopDepth.
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("peer-plumbing:run1-complete"),
+            type: "run.updated",
+            threadId: targetThreadId,
+            runId: agentGoalResult.run.id,
+            occurredAt: now,
+            payload: { ...agentGoalResult.run, status: "completed", completedAt: now },
+          },
+        ],
+      });
+
+      const userResult = yield* threads.sendToThread({
+        projectId,
+        commandId: CommandId.make("peer-plumbing:user-reset"),
+        threadId: targetThreadId,
+        messageId: MessageId.make("peer-plumbing:user-reset"),
+        text: "Human takes over",
+        attachments: [],
+        mode: "auto",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      expect(userResult.run.peerHopDepth).toBeUndefined();
+
+      // Mark the user run as running with an active provider turn so we can test steer command gating.
+      const providerThreadId =
+        userResult.run.providerThreadId ?? ProviderThreadId.make("peer-plumbing:pt");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("peer-plumbing:run2-running"),
+            type: "run.updated",
+            threadId: targetThreadId,
+            runId: userResult.run.id,
+            occurredAt: now,
+            payload: { ...userResult.run, status: "running", startedAt: now },
+          },
+          {
+            id: EventId.make("peer-plumbing:turn2-running"),
+            type: "provider-turn.updated",
+            threadId: targetThreadId,
+            runId: userResult.run.id,
+            occurredAt: now,
+            payload: {
+              id: ProviderTurnId.make("peer-plumbing:turn2"),
+              providerThreadId,
+              nodeId: userResult.run.rootNodeId!,
+              runAttemptId: userResult.run.activeAttemptId!,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+        ],
+      });
+
+      // Human `/compact` cannot steer an active turn: Orchestrator recognizes it as a command and queues it.
+      const userCompactResult = yield* threads.sendToThread({
+        projectId,
+        commandId: CommandId.make("peer-plumbing:user-compact-steer"),
+        threadId: targetThreadId,
+        messageId: MessageId.make("peer-plumbing:user-compact-steer"),
+        text: "/compact",
+        attachments: [],
+        mode: "steer",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      expect(userCompactResult.delivery).toBe("queued");
+
+      // Server-generated `/compact` (`creationSource: "server"`) is still recognized as a command and queued.
+      const serverCompactDispatch = yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("peer-plumbing:server-compact-steer"),
+        threadId: targetThreadId,
+        messageId: MessageId.make("peer-plumbing:server-compact-steer"),
+        text: "/compact",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: userResult.run.id },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      expect(
+        serverCompactDispatch.storedEvents.some(
+          ({ event }) => event.type === "run.created" && event.payload.status === "queued",
+        ),
+      ).toBe(true);
+
+      // Agent `/compact` is NOT treated as a native maintenance command; it queues with senderMetadata and peerHopDepth preserved.
+      const agentCompactResult = yield* threads.sendToThread({
+        projectId,
+        commandId: CommandId.make("peer-plumbing:agent-compact"),
+        threadId: targetThreadId,
+        messageId: MessageId.make("peer-plumbing:agent-compact"),
+        senderThreadId,
+        senderMetadata,
+        peerHopDepth: 3,
+        text: "/compact",
+        attachments: [],
+        mode: "queue",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      expect(agentCompactResult.message.senderMetadata).toEqual(senderMetadata);
+      expect(agentCompactResult.run.peerHopDepth).toBe(3);
+
+      // Agent `/goal clear` is NOT treated as a goal command even when steering an active turn:
+      // it reaches active steering (failing only because the stub test has no live session, NOT with "Goal commands must run as a separate turn").
+      const agentGoalSteerError = yield* Effect.flip(
+        threads.sendToThread({
+          projectId,
+          commandId: CommandId.make("peer-plumbing:agent-goal-steer"),
+          threadId: targetThreadId,
+          messageId: MessageId.make("peer-plumbing:agent-goal-steer"),
+          senderThreadId,
+          senderMetadata,
+          peerHopDepth: 3,
+          text: "/goal clear",
+          attachments: [],
+          mode: "steer",
+          createdBy: "agent",
+          creationSource: "mcp",
+        }),
+      );
+      expect(agentGoalSteerError._tag).toBe("OrchestratorDispatchError");
+      expect(String(agentGoalSteerError.cause)).not.toContain("Goal commands");
+      expect(String(agentGoalSteerError.cause)).not.toContain("Commands must run");
+    }).pipe(Effect.provide(layer));
+  },
+);

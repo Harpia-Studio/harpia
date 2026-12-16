@@ -20,6 +20,7 @@ export const PolicyActionKind = Schema.Literals([
   "git_mutation",
   "network_access",
   "peer_delegation",
+  "peer_message",
   "critical_setting",
 ]);
 export type PolicyActionKind = typeof PolicyActionKind.Type;

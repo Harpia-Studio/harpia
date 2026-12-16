@@ -7,6 +7,7 @@ import {
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type OrchestrationV2IdleCompaction,
+  type OrchestrationV2SenderMetadata,
   type OrchestrationV2UserMessageInputIntent,
   type ReviewCommentContextRecord,
   ScheduledTaskId,
@@ -114,6 +115,7 @@ export function resolveUserMessagePresentation(message: {
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
+  readonly senderMetadata?: OrchestrationV2SenderMetadata | undefined;
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
   readonly text: string;
@@ -121,6 +123,8 @@ export function resolveUserMessagePresentation(message: {
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
+  /** Server-verified peer-agent provenance when `attribution` is "agent". */
+  readonly senderMetadata?: OrchestrationV2SenderMetadata | undefined;
 } {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
@@ -153,16 +157,16 @@ export function resolveUserMessagePresentation(message: {
       scheduledTaskId: legacyTaskId === undefined ? undefined : ScheduledTaskId.make(legacyTaskId),
     };
   }
+  const attribution =
+    message.createdBy !== "agent" ? null : message.creationSource === "server" ? "harpia" : "agent";
   return {
     // The agent needs words to start a turn; people sent only the attachments.
     text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
-    attribution:
-      message.createdBy !== "agent"
-        ? null
-        : message.creationSource === "server"
-          ? "harpia"
-          : "agent",
+    attribution,
     scheduledTaskId: undefined,
+    ...(attribution === "agent" && message.senderMetadata !== undefined
+      ? { senderMetadata: message.senderMetadata }
+      : {}),
   };
 }
 

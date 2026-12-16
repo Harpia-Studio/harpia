@@ -2165,6 +2165,8 @@ describe("ClaudeAdapterV2 approvals, permissions, settings restrictions & plan m
         assert.deepStrictEqual((yield* opened()).env, {
           PATH: "/usr/bin",
           CLAUDE_CODE_ENABLE_CFC: "1",
+          HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:43123/mcp",
+          HARPIA_AGENT_TOKEN: "Bearer secret-claude-token",
         });
         assert.deepStrictEqual(sharedEnv, { PATH: "/usr/bin" });
         assert.isUndefined((yield* opened({ browserAccess: false })).env?.CLAUDE_CODE_ENABLE_CFC);
@@ -10101,5 +10103,30 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
           );
         }).pipe(Effect.provide(layerAdapterTest)),
     );
+  });
+
+  it("blocks slash-command skill and /goal dispatch for agent-authored messages", () => {
+    const skills = new Map([["deploy", { path: "/skills/deploy/SKILL.md" }]]);
+    const agentSkill = ClaudeAdapterV2.makeClaudeUserMessage({
+      text: "Please run $deploy now",
+      skills,
+      createdBy: "agent",
+    });
+    assert.equal(agentSkill.message.content, "Please run $deploy now");
+
+    const userSkill = ClaudeAdapterV2.makeClaudeUserMessage({
+      text: "Please run $deploy now",
+      skills,
+      createdBy: "user",
+    });
+    assert.isTrue(Array.isArray(userSkill.message.content));
+
+    const serverSkill = ClaudeAdapterV2.makeClaudeUserMessage({
+      text: "Please run $deploy now",
+      skills,
+      createdBy: "agent",
+      creationSource: "server",
+    });
+    assert.isTrue(Array.isArray(serverSkill.message.content));
   });
 });

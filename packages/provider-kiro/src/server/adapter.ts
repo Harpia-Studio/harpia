@@ -19,6 +19,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import type * as AcpSessionRuntime from "@harpia/provider-acp/server/AcpSessionRuntime";
 import {
   AcpProviderCapabilitiesV2,
@@ -539,11 +540,23 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Fl
   const makeRuntime =
     options.makeRuntime ??
     ((input: AcpAdapterV2RuntimeInput) => {
-      const { runtimePolicy: _runtimePolicy, processEnvironment, ...runtimeInput } = input;
+      const {
+        runtimePolicy: _runtimePolicy,
+        processEnvironment,
+        agentCliShimDir,
+        ...runtimeInput
+      } = input;
+      const mergedEnvironment = {
+        ...McpProviderSession.stripInheritedAgentCliEnv(options.environment),
+        ...processEnvironment,
+      };
       return makeKiroAcpRuntime({
         ...runtimeInput,
         settings: options.settings,
-        environment: { ...options.environment, ...processEnvironment },
+        environment:
+          agentCliShimDir === undefined
+            ? mergedEnvironment
+            : McpProviderSession.prependPathDir(mergedEnvironment, agentCliShimDir),
       });
     });
   const stripSteeringNote = makeKiroSteeringNoteFilter();

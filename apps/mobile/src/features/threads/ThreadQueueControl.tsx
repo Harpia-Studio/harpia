@@ -6,6 +6,7 @@ import {
   queuedRunEditBlockedReason,
 } from "@harpia/client-runtime/queued-run-edit";
 import { scopeThreadRef } from "@harpia/client-runtime/environment";
+import { getProviderClient } from "@harpia/client-runtime/provider-clients";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -87,18 +88,41 @@ function QueuedRunSender(props: {
   readonly message: QueuedRunMessage;
 }) {
   const gt = useGT();
-  const { attribution, scheduledTaskId } = resolveUserMessagePresentation(props.message);
-  const senderThreadId = attribution === "agent" ? props.message.senderThreadId : undefined;
+  const { attribution, scheduledTaskId, senderMetadata } = resolveUserMessagePresentation(
+    props.message,
+  );
   // A linked environment's agent sent it from a thread there.
   const linkedSender = attribution === "agent" ? props.message.linkedSender : undefined;
+  const senderThreadId =
+    attribution === "agent"
+      ? (linkedSender?.threadId ?? props.message.senderThreadId ?? senderMetadata?.threadId)
+      : undefined;
+  const senderEnvironmentId =
+    linkedSender?.environmentId ?? senderMetadata?.environmentId ?? props.environmentId;
   const senderShell = useQuietThreadShell(
-    linkedSender ?? (senderThreadId ? scopeThreadRef(props.environmentId, senderThreadId) : null),
+    senderThreadId ? scopeThreadRef(senderEnvironmentId, senderThreadId) : null,
   );
   const tasks = useEnvironmentQuery(
     scheduledTaskId
       ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
       : null,
   );
+  const agentTitle =
+    senderShell?.title.trim() ||
+    senderMetadata?.title?.trim() ||
+    linkedSender?.title.trim() ||
+    gt`Agent`;
+  const agentDriverLabel = senderMetadata?.driverKind
+    ? (getProviderClient(senderMetadata.driverKind)?.label ?? senderMetadata.driverKind.trim())
+    : undefined;
+  const agentDetails = [
+    senderMetadata?.projectName?.trim(),
+    agentDriverLabel,
+    senderMetadata?.model?.trim(),
+    senderMetadata?.viaCli ? gt`via CLI` : undefined,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
   const sender =
     attribution === "automation"
       ? {
@@ -109,7 +133,7 @@ function QueuedRunSender(props: {
       : attribution === "agent"
         ? {
             icon: "bubble.left.and.bubble.right" as const,
-            label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent`,
+            label: agentDetails ? `${agentTitle} · ${agentDetails}` : agentTitle,
           }
         : attribution === "harpia"
           ? { icon: null, label: gt`Sent by Harpia` }

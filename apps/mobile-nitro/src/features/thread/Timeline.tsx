@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@harpia/client-runtime/environment";
 import { errorDisplayMessage } from "@harpia/client-runtime/errors";
+import { getProviderClient } from "@harpia/client-runtime/provider-clients";
+import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -48,6 +51,7 @@ import {
   MessageId,
   type OrchestrationMessageContext,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2SenderMetadata,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
@@ -61,6 +65,7 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@harpia/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@harpia/shared/composerInlineTokens";
 import { formatDuration } from "@harpia/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@harpia/shared/proposedPlanText";
 import { hostedThreadLink } from "@harpia/shared/threadLinks";
@@ -289,6 +294,31 @@ const USER_META_LAYOUT = {
   gap: 4,
   marginRight: 2,
 } as const;
+const AGENT_FOLD_PRESSABLE = {
+  minHeight: 40,
+  gap: 2,
+  paddingLeft: 14,
+  paddingRight: 14,
+  paddingTop: 9,
+  paddingBottom: 9,
+} as const;
+const AGENT_FOLD_TOP_ROW = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 6,
+} as const;
+const AGENT_SENDER_LABEL = {
+  maxWidth: "50%",
+  flexShrink: 0,
+} as const;
+const AGENT_FOLD_META_LINE = { paddingLeft: 20 } as const;
+const AGENT_FOLD_BODY_LAYOUT = {
+  gap: 8,
+  paddingLeft: 14,
+  paddingRight: 14,
+  paddingBottom: 10,
+} as const;
+const OPEN_SENDER_THREAD_LAYOUT = { marginRight: 4 } as const;
 const ASSISTANT_META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
 const ASSISTANT_OUTER_META = {
   paddingLeft: 16,
@@ -422,6 +452,82 @@ function inlineReferencedAttachmentIds(message: {
   );
 }
 const EMPTY_IDS: ReadonlySet<string> = new Set();
+const NO_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
+
+const AgentMessageFoldHeader = memo(function AgentMessageFoldHeader(props: {
+  readonly senderRef: ScopedThreadRef | null;
+  readonly senderTitle?: string;
+  readonly senderMetadata?: OrchestrationV2SenderMetadata;
+  readonly summary: string;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const senderShell = useAtomValue(
+    props.senderRef
+      ? environmentThreadShells.threadShellAtom(props.senderRef)
+      : NO_THREAD_SHELL_ATOM,
+  );
+  const mutedColor = theme.variables["--color-user-bubble-foreground-muted"];
+  const label =
+    senderShell?.title.trim() ||
+    props.senderMetadata?.title?.trim() ||
+    props.senderTitle?.trim() ||
+    m(msg("Agent"));
+  const driverLabel = props.senderMetadata?.driverKind
+    ? (getProviderClient(props.senderMetadata.driverKind)?.label ??
+      props.senderMetadata.driverKind.trim())
+    : undefined;
+  const metaLine = [
+    props.senderMetadata?.projectName?.trim(),
+    driverLabel,
+    props.senderMetadata?.model?.trim(),
+    props.senderMetadata?.viaCli ? m(msg("via CLI")) : undefined,
+  ]
+    .filter((item): item is string => Boolean(item))
+    .join(" · ");
+  return (
+    <Pressable onPress={props.onToggle} layout={AGENT_FOLD_PRESSABLE}>
+      <View layout={AGENT_FOLD_TOP_ROW}>
+        <Icon name="bubble.left.and.bubble.right" size={14} color={mutedColor} />
+        <Text
+          fontSize={14}
+          fontWeight="medium"
+          color={mutedColor}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={AGENT_SENDER_LABEL}
+        >
+          {label}
+        </Text>
+        {props.summary.length > 0 ? (
+          <Text
+            fontSize={14}
+            color={theme.userBubbleForeground}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={FLEX_SHRINK}
+          >
+            {props.summary}
+          </Text>
+        ) : null}
+        <Icon name={props.expanded ? "chevron.up" : "chevron.down"} size={11} color={mutedColor} />
+      </View>
+      {metaLine ? (
+        <Text
+          fontSize={12}
+          color={mutedColor}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={AGENT_FOLD_META_LINE}
+        >
+          {metaLine}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+});
 
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
@@ -430,10 +536,12 @@ const UserMessage = memo(function UserMessage(props: {
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
   const { threadRef } = useActions();
+  const openThreadLink = useThreadLinkPress(threadRef);
   const { message } = props.entry;
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
+  const [expandedMessageId, setExpandedMessageId] = useState<string | null>(null);
   if (isThreadMoveMessage(message)) {
     return (
       <ThreadMovedDivider
@@ -447,6 +555,19 @@ const UserMessage = memo(function UserMessage(props: {
       ? message.projectedItem.item.modelSwitch
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
+  const folded = presentation.attribution === "agent";
+  const expanded = folded && expandedMessageId === message.id;
+  const bodyVisible = !folded || expanded;
+  const senderThreadId =
+    message.linkedSender?.threadId ??
+    message.senderThreadId ??
+    presentation.senderMetadata?.threadId;
+  const senderEnvironmentId =
+    message.linkedSender?.environmentId ??
+    presentation.senderMetadata?.environmentId ??
+    threadRef.environmentId;
+  const senderRef =
+    folded && senderThreadId ? scopeThreadRef(senderEnvironmentId, senderThreadId) : null;
   const body = splitUserMessageFileQuotes(presentation.text, message.context?.records);
   const citations = collectAssistantCitations(body.text);
   // Context chips, such as review comments, read as their labels.
@@ -456,6 +577,12 @@ const UserMessage = memo(function UserMessage(props: {
   );
   const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
   const text = shown.trim();
+  const foldSummary = folded
+    ? (composerFileLinksToPlainText(shown)
+        .split(/\r?\n/)
+        .find((line) => line.trim().length > 0)
+        ?.trim() ?? "")
+    : "";
   // Null for text that markdown would draw the same, which keeps its plain text node.
   const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
   const attachments = message.attachments ?? [];
@@ -477,6 +604,84 @@ const UserMessage = memo(function UserMessage(props: {
       : // A referenced file reads as a plain label in the text, so its card stays to open it.
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
   const bubbleImages = bubbleAttachments.filter(isImageAttachment);
+  const hasBodyContent =
+    text.length > 0 ||
+    bubbleAttachments.length > 0 ||
+    citations.length > 0 ||
+    body.quotes.length > 0;
+  const bodyNodes = (
+    <>
+      {citations.length > 0 ? (
+        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {citations.map((match) => (
+            <Pressable
+              key={`${match.start}:${match.end}`}
+              onPress={() => openAssistantCitationSheet({ citation: match.citation })}
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                paddingLeft: 8,
+                paddingRight: 8,
+                paddingTop: 4,
+                paddingBottom: 4,
+              }}
+              style={{
+                background: `${theme.userBubbleForeground}20`,
+                cornerRadius: 10,
+              }}
+            >
+              <Icon name="text.bubble" size={11} color={theme.userBubbleForeground} />
+              <Text
+                fontSize={12}
+                fontWeight="medium"
+                color={theme.userBubbleForeground}
+                numberOfLines={1}
+                iosRenderer="label"
+              >
+                {assistantCitationLabel(match.citation)}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {bubbleAttachments.map((attachment) =>
+        isImageAttachment(attachment) ? (
+          <AttachmentImage
+            key={attachment.id}
+            threadRef={threadRef}
+            attachment={attachment}
+            gallery={bubbleImages}
+            views={bubbleViews}
+            size={
+              inlineAttachmentIds.size > 0
+                ? { width: 96, height: 96 }
+                : { width: mediaWidth - 28, height: Math.round((mediaWidth - 28) / 1.3) }
+            }
+            cornerRadius={14}
+            background={`${theme.userBubbleForeground}26`}
+          />
+        ) : (
+          <AttachmentFileCard
+            key={attachment.id}
+            threadRef={threadRef}
+            attachment={attachment}
+            maxWidth={mediaWidth - 28}
+          />
+        ),
+      )}
+      {markdown !== null ? (
+        <MessageMarkdown threadRef={threadRef} text={markdown} variant="userBubble" />
+      ) : text.length > 0 ? (
+        <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
+          {shown}
+        </Text>
+      ) : null}
+      {body.quotes.map(({ record, start }) => (
+        <FileQuoteCard key={start} record={record} />
+      ))}
+    </>
+  );
   return (
     <View>
       {modelSwitch ? (
@@ -510,90 +715,50 @@ const UserMessage = memo(function UserMessage(props: {
             download
           />
         ))}
-        {fileCards === null &&
-        (text.length > 0 ||
-          bubbleAttachments.length > 0 ||
-          citations.length > 0 ||
-          body.quotes.length > 0) ? (
-          <View layout={USER_BUBBLE_LAYOUT} style={styles.userBubble}>
+        {fileCards === null && (folded || hasBodyContent) ? (
+          <View layout={folded ? undefined : USER_BUBBLE_LAYOUT} style={styles.userBubble}>
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-            {citations.length > 0 ? (
-              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {citations.map((match) => (
-                  <Pressable
-                    key={`${match.start}:${match.end}`}
-                    onPress={() => openAssistantCitationSheet({ citation: match.citation })}
-                    layout={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      paddingTop: 4,
-                      paddingBottom: 4,
-                    }}
-                    style={{
-                      background: `${theme.userBubbleForeground}20`,
-                      cornerRadius: 10,
-                    }}
-                  >
-                    <Icon name="text.bubble" size={11} color={theme.userBubbleForeground} />
-                    <Text
-                      fontSize={12}
-                      fontWeight="medium"
-                      color={theme.userBubbleForeground}
-                      numberOfLines={1}
-                      iosRenderer="label"
-                    >
-                      {assistantCitationLabel(match.citation)}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
+            {folded ? (
+              <AgentMessageFoldHeader
+                senderRef={senderRef}
+                {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
+                {...(presentation.senderMetadata
+                  ? { senderMetadata: presentation.senderMetadata }
+                  : {})}
+                summary={foldSummary}
+                expanded={expanded}
+                onToggle={() =>
+                  setExpandedMessageId((current) => (current === message.id ? null : message.id))
+                }
+              />
             ) : null}
-            {bubbleAttachments.map((attachment) =>
-              isImageAttachment(attachment) ? (
-                <AttachmentImage
-                  key={attachment.id}
-                  threadRef={threadRef}
-                  attachment={attachment}
-                  gallery={bubbleImages}
-                  views={bubbleViews}
-                  size={
-                    inlineAttachmentIds.size > 0
-                      ? { width: 96, height: 96 }
-                      : { width: mediaWidth - 28, height: Math.round((mediaWidth - 28) / 1.3) }
-                  }
-                  cornerRadius={14}
-                  background={`${theme.userBubbleForeground}26`}
-                />
-              ) : (
-                <AttachmentFileCard
-                  key={attachment.id}
-                  threadRef={threadRef}
-                  attachment={attachment}
-                  maxWidth={mediaWidth - 28}
-                />
-              ),
+            {folded ? (
+              bodyVisible && hasBodyContent ? (
+                <View layout={AGENT_FOLD_BODY_LAYOUT}>{bodyNodes}</View>
+              ) : null
+            ) : (
+              bodyNodes
             )}
-            {markdown !== null ? (
-              <MessageMarkdown threadRef={threadRef} text={markdown} variant="userBubble" />
-            ) : text.length > 0 ? (
-              <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
-                {shown}
-              </Text>
-            ) : null}
-            {body.quotes.map(({ record, start }) => (
-              <FileQuoteCard key={start} record={record} />
-            ))}
           </View>
         ) : null}
-        <View layout={USER_META_LAYOUT}>
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
-          </Text>
-          {text.length > 0 ? <CopyButton text={shown} /> : null}
-        </View>
+        {bodyVisible ? (
+          <View layout={USER_META_LAYOUT}>
+            {folded && senderRef !== null ? (
+              <Pressable
+                onPress={() => openThreadLink(hostedThreadLink(senderRef))}
+                layout={OPEN_SENDER_THREAD_LAYOUT}
+              >
+                <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+                  {m(msg("Open thread"))}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+              {formatMessageTime(message.createdAt)}
+            </Text>
+            {text.length > 0 ? <CopyButton text={shown} /> : null}
+          </View>
+        ) : null}
       </View>
     </View>
   );

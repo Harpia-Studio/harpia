@@ -121,6 +121,24 @@ export class Declaration<out Handler> {
   }
 }
 
+const isAgentCliAllowedTool = McpInvocationContext.isAgentCliAllowedTool;
+
+const checkAgentCliToolAccess = (toolName: string) =>
+  Effect.serviceOption(McpInvocationContext.McpInvocationContext).pipe(
+    Effect.flatMap((scope) =>
+      Option.isSome(scope) &&
+      scope.value.tokenKind === "agent-cli" &&
+      !isAgentCliAllowedTool(toolName)
+        ? Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: `Tool "${toolName}" is not available to CLI-scoped agent tokens.`,
+            }),
+          )
+        : Effect.void,
+    ),
+  );
+
 const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) =>
     scope.client?.access === "read-only"
@@ -502,9 +520,12 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.
   for (const [name, handle] of Object.entries(handlers)) {
     handlers[name] = (params: unknown) =>
-      (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
-        params,
-      ).pipe(
+      checkAgentCliToolAccess(name).pipe(
+        Effect.andThen(
+          (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
+            params,
+          ),
+        ),
         Effect.tapError(
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;

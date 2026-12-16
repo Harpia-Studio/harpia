@@ -125,17 +125,23 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       const providerSessionId = yield* random.uuidV4();
       const rawToken = yield* random.randomBytes(32).pipe(Effect.map(tokenFromBytes), Effect.orDie);
       const tokenHash = yield* hashToken(rawToken);
+      const agentCliRawToken = yield* random
+        .randomBytes(32)
+        .pipe(Effect.map(tokenFromBytes), Effect.orDie);
+      const agentCliTokenHash = yield* hashToken(agentCliRawToken);
       const browserToolsAvailable = request.browserToolsAvailable ?? true;
+      const threadCaller: McpInvocationContext.McpThreadCaller = {
+        threadId: ThreadId.make(request.threadId),
+        providerSessionId,
+        providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
+        subagent: request.subagent === true,
+      };
       const scope: McpInvocationContext.McpThreadInvocationScope = {
         environmentId,
         requestNamespace: providerSessionId,
-        thread: {
-          threadId: ThreadId.make(request.threadId),
-          providerSessionId,
-          providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
-          subagent: request.subagent === true,
-        },
+        thread: threadCaller,
         client: undefined,
+        tokenKind: "native",
         capabilities: new Set<McpInvocationContext.McpCapability>([
           "orchestration",
           "worktree",
@@ -145,9 +151,24 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         ]),
         issuedAt: issuedAlive.wallMs,
       };
+      const agentCliScope: McpInvocationContext.McpThreadInvocationScope = {
+        environmentId,
+        requestNamespace: providerSessionId,
+        thread: threadCaller,
+        client: undefined,
+        tokenKind: "agent-cli",
+        capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
+        issuedAt: issuedAlive.wallMs,
+      };
       yield* SynchronizedRef.update(state, ({ records }) => {
         const next = new Map(records);
         next.set(tokenHash, { tokenHash, scope, lastAlive: issuedAlive, expired: false });
+        next.set(agentCliTokenHash, {
+          tokenHash: agentCliTokenHash,
+          scope: agentCliScope,
+          lastAlive: issuedAlive,
+          expired: false,
+        });
         return { records: next };
       });
       return {
@@ -158,6 +179,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerInstanceId: scope.thread.providerInstanceId,
           endpoint,
           authorizationHeader: `Bearer ${rawToken}`,
+          agentCliAuthorizationHeader: `Bearer ${agentCliRawToken}`,
           browserToolsAvailable: scope.capabilities.has("preview"),
           capabilities: scope.capabilities,
         },

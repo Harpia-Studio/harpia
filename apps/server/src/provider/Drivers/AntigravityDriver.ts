@@ -1,4 +1,5 @@
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
+import { prependPathDir, stripInheritedAgentCliEnv } from "@harpia/provider-core/server/mcpSession";
 import {
   ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
   ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
@@ -879,15 +880,23 @@ export const AntigravityDriver: ProviderDriver<
       // agent's shell through `baseEnv`.
       const {
         processEnvironment: threadEnvironment,
+        agentCliShimDir,
         profileMcpLogFile,
         includeSessionSettings,
         ...runtimeInput
       } = input;
+      const cleanBaseEnvironment = stripInheritedAgentCliEnv(processEnvironment);
+      const mergedEnvironment =
+        threadEnvironment === undefined
+          ? cleanBaseEnvironment
+          : { ...cleanBaseEnvironment, ...threadEnvironment };
+      const spawnBaseEnvironment =
+        agentCliShimDir !== undefined
+          ? prependPathDir(mergedEnvironment, agentCliShimDir)
+          : mergedEnvironment;
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
-        threadEnvironment === undefined
-          ? processEnvironment
-          : { ...processEnvironment, ...threadEnvironment },
+        spawnBaseEnvironment,
         { profileMcpLogFile, includeSessionSettings },
       );
       const runtime = yield* makeAntigravityAcpRuntime({

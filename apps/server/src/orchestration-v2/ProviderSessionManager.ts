@@ -37,6 +37,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -62,6 +63,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+  ensureAgentCliShimDir,
   type McpProviderSessionTools,
 } from "@harpia/provider-core/server/mcpSession";
 import * as HostProcess from "@harpia/shared/HostProcess";
@@ -834,6 +836,29 @@ export const layerWithOptions = (
                 mcpGateway.value.signInRequired(threadId, server),
             };
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
+      const pathService = yield* Effect.serviceOption(Path.Path);
+      const getAgentCliShimDir = yield* Effect.cached(
+        Effect.gen(function* () {
+          const executablePath = yield* HostProcess.ExecutablePath;
+          const isExecutable = yield* HostProcess.IsExecutable;
+          const args = yield* HostProcess.Arguments;
+          const platform = yield* HostProcess.Platform;
+          const rawEntry = isExecutable ? undefined : args[1];
+          const entrypoint =
+            rawEntry === undefined
+              ? undefined
+              : Option.isSome(pathService)
+                ? pathService.value.resolve(rawEntry)
+                : rawEntry;
+          return yield* Effect.sync(() =>
+            ensureAgentCliShimDir({
+              nodePath: executablePath,
+              entrypoint,
+              platform,
+            }),
+          );
+        }).pipe(Effect.orElseSucceed(() => undefined)),
+      );
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
         threadId: ThreadId,
@@ -902,8 +927,10 @@ export const layerWithOptions = (
                 // secret store, so an interruption before the caller gets the credential
                 // releases the reservation, as during resolution.
                 yield* Effect.gen(function* () {
+                  const agentCliShimDir = existing.agentCliShimDir ?? (yield* getAgentCliShimDir);
                   yield* mcpSessions.set({
                     ...existing,
+                    ...(agentCliShimDir === undefined ? {} : { agentCliShimDir }),
                     mcpProject,
                     ...gatewaySignInRequiredFor(threadId),
                     tools: yield* routeThroughGateway(
@@ -947,8 +974,10 @@ export const layerWithOptions = (
               capabilities,
               subagent,
             });
+            const agentCliShimDir = yield* getAgentCliShimDir;
             yield* mcpSessions.set({
               ...credential.config,
+              ...(agentCliShimDir === undefined ? {} : { agentCliShimDir }),
               mcpProject,
               ...gatewaySignInRequiredFor(threadId),
               tools: yield* routeThroughGateway(

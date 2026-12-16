@@ -155,6 +155,7 @@ import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectPolicyService from "./policy/ProjectPolicyService.ts";
+import * as PeerMessagingGuard from "./mcp/PeerMessagingGuard.ts";
 import * as GlobalRulesService from "./rules/GlobalRulesService.ts";
 import * as CollabClientService from "./collab/CollabClientService.ts";
 import * as CollabHostService from "./collab/CollabHostService.ts";
@@ -898,7 +899,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(SecretCheck.layer),
     Layer.provideMerge(SecretResolver.layer),
     Layer.provideMerge(VaultService.layer),
-    Layer.provideMerge(ProjectPolicyService.layer),
+    Layer.provideMerge(Layer.mergeAll(ProjectPolicyService.layer, PeerMessagingGuard.layer)),
     Layer.provideMerge(SealedAuditService.layer),
     Layer.provideMerge(KeyringService.layer),
     // Above the settings it writes when a theme is applied.

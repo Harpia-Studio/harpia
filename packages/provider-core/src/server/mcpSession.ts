@@ -1,3 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous runtime shim helper usable outside Effect services
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import type {
   EnvironmentId,
   ProjectId,
@@ -6,6 +11,10 @@ import type {
   ThreadId,
 } from "@harpia/contracts";
 import type * as Effect from "effect/Effect";
+
+const AGENT_CLI_ENV_PREFIX = "HARPIA_AGENT_";
+export const AGENT_CLI_ENDPOINT_ENV = "HARPIA_AGENT_ENDPOINT";
+export const AGENT_CLI_TOKEN_ENV = "HARPIA_AGENT_TOKEN";
 
 /**
  * Sent by MCP clients that cannot defer tools themselves. `"deferred"` lists a core set plus
@@ -67,6 +76,8 @@ export interface McpProviderSessionConfig {
   readonly providerInstanceId: ProviderInstanceId;
   readonly endpoint: string;
   readonly authorizationHeader: string;
+  readonly agentCliAuthorizationHeader?: string | undefined;
+  readonly agentCliShimDir?: string | undefined;
   /** Omit preview_* instructions when the user withholds agent browser access. */
   readonly browserToolsAvailable: boolean;
   readonly capabilities?: ReadonlySet<string>;
@@ -99,4 +110,117 @@ export function withAgentDeviceEnvironment(
     ...rest,
     ...(shimDir ? { PATH: basePath ? `${shimDir}${separator}${basePath}` : shimDir } : {}),
   };
+}
+
+function isInheritedAgentCliEnvKey(key: string): boolean {
+  const normalized = key.toUpperCase();
+  return (
+    normalized.startsWith(AGENT_CLI_ENV_PREFIX) ||
+    normalized.startsWith("T3_ACP_MCP_") ||
+    normalized === "HARPIA_THREAD_ID"
+  );
+}
+
+export function stripInheritedAgentCliEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const result: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (value === undefined) continue;
+    if (isInheritedAgentCliEnvKey(key)) continue;
+    result[key] = value;
+  }
+  return result;
+}
+
+export function prependPathDir(
+  env: NodeJS.ProcessEnv,
+  dir: string,
+  platform?: NodeJS.Platform,
+): NodeJS.ProcessEnv {
+  const isWindows =
+    platform === "win32" ||
+    (platform === undefined && env.Path !== undefined && env.PATH === undefined);
+  const separator = isWindows ? ";" : ":";
+  const pathKey = isWindows
+    ? (Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH")
+    : "PATH";
+  const current = env[pathKey];
+  if (current) {
+    const entries = current.split(separator);
+    if (entries[0] === dir) return env;
+    return { ...env, [pathKey]: `${dir}${separator}${current}` };
+  }
+  return { ...env, [pathKey]: dir };
+}
+
+const quotePosixShell = (value: string): string => `'${value.replaceAll("'", "'\"'\"'")}'`;
+
+export function ensureAgentCliShimDir(input: {
+  readonly nodePath: string;
+  readonly entrypoint?: string | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly baseDir?: string | undefined;
+}): string {
+  const platform = input.platform ?? (NodePath.sep === "\\" ? "win32" : "linux");
+  const baseDir = input.baseDir ?? NodePath.join(NodeOS.tmpdir(), "harpia-agent-cli-shims");
+  const digest = NodeCrypto.createHash("sha256")
+    .update(`${platform}\0${input.nodePath}\0${input.entrypoint ?? ""}`)
+    .digest("hex")
+    .slice(0, 16);
+  const shimDir = NodePath.join(baseDir, digest);
+  NodeFS.mkdirSync(shimDir, { recursive: true });
+
+  if (platform === "win32") {
+    const commandLine =
+      input.entrypoint === undefined
+        ? `"${input.nodePath}" agent %*`
+        : `"${input.nodePath}" "${input.entrypoint}" agent %*`;
+    const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n${commandLine}\r\n`;
+    const scriptPath = NodePath.join(shimDir, "harpia-agent.cmd");
+    if (!NodeFS.existsSync(scriptPath) || NodeFS.readFileSync(scriptPath, "utf8") !== script) {
+      NodeFS.writeFileSync(scriptPath, script, "utf8");
+    }
+    return shimDir;
+  }
+
+  const commandLine =
+    input.entrypoint === undefined
+      ? `ELECTRON_RUN_AS_NODE=1 exec ${quotePosixShell(input.nodePath)} agent "$@"`
+      : `ELECTRON_RUN_AS_NODE=1 exec ${quotePosixShell(input.nodePath)} ${quotePosixShell(input.entrypoint)} agent "$@"`;
+  const script = `#!/bin/sh\n${commandLine}\n`;
+  const scriptPath = NodePath.join(shimDir, "harpia-agent");
+  if (!NodeFS.existsSync(scriptPath) || NodeFS.readFileSync(scriptPath, "utf8") !== script) {
+    NodeFS.writeFileSync(scriptPath, script, { encoding: "utf8", mode: 0o755 });
+  }
+  NodeFS.chmodSync(scriptPath, 0o755);
+  return shimDir;
+}
+
+export function withAgentCliEnvironment(
+  base: NodeJS.ProcessEnv,
+  config:
+    | Pick<
+        McpProviderSessionConfig,
+        "endpoint" | "authorizationHeader" | "agentCliAuthorizationHeader" | "agentCliShimDir"
+      >
+    | undefined,
+  options?: {
+    readonly shimDir?: string | undefined;
+    readonly platform?: NodeJS.Platform | undefined;
+  },
+): NodeJS.ProcessEnv {
+  let result = stripInheritedAgentCliEnv(base);
+  const token = config?.agentCliAuthorizationHeader ?? config?.authorizationHeader;
+  const endpoint = config?.endpoint;
+  if (endpoint && token) {
+    result = {
+      ...result,
+      [AGENT_CLI_ENDPOINT_ENV]: endpoint,
+      [AGENT_CLI_TOKEN_ENV]: token,
+    };
+  }
+  const shimDir = options?.shimDir ?? config?.agentCliShimDir;
+  if (shimDir) {
+    result = prependPathDir(result, shimDir, options?.platform);
+  }
+  return result;
 }

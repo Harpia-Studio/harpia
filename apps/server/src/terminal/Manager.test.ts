@@ -2112,6 +2112,10 @@ it.layer(
           PORT: "5173",
           HARPIA_PORT: "3773",
           HARPIA_THREAD_ID: "server-thread",
+          HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:3773/mcp",
+          HARPIA_AGENT_TOKEN: "Bearer agent-secret",
+          T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:3773/mcp",
+          T3_ACP_MCP_AUTHORIZATION: "Bearer acp-secret",
           VITE_DEV_SERVER_URL: "http://localhost:5173",
           TEST_TERMINAL_KEEP: "keep-me",
           TMUX: "/tmp/tmux-1000/default,1234,0",
@@ -2133,6 +2137,10 @@ it.layer(
 
       expect(spawnInput.env.PORT).toBeUndefined();
       expect(spawnInput.env.HARPIA_PORT).toBeUndefined();
+      expect(spawnInput.env.HARPIA_AGENT_ENDPOINT).toBeUndefined();
+      expect(spawnInput.env.HARPIA_AGENT_TOKEN).toBeUndefined();
+      expect(spawnInput.env.T3_ACP_MCP_ENDPOINT).toBeUndefined();
+      expect(spawnInput.env.T3_ACP_MCP_AUTHORIZATION).toBeUndefined();
       expect(spawnInput.env.HARPIA_THREAD_ID).toBe("thread-1");
       expect(ptyAdapter.spawnInputs[1]?.env.HARPIA_THREAD_ID).toBe("thread-1");
       expect(spawnInput.env.VITE_DEV_SERVER_URL).toBeUndefined();

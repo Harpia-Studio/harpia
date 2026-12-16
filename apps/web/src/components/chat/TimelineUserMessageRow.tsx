@@ -8,6 +8,7 @@ import {
   type EnvironmentId,
   isThreadMoveMessage,
   type MessageId,
+  ProviderDriverKind,
   type ScheduledTaskId,
   type ServerProviderSkill,
   ThreadId,
@@ -43,12 +44,14 @@ import {
   ChevronDownIcon,
   DownloadIcon,
   EyeIcon,
+  FolderIcon,
   type LucideIcon,
   MessagesSquareIcon,
   MonitorUpIcon,
   Redo2Icon,
   PencilIcon,
   LinkIcon,
+  TerminalIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -103,6 +106,7 @@ import {
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
+import { formatProviderDriverKindLabel } from "../../providerModels";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
@@ -514,11 +518,24 @@ export function useScheduledTaskTitle(
   return tasksQuery.data?.tasks.find((task) => task.id === scheduledTaskId)?.title;
 }
 
+function formatAgentSenderModelLabel(
+  senderMetadata: NonNullable<ReturnType<typeof resolveUserMessagePresentation>["senderMetadata"]>,
+): string | undefined {
+  const model = senderMetadata.model?.trim();
+  if (model && model !== "default") return model;
+  const driverKind = senderMetadata.driverKind?.trim();
+  if (driverKind) {
+    return formatProviderDriverKindLabel(ProviderDriverKind.make(driverKind));
+  }
+  return model || undefined;
+}
+
 export function FoldedMessageHeader(props: {
   icon: LucideIcon;
   label: string;
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
   fitLabel?: boolean;
+  meta?: ReactNode;
   summary: string;
   expanded: boolean;
   onToggle: () => void;
@@ -535,12 +552,17 @@ export function FoldedMessageHeader(props: {
       <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
       <span
         className={cn(
-          "shrink-0 text-muted-foreground",
-          props.fitLabel !== true && "max-w-1/2 truncate",
+          "text-muted-foreground",
+          props.fitLabel === true
+            ? "shrink-0"
+            : props.meta
+              ? "min-w-0 max-w-1/3 shrink truncate"
+              : "max-w-1/2 shrink-0 truncate",
         )}
       >
         {props.label}
       </span>
+      {props.meta}
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
       <span className="min-w-0 flex-1 truncate">{props.summary.normalize("NFC")}</span>
       <ChevronDownIcon
@@ -583,12 +605,19 @@ function UserTimelineRow({
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
+  const userMessage = resolveUserMessagePresentation(row.message);
+  // Messages from other agents fold to one line so the user's own messages stay easy to find.
+  const folded = userMessage.attribution === "agent";
+  const senderMetadata = userMessage.senderMetadata;
+  const senderThreadId = row.message.senderThreadId ?? senderMetadata?.threadId;
+  const senderEnvironmentId =
+    row.message.linkedSender?.environmentId ?? senderMetadata?.environmentId;
   // A linked environment's agent sent it from a thread there.
   const senderRef =
     row.message.linkedSender ??
-    (row.message.senderThreadId === undefined
+    (senderThreadId === undefined
       ? null
-      : scopeThreadRef(ctx.activeThreadEnvironmentId, row.message.senderThreadId));
+      : scopeThreadRef(senderEnvironmentId ?? ctx.activeThreadEnvironmentId, senderThreadId));
   const resources = selectMessageImageResources(row.message.attachments);
   const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
   const [projectPreviews] = useState(createMessageAttachmentPreviewProjector);
@@ -613,20 +642,61 @@ function UserTimelineRow({
   const unknownAttachments = (row.message.attachments ?? []).filter(
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
   );
-  const userMessage = resolveUserMessagePresentation(row.message);
-  // Messages from other agents fold to one line so the user's own messages stay easy to find.
-  const folded = userMessage.attribution === "agent";
   const [expanded, setExpanded] = useState(false);
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
-  const senderTitle = senderShell?.title.trim() || row.message.linkedSender?.title.trim();
+  const senderTitle =
+    senderShell?.title.trim() ||
+    senderMetadata?.title?.trim() ||
+    row.message.linkedSender?.title.trim();
   const senderLabel =
     senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
   // Only an environment this client is connected to can open the sender's thread there.
-  const linkedSenderEnvironment = useEnvironment(row.message.linkedSender?.environmentId ?? null);
+  const senderEnvironment = useEnvironment(senderEnvironmentId ?? null);
   const canOpenSender =
     senderRef !== null &&
-    (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
+    (senderEnvironmentId === undefined ||
+      senderEnvironmentId === ctx.activeThreadEnvironmentId ||
+      senderEnvironment !== null);
+  const senderProjectName = senderMetadata?.projectName?.trim() || undefined;
+  const senderModelLabel = senderMetadata ? formatAgentSenderModelLabel(senderMetadata) : undefined;
+  const senderViaCli = senderMetadata?.viaCli === true;
+  const senderMetaChips =
+    folded &&
+    (senderProjectName !== undefined || senderModelLabel !== undefined || senderViaCli) ? (
+      <span className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
+        {senderProjectName !== undefined ? (
+          <span
+            className="inline-flex min-w-0 max-w-28 items-center gap-1 rounded-md border border-border/60 bg-background/60 px-1.5 py-0.5 text-2xs leading-none font-medium text-muted-foreground"
+            data-agent-sender-project=""
+          >
+            <FolderIcon aria-hidden="true" className="size-2.5 shrink-0 opacity-75" />
+            <span className="truncate">{senderProjectName}</span>
+          </span>
+        ) : null}
+        {senderModelLabel !== undefined ? (
+          <span
+            className="inline-flex min-w-0 max-w-36 items-center rounded-md border border-border/60 bg-background/60 px-1.5 py-0.5 text-2xs leading-none font-medium text-muted-foreground"
+            data-agent-sender-model=""
+          >
+            <span className="truncate">{senderModelLabel}</span>
+          </span>
+        ) : null}
+        {senderViaCli ? (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 bg-background/60 px-1.5 py-0.5 text-2xs leading-none font-medium text-muted-foreground"
+            data-agent-sender-cli=""
+          >
+            <TerminalIcon aria-hidden="true" className="size-2.5 shrink-0 opacity-75" />
+            <span>
+              {gt({
+                context: "badge indicating a peer agent message was sent via the agent CLI",
+              })`CLI`}
+            </span>
+          </span>
+        ) : null}
+      </span>
+    ) : null;
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
@@ -1138,6 +1208,7 @@ function UserTimelineRow({
             icon={MessagesSquareIcon}
             label={senderLabel}
             fitLabel={!senderTitle}
+            meta={senderMetaChips}
             summary={foldSummary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}

@@ -26,6 +26,7 @@ export const layer = McpToolAccess.toLayer(
           const normalizedCategory = category?.trim().toLowerCase();
           const wantsExternal =
             scope.toolExposure === "deferred-proxy" &&
+            scope.tokenKind !== "agent-cli" &&
             Option.isSome(externalHub) &&
             (names === undefined ||
               names.length === 0 ||

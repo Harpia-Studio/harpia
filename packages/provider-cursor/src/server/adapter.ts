@@ -2846,9 +2846,13 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           const { cwd } = runtimePolicy;
           return cwd === null
             ? Effect.succeed({})
-            : cursorWorkspaceMcpServers(cwd, adapterOptions.environment, {
-                includeProject: cursorLoadsProjectConfig(runtimePolicy, platform),
-              }).pipe(
+            : cursorWorkspaceMcpServers(
+                cwd,
+                McpProviderSession.stripInheritedAgentCliEnv(adapterOptions.environment),
+                {
+                  includeProject: cursorLoadsProjectConfig(runtimePolicy, platform),
+                },
+              ).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -2951,7 +2955,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               cursorSkills === undefined &&
               (hasCursorSkillMention(rawText) || cursorSlashSkillNames(rawText).size > 0)
             ) {
-              const skills = yield* discoverCursorSkills(cwd, adapterOptions.environment).pipe(
+              const skills = yield* discoverCursorSkills(
+                cwd,
+                McpProviderSession.stripInheritedAgentCliEnv(adapterOptions.environment),
+              ).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
               );

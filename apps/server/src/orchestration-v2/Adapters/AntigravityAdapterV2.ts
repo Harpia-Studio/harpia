@@ -125,6 +125,7 @@ export type AntigravityAdapterV2RuntimeInput = Omit<
   "spawn" | "childProcessSpawner"
 > & {
   readonly processEnvironment?: NodeJS.ProcessEnv;
+  readonly agentCliShimDir?: string;
   readonly profileMcpLogFile?: string;
 };
 

@@ -455,6 +455,12 @@ export const layerExecutor: Layer.Layer<
                         ...(message.linkedSender === undefined
                           ? {}
                           : { linkedSender: message.linkedSender }),
+                        ...(message.senderMetadata === undefined
+                          ? {}
+                          : { senderMetadata: message.senderMetadata }),
+                        ...(run.peerHopDepth === undefined || message.createdBy === "user"
+                          ? {}
+                          : { peerHopDepth: run.peerHopDepth }),
                       })
                       .pipe(
                         // A disabled instance cannot retry this completed turn; its result stands.

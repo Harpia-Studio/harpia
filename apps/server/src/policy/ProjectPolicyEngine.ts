@@ -198,6 +198,25 @@ export function evaluateProjectPolicy(input: {
     };
   }
 
+  if (context.actionKind === "peer_message") {
+    if (topMatchedRule !== undefined) {
+      return {
+        decision: topMatchedRule.decision,
+        matchedRuleId: topMatchedRule.id,
+        matchedRuleName: topMatchedRule.name,
+        reason:
+          topMatchedRule.reason?.trim() ||
+          `Matched policy rule "${topMatchedRule.name}" (${topMatchedRule.decision}).`,
+      };
+    }
+    return {
+      decision: "allow",
+      matchedRuleId: null,
+      matchedRuleName: null,
+      reason: "No matching peer_message policy rule; allowed by default.",
+    };
+  }
+
   // Built-in Critical Settings Guard: non-user actors cannot mutate protected settings silently.
   if (context.actionKind === "critical_setting" && context.actor !== "user") {
     const prefixes =
