@@ -4314,7 +4314,7 @@ const make = Effect.gen(function* () {
       const projectThreadsRaw = yield* threadManagement
         .listProjectThreads({
           projectId: projectId ?? undefined,
-          includeSubagents: input.includeSubagents !== false,
+          includeSubagents: input.includeSubagents === true,
         })
         .pipe(Effect.mapError(listFailure));
       const deniedCrossProjects = new Set<ProjectId>();
