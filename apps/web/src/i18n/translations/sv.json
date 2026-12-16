@@ -24267,6 +24267,7 @@
   "5ed243567652951e": [["tools"], " distinct tools"],
   "13e3611bb612d6cb": [["cached"], " cached"],
   "5b3ca580dd4719b8": ["Assumption: ", ["code"], " (", ["count"], ")"],
+  "fa195c3791b39c31": ["Issue: ", ["code"], " (", ["count"], ")"],
   "e0410835abb469d1": ["Issue: ", ["code"]],
   "9029200201b413e7": [["priced"], "/", ["rows"], " priced"],
   "25b0040aa53e384d": "(no input)",

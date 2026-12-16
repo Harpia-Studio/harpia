@@ -9,6 +9,7 @@ import {
   formatCostPerOutcomeUsd,
   formatNanoUsd,
   lookupTelemetryRate,
+  mergeLiteLlmDocumentIntoCatalog,
   parseUsdToNanoUsd,
   validatePricingCatalog,
   type TelemetryPricingCatalog,
@@ -176,5 +177,38 @@ describe("TelemetryPricing", () => {
     });
     expect(priced.costSource).toBe("modelPriced");
     expect(priced.costUsd).toBeCloseTo(18.3, 10);
+  });
+
+  it("resolves Antigravity gemini-4-neon effort variants and merges live LiteLLM models", () => {
+    expect(validatePricingCatalog(DEFAULT_TELEMETRY_PRICING_CATALOG)).toEqual([]);
+
+    const highHit = lookupTelemetryRate(DEFAULT_TELEMETRY_PRICING_CATALOG, "gemini-4-neon-high");
+    expect(highHit?.entry.model).toBe("gemini-4-neon");
+    expect(highHit?.variantStripped).toBe(true);
+
+    const medHit = lookupTelemetryRate(DEFAULT_TELEMETRY_PRICING_CATALOG, "gemini-4-neon-medium");
+    expect(medHit?.entry.model).toBe("gemini-4-neon");
+
+    const merged = mergeLiteLlmDocumentIntoCatalog(DEFAULT_TELEMETRY_PRICING_CATALOG, {
+      sample_spec: { input_cost_per_token: 0.00001, output_cost_per_token: 0.00002 },
+      "gemini-4-neon": {
+        mode: "chat",
+        input_cost_per_token: 999,
+        output_cost_per_token: 999,
+      },
+      "acme/future-coder-9b": {
+        mode: "chat",
+        litellm_provider: "acme",
+        input_cost_per_token: 0.0000015,
+        output_cost_per_token: 0.000006,
+        cache_read_input_token_cost: 0.0000003,
+      },
+    });
+    expect(validatePricingCatalog(merged)).toEqual([]);
+    expect(lookupTelemetryRate(merged, "gemini-4-neon")?.entry.inputUsdPerMillion).toBe("2.00");
+    const futureHit = lookupTelemetryRate(merged, "acme/future-coder-9b");
+    expect(futureHit?.entry.inputUsdPerMillion).toBe("1.50");
+    expect(futureHit?.entry.outputUsdPerMillion).toBe("6.00");
+    expect(futureHit?.entry.cacheReadUsdPerMillion).toBe("0.30");
   });
 });

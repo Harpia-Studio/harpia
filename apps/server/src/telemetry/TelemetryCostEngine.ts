@@ -1,10 +1,14 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ServerConfig } from "../config.ts";
 import {
   DEFAULT_TELEMETRY_PRICING_CATALOG,
   computePricingCatalogHash,
@@ -13,6 +17,7 @@ import {
   formatCostPerOutcomeUsd,
   formatNanoUsd,
   lookupTelemetryRate,
+  mergeLiteLlmDocumentIntoCatalog,
   validatePricingCatalog,
   type TelemetryPricingCatalog,
 } from "./TelemetryPricing.ts";
@@ -431,10 +436,60 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const configOption = yield* Effect.serviceOption(ServerConfig);
+  const fileSystemOption = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const pathOption = yield* Effect.serviceOption(Path.Path);
+  const ratesCachePath =
+    Option.isSome(configOption) && Option.isSome(pathOption)
+      ? pathOption.value.join(configOption.value.stateDir, "usage-model-rates.json")
+      : null;
+
+  let cachedLiveCatalog: {
+    readonly mtimeMs: number;
+    readonly size: number;
+    readonly catalog: TelemetryPricingCatalog;
+  } | null = null;
+
+  const resolveDefaultCatalog = Effect.fnUntraced(function* () {
+    if (ratesCachePath === null || Option.isNone(fileSystemOption)) {
+      return DEFAULT_TELEMETRY_PRICING_CATALOG;
+    }
+    const fs = fileSystemOption.value;
+    const statOpt = yield* fs.stat(ratesCachePath).pipe(Effect.option);
+    if (Option.isNone(statOpt)) {
+      return DEFAULT_TELEMETRY_PRICING_CATALOG;
+    }
+    const mtimeMs = Option.isSome(statOpt.value.mtime) ? statOpt.value.mtime.value.getTime() : 0;
+    const size = Number(statOpt.value.size);
+    if (
+      cachedLiveCatalog !== null &&
+      cachedLiveCatalog.mtimeMs === mtimeMs &&
+      cachedLiveCatalog.size === size
+    ) {
+      return cachedLiveCatalog.catalog;
+    }
+    const rawText = yield* fs.readFileString(ratesCachePath).pipe(Effect.option);
+    if (Option.isNone(rawText)) {
+      return DEFAULT_TELEMETRY_PRICING_CATALOG;
+    }
+    const parsed = yield* decodeUnknownJson(rawText.value).pipe(Effect.option);
+    if (Option.isNone(parsed) || typeof parsed.value !== "object" || parsed.value === null) {
+      return DEFAULT_TELEMETRY_PRICING_CATALOG;
+    }
+    const envelope = parsed.value as Record<string, unknown>;
+    const ratesDoc =
+      typeof envelope.rates === "object" && envelope.rates !== null
+        ? (envelope.rates as Record<string, unknown>)
+        : envelope;
+    const merged = mergeLiteLlmDocumentIntoCatalog(DEFAULT_TELEMETRY_PRICING_CATALOG, ratesDoc);
+    cachedLiveCatalog = { mtimeMs, size, catalog: merged };
+    return merged;
+  });
+
   const computeCost: TelemetryCostEngineShape["computeCost"] = Effect.fn(
     "TelemetryCostEngine.computeCost",
   )(function* (input: ComputeTelemetryCostInput = {}) {
-    const catalog = input.pricingCatalog ?? DEFAULT_TELEMETRY_PRICING_CATALOG;
+    const catalog = input.pricingCatalog ?? (yield* resolveDefaultCatalog());
     const validationErrors = validatePricingCatalog(catalog);
     if (validationErrors.length > 0) {
       return yield* new TelemetryCostError({

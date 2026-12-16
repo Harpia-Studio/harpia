@@ -327,7 +327,12 @@ export function UsageSessionsTab({
                   <T>Session cost</T>
                 </span>
                 <span className="text-lg font-semibold text-foreground tabular-nums">
-                  {formatTelemetryUsd(timeline.data.cost.totalUsd)}
+                  {timeline.data.cost.coverage.totalRows > 0 &&
+                  timeline.data.cost.coverage.pricedCount === 0 ? (
+                    <T>Unpriced</T>
+                  ) : (
+                    formatTelemetryUsd(timeline.data.cost.totalUsd)
+                  )}
                 </span>
                 <span className="font-mono text-2xs text-muted-foreground tabular-nums">
                   {timeline.data.cost.totalNanoUsd} nUSD
@@ -393,14 +398,27 @@ export function UsageSessionsTab({
                     {gt`Assumption: ${{ code: item.code }} (${{ count: item.count }})`}
                   </Badge>
                 ))}
-                {timeline.data.cost.issues.map((item) => (
-                  <Badge
-                    key={`${item.code}-${item.rowId}`}
-                    variant="warning"
-                    size="sm"
-                    title={item.detail}
-                  >
-                    {gt`Issue: ${{ code: item.code }}`}
+                {Array.from(
+                  timeline.data.cost.issues
+                    .reduce((acc, item) => {
+                      const existing = acc.get(item.code);
+                      if (existing) {
+                        acc.set(item.code, {
+                          code: item.code,
+                          count: existing.count + 1,
+                          detail: existing.detail,
+                        });
+                      } else {
+                        acc.set(item.code, { code: item.code, count: 1, detail: item.detail });
+                      }
+                      return acc;
+                    }, new Map<string, { readonly code: string; readonly count: number; readonly detail: string }>())
+                    .values(),
+                ).map((item) => (
+                  <Badge key={item.code} variant="warning" size="sm" title={item.detail}>
+                    {item.count > 1
+                      ? gt`Issue: ${{ code: item.code }} (${{ count: item.count }})`
+                      : gt`Issue: ${{ code: item.code }}`}
                   </Badge>
                 ))}
               </div>

@@ -681,7 +681,12 @@ export function UsageScopesTab({
                     <T>Total cost</T>
                   </span>
                   <span className="text-lg font-semibold text-foreground tabular-nums">
-                    {formatTelemetryUsd(reportQuery.data.report.cost.totalUsd)}
+                    {reportQuery.data.report.cost.coverage.totalRows > 0 &&
+                    reportQuery.data.report.cost.coverage.pricedCount === 0 ? (
+                      <T>Unpriced</T>
+                    ) : (
+                      formatTelemetryUsd(reportQuery.data.report.cost.totalUsd)
+                    )}
                   </span>
                 </div>
                 <div className="flex flex-col gap-0.5">

@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 export const NANO_USD_PER_USD = 1_000_000_000n;
 export const TOKENS_PER_MILLION = 1_000_000n;
-export const TELEMETRY_PRICING_CATALOG_VERSION = "2026-12-16.1";
+export const TELEMETRY_PRICING_CATALOG_VERSION = "2026-12-16.2";
 
 /**
  * Exact decimal rates per 1M tokens in USD strings (e.g. "3.00", "0.075") so catalogs
@@ -81,6 +81,20 @@ export function bareModelName(key: string): string {
 export function stripVariantSuffix(key: string): string {
   const bracket = key.indexOf("[");
   return bracket === -1 ? key : key.slice(0, bracket);
+}
+
+const EFFORT_OR_DATE_SUFFIX_RE =
+  /-(?:xhigh|high|medium|low|minimal|max|thinking|latest|preview|\d{8}|\d{4}-\d{2}-\d{2})$/;
+
+/** Strip trailing reasoning effort, thinking, preview, or date suffixes iteratively. */
+export function stripEffortOrDateSuffix(key: string): string {
+  let current = key;
+  for (let i = 0; i < 3; i += 1) {
+    const next = current.replace(EFFORT_OR_DATE_SUFFIX_RE, "");
+    if (next === current || next.length === 0) break;
+    current = next;
+  }
+  return current;
 }
 
 /**
@@ -377,6 +391,36 @@ export function lookupTelemetryRate(
     }
   }
 
+  // 4. Effort / thinking / date suffix fallback (e.g. "gemini-4-neon-high", "claude-opus-4-6-20260301")
+  const baseCandidate = stripEffortOrDateSuffix(bare);
+  if (
+    baseCandidate !== bare &&
+    baseCandidate.length > 0 &&
+    !UNPRICEABLE_MODELS.has(baseCandidate)
+  ) {
+    for (const entry of catalog.entries) {
+      if (!entryMatchesTimestamp(entry, pricingAt)) continue;
+      if (normalizeRateKey(entry.model) === baseCandidate) {
+        return {
+          entry,
+          matchedKey: entry.model,
+          resolution: "variant_stripped",
+          variantStripped: true,
+        };
+      }
+      for (const alias of entry.aliases ?? []) {
+        if (normalizeRateKey(alias) === baseCandidate) {
+          return {
+            entry,
+            matchedKey: alias,
+            resolution: "variant_stripped",
+            variantStripped: true,
+          };
+        }
+      }
+    }
+  }
+
   return null;
 }
 
@@ -478,9 +522,95 @@ export function toLiteLlmRateDocument(
   return doc;
 }
 
+function formatPerTokenToUsdPerMillion(perTokenCost: number): string | null {
+  if (!Number.isFinite(perTokenCost) || perTokenCost < 0) return null;
+  const perMillion = perTokenCost * 1_000_000;
+  if (!Number.isFinite(perMillion) || perMillion < 0) return null;
+  const fixed = perMillion.toFixed(6).replace(/0+$/, "");
+  const [whole = "0", frac = ""] = fixed.split(".");
+  return `${whole}.${frac.padEnd(2, "0")}`;
+}
+
+/**
+ * Merges a live LiteLLM `model_prices_and_context_window.json` document onto a base catalog.
+ * Base catalog entries keep authoritative precedence (e.g. Antigravity and pinned schedules);
+ * any additional chat/completion models from LiteLLM with valid input/output token rates
+ * are appended so telemetry automatically covers 2,000+ live models.
+ */
+export function mergeLiteLlmDocumentIntoCatalog(
+  baseCatalog: TelemetryPricingCatalog,
+  liteLlmDoc: Readonly<Record<string, unknown>>,
+  versionSuffix = "litellm",
+): TelemetryPricingCatalog {
+  const knownKeys = new Set<string>();
+  for (const entry of baseCatalog.entries) {
+    knownKeys.add(normalizeRateKey(entry.model));
+    knownKeys.add(bareModelName(normalizeRateKey(entry.model)));
+    for (const alias of entry.aliases ?? []) {
+      knownKeys.add(normalizeRateKey(alias));
+      knownKeys.add(bareModelName(normalizeRateKey(alias)));
+    }
+  }
+
+  const extras: TelemetryPricingScheduleEntry[] = [];
+  for (const [rawKey, rawValue] of Object.entries(liteLlmDoc)) {
+    if (rawKey === "sample_spec" || typeof rawValue !== "object" || rawValue === null) continue;
+    const normalized = normalizeRateKey(rawKey);
+    if (normalized.length === 0 || knownKeys.has(normalized)) continue;
+    const rec = rawValue as Record<string, unknown>;
+    const mode = typeof rec.mode === "string" ? rec.mode : "";
+    if (mode !== "" && mode !== "chat" && mode !== "completion" && mode !== "responses") {
+      continue;
+    }
+    const inputCost =
+      typeof rec.input_cost_per_token === "number" ? rec.input_cost_per_token : null;
+    const outputCost =
+      typeof rec.output_cost_per_token === "number" ? rec.output_cost_per_token : null;
+    if (inputCost === null || outputCost === null) continue;
+    const inputUsd = formatPerTokenToUsdPerMillion(inputCost);
+    const outputUsd = formatPerTokenToUsdPerMillion(outputCost);
+    if (inputUsd === null || outputUsd === null) continue;
+
+    const cacheReadUsd =
+      typeof rec.cache_read_input_token_cost === "number"
+        ? formatPerTokenToUsdPerMillion(rec.cache_read_input_token_cost)
+        : null;
+    const cacheWriteUsd =
+      typeof rec.cache_creation_input_token_cost === "number"
+        ? formatPerTokenToUsdPerMillion(rec.cache_creation_input_token_cost)
+        : null;
+    const provider =
+      typeof rec.litellm_provider === "string" && rec.litellm_provider.trim().length > 0
+        ? rec.litellm_provider.trim().toLowerCase()
+        : normalized.includes("/")
+          ? (normalized.split("/")[0] ?? "unknown")
+          : "unknown";
+
+    knownKeys.add(normalized);
+    extras.push({
+      model: normalized,
+      provider,
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: inputUsd,
+      outputUsdPerMillion: outputUsd,
+      cacheReadUsdPerMillion: cacheReadUsd ?? inputUsd,
+      cacheWriteUsdPerMillion: cacheWriteUsd ?? inputUsd,
+    });
+  }
+
+  if (extras.length === 0) return baseCatalog;
+  return {
+    version: `${baseCatalog.version}+${versionSuffix}`,
+    currency: baseCatalog.currency,
+    entries: [...baseCatalog.entries, ...extras],
+  };
+}
+
 /**
  * Shared baseline versioned pricing catalog (USD per 1M tokens) covering Harpia's built-in
- * providers (Anthropic, OpenAI, Gemini, DeepSeek, xAI, Moonshot/Kimi).
+ * providers (Anthropic, OpenAI/Codex, Google Gemini/Antigravity, xAI Grok, DeepSeek, Qwen,
+ * Mistral, Moonshot/Kimi, Zhipu GLM, MiniMax, Amazon Nova, Meta Llama).
  */
 export const DEFAULT_TELEMETRY_PRICING_CATALOG: TelemetryPricingCatalog = {
   version: TELEMETRY_PRICING_CATALOG_VERSION,
@@ -821,6 +951,314 @@ export const DEFAULT_TELEMETRY_PRICING_CATALOG: TelemetryPricingCatalog = {
       inputUsdPerMillion: "0.20",
       outputUsdPerMillion: "1.50",
       cacheReadUsdPerMillion: "0.02",
+      cacheWriteUsdPerMillion: "0.20",
+    },
+    {
+      model: "grok-4",
+      provider: "xai",
+      aliases: ["grok-4-0709"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "3.00",
+      outputUsdPerMillion: "15.00",
+      cacheReadUsdPerMillion: "0.75",
+      cacheWriteUsdPerMillion: "3.00",
+    },
+    {
+      model: "grok-4-fast",
+      provider: "xai",
+      aliases: ["grok-4-fast-reasoning", "grok-4-fast-non-reasoning"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.20",
+      outputUsdPerMillion: "0.50",
+      cacheReadUsdPerMillion: "0.05",
+      cacheWriteUsdPerMillion: "0.20",
+    },
+
+    // Google Gemini 4 / Antigravity (API-equivalent reference rates)
+    {
+      model: "gemini-4-neon",
+      provider: "antigravity",
+      aliases: ["neon", "gemini-4-pro", "gemini-4-pro-preview"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "2.00",
+      outputUsdPerMillion: "12.00",
+      cacheReadUsdPerMillion: "0.20",
+      cacheWriteUsdPerMillion: "2.00",
+    },
+    {
+      model: "gemini-4-carbon",
+      provider: "antigravity",
+      aliases: ["carbon", "gemini-4-ultra"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "4.00",
+      outputUsdPerMillion: "20.00",
+      cacheReadUsdPerMillion: "0.40",
+      cacheWriteUsdPerMillion: "4.00",
+    },
+    {
+      model: "gemini-4-hydrogen",
+      provider: "antigravity",
+      aliases: ["hydrogen", "gemini-4-flash", "gemini-4-flash-lite"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.50",
+      outputUsdPerMillion: "3.00",
+      cacheReadUsdPerMillion: "0.05",
+      cacheWriteUsdPerMillion: "0.50",
+    },
+    {
+      model: "gemini-3.5-pro",
+      provider: "gemini",
+      aliases: ["gemini-3.5-pro-preview"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "2.00",
+      outputUsdPerMillion: "12.00",
+      cacheReadUsdPerMillion: "0.20",
+      cacheWriteUsdPerMillion: "2.00",
+    },
+    {
+      model: "gemini-3.5-flash",
+      provider: "gemini",
+      aliases: ["gemini-3.5-flash-preview"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.50",
+      outputUsdPerMillion: "3.00",
+      cacheReadUsdPerMillion: "0.05",
+      cacheWriteUsdPerMillion: "0.50",
+    },
+    {
+      model: "gemini-2.5-flash-lite",
+      provider: "gemini",
+      aliases: ["gemini-2.5-flash-lite-preview"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.10",
+      outputUsdPerMillion: "0.40",
+      cacheReadUsdPerMillion: "0.01",
+      cacheWriteUsdPerMillion: "0.10",
+    },
+    {
+      model: "gemini-2.0-flash",
+      provider: "gemini",
+      aliases: ["gemini-2.0-flash-001"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.10",
+      outputUsdPerMillion: "0.40",
+      cacheReadUsdPerMillion: "0.025",
+      cacheWriteUsdPerMillion: "0.10",
+    },
+
+    // Additional OpenAI / Codex models
+    {
+      model: "gpt-5.4-pro",
+      provider: "openai",
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "15.00",
+      outputUsdPerMillion: "120.00",
+      cacheReadUsdPerMillion: "1.50",
+      cacheWriteUsdPerMillion: "15.00",
+    },
+    {
+      model: "gpt-5.4-mini",
+      provider: "openai",
+      aliases: ["gpt-5.4-codex-mini"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.40",
+      outputUsdPerMillion: "3.20",
+      cacheReadUsdPerMillion: "0.04",
+      cacheWriteUsdPerMillion: "0.40",
+    },
+    {
+      model: "gpt-5.4-nano",
+      provider: "openai",
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.10",
+      outputUsdPerMillion: "0.80",
+      cacheReadUsdPerMillion: "0.01",
+      cacheWriteUsdPerMillion: "0.10",
+    },
+    {
+      model: "gpt-5-nano",
+      provider: "openai",
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.05",
+      outputUsdPerMillion: "0.40",
+      cacheReadUsdPerMillion: "0.005",
+      cacheWriteUsdPerMillion: "0.05",
+    },
+    {
+      model: "gpt-4.1-nano",
+      provider: "openai",
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.10",
+      outputUsdPerMillion: "0.40",
+      cacheReadUsdPerMillion: "0.025",
+      cacheWriteUsdPerMillion: "0.10",
+    },
+    {
+      model: "o3-pro",
+      provider: "openai",
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "20.00",
+      outputUsdPerMillion: "80.00",
+      cacheReadUsdPerMillion: "5.00",
+      cacheWriteUsdPerMillion: "20.00",
+    },
+    {
+      model: "o3-mini",
+      provider: "openai",
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "1.10",
+      outputUsdPerMillion: "4.40",
+      cacheReadUsdPerMillion: "0.55",
+      cacheWriteUsdPerMillion: "1.10",
+    },
+    {
+      model: "codex-mini-latest",
+      provider: "openai",
+      aliases: ["codex-mini"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "1.50",
+      outputUsdPerMillion: "6.00",
+      cacheReadUsdPerMillion: "0.375",
+      cacheWriteUsdPerMillion: "1.50",
+    },
+
+    // Additional DeepSeek, Qwen, Mistral, Moonshot/Kimi, Zhipu GLM, MiniMax, Amazon Nova, Meta Llama
+    {
+      model: "deepseek-v3.2",
+      provider: "deepseek",
+      aliases: ["deepseek-v3.1"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.28",
+      outputUsdPerMillion: "0.42",
+      cacheReadUsdPerMillion: "0.028",
+      cacheWriteUsdPerMillion: "0.28",
+    },
+    {
+      model: "qwen3-coder",
+      provider: "qwen",
+      aliases: ["qwen3-coder-plus", "qwen3-coder-480b-a35b-instruct"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.30",
+      outputUsdPerMillion: "1.20",
+      cacheReadUsdPerMillion: "0.06",
+      cacheWriteUsdPerMillion: "0.30",
+    },
+    {
+      model: "qwen3-max",
+      provider: "qwen",
+      aliases: ["qwen3-235b-a22b"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "1.20",
+      outputUsdPerMillion: "6.00",
+      cacheReadUsdPerMillion: "0.24",
+      cacheWriteUsdPerMillion: "1.20",
+    },
+    {
+      model: "devstral-medium",
+      provider: "mistral",
+      aliases: ["devstral-small", "codestral-latest", "codestral"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.40",
+      outputUsdPerMillion: "2.00",
+      cacheReadUsdPerMillion: "0.10",
+      cacheWriteUsdPerMillion: "0.40",
+    },
+    {
+      model: "mistral-large-latest",
+      provider: "mistral",
+      aliases: ["mistral-large"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "2.00",
+      outputUsdPerMillion: "6.00",
+      cacheReadUsdPerMillion: "2.00",
+      cacheWriteUsdPerMillion: "2.00",
+    },
+    {
+      model: "kimi-k2",
+      provider: "moonshot",
+      aliases: ["kimi-k2-thinking", "kimi-k2.5", "kimi-k2-0905-preview"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.60",
+      outputUsdPerMillion: "2.50",
+      cacheReadUsdPerMillion: "0.15",
+      cacheWriteUsdPerMillion: "0.60",
+    },
+    {
+      model: "glm-4.6",
+      provider: "zhipu",
+      aliases: ["glm-4.5", "glm-4.5-air"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.60",
+      outputUsdPerMillion: "2.20",
+      cacheReadUsdPerMillion: "0.11",
+      cacheWriteUsdPerMillion: "0.60",
+    },
+    {
+      model: "minimax-m2",
+      provider: "minimax",
+      aliases: ["minimax-m1"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.30",
+      outputUsdPerMillion: "1.20",
+      cacheReadUsdPerMillion: "0.03",
+      cacheWriteUsdPerMillion: "0.30",
+    },
+    {
+      model: "nova-pro",
+      provider: "amazon",
+      aliases: ["amazon.nova-pro-v1:0"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.80",
+      outputUsdPerMillion: "3.20",
+      cacheReadUsdPerMillion: "0.20",
+      cacheWriteUsdPerMillion: "0.80",
+    },
+    {
+      model: "nova-lite",
+      provider: "amazon",
+      aliases: ["amazon.nova-lite-v1:0"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.06",
+      outputUsdPerMillion: "0.24",
+      cacheReadUsdPerMillion: "0.015",
+      cacheWriteUsdPerMillion: "0.06",
+    },
+    {
+      model: "llama-4-maverick",
+      provider: "meta",
+      aliases: ["llama-4-scout", "llama-3.3-70b-instruct"],
+      effectiveFrom: 0,
+      effectiveTo: null,
+      inputUsdPerMillion: "0.20",
+      outputUsdPerMillion: "0.60",
+      cacheReadUsdPerMillion: "0.20",
       cacheWriteUsdPerMillion: "0.20",
     },
   ],
