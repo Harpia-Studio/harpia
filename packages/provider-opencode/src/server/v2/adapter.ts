@@ -92,6 +92,10 @@ import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
 } from "@harpia/provider-core/server/attachmentPrompt";
+import {
+  expandSlashOnlySkillsInText,
+  normalizeSkillKey,
+} from "@harpia/provider-core/server/slashOnlySkills";
 import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
 import {
   backgroundWorkNotification,
@@ -501,7 +505,27 @@ interface UserToolRules {
   /** Registered names OpenCode may still hold that settings no longer give the thread. */
   readonly staleMcpServers: ReadonlyArray<string>;
   readonly disabledSkills: ReadonlyArray<string>;
+  readonly slashOnlySkills?: ReadonlyArray<string>;
 }
+
+export const openCode2DeniedSkillRules = (
+  disabledSkills: ReadonlyArray<string>,
+  slashOnlySkills: ReadonlyArray<string> = [],
+): ReadonlyArray<Rule> => {
+  const seen = new Set<string>();
+  const rules: Array<Rule> = [];
+  for (const name of [...disabledSkills, ...slashOnlySkills]) {
+    const key = normalizeSkillKey(name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    rules.push({
+      action: "skill",
+      resource: name,
+      effect: "deny",
+    });
+  }
+  return rules;
+};
 
 const sessionRules = (
   policy: RulesPolicy,
@@ -531,12 +555,8 @@ const sessionRules = (
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
-  // Skills the user switched off follow every allow, including saved grants.
-  ...userTools.disabledSkills.map((name): Rule => ({
-    action: "skill",
-    resource: name,
-    effect: "deny",
-  })),
+  // Skills the user switched off or restricted to slash-only follow every allow, including saved grants.
+  ...openCode2DeniedSkillRules(userTools.disabledSkills, userTools.slashOnlySkills),
 ];
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>
@@ -4376,6 +4396,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             .map((mcp) => mcp.name)
             .filter((name) => !mcpServers.includes(name)),
           disabledSkills: tools?.disabledSkills ?? [],
+          slashOnlySkills: (tools?.slashOnlySkills ?? []).map((skill) => skill.name),
         },
       );
     });
@@ -4670,10 +4691,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const promptText = Effect.fnUntraced(function* (
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+      tools: McpProviderSession.McpProviderSessionTools | undefined,
     ) {
+      const expandedText = yield* expandSlashOnlySkillsInText(turnInput.message.text, tools).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+      );
       return trimMessageText(
         yield* providerMessageTextWithAttachmentPaths({
-          text: turnInput.message.text,
+          text: expandedText,
           attachments: turnInput.message.attachments,
           resolveAttachmentPath: host.resolveAttachmentPath,
           resolveExtractedTextPath: host.resolveExtractedTextPath,
@@ -5107,8 +5132,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const skillsMentioned = Effect.fnUntraced(function* (
       location: { readonly directory: string },
       text: string,
+      tools: McpProviderSession.McpProviderSessionTools | undefined,
     ) {
-      const mentions = skillMentions(text);
+      const blockedKeys = new Set([
+        ...(tools?.disabledSkills ?? []).map(normalizeSkillKey),
+        ...(tools?.slashOnlySkills ?? []).map((skill) => normalizeSkillKey(skill.name)),
+      ]);
+      const mentions = skillMentions(text).filter(
+        (name) => !blockedKeys.has(normalizeSkillKey(name)),
+      );
       if (mentions.length === 0) return [];
       const known = yield* listSkills(location);
       if (mentions.some((name) => !known.has(name))) {
@@ -5267,9 +5299,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
       }
-      const skills = yield* skillsMentioned(location, text);
+      const tools = (yield* mcpSessions.read(turnInput.threadId))?.tools;
+      const skills = yield* skillsMentioned(location, text, tools);
       const files = yield* promptFiles(turnInput.message.attachments);
-      const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
+      const messageText = turnInput.resume ? "" : yield* promptText(turnInput, tools);
       if (!sending()) return;
       return yield* client.session
         .prompt({
@@ -5612,10 +5645,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.steers.add(inboxID);
           state.strandedSteers.delete(inboxID);
           const { files, messageText, skills } = yield* Effect.gen(function* () {
+            const steerTools =
+              state.providerThread.appThreadId === null
+                ? undefined
+                : (yield* mcpSessions.read(ThreadId.make(state.providerThread.appThreadId)))?.tools;
             const files = yield* promptFiles(steerInput.message.attachments);
+            const expandedSteerText = yield* expandSlashOnlySkillsInText(
+              steerInput.message.text,
+              steerTools,
+            ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
             const messageText = trimMessageText(
               yield* providerMessageTextWithAttachmentPaths({
-                text: steerInput.message.text,
+                text: expandedSteerText,
                 attachments: steerInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
@@ -5624,6 +5665,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const skills = yield* skillsMentioned(
               { directory: directoryOf(turn.input.runtimePolicy.cwd) },
               steerInput.message.text,
+              steerTools,
             );
             return { files, messageText, skills };
           }).pipe(

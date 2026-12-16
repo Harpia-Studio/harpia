@@ -166,6 +166,7 @@ import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
 } from "@harpia/provider-core/server/attachmentPrompt";
+import { expandSlashOnlySkillsInText } from "@harpia/provider-core/server/slashOnlySkills";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -2770,6 +2771,21 @@ function shouldPersistToolUpdate(
   context.toolUpdatesSkipped.set(key, persist ? 0 : skipped + 1);
   return persist;
 }
+
+export const resolveAcpUserTextWithSkills = Effect.fn("resolveAcpUserTextWithSkills")(
+  function* (input: {
+    readonly text: string;
+    readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
+    readonly rewriteUserText?: AcpAdapterV2Flavor["rewriteUserText"];
+    readonly tools?: McpProviderSession.McpProviderSessionTools;
+  }) {
+    const rewritten =
+      input.rewriteUserText === undefined
+        ? input.text
+        : yield* input.rewriteUserText(input.text, input.turnInput);
+    return yield* expandSlashOnlySkillsInText(rewritten, input.tools);
+  },
+);
 
 export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   options: AcpAdapterV2Options,
@@ -11868,17 +11884,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
-          const userText =
-            flavor.rewriteUserText === undefined
-              ? turnInput.message.text
-              : yield* flavor
-                  .rewriteUserText(turnInput.message.text, turnInput)
-                  .pipe(
-                    Effect.provideService(
-                      ChildProcessSpawner.ChildProcessSpawner,
-                      childProcessSpawner,
-                    ),
-                  );
+          const userText = yield* resolveAcpUserTextWithSkills({
+            text: turnInput.message.text,
+            turnInput,
+            ...(flavor.rewriteUserText === undefined
+              ? {}
+              : { rewriteUserText: flavor.rewriteUserText }),
+            ...(mcpSession?.tools === undefined ? {} : { tools: mcpSession.tools }),
+          }).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          );
           const messageText = yield* providerMessageTextWithAttachmentPaths({
             text: userText,
             attachments: turnInput.message.attachments,
@@ -12859,9 +12875,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
           trackSteer = true,
         ) {
-          const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
+          const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          const userText = yield* expandSlashOnlySkillsInText(
+            turnInput.message.text,
+            mcpSession?.tools,
+          ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+          const isNativeSlashCommand = userText.trimStart().startsWith("/");
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: turnInput.message.text,
+            text: userText,
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
             resolveExtractedTextPath: host.resolveExtractedTextPath,
@@ -13490,14 +13511,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   Effect.timeoutOption(startHold.bound),
                 );
               }
+              const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+              const userText = yield* expandSlashOnlySkillsInText(
+                turnInput.message.text,
+                mcpSession?.tools,
+              ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
               const text = yield* providerMessageTextWithAttachmentPaths({
-                text: turnInput.message.text,
+                text: userText,
                 attachments: turnInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               });
               const images = yield* imageAttachmentBlocks(turnInput.message.attachments);
-              const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
+              const isNativeSlashCommand = userText.trimStart().startsWith("/");
               const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                 context.nativeThreadId,
               );

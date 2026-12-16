@@ -1,12 +1,80 @@
-import type { ServerSettings, ThreadToolOverrides } from "@harpia/contracts";
+import type { ServerSettings, SkillInvocationMode, ThreadToolOverrides } from "@harpia/contracts";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 
-type EffectiveTools = Pick<ServerSettings, "disabledSkills" | "mcpServers">;
+export type EffectiveTools = Pick<ServerSettings, "disabledSkills" | "mcpServers"> & {
+  readonly skillInvocationModes?: ServerSettings["skillInvocationModes"];
+};
+
+export function normalizeSkillKey(name: string): string {
+  return name.trim().toLowerCase();
+}
 
 export function isSkillDisabled(disabledSkills: ReadonlyArray<string>, name: string): boolean {
-  const lowered = name.toLowerCase();
-  return disabledSkills.some((entry) => entry.toLowerCase() === lowered);
+  const lowered = normalizeSkillKey(name);
+  return disabledSkills.some((entry) => normalizeSkillKey(entry) === lowered);
+}
+
+export function getSkillInvocationMode(
+  modes: Readonly<Record<string, SkillInvocationMode>> | undefined,
+  name: string,
+): SkillInvocationMode | undefined {
+  if (!modes) return undefined;
+  const lowered = normalizeSkillKey(name);
+  for (const [entry, mode] of Object.entries(modes)) {
+    if (normalizeSkillKey(entry) === lowered) return mode;
+  }
+  return undefined;
+}
+
+export function isSkillEffectivelyDisabled(
+  tools: Pick<EffectiveTools, "disabledSkills" | "skillInvocationModes">,
+  name: string,
+): boolean {
+  const explicitMode = getSkillInvocationMode(tools.skillInvocationModes, name);
+  if (explicitMode !== undefined) {
+    return explicitMode === "off";
+  }
+  return isSkillDisabled(tools.disabledSkills, name);
+}
+
+export function resolveEffectiveDisabledSkills(
+  tools: Pick<EffectiveTools, "disabledSkills" | "skillInvocationModes">,
+): Array<string> {
+  const byKey = new Map<string, string>();
+  for (const name of tools.disabledSkills) {
+    const trimmed = name.trim();
+    const key = normalizeSkillKey(trimmed);
+    if (!key) continue;
+    const explicitMode = getSkillInvocationMode(tools.skillInvocationModes, trimmed);
+    if (explicitMode !== undefined && explicitMode !== "off") continue;
+    if (!byKey.has(key)) byKey.set(key, trimmed);
+  }
+  if (tools.skillInvocationModes) {
+    for (const [name, mode] of Object.entries(tools.skillInvocationModes)) {
+      if (mode !== "off") continue;
+      const trimmed = name.trim();
+      const key = normalizeSkillKey(trimmed);
+      if (!key || getSkillInvocationMode(tools.skillInvocationModes, trimmed) !== "off") continue;
+      if (!byKey.has(key)) byKey.set(key, trimmed);
+    }
+  }
+  return [...byKey.values()].sort((left, right) => left.localeCompare(right));
+}
+
+export function resolveSlashOnlySkills(
+  tools: Pick<EffectiveTools, "disabledSkills" | "skillInvocationModes">,
+): Array<string> {
+  const modes = tools.skillInvocationModes;
+  if (!modes) return [];
+  const slashOnly = new Map<string, string>();
+  for (const [name, mode] of Object.entries(modes)) {
+    if (mode !== "slash_only") continue;
+    const key = normalizeSkillKey(name);
+    if (!key || getSkillInvocationMode(modes, name) !== "slash_only") continue;
+    if (!slashOnly.has(key)) slashOnly.set(key, name.trim());
+  }
+  return [...slashOnly.values()].sort((left, right) => left.localeCompare(right));
 }
 
 /** Whether T3 itself gives agents a server named `name`, on the environment or in any project. */
@@ -79,5 +147,29 @@ export function applyThreadToolOverrides<Tools extends EffectiveTools>(
     effective.disabledSkills,
     Object.fromEntries(Object.entries(skills).map(([name, on]) => [name, !on])),
   );
-  return { ...effective, mcpServers, disabledSkills };
+  if (effective.skillInvocationModes === undefined) {
+    return { ...effective, mcpServers, disabledSkills };
+  }
+  const modes = new Map<string, [string, SkillInvocationMode]>(
+    Object.entries(effective.skillInvocationModes).map(([name, mode]) => [
+      normalizeSkillKey(name),
+      [name, mode],
+    ]),
+  );
+  for (const [name, on] of Object.entries(skills)) {
+    const key = normalizeSkillKey(name);
+    if (!key) continue;
+    const existing = modes.get(key);
+    if (!on) {
+      modes.set(key, [existing?.[0] ?? name.trim(), "off"]);
+    } else if (existing?.[1] === "off") {
+      modes.set(key, [existing[0], "auto"]);
+    }
+  }
+  return {
+    ...effective,
+    mcpServers,
+    disabledSkills,
+    skillInvocationModes: Object.fromEntries(modes.values()),
+  };
 }

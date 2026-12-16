@@ -12,12 +12,18 @@ import {
 } from "@harpia/contracts";
 import {
   applyThreadToolOverrides,
-  isSkillDisabled,
+  isSkillEffectivelyDisabled,
   isT3McpServer,
+  normalizeSkillKey,
+  resolveEffectiveDisabledSkills,
+  resolveSlashOnlySkills,
 } from "@harpia/shared/agentTools";
 import { resolveProjectSettings } from "@harpia/shared/projectSettings";
 
-import type { McpProviderSessionTools } from "@harpia/provider-core/server/mcpSession";
+import type {
+  McpProviderSessionTools,
+  SlashOnlySkillDescriptor,
+} from "@harpia/provider-core/server/mcpSession";
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
@@ -28,6 +34,7 @@ export function resolveAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
+  skillPaths?: ReadonlyMap<string, string>,
 ): McpProviderSessionTools {
   const effective = applyThreadToolOverrides(
     resolveProjectSettings(settings, projectId).settings,
@@ -41,23 +48,61 @@ export function resolveAgentTools(
   const agentServersOff = settings.disabledAgentMcpServers.filter(
     (name) => !isT3McpServer(settings, name),
   );
-  return agentTools(servers, effective.disabledSkills, agentServersOff);
+  const effectiveDisabledSkills = resolveEffectiveDisabledSkills(effective);
+  const slashOnlySkills: SlashOnlySkillDescriptor[] = resolveSlashOnlySkills(effective).map(
+    (name) => {
+      const path = skillPaths?.get(normalizeSkillKey(name));
+      return path === undefined ? { name } : { name, path };
+    },
+  );
+  return agentTools(servers, effectiveDisabledSkills, agentServersOff, slashOnlySkills);
 }
 
 export function agentTools(
   servers: ReadonlyArray<ResolvedMcpServer>,
   skills: ReadonlyArray<string>,
   agentServersOff: ReadonlyArray<string> = [],
+  slashOnly: ReadonlyArray<SlashOnlySkillDescriptor> = [],
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
+  const disabledKeys = new Set(disabledSkills.map(normalizeSkillKey));
   const disabledAgentMcpServers = [...new Set(agentServersOff)].toSorted();
+  const slashOnlyByKey = new Map<string, SlashOnlySkillDescriptor>();
+  for (const descriptor of slashOnly) {
+    const trimmedName = descriptor.name.trim();
+    const key = normalizeSkillKey(trimmedName);
+    if (!key || disabledKeys.has(key)) continue;
+    const existing = slashOnlyByKey.get(key);
+    if (existing === undefined) {
+      slashOnlyByKey.set(
+        key,
+        descriptor.path === undefined
+          ? { name: trimmedName }
+          : { name: trimmedName, path: descriptor.path },
+      );
+    } else if (existing.path === undefined && descriptor.path !== undefined) {
+      slashOnlyByKey.set(key, { name: existing.name, path: descriptor.path });
+    }
+  }
+  const slashOnlySkills = [...slashOnlyByKey.values()].toSorted((left, right) =>
+    left.name.localeCompare(right.name),
+  );
   const fingerprint =
-    servers.length === 0 && disabledSkills.length === 0 && disabledAgentMcpServers.length === 0
+    servers.length === 0 &&
+    disabledSkills.length === 0 &&
+    disabledAgentMcpServers.length === 0 &&
+    slashOnlySkills.length === 0
       ? ""
-      : JSON.stringify({ servers, disabledSkills, disabledAgentMcpServers });
+      : JSON.stringify({
+          servers,
+          disabledSkills,
+          ...(slashOnlySkills.length === 0 ? {} : { slashOnlySkills }),
+          disabledAgentMcpServers,
+        });
   return {
     servers,
     disabledSkills,
+    ...(slashOnlySkills.length === 0 ? {} : { slashOnlySkills }),
     ...(disabledAgentMcpServers.length === 0 ? {} : { disabledAgentMcpServers }),
     fingerprint,
   };
@@ -104,8 +149,8 @@ export function listAgentTools(input: {
   for (const provider of input.providers) {
     const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
     for (const skill of workspace?.skills ?? provider.skills) {
-      if (!skill.enabled) continue;
-      const key = skill.name.toLowerCase();
+      if (!skill.enabled && !isSkillEffectivelyDisabled(project, skill.name)) continue;
+      const key = normalizeSkillKey(skill.name);
       const entry = skills.get(key) ?? {
         name: skill.name,
         ...(skill.description === undefined ? {} : { description: skill.description }),
@@ -120,8 +165,8 @@ export function listAgentTools(input: {
     skills: [...skills.values()]
       .map((skill): AgentToolsSkill => ({
         ...skill,
-        settingsEnabled: !isSkillDisabled(project.disabledSkills, skill.name),
-        enabled: !isSkillDisabled(effective.disabledSkills, skill.name),
+        settingsEnabled: !isSkillEffectivelyDisabled(project, skill.name),
+        enabled: !isSkillEffectivelyDisabled(effective, skill.name),
       }))
       .toSorted(byName),
   };

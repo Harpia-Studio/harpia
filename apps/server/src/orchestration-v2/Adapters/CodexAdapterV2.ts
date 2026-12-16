@@ -62,7 +62,11 @@ import {
   type TurnItemId,
 } from "@harpia/contracts";
 import { imageMimeTypeFromBytes } from "@harpia/shared/image";
-import { SKILL_MENTION_PATTERN } from "@harpia/shared/composerInlineTokens";
+import {
+  SKILL_MENTION_PATTERN,
+  SKILL_TRAILING_BOUNDARY,
+} from "@harpia/shared/composerInlineTokens";
+import { SCRIPT_PUNCTUATION } from "@harpia/shared/markdownLinks";
 import { AgentScope } from "@harpia/shared/AgentScope";
 import * as HostProcess from "@harpia/shared/HostProcess";
 import {
@@ -592,6 +596,15 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
   }
 }
 
+const CODEX_MAX_INJECTED_SKILL_BYTES = 64 * 1024;
+const CODEX_SKILL_FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const CODEX_SLASH_SKILL_PATTERN = new RegExp(
+  `(?:^|\\s|${SCRIPT_PUNCTUATION.source})\\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
+  "gu",
+);
+
+const normalizeCodexSkillKey = (name: string): string => name.trim().toLowerCase();
+
 /**
  * The composers let a skill be typed with any currency sigil (`€review`), but
  * Codex only parses `$name` as a skill mention.
@@ -599,6 +612,86 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
 function codexSkillMentionText(text: string): string {
   return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
 }
+
+const injectCodexSlashOnlySkills = Effect.fnUntraced(function* (input: {
+  readonly text: string;
+  readonly tools: McpProviderSession.McpProviderSessionTools | undefined;
+  readonly fileSystem: FileSystem.FileSystem;
+}) {
+  const { text, tools, fileSystem } = input;
+  const slashOnlySkills = tools?.slashOnlySkills;
+  if (!slashOnlySkills || slashOnlySkills.length === 0 || text.length === 0) {
+    return text;
+  }
+  const disabled = new Set(tools.disabledSkills.map(normalizeCodexSkillKey));
+  const slashOnlyByKey = new Map<string, McpProviderSession.SlashOnlySkillDescriptor>();
+  for (const descriptor of slashOnlySkills) {
+    const key = normalizeCodexSkillKey(descriptor.name);
+    if (!key || disabled.has(key) || !descriptor.path || slashOnlyByKey.has(key)) {
+      continue;
+    }
+    slashOnlyByKey.set(key, descriptor);
+  }
+  if (slashOnlyByKey.size === 0) {
+    return text;
+  }
+
+  const mentions: Array<{ readonly index: number; readonly name: string }> = [];
+  for (const match of text.matchAll(SKILL_MENTION_PATTERN)) {
+    const name = match[2];
+    if (name) {
+      mentions.push({ index: match.index ?? 0, name });
+    }
+  }
+  for (const match of text.matchAll(CODEX_SLASH_SKILL_PATTERN)) {
+    const name = match[1];
+    if (name) {
+      mentions.push({ index: match.index ?? 0, name });
+    }
+  }
+  if (mentions.length === 0) {
+    return text;
+  }
+  mentions.sort((left, right) => left.index - right.index);
+
+  const seen = new Set<string>();
+  const injected: Array<{ readonly name: string; readonly body: string }> = [];
+  for (const mention of mentions) {
+    const normalized = normalizeCodexSkillKey(mention.name);
+    let descriptor = slashOnlyByKey.get(normalized);
+    if (descriptor === undefined && normalized.startsWith("skill:")) {
+      descriptor = slashOnlyByKey.get(normalized.slice("skill:".length));
+    }
+    if (!descriptor?.path) continue;
+    const descriptorKey = normalizeCodexSkillKey(descriptor.name);
+    if (seen.has(descriptorKey) || disabled.has(descriptorKey)) continue;
+    seen.add(descriptorKey);
+
+    const info = yield* fileSystem
+      .stat(descriptor.path)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (info?.type !== "File") continue;
+    const chunks = yield* fileSystem
+      .stream(descriptor.path, { bytesToRead: CODEX_MAX_INJECTED_SKILL_BYTES })
+      .pipe(
+        Stream.runCollect,
+        Effect.orElseSucceed(() => undefined),
+      );
+    if (chunks === undefined) continue;
+    const body = Buffer.concat(chunks)
+      .toString("utf8")
+      .replace(CODEX_SKILL_FRONTMATTER_PATTERN, "")
+      .trim();
+    if (body.length === 0) continue;
+    injected.push({ name: descriptor.name, body });
+  }
+
+  if (injected.length === 0) {
+    return text;
+  }
+  const blocks = injected.map((skill) => `<skill name="${skill.name}">\n${skill.body}\n</skill>`);
+  return `${text}\n\nThe user invoked these skills. Follow their instructions:\n\n${blocks.join("\n\n")}`;
+});
 
 const BACKGROUND_COMMAND_DETAIL_COMMAND_MAX_LENGTH = 200;
 const BACKGROUND_COMMAND_DETAIL_OUTPUT_TAIL_MAX_LENGTH = 1_000;
@@ -1916,6 +2009,12 @@ export function codexThreadRuntimeParams(input: {
             omit_tools_from: ["code_mode", "deferred"],
           },
         };
+  const hiddenSkillNames = [
+    ...new Set([
+      ...tools.disabledSkills,
+      ...(tools.slashOnlySkills ?? []).map((skill) => skill.name),
+    ]),
+  ];
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
@@ -1968,11 +2067,11 @@ export function codexThreadRuntimeParams(input: {
       ),
       // Thread config is Codex's session-flags layer, which its skill rules
       // read alongside the user's config.toml; a later name rule wins.
-      ...(tools.disabledSkills.length === 0
+      ...(hiddenSkillNames.length === 0
         ? {}
         : {
             skills: {
-              config: tools.disabledSkills.map((name) => ({ name, enabled: false })),
+              config: hiddenSkillNames.map((name) => ({ name, enabled: false })),
             },
           }),
     },
@@ -4585,10 +4684,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const toCodexInput = Effect.fn("CodexAdapterV2.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterV2TurnMessage,
           model: string,
+          threadId: ThreadId,
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
-          const text = yield* providerMessageTextWithAttachmentPaths({
+          const mcpSession = yield* mcpSessions.read(threadId);
+          const messageText = yield* injectCodexSlashOnlySkills({
             text: codexSkillMentionText(message.text),
+            tools: mcpSession?.tools,
+            fileSystem,
+          });
+          const text = yield* providerMessageTextWithAttachmentPaths({
+            text: messageText,
             attachments: message.attachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(
@@ -8987,6 +9093,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   : yield* toCodexInput(
                       withRestartGoalContext(turnInput.message, activeGoal),
                       turnInput.modelSelection.model,
+                      turnInput.threadId,
                     );
             }
             pendingTurn.hasPrompt = input.length > 0;
@@ -9285,6 +9392,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       text: `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`,
                     },
                     turnInput.modelSelection.model,
+                    turnInput.threadId,
                   )
                 : Effect.succeed([]),
             );
@@ -9805,7 +9913,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 return yield* activateGoal(
                   turnInput,
                   nativeThreadId,
-                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
+                  toCodexInput(
+                    turnInput.message,
+                    turnInput.modelSelection.model,
+                    turnInput.threadId,
+                  ),
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
@@ -9815,7 +9927,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* startNativeTurn(
                 turnInput,
                 !continuation
-                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                  ? yield* toCodexInput(
+                      turnInput.message,
+                      turnInput.modelSelection.model,
+                      turnInput.threadId,
+                    )
                   : [],
                 continuesRestartGoal,
               );
@@ -9868,6 +9984,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 turnInput.message,
                 reroutedTurnModels.get(activeTurn.nativeTurnId) ??
                   activeTurn.input.modelSelection.model,
+                turnInput.threadId,
               );
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.

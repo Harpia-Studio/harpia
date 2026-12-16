@@ -1,8 +1,17 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@harpia/contracts";
 
-import { acpMcpContext, acpPerTurnPromptUsage, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
+import {
+  acpMcpContext,
+  acpPerTurnPromptUsage,
+  acpUnnamedTextEndsInsideCode,
+  resolveAcpUserTextWithSkills,
+} from "./adapter.ts";
 
 describe("acpMcpContext", () => {
   it("reaches gateway-routed servers over the stdio bridge when the agent takes no HTTP", () => {
@@ -119,5 +128,35 @@ describe("acpPerTurnPromptUsage", () => {
       cacheCreationTokens: 60,
       reasoningTokens: 40,
     });
+  });
+});
+
+describe("resolveAcpUserTextWithSkills", () => {
+  it("preserves custom flavor.rewriteUserText while blocking disabledSkills and injecting slashOnlySkills", async () => {
+    const result = await Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const skillPath = path.join(dir, "SKILL.md");
+      yield* fs.writeFileString(
+        skillPath,
+        "---\nname: release\n---\n\nFollow release checklist.\n",
+      );
+
+      return yield* resolveAcpUserTextWithSkills({
+        text: "Run $release and $blocked",
+        turnInput: {} as never,
+        rewriteUserText: (text) => Effect.succeed(`[rewritten] ${text}`),
+        tools: {
+          servers: [],
+          disabledSkills: ["blocked"],
+          slashOnlySkills: [{ name: "release", path: skillPath }],
+          fingerprint: "fp",
+        },
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise);
+
+    expect(result).toContain("[rewritten] Run $release and blocked");
+    expect(result).toContain("Follow release checklist.");
   });
 });

@@ -998,7 +998,10 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
           },
         },
       });
-      yield* setUserTools(threadId, { disabledSkills: ["grill-me"] });
+      yield* setUserTools(threadId, {
+        disabledSkills: ["grill-me"],
+        slashOnlySkills: [{ name: "deploy", path: "/skills/deploy/SKILL.md" }],
+      });
       yield* thread.startTurn("hello", { runtimePolicy: full });
       yield* push(ev.task("prt_task", "running", child, { sid: root }));
       const childUpdates = () => updates.filter((u) => u.sessionID === child);
@@ -1006,16 +1009,25 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
       yield* thread.resume({ runtimePolicy: sup });
       assert.deepStrictEqual(
         childUpdates().at(-1)!.permission,
-        openCodeChildPermissionRules(openCodePermissionRules(sup, ["grill-me"]), [taskDeny]),
+        openCodeChildPermissionRules(
+          openCodePermissionRules(
+            sup,
+            ["grill-me"],
+            [{ name: "deploy", path: "/skills/deploy/SKILL.md" }],
+          ),
+          [taskDeny],
+        ),
       );
       yield* thread.resume({ runtimePolicy: full });
       assert.equal(permAction(perms.get(child)!, "bash"), "allow");
       assert.equal(skillAction(perms.get(child)!, "grill-me"), "deny");
+      assert.equal(skillAction(perms.get(child)!, "deploy"), "deny");
       failNext = true;
       assert.isTrue(Exit.isFailure(yield* Effect.exit(thread.resume({ runtimePolicy: sup }))));
       yield* thread.resume({ runtimePolicy: sup });
       checkPerms(perms.get(child)!, { bash: "ask", task: "deny" });
       assert.equal(skillAction(perms.get(child)!, "grill-me"), "deny");
+      assert.equal(skillAction(perms.get(child)!, "deploy"), "deny");
     }),
   );
 

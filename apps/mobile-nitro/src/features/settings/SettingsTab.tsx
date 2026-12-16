@@ -33,6 +33,7 @@ import { LabsScreen } from "./LabsScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
+import { PluginsSkillsScreen } from "./PluginsSkillsScreen.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { VaultSsoSettingsScreen } from "./VaultSsoSettingsScreen.tsx";
@@ -80,6 +81,7 @@ const StandardVoiceAdvancedScreen = standardSettings(VoiceAdvancedScreen);
 const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
 const StandardProvidersScreen = standardSettings(ProvidersScreen);
+const StandardPluginsSkillsScreen = standardSettings(PluginsSkillsScreen);
 const StandardVaultSsoSettingsScreen = standardSettings(VaultSsoSettingsScreen);
 const StandardCollabScreen = standardSettings(CollabScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
@@ -200,6 +202,12 @@ export function SettingsTab() {
         component={StandardProvidersScreen}
         getId={() => "Providers"}
         options={{ title: m(msg("Providers")) }}
+      />
+      <SettingsStack.Screen
+        name="PluginsSkills"
+        component={StandardPluginsSkillsScreen}
+        getId={() => "PluginsSkills"}
+        options={{ title: m(msg("Plugins & Skills")) }}
       />
       <SettingsStack.Screen
         name="VaultSso"

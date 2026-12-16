@@ -88,6 +88,7 @@ import type {
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
+import { normalizeSkillKey } from "@harpia/shared/agentTools";
 import { parseCliArgs } from "@harpia/shared/cliArgs";
 import { fromLenientJson } from "@harpia/shared/schemaJson";
 import {
@@ -113,6 +114,7 @@ import {
 import {
   type AgentFeedbackMode,
   type ChatAttachment,
+  type ServerProviderSkill,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
   TrimmedNonEmptyString,
@@ -3287,20 +3289,35 @@ export function claudeMcpQueryOverrides(input: {
 }
 
 function claudeToolSwitchSettings(tools: McpProviderSession.McpProviderSessionTools) {
+  const slashOnlySkills = tools.slashOnlySkills ?? [];
   const serversOff = tools.disabledAgentMcpServers ?? [];
-  if (tools.disabledSkills.length === 0 && serversOff.length === 0) return {};
+  if (
+    tools.disabledSkills.length === 0 &&
+    slashOnlySkills.length === 0 &&
+    serversOff.length === 0
+  ) {
+    return {};
+  }
+  const disabledKeys = new Set(tools.disabledSkills.map(normalizeSkillKey));
+  const skillOverrides: Record<string, "off" | "user-invocable-only"> = {};
+  for (const descriptor of slashOnlySkills) {
+    const trimmed = descriptor.name.trim();
+    if (!trimmed || disabledKeys.has(normalizeSkillKey(trimmed))) continue;
+    skillOverrides[trimmed] = "user-invocable-only";
+  }
+  for (const name of tools.disabledSkills) {
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    skillOverrides[trimmed] = "off";
+  }
+  const hasSkillOverrides = Object.keys(skillOverrides).length > 0;
+  if (!hasSkillOverrides && serversOff.length === 0) return {};
   return {
     sdkSettings: {
-      // The flag-settings layer outranks the user's and project's
-      // settings files, so an "off" here hides the skill from both the
-      // model and the slash menu whatever those files say.
-      ...(tools.disabledSkills.length === 0
-        ? {}
-        : {
-            skillOverrides: Object.fromEntries(
-              tools.disabledSkills.map((name) => [name, "off" as const]),
-            ),
-          }),
+      // The flag-settings layer outranks the user's and project's settings files,
+      // hiding "off" skills completely and suppressing passive model context for
+      // "user-invocable-only" skills without editing user settings.json.
+      ...(hasSkillOverrides ? { skillOverrides } : {}),
       // Claude merges this list from every settings source, so a server from `.claude.json`, a
       // repository's `.mcp.json` or a plugin stays out without editing that file.
       ...(serversOff.length === 0
@@ -3308,6 +3325,52 @@ function claudeToolSwitchSettings(tools: McpProviderSession.McpProviderSessionTo
         : { deniedMcpServers: serversOff.map((serverName) => ({ serverName })) }),
     } satisfies ClaudeSdkSettings,
   };
+}
+
+export function resolveClaudeUserInvocableSkills(
+  discoveredSkills: ReadonlyArray<ServerProviderSkill>,
+  tools: McpProviderSession.McpProviderSessionTools | undefined,
+): ReadonlyMap<string, ClaudeSkillTarget> {
+  const disabledKeys = new Set((tools?.disabledSkills ?? []).map(normalizeSkillKey));
+  const slashOnlyByKey = new Map<string, McpProviderSession.SlashOnlySkillDescriptor>();
+  for (const descriptor of tools?.slashOnlySkills ?? []) {
+    const trimmed = descriptor.name.trim();
+    const key = normalizeSkillKey(trimmed);
+    if (!key || disabledKeys.has(key)) continue;
+    if (!slashOnlyByKey.has(key)) {
+      slashOnlyByKey.set(
+        key,
+        descriptor.path === undefined
+          ? { name: trimmed }
+          : { name: trimmed, path: descriptor.path },
+      );
+    }
+  }
+
+  const resolved = new Map<string, ClaudeSkillTarget>();
+  const matchedKeys = new Set<string>();
+  for (const skill of discoveredSkills) {
+    if (!skill.enabled || skill.userInvocable === false) continue;
+    const key = normalizeSkillKey(skill.name);
+    if (disabledKeys.has(key)) continue;
+    matchedKeys.add(key);
+    const isSlashOnly = slashOnlyByKey.has(key) || skill.userInvocationOnly === true;
+    resolved.set(
+      skill.name,
+      isSlashOnly ? { path: skill.path, userInvocationOnly: true } : { path: skill.path },
+    );
+  }
+
+  for (const [key, descriptor] of slashOnlyByKey) {
+    if (matchedKeys.has(key) || descriptor.path === undefined) continue;
+    resolved.set(descriptor.name, {
+      path: descriptor.path,
+      userInvocationOnly: true,
+      nativeDispatch: false,
+    });
+  }
+
+  return resolved;
 }
 
 function claudeUserMcpServers(
@@ -3753,7 +3816,7 @@ export function makeClaudeUserMessage(input: {
     message: {
       role: "user",
       content: isGoalCommand
-        ? (dispatch?.leadingText ?? input.text)
+        ? (dispatch?.leadingText ?? dispatch?.commandText ?? input.text)
         : dispatch
           ? [
               ...(dispatch.leadingText === undefined
@@ -7080,22 +7143,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     return "";
   });
 
-  const userInvocableSkills = (cwd: string | null) =>
-    discoverClaudeSkills(
-      adapterOptions.settings,
-      cwd ?? undefined,
-      adapterOptions.environment,
-    ).pipe(
-      Effect.map(
-        (skills) =>
-          new Map(
-            skills
-              .filter((skill) => skill.enabled && skill.userInvocable !== false)
-              .map((skill) => [skill.name, skill]),
-          ),
+  const userInvocableSkills = (cwd: string | null, threadId: ThreadId) =>
+    Effect.all([
+      discoverClaudeSkills(
+        adapterOptions.settings,
+        cwd ?? undefined,
+        adapterOptions.environment,
+      ).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
       ),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
+      mcpSessions.read(threadId),
+    ]).pipe(
+      Effect.map(([skills, mcpSession]) =>
+        resolveClaudeUserInvocableSkills(skills, mcpSession?.tools),
+      ),
     );
   // The skills each running turn loaded at its start, so promotion can check a message without disk I/O.
   const runningTurnSkills = new Map<
@@ -16064,7 +16126,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             // Plain prompts can launch Claude while skill discovery runs; promotion still needs the
             // installed names cached before the turn begins accepting steers.
-            const loadTurnSkills = userInvocableSkills(turnInput.runtimePolicy.cwd).pipe(
+            const loadTurnSkills = userInvocableSkills(
+              turnInput.runtimePolicy.cwd,
+              turnInput.threadId,
+            ).pipe(
               Effect.tap((loaded) =>
                 Effect.sync(() => {
                   runningTurnSkills.set(turnInput.providerThread.id, {
@@ -16078,7 +16143,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               promptUuid !== null &&
               !turnInput.resume &&
               (turnInput.message.attachments.length > 0 ||
-                hasClaudeSkillMention(turnInput.message.text));
+                hasClaudeSkillMention(turnInput.message.text, turnInput.inlineContextLength));
             const [skills, queryPolicy] = yield* Effect.all(
               [
                 needsSkillsBeforeMessage ? loadTurnSkills : Effect.undefined,
@@ -16651,7 +16716,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
             // so a steer naming one would sit unread until this turn ends. Declining runs it next.
             if (hasClaudeSkillMention(turnInput.message.text)) {
-              const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
+              const skills = yield* userInvocableSkills(
+                currentTurn.input.runtimePolicy.cwd,
+                currentTurn.input.threadId,
+              );
               if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver: CLAUDE_PROVIDER,

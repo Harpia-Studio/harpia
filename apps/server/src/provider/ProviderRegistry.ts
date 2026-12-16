@@ -7,8 +7,11 @@ import {
   type ProviderRuntimeModeLimit,
   type SecretReference,
   type ServerProvider,
+  type ServerProviderSkill,
   type ServerProviderUpdateState,
+  type SkillInvocationMode,
 } from "@harpia/contracts";
+import { getSkillInvocationMode, isSkillDisabled } from "@harpia/shared/agentTools";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -506,6 +509,78 @@ const snapshotInstanceKey = (provider: ServerProvider): ProviderInstanceId => {
   return provider.instanceId;
 };
 
+interface ProviderSkillOverlaySettings {
+  readonly disabledSkills: ReadonlyArray<string>;
+  readonly skillInvocationModes: Readonly<Record<string, SkillInvocationMode>>;
+}
+
+const EMPTY_SKILL_OVERLAY_SETTINGS: ProviderSkillOverlaySettings = {
+  disabledSkills: [],
+  skillInvocationModes: {},
+};
+
+const applySkillInvocationOverlay = (
+  skill: ServerProviderSkill,
+  settings: ProviderSkillOverlaySettings,
+): ServerProviderSkill => {
+  const explicitMode = getSkillInvocationMode(settings.skillInvocationModes, skill.name);
+  if (
+    explicitMode === "off" ||
+    (explicitMode === undefined && isSkillDisabled(settings.disabledSkills, skill.name))
+  ) {
+    return skill.enabled ? { ...skill, enabled: false } : skill;
+  }
+  if (explicitMode === "slash_only") {
+    return skill.enabled && skill.userInvocationOnly === true
+      ? skill
+      : { ...skill, enabled: true, userInvocationOnly: true };
+  }
+  if (explicitMode === "auto") {
+    if (skill.enabled && skill.userInvocationOnly !== true) {
+      return skill;
+    }
+    const { userInvocationOnly: _userInvocationOnly, ...rest } = skill;
+    return { ...rest, enabled: true };
+  }
+  return skill;
+};
+
+const applySkillsInvocationOverlay = (
+  skills: ReadonlyArray<ServerProviderSkill>,
+  settings: ProviderSkillOverlaySettings,
+): ReadonlyArray<ServerProviderSkill> => {
+  if (skills.length === 0) return skills;
+  let changed = false;
+  const next = skills.map((skill) => {
+    const updated = applySkillInvocationOverlay(skill, settings);
+    if (updated !== skill) changed = true;
+    return updated;
+  });
+  return changed ? next : skills;
+};
+
+const applyProviderSkillInvocationOverlay = (
+  provider: ServerProvider,
+  settings: ProviderSkillOverlaySettings,
+): ServerProvider => {
+  const nextSkills = applySkillsInvocationOverlay(provider.skills, settings);
+  let snapshotsChanged = false;
+  const nextWorkspaceSnapshots = provider.workspaceSnapshots?.map((snapshot) => {
+    const overlaidSkills = applySkillsInvocationOverlay(snapshot.skills, settings);
+    if (overlaidSkills === snapshot.skills) return snapshot;
+    snapshotsChanged = true;
+    return { ...snapshot, skills: overlaidSkills };
+  });
+  if (nextSkills === provider.skills && !snapshotsChanged) {
+    return provider;
+  }
+  return {
+    ...provider,
+    skills: nextSkills,
+    ...(nextWorkspaceSnapshots === undefined ? {} : { workspaceSnapshots: nextWorkspaceSnapshots }),
+  };
+};
+
 // Rebuilt instances have new PubSubs; capture their fresh closures instead of a closed source.
 const buildSnapshotSource = (instance: ProviderInstance): ProviderSnapshotSource => ({
   instanceId: instance.instanceId,
@@ -523,9 +598,17 @@ export const layer = Layer.effect(
       yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
     const manifestService = yield* ModelManifest.ModelManifest;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
-    const updateChecksEnabled = (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
+    const serverSettingsService = yield* ServerSettings.ServerSettingsService;
+    const updateChecksEnabled = serverSettingsService.getSettings.pipe(
       Effect.map((settings) => settings.enableProviderUpdateChecks),
       Effect.orElseSucceed(() => false),
+    );
+    const readSkillOverlaySettings = serverSettingsService.getSettings.pipe(
+      Effect.map((settings): ProviderSkillOverlaySettings => ({
+        disabledSkills: settings.disabledSkills,
+        skillInvocationModes: settings.skillInvocationModes,
+      })),
+      Effect.orElseSucceed(() => EMPTY_SKILL_OVERLAY_SETTINGS),
     );
     const serviceScope = yield* Effect.scope;
     const config = yield* ServerConfig.ServerConfig;
@@ -605,6 +688,7 @@ export const layer = Layer.effect(
       ),
     );
     const initialManifest = yield* manifestService.current;
+    const initialSkillSettings = yield* readSkillOverlaySettings;
     const classifyCompatibility = (
       provider: ServerProvider,
       manifest: ModelManifest.ModelManifestData,
@@ -614,9 +698,25 @@ export const layer = Layer.effect(
         manifest.compatibility,
         ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
       );
-    const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
-      bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
+    const overlayProviders = (
+      providers: ReadonlyArray<ServerProvider>,
+      skillSettings: ProviderSkillOverlaySettings,
+    ): ReadonlyArray<ServerProvider> =>
+      providers.map((provider) => applyProviderSkillInvocationOverlay(provider, skillSettings));
+    const initialRawProviders = bootProviders.map((provider) =>
+      classifyCompatibility(provider, initialManifest),
     );
+    const providersStateRef = yield* Ref.make<{
+      readonly raw: ReadonlyArray<ServerProvider>;
+      readonly overlaid: ReadonlyArray<ServerProvider>;
+      readonly skillSettings: ProviderSkillOverlaySettings;
+    }>({
+      raw: initialRawProviders,
+      overlaid: overlayProviders(initialRawProviders, initialSkillSettings),
+      skillSettings: initialSkillSettings,
+    });
+    const getProviders = Ref.get(providersStateRef).pipe(Effect.map((state) => state.overlaid));
+    const getRawProviders = Ref.get(providersStateRef).pipe(Effect.map((state) => state.raw));
     const workspaceRefreshesRef = yield* Ref.make<
       ReadonlyMap<ProviderInstance, ReadonlyMap<string, Deferred.Deferred<void>>>
     >(new Map());
@@ -681,6 +781,7 @@ export const layer = Layer.effect(
       },
     ) {
       const manifest = yield* manifestService.current;
+      const skillSettings = yield* readSkillOverlaySettings;
       const nextProvidersWithUpdateState = yield* Effect.forEach(
         nextProviders,
         applyProviderUpdateState,
@@ -688,11 +789,10 @@ export const layer = Layer.effect(
           concurrency: "unbounded",
         },
       );
-      const [previousProviders, providers, providersToPersist] = yield* Ref.modify(
-        providersRef,
-        (previousProviders) => {
+      const [previousRaw, nextRaw, previousProviders, providers, providersToPersist] =
+        yield* Ref.modify(providersStateRef, (state) => {
           const mergedProviders = new Map(
-            previousProviders.map((provider) => [snapshotInstanceKey(provider), provider] as const),
+            state.raw.map((provider) => [snapshotInstanceKey(provider), provider] as const),
           );
           const updatedKeys = new Set<ProviderInstanceId>();
 
@@ -707,33 +807,65 @@ export const layer = Layer.effect(
             );
           }
 
-          const providers = orderProviderSnapshots(
+          const raw = orderProviderSnapshots(
             [...mergedProviders.values()].map((provider) =>
               classifyCompatibility(provider, manifest),
             ),
           );
-          const providersToPersist = providers.filter((provider) =>
+          const overlaid = overlayProviders(raw, skillSettings);
+          const rawToPersist = raw.filter((provider) =>
             updatedKeys.has(snapshotInstanceKey(provider)),
           );
-          return [[previousProviders, providers, providersToPersist] as const, providers];
-        },
-      );
+          return [
+            [state.raw, raw, state.overlaid, overlaid, rawToPersist] as const,
+            { raw, overlaid, skillSettings },
+          ];
+        });
 
-      if (haveProvidersChanged(previousProviders, providers)) {
-        if (options?.persist !== false) {
-          yield* Effect.forEach(providersToPersist, persistProvider, {
-            concurrency: "unbounded",
-            discard: true,
-          });
-        }
-        if (options?.publish !== false) {
-          // A newer upsert may have committed and published during the cache write; never republish an older array.
-          yield* PubSub.publish(changesPubSub, yield* Ref.get(providersRef));
-        }
+      if (options?.persist !== false && haveProvidersChanged(previousRaw, nextRaw)) {
+        yield* Effect.forEach(providersToPersist, persistProvider, {
+          concurrency: "unbounded",
+          discard: true,
+        });
+      }
+      if (options?.publish !== false && haveProvidersChanged(previousProviders, providers)) {
+        // A newer upsert may have committed and published during the cache write; never republish an older array.
+        yield* PubSub.publish(changesPubSub, yield* getProviders);
       }
 
       return providers;
     });
+
+    const reapplySkillOverlay = Effect.fn("ProviderRegistry.reapplySkillOverlay")(function* (
+      skillSettings: ProviderSkillOverlaySettings,
+    ) {
+      const [previousProviders, nextProviders] = yield* Ref.modify(providersStateRef, (state) => {
+        const overlaid = overlayProviders(state.raw, skillSettings);
+        return [[state.overlaid, overlaid] as const, { raw: state.raw, overlaid, skillSettings }];
+      });
+      if (haveProvidersChanged(previousProviders, nextProviders)) {
+        yield* PubSub.publish(changesPubSub, yield* getProviders);
+      }
+    });
+
+    const updateProviders = (
+      update: (rawProviders: ReadonlyArray<ServerProvider>) => ReadonlyArray<ServerProvider>,
+    ) =>
+      Ref.modify(providersStateRef, (state) => {
+        const nextRaw = update(state.raw);
+        const nextOverlaid = overlayProviders(nextRaw, state.skillSettings);
+        return [
+          [state.overlaid, nextOverlaid] as const,
+          { raw: nextRaw, overlaid: nextOverlaid, skillSettings: state.skillSettings },
+        ];
+      }).pipe(
+        Effect.tap(([previousProviders, nextProviders]) =>
+          haveProvidersChanged(previousProviders, nextProviders)
+            ? PubSub.publish(changesPubSub, nextProviders)
+            : Effect.void,
+        ),
+        Effect.map(([, nextProviders]) => nextProviders),
+      );
 
     const compatibilityRefreshRunning = yield* Ref.make(false);
     // Reclassify the current model after fetch; republishing the old probe could overwrite newer health results.
@@ -781,7 +913,7 @@ export const layer = Layer.effect(
       }) {
         const targetIds = new Set(input.instanceIds);
         if (targetIds.size === 0) {
-          return yield* Ref.get(providersRef);
+          return yield* getProviders;
         }
         yield* Ref.update(maintenanceActionStatesRef, (previous) => {
           const next = new Map(previous);
@@ -795,12 +927,12 @@ export const layer = Layer.effect(
           return next;
         });
 
-        const existingProviders = yield* Ref.get(providersRef);
+        const existingProviders = yield* getRawProviders;
         const matchingProviders = existingProviders.filter((candidate) =>
           targetIds.has(candidate.instanceId),
         );
         if (matchingProviders.length === 0) {
-          return existingProviders;
+          return yield* getProviders;
         }
 
         const nextProviders = yield* Effect.forEach(matchingProviders, applyProviderUpdateState, {
@@ -826,7 +958,7 @@ export const layer = Layer.effect(
       );
       // Settings can replace or remove the instance mid-probe; its late result or failure is stale.
       if (!(yield* isCurrentInstance(instance))) {
-        return yield* Ref.get(providersRef);
+        return yield* getProviders;
       }
       const nextProvider = yield* probe;
       return yield* correlateSnapshotWithSource(providerSource, nextProvider).pipe(
@@ -854,7 +986,7 @@ export const layer = Layer.effect(
       ),
       Effect.flatMap((changed) =>
         changed
-          ? Ref.get(providersRef).pipe(
+          ? getProviders.pipe(
               Effect.flatMap((providers) =>
                 instanceRegistryMutator.rebuild(
                   providers
@@ -929,7 +1061,7 @@ export const layer = Layer.effect(
                     discard: true,
                   }),
                 ),
-                Effect.andThen(Ref.get(providersRef)),
+                Effect.andThen(getProviders),
                 Effect.tap(() => Ref.set(probedManifestUpdatedAt, updatedAt)),
               ),
             ),
@@ -961,7 +1093,7 @@ export const layer = Layer.effect(
       yield* syncLiveSourcesAndContinue;
       const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
       if (!instance) {
-        return yield* Ref.get(providersRef);
+        return yield* getProviders;
       }
       return yield* refreshOneSource(instance);
     });
@@ -990,7 +1122,7 @@ export const layer = Layer.effect(
           return !snapshot.installed;
         }),
       );
-      if (missing.length === 0) return yield* Ref.get(providersRef);
+      if (missing.length === 0) return yield* getProviders;
       yield* instanceRegistryMutator.rebuild(missing.map((instance) => instance.instanceId));
       // A shared pass already in flight may hold the retired instances, so probe each rebuilt one.
       yield* Effect.forEach(
@@ -999,7 +1131,7 @@ export const layer = Layer.effect(
           refreshInstance(instance.instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
         { concurrency: "unbounded", discard: true },
       );
-      return yield* Ref.get(providersRef);
+      return yield* getProviders;
     });
 
     const applySecretAndRefresh = Effect.fn("applySecretAndRefresh")(function* (
@@ -1008,7 +1140,7 @@ export const layer = Layer.effect(
     ) {
       const instanceIds = yield* instanceRegistryMutator.applySecret(reference, value);
       yield* Effect.forEach(instanceIds, refreshInstance, { discard: true });
-      return yield* Ref.get(providersRef);
+      return yield* getProviders;
     });
 
     const prepareUpdate = Effect.fn("prepareUpdate")(function* (
@@ -1105,7 +1237,7 @@ export const layer = Layer.effect(
       const refreshedInstanceIds = new Set(
         refreshedInstances.map((instance) => instance.instanceId),
       );
-      return (yield* Ref.get(providersRef)).filter((candidate) =>
+      return (yield* getProviders).filter((candidate) =>
         refreshedInstanceIds.has(candidate.instanceId),
       );
     });
@@ -1160,20 +1292,13 @@ export const layer = Layer.effect(
             .filter((instanceId) => previousSubs.has(instanceId)),
         );
         if (rebuiltInstanceIds.size > 0) {
-          const [previousProviders, providers] = yield* Ref.modify(
-            providersRef,
-            (previousProviders) => {
-              const providers = previousProviders.map((provider) => {
-                if (!rebuiltInstanceIds.has(provider.instanceId)) return provider;
-                const { workspaceSnapshots: _workspaceSnapshots, ...machineSnapshot } = provider;
-                return machineSnapshot;
-              });
-              return [[previousProviders, providers] as const, providers];
-            },
+          yield* updateProviders((previousProviders) =>
+            previousProviders.map((provider) => {
+              if (!rebuiltInstanceIds.has(provider.instanceId)) return provider;
+              const { workspaceSnapshots: _workspaceSnapshots, ...machineSnapshot } = provider;
+              return machineSnapshot;
+            }),
           );
-          if (haveProvidersChanged(previousProviders, providers)) {
-            yield* PubSub.publish(changesPubSub, providers);
-          }
         }
 
         // Subscribe before reading so a probe completing mid-sync is observed by at least one path.
@@ -1211,7 +1336,7 @@ export const layer = Layer.effect(
         );
         // A rename keeps the instance live, so its new label only arrives from a fresh read.
         const published = new Map(
-          (yield* Ref.get(providersRef)).map((provider) => [provider.instanceId, provider]),
+          (yield* getRawProviders).map((provider) => [provider.instanceId, provider]),
         );
         yield* Effect.forEach(
           carriedOver.values(),
@@ -1241,20 +1366,13 @@ export const layer = Layer.effect(
         }
         yield* Ref.set(liveSubsRef, nextSubs);
 
-        const [previousProviders, providers] = yield* Ref.modify(
-          providersRef,
-          (previousProviders) => {
-            const providers = orderProviderSnapshots(
-              previousProviders.filter((provider) =>
-                knownInstanceIds.has(snapshotInstanceKey(provider)),
-              ),
-            );
-            return [[previousProviders, providers] as const, providers];
-          },
+        yield* updateProviders((previousProviders) =>
+          orderProviderSnapshots(
+            previousProviders.filter((provider) =>
+              knownInstanceIds.has(snapshotInstanceKey(provider)),
+            ),
+          ),
         );
-        if (haveProvidersChanged(previousProviders, providers)) {
-          yield* PubSub.publish(changesPubSub, providers);
-        }
         yield* Ref.update(maintenanceActionStatesRef, (previous) => {
           const next = new Map(previous);
           for (const instanceId of previous.keys()) {
@@ -1291,6 +1409,12 @@ export const layer = Layer.effect(
       Stream.fromSubscription(instanceChanges),
       () => syncLiveSourcesAndContinue,
     ).pipe(Effect.forkScoped);
+    yield* Stream.runForEach(serverSettingsService.streamChanges, (settings) =>
+      reapplySkillOverlay({
+        disabledSkills: settings.disabledSkills,
+        skillInvocationModes: settings.skillInvocationModes,
+      }),
+    ).pipe(Effect.forkScoped);
 
     const recoverRefreshFailure = Effect.fn("recoverRefreshFailure")(function* (
       cause: Cause.Cause<unknown>,
@@ -1301,23 +1425,8 @@ export const layer = Layer.effect(
       yield* Effect.logError("provider registry refresh failed; preserving cached providers", {
         cause: Cause.pretty(cause),
       });
-      return yield* Ref.get(providersRef);
+      return yield* getProviders;
     });
-
-    const updateProviders = (
-      update: (providers: ReadonlyArray<ServerProvider>) => ReadonlyArray<ServerProvider>,
-    ) =>
-      Ref.modify(providersRef, (currentProviders) => {
-        const nextProviders = update(currentProviders);
-        return [[currentProviders, nextProviders] as const, nextProviders];
-      }).pipe(
-        Effect.tap(([previousProviders, nextProviders]) =>
-          haveProvidersChanged(previousProviders, nextProviders)
-            ? PubSub.publish(changesPubSub, nextProviders)
-            : Effect.void,
-        ),
-        Effect.map(([, nextProviders]) => nextProviders),
-      );
 
     const refreshWorkspaceSnapshot = Effect.fn("refreshWorkspaceSnapshot")(function* (input: {
       readonly instanceId: ProviderInstanceId;
@@ -1332,9 +1441,7 @@ export const layer = Layer.effect(
       // What clients saw before the awaited scan, which may already have published the change.
       const heldBeforeWait = input.rescan
         ? workspaceSnapshotOf(
-            (yield* Ref.get(providersRef)).find(
-              (candidate) => candidate.instanceId === input.instanceId,
-            ),
+            (yield* getRawProviders).find((candidate) => candidate.instanceId === input.instanceId),
           )
         : undefined;
       // A rescan waits for a running scan, which may have read files before the hook linked them.
@@ -1352,8 +1459,8 @@ export const layer = Layer.effect(
           ),
         );
       }
-      const providers = yield* Ref.get(providersRef);
-      const provider = providers.find((candidate) => candidate.instanceId === input.instanceId);
+      const rawProviders = yield* getRawProviders;
+      const provider = rawProviders.find((candidate) => candidate.instanceId === input.instanceId);
       const scannedFrom = workspaceSnapshotOf(provider);
       const now = yield* DateTime.now;
       if (
@@ -1365,23 +1472,23 @@ export const layer = Layer.effect(
           !isProviderWorkspaceSnapshotPending(scannedFrom) &&
           isProviderWorkspaceSnapshotCurrent(scannedFrom, DateTime.toEpochMillis(now)))
       ) {
-        return providers;
+        return yield* getProviders;
       }
       // Use scan start for TTL, not checkedAt inherited from the machine health check.
       const scannedAt = DateTime.formatIso(now);
       const instance = yield* instanceRegistry.getInstance(input.instanceId);
       const snapshotForCwd = instance?.snapshotForCwd;
-      if (!instance || !snapshotForCwd) return providers;
+      if (!instance || !snapshotForCwd) return yield* getProviders;
       // A report never enrolls a cwd nobody requested, nor outlives the instance that made it.
       if (input.rescan && (input.rescan !== instance || (!runningScan && !scannedFrom))) {
-        return providers;
+        return yield* getProviders;
       }
       const token = yield* Deferred.make<void>();
       // A machine refresh can change this cwd's snapshot, so the scan publishes against the result.
       const refreshMachineSnapshot = input.fresh
         ? (instance.invalidateCaches ?? Effect.void).pipe(
             Effect.andThen(refreshInstance(input.instanceId)),
-            Effect.andThen(Ref.get(providersRef)),
+            Effect.andThen(getRawProviders),
             Effect.map((current) =>
               workspaceSnapshotOf(
                 current.find((candidate) => candidate.instanceId === input.instanceId),
@@ -1398,7 +1505,7 @@ export const layer = Layer.effect(
         Effect.flatMap(({ scanBase, scopedSnapshot }) =>
           instanceRegistry.getInstance(input.instanceId).pipe(
             Effect.flatMap((currentInstance) => {
-              if (currentInstance !== instance) return Ref.get(providersRef);
+              if (currentInstance !== instance) return getProviders;
               return updateProviders((currentProviders) => {
                 // Read ownership inside the update so a newer claim cannot race publication.
                 if (Ref.getUnsafe(workspaceRefreshesRef).get(instance)?.get(input.cwd) !== token) {
@@ -1468,7 +1575,7 @@ export const layer = Layer.effect(
       );
       // Wait for the running scan: on-demand clients get its result only in this reply.
       if ("inFlight" in claim) {
-        return yield* Deferred.await(claim.inFlight).pipe(Effect.andThen(Ref.get(providersRef)));
+        return yield* Deferred.await(claim.inFlight).pipe(Effect.andThen(getProviders));
       }
       return yield* Fiber.join(claim.scan);
     });
@@ -1650,7 +1757,7 @@ export const layer = Layer.effect(
     });
 
     return {
-      getProviders: Ref.get(providersRef),
+      getProviders,
       refresh: (provider?: ProviderDriverKind) =>
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>

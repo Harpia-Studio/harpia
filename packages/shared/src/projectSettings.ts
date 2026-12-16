@@ -15,6 +15,7 @@ import {
   resolveTextGenerationSelectionEnabled,
   type ResolvedServerSettings,
   type ServerSettings,
+  type SkillInvocationMode,
   type HarpiaProjectFile,
   type ThreadEnvMode,
   type WorktreeCleanupRules,
@@ -170,6 +171,14 @@ function resolveProjectOverrides(
       sources[key] = "project";
       continue;
     }
+    if (key === "skillInvocationModes") {
+      effective[key] = mergeProjectSkillInvocationModes(
+        settings.skillInvocationModes,
+        overrides.skillInvocationModes,
+      );
+      sources[key] = "project";
+      continue;
+    }
     if (
       (key === "textGenerationModelSelection" || key === "defaultModelSelection") &&
       value !== undefined &&
@@ -250,6 +259,27 @@ export function mergeProjectDisabledSkills(
     else disabled.delete(name.toLowerCase());
   }
   return [...disabled.values()].sort();
+}
+
+/**
+ * The environment's skill invocation modes with a project's per-name overrides
+ * applied. Names match ignoring case, as agents and the composer match them.
+ */
+export function mergeProjectSkillInvocationModes(
+  environment: Readonly<Record<string, SkillInvocationMode>>,
+  project: Readonly<Record<string, SkillInvocationMode>> | undefined,
+): Record<string, SkillInvocationMode> {
+  if (project === undefined) return { ...environment };
+  const merged = new Map<string, [string, SkillInvocationMode]>(
+    Object.entries(environment).map(([name, mode]) => [name.trim().toLowerCase(), [name, mode]]),
+  );
+  for (const [name, mode] of Object.entries(project)) {
+    const key = name.trim().toLowerCase();
+    if (!key) continue;
+    const existing = merged.get(key);
+    merged.set(key, [existing?.[0] ?? name.trim(), mode]);
+  }
+  return Object.fromEntries(merged.values());
 }
 
 /** New name-only projects use their checkout until the first thread, even when the default is worktree. */

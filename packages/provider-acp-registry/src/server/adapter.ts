@@ -37,6 +37,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
+import { normalizeSkillKey } from "@harpia/provider-core/server/slashOnlySkills";
 import * as ProviderContinuationRequests from "@harpia/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
 import {
@@ -272,6 +273,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   // the unquoted "Harpia (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
   const useHttpMcpServers =
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
+  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const flavor: AcpAdapterV2Flavor = {
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
@@ -367,19 +369,25 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
             ),
           ...(isDevin
             ? {
-                rewriteUserText: (text) =>
-                  runtimeCoordinator.getAvailableCommands(options.instanceId).pipe(
-                    Effect.map(
-                      Option.match({
-                        onNone: () => text,
-                        onSome: ({ skills }) =>
-                          rewriteDevinSkillMentions(
-                            text,
-                            new Set(skills.map((skill) => skill.name)),
-                          ),
-                      }),
-                    ),
-                  ),
+                rewriteUserText: Effect.fn("AcpRegistryAdapter.rewriteDevinUserText")(
+                  function* (text, turnInput) {
+                    const commands = yield* runtimeCoordinator.getAvailableCommands(
+                      options.instanceId,
+                    );
+                    if (Option.isNone(commands)) return text;
+                    const disabledKeys = new Set(
+                      ((yield* mcpSessions.read(turnInput.threadId))?.tools?.disabledSkills ?? [])
+                        .map(normalizeSkillKey)
+                        .filter(Boolean),
+                    );
+                    const allowedSkills = new Set(
+                      commands.value.skills
+                        .map((skill) => skill.name)
+                        .filter((name) => !disabledKeys.has(normalizeSkillKey(name))),
+                    );
+                    return rewriteDevinSkillMentions(text, allowedSkills);
+                  },
+                ),
               }
             : {}),
           // A new Copilot session starts at its own effort, not the one the composer shows.

@@ -13,6 +13,7 @@ import {
   dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
+  isProviderSkillUserInvocable,
   isProviderWorkspaceSnapshotScanning,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
@@ -58,6 +59,33 @@ describe("getProviderSkillsForSlashMenu", () => {
     ];
 
     expect(getProviderSkillsForSlashMenu(skills, true)).toEqual([enabledSkill]);
+  });
+
+  it("keeps slash-only skills selectable and excludes off and agent-only skills", () => {
+    const slashOnlySkill = {
+      name: "slash-only",
+      path: "/skills/slash-only/SKILL.md",
+      enabled: true,
+      userInvocationOnly: true,
+    };
+    const offSkill = {
+      name: "off-skill",
+      path: "/skills/off-skill/SKILL.md",
+      enabled: false,
+    };
+    const agentOnlySkill = {
+      name: "agent-only",
+      path: "/skills/agent-only/SKILL.md",
+      enabled: true,
+      userInvocable: false,
+    };
+
+    expect(isProviderSkillUserInvocable(slashOnlySkill)).toBe(true);
+    expect(isProviderSkillUserInvocable(offSkill)).toBe(false);
+    expect(isProviderSkillUserInvocable(agentOnlySkill)).toBe(false);
+    expect(getProviderSkillsForSlashMenu([slashOnlySkill, offSkill, agentOnlySkill], true)).toEqual(
+      [slashOnlySkill],
+    );
   });
 });
 

@@ -1,6 +1,13 @@
 // Scan skills without opening an ACP session and starting its MCP servers.
 
 import type { ServerProviderSkill } from "@harpia/contracts";
+import type { McpProviderSessionTools } from "@harpia/provider-core/server/mcpSession";
+import {
+  extractInvokedSkillNames,
+  normalizeSkillKey,
+  readSlashOnlySkillBody,
+  stripDisabledSkillMentions,
+} from "@harpia/provider-core/server/slashOnlySkills";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -340,3 +347,60 @@ export function appendCursorInvokedSkills(
   );
   return `${prompt}\n\nThe user invoked these skills. Follow their instructions:\n\n${blocks.join("\n\n")}`;
 }
+
+export const resolveCursorSkillPromptText = Effect.fn("resolveCursorSkillPromptText")(
+  function* (input: {
+    readonly rawText: string;
+    readonly skillsByName: ReadonlyMap<string, ServerProviderSkill>;
+    readonly tools?: Pick<McpProviderSessionTools, "disabledSkills" | "slashOnlySkills">;
+  }): Effect.fn.Return<string, never, FileSystem.FileSystem> {
+    const disabledSet = new Set(
+      (input.tools?.disabledSkills ?? []).map(normalizeSkillKey).filter(Boolean),
+    );
+    const sanitizedRawText = stripDisabledSkillMentions(input.rawText, input.tools?.disabledSkills);
+
+    const activeSkills = new Map<string, ServerProviderSkill>();
+    const activeSkillsByKey = new Map<string, ServerProviderSkill>();
+    for (const [name, skill] of input.skillsByName) {
+      const key = normalizeSkillKey(name);
+      if (disabledSet.has(key)) continue;
+      activeSkills.set(name, skill);
+      if (!activeSkillsByKey.has(key)) activeSkillsByKey.set(key, skill);
+    }
+
+    const text = rewriteCursorSkillMentions(sanitizedRawText, new Set(activeSkills.keys()));
+
+    const slashOnlyByKey = new Map<string, { readonly name: string; readonly path: string }>();
+    for (const descriptor of input.tools?.slashOnlySkills ?? []) {
+      const key = normalizeSkillKey(descriptor.name);
+      if (!key || !descriptor.path || disabledSet.has(key) || slashOnlyByKey.has(key)) continue;
+      slashOnlyByKey.set(key, { name: descriptor.name, path: descriptor.path });
+    }
+
+    const candidateNames = new Set<string>([
+      ...cursorSlashSkillNames(text),
+      ...extractInvokedSkillNames(text),
+    ]);
+    const seenKeys = new Set<string>();
+    const invoked: Array<{ readonly name: string; readonly contents: string }> = [];
+
+    for (const name of candidateNames) {
+      const key = normalizeSkillKey(name);
+      if (!key || disabledSet.has(key) || seenKeys.has(key)) continue;
+      const discovered = activeSkills.get(name) ?? activeSkillsByKey.get(key);
+      const slashOnly = slashOnlyByKey.get(key);
+      const target =
+        discovered?.userInvocationOnly === true
+          ? { name: discovered.name, path: discovered.path }
+          : slashOnly;
+      if (!target) continue;
+      seenKeys.add(key);
+      const body = yield* readSlashOnlySkillBody(target.path);
+      if (body !== undefined) {
+        invoked.push({ name: target.name, contents: body });
+      }
+    }
+
+    return appendCursorInvokedSkills(text, invoked);
+  },
+);

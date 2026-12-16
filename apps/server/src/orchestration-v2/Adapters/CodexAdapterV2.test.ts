@@ -38,6 +38,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -6530,5 +6531,104 @@ describe("CodexAdapterV2 file-change approval paths", () => {
       assert.isFalse(requests.includes("thread/goal/set"));
       assert.isTrue(requests.includes("turn/start"));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "hides slash-only skills in skills.config and injects SKILL.md on $name or /name without injecting disabled skills",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-codex-slash-only-",
+        });
+        const deployPath = path.join(tempDir, "deploy", "SKILL.md");
+        const blockedPath = path.join(tempDir, "blocked", "SKILL.md");
+        yield* fileSystem.makeDirectory(path.dirname(deployPath), { recursive: true });
+        yield* fileSystem.makeDirectory(path.dirname(blockedPath), { recursive: true });
+        yield* fileSystem.writeFileString(
+          deployPath,
+          "---\nname: deploy\ndescription: Manual deploy.\n---\nFollow the Codex release steps.\n",
+        );
+        yield* fileSystem.writeFileString(
+          blockedPath,
+          "---\nname: blocked\n---\nSECRET_CODEX_BLOCKED_SKILL\n",
+        );
+
+        const scenario = "slash-only-skills";
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-slash-only"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+          tools: {
+            servers: [],
+            disabledSkills: ["blocked"],
+            slashOnlySkills: [
+              { name: "deploy", path: deployPath },
+              { name: "blocked", path: blockedPath },
+              { name: "missing", path: path.join(tempDir, "missing", "SKILL.md") },
+            ],
+            fingerprint: "codex-slash-only-1",
+          },
+        });
+
+        const turnInputs: Array<string> = [];
+        const { controller, thread } = yield* openCodexHarness({
+          scenario,
+          client: {
+            onTurnStart: ({ threadId, turnId, params, controller: ctrl }) =>
+              Effect.sync(() => {
+                const input =
+                  (
+                    params as {
+                      readonly input?: ReadonlyArray<{
+                        readonly type?: string;
+                        readonly text?: string;
+                      }>;
+                    }
+                  )?.input ?? [];
+                const text = input
+                  .filter(
+                    (item): item is { readonly type: "text"; readonly text: string } =>
+                      item.type === "text" && typeof item.text === "string",
+                  )
+                  .map((item) => item.text)
+                  .join("\n");
+                turnInputs.push(text);
+              }).pipe(Effect.andThen(ctrl.completeTurn({ threadId, turnId, status: "completed" }))),
+          },
+        });
+
+        const startParams = controller
+          .requests()
+          .find((request) => request.method === "thread/start")?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.deepEqual(startParams?.config?.skills, {
+          config: [
+            { name: "blocked", enabled: false },
+            { name: "deploy", enabled: false },
+            { name: "missing", enabled: false },
+          ],
+        });
+
+        yield* thread.turn("Run $deploy and $blocked and $missing");
+        assert.include(turnInputs[0] ?? "", '<skill name="deploy">');
+        assert.include(turnInputs[0] ?? "", "Follow the Codex release steps.");
+        assert.notInclude(turnInputs[0] ?? "", "SECRET_CODEX_BLOCKED_SKILL");
+        assert.notInclude(turnInputs[0] ?? "", '<skill name="blocked">');
+        assert.notInclude(turnInputs[0] ?? "", '<skill name="missing">');
+
+        yield* thread.turn("/deploy ship release");
+        assert.include(turnInputs[1] ?? "", '<skill name="deploy">');
+        assert.include(turnInputs[1] ?? "", "Follow the Codex release steps.");
+
+        yield* thread.turn("Plain message without skill mentions");
+        assert.notInclude(turnInputs[2] ?? "", '<skill name="deploy">');
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });

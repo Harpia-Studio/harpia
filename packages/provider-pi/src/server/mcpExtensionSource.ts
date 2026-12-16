@@ -15,6 +15,8 @@ export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
+export const T3_PI_DISABLED_SKILLS_ENV = "T3_PI_DISABLED_SKILLS";
+export const T3_PI_SLASH_ONLY_SKILLS_ENV = "T3_PI_SLASH_ONLY_SKILLS";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
@@ -81,6 +83,8 @@ const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
+const DISABLED_SKILLS_ENV = ${JSON.stringify(T3_PI_DISABLED_SKILLS_ENV)};
+const SLASH_ONLY_SKILLS_ENV = ${JSON.stringify(T3_PI_SLASH_ONLY_SKILLS_ENV)};
 const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
 const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
@@ -92,8 +96,10 @@ const COMPACTION_POINT_COMMAND = ${JSON.stringify(PI_T3_COMPACTION_POINT_COMMAND
 const DEFAULT_COMPACTION_RESERVE_TOKENS = ${PI_DEFAULT_COMPACTION_RESERVE_TOKENS};
 const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
 const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
+const PI_SLASH_SKILL_PATTERN = new RegExp(${JSON.stringify(String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source}))\/(?:skill:)?([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)(?=\s|$|${SCRIPT_PUNCTUATION.source}|[${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]+(?=\s|$|${SCRIPT_PUNCTUATION.source}))`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
+const PI_SKILL_MAX_BYTES = 65536;
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -398,37 +404,127 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Keep skill chips in the request. Pi expands only one leading /skill:
-  // command, so use its own frontmatter loader for every selected chip here.
+  // command, so use its own frontmatter loader for every selected chip here,
+  // block disabled skills, and inject slash-only skills on demand.
+  const normalizeSkillKey = (value: string) => value.trim().toLowerCase();
+  const parseEnvJson = (raw: string | undefined): unknown => {
+    if (!raw) return undefined;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  };
+  const readBoundedSkillBody = async (skillPath: string): Promise<string | undefined> => {
+    const handle = await NodeFSP.open(skillPath, "r");
+    try {
+      const buffer = Buffer.allocUnsafe(PI_SKILL_MAX_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, PI_SKILL_MAX_BYTES, 0);
+      const raw = buffer.subarray(0, bytesRead).toString("utf8");
+      const body = stripFrontmatter(raw).trim();
+      return body.length > 0 ? body : undefined;
+    } finally {
+      await handle.close();
+    }
+  };
   pi.on("input", async (event, ctx) => {
-    if (!/\\p{Sc}/u.test(event.text)) return;
+    const rawDisabled = parseEnvJson(process.env[DISABLED_SKILLS_ENV]);
+    const disabledKeys = new Set<string>(
+      Array.isArray(rawDisabled)
+        ? rawDisabled.filter((item): item is string => typeof item === "string").map(normalizeSkillKey).filter(Boolean)
+        : [],
+    );
+    const rawSlashOnly = parseEnvJson(process.env[SLASH_ONLY_SKILLS_ENV]);
+    const slashOnlyByKey = new Map<string, { readonly name: string; readonly path: string }>();
+    if (Array.isArray(rawSlashOnly)) {
+      for (const entry of rawSlashOnly) {
+        if (typeof entry !== "object" || entry === null) continue;
+        const name = typeof (entry as { name?: unknown }).name === "string" ? (entry as { name: string }).name.trim() : "";
+        const skillPath = typeof (entry as { path?: unknown }).path === "string" ? (entry as { path: string }).path.trim() : "";
+        const key = normalizeSkillKey(name);
+        if (!key || !skillPath || disabledKeys.has(key) || slashOnlyByKey.has(key)) continue;
+        slashOnlyByKey.set(key, { name, path: skillPath });
+      }
+    }
+
+    const hasDollar = /\\p{Sc}/u.test(event.text);
+    const hasSlash = /(?:^|\\s)\\//.test(event.text);
+    if (!hasDollar && !hasSlash) return;
+
+    let sanitizedText = event.text;
+    if (disabledKeys.size > 0) {
+      sanitizedText = sanitizedText.replace(PI_SKILL_MENTION_PATTERN, (match, token: string) => {
+        let end = token.length;
+        while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
+        const name = token.slice(0, end);
+        return name !== "" && disabledKeys.has(normalizeSkillKey(name)) ? token : match;
+      });
+      sanitizedText = sanitizedText.replace(PI_SLASH_SKILL_PATTERN, (match, prefix: string, name: string) =>
+        disabledKeys.has(normalizeSkillKey(name)) ? prefix + name : match,
+      );
+    }
+
     const commands = pi.getCommands().filter((command) => command.source === "skill");
-    const nativeSkill = /^\\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
-    const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
+    const nativeSkill = /^\\/skill:([^ ]+)(?: |$)/.exec(sanitizedText)?.[1];
+    const nativeKey = nativeSkill === undefined ? undefined : normalizeSkillKey(nativeSkill);
+    const nativeCommandExists =
+      nativeKey !== undefined &&
+      commands.some((c) => normalizeSkillKey(c.name) === "skill:" + nativeKey);
+    const seen = new Set<string>(nativeCommandExists ? [nativeKey] : []);
     const blocks: string[] = [];
-    for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
+
+    const appendSkillBlock = async (name: string, skillPath: string) => {
+      try {
+        const body = await readBoundedSkillBody(skillPath);
+        if (body === undefined) return;
+        blocks.push(
+          \`<skill name="\${name}" location="\${skillPath}">\\nReferences are relative to \${NodePath.dirname(skillPath)}.\\n\\n\${body}\\n</skill>\`,
+        );
+      } catch {
+        ctx.ui.notify(\`Could not load skill \${name} from \${skillPath}.\`, "error");
+      }
+    };
+
+    for (const match of sanitizedText.matchAll(PI_SKILL_MENTION_PATTERN)) {
       // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
       const token = match[1] ?? "";
       let end = token.length;
       while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
       const name = token.slice(0, end);
-      if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
+      const key = normalizeSkillKey(name);
+      if (name === "" || seen.has(key) || disabledKeys.has(key) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
+      const slashOnly = slashOnlyByKey.get(key);
+      if (slashOnly !== undefined) {
+        seen.add(key);
+        await appendSkillBlock(slashOnly.name, slashOnly.path);
+        continue;
+      }
+      if (nativeKey !== undefined && key === nativeKey) {
+        seen.add(key);
+        continue;
+      }
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
-      seen.add(name);
-      const path = command.sourceInfo.path;
-      try {
-        const body = stripFrontmatter(await NodeFSP.readFile(path, "utf8")).trim();
-        blocks.push(
-          \`<skill name="\${name}" location="\${path}">\\nReferences are relative to \${NodePath.dirname(path)}.\\n\\n\${body}\\n</skill>\`,
-        );
-      } catch {
-        ctx.ui.notify(\`Could not load skill \${name} from \${path}.\`, "error");
+      seen.add(key);
+      await appendSkillBlock(name, command.sourceInfo.path);
+    }
+
+    if (slashOnlyByKey.size > 0) {
+      for (const match of sanitizedText.matchAll(PI_SLASH_SKILL_PATTERN)) {
+        const name = match[2] ?? "";
+        const key = normalizeSkillKey(name);
+        if (!key || seen.has(key) || disabledKeys.has(key)) continue;
+        const slashOnly = slashOnlyByKey.get(key);
+        if (slashOnly === undefined) continue;
+        seen.add(key);
+        await appendSkillBlock(slashOnly.name, slashOnly.path);
       }
     }
-    if (blocks.length === 0) return;
+
+    if (blocks.length === 0 && sanitizedText === event.text) return;
     return {
       action: "transform",
-      text: event.text + "\\n\\n" + blocks.join("\\n\\n"),
+      text: blocks.length > 0 ? sanitizedText + "\\n\\n" + blocks.join("\\n\\n") : sanitizedText,
       images: event.images,
     };
   });

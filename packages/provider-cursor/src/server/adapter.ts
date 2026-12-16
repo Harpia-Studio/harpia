@@ -56,11 +56,10 @@ import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import { CursorTransportFailure } from "./transportFailure.ts";
 import { cursorContextWindowTokens, cursorSdkModelSelection } from "./sdkModel.ts";
 import {
-  appendCursorInvokedSkills,
   cursorSlashSkillNames,
   discoverCursorSkills,
   hasCursorSkillMention,
-  rewriteCursorSkillMentions,
+  resolveCursorSkillPromptText,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@harpia/provider-core/server/orchestrationInstructions";
@@ -2963,7 +2962,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
 
         let cursorSkills: ReadonlyMap<string, ServerProviderSkill> | undefined;
         const resolveCursorSkillText = Effect.fn("CursorAdapterV2.resolveCursorSkillText")(
-          function* (rawText: string, cwd: string | undefined) {
+          function* (
+            rawText: string,
+            cwd: string | undefined,
+            tools: McpProviderSession.McpProviderSessionTools | undefined,
+          ) {
             if (
               cursorSkills === undefined &&
               (hasCursorSkillMention(rawText) || cursorSlashSkillNames(rawText).size > 0)
@@ -2981,19 +2984,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   .map((skill) => [skill.name, skill]),
               );
             }
-            if (cursorSkills === undefined) return rawText;
-            const skillsByName = cursorSkills;
-            const text = rewriteCursorSkillMentions(rawText, new Set(skillsByName.keys()));
-            const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
-              const skill = skillsByName.get(name);
-              return skill?.userInvocationOnly === true
-                ? fileSystem.readFileString(skill.path).pipe(
-                    Effect.map((contents) => [{ name, contents }]),
-                    Effect.orElseSucceed(() => []),
-                  )
-                : Effect.succeed([]);
-            });
-            return appendCursorInvokedSkills(text, invoked.flat());
+            if (cursorSkills === undefined && tools === undefined) return rawText;
+            return yield* resolveCursorSkillPromptText({
+              rawText,
+              skillsByName: cursorSkills ?? new Map(),
+              ...(tools ? { tools } : {}),
+            }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
           },
         );
         const resolveUserMessage = Effect.fnUntraced(function* (
@@ -3015,11 +3011,13 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
             return { message: "/compress", prompt: undefined, runtimeInstructions: undefined };
           }
+          const mcpSession = yield* mcpSessions.read(turnInput.threadId);
           const newText = t3OrchestrationPrompt({
             prompt: yield* providerMessageTextWithAttachmentPaths({
               text: yield* resolveCursorSkillText(
                 rawText,
                 turnInput.runtimePolicy.cwd ?? undefined,
+                mcpSession?.tools,
               ),
               attachments: turnInput.message.attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
@@ -3630,10 +3628,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 });
               }
               // The live run already has the runtime instructions from startTurn.
+              const steerMcpSession = yield* mcpSessions.read(context.input.threadId);
               const text = yield* providerMessageTextWithAttachmentPaths({
                 text: yield* resolveCursorSkillText(
                   turnInput.message.text,
                   context.input.runtimePolicy.cwd ?? undefined,
+                  steerMcpSession?.tools,
                 ),
                 attachments: turnInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,

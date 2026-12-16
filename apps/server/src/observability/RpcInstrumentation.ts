@@ -54,6 +54,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pluginsUpdateSkill]: "server",
   [WS_METHODS.pluginsRemoveSkill]: "server",
   [WS_METHODS.pluginsToggleSkill]: "server",
+  [WS_METHODS.pluginsSetSkillMode]: "server",
+  [WS_METHODS.pluginsSetPluginSkillsMode]: "server",
   [WS_METHODS.pluginsReadSkill]: "server",
   [WS_METHODS.serverUpdateProvider]: "server",
   [WS_METHODS.providerAuthStart]: "provider",

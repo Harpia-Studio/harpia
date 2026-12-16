@@ -40,6 +40,11 @@ export function parseMcpToolExposureMode(
   return trimmed === "deferred" || trimmed === "deferred-proxy" ? trimmed : undefined;
 }
 
+export interface SlashOnlySkillDescriptor {
+  readonly name: string;
+  readonly path?: string;
+}
+
 /**
  * The user's tools for one thread, resolved from settings and the thread's overrides when the
  * session is prepared. Adapters add the servers next to `harpia` and hide
@@ -50,6 +55,8 @@ export interface McpProviderSessionTools {
   readonly servers: ReadonlyArray<ResolvedMcpServer>;
   /** Skill names hidden from the agent, sorted. */
   readonly disabledSkills: ReadonlyArray<string>;
+  /** Skills hidden from passive model context but invocable on demand via slash or `$name`, sorted by name. */
+  readonly slashOnlySkills?: ReadonlyArray<SlashOnlySkillDescriptor>;
   /** Servers of the agent's own config the session skips, sorted; absent means none. */
   readonly disabledAgentMcpServers?: ReadonlyArray<string>;
   /**
@@ -58,8 +65,9 @@ export interface McpProviderSessionTools {
    */
   readonly hubProxied?: boolean;
   /**
-   * Changes whenever `servers` or `disabledSkills` do, without exposing a
-   * secret. Adapters compare it to decide when a live process is stale.
+   * Changes whenever `servers`, `disabledSkills`, `slashOnlySkills`, or
+   * `disabledAgentMcpServers` do, without exposing a secret. Adapters compare
+   * it to decide when a live process is stale.
    */
   readonly fingerprint: string;
 }

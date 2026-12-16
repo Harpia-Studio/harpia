@@ -1,4 +1,4 @@
-import type { EnvironmentId, PluginsReadSkillResult } from "@harpia/contracts";
+import type { EnvironmentId, PluginsReadSkillResult, SkillInvocationMode } from "@harpia/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { FileTextIcon, FolderIcon, GlobeIcon, PencilIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -30,6 +30,8 @@ export type SkillDialogTarget =
       readonly name: string;
       readonly path?: string | undefined;
       readonly startEditing?: boolean | undefined;
+      readonly invocationMode?: SkillInvocationMode | undefined;
+      readonly descriptionCharCount?: number | undefined;
     };
 
 type AddSkillTab = "create" | "local" | "github";
@@ -71,6 +73,8 @@ export function SkillDialog({
             name={target.name}
             path={target.path}
             startEditing={target.startEditing ?? false}
+            invocationMode={target.invocationMode}
+            descriptionCharCount={target.descriptionCharCount}
             canManage={canManage}
             onChanged={onChanged}
             onClose={() => onClose(sessionId)}
@@ -384,6 +388,8 @@ function ViewEditSkillForm({
   name,
   path,
   startEditing,
+  invocationMode,
+  descriptionCharCount,
   canManage,
   onChanged,
   onClose,
@@ -392,6 +398,8 @@ function ViewEditSkillForm({
   readonly name: string;
   readonly path?: string | undefined;
   readonly startEditing: boolean;
+  readonly invocationMode?: SkillInvocationMode | undefined;
+  readonly descriptionCharCount?: number | undefined;
   readonly canManage: boolean;
   readonly onChanged: () => void;
   readonly onClose: () => void;
@@ -404,6 +412,8 @@ function ViewEditSkillForm({
       name={name}
       path={path}
       startEditing={startEditing}
+      invocationMode={invocationMode}
+      descriptionCharCount={descriptionCharCount}
       canManage={canManage}
       onRetry={() => setReloadNonce((current) => current + 1)}
       onChanged={onChanged}
@@ -417,6 +427,8 @@ function ViewEditSkillLoader({
   name,
   path,
   startEditing,
+  invocationMode,
+  descriptionCharCount,
   canManage,
   onRetry,
   onChanged,
@@ -426,6 +438,8 @@ function ViewEditSkillLoader({
   readonly name: string;
   readonly path?: string | undefined;
   readonly startEditing: boolean;
+  readonly invocationMode?: SkillInvocationMode | undefined;
+  readonly descriptionCharCount?: number | undefined;
   readonly canManage: boolean;
   readonly onRetry: () => void;
   readonly onChanged: () => void;
@@ -532,6 +546,20 @@ function ViewEditSkillLoader({
           {loaded ? (
             <Badge size="sm" variant={loaded.editable ? "secondary" : "outline"}>
               {loaded.editable ? <T>Editable</T> : <T>Read-only</T>}
+            </Badge>
+          ) : null}
+          {invocationMode !== undefined ? (
+            <Badge size="sm" variant={invocationMode === "auto" ? "secondary" : "outline"}>
+              {invocationMode === "auto"
+                ? gt({ context: "skill invocation mode, model invokes automatically" })`Auto`
+                : invocationMode === "slash_only"
+                  ? gt({ context: "skill invocation mode, manual slash command only" })`Slash only`
+                  : gt({ context: "skill invocation mode, disabled" })`Off`}
+            </Badge>
+          ) : null}
+          {descriptionCharCount !== undefined ? (
+            <Badge size="sm" variant="outline">
+              {gt`${{ count: descriptionCharCount }} chars`}
             </Badge>
           ) : null}
         </div>

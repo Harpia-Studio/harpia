@@ -9,7 +9,12 @@ import {
 } from "@harpia/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyThreadToolOverrides } from "./agentTools.ts";
+import {
+  applyThreadToolOverrides,
+  isSkillEffectivelyDisabled,
+  resolveEffectiveDisabledSkills,
+  resolveSlashOnlySkills,
+} from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -89,6 +94,32 @@ describe("project tools overrides", () => {
       "grill-me",
       "prepare-pr",
     ]);
+  });
+
+  it("lets explicit skillInvocationModes win over disabledSkills", () => {
+    const projectOffSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: [],
+      projectSettingsOverrides: {
+        [projectId]: { skillInvocationModes: { "deploy-prod": "off" } },
+      },
+    } satisfies ServerSettings;
+    const resolvedOff = resolveProjectSettings(projectOffSettings, projectId).settings;
+    expect(isSkillEffectivelyDisabled(resolvedOff, "deploy-prod")).toBe(true);
+    expect(resolveEffectiveDisabledSkills(resolvedOff)).toEqual(["deploy-prod"]);
+    expect(resolveSlashOnlySkills(resolvedOff)).toEqual([]);
+
+    const projectSlashOnlySettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: ["grill-me"],
+      projectSettingsOverrides: {
+        [projectId]: { skillInvocationModes: { "grill-me": "slash_only" } },
+      },
+    } satisfies ServerSettings;
+    const resolvedSlashOnly = resolveProjectSettings(projectSlashOnlySettings, projectId).settings;
+    expect(isSkillEffectivelyDisabled(resolvedSlashOnly, "grill-me")).toBe(false);
+    expect(resolveEffectiveDisabledSkills(resolvedSlashOnly)).toEqual([]);
+    expect(resolveSlashOnlySkills(resolvedSlashOnly)).toEqual(["grill-me"]);
   });
 });
 

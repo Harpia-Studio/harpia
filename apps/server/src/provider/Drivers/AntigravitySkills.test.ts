@@ -469,4 +469,50 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         );
       }),
   );
+
+  it.effect("parses disable-model-invocation and user-invocable frontmatter flags", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const root = path.join(input.cwd, ".agents", "skills");
+
+      const slashOnlyPath = yield* writeSkill(
+        path.join(root, "deploy"),
+        "---\nname: deploy\ndescription: Manual deploy.\ndisable-model-invocation: true\n---\n# Deploy\n",
+      );
+      const modelOnlyPath = yield* writeSkill(
+        path.join(root, "internal"),
+        "---\nname: internal\ndescription: Agent helper.\nuser-invocable: false\n---\n# Internal\n",
+      );
+      const defaultPath = yield* writeSkill(
+        path.join(root, "regular"),
+        "---\nname: regular\ndisable-model-invocation: false\nuser-invocable: true\n---\n# Regular\n",
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        {
+          name: "deploy",
+          description: "Manual deploy.",
+          userInvocationOnly: true,
+          path: slashOnlyPath,
+          scope: "project",
+          enabled: true,
+        },
+        {
+          name: "internal",
+          description: "Agent helper.",
+          userInvocable: false,
+          path: modelOnlyPath,
+          scope: "project",
+          enabled: true,
+        },
+        {
+          name: "regular",
+          path: defaultPath,
+          scope: "project",
+          enabled: true,
+        },
+      ]);
+    }),
+  );
 });

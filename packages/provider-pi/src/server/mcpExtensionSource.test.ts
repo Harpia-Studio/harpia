@@ -14,6 +14,8 @@ import {
   PI_T3_MCP_EXTENSION_SOURCE,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
+  T3_PI_DISABLED_SKILLS_ENV,
+  T3_PI_SLASH_ONLY_SKILLS_ENV,
 } from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
@@ -59,6 +61,7 @@ async function loadHooks(
       }>;
     };
   },
+  extraEnv: Record<string, string> = {},
 ) {
   const handlers = new Map<string, unknown>();
   const source = NodeModule.stripTypeScriptTypes(
@@ -69,7 +72,10 @@ async function loadHooks(
   );
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
     process: {
-      env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {},
+      env: {
+        ...(toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {}),
+        ...extraEnv,
+      },
       argv,
       platform: NodePath.sep === "\\" ? "win32" : "posix",
       cwd: () => toolPolicy?.cwd,
@@ -1037,6 +1043,94 @@ describe("Pi skill references", () => {
       "Use the formula $alpha$ here.",
     ]) {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
+    }
+  });
+
+  it("blocks disabledSkills and expands slashOnlySkills on $name and /skill:name", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-slash-only-"));
+    try {
+      const blocked = NodePath.join(directory, "blocked.md");
+      const slashOnly = NodePath.join(directory, "deploy.md");
+      await NodeFSP.writeFile(blocked, "BLOCKED_INSTRUCTIONS");
+      await NodeFSP.writeFile(slashOnly, "DEPLOY_INSTRUCTIONS");
+      const handlers = await loadHooks(
+        [{ name: "skill:blocked", source: "skill", sourceInfo: { path: blocked } }],
+        [],
+        undefined,
+        {
+          [T3_PI_DISABLED_SKILLS_ENV]: JSON.stringify(["blocked"]),
+          [T3_PI_SLASH_ONLY_SKILLS_ENV]: JSON.stringify([{ name: "deploy", path: slashOnly }]),
+        },
+      );
+      const hook = handlers.get("input") as InputHook;
+      const viaDollar = await hook(
+        { text: "Run $deploy and $blocked" },
+        { ui: { notify: assert.fail } },
+      );
+      assert.equal(viaDollar?.action, "transform");
+      assert.include(viaDollar?.text ?? "", "Run $deploy and blocked");
+      assert.include(viaDollar?.text ?? "", "DEPLOY_INSTRUCTIONS");
+      assert.notInclude(viaDollar?.text ?? "", "BLOCKED_INSTRUCTIONS");
+
+      const viaSlash = await hook(
+        { text: "/skill:deploy and /skill:blocked" },
+        { ui: { notify: assert.fail } },
+      );
+      assert.equal(viaSlash?.action, "transform");
+      assert.include(viaSlash?.text ?? "", "/skill:deploy and blocked");
+      assert.include(viaSlash?.text ?? "", "DEPLOY_INSTRUCTIONS");
+      assert.notInclude(viaSlash?.text ?? "", "BLOCKED_INSTRUCTIONS");
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true });
+    }
+  });
+
+  it("skips duplicate injection when /skill:<name> matches a native Pi skill command", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-native-slash-"));
+    try {
+      const nativePath = NodePath.join(directory, "native-skill.md");
+      const hiddenPath = NodePath.join(directory, "hidden-skill.md");
+      await NodeFSP.writeFile(nativePath, "NATIVE_INSTRUCTIONS");
+      await NodeFSP.writeFile(hiddenPath, "HIDDEN_INSTRUCTIONS");
+      const handlers = await loadHooks(
+        [{ name: "skill:native-skill", source: "skill", sourceInfo: { path: nativePath } }],
+        [],
+        undefined,
+        {
+          [T3_PI_SLASH_ONLY_SKILLS_ENV]: JSON.stringify([
+            { name: "native-skill", path: nativePath },
+            { name: "hidden-skill", path: hiddenPath },
+          ]),
+        },
+      );
+      const hook = handlers.get("input") as InputHook;
+
+      assert.isUndefined(
+        await hook({ text: "/skill:native-skill do it" }, { ui: { notify: assert.fail } }),
+      );
+      assert.isUndefined(
+        await hook(
+          { text: "/skill:native-skill also $native-skill" },
+          { ui: { notify: assert.fail } },
+        ),
+      );
+
+      const combined = await hook(
+        { text: "/skill:native-skill and $hidden-skill" },
+        { ui: { notify: assert.fail } },
+      );
+      assert.equal(combined?.action, "transform");
+      assert.include(combined?.text ?? "", "HIDDEN_INSTRUCTIONS");
+      assert.notInclude(combined?.text ?? "", "NATIVE_INSTRUCTIONS");
+
+      const nonDiscovered = await hook(
+        { text: "/skill:hidden-skill run now" },
+        { ui: { notify: assert.fail } },
+      );
+      assert.equal(nonDiscovered?.action, "transform");
+      assert.include(nonDiscovered?.text ?? "", "HIDDEN_INSTRUCTIONS");
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true });
     }
   });
 });

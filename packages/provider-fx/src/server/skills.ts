@@ -6,6 +6,11 @@
  * @module provider-fx/server/skills
  */
 import type { ServerProviderSkill } from "@harpia/contracts";
+import type { McpProviderSessionTools } from "@harpia/provider-core/server/mcpSession";
+import {
+  expandSlashOnlySkillsInText,
+  normalizeSkillKey,
+} from "@harpia/provider-core/server/slashOnlySkills";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -344,6 +349,7 @@ const discoverSkillsInRoot = Effect.fn("discoverFxSkillsInRoot")(function* (inpu
 export const discoverFxSkills = Effect.fn("discoverFxSkills")(function* (input: {
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
+  readonly disabledSkills?: ReadonlyArray<string>;
 }): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
   // fx reads skills only under a set HOME, and compares HOME and the
   // workspace by their real paths.
@@ -355,6 +361,7 @@ export const discoverFxSkills = Effect.fn("discoverFxSkills")(function* (input: 
   const home = yield* realPath(configuredHome);
   const cwd = yield* realPath(input.cwd);
   const path = yield* Path.Path;
+  const disabledKeys = new Set((input.disabledSkills ?? []).map(normalizeSkillKey).filter(Boolean));
   const seenFolders = new Set<string>();
   // `$review` and `$Review` each load the skill whose name matches the typed
   // case, so only an exact repeat of a name is dropped.
@@ -364,10 +371,18 @@ export const discoverFxSkills = Effect.fn("discoverFxSkills")(function* (input: 
     for (const { skill, folder } of yield* discoverSkillsInRoot(root)) {
       if (seenFolders.has(folder)) continue;
       seenFolders.add(folder);
+      if (disabledKeys.has(normalizeSkillKey(skill.name))) continue;
       if (seenNames.has(skill.name)) continue;
       seenNames.add(skill.name);
       found.push({ skill, rank: root.rank });
     }
   }
   return found.sort((left, right) => left.rank - right.rank).map(({ skill }) => skill);
+});
+
+export const resolveFxSkillPromptText = Effect.fn("resolveFxSkillPromptText")(function* (
+  text: string,
+  tools: Pick<McpProviderSessionTools, "disabledSkills" | "slashOnlySkills"> | undefined,
+): Effect.fn.Return<string, never, FileSystem.FileSystem> {
+  return yield* expandSlashOnlySkillsInText(text, tools);
 });

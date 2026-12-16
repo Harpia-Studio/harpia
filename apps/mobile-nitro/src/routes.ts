@@ -327,6 +327,7 @@ export type SettingsRoutes = {
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
+  PluginsSkills: undefined;
   VaultSso: undefined;
   Collab: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
