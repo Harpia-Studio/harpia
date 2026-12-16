@@ -839,6 +839,19 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled).toBe(true);
   });
 
+  it("enables mcpGatewayEnabled by default while keeping it off for older servers", () => {
+    const { mcpGatewayEnabled: _, ...oldServerWire } = encodeServerSettingsJson(
+      DEFAULT_SERVER_SETTINGS,
+    ) as Record<string, unknown>;
+    expect(decodeServerSettingsUpdateResult(oldServerWire).mcpGatewayEnabled).toBe(false);
+    expect(
+      decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} })
+        .mcpGatewayEnabled,
+    ).toBe(true);
+    expect(decodeSparseServerSettings({}).mcpGatewayEnabled).toBe(true);
+    expect(DEFAULT_SERVER_SETTINGS.mcpGatewayEnabled).toBe(true);
+  });
+
   it("expands CompactServerConfig with sparseSettings and modelCapabilityProfiles", () => {
     const compact = expandCompactServerConfig({
       environment: {
