@@ -432,7 +432,10 @@ it.live(
 
 it.live("an agent's launch never starts work above the modes it asks for", () =>
   withGitRepo("launch-mode-ceiling-", ({ repo }) => {
-    const fixture = makeLaunchFixture({ workspaceRoot: repo });
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      serverSettings: { worktreeIsolation: "optional" },
+    });
     return Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
       const threads = yield* ThreadManagement.ThreadManagementService;
@@ -791,7 +794,10 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
 
 it.live("leaves delegated tasks out of the top-level project list", () =>
   withGitRepo("launch-list-filter-", ({ repo }) => {
-    const fixture = makeLaunchFixture({ workspaceRoot: repo });
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      serverSettings: { worktreeIsolation: "optional" },
+    });
     return Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
       const threads = yield* ThreadManagement.ThreadManagementService;

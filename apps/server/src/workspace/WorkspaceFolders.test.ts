@@ -598,4 +598,93 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       }).pipe(Effect.provide(layerFor({ workspaceRoot: tmp, trackedFolders: [] })));
     }),
   );
+
+  it.effect(
+    "resolves Git repositories across single-repo, monorepo, multi-root container, hybrid, and plain workspaces",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* makeTempDir;
+
+        // 1. Single Git repo
+        const single = path.join(tmp, "single");
+        yield* fileSystem.makeDirectory(path.join(single, ".git"), { recursive: true });
+        assert.deepEqual(
+          yield* WorkspaceFolders.projectGitRepositories({ workspaceRoot: single }),
+          [{ path: single, name: "single", isWorkspaceRoot: true }],
+        );
+
+        // 2. Monorepo (one root .git, plain workspace packages inside)
+        const monorepo = path.join(tmp, "monorepo");
+        yield* fileSystem.makeDirectory(path.join(monorepo, ".git"), { recursive: true });
+        yield* fileSystem.makeDirectory(path.join(monorepo, "packages", "web"), {
+          recursive: true,
+        });
+        assert.deepEqual(
+          yield* WorkspaceFolders.projectGitRepositories({ workspaceRoot: monorepo }),
+          [{ path: monorepo, name: "monorepo", isWorkspaceRoot: true }],
+        );
+
+        // 3. Multi-root container folder (no .git at root; child repos, plain dir, ignored repo, external tracked repo)
+        const container = path.join(tmp, "bidchex-repos");
+        const api = path.join(container, "api");
+        const web = path.join(container, "web");
+        const ignored = path.join(container, "scratch");
+        const notes = path.join(container, "notes");
+        const external = path.join(tmp, "shared-lib");
+        for (const dir of [
+          path.join(api, ".git"),
+          path.join(web, ".git"),
+          path.join(ignored, ".git"),
+          notes,
+          path.join(external, ".git"),
+        ]) {
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+        }
+        yield* fileSystem.writeFileString(
+          path.join(container, "harpia.json"),
+          JSON.stringify({ ignoreRepositories: ["scratch"] }),
+        );
+        assert.deepEqual(
+          yield* WorkspaceFolders.projectGitRepositories({
+            workspaceRoot: container,
+            trackedFolders: [
+              { path: external, name: "shared-lib" },
+              { path: notes, name: "notes" },
+            ],
+          }),
+          [
+            { path: api, name: "api", isWorkspaceRoot: false },
+            { path: web, name: "web", isWorkspaceRoot: false },
+            { path: external, name: "shared-lib", isWorkspaceRoot: false },
+          ],
+        );
+
+        // 4. Hybrid root repo + symlinked duplicate tracked folder
+        const alias = path.join(tmp, "single-link");
+        yield* fileSystem.symlink(single, alias);
+        assert.deepEqual(
+          yield* WorkspaceFolders.projectGitRepositories({
+            workspaceRoot: single,
+            trackedFolders: [
+              { path: alias, name: "single-link" },
+              { path: external, name: "shared-lib" },
+            ],
+          }),
+          [
+            { path: single, name: "single", isWorkspaceRoot: true },
+            { path: external, name: "shared-lib", isWorkspaceRoot: false },
+          ],
+        );
+
+        // 5. Plain non-Git folder
+        const plain = path.join(tmp, "plain");
+        yield* fileSystem.makeDirectory(plain, { recursive: true });
+        assert.deepEqual(
+          yield* WorkspaceFolders.projectGitRepositories({ workspaceRoot: plain }),
+          [],
+        );
+      }),
+  );
 });

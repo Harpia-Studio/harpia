@@ -848,4 +848,62 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
       }),
     ).pipe(Effect.provide(makeWorkflowLayer(`t3-pyramid-neg-${scenario}-`))),
   );
+
+  it.live(
+    "detects multi-root containers, enforces preflight atomicity, and blocks main commits in every child repo",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pyramid-multiroot-" });
+          const containerDir = path.join(rootDir, "container");
+          const repoA = path.join(containerDir, "repo-a");
+          const repoB = path.join(containerDir, "repo-b");
+          yield* initRealRepo(repoA);
+          yield* initRealRepo(repoB);
+
+          yield* Effect.gen(function* () {
+            const policy = yield* ProjectPolicyService.ProjectPolicyService;
+
+            const initial = yield* policy.checkGuardHook({ repoPath: containerDir });
+            expect(initial.isGitRepo).toBe(true);
+            expect(initial.isMultiRoot).toBe(true);
+            expect(initial.repositories?.map((repo) => repo.name)).toEqual(["repo-a", "repo-b"]);
+
+            // Put a python pre-commit hook in repo-b and confirm preflight leaves repo-a untouched.
+            const repoBPreCommit = path.join(repoB, ".git", "hooks", "pre-commit");
+            yield* fs.writeFileString(repoBPreCommit, "#!/usr/bin/env python3\nprint('keep')\n");
+            const conflict = yield* policy
+              .installGuardHook({ repoPath: containerDir, force: false })
+              .pipe(Effect.flip);
+            expect(conflict.code).toBe("hook_conflict");
+            expect(conflict.detail).toContain("repo-b");
+            for (const kind of ProjectPolicyService.ALL_GUARD_HOOK_KINDS) {
+              expect(yield* fs.exists(path.join(repoA, ".git", "hooks", kind))).toBe(false);
+            }
+
+            // Force install writes all three hooks in both child repos.
+            const installed = yield* policy.installGuardHook({
+              repoPath: containerDir,
+              force: true,
+            });
+            expect(installed.isGitRepo).toBe(true);
+            expect(installed.isMultiRoot).toBe(true);
+            expect(installed.managedByT3).toBe(true);
+            expect(installed.upToDate).toBe(true);
+            expect(installed.repositories?.map((repo) => repo.name)).toEqual(["repo-a", "repo-b"]);
+          }).pipe(Effect.provide(makePolicyLayer(rootDir)));
+
+          // Real `git commit` on `main` is blocked in BOTH child repos.
+          for (const repoDir of [repoA, repoB]) {
+            yield* fs.writeFileString(path.join(repoDir, "README.md"), "blocked multi-root\n");
+            expect((yield* runRealGit(repoDir, ["add", "README.md"])).exitCode).toBe(0);
+            const blocked = yield* runRealGit(repoDir, ["commit", "-m", "blocked on main"]);
+            expect(blocked.exitCode).not.toBe(0);
+            expect(blocked.stderr).toContain("harpia_worktree_handoff");
+          }
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

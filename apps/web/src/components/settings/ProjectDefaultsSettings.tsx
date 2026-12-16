@@ -8,7 +8,7 @@ import {
 } from "@harpia/contracts";
 import { createModelSelection, pickModelSelection } from "@harpia/shared/model";
 import { resolveProjectSettings } from "@harpia/shared/projectSettings";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -119,7 +119,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
-  const mixedWorktreeIsolation = useScopedSettingsMixed(["worktreeIsolation"]);
   const mixedAutoPull = useScopedSettingsMixed(["defaultAutoPull"]);
   const mixedAgentCredits = useScopedSettingsMixed(["removeAgentCreditsOnMerge"]);
   const mixedMergeMethod = useScopedSettingsMixed(["pullRequestMergeMethod"]);
@@ -311,55 +310,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   );
 
-  const worktreeIsolationRow = (
-    <SettingsRow
-      serverScoped
-      settingKeys={["worktreeIsolation"]}
-      mixed={mixedWorktreeIsolation}
-      {...searchableSetting("worktree-isolation")}
-      description={
-        isProjectScope
-          ? gt`Controls whether new Git threads in this project use linked worktrees. Required enforces worktrees across launches, moves, and turns.`
-          : gt`Controls whether new Git threads use linked worktrees. Projects and their harpia.json can override it.`
-      }
-      resetAction={
-        !isProjectScope && settings.worktreeIsolation !== null ? (
-          <SettingResetButton
-            ariaLabel={gt`Reset worktree isolation to default`}
-            onClick={() => updateSettings({ worktreeIsolation: null })}
-          />
-        ) : null
-      }
-      control={
-        <Select
-          value={mixedWorktreeIsolation ? null : (effective?.worktreeIsolation ?? null)}
-          onValueChange={(value) => {
-            if (isWorktreeIsolation(value)) updateSettings({ worktreeIsolation: value });
-          }}
-        >
-          <SelectTrigger size="sm" aria-label={gt`Worktree isolation`}>
-            <SelectValue>
-              {(value: string | null) =>
-                isWorktreeIsolation(value)
-                  ? m(WORKTREE_ISOLATION_LABELS[value])
-                  : unavailable
-                    ? gt({ context: "setting value cannot be read" })`Unavailable`
-                    : gt({ context: "values differ across targets" })`Mixed`
-              }
-            </SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {WORKTREE_ISOLATION_OPTIONS.map((option) => (
-              <SelectItem key={option} value={option}>
-                {m(WORKTREE_ISOLATION_LABELS[option])}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      }
-    />
-  );
-
   const fallbackRow = !isProjectScope ? (
     <SettingsRow
       serverScoped
@@ -451,7 +401,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           {modelRow}
           {fallbackRow}
           {workspaceRow}
-          {worktreeIsolationRow}
+          <WorktreeIsolationRow showCleanupLink />
         </>
       ) : category === "general" ? (
         <>
@@ -530,7 +480,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             }
           />
           {workspaceRow}
-          {worktreeIsolationRow}
+          <WorktreeIsolationRow showCleanupLink />
         </>
       ) : (
         <>
@@ -646,6 +596,85 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         </>
       )}
     </SettingsSection>
+  );
+}
+
+export function WorktreeIsolationRow({
+  showCleanupLink = false,
+}: {
+  readonly showCleanupLink?: boolean;
+} = {}) {
+  const searchableSetting = useSearchableSetting();
+  const { scope, target, connectedEnvironments } = useSettingsScope();
+  const gt = useGT();
+  const m = useMessages();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixedWorktreeIsolation = useScopedSettingsMixed(["worktreeIsolation"]);
+  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+  const unavailable = connectedEnvironments.length === 0;
+  const effective = target
+    ? resolveProjectSettings(target.settings, null, null, null).settings
+    : null;
+
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["worktreeIsolation"]}
+      mixed={mixedWorktreeIsolation}
+      {...searchableSetting("worktree-isolation")}
+      description={
+        isProjectScope
+          ? gt`Controls whether new Git threads in this project use linked worktrees. Required enforces worktrees across launches, moves, and turns.`
+          : gt`Controls whether new Git threads use linked worktrees. Projects and their harpia.json can override it.`
+      }
+      status={
+        showCleanupLink ? (
+          <Link
+            to="/settings/worktrees"
+            hash="storage-worktrees"
+            className="underline underline-offset-2 hover:text-foreground"
+          >
+            <T>Worktree cleanup settings</T>
+          </Link>
+        ) : undefined
+      }
+      resetAction={
+        !isProjectScope && settings.worktreeIsolation !== null ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset worktree isolation to default`}
+            onClick={() => updateSettings({ worktreeIsolation: null })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={mixedWorktreeIsolation ? null : (effective?.worktreeIsolation ?? null)}
+          onValueChange={(value) => {
+            if (isWorktreeIsolation(value)) updateSettings({ worktreeIsolation: value });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Worktree isolation`}>
+            <SelectValue>
+              {(value: string | null) =>
+                isWorktreeIsolation(value)
+                  ? m(WORKTREE_ISOLATION_LABELS[value])
+                  : unavailable
+                    ? gt({ context: "setting value cannot be read" })`Unavailable`
+                    : gt({ context: "values differ across targets" })`Mixed`
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {WORKTREE_ISOLATION_OPTIONS.map((option) => (
+              <SelectItem key={option} value={option}>
+                {m(WORKTREE_ISOLATION_LABELS[option])}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 

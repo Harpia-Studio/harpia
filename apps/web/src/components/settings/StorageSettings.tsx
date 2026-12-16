@@ -674,7 +674,7 @@ export function WorktreeCleanupSection() {
     )
   ) {
     return (
-      <SettingsSection id="storage-worktrees" title={gt`Cleanup`} variant="plain">
+      <SettingsSection id="storage-worktrees" title={gt`Worktree cleanup`} variant="plain">
         <SettingsScopeNotice inline target="all">
           {gt`Update the selected machines to configure project worktree cleanup.`}
         </SettingsScopeNotice>
@@ -683,14 +683,14 @@ export function WorktreeCleanupSection() {
   }
   if (!supportsStorageCleanup(connectedEnvironments)) {
     return (
-      <SettingsSection id="storage-worktrees" title={gt`Cleanup`} variant="plain">
+      <SettingsSection id="storage-worktrees" title={gt`Worktree cleanup`} variant="plain">
         <StorageCleanupScopeNotice />
       </SettingsSection>
     );
   }
 
   return (
-    <SettingsSection id="storage-worktrees" title={gt`Cleanup`}>
+    <SettingsSection id="storage-worktrees" title={gt`Worktree cleanup`}>
       <>
         {isProjectScope && (
           <SettingsRow
@@ -761,7 +761,7 @@ export function WorktreeCleanupSection() {
               title={gt`Delete merged worktrees`}
               status={ruleStatus("worktreeOnMerge")}
               managedPaths={lockablePath("worktreeOnMerge")}
-              description={gt`Remove worktrees whose pull request is merged and whose commits are included in the default branch.`}
+              description={gt`Remove worktrees whose commits were merged into the default branch (locally or via pull request) and delete their merged local branch once settled.`}
               serverScoped={!isProjectScope}
               control={
                 <Switch

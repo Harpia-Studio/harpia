@@ -1082,9 +1082,12 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "worktree-isolation",
     title: msg("Worktree isolation"),
-    to: "/settings/threads",
+    to: "/settings/worktrees",
     scope: "project-defaults",
-    searchTerms: [msg("worktree isolation optional default required checkout policy harpia.json")],
+    searchTerms: [
+      msg({ context: "settings section about creating worktrees" })`Creation`,
+      msg("worktree isolation optional default required checkout policy harpia.json threads"),
+    ],
   },
   {
     id: "worktree-submodules",
@@ -1863,10 +1866,12 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "policy-hooks",
-    title: msg("Git pre-push guard hooks"),
+    title: msg("Git guard hooks"),
     to: "/settings/project-policy",
     targetId: "policy-hooks",
-    searchTerms: [msg("pre-push git hook protected branch force push guard")],
+    searchTerms: [
+      msg("pre-push pre-commit post-merge multi-root git hook protected branch force push guard"),
+    ],
   },
   {
     id: "linked-environments",

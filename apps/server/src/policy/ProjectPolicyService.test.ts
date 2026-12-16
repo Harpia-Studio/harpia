@@ -889,4 +889,81 @@ describe("ProjectPolicyService", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
     ),
   );
+
+  it.effect(
+    "discovers multi-root child repositories, supports explicit repoPaths, and enforces preflight atomicity",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-multiroot-" });
+          const containerDir = path.join(tempDir, "container");
+          const repoA = path.join(containerDir, "repo-a");
+          const repoB = path.join(containerDir, "repo-b");
+          const hiddenRepo = path.join(containerDir, ".hidden-repo");
+          const nodeModulesRepo = path.join(containerDir, "node_modules");
+          const plainSubdir = path.join(containerDir, "notes");
+          const externalRepo = path.join(tempDir, "external-repo");
+
+          for (const dir of [repoA, repoB, hiddenRepo, nodeModulesRepo, externalRepo]) {
+            yield* fs.makeDirectory(path.join(dir, ".git", "hooks"), { recursive: true });
+            yield* fs.writeFileString(path.join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+          }
+          yield* fs.makeDirectory(plainSubdir, { recursive: true });
+
+          yield* Effect.gen(function* () {
+            const service = yield* ProjectPolicyService.ProjectPolicyService;
+
+            const status = yield* service.checkGuardHook({
+              repoPath: containerDir,
+              repoPaths: [externalRepo, repoA],
+            });
+            expect(status.isGitRepo).toBe(true);
+            expect(status.isMultiRoot).toBe(true);
+            expect(status.hookPath).toBeNull();
+            expect(status.installed).toBe(false);
+            expect(status.managedByT3).toBe(false);
+            expect(status.upToDate).toBe(false);
+            expect(status.repositories?.map((repo) => repo.name)).toEqual([
+              "external-repo",
+              "repo-a",
+              "repo-b",
+            ]);
+
+            // Preflight atomicity: non-shell hook in repo-b must fail BEFORE touching repo-a.
+            const repoBPreCommit = path.join(repoB, ".git", "hooks", "pre-commit");
+            yield* fs.writeFileString(repoBPreCommit, "#!/usr/bin/env python3\nprint('custom')\n");
+            const conflict = yield* service
+              .installGuardHook({ repoPath: containerDir, force: false })
+              .pipe(Effect.flip);
+            expect(conflict.code).toBe("hook_conflict");
+            expect(conflict.detail).toContain("repo-b");
+            for (const kind of ProjectPolicyService.ALL_GUARD_HOOK_KINDS) {
+              expect(yield* fs.exists(path.join(repoA, ".git", "hooks", kind))).toBe(false);
+            }
+
+            // Force install succeeds across all child repos.
+            const installed = yield* service.installGuardHook({
+              repoPath: containerDir,
+              repoPaths: [externalRepo],
+              force: true,
+            });
+            expect(installed.isGitRepo).toBe(true);
+            expect(installed.isMultiRoot).toBe(true);
+            expect(installed.installed).toBe(true);
+            expect(installed.managedByT3).toBe(true);
+            expect(installed.upToDate).toBe(true);
+            expect(installed.repositories).toHaveLength(3);
+            for (const repo of installed.repositories ?? []) {
+              expect(repo.managedByT3).toBe(true);
+              expect(repo.upToDate).toBe(true);
+              for (const kind of ProjectPolicyService.ALL_GUARD_HOOK_KINDS) {
+                expect(repo.hooks[kind].upToDate).toBe(true);
+              }
+            }
+          }).pipe(Effect.provide(makeTestLayer(tempDir)));
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
 });

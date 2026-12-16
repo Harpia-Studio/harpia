@@ -90,7 +90,7 @@ const WORKSPACE_CHOICES: ReadonlyArray<Choice<ThreadEnvMode | null>> = [
   {
     value: null,
     title: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's harpia.json, or the current checkout."),
+    description: msg("Use the repository's harpia.json, or a new worktree by default."),
   },
   {
     value: "local",
@@ -108,7 +108,7 @@ const WORKTREE_ISOLATION_CHOICES: ReadonlyArray<Choice<WorktreeIsolation | null>
   {
     value: null,
     title: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's harpia.json, or leave worktrees optional."),
+    description: msg("Use the repository's harpia.json, or require linked worktrees by default."),
   },
   {
     value: "optional",
@@ -633,11 +633,13 @@ export function ServerSettingsScreen() {
         );
 
   const worktreeIsolationRequired = displayTargets.some(
-    (target) => target.settings.worktreeIsolation === "required",
+    (target) => (target.settings.worktreeIsolation ?? "required") === "required",
   );
   const allWorktreeIsolationRequired =
     displayTargets.length > 0 &&
-    displayTargets.every((target) => target.settings.worktreeIsolation === "required");
+    displayTargets.every(
+      (target) => (target.settings.worktreeIsolation ?? "required") === "required",
+    );
   const workspaceRequiredFooter = worktreeIsolationRequired
     ? (managed("worktreeIsolation") ??
       m(

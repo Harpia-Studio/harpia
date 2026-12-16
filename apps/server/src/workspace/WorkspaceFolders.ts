@@ -419,6 +419,70 @@ export const projectFolders = Effect.fn("WorkspaceFolders.projectFolders")(funct
   return mergeProjectFolders(yield* discoverFolders(project.workspaceRoot), project.trackedFolders);
 });
 
+/** A Git repository belonging to a project (either its workspaceRoot or a tracked/discovered folder). */
+export interface ProjectGitRepository {
+  readonly path: string;
+  readonly name: string;
+  readonly isWorkspaceRoot: boolean;
+}
+
+/**
+ * Every Git repository a project covers: `workspaceRoot` itself when it has `.git`, plus every
+ * Git repository in `projectFolders(project)`, deduplicated by resolved real path.
+ */
+export const projectGitRepositories = Effect.fn("WorkspaceFolders.projectGitRepositories")(
+  function* (project: {
+    readonly workspaceRoot: string;
+    readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+  }): Effect.fn.Return<
+    ReadonlyArray<ProjectGitRepository>,
+    never,
+    FileSystem.FileSystem | Path.Path
+  > {
+    const path = yield* Path.Path;
+    const { exists, realPath } = yield* folderProbes;
+    const root = path.resolve(
+      expandHomePath(project.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
+    );
+    const seen = new Set<string>();
+    const repositories: Array<ProjectGitRepository> = [];
+
+    if (yield* exists(path.join(root, ".git"))) {
+      seen.add(yield* realPath(root));
+      repositories.push({
+        path: root,
+        name: boundedName(path.basename(root)) || root,
+        isWorkspaceRoot: true,
+      });
+    }
+
+    const tracked = yield* projectFolders({
+      workspaceRoot: root,
+      trackedFolders: project.trackedFolders ?? [],
+    });
+    const probed = yield* Effect.forEach(
+      tracked,
+      (folder) =>
+        Effect.all([exists(path.join(folder.path, ".git")), realPath(folder.path)]).pipe(
+          Effect.map(([isGit, real]) => ({ folder, isGit, real })),
+        ),
+      { concurrency: DETECTION_CONCURRENCY },
+    );
+
+    for (const { folder, isGit, real } of probed) {
+      if (!isGit || seen.has(real)) continue;
+      seen.add(real);
+      repositories.push({
+        path: folder.path,
+        name: folder.name,
+        isWorkspaceRoot: false,
+      });
+    }
+
+    return repositories;
+  },
+);
+
 /** Whether two tracked lists name the same folders in the same order. */
 export const sameProjectFolders = (
   left: ReadonlyArray<ProjectTrackedFolder>,

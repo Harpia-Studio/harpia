@@ -227,4 +227,19 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
   });
+
+  it("routes worktree isolation and worktree cleanup queries to /settings/worktrees", () => {
+    expect(searchSettings("worktree isolation")[0]).toMatchObject({
+      id: "worktree-isolation",
+      to: "/settings/worktrees",
+    });
+    expect(searchSettings("worktree cleanup")[0]).toMatchObject({
+      id: "storage-worktrees",
+      to: "/settings/worktrees",
+    });
+    expect(searchSettings("delete merged worktrees")[0]).toMatchObject({
+      id: "storage-worktrees",
+      to: "/settings/worktrees",
+    });
+  });
 });

@@ -57,6 +57,7 @@ The most common defect in this repo is a change that works on the path you teste
 
 - **Entry points.** Chat view, Settings, command palette, and keybindings. Fixing one is not fixing the feature.
 - **Clients.** Web, desktop (Electron shell/IPC), and both mobile clients (`apps/mobile` React Native and `apps/mobile-nitro` Nitro UI). Shared logic lives in `packages/client-runtime`.
+- **Workspace shapes.** Single Git repo, monorepo, and multi-root container folders (`trackedFolders`, no `.git` at `workspaceRoot`). Resolve project Git repos via `WorkspaceFolders.projectGitRepositories` / `projectFolders` (and `TaskFolders` for worktrees) rather than assuming `workspaceRoot` is a `.git` root.
 - **Providers.** Every provider adapter needs a decision, even if the decision is "not supported here".
 - **Agents.** Capabilities a user triggers should be service methods reachable by MCP tools and scheduled tasks, not inline handler code.
 - **Contracts.** Wire changes go in `packages/contracts` so server, web, mobile, and desktop follow.

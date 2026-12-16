@@ -5179,7 +5179,7 @@ describe("OrchestratorMcpService peer messaging, policy, and cross-model delegat
                     } as never),
                   ),
               }),
-              ServerSettings.layerTest(),
+              ServerSettings.layerTest({ worktreeIsolation: "optional" }),
               Layer.mock(ProviderRegistry.ProviderRegistry)({
                 getProviders: Effect.succeed(providers),
                 refreshInstance: () => Effect.succeed(providers),

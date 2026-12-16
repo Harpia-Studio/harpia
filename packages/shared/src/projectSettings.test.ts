@@ -173,7 +173,7 @@ describe("resolveProjectSettings with a harpia.json", () => {
     expect(fromFile.sources.defaultThreadEnvMode).toBe("harpia.json");
 
     const builtIn = resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, null);
-    expect(builtIn.settings.defaultThreadEnvMode).toBe("local");
+    expect(builtIn.settings.defaultThreadEnvMode).toBe("worktree");
     expect(builtIn.sources.defaultThreadEnvMode).toBe("environment");
     const nullOverride = resolveProjectSettings(
       {
@@ -192,20 +192,20 @@ describe("resolveProjectSettings with a harpia.json", () => {
     ).toBe("environment");
   });
 
-  it("resolves worktreeIsolation across project, environment, harpia.json, and built-in optional", () => {
-    const file = { worktreeIsolation: "required" as const };
+  it("resolves worktreeIsolation across project, environment, harpia.json, and built-in required", () => {
+    const file = { worktreeIsolation: "default" as const };
     const fromOverride = resolveProjectSettings(
       {
         ...DEFAULT_SERVER_SETTINGS,
-        projectSettingsOverrides: { [projectId]: { worktreeIsolation: "default" } },
+        projectSettingsOverrides: { [projectId]: { worktreeIsolation: "optional" } },
       },
       projectId,
       null,
       file,
     );
-    expect(fromOverride.settings.worktreeIsolation).toBe("default");
+    expect(fromOverride.settings.worktreeIsolation).toBe("optional");
     expect(fromOverride.sources.worktreeIsolation).toBe("project");
-    expect(fromOverride.settings.defaultThreadEnvMode).toBe("worktree");
+    expect(fromOverride.settings.defaultThreadEnvMode).toBe("local");
 
     const fromEnvironment = resolveProjectSettings(
       { ...DEFAULT_SERVER_SETTINGS, worktreeIsolation: "optional" },
@@ -218,19 +218,24 @@ describe("resolveProjectSettings with a harpia.json", () => {
     expect(fromEnvironment.settings.defaultThreadEnvMode).toBe("local");
 
     const fromFile = resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, file);
-    expect(fromFile.settings.worktreeIsolation).toBe("required");
+    expect(fromFile.settings.worktreeIsolation).toBe("default");
     expect(fromFile.sources.worktreeIsolation).toBe("harpia.json");
     expect(fromFile.settings.defaultThreadEnvMode).toBe("worktree");
 
     const builtIn = resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, null);
-    expect(builtIn.settings.worktreeIsolation).toBe("optional");
+    expect(builtIn.settings.worktreeIsolation).toBe("required");
     expect(builtIn.sources.worktreeIsolation).toBe("environment");
+    expect(builtIn.settings.defaultThreadEnvMode).toBe("worktree");
   });
 });
 
 describe("resolveNewThreadEnvMode", () => {
   const worktreeEnvironment = resolveProjectSettings(
-    { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" },
+    {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultThreadEnvMode: "worktree",
+      worktreeIsolation: "optional",
+    },
     projectId,
     null,
     null,

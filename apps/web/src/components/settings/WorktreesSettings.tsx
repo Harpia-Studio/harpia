@@ -3,7 +3,7 @@ import { useGT } from "gt-react";
 
 import { AdvancedSettings } from "./AdvancedSettings";
 import { BranchNamingSettings } from "./BranchNamingSettings";
-import { WorktreeSubmodulesRow } from "./ProjectDefaultsSettings";
+import { WorktreeIsolationRow, WorktreeSubmodulesRow } from "./ProjectDefaultsSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -66,6 +66,7 @@ export function WorktreesSettingsPanel() {
         id="worktree-creation"
         title={gt({ context: "settings section about creating worktrees" })`Creation`}
       >
+        <WorktreeIsolationRow />
         {!isProjectScope && <WorktreesDirectoryRow />}
         <StartFromRemoteRow />
         <AdvancedSettings targetIds={[searchableSetting("worktree-submodules").id]}>

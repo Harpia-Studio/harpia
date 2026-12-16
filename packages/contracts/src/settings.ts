@@ -1748,7 +1748,7 @@ export const ServerSettings = Schema.Struct({
   environmentName: EnvironmentName.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Null inherits harpia.json, then local; omit it on the wire for older clients requiring a literal. */
   defaultThreadEnvMode: OmittedWhenNull(ThreadEnvMode),
-  /** Null inherits harpia.json, then optional; omit it on the wire for older clients. */
+  /** Null inherits harpia.json, then required; omit it on the wire for older clients. */
   worktreeIsolation: OmittedWhenNull(WorktreeIsolation),
   newWorktreesStartFromOrigin: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),

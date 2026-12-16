@@ -26,6 +26,7 @@ import {
   type PolicyGuardHookEntry,
   type PolicyGuardHookInput,
   type PolicyGuardHookKind,
+  type PolicyGuardHookRepoStatus,
   type PolicyGuardHookStatus,
   type PolicyIntegrityStatus,
   PolicyRule,
@@ -1149,89 +1150,177 @@ const make = Effect.gen(function* () {
     };
   };
 
+  const buildRepoHookStatus = (
+    name: string,
+    repoPath: string,
+    hooks: Record<PolicyGuardHookKind, PolicyGuardHookEntry>,
+    targetHooks: readonly PolicyGuardHookKind[],
+  ): PolicyGuardHookRepoStatus => {
+    const targetEntries = targetHooks.map((kind) => hooks[kind]);
+    const primaryKind = targetHooks.includes("pre-push") ? "pre-push" : targetHooks[0]!;
+    return {
+      name,
+      repoPath,
+      hookPath: hooks[primaryKind].hookPath,
+      installed: targetEntries.some((entry) => entry.installed),
+      managedByT3: targetEntries.every((entry) => entry.managedByT3),
+      upToDate: targetEntries.every((entry) => entry.upToDate),
+      hooks,
+    };
+  };
+
+  const buildMultiRootHookStatus = (
+    resolvedRepo: string,
+    repositories: ReadonlyArray<PolicyGuardHookRepoStatus>,
+  ): PolicyGuardHookStatus => ({
+    repoPath: resolvedRepo,
+    isGitRepo: true,
+    isMultiRoot: true,
+    hookPath: null,
+    installed: repositories.some((repo) => repo.installed),
+    managedByT3: repositories.every((repo) => repo.managedByT3),
+    upToDate: repositories.every((repo) => repo.upToDate),
+    repositories,
+  });
+
+  const discoverMultiRootGitRepos = Effect.fn("ProjectPolicyService.discoverMultiRootGitRepos")(
+    function* (resolvedRoot: string, explicitRepoPaths?: ReadonlyArray<string>) {
+      const candidatePaths = new Set<string>();
+      if (explicitRepoPaths) {
+        for (const rawPath of explicitRepoPaths) {
+          const trimmed = rawPath.trim();
+          if (trimmed.length > 0) {
+            candidatePaths.add(path.resolve(resolvedRoot, trimmed));
+          }
+        }
+      }
+
+      const entries = yield* fs
+        .readDirectory(resolvedRoot)
+        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+      for (const entry of entries) {
+        if (entry === ".git" || entry === "node_modules" || entry.startsWith(".")) {
+          continue;
+        }
+        const candidate = path.resolve(resolvedRoot, entry);
+        const stat = yield* fs.stat(candidate).pipe(Effect.orElseSucceed(() => null));
+        if (stat?.type === "Directory") {
+          candidatePaths.add(candidate);
+        }
+      }
+
+      const discovered: Array<{
+        readonly name: string;
+        readonly repoPath: string;
+        readonly hooksDir: string;
+      }> = [];
+      for (const candidate of candidatePaths) {
+        const hooksDir = yield* resolveGitHooksDir(candidate).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (hooksDir !== null) {
+          discovered.push({
+            name: path.basename(candidate),
+            repoPath: candidate,
+            hooksDir,
+          });
+        }
+      }
+      discovered.sort((left, right) => {
+        const byName = left.name.localeCompare(right.name);
+        return byName !== 0 ? byName : left.repoPath.localeCompare(right.repoPath);
+      });
+      return discovered;
+    },
+  );
+
   const checkGuardHook = Effect.fn("ProjectPolicyService.checkGuardHook")(function* (
     input: PolicyGuardHookInput,
   ) {
     const resolvedRepo = path.resolve(input.repoPath);
-    const hooksDir = yield* resolveGitHooksDir(resolvedRepo);
-    if (hooksDir === null) {
-      return {
-        repoPath: resolvedRepo,
-        isGitRepo: false,
-        hookPath: null,
-        installed: false,
-        managedByT3: false,
-        upToDate: false,
-      } satisfies PolicyGuardHookStatus;
-    }
     const targetHooks =
       input.hooks && input.hooks.length > 0
         ? Array.from(new Set(input.hooks))
         : ALL_GUARD_HOOK_KINDS;
-    const hooks = yield* inspectAllGuardHooks(hooksDir);
-    return buildHookStatus(resolvedRepo, hooks, targetHooks);
+    const hooksDir = yield* resolveGitHooksDir(resolvedRepo);
+    if (hooksDir !== null) {
+      const hooks = yield* inspectAllGuardHooks(hooksDir);
+      return buildHookStatus(resolvedRepo, hooks, targetHooks);
+    }
+
+    const childRepos = yield* discoverMultiRootGitRepos(resolvedRepo, input.repoPaths);
+    if (childRepos.length > 0) {
+      const repositories = yield* Effect.forEach(childRepos, (repo) =>
+        Effect.map(inspectAllGuardHooks(repo.hooksDir), (hooks) =>
+          buildRepoHookStatus(repo.name, repo.repoPath, hooks, targetHooks),
+        ),
+      );
+      return buildMultiRootHookStatus(resolvedRepo, repositories);
+    }
+
+    return {
+      repoPath: resolvedRepo,
+      isGitRepo: false,
+      hookPath: null,
+      installed: false,
+      managedByT3: false,
+      upToDate: false,
+    } satisfies PolicyGuardHookStatus;
   });
 
   const installGuardHook = Effect.fn("ProjectPolicyService.installGuardHook")(function* (
     input: PolicyGuardHookInput,
   ) {
     const resolvedRepo = path.resolve(input.repoPath);
-    const hooksDir = yield* resolveGitHooksDir(resolvedRepo);
-    if (hooksDir === null) {
-      return yield* new ProjectPolicyError({
-        code: "invalid_request",
-        detail: `"${resolvedRepo}" is not a Git repository.`,
-      });
-    }
     const targetHooks =
       input.hooks && input.hooks.length > 0
         ? Array.from(new Set(input.hooks))
         : ALL_GUARD_HOOK_KINDS;
 
-    const plannedWrites: Array<{
-      readonly kind: PolicyGuardHookKind;
-      readonly hookPath: string;
-      readonly content: string;
-    }> = [];
-    for (const kind of targetHooks) {
-      const hookPath = path.join(hooksDir, kind);
-      const exists = yield* fs.exists(hookPath).pipe(Effect.orElseSucceed(() => false));
-      const existingBytes = exists
-        ? yield* fs.readFile(hookPath).pipe(Effect.orElseSucceed(() => new Uint8Array()))
-        : null;
-      const rendered = buildInstalledHookContent({
-        kind,
-        hookPath,
-        existingBytes,
-        force: input.force === true,
-      });
-      if (!rendered.ok) {
-        return yield* new ProjectPolicyError({
-          code: "hook_conflict",
-          detail: rendered.detail,
+    const planWritesForRepo = Effect.fn("ProjectPolicyService.planWritesForRepo")(function* (
+      repoName: string | null,
+      repoHooksDir: string,
+    ) {
+      const planned: Array<{
+        readonly kind: PolicyGuardHookKind;
+        readonly hookPath: string;
+        readonly content: string;
+      }> = [];
+      for (const kind of targetHooks) {
+        const hookPath = path.join(repoHooksDir, kind);
+        const exists = yield* fs.exists(hookPath).pipe(Effect.orElseSucceed(() => false));
+        const existingBytes = exists
+          ? yield* fs.readFile(hookPath).pipe(Effect.orElseSucceed(() => new Uint8Array()))
+          : null;
+        const rendered = buildInstalledHookContent({
+          kind,
+          hookPath,
+          existingBytes,
+          force: input.force === true,
         });
+        if (!rendered.ok) {
+          return yield* new ProjectPolicyError({
+            code: "hook_conflict",
+            detail: repoName ? `[${repoName}] ${rendered.detail}` : rendered.detail,
+          });
+        }
+        planned.push({ kind, hookPath, content: rendered.content });
       }
-      plannedWrites.push({ kind, hookPath, content: rendered.content });
-    }
+      return planned;
+    });
 
-    yield* fs.makeDirectory(hooksDir, { recursive: true }).pipe(
-      Effect.tapError((cause) =>
-        Effect.logWarning("Failed to create git hooks directory", { hooksDir, cause }),
-      ),
-      Effect.mapError(
-        (cause) =>
-          new ProjectPolicyError({
-            code: "storage_error",
-            detail: `Unable to create hooks directory ${hooksDir}: ${cause.message}`,
-          }),
-      ),
-    );
-    for (const write of plannedWrites) {
-      yield* fs.writeFileString(write.hookPath, write.content).pipe(
+    const applyPlannedWrites = Effect.fn("ProjectPolicyService.applyPlannedWrites")(function* (
+      repoHooksDir: string,
+      plannedWrites: ReadonlyArray<{
+        readonly kind: PolicyGuardHookKind;
+        readonly hookPath: string;
+        readonly content: string;
+      }>,
+    ) {
+      yield* fs.makeDirectory(repoHooksDir, { recursive: true }).pipe(
         Effect.tapError((cause) =>
-          Effect.logWarning("Failed to write policy guard hook", {
-            hookPath: write.hookPath,
-            kind: write.kind,
+          Effect.logWarning("Failed to create git hooks directory", {
+            hooksDir: repoHooksDir,
             cause,
           }),
         ),
@@ -1239,12 +1328,68 @@ const make = Effect.gen(function* () {
           (cause) =>
             new ProjectPolicyError({
               code: "storage_error",
-              detail: `Unable to write ${write.kind} hook at ${write.hookPath}: ${cause.message}`,
+              detail: `Unable to create hooks directory ${repoHooksDir}: ${cause.message}`,
             }),
         ),
       );
-      yield* fs.chmod(write.hookPath, 0o755).pipe(Effect.ignore);
+      for (const write of plannedWrites) {
+        yield* fs.writeFileString(write.hookPath, write.content).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Failed to write policy guard hook", {
+              hookPath: write.hookPath,
+              kind: write.kind,
+              cause,
+            }),
+          ),
+          Effect.mapError(
+            (cause) =>
+              new ProjectPolicyError({
+                code: "storage_error",
+                detail: `Unable to write ${write.kind} hook at ${write.hookPath}: ${cause.message}`,
+              }),
+          ),
+        );
+        yield* fs.chmod(write.hookPath, 0o755).pipe(Effect.ignore);
+      }
+    });
+
+    const hooksDir = yield* resolveGitHooksDir(resolvedRepo);
+    if (hooksDir !== null) {
+      const plannedWrites = yield* planWritesForRepo(null, hooksDir);
+      yield* applyPlannedWrites(hooksDir, plannedWrites);
+      yield* sealedAudit.appendBestEffort({
+        domain: "policy",
+        actor: "user",
+        action: "policy.guard_hook.installed",
+        targetType: "git_hook",
+        targetName: resolvedRepo,
+        outcome: "allowed",
+        detail: `Installed ${targetHooks.join(", ")} guard hooks in ${hooksDir}`,
+      });
+
+      const hooks = yield* inspectAllGuardHooks(hooksDir);
+      return buildHookStatus(resolvedRepo, hooks, targetHooks);
     }
+
+    const childRepos = yield* discoverMultiRootGitRepos(resolvedRepo, input.repoPaths);
+    if (childRepos.length === 0) {
+      return yield* new ProjectPolicyError({
+        code: "invalid_request",
+        detail: `"${resolvedRepo}" is not a Git repository and contains no Git repositories.`,
+      });
+    }
+
+    // Preflight all child repositories before mutating any hook file on disk.
+    const plannedByRepo = yield* Effect.forEach(childRepos, (repo) =>
+      Effect.map(planWritesForRepo(repo.name, repo.hooksDir), (plannedWrites) => ({
+        repo,
+        plannedWrites,
+      })),
+    );
+    for (const { repo, plannedWrites } of plannedByRepo) {
+      yield* applyPlannedWrites(repo.hooksDir, plannedWrites);
+    }
+
     yield* sealedAudit.appendBestEffort({
       domain: "policy",
       actor: "user",
@@ -1252,11 +1397,15 @@ const make = Effect.gen(function* () {
       targetType: "git_hook",
       targetName: resolvedRepo,
       outcome: "allowed",
-      detail: `Installed ${targetHooks.join(", ")} guard hooks in ${hooksDir}`,
+      detail: `Installed ${targetHooks.join(", ")} guard hooks across ${childRepos.length} repositories in ${resolvedRepo}`,
     });
 
-    const hooks = yield* inspectAllGuardHooks(hooksDir);
-    return buildHookStatus(resolvedRepo, hooks, targetHooks);
+    const repositories = yield* Effect.forEach(childRepos, (repo) =>
+      Effect.map(inspectAllGuardHooks(repo.hooksDir), (hooks) =>
+        buildRepoHookStatus(repo.name, repo.repoPath, hooks, targetHooks),
+      ),
+    );
+    return buildMultiRootHookStatus(resolvedRepo, repositories);
   });
 
   return ProjectPolicyService.of({

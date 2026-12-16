@@ -100,7 +100,7 @@ export const HarpiaProjectFile = Schema.Struct({
   worktreeIsolation: Schema.optionalKey(
     WorktreeIsolation.annotate({
       description:
-        'Server-enforced worktree isolation policy for Git repositories in this project: "optional" (default) follows defaultThreadEnvMode, "default" starts new threads in worktrees unless local is chosen, and "required" enforces linked worktrees across launches, moves, and turns.',
+        'Server-enforced worktree isolation policy for Git repositories in this project: "required" (default) enforces linked worktrees across launches, moves, and turns, "default" starts new threads in worktrees unless local is chosen, and "optional" follows defaultThreadEnvMode.',
     }),
   ),
   worktreeSubmodules: Schema.optionalKey(
@@ -170,7 +170,7 @@ export type HarpiaProjectFile = typeof HarpiaProjectFile.Type;
 /** Keys must be nullable in ServerSettings so both environment and project overrides can inherit t3.json. */
 export const PROJECT_FILE_BACKED_SETTINGS = {
   defaultThreadEnvMode: { field: "defaultThreadEnvMode", builtIn: "local" },
-  worktreeIsolation: { field: "worktreeIsolation", builtIn: "optional" },
+  worktreeIsolation: { field: "worktreeIsolation", builtIn: "required" },
   worktreeSubmodules: { field: "worktreeSubmodules", builtIn: "recursive" },
 } as const satisfies {
   // providerInstances overrides individual fields, so it cannot use whole-setting file inheritance.

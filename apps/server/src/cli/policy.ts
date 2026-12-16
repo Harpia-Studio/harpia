@@ -5,6 +5,7 @@ import {
   PolicyActionKind,
   PolicyActor,
   PolicyApprovalId,
+  type PolicyGuardHookEntry,
   type PolicyGuardHookKind,
   type PolicyGuardHookStatus,
 } from "@harpia/contracts";
@@ -362,14 +363,14 @@ const denyCommand = Command.make("deny", {
   ),
 );
 
-const formatGuardHookStatus = (status: PolicyGuardHookStatus): string => {
-  if (!status.isGitRepo) {
-    return `${status.repoPath}: not a Git repository.`;
-  }
+const formatGuardHookEntries = (
+  hooks: Readonly<Record<PolicyGuardHookKind, PolicyGuardHookEntry>> | undefined,
+  indent: string,
+): ReadonlyArray<string> => {
   const hookOrder: readonly PolicyGuardHookKind[] = ["pre-push", "pre-commit", "post-merge"];
-  const lines = [`Repository: ${status.repoPath}`];
+  const lines: string[] = [];
   for (const kind of hookOrder) {
-    const entry = status.hooks?.[kind];
+    const entry = hooks?.[kind];
     if (!entry) continue;
     const state = entry.managedByT3
       ? entry.upToDate
@@ -378,9 +379,39 @@ const formatGuardHookStatus = (status: PolicyGuardHookStatus): string => {
       : entry.installed
         ? "custom hook present"
         : "not installed";
-    lines.push(`  ${kind}: ${state}${entry.hookPath ? ` (${entry.hookPath})` : ""}`);
+    lines.push(`${indent}${kind}: ${state}${entry.hookPath ? ` (${entry.hookPath})` : ""}`);
   }
-  return lines.join("\n");
+  return lines;
+};
+
+const formatGuardHookStatus = (status: PolicyGuardHookStatus): string => {
+  if (!status.isGitRepo) {
+    return `${status.repoPath}: not a Git repository.`;
+  }
+  if (status.isMultiRoot && status.repositories && status.repositories.length > 0) {
+    const activeCount = status.repositories.filter(
+      (repo) => repo.managedByT3 && repo.upToDate,
+    ).length;
+    const lines = [
+      `Multi-root workspace: ${status.repoPath} (${activeCount}/${status.repositories.length} active)`,
+    ];
+    for (const repo of status.repositories) {
+      const repoState =
+        repo.managedByT3 && repo.upToDate
+          ? "active"
+          : repo.managedByT3
+            ? "update available"
+            : repo.installed
+              ? "custom hook present"
+              : "not installed";
+      lines.push(`  ${repo.name} (${repo.repoPath}): ${repoState}`);
+      lines.push(...formatGuardHookEntries(repo.hooks, "    "));
+    }
+    return lines.join("\n");
+  }
+  return [`Repository: ${status.repoPath}`, ...formatGuardHookEntries(status.hooks, "  ")].join(
+    "\n",
+  );
 };
 
 const hookStatusCommand = Command.make("hook-status", {

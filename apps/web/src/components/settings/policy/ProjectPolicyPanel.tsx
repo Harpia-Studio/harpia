@@ -8,9 +8,12 @@ import type {
   PolicyRule,
   PolicyScope,
 } from "@harpia/contracts";
-import { T, useGT } from "gt-react";
+import { Link } from "@tanstack/react-router";
+import { part, plural, T, useGT } from "gt-react";
 import {
   CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   PlusIcon,
   RefreshCwIcon,
   ShieldAlertIcon,
@@ -73,39 +76,58 @@ function ProjectGuardHookRow({
   environmentId,
   projectTitle,
   workspaceRoot,
+  repoPaths,
   canEdit,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectTitle: string;
   readonly workspaceRoot: string;
+  readonly repoPaths?: ReadonlyArray<string>;
   readonly canEdit: boolean;
 }) {
   const gt = useGT();
   const statusQuery = useEnvironmentQuery(
     projectPolicyEnvironment.guardHookStatus({
       environmentId,
-      input: { repoPath: workspaceRoot },
+      input: {
+        repoPath: workspaceRoot,
+        ...(repoPaths ? { repoPaths } : {}),
+      },
     }),
   );
   const installHook = useAtomCommand(projectPolicyEnvironment.installGuardHook, {
     reportFailure: false,
   });
-  const [installing, setInstalling] = useState(false);
+  const [installingTarget, setInstallingTarget] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
 
   const status = statusQuery.data;
+  const repositories =
+    status?.isMultiRoot && status.repositories && status.repositories.length > 0
+      ? status.repositories
+      : null;
 
-  const handleInstall = (force: boolean) => {
-    setInstalling(true);
+  const handleInstall = (
+    targetRepoPath: string,
+    force: boolean,
+    includeTrackedRepoPaths: boolean,
+  ) => {
+    setInstallingTarget(targetRepoPath);
     void installHook({
       environmentId,
-      input: { repoPath: workspaceRoot, force },
+      input: {
+        repoPath: targetRepoPath,
+        ...(includeTrackedRepoPaths && repoPaths ? { repoPaths } : {}),
+        force,
+      },
     }).then((result) => {
-      setInstalling(false);
+      setInstallingTarget(null);
       if (result._tag === "Success") {
+        statusQuery.refresh();
         toastManager.add({
           type: "success",
           title: gt`Policy guard hooks installed`,
-          description: workspaceRoot,
+          description: targetRepoPath,
         });
       } else {
         toastManager.add({
@@ -116,6 +138,171 @@ function ProjectGuardHookRow({
       }
     });
   };
+
+  const renderHookBadges = (
+    entries: ReadonlyArray<{
+      readonly kind: PolicyGuardHookKind;
+      readonly entry: {
+        readonly installed: boolean;
+        readonly managedByT3: boolean;
+        readonly upToDate: boolean;
+      };
+    }>,
+  ) =>
+    entries.map(({ kind, entry }) => {
+      const variant: "secondary" | "success" | "warning" =
+        entry.managedByT3 && entry.upToDate
+          ? "success"
+          : entry.managedByT3 || entry.installed
+            ? "warning"
+            : "secondary";
+      const detail =
+        entry.managedByT3 && entry.upToDate
+          ? gt`active`
+          : entry.managedByT3
+            ? gt`update`
+            : entry.installed
+              ? gt`custom`
+              : gt`off`;
+      return (
+        <Badge key={kind} variant={variant}>
+          {`${kind}: ${detail}`}
+        </Badge>
+      );
+    });
+
+  if (repositories !== null) {
+    const activeCount = repositories.filter((repo) =>
+      GUARD_HOOK_KINDS.every((kind) => repo.hooks[kind].managedByT3 && repo.hooks[kind].upToDate),
+    ).length;
+    const anyRepoManaged = repositories.some((repo) =>
+      GUARD_HOOK_KINDS.some((kind) => repo.hooks[kind].managedByT3),
+    );
+    const anyRepoCustom = repositories.some((repo) =>
+      GUARD_HOOK_KINDS.some((kind) => repo.hooks[kind].installed && !repo.hooks[kind].managedByT3),
+    );
+    const allReposUpToDate = activeCount === repositories.length;
+
+    let multiRootLabel = gt`${{ active: activeCount }}/${{ total: repositories.length }} active`;
+    let multiRootVariant: "secondary" | "success" | "warning" = "secondary";
+    if (allReposUpToDate) {
+      multiRootVariant = "success";
+    } else if (activeCount > 0) {
+      multiRootVariant = "warning";
+    } else if (anyRepoManaged) {
+      multiRootLabel = gt`Update available`;
+      multiRootVariant = "warning";
+    } else if (anyRepoCustom) {
+      multiRootLabel = gt`Custom hook present`;
+      multiRootVariant = "warning";
+    }
+
+    return (
+      <SettingsRow
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            <span>{projectTitle}</span>
+            <Badge variant="outline">
+              {gt`Multi-root (${plural(
+                { count: repositories.length },
+                {
+                  one: part`${{ count: repositories.length }} repo`,
+                  other: part`${{ count: repositories.length }} repos`,
+                },
+              )})`}
+            </Badge>
+          </span>
+        }
+        description={workspaceRoot}
+        control={
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={multiRootVariant}>{multiRootLabel}</Badge>
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((current) => !current)}
+            >
+              {expanded ? (
+                <ChevronDownIcon className="size-3.5" />
+              ) : (
+                <ChevronRightIcon className="size-3.5" />
+              )}
+              {expanded ? <T>Hide repos</T> : <T>Show repos</T>}
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={!canEdit || installingTarget !== null || allReposUpToDate}
+              onClick={() => handleInstall(workspaceRoot, false, true)}
+            >
+              {anyRepoManaged ? <T>Update hooks</T> : <T>Install hooks</T>}
+            </Button>
+            {anyRepoCustom ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canEdit || installingTarget !== null}
+                onClick={() => handleInstall(workspaceRoot, true, true)}
+              >
+                <T>Replace hooks</T>
+              </Button>
+            ) : null}
+          </div>
+        }
+      >
+        {expanded ? (
+          <div className="mt-2 space-y-2 border-t border-border/60 pt-2.5 pb-2">
+            {repositories.map((repo) => {
+              const repoEntries = GUARD_HOOK_KINDS.map((kind) => ({
+                kind,
+                entry: repo.hooks[kind],
+              }));
+              const repoHasManaged = repoEntries.some(({ entry }) => entry.managedByT3);
+              const repoHasCustom = repoEntries.some(
+                ({ entry }) => entry.installed && !entry.managedByT3,
+              );
+              const repoAllUpToDate = repoEntries.every(
+                ({ entry }) => entry.managedByT3 && entry.upToDate,
+              );
+              return (
+                <div
+                  key={repo.repoPath}
+                  className="flex flex-col gap-2 rounded-lg bg-muted/30 px-3 py-2 @min-[32rem]/settings-row:flex-row @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:justify-between"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-medium text-foreground">{repo.name}</div>
+                    <div className="truncate text-xs text-muted-foreground">{repo.repoPath}</div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {renderHookBadges(repoEntries)}
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!canEdit || installingTarget !== null || repoAllUpToDate}
+                      onClick={() => handleInstall(repo.repoPath, false, false)}
+                    >
+                      {repoHasManaged ? <T>Update</T> : <T>Install</T>}
+                    </Button>
+                    {repoHasCustom ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={!canEdit || installingTarget !== null}
+                        onClick={() => handleInstall(repo.repoPath, true, false)}
+                      >
+                        <T>Replace</T>
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+      </SettingsRow>
+    );
+  }
 
   const hookEntries = status?.hooks
     ? GUARD_HOOK_KINDS.map((kind) => ({ kind, entry: status.hooks![kind] }))
@@ -159,27 +346,7 @@ function ProjectGuardHookRow({
       control={
         <div className="flex flex-wrap items-center gap-2">
           {hookEntries && status?.isGitRepo ? (
-            hookEntries.map(({ kind, entry }) => {
-              const variant: "secondary" | "success" | "warning" =
-                entry.managedByT3 && entry.upToDate
-                  ? "success"
-                  : entry.managedByT3 || entry.installed
-                    ? "warning"
-                    : "secondary";
-              const detail =
-                entry.managedByT3 && entry.upToDate
-                  ? gt`active`
-                  : entry.managedByT3
-                    ? gt`update`
-                    : entry.installed
-                      ? gt`custom`
-                      : gt`off`;
-              return (
-                <Badge key={kind} variant={variant}>
-                  {`${kind}: ${detail}`}
-                </Badge>
-              );
-            })
+            renderHookBadges(hookEntries)
           ) : (
             <Badge variant={statusVariant}>{statusLabel}</Badge>
           )}
@@ -188,8 +355,8 @@ function ProjectGuardHookRow({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={!canEdit || installing || allUpToDate}
-                onClick={() => handleInstall(false)}
+                disabled={!canEdit || installingTarget !== null || allUpToDate}
+                onClick={() => handleInstall(workspaceRoot, false, true)}
               >
                 {hasAnyManaged ? <T>Update hooks</T> : <T>Install hooks</T>}
               </Button>
@@ -197,8 +364,8 @@ function ProjectGuardHookRow({
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={!canEdit || installing}
-                  onClick={() => handleInstall(true)}
+                  disabled={!canEdit || installingTarget !== null}
+                  onClick={() => handleInstall(workspaceRoot, true, true)}
                 >
                   <T>Replace hooks</T>
                 </Button>
@@ -214,7 +381,9 @@ function ProjectGuardHookRow({
 export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const projects = useProjects().filter((project) => project.environmentId === environmentId);
+  const projects = useProjects().filter(
+    (project) => project.environmentId === environmentId && !project.isScratch,
+  );
 
   const hasEditPermission = useAtomValue(
     projectPolicyEnvironment.upsertRule.permissionAtom(environmentId),
@@ -737,17 +906,38 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
         {...searchableSetting("policy-hooks")}
         title={gt`Git guard hooks`}
         description={gt`Install Harpia-managed pre-push, pre-commit, and post-merge hooks to block unsafe pushes and primary-checkout agent commits, and sweep merged worktrees.`}
+        headerAction={
+          <Button
+            size="xs"
+            variant="outline"
+            render={
+              <Link
+                to="/settings/worktrees"
+                search={{ machine: environmentId }}
+                hash="storage-worktrees"
+              />
+            }
+          >
+            <T>Worktree cleanup settings</T>
+          </Button>
+        }
       >
         {projects.length > 0 ? (
-          projects.map((project) => (
-            <ProjectGuardHookRow
-              key={project.id}
-              environmentId={environmentId}
-              projectTitle={project.title}
-              workspaceRoot={project.workspaceRoot}
-              canEdit={canEdit}
-            />
-          ))
+          projects.map((project) => {
+            const trackedRepoPaths = project.trackedFolders?.map((folder) => folder.path);
+            return (
+              <ProjectGuardHookRow
+                key={project.id}
+                environmentId={environmentId}
+                projectTitle={project.title}
+                workspaceRoot={project.workspaceRoot}
+                {...(trackedRepoPaths && trackedRepoPaths.length > 0
+                  ? { repoPaths: trackedRepoPaths }
+                  : {})}
+                canEdit={canEdit}
+              />
+            );
+          })
         ) : (
           <SettingsRow
             title={gt`No projects registered`}

@@ -171,8 +171,20 @@ export const PolicyGuardHookEntry = Schema.Struct({
 });
 export type PolicyGuardHookEntry = typeof PolicyGuardHookEntry.Type;
 
+export const PolicyGuardHookRepoStatus = Schema.Struct({
+  name: Schema.String,
+  repoPath: Schema.String,
+  hookPath: Schema.NullOr(Schema.String),
+  installed: Schema.Boolean,
+  managedByT3: Schema.Boolean,
+  upToDate: Schema.Boolean,
+  hooks: Schema.Record(PolicyGuardHookKind, PolicyGuardHookEntry),
+});
+export type PolicyGuardHookRepoStatus = typeof PolicyGuardHookRepoStatus.Type;
+
 export const PolicyGuardHookInput = Schema.Struct({
   repoPath: TrimmedNonEmptyString,
+  repoPaths: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   force: Schema.optionalKey(Schema.Boolean),
   hooks: Schema.optionalKey(Schema.Array(PolicyGuardHookKind)),
 });
@@ -181,11 +193,13 @@ export type PolicyGuardHookInput = typeof PolicyGuardHookInput.Type;
 export const PolicyGuardHookStatus = Schema.Struct({
   repoPath: Schema.String,
   isGitRepo: Schema.Boolean,
+  isMultiRoot: Schema.optionalKey(Schema.Boolean),
   hookPath: Schema.NullOr(Schema.String),
   installed: Schema.Boolean,
   managedByT3: Schema.Boolean,
   upToDate: Schema.Boolean,
   hooks: Schema.optionalKey(Schema.Record(PolicyGuardHookKind, PolicyGuardHookEntry)),
+  repositories: Schema.optionalKey(Schema.Array(PolicyGuardHookRepoStatus)),
 });
 export type PolicyGuardHookStatus = typeof PolicyGuardHookStatus.Type;
 

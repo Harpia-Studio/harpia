@@ -62,14 +62,29 @@ export function createProjectPolicyEnvironmentAtoms<R, E>(
           registry.refresh(
             guardHookStatus({
               environmentId,
-              input: { repoPath: input.repoPath },
+              input: {
+                repoPath: input.repoPath,
+                ...(input.repoPaths !== undefined ? { repoPaths: input.repoPaths } : {}),
+              },
             }),
           );
+          if (input.repoPaths !== undefined) {
+            registry.refresh(
+              guardHookStatus({
+                environmentId,
+                input: { repoPath: input.repoPath },
+              }),
+            );
+          }
           if (input.hooks !== undefined) {
             registry.refresh(
               guardHookStatus({
                 environmentId,
-                input: { repoPath: input.repoPath, hooks: input.hooks },
+                input: {
+                  repoPath: input.repoPath,
+                  ...(input.repoPaths !== undefined ? { repoPaths: input.repoPaths } : {}),
+                  hooks: input.hooks,
+                },
               }),
             );
           }
