@@ -20,6 +20,8 @@ export interface IssueListPreferences {
   /** Projects left out of the list, so a project added later shows. */
   readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
+  /** Selected standalone tracker account (`"_primary"` for first account, or account id). */
+  readonly account?: string | undefined;
   readonly q?: string | undefined;
   /** `label`, `assignee` and `order` for the same reason: the pull-request page has `labels` and `sort`. */
   readonly label?: ReadonlyArray<string> | undefined;
@@ -58,6 +60,7 @@ export const IssueListPreferencesSchema = Schema.Struct({
     ),
   ),
   host: Schema.optional(BoundedPreference),
+  account: Schema.optional(BoundedPreference),
   q: Schema.optional(BoundedPreference),
   label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   assignee: Schema.optional(BoundedPreference),
@@ -77,12 +80,14 @@ export function issueListPreferences(search: {
   readonly status: IssueListState;
   readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
+  readonly account?: string | undefined;
   readonly q?: string | undefined;
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
   readonly order?: "created" | undefined;
 }): IssueListPreferences {
   const host = search.host ? boundIssueFilterText(search.host) : "";
+  const account = host && search.account ? boundIssueFilterText(search.account) : "";
   const q = search.q ? boundIssueFilterText(search.q) : "";
   const label = search.label
     ?.slice(0, LABELS_MAX)
@@ -96,6 +101,7 @@ export function issueListPreferences(search: {
       ? { hideProjects: search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS) }
       : {}),
     ...(host ? { host } : {}),
+    ...(account ? { account } : {}),
     ...(q ? { q } : {}),
     ...(label?.length ? { label } : {}),
     ...(assignee ? { assignee } : {}),

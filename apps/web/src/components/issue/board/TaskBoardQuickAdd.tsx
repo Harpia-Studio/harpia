@@ -9,6 +9,8 @@ import { TaskStageIcon, type TaskBoardStage } from "../TaskVisuals";
 export interface ScopedIssueScope {
   readonly environmentId: EnvironmentId;
   readonly scope: IssueScopeRef;
+  /** Optional workspace label (e.g. Linear org slug) shown when multiple workspaces are connected. */
+  readonly workspace?: string | undefined;
 }
 
 export function TaskBoardQuickAdd({
@@ -87,10 +89,12 @@ export function TaskBoardQuickAdd({
           >
             {scopes.map((item, idx) => (
               <option
-                key={`${item.environmentId}:${item.scope.host}:${item.scope.scope}`}
+                key={`${item.environmentId}:${item.scope.host ?? ""}:${item.scope.accountId ?? ""}:${item.scope.scope}`}
                 value={idx}
               >
-                {item.scope.tracker.toUpperCase()} · {item.scope.scope}
+                {item.workspace
+                  ? `${item.workspace} · ${item.scope.scope}`
+                  : `${item.scope.tracker.toUpperCase()} · ${item.scope.scope}`}
               </option>
             ))}
           </select>

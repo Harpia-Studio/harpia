@@ -29,6 +29,7 @@ import {
   ArrowDownUpIcon,
   AtSignIcon,
   CalendarArrowDownIcon,
+  ChevronDownIcon,
   CircleCheckIcon,
   ClockIcon,
   KanbanIcon,
@@ -91,7 +92,18 @@ import {
 import { m, type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
-import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
+import {
+  accountParamFor,
+  connectedTrackerWorkspaces,
+  decodeTrackerFilterValue,
+  encodeTrackerFilterValue,
+  issueFilterProjects,
+  issueListTargets,
+  issueProjectKeys,
+  multiAccountTrackerWorkspaces,
+  resolveAccountFilter,
+  type ConnectedTrackerWorkspace,
+} from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
@@ -111,7 +123,14 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
@@ -137,6 +156,7 @@ import { squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, refreshIssueLists, useIssueList } from "~/state/issues";
+import { useIssueTrackerConnections } from "~/state/issueTrackers";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
@@ -192,7 +212,9 @@ function getShortcutContext() {
 
 function hostOptionsFor(
   trackers: ReadonlyArray<IssueTrackerSummary>,
-  chosen: string | undefined,
+  workspaces: ReadonlyArray<ConnectedTrackerWorkspace>,
+  chosenHost: string | undefined,
+  chosenAccount: string | undefined,
   resolve: MessageResolver,
 ) {
   const hosts = new Map<string, IssueTrackerSummary>();
@@ -204,16 +226,39 @@ function hostOptionsFor(
     if (existing === undefined || (!existing.configured && tracker.configured))
       hosts.set(tracker.host, tracker);
   }
-  return [
+  const workspacesByHost = new Map<string, Array<ConnectedTrackerWorkspace>>();
+  for (const ws of workspaces) {
+    const key = ws.host.toLowerCase();
+    const list = workspacesByHost.get(key) ?? [];
+    list.push(ws);
+    workspacesByHost.set(key, list);
+  }
+
+  const options: Array<PullRequestFilterOption<string>> = [
     { value: "", label: resolve(msg({ context: "issue filter" })`All`), Icon: Plug2Icon },
-    // A remembered host no project is on any more stays listed, so the filter can be taken off.
-    ...(chosen !== undefined && !hosts.has(chosen)
-      ? [{ value: chosen, label: chosen, Icon: Plug2Icon }]
-      : []),
-    ...[...hosts.values()].map((tracker) => ({
+  ];
+  const emittedHosts = new Set<string>();
+
+  for (const tracker of hosts.values()) {
+    const hostKey = tracker.host.toLowerCase();
+    emittedHosts.add(hostKey);
+    const accounts = workspacesByHost.get(hostKey);
+    if (accounts !== undefined && accounts.length > 1) {
+      for (const ws of accounts) {
+        options.push({
+          value: encodeTrackerFilterValue(ws.host, ws.accountParam),
+          label: `${ws.displayName} · ${ws.label}`,
+          Icon: issueTrackerPresentation(ws.tracker).Icon,
+        });
+      }
+      continue;
+    }
+    const single = accounts?.[0];
+    options.push({
       value: tracker.host,
-      label:
-        hosts.size > 1 && issueTrackerPresentation(tracker.tracker).providerName === tracker.host
+      label: single?.workspace
+        ? `${single.displayName} · ${single.workspace}`
+        : hosts.size > 1 && issueTrackerPresentation(tracker.tracker).providerName === tracker.host
           ? tracker.host
           : `${issueTrackerPresentation(tracker.tracker).providerName} (${tracker.host})`,
       Icon: issueTrackerPresentation(tracker.tracker).Icon,
@@ -225,8 +270,31 @@ function hostOptionsFor(
                 ? resolve(msg("Unavailable"))
                 : issueTrackerDetailText(tracker.detail, resolve),
           }),
-    })),
-  ];
+    });
+  }
+
+  // Include multi-account standalone hosts even if no project is linked to them yet.
+  for (const [hostKey, accounts] of workspacesByHost) {
+    if (emittedHosts.has(hostKey) || accounts.length < 2) continue;
+    for (const ws of accounts) {
+      options.push({
+        value: encodeTrackerFilterValue(ws.host, ws.accountParam),
+        label: `${ws.displayName} · ${ws.label}`,
+        Icon: issueTrackerPresentation(ws.tracker).Icon,
+      });
+    }
+  }
+
+  const chosenValue = encodeTrackerFilterValue(chosenHost, chosenAccount);
+  if (chosenValue && !options.some((option) => option.value === chosenValue)) {
+    options.splice(1, 0, {
+      value: chosenValue,
+      label: chosenAccount ? `${chosenHost} (${chosenAccount})` : (chosenHost ?? chosenValue),
+      Icon: Plug2Icon,
+    });
+  }
+
+  return options;
 }
 
 const VIEW_MODE_STORAGE_KEY = "harpia:issues-view-mode";
@@ -292,12 +360,27 @@ export function IssuesPage() {
   );
   const hiddenProjects = issueProjectKeys(search.hideProjects);
 
+  const capableEnvironmentIds = capableEnvironments.map((e) => e.environmentId);
+  const trackerConnections = useIssueTrackerConnections(capableEnvironmentIds);
+  const workspaces = connectedTrackerWorkspaces(trackerConnections);
+  const switcherWorkspaces = multiAccountTrackerWorkspaces(workspaces);
+  const chosenAccountFilter = search.host ? resolveAccountFilter(search.account) : undefined;
+  const activeWorkspace =
+    search.host && search.account
+      ? (switcherWorkspaces.find(
+          (ws) =>
+            ws.host.toLowerCase() === search.host!.toLowerCase() &&
+            ws.accountParam === search.account,
+        ) ?? null)
+      : null;
+
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
   const listInput: IssueListInput = {
     state: viewMode === "board" ? "all" : search.status,
     involvement: search.who,
     limit: PAGE_SIZE,
     ...(search.host ? { host: search.host } : {}),
+    ...(chosenAccountFilter !== undefined ? { accountId: chosenAccountFilter } : {}),
     ...(debouncedQuery ? { query: debouncedQuery } : {}),
     ...(search.label?.length ? { labels: search.label } : {}),
     ...(search.assignee ? { assignee: search.assignee } : {}),
@@ -377,7 +460,7 @@ export function IssuesPage() {
   // would be, and each tracker's rows carry on from their own cursors.
   // The server names every tracker so the menu can switch hosts, but reads only the chosen one.
   const chosenHost = search.host?.toLowerCase();
-  // A server older than `excludeProjectIds` still answers for hidden projects.
+  // A server older than `excludeProjectIds` or `accountId` still answers for hidden projects/accounts.
   const shown =
     chosenHost || hiddenProjects.size > 0
       ? new Map(
@@ -389,7 +472,10 @@ export function IssuesPage() {
                 (entry) =>
                   !hiddenProjects.has(
                     pullRequestProjectKey({ environmentId, id: entry.projectId }),
-                  ),
+                  ) &&
+                  (chosenHost === undefined || entry.host.toLowerCase() === chosenHost) &&
+                  (chosenAccountFilter === undefined ||
+                    (entry.accountId ?? null) === chosenAccountFilter),
               ),
               errors: page.errors.filter(
                 (error) =>
@@ -403,7 +489,10 @@ export function IssuesPage() {
                   (scope) =>
                     !hiddenProjects.has(
                       pullRequestProjectKey({ environmentId, id: scope.projectId }),
-                    ),
+                    ) &&
+                    (chosenHost === undefined || scope.host?.toLowerCase() === chosenHost) &&
+                    (chosenAccountFilter === undefined ||
+                      (scope.accountId ?? null) === chosenAccountFilter),
                 ),
                 trackers: chosenHost
                   ? page.answer.trackers.filter(
@@ -423,17 +512,22 @@ export function IssuesPage() {
 
   const hostOptions = hostOptionsFor(
     [...held.values()].flatMap((page) => page.answer.trackers),
+    workspaces,
     search.host,
+    search.account,
     resolve,
   );
 
   const updateSearch = (patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined }) => {
     const merged = { ...search, ...patch };
+    const host = merged.host || undefined;
+    const account = host ? merged.account || undefined : undefined;
     const next: IssuesSearch = {
       who: merged.who ?? search.who,
       status: merged.status ?? search.status,
       ...(merged.hideProjects?.length ? { hideProjects: merged.hideProjects } : {}),
-      ...(merged.host ? { host: merged.host } : {}),
+      ...(host ? { host } : {}),
+      ...(account ? { account } : {}),
       q: merged.q || undefined,
       ...(merged.label?.length ? { label: merged.label } : {}),
       ...(merged.assignee ? { assignee: merged.assignee } : {}),
@@ -634,11 +728,26 @@ export function IssuesPage() {
     return () => document.removeEventListener("keydown", onRightPanelKeyDown);
   }, []);
 
+  const workspaceLabelByAccount = new Map(
+    workspaces.map(
+      (ws) =>
+        [`${ws.tracker}\u0000${ws.host.toLowerCase()}\u0000${ws.accountParam}`, ws.label] as const,
+    ),
+  );
   // Every writable scope the workspace has, for quick-add & create modal.
-  const writableScopes: ScopedIssueScope[] = filterScopes.map((item) => ({
-    environmentId: item.environmentId,
-    scope: item.input,
-  }));
+  const writableScopes: ScopedIssueScope[] = filterScopes.map((item) => {
+    const workspace =
+      switcherWorkspaces.length > 1 && item.input.host
+        ? workspaceLabelByAccount.get(
+            `${item.input.tracker}\u0000${item.input.host.toLowerCase()}\u0000${accountParamFor(item.input.accountId)}`,
+          )
+        : undefined;
+    return {
+      environmentId: item.environmentId,
+      scope: item.input,
+      ...(workspace ? { workspace } : {}),
+    };
+  });
 
   const boardItems: BoardIssueItem[] = groups.flatMap((group) =>
     group.rows
@@ -791,12 +900,44 @@ export function IssuesPage() {
 
   const showTracker = groups.length > 1;
   const noneAnswered = list.answers.length === 0;
+  const activeWorkspaceHasNoProjects =
+    activeWorkspace !== null && activeWorkspace.linkedProjectCount === 0;
 
   const listBody: ReactNode = !issuesSupported ? (
     <PullRequestsUnavailableState
       title={gt`Issues unavailable`}
       error={gt`Update this environment's Harpia server to browse issues.`}
     />
+  ) : activeWorkspaceHasNoProjects ? (
+    <Empty>
+      <EmptyMedia variant="icon">
+        <IssueGlyph.issue />
+      </EmptyMedia>
+      <EmptyHeader>
+        <EmptyTitle>{gt`No projects linked to ${{ workspace: activeWorkspace.label }}`}</EmptyTitle>
+        <EmptyDescription>
+          <T>Link a project to this workspace in Settings to browse its issues here.</T>
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button
+            variant="default"
+            onClick={() =>
+              void navigate({ to: "/settings/source-control", hash: "issue-trackers" })
+            }
+          >
+            <T>Open Settings</T>
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => updateSearch({ host: undefined, account: undefined })}
+          >
+            <T>Show all workspaces</T>
+          </Button>
+        </div>
+      </EmptyContent>
+    </Empty>
   ) : noneAnswered && list.isPending ? (
     <PullRequestListGhost />
   ) : noneAnswered && list.error ? (
@@ -858,9 +999,12 @@ export function IssuesPage() {
               <presentation.Icon aria-hidden className="size-3.5 shrink-0" />
               <span className="shrink-0">{presentation.providerName}</span>
               <span className="min-w-0 truncate font-normal">
-                {presentation.providerName.toLowerCase() !== group.tracker.host
-                  ? `· ${group.tracker.host} `
-                  : null}
+                {activeWorkspace &&
+                activeWorkspace.host.toLowerCase() === group.tracker.host.toLowerCase()
+                  ? `· ${activeWorkspace.label} `
+                  : presentation.providerName.toLowerCase() !== group.tracker.host
+                    ? `· ${group.tracker.host} `
+                    : null}
                 ·{" "}
                 {gt`${plural(
                   { count: group.tracker.projectCount },
@@ -964,6 +1108,81 @@ export function IssuesPage() {
                 </h1>
               </WorkspaceBreadcrumbItem>
             </WorkspaceBreadcrumb>
+            {switcherWorkspaces.length > 1 ? (
+              <div className="flex items-center gap-1.5 [-webkit-app-region:no-drag]">
+                <Separator orientation="vertical" className="mx-1 h-4" />
+                <Menu>
+                  <MenuTrigger
+                    aria-label={gt`Switch workspace`}
+                    render={
+                      <Button
+                        size="xs"
+                        variant={activeWorkspace ? "secondary" : "outline"}
+                        className="max-w-56"
+                      />
+                    }
+                  >
+                    <WorkspaceTrackerIcon
+                      tracker={(activeWorkspace ?? switcherWorkspaces[0]!).tracker}
+                    />
+                    <span className="truncate font-medium">
+                      {activeWorkspace ? activeWorkspace.label : gt`All workspaces`}
+                    </span>
+                    <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />
+                  </MenuTrigger>
+                  <MenuPopup align="start">
+                    <MenuRadioGroup
+                      value={
+                        activeWorkspace
+                          ? encodeTrackerFilterValue(
+                              activeWorkspace.host,
+                              activeWorkspace.accountParam,
+                            )
+                          : ""
+                      }
+                      onValueChange={(value) => {
+                        const decoded = decodeTrackerFilterValue(value);
+                        updateSearch({ host: decoded.host, account: decoded.account });
+                      }}
+                    >
+                      <MenuRadioItem value="">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <LayersIcon
+                            aria-hidden
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                          />
+                          <span className="truncate">
+                            <T>All workspaces</T>
+                          </span>
+                        </span>
+                      </MenuRadioItem>
+                      <MenuSeparator />
+                      {switcherWorkspaces.map((ws) => {
+                        const value = encodeTrackerFilterValue(ws.host, ws.accountParam);
+                        return (
+                          <MenuRadioItem key={value} value={value}>
+                            <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                              <span className="flex min-w-0 items-center gap-2">
+                                <WorkspaceTrackerIcon tracker={ws.tracker} />
+                                <span className="truncate font-medium">{ws.label}</span>
+                              </span>
+                              {ws.account ? (
+                                <>
+                                  {" "}
+                                  <span className="shrink-0 text-xs text-muted-foreground">
+                                    {ws.account}
+                                  </span>
+                                </>
+                              ) : null}
+                            </span>
+                          </MenuRadioItem>
+                        );
+                      })}
+                    </MenuRadioGroup>
+                  </MenuPopup>
+                </Menu>
+              </div>
+            ) : null}
             <div className="min-w-0 flex-1" />
             <div
               className="flex items-center gap-1 [-webkit-app-region:no-drag]"
@@ -1201,6 +1420,7 @@ export function IssuesPage() {
                       status: view.status,
                       hideProjects: view.hideProjects,
                       host: view.host,
+                      account: view.account,
                       q: view.q,
                       label: view.label,
                       assignee: view.assignee,
@@ -1211,9 +1431,12 @@ export function IssuesPage() {
                 {hostOptions.length > 1 ? (
                   <FilterMenu
                     label={gt`Filter by tracker`}
-                    value={search.host ?? ""}
+                    value={encodeTrackerFilterValue(search.host, search.account)}
                     options={hostOptions}
-                    onChange={(host) => updateSearch({ host: host || undefined })}
+                    onChange={(value) => {
+                      const next = decodeTrackerFilterValue(value);
+                      updateSearch({ host: next.host, account: next.account });
+                    }}
                   />
                 ) : null}
 
@@ -1287,6 +1510,7 @@ export function IssuesPage() {
               {viewMode === "board" &&
               issuesSupported &&
               !everyProjectHidden &&
+              !activeWorkspaceHasNoProjects &&
               groups.length > 0 ? (
                 <TaskBoard
                   items={boardItems}
@@ -1440,6 +1664,11 @@ export function IssuesPage() {
       </div>
     </SidebarInset>
   );
+}
+
+function WorkspaceTrackerIcon({ tracker }: { readonly tracker: IssueTrackerKind }) {
+  const { Icon } = issueTrackerPresentation(tracker);
+  return <Icon aria-hidden className="size-3.5 shrink-0" />;
 }
 
 function FilterMenu<Value extends string>({

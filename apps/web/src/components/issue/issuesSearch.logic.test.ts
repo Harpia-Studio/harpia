@@ -1,7 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId } from "@harpia/contracts";
+import {
+  EnvironmentId,
+  IssueTrackerAccountId,
+  IssueTrackerKind,
+  ProjectId,
+  type IssueTrackerConnection,
+  type IssueTrackerConnectionList,
+} from "@harpia/contracts";
 
-import { issueListTargets } from "./issuesSearch.logic";
+import {
+  PRIMARY_TRACKER_ACCOUNT,
+  connectedTrackerWorkspaces,
+  decodeTrackerFilterValue,
+  encodeTrackerFilterValue,
+  issueListTargets,
+  issuesSearchFromUrl,
+  multiAccountTrackerWorkspaces,
+  resolveAccountFilter,
+} from "./issuesSearch.logic";
 
 describe("issueListTargets", () => {
   it("leaves hidden projects out and skips an environment with every project hidden", () => {
@@ -30,5 +46,64 @@ describe("issueListTargets", () => {
       { environmentId: laptop, input },
       { environmentId: vps, input },
     ]);
+  });
+});
+
+describe("multi-workspace Linear switcher helpers", () => {
+  const envId = EnvironmentId.make("env-1");
+  const linear = IssueTrackerKind.make("linear");
+  const secondId = IssueTrackerAccountId.make("second-ws");
+  const baseTracker: Omit<IssueTrackerConnection, "accountId" | "workspace" | "account"> = {
+    tracker: linear,
+    displayName: "Linear",
+    host: "linear.app",
+    scopeNoun: "team",
+    credential: { label: "Personal API key", helpUrl: null },
+    connected: true,
+    detail: null,
+    scopes: [],
+  };
+
+  it("extracts connected multi-account Linear workspaces with linked project counts", () => {
+    const list: IssueTrackerConnectionList = {
+      trackers: [{ ...baseTracker, workspace: "bidchex", account: "jpster" }],
+      accounts: [{ ...baseTracker, accountId: secondId, workspace: "harpia-ade", account: "joao" }],
+      bindings: { [ProjectId.make("p1")]: { tracker: linear, scope: "BID" } },
+      accountBindings: {
+        [ProjectId.make("p2")]: { tracker: linear, accountId: secondId, scope: "HAR" },
+      },
+    };
+    const all = connectedTrackerWorkspaces([[envId, list]]);
+    const multi = multiAccountTrackerWorkspaces(all);
+    expect(multi).toEqual([
+      expect.objectContaining({
+        label: "bidchex",
+        account: "jpster",
+        accountParam: PRIMARY_TRACKER_ACCOUNT,
+        linkedProjectCount: 1,
+      }),
+      expect.objectContaining({
+        label: "harpia-ade",
+        account: "joao",
+        accountParam: "second-ws",
+        linkedProjectCount: 1,
+      }),
+    ]);
+  });
+
+  it("round-trips host + account filter values and resolves wire accountId", () => {
+    const primaryVal = encodeTrackerFilterValue("linear.app", PRIMARY_TRACKER_ACCOUNT);
+    expect(decodeTrackerFilterValue(primaryVal)).toEqual({
+      host: "linear.app",
+      account: PRIMARY_TRACKER_ACCOUNT,
+    });
+    expect(resolveAccountFilter(PRIMARY_TRACKER_ACCOUNT)).toBeNull();
+    expect(resolveAccountFilter("second-ws")).toBe("second-ws");
+    expect(resolveAccountFilter(undefined)).toBeUndefined();
+    expect(issuesSearchFromUrl({ host: "linear.app", account: "second-ws" })).toMatchObject({
+      host: "linear.app",
+      account: "second-ws",
+    });
+    expect(issuesSearchFromUrl({ account: "second-ws" }).account).toBeUndefined();
   });
 });

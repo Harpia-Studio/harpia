@@ -463,12 +463,14 @@ const make = Effect.gen(function* () {
       excludeProjectIds: input.excludeProjectIds,
     });
     const host = input.host?.trim().toLowerCase();
+    const hasAccountFilter = input.accountId !== undefined;
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
     // Worktrees of one repository are separate projects, and every repository of an Azure
     // DevOps project shares its work items; read each scope once.
     const scopes = new Map<string, SupportedProject>();
     for (const project of supported) {
       if (host !== undefined && project.host !== host) continue;
+      if (hasAccountFilter && project.accountId !== input.accountId) continue;
       const key = listCursorKey(project);
       if (!scopes.has(key)) scopes.set(key, project);
     }
@@ -587,6 +589,7 @@ const make = Effect.gen(function* () {
               scope: project.scope,
               projectId: project.project.id,
               projectTitle: project.project.title,
+              ...(project.accountId === null ? {} : { accountId: project.accountId }),
             });
           }
           if (page.success.nextCursor !== null) nextCursors[key] = page.success.nextCursor;
@@ -632,6 +635,7 @@ const make = Effect.gen(function* () {
         tracker: project.tracker,
         host: project.host,
         scope: project.scope,
+        ...(project.accountId === null ? {} : { accountId: project.accountId }),
       })),
     };
   });

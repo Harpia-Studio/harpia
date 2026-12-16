@@ -103,7 +103,9 @@ export function TaskCreateModal({
               </span>
               {chosen ? (
                 <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-foreground">
-                  {chosen.scope.tracker.toUpperCase()} · {chosen.scope.scope}
+                  {chosen.workspace
+                    ? `${chosen.workspace} · ${chosen.scope.scope}`
+                    : `${chosen.scope.tracker.toUpperCase()} · ${chosen.scope.scope}`}
                 </span>
               ) : null}
             </div>
@@ -153,10 +155,12 @@ export function TaskCreateModal({
                     >
                       {scopes.map((item, idx) => (
                         <option
-                          key={`${item.environmentId}:${item.scope.host}:${item.scope.scope}`}
+                          key={`${item.environmentId}:${item.scope.host ?? ""}:${item.scope.accountId ?? ""}:${item.scope.scope}`}
                           value={idx}
                         >
-                          {item.scope.tracker.toUpperCase()} · {item.scope.scope}
+                          {item.workspace
+                            ? `${item.workspace} · ${item.scope.scope}`
+                            : `${item.scope.tracker.toUpperCase()} · ${item.scope.scope}`}
                         </option>
                       ))}
                     </select>
