@@ -92,6 +92,7 @@ import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentArtifactCard } from "./AgentArtifactCard.tsx";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
+import { VaultSsoNoticeCard } from "./VaultSsoChallengeCard.tsx";
 import { AgentSwarmCard } from "./AgentSwarmCard.tsx";
 import { AgentWorkflowCard } from "./AgentWorkflowCard.tsx";
 import {
@@ -1369,6 +1370,18 @@ const WorkRow = memo(function WorkRow(props: {
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
+  if (item.type === "system_notice" && item.vaultSsoChallenge !== undefined) {
+    return (
+      <View layout={{ paddingTop: 4, paddingBottom: 8 }}>
+        <VaultSsoNoticeCard
+          environmentId={threadRef.environmentId}
+          threadId={item.threadId}
+          noticeChallenge={item.vaultSsoChallenge}
+          startedAt={item.startedAt}
+        />
+      </View>
+    );
+  }
   const tool = resolveWorkEntryToolPresentation(row.workEntry);
   // apps/mobile's thread-read row: named after the thread it read, with an arrow that opens it.
   const readTarget = threadReadTarget(item, threadRef.environmentId);

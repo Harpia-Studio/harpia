@@ -1,11 +1,12 @@
 // oxlint-disable harpia/no-untranslated-copy -- CLI provider preset names are proper product brands (AWS, GitHub, Stripe, etc.).
-import type { VaultCliProvider } from "@harpia/contracts";
+import type { VaultCliProvider, VaultCliSsoConfig } from "@harpia/contracts";
 
 export interface VaultCliPresetInfo {
   readonly provider: VaultCliProvider;
   readonly label: string;
   readonly binary: string;
   readonly suggestedEnvVars: ReadonlyArray<string>;
+  readonly defaultSso?: VaultCliSsoConfig;
 }
 
 export const VAULT_CLI_PRESETS: ReadonlyArray<VaultCliPresetInfo> = [
@@ -14,18 +15,36 @@ export const VAULT_CLI_PRESETS: ReadonlyArray<VaultCliPresetInfo> = [
     label: "AWS CLI",
     binary: "aws",
     suggestedEnvVars: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_DEFAULT_REGION"],
+    defaultSso: {
+      authMode: "sso_device_flow",
+      loginArgs: ["sso", "login", "--no-browser"],
+      idpAdapter: "aws_sso",
+      allowedAuthOrigins: ["https://device.sso.us-east-1.amazonaws.com"],
+    },
   },
   {
     provider: "gh",
     label: "GitHub CLI",
     binary: "gh",
     suggestedEnvVars: ["GH_TOKEN"],
+    defaultSso: {
+      authMode: "sso_device_flow",
+      loginArgs: ["auth", "login"],
+      idpAdapter: "github",
+      allowedAuthOrigins: ["https://github.com"],
+    },
   },
   {
     provider: "gcloud",
     label: "Google Cloud CLI",
     binary: "gcloud",
     suggestedEnvVars: ["GOOGLE_APPLICATION_CREDENTIALS", "CLOUDSDK_CORE_PROJECT"],
+    defaultSso: {
+      authMode: "sso_device_flow",
+      loginArgs: ["auth", "login", "--no-launch-browser"],
+      idpAdapter: "google",
+      allowedAuthOrigins: ["https://accounts.google.com"],
+    },
   },
   {
     provider: "sentry",
@@ -110,4 +129,35 @@ export function formatKeyValueLines(record: Readonly<Record<string, string>>): s
   return Object.entries(record)
     .map(([key, val]) => `${key}=${val}`)
     .join("\n");
+}
+
+export function parseOriginLines(raw: string): Array<string> {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+export function findInvalidHttpsOrigin(origins: ReadonlyArray<string>): string | null {
+  for (const origin of origins) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol !== "https:") return origin;
+    } catch {
+      return origin;
+    }
+  }
+  return null;
+}
+
+export function parseArgTokens(raw: string): Array<string> {
+  return raw
+    .split(/\s+/)
+    .map((token) => token.trim())
+    .filter((token) => token.length > 0);
+}
+
+export function truncateCredentialId(id: string): string {
+  if (id.length <= 20) return id;
+  return `${id.slice(0, 10)}...${id.slice(-6)}`;
 }

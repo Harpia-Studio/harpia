@@ -660,12 +660,15 @@ import {
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 import {
+  VaultCancelPasskeyRegistrationInput,
   VaultCheckShieldPathInput,
   VaultCheckShieldPathResult,
   VaultCreateGrantInput,
   VaultDeleteApiKeyInput,
   VaultDeleteCliProfileInput,
+  VaultDeletePasskeyInput,
   VaultDeleteSecretInput,
+  VaultDeleteWebCredentialInput,
   VaultExecuteHttpInput,
   VaultExecuteHttpResult,
   VaultExecuteSudoInput,
@@ -677,9 +680,13 @@ import {
   VaultListAuditInput,
   VaultListAuditResult,
   VaultOperationError,
+  VaultPasskeyMetadata,
+  VaultPasskeyRegistrationSession,
+  VaultRespondSsoChallengeInput,
   VaultRevealSecretInput,
   VaultRevealSecretResult,
   VaultRevokeGrantInput,
+  VaultRevokePasskeyInput,
   VaultRotateKeyInput,
   VaultRotateKeyResult,
   VaultRunCliInput,
@@ -688,12 +695,19 @@ import {
   VaultSetSudoPasswordInput,
   VaultShieldConfig,
   VaultSnapshot,
+  VaultSsoChallenge,
+  VaultSsoChallengeStreamEvent,
+  VaultStartCliSsoLoginInput,
+  VaultStartPasskeyRegistrationInput,
+  VaultSubscribeSsoChallengesInput,
   VaultSudoConfig,
   VaultUpdateShieldConfigInput,
   VaultUpdateSudoConfigInput,
   VaultUpsertApiKeyInput,
   VaultUpsertCliProfileInput,
   VaultUpsertSecretInput,
+  VaultUpsertWebCredentialInput,
+  VaultWebCredentialMetadata,
   VaultSecretMetadata,
   VaultApiKeyMetadata,
   VaultCliProfileMetadata,
@@ -883,6 +897,15 @@ export const WS_METHODS = {
   vaultRevokeGrant: "vault.revokeGrant",
   vaultListAudit: "vault.listAudit",
   vaultRotateKey: "vault.rotateKey",
+  vaultUpsertWebCredential: "vault.upsertWebCredential",
+  vaultDeleteWebCredential: "vault.deleteWebCredential",
+  vaultStartPasskeyRegistration: "vault.startPasskeyRegistration",
+  vaultCancelPasskeyRegistration: "vault.cancelPasskeyRegistration",
+  vaultRevokePasskey: "vault.revokePasskey",
+  vaultDeletePasskey: "vault.deletePasskey",
+  vaultSubscribeSsoChallenges: "vault.subscribeSsoChallenges",
+  vaultRespondSsoChallenge: "vault.respondSsoChallenge",
+  vaultStartCliSsoLogin: "vault.startCliSsoLogin",
   securityGetAuditLog: "security.getAuditLog",
   securityVerifyAuditLog: "security.verifyAuditLog",
   securityExportAuditLog: "security.exportAuditLog",
@@ -1688,6 +1711,61 @@ const WsVaultListAuditRpc = Rpc.make(WS_METHODS.vaultListAudit, {
 const WsVaultRotateKeyRpc = Rpc.make(WS_METHODS.vaultRotateKey, {
   payload: VaultRotateKeyInput,
   success: VaultRotateKeyResult,
+  error: VaultRpcError,
+});
+
+const WsVaultUpsertWebCredentialRpc = Rpc.make(WS_METHODS.vaultUpsertWebCredential, {
+  payload: VaultUpsertWebCredentialInput,
+  success: VaultWebCredentialMetadata,
+  error: VaultRpcError,
+});
+
+const WsVaultDeleteWebCredentialRpc = Rpc.make(WS_METHODS.vaultDeleteWebCredential, {
+  payload: VaultDeleteWebCredentialInput,
+  success: Schema.Struct({ deleted: Schema.Boolean }),
+  error: VaultRpcError,
+});
+
+const WsVaultStartPasskeyRegistrationRpc = Rpc.make(WS_METHODS.vaultStartPasskeyRegistration, {
+  payload: VaultStartPasskeyRegistrationInput,
+  success: VaultPasskeyRegistrationSession,
+  error: VaultRpcError,
+});
+
+const WsVaultCancelPasskeyRegistrationRpc = Rpc.make(WS_METHODS.vaultCancelPasskeyRegistration, {
+  payload: VaultCancelPasskeyRegistrationInput,
+  success: VaultPasskeyRegistrationSession,
+  error: VaultRpcError,
+});
+
+const WsVaultRevokePasskeyRpc = Rpc.make(WS_METHODS.vaultRevokePasskey, {
+  payload: VaultRevokePasskeyInput,
+  success: VaultPasskeyMetadata,
+  error: VaultRpcError,
+});
+
+const WsVaultDeletePasskeyRpc = Rpc.make(WS_METHODS.vaultDeletePasskey, {
+  payload: VaultDeletePasskeyInput,
+  success: Schema.Struct({ deleted: Schema.Boolean }),
+  error: VaultRpcError,
+});
+
+const WsVaultSubscribeSsoChallengesRpc = Rpc.make(WS_METHODS.vaultSubscribeSsoChallenges, {
+  payload: VaultSubscribeSsoChallengesInput,
+  success: VaultSsoChallengeStreamEvent,
+  error: VaultRpcError,
+  stream: true,
+});
+
+const WsVaultRespondSsoChallengeRpc = Rpc.make(WS_METHODS.vaultRespondSsoChallenge, {
+  payload: VaultRespondSsoChallengeInput,
+  success: VaultSsoChallenge,
+  error: VaultRpcError,
+});
+
+const WsVaultStartCliSsoLoginRpc = Rpc.make(WS_METHODS.vaultStartCliSsoLogin, {
+  payload: VaultStartCliSsoLoginInput,
+  success: VaultSsoChallenge,
   error: VaultRpcError,
 });
 
@@ -3774,6 +3852,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsVaultRevokeGrantRpc,
   WsVaultListAuditRpc,
   WsVaultRotateKeyRpc,
+  WsVaultUpsertWebCredentialRpc,
+  WsVaultDeleteWebCredentialRpc,
+  WsVaultStartPasskeyRegistrationRpc,
+  WsVaultCancelPasskeyRegistrationRpc,
+  WsVaultRevokePasskeyRpc,
+  WsVaultDeletePasskeyRpc,
+  WsVaultSubscribeSsoChallengesRpc,
+  WsVaultRespondSsoChallengeRpc,
+  WsVaultStartCliSsoLoginRpc,
   WsSecurityGetAuditLogRpc,
   WsSecurityVerifyAuditLogRpc,
   WsSecurityExportAuditLogRpc,

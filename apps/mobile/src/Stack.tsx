@@ -111,6 +111,9 @@ import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppea
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
+import { VaultSsoSettingsScreen } from "./features/settings/VaultSsoSettingsScreen";
+import { VaultSsoGlobalBanner } from "./components/VaultSsoGlobalBanner";
+import type { EnvironmentId, ThreadId } from "@harpia/contracts";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
@@ -192,6 +195,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
+  SettingsVaultSso: msg("Vault CLI & Passkeys"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
@@ -307,6 +311,11 @@ const SETTINGS_SCREENS = {
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,
     linking: "settings/provider-accounts",
+    options: settingsPage(),
+  }),
+  SettingsVaultSso: createNativeStackScreen({
+    screen: VaultSsoSettingsScreen,
+    linking: "settings/vault-sso",
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({
@@ -521,6 +530,19 @@ function RootStackLayout(props: {
   const routeDraftId = Array.isArray(draftParams?.draftId)
     ? draftParams.draftId[0]
     : draftParams?.draftId;
+  const activeRoute = props.state.routes[props.state.index];
+  const activeThreadParams =
+    activeRoute?.name === "Thread"
+      ? (activeRoute.params as { environmentId?: unknown; threadId?: unknown } | undefined)
+      : undefined;
+  const openVaultSsoThread =
+    typeof activeThreadParams?.environmentId === "string" &&
+    typeof activeThreadParams?.threadId === "string"
+      ? {
+          environmentId: activeThreadParams.environmentId as EnvironmentId,
+          threadId: activeThreadParams.threadId as ThreadId,
+        }
+      : null;
 
   return (
     <NewTaskFlowProvider
@@ -539,6 +561,7 @@ function RootStackLayout(props: {
                 workspaceRouteName={workspaceLocation.routeName}
               >
                 {props.children}
+                <VaultSsoGlobalBanner openThread={openVaultSsoThread} />
                 <HardwareKeyboardCommandOverlay />
               </AdaptiveWorkspaceLayout>
             </AndroidWorkspaceTabsProvider>

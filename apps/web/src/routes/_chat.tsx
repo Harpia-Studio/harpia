@@ -3,6 +3,7 @@ import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { CollabRealtimeCoordinator } from "../components/collab/CollabRealtimeCoordinator";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+import { VaultSsoGlobalBanner } from "../components/VaultSsoGlobalBanner";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
@@ -27,6 +28,7 @@ function ChatRouteLayout() {
       )}
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
+      <VaultSsoGlobalBanner shownTarget={shownTarget} modalOpen={modalOpen} />
       <CollabRealtimeCoordinator />
     </>
   );

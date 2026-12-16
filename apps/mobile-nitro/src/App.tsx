@@ -10,6 +10,7 @@ import {
 } from "nitro-ui-navigation";
 
 import pullRequestIcon from "./assets/pull-request.png";
+import { VaultSsoGlobalBanner } from "./components/VaultSsoGlobalBanner.tsx";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
@@ -182,6 +183,7 @@ export function App() {
         </RootStack.Navigator>
       </NavigationContainer>
       <WelcomeCoordinator />
+      <VaultSsoGlobalBanner />
       <GlobalVoiceInputControl />
       <HardwareKeyboardCommandProvider />
     </RegistryContext.Provider>

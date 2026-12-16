@@ -253,7 +253,9 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import { VaultOperationError } from "@harpia/contracts";
 import { SealedAuditService } from "./security/SealedAuditService.ts";
+import * as VaultPasskeyEnrollment from "./vault/VaultPasskeyEnrollment.ts";
 import * as VaultService from "./vault/VaultService.ts";
+import * as VaultSsoBroker from "./vault/VaultSsoBroker.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@harpia/provider-acp-registry/server/AcpRegistrySupport";
@@ -2380,6 +2382,10 @@ export const layerWsRpc = (
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const optionalVaultService = yield* Effect.serviceOption(VaultService.VaultService);
+      const optionalVaultSsoBroker = yield* Effect.serviceOption(VaultSsoBroker.VaultSsoBroker);
+      const optionalVaultPasskeyEnrollment = yield* Effect.serviceOption(
+        VaultPasskeyEnrollment.VaultPasskeyEnrollment,
+      );
       const optionalSealedAudit = yield* Effect.serviceOption(SealedAuditService);
       const optionalTelemetryQuery = yield* Effect.serviceOption(
         TelemetryQueryService.TelemetryQueryService,
@@ -2501,6 +2507,32 @@ export const layerWsRpc = (
               new VaultOperationError({
                 code: "crypto_error",
                 detail: "Harpia Vault service is not initialized on this server.",
+              }),
+            );
+      const withVaultSsoBroker = <A>(
+        run: (
+          broker: VaultSsoBroker.VaultSsoBroker["Service"],
+        ) => Effect.Effect<A, VaultOperationError>,
+      ): Effect.Effect<A, VaultOperationError> =>
+        Option.isSome(optionalVaultSsoBroker)
+          ? run(optionalVaultSsoBroker.value)
+          : Effect.fail(
+              new VaultOperationError({
+                code: "execution_failed",
+                detail: "Harpia Vault SSO broker is not initialized on this server.",
+              }),
+            );
+      const withVaultPasskeyEnrollment = <A>(
+        run: (
+          enrollment: VaultPasskeyEnrollment.VaultPasskeyEnrollment["Service"],
+        ) => Effect.Effect<A, VaultOperationError>,
+      ): Effect.Effect<A, VaultOperationError> =>
+        Option.isSome(optionalVaultPasskeyEnrollment)
+          ? run(optionalVaultPasskeyEnrollment.value)
+          : Effect.fail(
+              new VaultOperationError({
+                code: "execution_failed",
+                detail: "Passkey registration service is not available.",
               }),
             );
       const withSealedAudit = <A>(
@@ -4120,6 +4152,53 @@ export const layerWsRpc = (
           withVaultService((v) => v.revokeGrant(input, { actor: "user" })),
         [WS_METHODS.vaultListAudit]: (input) => withVaultService((v) => v.listAudit(input)),
         [WS_METHODS.vaultRotateKey]: () => withVaultService((v) => v.rotateKey({ actor: "user" })),
+        [WS_METHODS.vaultUpsertWebCredential]: (input) =>
+          withVaultService((v) => v.upsertWebCredential(input, { actor: "user" })),
+        [WS_METHODS.vaultDeleteWebCredential]: (input) =>
+          withVaultService((v) =>
+            v.deleteWebCredential(input, { actor: "user" }).pipe(Effect.as({ deleted: true })),
+          ),
+        [WS_METHODS.vaultStartPasskeyRegistration]: (input) =>
+          withVaultPasskeyEnrollment((enrollment) =>
+            enrollment.startPasskeyRegistration(input, { actor: "user" }),
+          ),
+        [WS_METHODS.vaultCancelPasskeyRegistration]: (input) =>
+          withVaultPasskeyEnrollment((enrollment) =>
+            Effect.gen(function* () {
+              yield* enrollment.cancelPasskeyRegistration(input, { actor: "user" });
+              const session = yield* enrollment.getRegistrationSession(input.id);
+              if (session === null) {
+                return yield* new VaultOperationError({
+                  code: "not_found",
+                  detail: `Passkey registration session '${input.id}' was not found.`,
+                });
+              }
+              return session;
+            }),
+          ),
+        [WS_METHODS.vaultRevokePasskey]: (input) =>
+          withVaultService((v) => v.revokePasskey(input, { actor: "user" })),
+        [WS_METHODS.vaultDeletePasskey]: (input) =>
+          withVaultService((v) =>
+            v.deletePasskey(input, { actor: "user" }).pipe(Effect.as({ deleted: true })),
+          ),
+        [WS_METHODS.vaultSubscribeSsoChallenges]: () =>
+          Option.isSome(optionalVaultSsoBroker)
+            ? optionalVaultSsoBroker.value.subscribeChallenges(
+                canManageProviders
+                  ? { allowedProjectIds: null, includeGlobal: true }
+                  : { allowedProjectIds: new Set(), includeGlobal: false },
+              )
+            : Stream.fail(
+                new VaultOperationError({
+                  code: "execution_failed",
+                  detail: "Harpia Vault SSO broker is not initialized on this server.",
+                }),
+              ),
+        [WS_METHODS.vaultRespondSsoChallenge]: (input) =>
+          withVaultSsoBroker((broker) => broker.respondSsoChallenge(input, { actor: "user" })),
+        [WS_METHODS.vaultStartCliSsoLogin]: (input) =>
+          withVaultSsoBroker((broker) => broker.startCliSsoLogin(input, { actor: "user" })),
         [WS_METHODS.securityGetAuditLog]: (input) =>
           withSealedAudit((a) => a.list({ domain: input.domain, limit: input.limit })),
         [WS_METHODS.securityVerifyAuditLog]: () => withSealedAudit((a) => a.verify()),

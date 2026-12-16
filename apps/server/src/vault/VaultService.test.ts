@@ -26,9 +26,10 @@ import {
   maskSecretPreview,
   resolveMasterKey,
 } from "./VaultCrypto.ts";
-import { sanitizeChildEnv, scrubText } from "./VaultScrubber.ts";
+import { sanitizeChildEnv, scrubSensitiveMaterial, scrubText } from "./VaultScrubber.ts";
 import * as VaultService from "./VaultService.ts";
 import { classifySudoCommand } from "./VaultSudoClassifier.ts";
+import { decodeBase32, generateTotp, generateTotpWindow, parseOtpAuthUri } from "./VaultTotp.ts";
 
 const withTempBaseDir = <A, E, R>(
   fn: (baseDir: string) => Effect.Effect<A, E, R>,
@@ -843,5 +844,383 @@ if (sub === "status") {
         assert.strictEqual(after.audit.chainValid, true);
       }).pipe(Effect.provide(makeVaultLayer(baseDir))),
     ),
+  );
+});
+
+describe("VaultTotp (RFC 6238)", () => {
+  it("matches RFC 6238 SHA-1 and SHA-256 test vectors, parses otpauth URIs, and computes -1/0/+1 window", () => {
+    const sha1Secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    assert.strictEqual(
+      generateTotp(sha1Secret, { nowMs: 59_000, algorithm: "SHA1", digits: 8 }),
+      "94287082",
+    );
+    assert.strictEqual(
+      generateTotp("gezd-gnbv gy3t qojq gezd gnbv gy3t qojq", { nowMs: 59_000 }),
+      "287082",
+    );
+    assert.strictEqual(
+      generateTotp(sha1Secret, { nowMs: 1_111_111_109_000, algorithm: "SHA1", digits: 6 }),
+      "081804",
+    );
+
+    const sha256Secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA====";
+    assert.strictEqual(
+      generateTotp(sha256Secret, { nowMs: 59_000, algorithm: "SHA256", digits: 8 }),
+      "46119246",
+    );
+    assert.strictEqual(
+      generateTotp(sha256Secret, { nowMs: 59_000, algorithm: "SHA256", digits: 6 }),
+      "119246",
+    );
+
+    const uri = `otpauth://totp/Example:alice@example.com?secret=${sha1Secret}&issuer=Example&algorithm=SHA1&digits=6&period=30`;
+    const parsed = parseOtpAuthUri(uri);
+    assert.strictEqual(parsed.secret, sha1Secret);
+    assert.strictEqual(parsed.issuer, "Example");
+    assert.strictEqual(parsed.accountName, "alice@example.com");
+    assert.strictEqual(generateTotp(uri, { nowMs: 59_000 }), "287082");
+
+    const windowCodes = generateTotpWindow(sha1Secret, 59_000);
+    assert.strictEqual(windowCodes.length, 3);
+    assert.strictEqual(windowCodes[0], generateTotp(sha1Secret, { nowMs: 29_000 }));
+    assert.strictEqual(windowCodes[1], generateTotp(sha1Secret, { nowMs: 59_000 }));
+    assert.strictEqual(windowCodes[2], generateTotp(sha1Secret, { nowMs: 89_000 }));
+
+    assert.strictEqual(decodeBase32(sha1Secret).byteLength, 20);
+  });
+});
+
+describe("VaultScrubber.scrubSensitiveMaterial", () => {
+  it("redacts dynamic TOTP codes and PEM PKCS#8 private key blocks", () => {
+    const pemBlock = [
+      "-----BEGIN PRIVATE KEY-----",
+      "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgFakePrivateKeyMaterial==",
+      "-----END PRIVATE KEY-----",
+    ].join("\n");
+    const log = `auth failed with code=287082 and key=\n${pemBlock}\nand header -----BEGIN PRIVATE KEY-----`;
+    const result = scrubSensitiveMaterial(log, ["287082"]);
+    assert.isFalse(result.text.includes("287082"));
+    assert.isFalse(result.text.includes("BEGIN PRIVATE KEY"));
+    assert.isFalse(result.text.includes("FakePrivateKeyMaterial"));
+    assert.isTrue(result.text.includes("[REDACTED:PRIVATE_KEY]"));
+    assert.isTrue(result.text.includes("[REDACTED:SENSITIVE]"));
+    assert.isTrue(result.redactedCount >= 3);
+  });
+});
+
+describe("VaultService Layer 2 webauth storage, crypto, scrubbing, and SSO resolution", () => {
+  it.effect(
+    "persists Layer 2 records in rollback-safe vault-webauth-v1, validates HTTPS origins, and enforces scrubbing boundaries",
+    () =>
+      withTempBaseDir((baseDir) =>
+        Effect.gen(function* () {
+          const vault = yield* VaultService.VaultService;
+          const secretStore = yield* ServerSecretStore.ServerSecretStore;
+
+          // Reject invalid HTTP or path origins on CLI profile SSO config.
+          const badProfileOrigin = yield* vault
+            .upsertCliProfile({
+              name: VaultProfileSlug.make("aws-bad"),
+              provider: "aws",
+              binary: "aws",
+              scope: "global",
+              sso: {
+                authMode: "sso_device_flow",
+                allowedAuthOrigins: ["http://insecure.example.com"],
+              },
+            })
+            .pipe(Effect.result);
+          assert.strictEqual(badProfileOrigin._tag, "Failure");
+          if (badProfileOrigin._tag === "Failure") {
+            assert.strictEqual(badProfileOrigin.failure._tag, "VaultOperationError");
+            assert.strictEqual(badProfileOrigin.failure.code, "origin_not_allowed");
+          }
+
+          const profile = yield* vault.upsertCliProfile({
+            name: VaultProfileSlug.make("aws-sso"),
+            provider: "aws",
+            binary: "aws",
+            scope: "global",
+            allowedSubcommands: ["sso", "sts"],
+            approvalMode: "ask",
+            sso: {
+              authMode: "sso_device_flow",
+              loginArgs: ["sso", "login", "--no-browser"],
+              allowedAuthOrigins: ["https://Example.AWSApps.com:443"],
+              idpAdapter: "aws_sso",
+            },
+          });
+          assert.deepStrictEqual(profile.sso?.allowedAuthOrigins, ["https://example.awsapps.com"]);
+
+          // Reject invalid origins on web credential upsert.
+          for (const badOrigin of [
+            "http://example.com",
+            "https://example.com/login",
+            "https://example.com/",
+            "https://example.com?x=1",
+            "https://example.com#frag",
+          ]) {
+            const badRes = yield* vault
+              .upsertWebCredential({
+                profileId: profile.id,
+                username: "alice@example.com",
+                password: "web-password-secret-xyz",
+                allowedAuthOrigins: [badOrigin],
+              })
+              .pipe(Effect.result);
+            assert.strictEqual(badRes._tag, "Failure");
+            if (badRes._tag === "Failure") {
+              assert.strictEqual(badRes.failure.code, "origin_not_allowed");
+            }
+          }
+
+          const totpSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+          const webPassword = "super-secret-idp-password-999";
+          const fakePkcs8B64 =
+            "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgFakeP256PrivateKeyBytes1234567890==";
+
+          const credMeta = yield* vault.upsertWebCredential({
+            profileId: profile.id,
+            username: "alice@example.com",
+            password: webPassword,
+            totpSecret,
+            allowedAuthOrigins: ["https://signin.aws.amazon.com"],
+          });
+          assert.strictEqual(credMeta.hasPassword, true);
+          assert.strictEqual(credMeta.hasTotp, true);
+
+          const passkeyMeta = yield* vault.saveRegisteredPasskeyInternal({
+            profileId: profile.id,
+            rpId: "signin.aws.amazon.com",
+            rpName: "AWS Sign-In",
+            credentialIdB64Url: "cred_id_b64url_123",
+            userHandleB64Url: "user_handle_b64url_456",
+            label: "AWS Passkey",
+            privateKeyPkcs8B64: fakePkcs8B64,
+            signCounter: 0,
+            enrollmentSource: "idp_ceremony",
+          });
+          assert.strictEqual(passkeyMeta.signCounter, 0);
+          assert.isNull(passkeyMeta.revokedAt);
+
+          // Rollback safety: vault-state-v1 remains v:1 without Layer 2 collections; vault-webauth-v1 holds them.
+          const rawState = yield* secretStore.get("vault-state-v1");
+          const rawWebAuth = yield* secretStore.get("vault-webauth-v1");
+          assert.isTrue(Option.isSome(rawState));
+          assert.isTrue(Option.isSome(rawWebAuth));
+          if (Option.isSome(rawState)) {
+            const parsedState = JSON.parse(new TextDecoder().decode(rawState.value)) as Record<
+              string,
+              unknown
+            >;
+            assert.strictEqual(parsedState.v, 1);
+            assert.isUndefined(parsedState.webCredentials);
+            assert.isUndefined(parsedState.passkeys);
+          }
+
+          // Snapshot includes webCredentials, passkeys, and CLI profile flags.
+          const snapshot = yield* vault.getSnapshot();
+          assert.strictEqual(snapshot.webCredentials?.length, 1);
+          assert.strictEqual(snapshot.passkeys?.length, 1);
+          const snapProfile = snapshot.cliProfiles.find((p) => p.id === profile.id);
+          assert.strictEqual(snapProfile?.hasWebCredential, true);
+          assert.strictEqual(snapProfile?.passkeyCount, 1);
+
+          // Scrubber includes static password & static TOTP secret, but excludes rotating 6-digit TOTP code & raw PKCS#8 key.
+          const activeTotpCode = generateTotp(totpSecret);
+          const scrubbed = yield* vault.scrubText(
+            `pw=${webPassword} totpSecret=${totpSecret} totpCode=${activeTotpCode} pk=${fakePkcs8B64}`,
+          );
+          assert.isFalse(scrubbed.text.includes(webPassword));
+          assert.isFalse(scrubbed.text.includes(totpSecret));
+          assert.isTrue(scrubbed.text.includes(`totpCode=${activeTotpCode}`));
+          assert.isTrue(scrubbed.text.includes(`pk=${fakePkcs8B64}`));
+
+          // Monotonic signCounter enforcement.
+          yield* vault.updatePasskeySignCounterInternal({ id: passkeyMeta.id, signCounter: 3 });
+          const nonIncreasing = yield* vault
+            .updatePasskeySignCounterInternal({ id: passkeyMeta.id, signCounter: 3 })
+            .pipe(Effect.result);
+          assert.strictEqual(nonIncreasing._tag, "Failure");
+          const decreasing = yield* vault
+            .updatePasskeySignCounterInternal({ id: passkeyMeta.id, signCounter: 2 })
+            .pipe(Effect.result);
+          assert.strictEqual(decreasing._tag, "Failure");
+
+          // Internal material resolution returns decrypted password, TOTP secret, and active passkeys.
+          const material = yield* vault.resolveWebAuthMaterialInternal(profile.id);
+          assert.strictEqual(material.webCredential?.password, webPassword);
+          assert.strictEqual(material.webCredential?.totpSecret, totpSecret);
+          assert.strictEqual(material.passkeys.length, 1);
+          assert.strictEqual(material.passkeys[0]?.privateKeyPkcs8B64, fakePkcs8B64);
+          assert.strictEqual(material.passkeys[0]?.signCounter, 3);
+
+          // resolveCliProfileForSso enforces allowedSubcommands and approvalMode=ask pre-spawn.
+          const deniedSub = yield* vault
+            .resolveCliProfileForSso({ profileId: profile.id, args: ["s3", "ls"] })
+            .pipe(Effect.result);
+          assert.strictEqual(deniedSub._tag, "Failure");
+
+          const deniedGrant = yield* vault
+            .resolveCliProfileForSso({ profileId: profile.id, args: ["sso", "login"] })
+            .pipe(Effect.result);
+          assert.strictEqual(deniedGrant._tag, "Failure");
+          if (deniedGrant._tag === "Failure") {
+            assert.strictEqual(deniedGrant.failure.code, "approval_required");
+          }
+
+          yield* vault.createGrant({
+            targetType: "cli_profile",
+            targetKey: profile.name,
+            action: "run",
+            singleUse: true,
+            ttlSeconds: 60,
+          });
+          const resolvedSso = yield* vault.resolveCliProfileForSso({
+            profileId: profile.id,
+            args: ["sso", "login"],
+          });
+          assert.strictEqual(resolvedSso.hasWebCredential, true);
+          assert.strictEqual(resolvedSso.hasActivePasskey, true);
+          assert.deepStrictEqual(resolvedSso.allowedAuthOrigins, [
+            "https://example.awsapps.com",
+            "https://signin.aws.amazon.com",
+          ]);
+
+          // Revoke passkey excludes it from active resolution and decrements passkeyCount.
+          const revoked = yield* vault.revokePasskey({ id: passkeyMeta.id });
+          assert.isNotNull(revoked.revokedAt);
+          const materialAfterRevoke = yield* vault.resolveWebAuthMaterialInternal(profile.id);
+          assert.strictEqual(materialAfterRevoke.passkeys.length, 0);
+          const snapAfterRevoke = yield* vault.getSnapshot();
+          assert.strictEqual(
+            snapAfterRevoke.cliProfiles.find((p) => p.id === profile.id)?.passkeyCount,
+            0,
+          );
+
+          // Delete passkey & web credential + recordSsoAuditInternal.
+          yield* vault.deletePasskey({ id: passkeyMeta.id });
+          yield* vault.deleteWebCredential({ profileId: profile.id });
+          yield* vault.recordSsoAuditInternal({
+            actor: "user",
+            action: "sso.challenge_start",
+            targetName: profile.name,
+            scope: "global",
+            outcome: "allowed",
+          });
+
+          const audit = yield* vault.listAudit({ limit: 50 });
+          assert.isTrue(audit.chainValid);
+          assert.isTrue(audit.entries.some((e) => e.action === "web_credential.upsert"));
+          assert.isTrue(audit.entries.some((e) => e.action === "passkey.register_complete"));
+          assert.isTrue(audit.entries.some((e) => e.action === "passkey.use"));
+          assert.isTrue(audit.entries.some((e) => e.action === "passkey.revoke"));
+          assert.isTrue(audit.entries.some((e) => e.action === "passkey.delete"));
+          assert.isTrue(audit.entries.some((e) => e.action === "web_credential.delete"));
+          assert.isTrue(audit.entries.some((e) => e.action === "sso.challenge_start"));
+        }).pipe(Effect.provide(makeVaultLayer(baseDir))),
+      ),
+  );
+
+  it.effect(
+    "rotateKey atomically re-encrypts both vault-state-v1 and vault-webauth-v1 and rolls back vault-state-v1 on second-blob write failure",
+    () =>
+      withTempBaseDir((baseDir) =>
+        Effect.gen(function* () {
+          let failWebAuthWrite = false;
+          const configLayer = ServerConfig.layerTest(baseDir, baseDir);
+          const baseStoreLayer = ServerSecretStore.layer.pipe(Layer.provide(configLayer));
+          const wrappedStoreLayer = Layer.effect(
+            ServerSecretStore.ServerSecretStore,
+            Effect.gen(function* () {
+              const inner = yield* ServerSecretStore.ServerSecretStore;
+              return ServerSecretStore.ServerSecretStore.of({
+                ...inner,
+                set: (name, value) =>
+                  failWebAuthWrite && name === "vault-webauth-v1"
+                    ? Effect.fail(
+                        new ServerSecretStore.SecretStorePersistError({
+                          resource: name,
+                          cause: new Error("simulated disk failure"),
+                        }),
+                      )
+                    : inner.set(name, value),
+              });
+            }),
+          ).pipe(Layer.provide(baseStoreLayer));
+
+          const fullLayer = VaultService.layer.pipe(
+            Layer.provideMerge(wrappedStoreLayer),
+            Layer.provideMerge(configLayer),
+            Layer.provideMerge(NodeCrypto.layer),
+            Layer.provideMerge(NodeServices.layer),
+          );
+
+          yield* Effect.gen(function* () {
+            const vault = yield* VaultService.VaultService;
+            const secretStore = yield* ServerSecretStore.ServerSecretStore;
+
+            const sec = yield* vault.upsertSecret({
+              name: VaultSecretName.make("DUAL_ROTATE_SECRET"),
+              value: "secret-before-dual-rotate",
+              scope: "global",
+            });
+            const prof = yield* vault.upsertCliProfile({
+              name: VaultProfileSlug.make("gh-sso"),
+              provider: "gh",
+              binary: "gh",
+              scope: "global",
+            });
+            yield* vault.upsertWebCredential({
+              profileId: prof.id,
+              username: "dev@example.com",
+              password: "gh-password-12345",
+              totpSecret: "JBSWY3DPEHPK3PXP",
+              allowedAuthOrigins: ["https://github.com"],
+            });
+            yield* vault.saveRegisteredPasskeyInternal({
+              profileId: prof.id,
+              rpId: "github.com",
+              credentialIdB64Url: "gh_cred_1",
+              privateKeyPkcs8B64: "fake-pkcs8-key-for-rotation-test",
+              signCounter: 1,
+              enrollmentSource: "test_fixture",
+            });
+
+            // 1. Successful dual-blob rotation re-encrypts 1 secret + 2 web credential envelopes + 1 passkey = 4 records.
+            const rotated = yield* vault.rotateKey({ actor: "user" });
+            assert.strictEqual(rotated.reencryptedCount, 4);
+            assert.strictEqual(
+              (yield* vault.revealSecret({ id: sec.id })).value,
+              "secret-before-dual-rotate",
+            );
+            const matAfter = yield* vault.resolveWebAuthMaterialInternal(prof.id);
+            assert.strictEqual(matAfter.webCredential?.password, "gh-password-12345");
+            assert.strictEqual(matAfter.webCredential?.totpSecret, "JBSWY3DPEHPK3PXP");
+            assert.strictEqual(
+              matAfter.passkeys[0]?.privateKeyPkcs8B64,
+              "fake-pkcs8-key-for-rotation-test",
+            );
+
+            // 2. Simulated failure writing vault-webauth-v1 restores previous vault-state-v1 bytes.
+            const stateBeforeFail = yield* secretStore.get("vault-state-v1");
+            assert.isTrue(Option.isSome(stateBeforeFail));
+            failWebAuthWrite = true;
+            const failedRotate = yield* vault.rotateKey({ actor: "user" }).pipe(Effect.result);
+            failWebAuthWrite = false;
+            assert.strictEqual(failedRotate._tag, "Failure");
+
+            const stateAfterFail = yield* secretStore.get("vault-state-v1");
+            assert.isTrue(Option.isSome(stateAfterFail));
+            if (Option.isSome(stateBeforeFail) && Option.isSome(stateAfterFail)) {
+              assert.deepStrictEqual(stateAfterFail.value, stateBeforeFail.value);
+            }
+            assert.strictEqual(
+              (yield* vault.revealSecret({ id: sec.id })).value,
+              "secret-before-dual-rotate",
+            );
+          }).pipe(Effect.provide(fullLayer));
+        }),
+      ),
   );
 });

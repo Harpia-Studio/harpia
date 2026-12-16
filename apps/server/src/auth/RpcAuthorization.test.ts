@@ -23,6 +23,12 @@ import {
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
+  VaultCliProfileId,
+  VaultPasskeyId,
+  VaultPasskeyRegistrationId,
+  VaultProfileSlug,
+  VaultSsoChallengeId,
+  VaultWebCredentialId,
   WS_METHODS,
   WsRpcGroup,
 } from "@harpia/contracts";
@@ -924,3 +930,236 @@ it.effect("requires provider management to send /logout through chat", () =>
     ]);
   }).pipe(Effect.scoped),
 );
+
+describe("vault SSO, web credential, and passkey authorization", () => {
+  const tested = [
+    WS_METHODS.vaultUpsertWebCredential,
+    WS_METHODS.vaultDeleteWebCredential,
+    WS_METHODS.vaultStartPasskeyRegistration,
+    WS_METHODS.vaultCancelPasskeyRegistration,
+    WS_METHODS.vaultRevokePasskey,
+    WS_METHODS.vaultDeletePasskey,
+    WS_METHODS.vaultSubscribeSsoChallenges,
+    WS_METHODS.vaultRespondSsoChallenge,
+    WS_METHODS.vaultStartCliSsoLogin,
+  ] as const;
+  const group = WsRpcGroup.omit(
+    ...[...WsRpcGroup.requests.keys()].filter(
+      (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+        !(tested as ReadonlyArray<string>).includes(tag),
+    ),
+  );
+
+  const profileId = VaultCliProfileId.make("vcli_test");
+  const passkeyId = VaultPasskeyId.make("vpk_test");
+  const registrationId = VaultPasskeyRegistrationId.make("vpkr_test");
+  const challengeId = VaultSsoChallengeId.make("sso_test");
+
+  it.effect(
+    "requires both settings write and provider management for vault SSO and credential mutations, and provider management for SSO challenge subscriptions",
+    () =>
+      Effect.gen(function* () {
+        const handled: Array<string> = [];
+        const handlers = group.toLayer({
+          [WS_METHODS.vaultUpsertWebCredential]: () =>
+            Effect.sync(() => {
+              handled.push(WS_METHODS.vaultUpsertWebCredential);
+              return {
+                id: VaultWebCredentialId.make("vwc_test"),
+                profileId,
+                username: "alice",
+                hasPassword: true,
+                hasTotp: false,
+                allowedAuthOrigins: ["https://example.awsapps.com"],
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              };
+            }),
+          [WS_METHODS.vaultDeleteWebCredential]: () =>
+            Effect.sync(() => {
+              handled.push(WS_METHODS.vaultDeleteWebCredential);
+              return { deleted: true };
+            }),
+          [WS_METHODS.vaultStartPasskeyRegistration]: () =>
+            Effect.sync(() => {
+              handled.push(WS_METHODS.vaultStartPasskeyRegistration);
+              return {
+                id: registrationId,
+                profileId,
+                registrationUrl: "https://github.com/settings/security",
+                status: "awaiting_ceremony" as const,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                expiresAt: "2026-01-01T00:10:00.000Z",
+              };
+            }),
+          [WS_METHODS.vaultCancelPasskeyRegistration]: () =>
+            Effect.sync(() => {
+              handled.push(WS_METHODS.vaultCancelPasskeyRegistration);
+              return {
+                id: registrationId,
+                profileId,
+                registrationUrl: "https://github.com/settings/security",
+                status: "cancelled" as const,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                expiresAt: "2026-01-01T00:10:00.000Z",
+              };
+            }),
+          [WS_METHODS.vaultRevokePasskey]: () =>
+            Effect.sync(() => {
+              handled.push(WS_METHODS.vaultRevokePasskey);
+              return {
+                id: passkeyId,
+                profileId,
+                rpId: "github.com",
+                credentialIdB64Url: "cred_id_test",
+                signCounter: 1,
+                enrollmentSource: "test_fixture" as const,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                lastUsedAt: null,
+                revokedAt: "2026-01-02T00:00:00.000Z",
+              };
+            }),
+          [WS_METHODS.vaultDeletePasskey]: () =>
+            Effect.sync(() => {
+              handled.push(WS_METHODS.vaultDeletePasskey);
+              return { deleted: true };
+            }),
+          [WS_METHODS.vaultSubscribeSsoChallenges]: () =>
+            Stream.sync(() => {
+              handled.push(WS_METHODS.vaultSubscribeSsoChallenges);
+              return { challenges: [] };
+            }),
+          [WS_METHODS.vaultRespondSsoChallenge]: () =>
+            Effect.sync(() => {
+              handled.push(WS_METHODS.vaultRespondSsoChallenge);
+              return {
+                id: challengeId,
+                profileId,
+                profileName: VaultProfileSlug.make("aws-sso"),
+                provider: "aws" as const,
+                scope: "global" as const,
+                projectId: null,
+                threadId: null,
+                verificationUrl: "https://device.sso.us-east-1.amazonaws.com/",
+                userCode: "ABCD-EFGH",
+                createdAt: "2026-01-01T00:00:00.000Z",
+                expiresAt: "2026-01-01T00:10:00.000Z",
+                status: "cancelled" as const,
+                hasAutoLoginCredentials: false,
+                hasPasskey: false,
+                originAllowed: true,
+                captchaDetected: false,
+              };
+            }),
+          [WS_METHODS.vaultStartCliSsoLogin]: () =>
+            Effect.sync(() => {
+              handled.push(WS_METHODS.vaultStartCliSsoLogin);
+              return {
+                id: challengeId,
+                profileId,
+                profileName: VaultProfileSlug.make("aws-sso"),
+                provider: "aws" as const,
+                scope: "global" as const,
+                projectId: null,
+                threadId: null,
+                verificationUrl: null,
+                userCode: null,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                expiresAt: "2026-01-01T00:10:00.000Z",
+                status: "pending" as const,
+                hasAutoLoginCredentials: false,
+                hasPasskey: false,
+                originAllowed: false,
+                captchaDetected: false,
+              };
+            }),
+        });
+
+        const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+          RpcTest.makeClient(group).pipe(
+            Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+          );
+
+        const settingsOnly = yield* clientWith(AuthSettingsWriteScope);
+        const providersOnly = yield* clientWith(AuthProvidersManageScope);
+
+        const callMutations = (client: Effect.Success<ReturnType<typeof clientWith>>) => [
+          Effect.asVoid(
+            client[WS_METHODS.vaultUpsertWebCredential]({
+              profileId,
+              username: "alice",
+              password: "pw",
+              allowedAuthOrigins: ["https://example.awsapps.com"],
+            }),
+          ),
+          Effect.asVoid(client[WS_METHODS.vaultDeleteWebCredential]({ profileId })),
+          Effect.asVoid(
+            client[WS_METHODS.vaultStartPasskeyRegistration]({
+              profileId,
+              registrationUrl: "https://github.com/settings/security",
+            }),
+          ),
+          Effect.asVoid(client[WS_METHODS.vaultCancelPasskeyRegistration]({ id: registrationId })),
+          Effect.asVoid(client[WS_METHODS.vaultRevokePasskey]({ id: passkeyId })),
+          Effect.asVoid(client[WS_METHODS.vaultDeletePasskey]({ id: passkeyId })),
+          Effect.asVoid(
+            client[WS_METHODS.vaultRespondSsoChallenge]({
+              challengeId,
+              action: "cancel",
+            }),
+          ),
+          Effect.asVoid(client[WS_METHODS.vaultStartCliSsoLogin]({ profileId })),
+        ];
+
+        for (const call of callMutations(settingsOnly)) {
+          expect(yield* call.pipe(Effect.flip)).toMatchObject({
+            _tag: "EnvironmentAuthorizationError",
+            requiredPermission: AuthProvidersManageScope,
+          });
+        }
+        for (const call of callMutations(providersOnly)) {
+          expect(yield* call.pipe(Effect.flip)).toMatchObject({
+            _tag: "EnvironmentAuthorizationError",
+            requiredPermission: AuthSettingsWriteScope,
+          });
+        }
+
+        // Subscribe requires AuthProvidersManageScope and does not require AuthSettingsWriteScope.
+        expect(
+          yield* settingsOnly[WS_METHODS.vaultSubscribeSsoChallenges]({}).pipe(
+            Stream.runCollect,
+            Effect.flip,
+          ),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthProvidersManageScope,
+        });
+        expect(handled).toEqual([]);
+
+        expect(
+          Array.from(
+            yield* providersOnly[WS_METHODS.vaultSubscribeSsoChallenges]({}).pipe(
+              Stream.runCollect,
+            ),
+          ),
+        ).toEqual([{ challenges: [] }]);
+        expect(handled).toEqual([WS_METHODS.vaultSubscribeSsoChallenges]);
+
+        const fullClient = yield* clientWith(AuthSettingsWriteScope, AuthProvidersManageScope);
+        for (const call of callMutations(fullClient)) {
+          yield* call;
+        }
+        expect(handled).toEqual([
+          WS_METHODS.vaultSubscribeSsoChallenges,
+          WS_METHODS.vaultUpsertWebCredential,
+          WS_METHODS.vaultDeleteWebCredential,
+          WS_METHODS.vaultStartPasskeyRegistration,
+          WS_METHODS.vaultCancelPasskeyRegistration,
+          WS_METHODS.vaultRevokePasskey,
+          WS_METHODS.vaultDeletePasskey,
+          WS_METHODS.vaultRespondSsoChallenge,
+          WS_METHODS.vaultStartCliSsoLogin,
+        ]);
+      }).pipe(Effect.scoped),
+  );
+});

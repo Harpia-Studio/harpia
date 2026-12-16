@@ -75,6 +75,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  KeyRoundIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -2202,6 +2203,54 @@ function OpenCommandPaletteDialog(props: {
     icon: <WebhookIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/settings/hooks" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:vault-cli-passkeys-settings",
+    searchTerms: [
+      "vault",
+      "cli",
+      "sso",
+      "passkey",
+      "passkeys",
+      "webauthn",
+      "fido2",
+      "totp",
+      "credentials",
+      "settings",
+    ],
+    title: gt`Vault: Open CLI & Passkeys Settings`,
+    icon: <KeyRoundIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/vault" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:vault-focus-sso-challenge",
+    searchTerms: ["vault", "sso", "challenge", "device", "login", "passkey", "banner", "focus"],
+    title: gt`Vault: Focus Active SSO Challenge`,
+    icon: <KeyRoundIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      const target = document.querySelector<HTMLElement>(
+        "[data-vault-sso-banner], [data-vault-sso-challenge], [data-testid='vault-sso-banner']",
+      );
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        const focusable = target.querySelector<HTMLElement>(
+          "button, a[href], input, [tabindex]:not([tabindex='-1'])",
+        );
+        if (focusable) {
+          focusable.focus();
+        } else {
+          target.focus();
+        }
+        return;
+      }
+      await navigate({ to: "/settings/vault" });
     },
   });
 

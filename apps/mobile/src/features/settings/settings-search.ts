@@ -184,6 +184,18 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
   ],
+  SettingsVaultSso: [
+    "vault",
+    "cli",
+    "sso",
+    "totp",
+    "aws",
+    "gcloud",
+    msg({ context: "settings search keyword" })`passkey`,
+    msg({ context: "settings search keyword" })`passkeys`,
+    msg({ context: "settings search keyword" })`web credentials`,
+    msg({ context: "settings search keyword" })`device flow`,
+  ],
   SettingsEnvironmentSourceControl: [
     "git",
     msg({ context: "settings search keyword" })`pull requests`,

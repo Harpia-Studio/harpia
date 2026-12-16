@@ -1,10 +1,16 @@
-import { OrchestratorMcpFailure, VaultOperationError } from "@harpia/contracts";
+import {
+  OrchestratorMcpFailure,
+  type VaultCliProfileMetadata,
+  VaultOperationError,
+} from "@harpia/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as VaultService from "../../../vault/VaultService.ts";
+import * as VaultSsoBroker from "../../../vault/VaultSsoBroker.ts";
+import { isSsoLoginInvocation } from "../../../vault/VaultSsoParsers.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { VaultToolkit } from "./tools.ts";
@@ -64,6 +70,45 @@ const requireVaultService = Effect.fn("VaultMcpHandlers.requireVaultService")(fu
   return vault.value;
 });
 
+const scopeRankForProfile = (
+  profile: VaultCliProfileMetadata,
+  context: { readonly projectId?: string | undefined; readonly folderPath?: string | undefined },
+): number => {
+  if (profile.scope === "global") return 0;
+  if (profile.scope === "project") {
+    return context.projectId !== undefined && profile.scopeKey === context.projectId ? 1 : -1;
+  }
+  if (profile.scope === "folder" && profile.scopeKey !== null && context.folderPath !== undefined) {
+    const normalizedKey = profile.scopeKey.replace(/[/\\]+$/, "");
+    const normalizedFolder = context.folderPath.replace(/[/\\]+$/, "");
+    if (
+      normalizedFolder === normalizedKey ||
+      normalizedFolder.startsWith(`${normalizedKey}/`) ||
+      normalizedFolder.startsWith(`${normalizedKey}\\`)
+    ) {
+      return 2 + normalizedKey.length;
+    }
+  }
+  return -1;
+};
+
+const resolveScopedCliProfile = (
+  profiles: ReadonlyArray<VaultCliProfileMetadata>,
+  name: string,
+  context: { readonly projectId?: string | undefined; readonly folderPath?: string | undefined },
+): VaultCliProfileMetadata | null => {
+  let best: { readonly rank: number; readonly profile: VaultCliProfileMetadata } | null = null;
+  for (const profile of profiles) {
+    if (profile.name !== name) continue;
+    const rank = scopeRankForProfile(profile, context);
+    if (rank < 0) continue;
+    if (best === null || rank >= best.rank) {
+      best = { rank, profile };
+    }
+  }
+  return best?.profile ?? null;
+};
+
 const handlers = {
   harpia_vault_status: McpToolAccess.readsAsCaller(() =>
     Effect.gen(function* () {
@@ -80,17 +125,33 @@ const handlers = {
       const ctx = yield* resolveCallerThreadContext();
       yield* requireFullAccessForExecution(ctx.runtimeMode, "harpia_vault_run_cli");
       const vault = yield* requireVaultService();
+      const ssoBroker = yield* Effect.serviceOption(VaultSsoBroker.VaultSsoBroker);
       const folderPath = input.folderPath ?? ctx.folderPath;
       const cwd = input.cwd ?? ctx.folderPath;
-      return yield* vault.runCli(
-        {
-          ...input,
-          projectId: input.projectId ?? ctx.projectId,
-          ...(folderPath !== undefined ? { folderPath } : {}),
-          ...(cwd !== undefined ? { cwd } : {}),
-        },
-        { actor: "mcp", threadId: ctx.threadId },
-      );
+      const projectId = input.projectId ?? ctx.projectId;
+      const cliInput = {
+        ...input,
+        projectId,
+        ...(folderPath !== undefined ? { folderPath } : {}),
+        ...(cwd !== undefined ? { cwd } : {}),
+      };
+      if (Option.isSome(ssoBroker)) {
+        const snapshot = yield* vault.getSnapshot();
+        const profile = resolveScopedCliProfile(snapshot.cliProfiles, input.profileName, {
+          projectId,
+          folderPath: folderPath ?? cwd,
+        });
+        if (profile !== null && isSsoLoginInvocation(profile, input.args)) {
+          return yield* ssoBroker.value.runSsoCli(
+            {
+              ...cliInput,
+              waitMode: "async_handoff",
+            },
+            { actor: "mcp", threadId: ctx.threadId },
+          );
+        }
+      }
+      return yield* vault.runCli(cliInput, { actor: "mcp", threadId: ctx.threadId });
     }),
   ),
   harpia_vault_http: McpToolAccess.actsAsCaller((input) =>

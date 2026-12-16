@@ -10,6 +10,7 @@ import {
 } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
+import { VaultSsoNoticeCard } from "./VaultSsoChallengeCard";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import {
   getQuestionAnswerHistory,
@@ -1084,6 +1085,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       : null,
   );
   const failureItem = row.projectedItem.item;
+  if (failureItem.type === "system_notice" && failureItem.vaultSsoChallenge !== undefined) {
+    return (
+      <VaultSsoNoticeCard
+        environmentId={props.environmentId}
+        threadId={failureItem.threadId}
+        noticeChallenge={failureItem.vaultSsoChallenge}
+        createdAt={row.createdAt}
+      />
+    );
+  }
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
     const timestamp = new Date(row.createdAt);
