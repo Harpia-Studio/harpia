@@ -59,7 +59,7 @@ function runStateBadgeColors(
 ): { readonly background: string; readonly color: string } {
   switch (state) {
     case "running":
-      return { background: themeColorWithAlpha(theme.working, 0.15), color: theme.working };
+      return { background: themeColorWithAlpha(theme.primary, 0.15), color: theme.primaryText };
     case "completed":
       return { background: themeColorWithAlpha(theme.done, 0.15), color: theme.done };
     case "failed":
@@ -70,7 +70,7 @@ function runStateBadgeColors(
 function workerStatusColor(theme: Theme, state: AgentSwarmWorkerState): string {
   switch (state) {
     case "working":
-      return theme.working;
+      return theme.primaryText;
     case "waiting":
       return theme.warning;
     case "stopped":

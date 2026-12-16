@@ -56,8 +56,8 @@ function runStateBadgeClasses(state: AgentSwarmSnapshot["state"]): {
   switch (state) {
     case "running":
       return {
-        container: "bg-subtle",
-        text: "text-adaptive-sky-600-400",
+        container: "bg-inline-skill-background",
+        text: "text-inline-skill-foreground",
       };
     case "completed":
       return {
@@ -75,7 +75,7 @@ function runStateBadgeClasses(state: AgentSwarmSnapshot["state"]): {
 function workerIconTintClass(state: AgentSwarmWorkerState): string {
   switch (state) {
     case "working":
-      return "accent-adaptive-sky-600-400";
+      return "accent-primary-text";
     case "waiting":
       return "accent-adaptive-amber-600-400";
     case "stopped":
@@ -88,7 +88,7 @@ function workerIconTintClass(state: AgentSwarmWorkerState): string {
 function workerStatusTextClass(state: AgentSwarmWorkerState): string {
   switch (state) {
     case "working":
-      return "text-adaptive-sky-600-400";
+      return "text-primary-text";
     case "waiting":
       return "text-adaptive-amber-600-400";
     case "stopped":

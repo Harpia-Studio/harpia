@@ -28,7 +28,7 @@ function fileBasename(filePath: string): string {
 function WorkerStatusDot({ state }: { readonly state: AgentSwarmWorkerState | undefined }) {
   const colorClass =
     state === "working"
-      ? "bg-warning"
+      ? "bg-primary"
       : state === "killed"
         ? "bg-destructive"
         : state === "stopped"
@@ -141,7 +141,7 @@ function RosterWorkerRow({
           worker.state === "killed"
             ? "text-destructive"
             : worker.state === "working"
-              ? "text-warning-foreground"
+              ? "text-primary"
               : "text-muted-foreground",
         )}
       >
@@ -302,7 +302,7 @@ export function AgentSwarmCard({ swarm }: { readonly swarm: AgentSwarmSnapshot }
         <span
           className={cn(
             "flex size-4 shrink-0 items-center justify-center",
-            isRunning && "text-warning-foreground",
+            isRunning && "text-primary",
           )}
         >
           {isRunning ? (
@@ -321,8 +321,21 @@ export function AgentSwarmCard({ swarm }: { readonly swarm: AgentSwarmSnapshot }
         </SharedTooltipTrigger>
         <div className="ml-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-muted-foreground">
           {totalWorkers > 0 ? (
-            <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-foreground">
-              <UsersIcon aria-hidden className="size-3 text-muted-foreground" />
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-2xs",
+                workingCount > 0
+                  ? "border-primary/30 bg-primary/10 text-primary"
+                  : "border-transparent bg-muted text-foreground",
+              )}
+            >
+              <UsersIcon
+                aria-hidden
+                className={cn(
+                  "size-3",
+                  workingCount > 0 ? "text-primary" : "text-muted-foreground",
+                )}
+              />
               <span>
                 {workingCount}/{totalWorkers}
               </span>
@@ -394,7 +407,7 @@ export function AgentSwarmCard({ swarm }: { readonly swarm: AgentSwarmSnapshot }
             className={cn(
               "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               activeTab === "overview"
-                ? "border-border bg-card font-medium text-foreground"
+                ? "border-primary/40 bg-primary/10 font-medium text-foreground"
                 : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
             )}
           >
@@ -421,7 +434,7 @@ export function AgentSwarmCard({ swarm }: { readonly swarm: AgentSwarmSnapshot }
             className={cn(
               "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               activeTab === "roster"
-                ? "border-border bg-card font-medium text-foreground"
+                ? "border-primary/40 bg-primary/10 font-medium text-foreground"
                 : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
             )}
           >
@@ -446,7 +459,7 @@ export function AgentSwarmCard({ swarm }: { readonly swarm: AgentSwarmSnapshot }
             className={cn(
               "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               activeTab === "board"
-                ? "border-border bg-card font-medium text-foreground"
+                ? "border-primary/40 bg-primary/10 font-medium text-foreground"
                 : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
             )}
           >
@@ -472,7 +485,7 @@ export function AgentSwarmCard({ swarm }: { readonly swarm: AgentSwarmSnapshot }
             className={cn(
               "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               activeTab === "screenshots"
-                ? "border-border bg-card font-medium text-foreground"
+                ? "border-primary/40 bg-primary/10 font-medium text-foreground"
                 : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
             )}
           >
@@ -571,7 +584,7 @@ export function AgentSwarmCard({ swarm }: { readonly swarm: AgentSwarmSnapshot }
                   className={cn(
                     "cursor-pointer rounded-full border px-2 py-0.5 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     activeChannel === null
-                      ? "border-border bg-muted font-medium text-foreground"
+                      ? "border-primary/40 bg-primary/15 font-medium text-primary"
                       : "border-border/60 bg-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground",
                   )}
                 >
@@ -586,7 +599,7 @@ export function AgentSwarmCard({ swarm }: { readonly swarm: AgentSwarmSnapshot }
                     className={cn(
                       "cursor-pointer rounded-full border px-2 py-0.5 font-mono text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       activeChannel === channel
-                        ? "border-border bg-muted font-medium text-foreground"
+                        ? "border-primary/40 bg-primary/15 font-medium text-primary"
                         : "border-border/60 bg-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground",
                     )}
                   >

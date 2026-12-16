@@ -22,10 +22,7 @@ export function AgentArtifactCard({ artifact }: { readonly artifact: AgentArtifa
       <div className="flex min-w-0 items-center gap-2 border-b border-border/70 bg-muted/30 px-3 py-2">
         <FileTextIcon
           aria-hidden
-          className={cn(
-            "size-3.5 shrink-0",
-            isFailed ? "text-destructive" : "text-warning-foreground",
-          )}
+          className={cn("size-3.5 shrink-0", isFailed ? "text-destructive" : "text-primary")}
         />
         <SharedTooltipTrigger
           render={<span className="min-w-0 truncate font-medium text-foreground" />}
@@ -38,7 +35,7 @@ export function AgentArtifactCard({ artifact }: { readonly artifact: AgentArtifa
             <T>Failed</T>
           </span>
         ) : artifact.requestFeedback ? (
-          <span className="ml-auto shrink-0 rounded-md border border-warning/40 bg-warning/15 px-1.5 py-0.5 text-2xs font-medium text-foreground">
+          <span className="ml-auto shrink-0 rounded-md border border-primary/40 bg-primary/12 px-1.5 py-0.5 text-2xs font-medium text-primary">
             <T>Review requested</T>
           </span>
         ) : (
@@ -74,7 +71,7 @@ export function AgentArtifactCard({ artifact }: { readonly artifact: AgentArtifa
               />
             </button>
             {previewOpen ? (
-              <pre className="mt-1.5 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted/30 p-2 font-mono text-xs text-foreground [overflow-wrap:anywhere]">
+              <pre className="mt-1.5 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-code p-2 font-mono text-xs text-foreground [overflow-wrap:anywhere]">
                 {artifact.contentPreview}
               </pre>
             ) : null}

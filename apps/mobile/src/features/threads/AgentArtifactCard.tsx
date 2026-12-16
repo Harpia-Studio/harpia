@@ -14,7 +14,7 @@ export function AgentArtifactCard(props: { readonly artifact: AgentArtifactCardD
   const badgeClasses = isFailed
     ? { container: "bg-danger", text: "text-danger-foreground" }
     : artifact.requestFeedback
-      ? { container: "bg-warning", text: "text-warning-foreground" }
+      ? { container: "bg-inline-skill-background", text: "text-inline-skill-foreground" }
       : { container: "bg-subtle", text: "text-foreground-secondary" };
 
   return (
@@ -27,7 +27,7 @@ export function AgentArtifactCard(props: { readonly artifact: AgentArtifactCardD
           <SymbolView
             name={isFailed ? "exclamationmark.triangle" : "doc.text"}
             size={14}
-            tintColorClassName={isFailed ? "accent-danger-foreground" : "accent-icon"}
+            tintColorClassName={isFailed ? "accent-danger-foreground" : "accent-primary-text"}
           />
           <Text
             numberOfLines={1}

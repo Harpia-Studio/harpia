@@ -90,7 +90,7 @@ function resolveWorkflowDuration(
 function phaseStatusColor(theme: Theme, status: AgentWorkflowPhaseStatus): string {
   switch (status) {
     case "running":
-      return theme.working;
+      return theme.primaryText;
     case "done":
       return theme.done;
     case "failed":
@@ -103,7 +103,7 @@ function phaseStatusColor(theme: Theme, status: AgentWorkflowPhaseStatus): strin
 function agentStatusColor(theme: Theme, state: AgentWorkflowAgentState): string {
   switch (state) {
     case "working":
-      return theme.working;
+      return theme.primaryText;
     case "done":
       return theme.done;
     case "failed":
@@ -119,7 +119,7 @@ function runStateBadgeColors(
 ): { readonly background: string; readonly color: string } {
   switch (state) {
     case "running":
-      return { background: themeColorWithAlpha(theme.working, 0.15), color: theme.working };
+      return { background: themeColorWithAlpha(theme.primary, 0.15), color: theme.primaryText };
     case "completed":
       return { background: themeColorWithAlpha(theme.done, 0.15), color: theme.done };
     case "failed":
