@@ -4,7 +4,7 @@ The [Apache License 2.0](./LICENSE) in this repository applies **only to the sou
 
 ## Harpia Studio marks
 
-JOAO PEDRO VIANA FREITAS LTDA (Harpia Studio) owns the **Harpia** and **Harpia Studio** names, wordmarks, logos, and brand assets in [`assets/brand/`](./assets/brand/).
+JOAO PEDRO VIANA FREITAS LTDA (Joao Pster, CNPJ 50.376.827/0001-72) owns the **Harpia** and **Harpia Studio** names, wordmarks, logos, and brand assets in [`assets/brand/`](./assets/brand/).
 
 ## Third-party attribution & non-affiliation
 

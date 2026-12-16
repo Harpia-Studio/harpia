@@ -52,7 +52,7 @@ permissions:
 jobs:
   ios-testflight:
     name: iOS TestFlight
-    if: github.repository == 'pingdotgg/t3code' && (github.event_name == 'push' || inputs.platform == 'ios' || inputs.platform == 'all')
+    if: github.repository == 'Harpia-Studio/harpia' && (github.event_name == 'push' || inputs.platform == 'ios' || inputs.platform == 'all')
     runs-on: blacksmith-12vcpu-macos-27
     timeout-minutes: 60
     permissions:
@@ -333,7 +333,7 @@ jobs:
 
   android-apk:
     name: Android Release APK
-    if: github.repository == 'pingdotgg/t3code' && (github.event_name == 'push' || inputs.platform == 'android' || inputs.platform == 'all')
+    if: github.repository == 'Harpia-Studio/harpia' && (github.event_name == 'push' || inputs.platform == 'android' || inputs.platform == 'all')
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 45
     permissions:
