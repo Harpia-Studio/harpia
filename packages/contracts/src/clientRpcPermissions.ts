@@ -37,6 +37,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pluginsUpdateSkill]: AuthProvidersManageScope,
   [WS_METHODS.pluginsRemoveSkill]: AuthProvidersManageScope,
   [WS_METHODS.pluginsToggleSkill]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsSetSkillMode]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsSetPluginSkillsMode]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
@@ -293,7 +295,9 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.pluginsAddSkill ||
     method === WS_METHODS.pluginsUpdateSkill ||
     method === WS_METHODS.pluginsRemoveSkill ||
-    method === WS_METHODS.pluginsToggleSkill
+    method === WS_METHODS.pluginsToggleSkill ||
+    method === WS_METHODS.pluginsSetSkillMode ||
+    method === WS_METHODS.pluginsSetPluginSkillsMode
   ) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }

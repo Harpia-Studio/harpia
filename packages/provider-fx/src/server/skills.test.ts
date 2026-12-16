@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { discoverFxSkills } from "./skills.ts";
+import { discoverFxSkills, resolveFxSkillPromptText } from "./skills.ts";
 
 describe("discoverFxSkills", () => {
   // fx 0.0.13 scans workspace roots from the workspace up to HOME, then
@@ -52,6 +52,33 @@ describe("discoverFxSkills", () => {
           "home-claude",
         ],
       );
+
+      const filtered = yield* discoverFxSkills({
+        cwd: workspace,
+        environment: { HOME: home },
+        disabledSkills: ["HOME-FX", "parent-agents"],
+      });
+      assert.deepEqual(
+        filtered.map((skill) => skill.name),
+        ["workspace-fx", "parent-shared", "workspace-claude", "home-claude"],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("blocks disabledSkills and injects slashOnlySkills bodies on demand", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fx-slash-only-" });
+      const skillPath = path.join(dir, "SKILL.md");
+      yield* fileSystem.writeFileString(skillPath, "---\nname: ship\n---\n\nRun ship steps.\n");
+
+      const resolved = yield* resolveFxSkillPromptText("Please run /ship and $blocked", {
+        disabledSkills: ["blocked"],
+        slashOnlySkills: [{ name: "ship", path: skillPath }],
+      });
+      assert.include(resolved, "Please run /ship and blocked");
+      assert.include(resolved, "Run ship steps.");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

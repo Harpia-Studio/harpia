@@ -12,6 +12,7 @@ import {
   discoverCursorSkills,
   hasCursorSkillMention,
   probeCursorSkills,
+  resolveCursorSkillPromptText,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 
@@ -179,4 +180,47 @@ describe("Cursor skills", () => {
     expect(rewritten).toBe("请用，/review。");
     expect(cursorSlashSkillNames(rewritten)).toEqual(new Set(["review"]));
   });
+
+  it("blocks disabledSkills and injects slashOnlySkills bodies on $name and /name", async () =>
+    await runNode(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fileSystem.makeTempDirectoryScoped({
+          directory: NodeOS.tmpdir(),
+          prefix: "cursor-slash-only-",
+        });
+        const slashOnlyPath = path.join(dir, "slash-skill.md");
+        const disabledPath = path.join(dir, "disabled-skill.md");
+        yield* fileSystem.writeFileString(
+          slashOnlyPath,
+          "---\nname: deploy\ndisable-model-invocation: true\n---\n\nRun deploy steps.\n",
+        );
+        yield* fileSystem.writeFileString(disabledPath, "Disabled secret instructions.");
+
+        const resolved = yield* resolveCursorSkillPromptText({
+          rawText: "Use $deploy and $blocked",
+          skillsByName: new Map([
+            [
+              "blocked",
+              {
+                name: "blocked",
+                path: disabledPath,
+                scope: "user",
+                enabled: true,
+                userInvocationOnly: true,
+              },
+            ],
+          ]),
+          tools: {
+            disabledSkills: ["blocked"],
+            slashOnlySkills: [{ name: "deploy", path: slashOnlyPath }],
+          },
+        });
+        expect(resolved).toContain("Use $deploy and blocked");
+        expect(resolved).toContain('<skill name="deploy">');
+        expect(resolved).toContain("Run deploy steps.");
+        expect(resolved).not.toContain("Disabled secret instructions.");
+      }),
+    ));
 });

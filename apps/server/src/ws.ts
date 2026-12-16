@@ -4144,6 +4144,9 @@ export const layerWsRpc = (
         [WS_METHODS.pluginsUpdateSkill]: (input) => pluginsService.updateSkill(input),
         [WS_METHODS.pluginsRemoveSkill]: (input) => pluginsService.removeSkill(input),
         [WS_METHODS.pluginsToggleSkill]: (input) => pluginsService.toggleSkill(input),
+        [WS_METHODS.pluginsSetSkillMode]: (input) => pluginsService.setSkillMode(input),
+        [WS_METHODS.pluginsSetPluginSkillsMode]: (input) =>
+          pluginsService.setPluginSkillsMode(input),
         [WS_METHODS.pluginsReadSkill]: (input) => pluginsService.readSkill(input),
         [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
           const thread =

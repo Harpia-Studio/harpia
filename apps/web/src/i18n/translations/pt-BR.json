@@ -19353,6 +19353,30 @@
   "89cd78eab6c115bc": ["Uninstalled ", ["plugin"]],
   "f30bec181dc6be13": ["Failed to update ", ["plugin"]],
   "15b7382dc5f2914e": ["Failed to update ", ["skill"]],
+  "9ca7d2f2cf85ce8c": ["Failed to update skills in ", ["target"]],
+  "57129cf949bd4ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reset ", ["count"], " skill in ", ["target"], " to defaults"],
+        "other": ["Reset ", ["count"], " skills in ", ["target"], " to defaults"]
+      }
+    ]
+  ],
+  "cda40c9bcf2d2c5b": "Auto",
+  "45227d83c965b011": "Slash only",
+  "62eda5b5b41e4795": "Off",
+  "6da04b4f74bfde05": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set ", ["count"], " skill in ", ["target"], " to ", ["mode"]],
+        "other": ["Set ", ["count"], " skills in ", ["target"], " to ", ["mode"]]
+      }
+    ]
+  ],
   "15b64f72ceba27e9": ["Failed to remove ", ["skill"]],
   "f056b097fe9a0bf0": ["Removed ", ["skill"]],
   "953f443e4b8e2df4": "Filter view",
@@ -19361,6 +19385,40 @@
   "0f3b7d6deeba9b7a": "Plugin repositories & marketplaces",
   "c3a7eae9e78d2012": "Plugin repositories",
   "b0d8f62659f7cef9": "Individual skills",
+  "dc9dabbb000a53c7": [["used"], " / ", ["limit"], " chars"],
+  "1200a70bf3131651": "Skill context budget",
+  "5317c08565a0e611": [["used"], " of ", ["limit"], " characters"],
+  "fa9d5c1e8e6d0c6c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Auto skill (", ["chars"], " chars)"],
+        "other": [["count"], " Auto skills (", ["chars"], " chars)"]
+      }
+    ]
+  ],
+  "6cf3c2e32a4b6186": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Slash only (0 context tokens)"],
+        "other": [["count"], " Slash only (0 context tokens)"]
+      }
+    ]
+  ],
+  "6fc5d6f71595e3f5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Off"],
+        "other": [["count"], " Off"]
+      }
+    ]
+  ],
+  "7172a2c1793dd1dc": ["Invocation mode for ", ["skill"]],
   "65e567c56c76f7dd": [
     ["active"],
     "/",
@@ -19408,7 +19466,8 @@
   ],
   "c37bc749441a21a1": ["Enable ", ["plugin"]],
   "6b27c62579387ada": ["Uninstall ", ["plugin"]],
-  "ee8a50baafe9ff65": ["Enable ", ["skill"]],
+  "47fbfc341796142f": [["count"], " chars"],
+  "55dc3eeea5bfa383": ["Inspect ", ["skill"]],
   "7b767b1256cca8b8": ["Remove ", ["skill"]],
   "3ba4fc30557d305b": "Manage plugin repositories and individual skills synced to your local coding agents.",
   "8ec0442c1c7acd4b": "Add skill",
@@ -19465,12 +19524,19 @@
     ", or reported by providers appear here."
   ],
   "d278314aaacf5b5e": "Syncing to:",
+  "e72ff35a687392fa": "Skill context budget",
+  "857c9cf5a393fc9c": "Over budget",
+  "d388674736fa81a1": "Near limit",
+  "8d047a2bce4a98a9": "Set all Slash-only",
+  "cd99577a26d44003": "Set all Auto",
+  "1730d6b8786f9dd9": "Reset to defaults",
   "1b483159a62f8f71": "Marketplace",
   "5d82d13879e4e570": "Plugin",
   "4ebad3a0708124a9": "Skills",
   "24ff6e2760fd26d8": "Sync",
   "cde55202e1ea39ab": "Install all",
   "b858e90bae7c5f7e": "Remove?",
+  "0e46cef6b5b39927": "Installed skills:",
   "27ecfa2ac57a9ec1": "No plugins found in this source.",
   "b848773fd942cc02": "Install",
   "a9a80d7e4fb398b9": "Not installed",

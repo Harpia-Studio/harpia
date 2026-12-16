@@ -10131,4 +10131,96 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
     });
     assert.isTrue(Array.isArray(serverSkill.message.content));
   });
+
+  it("emits user-invocable-only for slashOnlySkills and lets disabledSkills win on overlap", () => {
+    const mcpSession = makeMcpSession(ThreadId.make("thread-claude-slash-only"), {
+      tools: {
+        servers: [],
+        disabledSkills: ["grill-me", "Overlap-Skill"],
+        slashOnlySkills: [
+          { name: "review", path: "/skills/review/SKILL.md" },
+          { name: "overlap-skill", path: "/skills/overlap/SKILL.md" },
+        ],
+        fingerprint: "slash-only-v1",
+      },
+    });
+    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: false,
+    });
+    assert.deepEqual(overrides.sdkSettings, {
+      skillOverrides: {
+        review: "user-invocable-only",
+        "grill-me": "off",
+        "Overlap-Skill": "off",
+      },
+    });
+  });
+
+  it("allows explicit /name invocation for slash-only skills while blocking off skills", () => {
+    const pluginPath = "/plugins/acme/skills/release/SKILL.md";
+    const resolved = ClaudeAdapterV2.resolveClaudeUserInvocableSkills(
+      [
+        {
+          name: "review",
+          path: "/skills/review/SKILL.md",
+          enabled: true,
+          scope: "user",
+        },
+        {
+          name: "grill-me",
+          path: "/skills/grill-me/SKILL.md",
+          enabled: true,
+          scope: "user",
+        },
+      ],
+      {
+        servers: [],
+        disabledSkills: ["grill-me"],
+        slashOnlySkills: [
+          { name: "review", path: "/skills/review/SKILL.md" },
+          { name: "acme:release", path: pluginPath },
+          { name: "grill-me", path: "/skills/grill-me/SKILL.md" },
+        ],
+        fingerprint: "slash-only-dispatch",
+      },
+    );
+
+    assert.isFalse(resolved.has("grill-me"));
+    assert.deepEqual(resolved.get("review"), {
+      path: "/skills/review/SKILL.md",
+      userInvocationOnly: true,
+    });
+    assert.deepEqual(resolved.get("acme:release"), {
+      path: pluginPath,
+      userInvocationOnly: true,
+      nativeDispatch: false,
+    });
+
+    const nativeSlash = ClaudeAdapterV2.makeClaudeUserMessage({
+      text: "/review check auth",
+      skills: resolved,
+      createdBy: "user",
+    });
+    assert.deepEqual(nativeSlash.message.content, [{ type: "text", text: "/review check auth" }]);
+
+    const pluginSlash = ClaudeAdapterV2.makeClaudeUserMessage({
+      text: "/acme:release v2",
+      skills: resolved,
+      createdBy: "user",
+    });
+    assert.deepEqual(pluginSlash.message.content, [
+      {
+        type: "text",
+        text: `/acme:release [The user invoked this skill. Follow the instructions at: ${pluginPath}] v2`,
+      },
+    ]);
+
+    const blockedOff = ClaudeAdapterV2.makeClaudeUserMessage({
+      text: "/grill-me now",
+      skills: resolved,
+      createdBy: "user",
+    });
+    assert.equal(blockedOff.message.content, "/grill-me now");
+  });
 });

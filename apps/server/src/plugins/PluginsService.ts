@@ -12,6 +12,7 @@ import {
   type PluginCatalogItem,
   type PluginsAddSkillInput,
   type PluginsAddSourceInput,
+  type PluginsContextBudget,
   type PluginsOverview,
   type PluginsPluginActionInput,
   type PluginsReadSkillInput,
@@ -19,17 +20,28 @@ import {
   type PluginsRemovedResult,
   type PluginsRemoveSkillInput,
   PluginsServiceError,
+  type PluginsSetPluginSkillsModeInput,
+  type PluginsSetPluginSkillsModeResult,
+  type PluginsSetSkillModeInput,
+  type PluginsSetSkillModeResult,
   type PluginsSourceIdInput,
   type PluginsTogglePluginInput,
   type PluginsToggleSkillInput,
   type PluginsToggleSkillResult,
   type PluginsUpdateSkillInput,
+  type PluginSkillBrief,
   type PluginSkillEntry,
   type PluginSourceKind,
   type PluginSourceSummary,
+  type SkillInvocationMode,
+  type SkillInvocationModeUpdate,
 } from "@harpia/contracts";
 import * as HostProcess from "@harpia/shared/HostProcess";
-import { isSkillDisabled } from "@harpia/shared/agentTools";
+import {
+  getSkillInvocationMode,
+  isSkillDisabled,
+  normalizeSkillKey,
+} from "@harpia/shared/agentTools";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -55,6 +67,40 @@ const GIT_TIMEOUT_MS = 60_000;
 const SKILL_FETCH_TIMEOUT_MS = 15_000;
 const MAX_SKILL_MARKDOWN_BYTES = 512 * 1024;
 const ALLOWED_SKILL_HOSTS = new Set(["raw.githubusercontent.com", "gist.githubusercontent.com"]);
+const CONTEXT_BUDGET_WARNING_THRESHOLD_CHARS = 8_000;
+const CONTEXT_BUDGET_THRESHOLD_CHARS = 12_000;
+
+interface SkillModeSettingsSnapshot {
+  readonly skillInvocationModes: Readonly<Record<string, SkillInvocationMode>>;
+  readonly disabledSkills: ReadonlyArray<string>;
+}
+
+function resolveEffectiveSkillMode(input: {
+  readonly names: ReadonlyArray<string>;
+  readonly settings: SkillModeSettingsSnapshot;
+  readonly frontmatterUserInvocationOnly?: boolean;
+  readonly managedEnabled?: boolean;
+}): SkillInvocationMode {
+  for (const name of input.names) {
+    const explicit = getSkillInvocationMode(input.settings.skillInvocationModes, name);
+    if (explicit !== undefined) return explicit;
+  }
+  if (
+    input.names.some((name) => isSkillDisabled(input.settings.disabledSkills, name)) ||
+    input.managedEnabled === false
+  ) {
+    return "off";
+  }
+  if (input.frontmatterUserInvocationOnly === true) {
+    return "slash_only";
+  }
+  return "auto";
+}
+
+function descriptionCharCountOf(description: string | undefined, precomputed?: number): number {
+  if (precomputed !== undefined) return precomputed;
+  return description === undefined ? 0 : description.trim().length;
+}
 
 type RegistryOrigin = "user" | "discovered";
 
@@ -320,6 +366,12 @@ export class PluginsService extends Context.Service<
     readonly toggleSkill: (
       input: PluginsToggleSkillInput,
     ) => Effect.Effect<PluginsToggleSkillResult, PluginsServiceError>;
+    readonly setSkillMode: (
+      input: PluginsSetSkillModeInput,
+    ) => Effect.Effect<PluginsSetSkillModeResult, PluginsServiceError>;
+    readonly setPluginSkillsMode: (
+      input: PluginsSetPluginSkillsModeInput,
+    ) => Effect.Effect<PluginsSetPluginSkillsModeResult, PluginsServiceError>;
     readonly readSkill: (
       input: PluginsReadSkillInput,
     ) => Effect.Effect<PluginsReadSkillResult, PluginsServiceError>;
@@ -343,9 +395,13 @@ const make = Effect.gen(function* () {
     providerRegistry.refresh().pipe(Effect.ignore),
   ).pipe(Effect.asVoid);
 
-  const agentSkillDirs = (): ReadonlyArray<{ readonly agent: string; readonly dir: string }> => [
-    { agent: "Agents (Universal)", dir: NodePath.join(home, ".agents", "skills") },
-    { agent: "Claude Code", dir: NodePath.join(home, ".claude", "skills") },
+  const agentSkillDirs = (): ReadonlyArray<{
+    readonly agent: string;
+    readonly dir: string;
+    readonly kind: "agents" | "claude";
+  }> => [
+    { agent: "Agents (Universal)", dir: NodePath.join(home, ".agents", "skills"), kind: "agents" },
+    { agent: "Claude Code", dir: NodePath.join(home, ".claude", "skills"), kind: "claude" },
   ];
 
   const ensureDirs = () => {
@@ -412,79 +468,175 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const linkSkillToAgents = (
+  const linkSkillToDir = (
+    targetDir: string,
     skillName: string,
     skillSourceDir: string,
-    allowedRoots: ReadonlyArray<string> = [pluginsRoot],
+    allowedRoots: ReadonlyArray<string>,
   ) => {
     if (!isSafePathSegment(skillName)) return;
     const resolvedSource = NodePath.resolve(skillSourceDir);
     const realSource = tryRealpath(resolvedSource);
     const linkType = platform === "win32" ? "junction" : "dir";
-    for (const target of agentSkillDirs()) {
-      try {
-        const resolvedTargetDir = NodePath.resolve(target.dir);
-        NodeFS.mkdirSync(resolvedTargetDir, { recursive: true });
-        const linkPath = NodePath.join(resolvedTargetDir, skillName);
-        if (NodePath.dirname(NodePath.resolve(linkPath)) !== resolvedTargetDir) {
-          continue;
-        }
-        let existingStat: NodeFS.Stats | undefined;
-        try {
-          existingStat = NodeFS.lstatSync(linkPath);
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== "ENOENT") continue;
-        }
-        if (existingStat !== undefined) {
-          if (!existingStat.isSymbolicLink()) continue;
-          const existingTarget = NodePath.resolve(
-            NodePath.dirname(linkPath),
-            NodeFS.readlinkSync(linkPath),
-          );
-          const targetExists = NodeFS.existsSync(linkPath);
-          const realExistingTarget = targetExists ? tryRealpath(existingTarget) : undefined;
-          const sameTarget =
-            existingTarget === resolvedSource ||
-            (realExistingTarget !== undefined &&
-              realSource !== undefined &&
-              realExistingTarget === realSource);
-          if (sameTarget && targetExists) continue;
-          if (!targetExists || isTargetInsideAllowedRoots(existingTarget, allowedRoots)) {
-            NodeFS.unlinkSync(linkPath);
-          } else {
-            continue;
-          }
-        }
-        NodeFS.symlinkSync(resolvedSource, linkPath, linkType);
-      } catch {
-        // Best-effort per agent directory.
+    try {
+      const resolvedTargetDir = NodePath.resolve(targetDir);
+      NodeFS.mkdirSync(resolvedTargetDir, { recursive: true });
+      const linkPath = NodePath.join(resolvedTargetDir, skillName);
+      if (NodePath.dirname(NodePath.resolve(linkPath)) !== resolvedTargetDir) {
+        return;
       }
+      let existingStat: NodeFS.Stats | undefined;
+      try {
+        existingStat = NodeFS.lstatSync(linkPath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") return;
+      }
+      if (existingStat !== undefined) {
+        if (!existingStat.isSymbolicLink()) return;
+        const existingTarget = NodePath.resolve(
+          NodePath.dirname(linkPath),
+          NodeFS.readlinkSync(linkPath),
+        );
+        const targetExists = NodeFS.existsSync(linkPath);
+        const realExistingTarget = targetExists ? tryRealpath(existingTarget) : undefined;
+        const sameTarget =
+          existingTarget === resolvedSource ||
+          (realExistingTarget !== undefined &&
+            realSource !== undefined &&
+            realExistingTarget === realSource);
+        if (sameTarget && targetExists) return;
+        if (!targetExists || isTargetInsideAllowedRoots(existingTarget, allowedRoots)) {
+          NodeFS.unlinkSync(linkPath);
+        } else {
+          return;
+        }
+      }
+      NodeFS.symlinkSync(resolvedSource, linkPath, linkType);
+    } catch {
+      // Best-effort per agent directory.
+    }
+  };
+
+  const unlinkSkillFromDir = (
+    targetDir: string,
+    skillName: string,
+    allowedRoots: ReadonlyArray<string>,
+  ) => {
+    if (!isSafePathSegment(skillName)) return;
+    const resolvedTargetDir = NodePath.resolve(targetDir);
+    const linkPath = NodePath.join(resolvedTargetDir, skillName);
+    if (NodePath.dirname(NodePath.resolve(linkPath)) !== resolvedTargetDir) {
+      return;
+    }
+    try {
+      const stat = NodeFS.lstatSync(linkPath);
+      if (!stat.isSymbolicLink()) return;
+      const resolvedTarget = NodePath.resolve(
+        NodePath.dirname(linkPath),
+        NodeFS.readlinkSync(linkPath),
+      );
+      if (isTargetInsideAllowedRoots(resolvedTarget, allowedRoots)) {
+        NodeFS.unlinkSync(linkPath);
+      }
+    } catch {
+      // Not present or inaccessible.
+    }
+  };
+
+  const linkSkillToAgents = (
+    skillName: string,
+    skillSourceDir: string,
+    allowedRoots: ReadonlyArray<string> = [pluginsRoot],
+  ) => {
+    for (const target of agentSkillDirs()) {
+      linkSkillToDir(target.dir, skillName, skillSourceDir, allowedRoots);
     }
   };
 
   const unlinkSkillFromAgents = (skillName: string, allowedRoots: ReadonlyArray<string>) => {
-    if (!isSafePathSegment(skillName)) return;
     for (const target of agentSkillDirs()) {
-      const resolvedTargetDir = NodePath.resolve(target.dir);
-      const linkPath = NodePath.join(resolvedTargetDir, skillName);
-      if (NodePath.dirname(NodePath.resolve(linkPath)) !== resolvedTargetDir) {
-        continue;
-      }
-      try {
-        const stat = NodeFS.lstatSync(linkPath);
-        if (!stat.isSymbolicLink()) continue;
-        const resolvedTarget = NodePath.resolve(
-          NodePath.dirname(linkPath),
-          NodeFS.readlinkSync(linkPath),
-        );
-        if (isTargetInsideAllowedRoots(resolvedTarget, allowedRoots)) {
-          NodeFS.unlinkSync(linkPath);
+      unlinkSkillFromDir(target.dir, skillName, allowedRoots);
+    }
+  };
+
+  // D2 symlink lifecycle: slash_only unlinks ~/.agents/skills to stop passive disk leaks while
+  // keeping ~/.claude/skills where skillOverrides suppresses passive context; off unlinks both.
+  const applySkillSymlinksForMode = (
+    skillName: string,
+    skillSourceDir: string | undefined,
+    mode: SkillInvocationMode,
+    allowedRoots: ReadonlyArray<string>,
+  ) => {
+    for (const target of agentSkillDirs()) {
+      if (mode === "off") {
+        unlinkSkillFromDir(target.dir, skillName, allowedRoots);
+      } else if (mode === "slash_only") {
+        if (target.kind === "agents") {
+          unlinkSkillFromDir(target.dir, skillName, allowedRoots);
+        } else if (skillSourceDir !== undefined) {
+          linkSkillToDir(target.dir, skillName, skillSourceDir, allowedRoots);
         }
-      } catch {
-        // Not present or inaccessible.
+      } else if (skillSourceDir !== undefined) {
+        linkSkillToDir(target.dir, skillName, skillSourceDir, allowedRoots);
       }
     }
   };
+
+  const updateSkillModesInSettings = Effect.fnUntraced(function* (
+    updates: ReadonlyArray<{
+      readonly canonicalName: string;
+      readonly aliases: ReadonlyArray<string>;
+      readonly mode: SkillInvocationModeUpdate;
+    }>,
+  ) {
+    if (updates.length === 0) return;
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) => new PluginsServiceError({ message: "Failed to read settings.", cause }),
+      ),
+    );
+    const modePatch: Record<string, SkillInvocationMode | null> = {};
+    const nextDisabled = new Set(settings.disabledSkills);
+
+    for (const update of updates) {
+      const canonical = update.canonicalName.trim();
+      const aliasKeys = new Set(
+        [canonical, ...update.aliases].map(normalizeSkillKey).filter((key) => key.length > 0),
+      );
+      for (const existingKey of Object.keys(settings.skillInvocationModes)) {
+        if (aliasKeys.has(normalizeSkillKey(existingKey))) {
+          modePatch[existingKey] = null;
+        }
+      }
+      for (const existing of nextDisabled) {
+        if (aliasKeys.has(normalizeSkillKey(existing))) {
+          nextDisabled.delete(existing);
+        }
+      }
+      if (canonical.length > 0) {
+        if (update.mode === "default") {
+          modePatch[canonical] = null;
+        } else {
+          modePatch[canonical] = update.mode;
+          if (update.mode === "off") {
+            nextDisabled.add(canonical);
+          }
+        }
+      }
+    }
+
+    yield* serverSettings
+      .updateSettings({
+        skillInvocationModes: modePatch,
+        disabledSkills: [...nextDisabled].toSorted(),
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new PluginsServiceError({ message: "Failed to update skill settings.", cause }),
+        ),
+      );
+  });
 
   const setDisabledSkills = Effect.fnUntraced(function* (
     names: ReadonlyArray<string>,
@@ -518,6 +670,40 @@ const make = Effect.gen(function* () {
       );
   });
 
+  const clearSkillSettings = Effect.fnUntraced(function* (names: ReadonlyArray<string>) {
+    if (names.length === 0) return;
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) => new PluginsServiceError({ message: "Failed to read settings.", cause }),
+      ),
+    );
+    const targetKeys = new Set(names.map(normalizeSkillKey).filter((key) => key.length > 0));
+    if (targetKeys.size === 0) return;
+    const nextDisabled = settings.disabledSkills.filter(
+      (existing) => !targetKeys.has(normalizeSkillKey(existing)),
+    );
+    const modePatch: Record<string, SkillInvocationMode | null> = {};
+    for (const existingKey of Object.keys(settings.skillInvocationModes)) {
+      if (targetKeys.has(normalizeSkillKey(existingKey))) {
+        modePatch[existingKey] = null;
+      }
+    }
+    const disabledChanged = nextDisabled.length !== settings.disabledSkills.length;
+    const modesChanged = Object.keys(modePatch).length > 0;
+    if (!disabledChanged && !modesChanged) return;
+    yield* serverSettings
+      .updateSettings({
+        ...(disabledChanged ? { disabledSkills: nextDisabled.toSorted() } : {}),
+        ...(modesChanged ? { skillInvocationModes: modePatch } : {}),
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new PluginsServiceError({ message: "Failed to update skill settings.", cause }),
+        ),
+      );
+  });
+
   const collectGloballyLinkedSkillPaths = (): ReadonlySet<string> => {
     const linked = new Set<string>();
     for (const target of agentSkillDirs()) {
@@ -535,10 +721,38 @@ const make = Effect.gen(function* () {
     return linked;
   };
 
+  const enrichSkillBrief = (
+    skill: PluginSkillBrief,
+    skillSettings?: SkillModeSettingsSnapshot,
+  ): PluginSkillBrief => {
+    const descriptionCharCount = descriptionCharCountOf(
+      skill.description,
+      skill.descriptionCharCount,
+    );
+    const invocationMode =
+      skillSettings === undefined
+        ? skill.frontmatterUserInvocationOnly === true
+          ? "slash_only"
+          : "auto"
+        : resolveEffectiveSkillMode({
+            names: [skill.name],
+            settings: skillSettings,
+            ...(skill.frontmatterUserInvocationOnly === undefined
+              ? {}
+              : { frontmatterUserInvocationOnly: skill.frontmatterUserInvocationOnly }),
+          });
+    return {
+      ...skill,
+      invocationMode,
+      descriptionCharCount,
+    };
+  };
+
   const buildSourceSummary = (
     source: StoredSource,
     registry: PluginsRegistry,
     managed: boolean,
+    skillSettings?: SkillModeSettingsSnapshot,
   ): PluginSourceSummary => {
     if (!NodeFS.existsSync(source.localDir)) {
       return {
@@ -568,7 +782,7 @@ const make = Effect.gen(function* () {
         ...(plugin.version === undefined ? {} : { version: plugin.version }),
         ...(plugin.category === undefined ? {} : { category: plugin.category }),
         sourcePath: plugin.sourcePath,
-        skills: plugin.skills,
+        skills: plugin.skills.map((skill) => enrichSkillBrief(skill, skillSettings)),
         hookCount: plugin.hookCount,
         mcpServerNames: plugin.mcpServerNames,
         installed: installedRecord !== undefined,
@@ -591,10 +805,14 @@ const make = Effect.gen(function* () {
 
   const discoverUnmanagedReposAndSkills = (
     registry: PluginsRegistry,
-    disabledSkills: ReadonlyArray<string>,
+    skillSettings: SkillModeSettingsSnapshot,
     providerSkills: ReadonlyMap<
       string,
-      { readonly description?: string; readonly providers: string[] }
+      {
+        readonly description?: string;
+        readonly providers: string[];
+        readonly userInvocationOnly?: boolean;
+      }
     >,
   ): {
     readonly discoveredSources: ReadonlyArray<PluginSourceSummary>;
@@ -685,15 +903,27 @@ const make = Effect.gen(function* () {
 
         if (!standaloneMap.has(lower)) {
           const prov = providerSkills.get(lower);
+          const frontmatterUserInvocationOnly = skill.frontmatterUserInvocationOnly === true;
+          const invocationMode = resolveEffectiveSkillMode({
+            names: [skill.name],
+            settings: skillSettings,
+            frontmatterUserInvocationOnly,
+          });
           standaloneMap.set(lower, {
             name: skill.name,
             ...(skill.description === undefined ? {} : { description: skill.description }),
             path: realDir,
-            enabled: !isSkillDisabled(disabledSkills, skill.name),
+            enabled: invocationMode !== "off",
             source: "discovered",
             ...(prov ? { providers: prov.providers } : {}),
             ...(skill.hasScripts ? { hasScripts: true } : {}),
             ...(skill.hasReferences ? { hasReferences: true } : {}),
+            invocationMode,
+            descriptionCharCount: descriptionCharCountOf(
+              skill.description,
+              skill.descriptionCharCount,
+            ),
+            ...(frontmatterUserInvocationOnly ? { frontmatterUserInvocationOnly: true } : {}),
           });
         }
       }
@@ -703,13 +933,22 @@ const make = Effect.gen(function* () {
       if (managedSkillNames.has(lower) || pluginSkillNames.has(lower) || standaloneMap.has(lower)) {
         continue;
       }
+      const frontmatterUserInvocationOnly = info.userInvocationOnly === true;
+      const invocationMode = resolveEffectiveSkillMode({
+        names: [lower],
+        settings: skillSettings,
+        frontmatterUserInvocationOnly,
+      });
       standaloneMap.set(lower, {
         name: lower,
         ...(info.description === undefined ? {} : { description: info.description }),
         path: "~/.agents/skills",
-        enabled: !isSkillDisabled(disabledSkills, lower),
+        enabled: invocationMode !== "off",
         source: "discovered",
         providers: info.providers,
+        invocationMode,
+        descriptionCharCount: descriptionCharCountOf(info.description),
+        ...(frontmatterUserInvocationOnly ? { frontmatterUserInvocationOnly: true } : {}),
       });
     }
 
@@ -734,6 +973,7 @@ const make = Effect.gen(function* () {
         },
         registry,
         false,
+        skillSettings,
       );
       if (summary.plugins.length > 0) {
         discoveredSources.push(summary);
@@ -904,27 +1144,40 @@ const make = Effect.gen(function* () {
     const providers = yield* providerRegistry.getProviders;
     const providerSkillMap = new Map<
       string,
-      { readonly description?: string; readonly providers: string[] }
+      {
+        readonly description?: string;
+        readonly providers: string[];
+        userInvocationOnly?: boolean;
+      }
     >();
     for (const provider of providers) {
       for (const skill of provider.skills) {
-        const key = skill.name.toLowerCase();
+        const key = normalizeSkillKey(skill.name);
         const existing = providerSkillMap.get(key);
         if (existing) {
           if (!existing.providers.includes(provider.instanceId)) {
             existing.providers.push(provider.instanceId);
           }
+          if (skill.userInvocationOnly === true) {
+            existing.userInvocationOnly = true;
+          }
         } else {
           providerSkillMap.set(key, {
             ...(skill.description === undefined ? {} : { description: skill.description }),
             providers: [provider.instanceId],
+            ...(skill.userInvocationOnly === true ? { userInvocationOnly: true } : {}),
           });
         }
       }
     }
 
+    const skillSettings: SkillModeSettingsSnapshot = {
+      skillInvocationModes: settings.skillInvocationModes,
+      disabledSkills: settings.disabledSkills,
+    };
+
     const managedSources = registry.sources
-      .map((source) => buildSourceSummary(source, registry, true))
+      .map((source) => buildSourceSummary(source, registry, true, skillSettings))
       .toSorted((a, b) => a.name.localeCompare(b.name));
 
     const standaloneSkills: PluginSkillEntry[] = [];
@@ -932,22 +1185,92 @@ const make = Effect.gen(function* () {
       const dir = NodePath.join(managedSkillsDir, managed.name);
       const brief = readSkillFromDir(dir);
       if (!brief) continue;
+      const invocationMode = resolveEffectiveSkillMode({
+        names: [brief.name, managed.name],
+        settings: skillSettings,
+        ...(brief.frontmatterUserInvocationOnly === undefined
+          ? {}
+          : { frontmatterUserInvocationOnly: brief.frontmatterUserInvocationOnly }),
+        managedEnabled: managed.enabled,
+      });
       standaloneSkills.push({
         name: brief.name,
         ...(brief.description === undefined ? {} : { description: brief.description }),
         path: dir,
-        enabled: managed.enabled && !isSkillDisabled(settings.disabledSkills, brief.name),
+        enabled: invocationMode !== "off",
         source: "managed",
         ...(brief.hasScripts ? { hasScripts: true } : {}),
         ...(brief.hasReferences ? { hasReferences: true } : {}),
+        invocationMode,
+        descriptionCharCount: descriptionCharCountOf(brief.description, brief.descriptionCharCount),
+        ...(brief.frontmatterUserInvocationOnly ? { frontmatterUserInvocationOnly: true } : {}),
       });
     }
 
     const { discoveredSkills } = discoverUnmanagedReposAndSkills(
       registry,
-      settings.disabledSkills,
+      skillSettings,
       providerSkillMap,
     );
+
+    const budgetSkills = new Map<
+      string,
+      { readonly mode: SkillInvocationMode; readonly chars: number }
+    >();
+    const recordBudgetSkill = (name: string, mode: SkillInvocationMode, chars: number) => {
+      const key = normalizeSkillKey(name);
+      if (!key || budgetSkills.has(key)) return;
+      budgetSkills.set(key, { mode, chars });
+    };
+    for (const skill of standaloneSkills) {
+      recordBudgetSkill(
+        skill.name,
+        skill.invocationMode ?? (skill.enabled ? "auto" : "off"),
+        descriptionCharCountOf(skill.description, skill.descriptionCharCount),
+      );
+    }
+    for (const source of managedSources) {
+      for (const plugin of source.plugins) {
+        if (!plugin.installed) continue;
+        for (const skill of plugin.skills) {
+          recordBudgetSkill(
+            skill.name,
+            skill.invocationMode ?? (plugin.enabled ? "auto" : "off"),
+            descriptionCharCountOf(skill.description, skill.descriptionCharCount),
+          );
+        }
+      }
+    }
+    for (const skill of discoveredSkills) {
+      recordBudgetSkill(
+        skill.name,
+        skill.invocationMode ?? (skill.enabled ? "auto" : "off"),
+        descriptionCharCountOf(skill.description, skill.descriptionCharCount),
+      );
+    }
+
+    let autoCharCount = 0;
+    let autoSkillCount = 0;
+    let slashOnlySkillCount = 0;
+    let offSkillCount = 0;
+    for (const entry of budgetSkills.values()) {
+      if (entry.mode === "auto") {
+        autoSkillCount += 1;
+        autoCharCount += entry.chars;
+      } else if (entry.mode === "slash_only") {
+        slashOnlySkillCount += 1;
+      } else {
+        offSkillCount += 1;
+      }
+    }
+    const contextBudget: PluginsContextBudget = {
+      autoCharCount,
+      autoSkillCount,
+      slashOnlySkillCount,
+      offSkillCount,
+      warningThresholdChars: CONTEXT_BUDGET_WARNING_THRESHOLD_CHARS,
+      budgetThresholdChars: CONTEXT_BUDGET_THRESHOLD_CHARS,
+    };
 
     const agentTargets: PluginAgentTarget[] = agentSkillDirs().map((target) => ({
       agent: target.agent,
@@ -960,6 +1283,7 @@ const make = Effect.gen(function* () {
       standaloneSkills: standaloneSkills.toSorted((a, b) => a.name.localeCompare(b.name)),
       discoveredSkills,
       agentTargets,
+      contextBudget,
     } satisfies PluginsOverview;
   });
 
@@ -1118,6 +1442,15 @@ const make = Effect.gen(function* () {
         }
 
         const scanned = scanSourceRepo(source.localDir);
+        const currentSettings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(
+            (cause) => new PluginsServiceError({ message: "Failed to read settings.", cause }),
+          ),
+        );
+        const skillSettings: SkillModeSettingsSnapshot = {
+          skillInvocationModes: currentSettings.skillInvocationModes,
+          disabledSkills: currentSettings.disabledSkills,
+        };
         const updatedInstalled: StoredInstalledPlugin[] = [];
         const removedSkillNames: string[] = [];
         for (const installed of registry.installedPlugins) {
@@ -1142,7 +1475,17 @@ const make = Effect.gen(function* () {
           }
           if (installed.enabled) {
             for (const skill of plugin.skills) {
-              linkSkillToAgents(skill.name, skill.path, [pluginsRoot, source.localDir]);
+              const mode = resolveEffectiveSkillMode({
+                names: [skill.name],
+                settings: skillSettings,
+                ...(skill.frontmatterUserInvocationOnly === undefined
+                  ? {}
+                  : { frontmatterUserInvocationOnly: skill.frontmatterUserInvocationOnly }),
+              });
+              applySkillSymlinksForMode(skill.name, skill.path, mode, [
+                pluginsRoot,
+                source.localDir,
+              ]);
             }
           }
           updatedInstalled.push({
@@ -1152,7 +1495,7 @@ const make = Effect.gen(function* () {
         }
 
         if (removedSkillNames.length > 0) {
-          yield* setDisabledSkills(removedSkillNames, false);
+          yield* clearSkillSettings(removedSkillNames);
         }
 
         const updatedSource: StoredSource = {
@@ -1209,7 +1552,7 @@ const make = Effect.gen(function* () {
         };
         saveRegistry(nextRegistry);
         if (removedSkillNames.length > 0) {
-          yield* setDisabledSkills(removedSkillNames, false);
+          yield* clearSkillSettings(removedSkillNames);
         }
         return { removed: true } satisfies PluginsRemovedResult;
       }),
@@ -1324,7 +1667,7 @@ const make = Effect.gen(function* () {
           saveRegistry(nextRegistry);
         }
         if (skillNamesToUnlink.length > 0) {
-          yield* setDisabledSkills(skillNamesToUnlink, false);
+          yield* clearSkillSettings(skillNamesToUnlink);
         }
         return { removed: true } satisfies PluginsRemovedResult;
       }),
@@ -1357,15 +1700,69 @@ const make = Effect.gen(function* () {
 
         const skillNames = plugin.skills.map((s) => s.name);
         if (input.enabled) {
-          for (const skill of plugin.skills) {
-            linkSkillToAgents(skill.name, skill.path, [pluginsRoot, source.localDir]);
+          const settings = yield* serverSettings.getSettings.pipe(
+            Effect.mapError(
+              (cause) => new PluginsServiceError({ message: "Failed to read settings.", cause }),
+            ),
+          );
+          const targetKeys = new Set(
+            skillNames.map(normalizeSkillKey).filter((key) => key.length > 0),
+          );
+          const nextDisabled = settings.disabledSkills.filter(
+            (existing) => !targetKeys.has(normalizeSkillKey(existing)),
+          );
+          const modePatch: Record<string, SkillInvocationMode | null> = {};
+          const nextModes: Record<string, SkillInvocationMode> = {};
+          for (const [existingKey, existingMode] of Object.entries(settings.skillInvocationModes)) {
+            if (targetKeys.has(normalizeSkillKey(existingKey)) && existingMode === "off") {
+              modePatch[existingKey] = null;
+            } else {
+              nextModes[existingKey] = existingMode;
+            }
           }
-          yield* setDisabledSkills(skillNames, false);
+          const disabledChanged = nextDisabled.length !== settings.disabledSkills.length;
+          const modesChanged = Object.keys(modePatch).length > 0;
+          if (disabledChanged || modesChanged) {
+            yield* serverSettings
+              .updateSettings({
+                ...(disabledChanged ? { disabledSkills: nextDisabled.toSorted() } : {}),
+                ...(modesChanged ? { skillInvocationModes: modePatch } : {}),
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new PluginsServiceError({
+                      message: "Failed to update skill settings.",
+                      cause,
+                    }),
+                ),
+              );
+          }
+          const nextSkillSettings: SkillModeSettingsSnapshot = {
+            skillInvocationModes: nextModes,
+            disabledSkills: nextDisabled,
+          };
+          for (const skill of plugin.skills) {
+            const mode = resolveEffectiveSkillMode({
+              names: [skill.name],
+              settings: nextSkillSettings,
+              ...(skill.frontmatterUserInvocationOnly === undefined
+                ? {}
+                : { frontmatterUserInvocationOnly: skill.frontmatterUserInvocationOnly }),
+            });
+            applySkillSymlinksForMode(skill.name, skill.path, mode, [pluginsRoot, source.localDir]);
+          }
         } else {
           for (const skillName of skillNames) {
             unlinkSkillFromAgents(skillName, [pluginsRoot, source.localDir]);
           }
-          yield* setDisabledSkills(skillNames, true);
+          yield* updateSkillModesInSettings(
+            skillNames.map((name) => ({
+              canonicalName: name,
+              aliases: [name],
+              mode: "off" as const,
+            })),
+          );
         }
 
         const nowIso = DateTime.formatIso(yield* DateTime.now);
@@ -1652,7 +2049,7 @@ const make = Effect.gen(function* () {
           ...registry,
           managedSkills: registry.managedSkills.filter((s) => s.name !== managed.name),
         });
-        yield* setDisabledSkills([managed.name, ...(brief ? [brief.name] : []), input.name], false);
+        yield* clearSkillSettings([managed.name, ...(brief ? [brief.name] : []), input.name]);
         return { removed: true } satisfies PluginsRemovedResult;
       }),
     );
@@ -1662,59 +2059,324 @@ const make = Effect.gen(function* () {
     return result;
   });
 
-  const toggleSkill = Effect.fn("PluginsService.toggleSkill")(function* (
-    input: PluginsToggleSkillInput,
+  interface ResolvedSkillTarget {
+    readonly canonicalName: string;
+    readonly linkName: string;
+    readonly aliases: ReadonlyArray<string>;
+    readonly skillSourceDir?: string;
+    readonly allowedRoots?: ReadonlyArray<string>;
+    readonly managedSlug?: string;
+    readonly frontmatterUserInvocationOnly: boolean;
+  }
+
+  const resolveSkillTargetByName = (
+    registry: PluginsRegistry,
+    skillName: string,
+  ): ResolvedSkillTarget => {
+    const managed = findManagedSkill(registry, skillName);
+    if (managed) {
+      const destDir = NodePath.join(managedSkillsDir, managed.name);
+      const brief = readSkillFromDir(destDir);
+      const canonicalName = brief?.name ?? managed.name;
+      return {
+        canonicalName,
+        linkName: managed.name,
+        aliases: [managed.name, ...(brief ? [brief.name] : []), skillName],
+        skillSourceDir: destDir,
+        allowedRoots: [pluginsRoot],
+        managedSlug: managed.name,
+        frontmatterUserInvocationOnly: brief?.frontmatterUserInvocationOnly === true,
+      };
+    }
+
+    const targetKey = normalizeSkillKey(skillName);
+    for (const installed of registry.installedPlugins) {
+      const source = registry.sources.find((s) => s.id === installed.sourceId);
+      if (!source) continue;
+      if (NodeFS.existsSync(source.localDir)) {
+        const scanned = scanSourceRepo(source.localDir);
+        const plugin = scanned.plugins.find((p) => p.name === installed.pluginName);
+        const skill = plugin?.skills.find((s) => normalizeSkillKey(s.name) === targetKey);
+        if (skill) {
+          return {
+            canonicalName: skill.name,
+            linkName: skill.name,
+            aliases: [skill.name, skillName],
+            skillSourceDir: skill.path,
+            allowedRoots: [pluginsRoot, source.localDir],
+            frontmatterUserInvocationOnly: skill.frontmatterUserInvocationOnly === true,
+          };
+        }
+      }
+      const matchedLinked = installed.linkedSkills.find(
+        (linked) => normalizeSkillKey(linked) === targetKey,
+      );
+      if (matchedLinked) {
+        return {
+          canonicalName: matchedLinked,
+          linkName: matchedLinked,
+          aliases: [matchedLinked, skillName],
+          allowedRoots: [pluginsRoot, source.localDir],
+          frontmatterUserInvocationOnly: false,
+        };
+      }
+    }
+
+    // Check unmanaged / discovered skill directories for frontmatter defaults.
+    const scanRoots = [
+      NodePath.join(home, ".agents", "skills"),
+      NodePath.join(home, ".claude", "skills"),
+      NodePath.join(home, ".gemini", "config", "skills"),
+    ];
+    for (const rootDir of scanRoots) {
+      if (!NodeFS.existsSync(rootDir)) continue;
+      let entries: NodeFS.Dirent[];
+      try {
+        entries = NodeFS.readdirSync(rootDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entry.name.startsWith(".")) continue;
+        const full = NodePath.join(rootDir, entry.name);
+        const realDir = tryRealpath(full);
+        if (realDir === undefined) continue;
+        const brief = readSkillFromDir(realDir);
+        if (brief && normalizeSkillKey(brief.name) === targetKey) {
+          return {
+            canonicalName: brief.name,
+            linkName: brief.name,
+            aliases: [brief.name, skillName],
+            frontmatterUserInvocationOnly: brief.frontmatterUserInvocationOnly === true,
+          };
+        }
+      }
+    }
+
+    return {
+      canonicalName: skillName.trim(),
+      linkName: skillName.trim(),
+      aliases: [skillName],
+      frontmatterUserInvocationOnly: false,
+    };
+  };
+
+  const resolveModeAfterUpdate = (
+    requested: SkillInvocationModeUpdate,
+    frontmatterUserInvocationOnly: boolean,
+  ): SkillInvocationMode => {
+    if (requested === "default") {
+      return frontmatterUserInvocationOnly ? "slash_only" : "auto";
+    }
+    return requested;
+  };
+
+  const setSkillMode = Effect.fn("PluginsService.setSkillMode")(function* (
+    input: PluginsSetSkillModeInput,
   ) {
-    const result = yield* mutex.withPermit(
+    const applied = yield* mutex.withPermit(
       Effect.gen(function* () {
         const registry = loadRegistry();
-        const managed = findManagedSkill(registry, input.name);
-        let disabledSkillNames: ReadonlyArray<string> = [input.name];
-        if (managed) {
-          const destDir = NodePath.join(managedSkillsDir, managed.name);
-          const brief = readSkillFromDir(destDir);
-          disabledSkillNames = [managed.name, ...(brief ? [brief.name] : []), input.name];
-          if (input.enabled) {
-            linkSkillToAgents(managed.name, destDir);
-          } else {
-            unlinkSkillFromAgents(managed.name, [pluginsRoot]);
-          }
+        const target = resolveSkillTargetByName(registry, input.skillName);
+        const resolvedMode = resolveModeAfterUpdate(
+          input.mode,
+          target.frontmatterUserInvocationOnly,
+        );
+
+        yield* updateSkillModesInSettings([
+          {
+            canonicalName: target.canonicalName,
+            aliases: target.aliases,
+            mode: input.mode,
+          },
+        ]);
+
+        if (target.allowedRoots !== undefined) {
+          applySkillSymlinksForMode(
+            target.linkName,
+            target.skillSourceDir,
+            resolvedMode,
+            target.allowedRoots,
+          );
+        }
+
+        if (target.managedSlug !== undefined) {
+          const nextEnabled = resolvedMode !== "off";
           saveRegistry({
             ...registry,
             managedSkills: registry.managedSkills.map((s) =>
-              s.name === managed.name ? { ...s, enabled: input.enabled } : s,
+              s.name === target.managedSlug ? { ...s, enabled: nextEnabled } : s,
             ),
           });
-        } else {
-          const targetLower = input.name.toLowerCase();
-          for (const installed of registry.installedPlugins) {
-            const matchedLinked = installed.linkedSkills.find(
-              (skillName) => skillName.toLowerCase() === targetLower,
-            );
-            if (!matchedLinked) continue;
-            const source = registry.sources.find((s) => s.id === installed.sourceId);
-            if (!source) continue;
-            if (input.enabled) {
-              if (NodeFS.existsSync(source.localDir)) {
-                const scanned = scanSourceRepo(source.localDir);
-                const plugin = scanned.plugins.find((p) => p.name === installed.pluginName);
-                const skill = plugin?.skills.find((s) => s.name.toLowerCase() === targetLower);
-                if (skill) {
-                  linkSkillToAgents(skill.name, skill.path, [pluginsRoot, source.localDir]);
-                }
-              }
-            } else {
-              unlinkSkillFromAgents(matchedLinked, [pluginsRoot, source.localDir]);
-            }
-            break;
-          }
         }
-        yield* setDisabledSkills(disabledSkillNames, !input.enabled);
-        return { name: input.name, enabled: input.enabled } satisfies PluginsToggleSkillResult;
+
+        return {
+          skillName: target.canonicalName,
+          mode: resolvedMode,
+        };
       }),
     );
     yield* triggerProviderRefresh;
-    return result;
+    const nextOverview = yield* overview();
+    return {
+      skillName: applied.skillName,
+      mode: applied.mode,
+      overview: nextOverview,
+    } satisfies PluginsSetSkillModeResult;
+  });
+
+  const setPluginSkillsMode = Effect.fn("PluginsService.setPluginSkillsMode")(function* (
+    input: PluginsSetPluginSkillsModeInput,
+  ) {
+    const updatedCount = yield* mutex.withPermit(
+      Effect.gen(function* () {
+        const registry = loadRegistry();
+        const parsedKey = input.pluginKey?.trim();
+        const colonIdx = parsedKey ? parsedKey.indexOf(":") : -1;
+        const parsedSourceId = colonIdx > 0 && parsedKey ? parsedKey.slice(0, colonIdx) : undefined;
+        const parsedPluginName =
+          colonIdx > 0 && parsedKey ? parsedKey.slice(colonIdx + 1) : undefined;
+
+        const sourceId = input.sourceId ?? parsedSourceId;
+        const pluginName = input.pluginName ?? parsedPluginName;
+
+        const targetsByKey = new Map<string, ResolvedSkillTarget>();
+        const addTarget = (target: ResolvedSkillTarget) => {
+          const key = normalizeSkillKey(target.canonicalName);
+          if (!key || targetsByKey.has(key)) return;
+          targetsByKey.set(key, target);
+        };
+
+        if (sourceId !== undefined) {
+          const source = registry.sources.find((s) => s.id === sourceId);
+          if (source && NodeFS.existsSync(source.localDir)) {
+            const scanned = scanSourceRepo(source.localDir);
+            const installedNames = new Set(
+              registry.installedPlugins
+                .filter((item) => item.sourceId === source.id)
+                .map((item) => item.pluginName),
+            );
+            const matchedPlugins = scanned.plugins.filter((plugin) => {
+              if (!installedNames.has(plugin.name)) return false;
+              return pluginName === undefined || plugin.name === pluginName;
+            });
+            for (const plugin of matchedPlugins) {
+              for (const skill of plugin.skills) {
+                addTarget({
+                  canonicalName: skill.name,
+                  linkName: skill.name,
+                  aliases: [skill.name],
+                  skillSourceDir: skill.path,
+                  allowedRoots: [pluginsRoot, source.localDir],
+                  frontmatterUserInvocationOnly: skill.frontmatterUserInvocationOnly === true,
+                });
+              }
+            }
+          }
+        }
+
+        if (input.skillNames !== undefined) {
+          for (const skillName of input.skillNames) {
+            const key = normalizeSkillKey(skillName);
+            if (!key || targetsByKey.has(key)) continue;
+            addTarget(resolveSkillTargetByName(registry, skillName));
+          }
+        }
+
+        const targets = [...targetsByKey.values()];
+        if (targets.length === 0) {
+          return 0;
+        }
+
+        yield* updateSkillModesInSettings(
+          targets.map((target) => ({
+            canonicalName: target.canonicalName,
+            aliases: target.aliases,
+            mode: input.mode,
+          })),
+        );
+
+        const resolvedModeByManagedSlug = new Map<string, SkillInvocationMode>();
+        const resolvedModeBySkillKey = new Map<string, SkillInvocationMode>();
+        for (const target of targets) {
+          const resolvedMode = resolveModeAfterUpdate(
+            input.mode,
+            target.frontmatterUserInvocationOnly,
+          );
+          resolvedModeBySkillKey.set(normalizeSkillKey(target.canonicalName), resolvedMode);
+          if (target.allowedRoots !== undefined) {
+            applySkillSymlinksForMode(
+              target.linkName,
+              target.skillSourceDir,
+              resolvedMode,
+              target.allowedRoots,
+            );
+          }
+          if (target.managedSlug !== undefined) {
+            resolvedModeByManagedSlug.set(target.managedSlug, resolvedMode);
+          }
+        }
+
+        let registryChanged = false;
+        const nextManaged =
+          resolvedModeByManagedSlug.size === 0
+            ? registry.managedSkills
+            : registry.managedSkills.map((s) => {
+                const mode = resolvedModeByManagedSlug.get(s.name);
+                if (mode === undefined) return s;
+                const nextEnabled = mode !== "off";
+                if (s.enabled === nextEnabled) return s;
+                registryChanged = true;
+                return { ...s, enabled: nextEnabled };
+              });
+
+        const nextInstalled =
+          sourceId === undefined
+            ? registry.installedPlugins
+            : registry.installedPlugins.map((installed) => {
+                if (installed.sourceId !== sourceId) return installed;
+                if (pluginName !== undefined && installed.pluginName !== pluginName) {
+                  return installed;
+                }
+                const anyNotOff = installed.linkedSkills.some((linked) => {
+                  const mode = resolvedModeBySkillKey.get(normalizeSkillKey(linked));
+                  return mode !== undefined ? mode !== "off" : installed.enabled;
+                });
+                if (installed.enabled === anyNotOff) return installed;
+                registryChanged = true;
+                return { ...installed, enabled: anyNotOff };
+              });
+
+        if (registryChanged) {
+          saveRegistry({
+            ...registry,
+            managedSkills: nextManaged,
+            installedPlugins: nextInstalled,
+          });
+        }
+
+        return targets.length;
+      }),
+    );
+
+    if (updatedCount > 0) {
+      yield* triggerProviderRefresh;
+    }
+    const nextOverview = yield* overview();
+    return {
+      updatedCount,
+      overview: nextOverview,
+    } satisfies PluginsSetPluginSkillsModeResult;
+  });
+
+  const toggleSkill = Effect.fn("PluginsService.toggleSkill")(function* (
+    input: PluginsToggleSkillInput,
+  ) {
+    yield* setSkillMode({
+      skillName: input.name,
+      mode: input.enabled ? "auto" : "off",
+    });
+    return { name: input.name, enabled: input.enabled } satisfies PluginsToggleSkillResult;
   });
 
   const collectRealAllowedSkillRoots = (
@@ -1886,6 +2548,8 @@ const make = Effect.gen(function* () {
     updateSkill,
     removeSkill,
     toggleSkill,
+    setSkillMode,
+    setPluginSkillsMode,
     readSkill,
   });
 });

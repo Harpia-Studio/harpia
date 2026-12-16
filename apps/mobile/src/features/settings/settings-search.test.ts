@@ -25,6 +25,7 @@ const SECTIONS = [
     title: "Server settings",
     rows: [
       { id: "SettingsProviderAccounts", label: "Provider accounts" },
+      { id: "SettingsPluginsSkills", label: "Plugins & skills" },
       { id: "SettingsEnvironmentSourceControl", label: "Source control & issues" },
     ],
   },
@@ -51,9 +52,13 @@ describe("filterSettingsSections", () => {
     { query: "vibration", expected: [["Interface", ["Chat"]]] },
     { query: "haptics", expected: [["Interface", ["Chat"]]] },
     { query: "read aloud", expected: [["Interface", ["Voice"]]] },
+    { query: "context budget", expected: [["Server settings", ["Plugins & skills"]]] },
+    { query: "slash only", expected: [["Server settings", ["Plugins & skills"]]] },
     {
       query: "server settings",
-      expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
+      expected: [
+        ["Server settings", ["Provider accounts", "Plugins & skills", "Source control & issues"]],
+      ],
     },
   ])("$query", ({ query, expected }) => {
     expect(visible(query)).toEqual(expected);

@@ -12,12 +12,31 @@ export const PluginRepoType = Schema.Literals([
 ]);
 export type PluginRepoType = typeof PluginRepoType.Type;
 
+export const SkillInvocationMode = Schema.Literals(["auto", "slash_only", "off"]);
+export type SkillInvocationMode = typeof SkillInvocationMode.Type;
+
+export const SkillInvocationModeUpdate = Schema.Literals(["auto", "slash_only", "off", "default"]);
+export type SkillInvocationModeUpdate = typeof SkillInvocationModeUpdate.Type;
+
+export const PluginsContextBudget = Schema.Struct({
+  autoCharCount: Schema.Int,
+  autoSkillCount: Schema.Int,
+  slashOnlySkillCount: Schema.Int,
+  offSkillCount: Schema.Int,
+  warningThresholdChars: Schema.Int,
+  budgetThresholdChars: Schema.Int,
+});
+export type PluginsContextBudget = typeof PluginsContextBudget.Type;
+
 export const PluginSkillBrief = Schema.Struct({
   name: TrimmedNonEmptyString,
   description: Schema.optionalKey(Schema.String),
   path: TrimmedNonEmptyString,
   hasScripts: Schema.optionalKey(Schema.Boolean),
   hasReferences: Schema.optionalKey(Schema.Boolean),
+  invocationMode: Schema.optionalKey(SkillInvocationMode),
+  descriptionCharCount: Schema.optionalKey(Schema.Int),
+  frontmatterUserInvocationOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type PluginSkillBrief = typeof PluginSkillBrief.Type;
 
@@ -34,6 +53,9 @@ export const PluginSkillEntry = Schema.Struct({
   providers: Schema.optionalKey(Schema.Array(Schema.String)),
   hasScripts: Schema.optionalKey(Schema.Boolean),
   hasReferences: Schema.optionalKey(Schema.Boolean),
+  invocationMode: Schema.optionalKey(SkillInvocationMode),
+  descriptionCharCount: Schema.optionalKey(Schema.Int),
+  frontmatterUserInvocationOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type PluginSkillEntry = typeof PluginSkillEntry.Type;
 
@@ -79,6 +101,7 @@ export const PluginsOverview = Schema.Struct({
   standaloneSkills: Schema.Array(PluginSkillEntry),
   discoveredSkills: Schema.Array(PluginSkillEntry),
   agentTargets: Schema.Array(PluginAgentTarget),
+  contextBudget: Schema.optionalKey(PluginsContextBudget),
 });
 export type PluginsOverview = typeof PluginsOverview.Type;
 
@@ -139,6 +162,34 @@ export const PluginsToggleSkillResult = Schema.Struct({
   enabled: Schema.Boolean,
 });
 export type PluginsToggleSkillResult = typeof PluginsToggleSkillResult.Type;
+
+export const PluginsSetSkillModeInput = Schema.Struct({
+  skillName: TrimmedNonEmptyString,
+  mode: SkillInvocationModeUpdate,
+});
+export type PluginsSetSkillModeInput = typeof PluginsSetSkillModeInput.Type;
+
+export const PluginsSetSkillModeResult = Schema.Struct({
+  skillName: Schema.String,
+  mode: SkillInvocationMode,
+  overview: PluginsOverview,
+});
+export type PluginsSetSkillModeResult = typeof PluginsSetSkillModeResult.Type;
+
+export const PluginsSetPluginSkillsModeInput = Schema.Struct({
+  pluginKey: Schema.optional(TrimmedNonEmptyString),
+  sourceId: Schema.optional(TrimmedNonEmptyString),
+  pluginName: Schema.optional(TrimmedNonEmptyString),
+  skillNames: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  mode: SkillInvocationModeUpdate,
+});
+export type PluginsSetPluginSkillsModeInput = typeof PluginsSetPluginSkillsModeInput.Type;
+
+export const PluginsSetPluginSkillsModeResult = Schema.Struct({
+  updatedCount: Schema.Int,
+  overview: PluginsOverview,
+});
+export type PluginsSetPluginSkillsModeResult = typeof PluginsSetPluginSkillsModeResult.Type;
 
 export const PluginsReadSkillInput = Schema.Struct({
   name: TrimmedNonEmptyString,

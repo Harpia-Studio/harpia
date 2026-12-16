@@ -81,6 +81,7 @@ import {
   McpServerProjectOverrides,
   McpServers,
 } from "./agentTools.ts";
+import { SkillInvocationMode } from "./plugins.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
@@ -1374,6 +1375,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "speechProjectCustomWords",
   "mcpServers",
   "disabledSkills",
+  "skillInvocationModes",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1419,6 +1421,9 @@ export const ProjectSettingsOverrides = Schema.Struct({
   // Sparse: merged per name over the environment's value, not a replacement.
   mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
+  skillInvocationModes: ForwardCompatibleOptional(
+    Schema.Record(Schema.String, SkillInvocationMode),
+  ),
 } satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
@@ -1838,6 +1843,10 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Per-skill invocation mode overrides, keyed by skill name. */
+  skillInvocationModes: Schema.Record(Schema.String, SkillInvocationMode).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2547,6 +2556,9 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ projectId: ProjectId, name: McpServerName }),
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  skillInvocationModes: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.NullOr(SkillInvocationMode)),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2586,6 +2598,9 @@ export function requiredScopesForServerSettingsPatch(
       key === "mcpServers"
     ) {
       changesProviders = true;
+    } else if (key === "skillInvocationModes") {
+      changesProviders = true;
+      changesSettings = true;
     } else {
       changesSettings = true;
     }
@@ -2603,6 +2618,14 @@ export function requiredScopesForServerSettingsPatch(
     )
   ) {
     changesProviders = true;
+  }
+  if (
+    Object.values(patch.projectSettingsOverrides ?? {}).some(
+      (entry) => entry?.skillInvocationModes !== undefined,
+    )
+  ) {
+    changesProviders = true;
+    changesSettings = true;
   }
   return [
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),

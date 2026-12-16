@@ -10,8 +10,10 @@ import {
   T3_MCP_BEARER_ENV,
   T3_MCP_BROWSER_TOOLS_ENV,
   T3_MCP_URL_ENV,
+  T3_PI_DISABLED_SKILLS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
+  T3_PI_SLASH_ONLY_SKILLS_ENV,
 } from "./mcpExtensionSource.ts";
 
 const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
@@ -303,6 +305,11 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_MCP_BROWSER_TOOLS_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
+  delete environment[T3_PI_DISABLED_SKILLS_ENV];
+  delete environment[T3_PI_SLASH_ONLY_SKILLS_ENV];
+
+  const disabledSkills = input.mcpSession?.tools?.disabledSkills ?? [];
+  const slashOnlySkills = input.mcpSession?.tools?.slashOnlySkills ?? [];
 
   return {
     args,
@@ -310,6 +317,12 @@ export function buildPiRpcLaunch(input: {
       ...environment,
       ...(hasT3Extension && input.extensionPath !== undefined
         ? { [T3_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
+        : {}),
+      ...(hasT3Extension && disabledSkills.length > 0
+        ? { [T3_PI_DISABLED_SKILLS_ENV]: JSON.stringify(disabledSkills) }
+        : {}),
+      ...(hasT3Extension && slashOnlySkills.length > 0
+        ? { [T3_PI_SLASH_ONLY_SKILLS_ENV]: JSON.stringify(slashOnlySkills) }
         : {}),
       ...(hasT3Extension && input.runtimeMode !== undefined
         ? {

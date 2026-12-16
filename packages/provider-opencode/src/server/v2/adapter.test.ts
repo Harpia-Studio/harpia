@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { stepContextUsage } from "./adapter.ts";
+import { openCode2DeniedSkillRules, stepContextUsage } from "./adapter.ts";
 
 describe("OpenCode v2 stepContextUsage", () => {
   it("maps observed step tokens into a ThreadTokenUsageSnapshot with positive maxTokens", () => {
@@ -42,5 +42,15 @@ describe("OpenCode v2 stepContextUsage", () => {
       outputTokens: 5,
       reasoningOutputTokens: 0,
     });
+  });
+});
+
+describe("OpenCode v2 openCode2DeniedSkillRules", () => {
+  it("emits deduplicated skill:deny rules for both disabledSkills and slashOnlySkills", () => {
+    expect(openCode2DeniedSkillRules(["blocked", "Shared"], ["shared", "deploy"])).toEqual([
+      { action: "skill", resource: "blocked", effect: "deny" },
+      { action: "skill", resource: "Shared", effect: "deny" },
+      { action: "skill", resource: "deploy", effect: "deny" },
+    ]);
   });
 });

@@ -10,6 +10,7 @@ import {
   isSafePathSegment,
   parseGitSourceUrl,
   parseSkillFrontmatter,
+  readSkillFromDir,
   resolveSafeSubdir,
   sanitizeSlug,
   scanSourceRepo,
@@ -172,5 +173,55 @@ description: >
     NodeFS.symlinkSync(outsideDir, linkPath, "dir");
 
     expect(resolveSafeSubdir(repoRoot, "./escape")).toBeNull();
+  });
+
+  it("parses disable-model-invocation and computes descriptionCharCount", () => {
+    const slashOnlyMd = `---
+name: deploy-prod
+description: "  Deploys production builds safely.  "
+disable-model-invocation: true
+---
+
+# Deploy
+`;
+    expect(parseSkillFrontmatter(slashOnlyMd)).toEqual({
+      name: "deploy-prod",
+      description: "Deploys production builds safely.",
+      frontmatterUserInvocationOnly: true,
+    });
+
+    const autoMd = `---
+name: lint-check
+description: Runs linter
+disable-model-invocation: false
+---
+`;
+    expect(parseSkillFrontmatter(autoMd)).toEqual({
+      name: "lint-check",
+      description: "Runs linter",
+    });
+
+    const root = makeTempDir("harpia-skill-brief-");
+    const slashDir = NodePath.join(root, "deploy-prod");
+    NodeFS.mkdirSync(slashDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(slashDir, "SKILL.md"), slashOnlyMd);
+
+    const brief = readSkillFromDir(slashDir);
+    expect(brief).toMatchObject({
+      name: "deploy-prod",
+      description: "Deploys production builds safely.",
+      descriptionCharCount: "Deploys production builds safely.".length,
+      frontmatterUserInvocationOnly: true,
+    });
+
+    const noDescDir = NodePath.join(root, "bare-skill");
+    NodeFS.mkdirSync(noDescDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(noDescDir, "SKILL.md"), "---\nname: bare-skill\n---\n");
+    const bareBrief = readSkillFromDir(noDescDir);
+    expect(bareBrief).toMatchObject({
+      name: "bare-skill",
+      descriptionCharCount: 0,
+    });
+    expect(bareBrief?.frontmatterUserInvocationOnly).toBeUndefined();
   });
 });

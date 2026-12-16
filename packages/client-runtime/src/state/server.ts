@@ -1791,12 +1791,15 @@ export function createServerEnvironmentAtoms<R, E>(
       return {
         mcpServers: settings?.mcpServers ?? null,
         disabledSkills: settings?.disabledSkills ?? null,
+        skillInvocationModes: settings?.skillInvocationModes ?? null,
         projectToolOverrides:
           settings === null
             ? null
             : Object.fromEntries(
                 Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, override]) =>
-                  override.mcpServers === undefined && override.disabledSkills === undefined
+                  override.mcpServers === undefined &&
+                  override.disabledSkills === undefined &&
+                  override.skillInvocationModes === undefined
                     ? []
                     : [
                         [
@@ -1804,6 +1807,7 @@ export function createServerEnvironmentAtoms<R, E>(
                           {
                             mcpServers: override.mcpServers,
                             disabledSkills: override.disabledSkills,
+                            skillInvocationModes: override.skillInvocationModes,
                           },
                         ],
                       ],
@@ -1988,6 +1992,18 @@ export function createServerEnvironmentAtoms<R, E>(
     },
   });
 
+  const pluginsOverview = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:plugins-overview",
+    tag: WS_METHODS.pluginsOverview,
+  });
+  const refreshPluginsOverview = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ) =>
+    Effect.sync(() => {
+      registry.refresh(pluginsOverview({ environmentId, input: {} }));
+    });
+
   return {
     configValueAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
@@ -2062,10 +2078,7 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:mcp-server-probe",
       tag: WS_METHODS.mcpServerProbe,
     }),
-    pluginsOverview: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:plugins-overview",
-      tag: WS_METHODS.pluginsOverview,
-    }),
+    pluginsOverview,
     pluginsAddSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:plugins-add-source",
       tag: WS_METHODS.pluginsAddSource,
@@ -2105,6 +2118,16 @@ export function createServerEnvironmentAtoms<R, E>(
     pluginsToggleSkill: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:plugins-toggle-skill",
       tag: WS_METHODS.pluginsToggleSkill,
+    }),
+    pluginsSetSkillMode: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-set-skill-mode",
+      tag: WS_METHODS.pluginsSetSkillMode,
+      onSuccess: ({ environmentId }, registry) => refreshPluginsOverview(registry, environmentId),
+    }),
+    pluginsSetPluginSkillsMode: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins-set-plugin-skills-mode",
+      tag: WS_METHODS.pluginsSetPluginSkillsMode,
+      onSuccess: ({ environmentId }, registry) => refreshPluginsOverview(registry, environmentId),
     }),
     pluginsReadSkill: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:plugins-read-skill",

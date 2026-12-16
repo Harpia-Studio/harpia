@@ -3340,3 +3340,97 @@ describe("AntigravityAdapterV2 live background run_workflow", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapterV2 slash-only skills", () => {
+  it.effect(
+    "injects slash-only SKILL.md on explicit $name or /name and excludes disabled skills",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const tempDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-agy-slash-only-",
+        });
+        const deployPath = path.join(tempDir, "deploy", "SKILL.md");
+        const secondaryPath = path.join(tempDir, "secondary", "SKILL.md");
+        const blockedPath = path.join(tempDir, "blocked", "SKILL.md");
+        yield* fileSystem.makeDirectory(path.dirname(deployPath), { recursive: true });
+        yield* fileSystem.makeDirectory(path.dirname(secondaryPath), { recursive: true });
+        yield* fileSystem.makeDirectory(path.dirname(blockedPath), { recursive: true });
+        yield* fileSystem.writeFileString(
+          deployPath,
+          "---\nname: deploy\ndescription: Manual deploy.\n---\nRun the release checklist step by step. See /secondary and $blocked for notes.\n",
+        );
+        yield* fileSystem.writeFileString(
+          secondaryPath,
+          "---\nname: secondary\n---\nSECONDARY_SHOULD_NOT_TRANSITIVELY_INJECT\n",
+        );
+        yield* fileSystem.writeFileString(
+          blockedPath,
+          "---\nname: blocked\n---\nSECRET_BLOCKED_INSTRUCTIONS\n",
+        );
+
+        const instanceId = ProviderInstanceId.make("antigravity-slash-only-test");
+        const threadId = ThreadId.make("thread-antigravity-slash-only");
+        yield* mcpSessions.set({
+          environmentId: EnvironmentId.make("env-antigravity-slash-only"),
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-slash-only"),
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: "Bearer antigravity-slash-only-token",
+          browserToolsAvailable: true,
+          tools: {
+            servers: [],
+            disabledSkills: ["blocked"],
+            slashOnlySkills: [
+              { name: "deploy", path: deployPath },
+              { name: "secondary", path: secondaryPath },
+              { name: "blocked", path: blockedPath },
+              { name: "missing", path: path.join(tempDir, "missing", "SKILL.md") },
+            ],
+            fingerprint: "agy-slash-only-1",
+          },
+        });
+
+        const agy = yield* openAgyHarness({ instanceId, threadId });
+        const promptTextAt = (index: number) =>
+          agy
+            .controller()
+            .prompts()
+            .at(index)
+            ?.prompt.filter(
+              (block): block is Extract<EffectAcpSchema.ContentBlock, { type: "text" }> =>
+                block.type === "text",
+            )
+            .map((block) => block.text)
+            .join("\n") ?? "";
+
+        const turn1 = yield* agy.thread.turn("Use $deploy, $blocked, and $missing now");
+        assert.equal(turn1.terminal.status, "completed");
+        const firstPrompt = promptTextAt(0);
+        assert.include(firstPrompt, "Use $deploy, blocked, and $missing now");
+        assert.include(firstPrompt, `<skill name="deploy" location="${deployPath}">`);
+        assert.include(
+          firstPrompt,
+          "Run the release checklist step by step. See /secondary and $blocked for notes.",
+        );
+        assert.notInclude(firstPrompt, "SECONDARY_SHOULD_NOT_TRANSITIVELY_INJECT");
+        assert.notInclude(firstPrompt, "SECRET_BLOCKED_INSTRUCTIONS");
+        assert.notInclude(firstPrompt, '<skill name="blocked"');
+        assert.notInclude(firstPrompt, '<skill name="missing"');
+
+        const turn2 = yield* agy.thread.turn("/deploy ship release");
+        assert.equal(turn2.terminal.status, "completed");
+        const secondPrompt = promptTextAt(1);
+        assert.include(secondPrompt, `<skill name="deploy" location="${deployPath}">`);
+        assert.include(secondPrompt, "Run the release checklist step by step.");
+
+        const turn3 = yield* agy.thread.turn("Plain question with no skill mention");
+        assert.equal(turn3.terminal.status, "completed");
+        const thirdPrompt = promptTextAt(2);
+        assert.notInclude(thirdPrompt, '<skill name="deploy"');
+      }).pipe(Effect.provide(layerSession)),
+  );
+});

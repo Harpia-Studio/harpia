@@ -36,6 +36,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const str = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 
+const parseOptionalBoolean = (value: unknown): boolean | undefined => {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "true") return true;
+    if (normalized === "false") return false;
+  }
+  return undefined;
+};
+
 export function sanitizeSlug(raw: string): string {
   const cleaned = raw
     .trim()
@@ -224,6 +234,7 @@ export function resolveSafeSubdir(root: string, relativePath: string): string | 
 export function parseSkillFrontmatter(markdown: string): {
   readonly name?: string;
   readonly description?: string;
+  readonly frontmatterUserInvocationOnly?: boolean;
 } {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
   if (!match) return {};
@@ -233,9 +244,11 @@ export function parseSkillFrontmatter(markdown: string): {
     if (!isRecord(parsed)) return {};
     const name = str(parsed.name);
     const description = str(parsed.description);
+    const disableModelInvocation = parseOptionalBoolean(parsed["disable-model-invocation"]);
     return {
       ...(name === undefined ? {} : { name }),
       ...(description === undefined ? {} : { description }),
+      ...(disableModelInvocation === true ? { frontmatterUserInvocationOnly: true } : {}),
     };
   } catch {
     return {};
@@ -256,12 +269,15 @@ export function readSkillFromDir(skillDir: string): PluginSkillBrief | null {
   const name = isSafePathSegment(rawName) ? rawName : sanitizeSlug(rawName);
   const hasScripts = NodeFS.existsSync(NodePath.join(skillDir, "scripts"));
   const hasReferences = NodeFS.existsSync(NodePath.join(skillDir, "references"));
+  const descriptionCharCount = meta.description === undefined ? 0 : meta.description.trim().length;
   return {
     name,
     ...(meta.description === undefined ? {} : { description: meta.description }),
     path: skillDir,
     ...(hasScripts ? { hasScripts: true } : {}),
     ...(hasReferences ? { hasReferences: true } : {}),
+    descriptionCharCount,
+    ...(meta.frontmatterUserInvocationOnly ? { frontmatterUserInvocationOnly: true } : {}),
   };
 }
 

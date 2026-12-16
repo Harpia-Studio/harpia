@@ -105,4 +105,97 @@ describe("resolveAgentTools", () => {
       "figma",
     ]);
   });
+
+  it("resolves slashOnlySkills descriptors and changes fingerprint between auto and slash_only", () => {
+    const skillPaths = new Map([
+      ["deploy-prod", "/skills/deploy-prod"],
+      ["grill-me", "/skills/grill-me"],
+    ]);
+    const autoSettings: ServerSettings = {
+      ...settings,
+      skillInvocationModes: { "deploy-prod": "auto" },
+    };
+    const slashOnlySettings: ServerSettings = {
+      ...settings,
+      skillInvocationModes: { "deploy-prod": "slash_only" },
+    };
+
+    const autoTools = resolveAgentTools(autoSettings, projectId, undefined, skillPaths);
+    const slashTools = resolveAgentTools(slashOnlySettings, projectId, undefined, skillPaths);
+
+    expect(autoTools.slashOnlySkills).toBeUndefined();
+    expect(slashTools.slashOnlySkills).toEqual([
+      { name: "deploy-prod", path: "/skills/deploy-prod" },
+    ]);
+    expect(slashTools.fingerprint).not.toBe(autoTools.fingerprint);
+  });
+
+  it("applies explicit project skillInvocationModes precedence over disabledSkills", () => {
+    const skillPaths = new Map([
+      ["deploy-prod", "/skills/deploy-prod"],
+      ["grill-me", "/skills/grill-me"],
+    ]);
+
+    const projectOffSettings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: [],
+      projectSettingsOverrides: {
+        [projectId]: { skillInvocationModes: { "deploy-prod": "off" } },
+      },
+    };
+    const offTools = resolveAgentTools(projectOffSettings, projectId, undefined, skillPaths);
+    expect(offTools.disabledSkills).toEqual(["deploy-prod"]);
+    expect(offTools.slashOnlySkills).toBeUndefined();
+
+    const projectSlashOnlySettings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: ["grill-me"],
+      projectSettingsOverrides: {
+        [projectId]: { skillInvocationModes: { "grill-me": "slash_only" } },
+      },
+    };
+    const slashOnlyTools = resolveAgentTools(
+      projectSlashOnlySettings,
+      projectId,
+      undefined,
+      skillPaths,
+    );
+    expect(slashOnlyTools.disabledSkills).toEqual([]);
+    expect(slashOnlyTools.slashOnlySkills).toEqual([
+      { name: "grill-me", path: "/skills/grill-me" },
+    ]);
+
+    const listed = listAgentTools({
+      settings: projectSlashOnlySettings,
+      projectId,
+      overrides: undefined,
+      providers: [provider(claude, [skill("grill-me", true)])],
+    });
+    expect(listed.skills).toEqual([
+      { name: "grill-me", providers: [claude], settingsEnabled: true, enabled: true },
+    ]);
+  });
+
+  it("reflects skillInvocationModes off in listAgentTools even when ProviderRegistry overlaid enabled=false", () => {
+    const modeOffSettings: ServerSettings = {
+      ...settings,
+      skillInvocationModes: { Review: "off" },
+    };
+    const listed = listAgentTools({
+      settings: modeOffSettings,
+      projectId,
+      overrides: undefined,
+      providers: [
+        provider(claude, [
+          skill("Review", false),
+          skill("off-in-provider", false),
+          skill("active-skill", true),
+        ]),
+      ],
+    });
+    expect(listed.skills).toEqual([
+      { name: "active-skill", providers: [claude], settingsEnabled: true, enabled: true },
+      { name: "Review", providers: [claude], settingsEnabled: false, enabled: false },
+    ]);
+  });
 });

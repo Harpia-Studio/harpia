@@ -17,6 +17,16 @@ const sections = [
       { id: "voice", title: "Voice", terms: ["microphone", "transcription model"] },
     ],
   },
+  {
+    title: "Agents",
+    rows: [
+      {
+        id: "plugins-skills",
+        title: "Plugins & Skills",
+        terms: ["plugins", "skills", "slash only", "context budget", "invocation mode"],
+      },
+    ],
+  },
 ];
 
 describe("filterSettingsSections", () => {
@@ -32,5 +42,18 @@ describe("filterSettingsSections", () => {
       "environments",
       "connect",
     ]);
+  });
+
+  it("finds Plugins & Skills by context budget and slash only keywords", () => {
+    expect(
+      filterSettingsSections(sections, "context budget", mFallback).flatMap((section) =>
+        section.rows.map((row) => row.id),
+      ),
+    ).toEqual(["plugins-skills"]);
+    expect(
+      filterSettingsSections(sections, "slash only", mFallback).flatMap((section) =>
+        section.rows.map((row) => row.id),
+      ),
+    ).toEqual(["plugins-skills"]);
   });
 });

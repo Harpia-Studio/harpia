@@ -46,6 +46,8 @@ const SKILL_READ_CHUNK_BYTES = 1024;
 const SkillFrontmatter = Schema.Struct({
   name: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
+  "disable-model-invocation": Schema.optional(Schema.Unknown),
+  "user-invocable": Schema.optional(Schema.Unknown),
 });
 const decodeSkillFrontmatter = Schema.decodeUnknownSync(SkillFrontmatter);
 const SkillConfigEntry = Schema.Struct({
@@ -133,6 +135,28 @@ const readIfPresent = <A, R>(
     }),
   );
 
+function parseFrontmatterBoolean(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") {
+    return value === 1 ? true : value === 0 ? false : undefined;
+  }
+  if (typeof value !== "string") return undefined;
+  switch (value.trim().toLowerCase()) {
+    case "true":
+    case "yes":
+    case "on":
+    case "y":
+      return true;
+    case "false":
+    case "no":
+    case "off":
+    case "n":
+      return false;
+    default:
+      return undefined;
+  }
+}
+
 function parseSkillFrontmatter(contents: string, fileName: string) {
   const start = contents.indexOf("---");
   if (start === -1) return undefined;
@@ -155,7 +179,16 @@ function parseSkillFrontmatter(contents: string, fileName: string) {
     const description = frontmatter.description?.trim();
     // Native names are not trimmed. Do not rename one to fit the picker contract.
     if (!name || name !== name.trim()) return undefined;
-    return { name, ...(description ? { description } : {}) };
+    const userInvocationOnly =
+      parseFrontmatterBoolean(frontmatter["disable-model-invocation"]) === true;
+    const userInvocable =
+      parseFrontmatterBoolean(frontmatter["user-invocable"]) === false ? false : undefined;
+    return {
+      name,
+      ...(description ? { description } : {}),
+      ...(userInvocationOnly ? { userInvocationOnly: true } : {}),
+      ...(userInvocable === false ? { userInvocable: false } : {}),
+    };
   } catch {
     return undefined;
   }
@@ -665,6 +698,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       skillsByName.set(name, {
         name,
         ...(parsed?.description ? { description: parsed.description } : {}),
+        ...(parsed?.userInvocationOnly ? { userInvocationOnly: true } : {}),
+        ...(parsed?.userInvocable === false ? { userInvocable: false } : {}),
         path: workflowPath,
         scope,
         enabled: true,

@@ -22,6 +22,7 @@ import {
   type ServerProvider,
   ServerSettings,
   type ServerSettingsPatch,
+  type SkillInvocationMode,
   withIdleCompaction,
 } from "@harpia/contracts";
 import * as Option from "effect/Option";
@@ -242,6 +243,25 @@ function mergeSettingsEntries<Value>(
   return Object.fromEntries(next);
 }
 
+function mergeSkillInvocationModesPatch(
+  current: Readonly<Record<string, SkillInvocationMode>>,
+  patch: Readonly<Record<string, SkillInvocationMode | null>>,
+): Record<string, SkillInvocationMode> {
+  const next = new Map<string, [string, SkillInvocationMode]>(
+    Object.entries(current).map(([name, mode]) => [name.trim().toLowerCase(), [name, mode]]),
+  );
+  for (const [name, mode] of Object.entries(patch)) {
+    const key = name.trim().toLowerCase();
+    if (!key) continue;
+    if (mode === null) {
+      next.delete(key);
+    } else {
+      next.set(key, [name.trim(), mode]);
+    }
+  }
+  return Object.fromEntries(next.values());
+}
+
 // Secret persistence keys tokens by trimmed, lowercased host, so merge on the same key.
 const byHost = (tokens: unknown) =>
   Object.fromEntries(
@@ -422,6 +442,7 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    skillInvocationModes: skillInvocationModesPatch,
     removeProjectMcpServer,
     setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
@@ -686,6 +707,14 @@ export function applyServerSettingsPatch(
       ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
       : {}),
     ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
+    ...(skillInvocationModesPatch !== undefined
+      ? {
+          skillInvocationModes: mergeSkillInvocationModesPatch(
+            current.skillInvocationModes,
+            skillInvocationModesPatch,
+          ),
+        }
+      : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
       : {}),

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
+import {
+  hasClaudeSkillMention,
+  planClaudeSkillDispatch,
+  type ClaudeSkillTarget,
+} from "./ClaudeSkillDispatch.ts";
 
 const skillPath = (name: string) => `/home/me/.claude/skills/${name}/SKILL.md`;
 
@@ -60,6 +64,43 @@ describe("planClaudeSkillDispatch", () => {
     ).toEqual({
       leadingText: `/interrogate [The user invoked this skill. Follow the instructions at: ${skillPath("interrogate")}] then /interrogate then /implement and /implement the fixes`,
       commandText: "/implement the fixes",
+    });
+  });
+
+  it("dispatches standalone /name for slash-only skills and ignores file paths or blocked skills", () => {
+    const skills = new Map<string, ClaudeSkillTarget>([
+      ["interrogate", { path: skillPath("interrogate"), userInvocationOnly: true }],
+      ["implement", { path: skillPath("implement"), userInvocationOnly: true }],
+    ]);
+    expect(hasClaudeSkillMention("/interrogate focus on auth")).toBe(true);
+    expect(hasClaudeSkillMention("/interrogate/notes.md")).toBe(false);
+    expect(hasClaudeSkillMention("history /interrogate\n\nplain prompt", 22)).toBe(false);
+    expect(hasClaudeSkillMention("history\n\n/interrogate now", 9)).toBe(true);
+
+    expect(planClaudeSkillDispatch("/interrogate focus on auth", skills)).toEqual({
+      leadingText: undefined,
+      commandText: "/interrogate focus on auth",
+    });
+    expect(planClaudeSkillDispatch("/interrogate then $implement the fixes", skills)).toEqual({
+      leadingText: `/interrogate [The user invoked this skill. Follow the instructions at: ${skillPath("interrogate")}] then /implement the fixes`,
+      commandText: "/implement the fixes",
+    });
+    expect(planClaudeSkillDispatch("/interrogate/notes.md", skills)).toBeUndefined();
+    expect(planClaudeSkillDispatch("/disabled-skill run", skills)).toBeUndefined();
+  });
+
+  it("annotates non-native slash-only plugin skills on standalone /name and mid-prompt $name", () => {
+    const pluginPath = "/home/me/.harpia/plugins/acme/skills/deploy/SKILL.md";
+    const skills = new Map<string, ClaudeSkillTarget>([
+      ["acme:deploy", { path: pluginPath, userInvocationOnly: true, nativeDispatch: false }],
+    ]);
+    expect(planClaudeSkillDispatch("/acme:deploy --dry-run", skills)).toEqual({
+      leadingText: undefined,
+      commandText: `/acme:deploy [The user invoked this skill. Follow the instructions at: ${pluginPath}] --dry-run`,
+    });
+    expect(planClaudeSkillDispatch("please run $acme:deploy now", skills)).toEqual({
+      leadingText: undefined,
+      commandText: `please run /acme:deploy [The user invoked this skill. Follow the instructions at: ${pluginPath}] now`,
     });
   });
 });

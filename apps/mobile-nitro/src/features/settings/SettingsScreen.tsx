@@ -104,6 +104,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "voice";
     case "Providers":
       return "providers";
+    case "PluginsSkills":
+      return "plugins-skills";
     case "VaultSso":
       return "vault-sso";
     case "ServerSettings":
@@ -380,6 +382,20 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`auth`,
           ],
           open: openPage("Providers"),
+        },
+        {
+          id: "plugins-skills",
+          icon: "square.grid.2x2",
+          title: m(msg("Plugins & Skills")),
+          disabled: noServer,
+          terms: [
+            msg({ context: "settings search keyword" })`plugins`,
+            msg({ context: "settings search keyword" })`skills`,
+            msg({ context: "settings search keyword" })`slash only`,
+            msg({ context: "settings search keyword" })`context budget`,
+            msg({ context: "settings search keyword" })`invocation mode`,
+          ],
+          open: openPage("PluginsSkills"),
         },
         {
           id: "vault-sso",

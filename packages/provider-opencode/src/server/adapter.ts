@@ -80,6 +80,10 @@ import * as ProviderContinuationRequests from "@harpia/provider-core/server/Prov
 import { makeProviderFailure } from "@harpia/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@harpia/provider-core/server/selectionTransition";
 import { providerMessageTextWithAttachmentPaths } from "@harpia/provider-core/server/attachmentPrompt";
+import {
+  expandSlashOnlySkillsInText,
+  normalizeSkillKey,
+} from "@harpia/provider-core/server/slashOnlySkills";
 import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterDriverCreateError,
@@ -824,10 +828,19 @@ const OPENCODE_RESTRICTED_PERMISSIONS = [
 export function openCodePermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   disabledSkills: ReadonlyArray<string> = [],
+  slashOnlySkills: ReadonlyArray<McpProviderSession.SlashOnlySkillDescriptor> = [],
 ): PermissionRuleset {
-  // Skills the user switched off; the last matching rule wins, so
-  // these follow every allow below.
-  const skillRules = disabledSkills.map((name) => ({
+  // Skills the user switched off or restricted to explicit slash invocation;
+  // the last matching rule wins, so these follow every allow below.
+  const seen = new Set<string>();
+  const deniedNames: string[] = [];
+  for (const name of [...disabledSkills, ...slashOnlySkills.map((skill) => skill.name)]) {
+    const key = normalizeSkillKey(name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    deniedNames.push(name);
+  }
+  const skillRules = deniedNames.map((name) => ({
     permission: "skill",
     pattern: name,
     action: "deny" as const,
@@ -1274,7 +1287,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
     while (root.parentSubagent !== null) root = root.parentSubagent.parentState;
     const appThreadId = root.providerThread.appThreadId;
     const tools = appThreadId === null ? undefined : (yield* mcpSessions.read(appThreadId))?.tools;
-    return openCodePermissionRules(policy, tools?.disabledSkills);
+    return openCodePermissionRules(policy, tools?.disabledSkills, tools?.slashOnlySkills);
   });
 
   return ProviderAdapter.ProviderAdapterV2.of({
@@ -3764,9 +3777,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
         ) {
           if (turnInput.resume) return [];
+          const tools = (yield* mcpSessions.read(turnInput.threadId))?.tools;
+          const expandedText = yield* expandSlashOnlySkillsInText(
+            turnInput.message.text,
+            tools,
+          ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
           const text = trimMessageText(
             yield* providerMessageTextWithAttachmentPaths({
-              text: turnInput.message.text,
+              text: expandedText,
               attachments: turnInput.message.attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
               resolveExtractedTextPath: host.resolveExtractedTextPath,
@@ -4610,9 +4628,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   providerThread: threadInput.existingProviderThread,
                 });
               }
-              const disabledSkills =
-                (yield* mcpSessions.read(threadInput.threadId))?.tools?.disabledSkills ?? [];
-              const permission = openCodePermissionRules(threadInput.runtimePolicy, disabledSkills);
+              const tools = (yield* mcpSessions.read(threadInput.threadId))?.tools;
+              const permission = openCodePermissionRules(
+                threadInput.runtimePolicy,
+                tools?.disabledSkills,
+                tools?.slashOnlySkills,
+              );
               // OpenCode generates a title only when session.create leaves it unset.
               const response = yield* sdkCall("session.create", { permission }, () =>
                 client.session.create({ permission }),
@@ -5047,9 +5068,17 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `OpenCode model '${turn.modelSelection.model}' must use provider/model format`,
                 );
               }
+              const steerTools =
+                state.providerThread.appThreadId === null
+                  ? undefined
+                  : (yield* mcpSessions.read(state.providerThread.appThreadId))?.tools;
+              const expandedSteerText = yield* expandSlashOnlySkillsInText(
+                steerInput.message.text,
+                steerTools,
+              ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
               const text = trimMessageText(
                 yield* providerMessageTextWithAttachmentPaths({
-                  text: steerInput.message.text,
+                  text: expandedSteerText,
                   attachments: steerInput.message.attachments,
                   resolveAttachmentPath: host.resolveAttachmentPath,
                   resolveExtractedTextPath: host.resolveExtractedTextPath,
@@ -5350,14 +5379,16 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 const fork = yield* forkAtBoundary(sessionId, boundaryMessageId, messages);
                 // The fork replaces the session, so it needs the skill rules too.
                 const appThreadId = rollbackInput.providerThread.appThreadId;
-                const disabledSkills =
-                  appThreadId === null
-                    ? []
-                    : ((yield* mcpSessions.read(appThreadId))?.tools?.disabledSkills ?? []);
+                const tools =
+                  appThreadId === null ? undefined : (yield* mcpSessions.read(appThreadId))?.tools;
                 yield* sdkCall("session.update", { sessionID: fork.id }, () =>
                   client.session.update({
                     sessionID: fork.id,
-                    permission: openCodePermissionRules(input.runtimePolicy, disabledSkills),
+                    permission: openCodePermissionRules(
+                      input.runtimePolicy,
+                      tools?.disabledSkills,
+                      tools?.slashOnlySkills,
+                    ),
                   }),
                 );
                 retainedThread = {

@@ -5,8 +5,10 @@ import {
   T3_MCP_BEARER_ENV,
   T3_MCP_BROWSER_TOOLS_ENV,
   T3_MCP_URL_ENV,
+  T3_PI_DISABLED_SKILLS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
+  T3_PI_SLASH_ONLY_SKILLS_ENV,
 } from "./mcpExtensionSource.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -205,4 +207,28 @@ describe("materializePiT3McpExtension", () => {
       expect(anomalies).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it("passes disabledSkills and slashOnlySkills to the Pi extension via env", () => {
+    const launch = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: {
+        [T3_PI_DISABLED_SKILLS_ENV]: "stale",
+        [T3_PI_SLASH_ONLY_SKILLS_ENV]: "stale",
+      },
+      mcpSession: {
+        ...mcpSession,
+        tools: {
+          servers: [],
+          disabledSkills: ["blocked"],
+          slashOnlySkills: [{ name: "deploy", path: "/skills/deploy/SKILL.md" }],
+          fingerprint: "fp",
+        },
+      },
+      extensionPath: "/tmp/pi-t3-mcp-extension.ts",
+    });
+    expect(launch.env[T3_PI_DISABLED_SKILLS_ENV]).toBe(JSON.stringify(["blocked"]));
+    expect(launch.env[T3_PI_SLASH_ONLY_SKILLS_ENV]).toBe(
+      JSON.stringify([{ name: "deploy", path: "/skills/deploy/SKILL.md" }]),
+    );
+  });
 });

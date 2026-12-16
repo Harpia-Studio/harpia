@@ -2,9 +2,12 @@ import type {
   EnvironmentId,
   PluginCatalogItem,
   PluginRepoType,
+  PluginsContextBudget,
   PluginSkillBrief,
   PluginSkillEntry,
   PluginSourceSummary,
+  SkillInvocationMode,
+  SkillInvocationModeUpdate,
 } from "@harpia/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
@@ -37,6 +40,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { AddPluginSourceDialog } from "./AddPluginSourceDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -101,7 +105,9 @@ function filterSkill(skill: PluginSkillEntry, query: string): boolean {
 function PluginsSkillsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const m = useMessages();
-  const canManage = useAtomValue(serverEnvironment.pluginsAddSource.permissionAtom(environmentId));
+  const canManage = useAtomValue(
+    serverEnvironment.pluginsSetSkillMode.permissionAtom(environmentId),
+  );
 
   const overviewQuery = useEnvironmentQuery(
     serverEnvironment.pluginsOverview({ environmentId, input: {} }),
@@ -120,7 +126,10 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
   const removeSkill = useAtomCommand(serverEnvironment.pluginsRemoveSkill, {
     reportFailure: false,
   });
-  const toggleSkill = useAtomCommand(serverEnvironment.pluginsToggleSkill, {
+  const setSkillMode = useAtomCommand(serverEnvironment.pluginsSetSkillMode, {
+    reportFailure: false,
+  });
+  const setPluginSkillsMode = useAtomCommand(serverEnvironment.pluginsSetPluginSkillsMode, {
     reportFailure: false,
   });
 
@@ -456,23 +465,92 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
     refreshOverview();
   };
 
-  const handleToggleSkill = async (skill: PluginSkillEntry, enabled: boolean) => {
-    const key = `skill:${skill.name}`;
+  const handleSetSkillMode = async (skillName: string, mode: SkillInvocationMode) => {
+    const key = `skill:${skillName}`;
+    if (busyKeys.has(key)) return;
     setBusy(key, true);
-    const result = await toggleSkill({
+    const result = await setSkillMode({
       environmentId,
-      input: { name: skill.name, enabled },
+      input: { skillName, mode },
     });
     setBusy(key, false);
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: gt`Failed to update ${{ skill: skill.name }}`,
+        title: gt`Failed to update ${{ skill: skillName }}`,
         description: formatEnvironmentQueryError(result.cause, m),
       });
       return;
     }
     refreshOverview();
+  };
+
+  const handleSetBulkSkillModes = async ({
+    busyKey,
+    label,
+    sourceId,
+    pluginName,
+    skillNames,
+    mode,
+  }: {
+    readonly busyKey: string;
+    readonly label: string;
+    readonly sourceId?: string | undefined;
+    readonly pluginName?: string | undefined;
+    readonly skillNames: ReadonlyArray<string>;
+    readonly mode: SkillInvocationModeUpdate;
+  }) => {
+    if (skillNames.length === 0 || busyKeys.has(busyKey)) return;
+    setBusy(busyKey, true);
+    const result = await setPluginSkillsMode({
+      environmentId,
+      input: {
+        ...(sourceId !== undefined ? { sourceId } : {}),
+        ...(pluginName !== undefined ? { pluginName } : {}),
+        skillNames: [...skillNames],
+        mode,
+      },
+    });
+    setBusy(busyKey, false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to update skills in ${{ target: label }}`,
+        description: formatEnvironmentQueryError(result.cause, m),
+      });
+      return;
+    }
+    refreshOverview();
+    const updatedCount = result.value.updatedCount;
+    if (mode === "default") {
+      toastManager.add({
+        type: "success",
+        title: gt`${plural(
+          { count: updatedCount },
+          {
+            one: part`Reset ${{ count: updatedCount }} skill in ${{ target: label }} to defaults`,
+            other: part`Reset ${{ count: updatedCount }} skills in ${{ target: label }} to defaults`,
+          },
+        )}`,
+      });
+      return;
+    }
+    const modeLabel =
+      mode === "auto"
+        ? gt({ context: "skill invocation mode, model invokes automatically" })`Auto`
+        : mode === "slash_only"
+          ? gt({ context: "skill invocation mode, manual slash command only" })`Slash only`
+          : gt({ context: "skill invocation mode, disabled" })`Off`;
+    toastManager.add({
+      type: "success",
+      title: gt`${plural(
+        { count: updatedCount },
+        {
+          one: part`Set ${{ count: updatedCount }} skill in ${{ target: label }} to ${{ mode: modeLabel }}`,
+          other: part`Set ${{ count: updatedCount }} skills in ${{ target: label }} to ${{ mode: modeLabel }}`,
+        },
+      )}`,
+    });
   };
 
   const handleRemoveSkill = async (skill: PluginSkillEntry) => {
@@ -540,6 +618,7 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
           ) : null
         }
       >
+        {overview?.contextBudget ? <ContextBudgetMeter budget={overview.contextBudget} /> : null}
         <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:px-4">
           <div
             role="tablist"
@@ -685,9 +764,37 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
                     onTogglePlugin={(plugin, enabled) =>
                       void handleTogglePlugin(source, plugin, enabled)
                     }
+                    onSetSkillMode={(skillName, mode) => void handleSetSkillMode(skillName, mode)}
+                    onSetSourceSkillsMode={(mode) =>
+                      void handleSetBulkSkillModes({
+                        busyKey: `bulk-source:${source.id}`,
+                        label: source.name,
+                        sourceId: source.id,
+                        skillNames: source.plugins
+                          .filter((plugin) => plugin.installed)
+                          .flatMap((plugin) => plugin.skills.map((skill) => skill.name)),
+                        mode,
+                      })
+                    }
+                    onSetPluginSkillsMode={(plugin, mode) =>
+                      void handleSetBulkSkillModes({
+                        busyKey: `bulk-plugin:${source.id}:${plugin.name}`,
+                        label: plugin.displayName ?? plugin.name,
+                        sourceId: source.id,
+                        pluginName: plugin.name,
+                        skillNames: plugin.skills.map((skill) => skill.name),
+                        mode,
+                      })
+                    }
                     onToggleSkillsExpanded={togglePluginSkillsExpanded}
                     onInspectSkill={(skill) =>
-                      openSkillDialog({ mode: "view", name: skill.name, path: skill.path })
+                      openSkillDialog({
+                        mode: "view",
+                        name: skill.name,
+                        path: skill.path,
+                        invocationMode: skill.invocationMode,
+                        descriptionCharCount: skill.descriptionCharCount,
+                      })
                     }
                   />
                 ))
@@ -750,9 +857,15 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
                         canManage={canManage}
                         busy={busy}
                         removeArmed={removeArmed}
-                        onToggle={(enabled) => void handleToggleSkill(skill, enabled)}
+                        onSetMode={(mode) => void handleSetSkillMode(skill.name, mode)}
                         onView={() =>
-                          openSkillDialog({ mode: "view", name: skill.name, path: skill.path })
+                          openSkillDialog({
+                            mode: "view",
+                            name: skill.name,
+                            path: skill.path,
+                            invocationMode: resolveSkillInvocationMode(skill),
+                            descriptionCharCount: skill.descriptionCharCount,
+                          })
                         }
                         onEdit={() =>
                           openSkillDialog({
@@ -760,6 +873,8 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
                             name: skill.name,
                             path: skill.path,
                             startEditing: true,
+                            invocationMode: resolveSkillInvocationMode(skill),
+                            descriptionCharCount: skill.descriptionCharCount,
                           })
                         }
                         onArmRemove={() => armRemove(`skill:${skill.name}`)}
@@ -819,9 +934,15 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
                           canManage={canManage}
                           busy={busy}
                           removeArmed={false}
-                          onToggle={(enabled) => void handleToggleSkill(skill, enabled)}
+                          onSetMode={(mode) => void handleSetSkillMode(skill.name, mode)}
                           onView={() =>
-                            openSkillDialog({ mode: "view", name: skill.name, path: skill.path })
+                            openSkillDialog({
+                              mode: "view",
+                              name: skill.name,
+                              path: skill.path,
+                              invocationMode: resolveSkillInvocationMode(skill),
+                              descriptionCharCount: skill.descriptionCharCount,
+                            })
                           }
                         />
                       );
@@ -881,6 +1002,196 @@ function PluginsSkillsSections({ environmentId }: { readonly environmentId: Envi
   );
 }
 
+function resolveSkillInvocationMode(
+  skill: Pick<PluginSkillBrief, "invocationMode"> & { readonly enabled?: boolean },
+): SkillInvocationMode {
+  if (skill.invocationMode) return skill.invocationMode;
+  return skill.enabled === false ? "off" : "auto";
+}
+
+function ContextBudgetMeter({ budget }: { readonly budget: PluginsContextBudget }) {
+  const gt = useGT();
+  const tone =
+    budget.autoCharCount >= budget.budgetThresholdChars
+      ? "danger"
+      : budget.autoCharCount >= budget.warningThresholdChars
+        ? "warning"
+        : "normal";
+  const fillPercent =
+    budget.budgetThresholdChars > 0
+      ? Math.min(100, Math.round((budget.autoCharCount / budget.budgetThresholdChars) * 100))
+      : 0;
+  const formattedUsed = budget.autoCharCount.toLocaleString();
+  const formattedLimit = budget.budgetThresholdChars.toLocaleString();
+
+  return (
+    <div className="space-y-2 border-b border-border/60 px-3 py-3 sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-medium text-foreground">
+            <T>Skill context budget</T>
+          </span>
+          {tone === "danger" ? (
+            <Badge size="sm" variant="error">
+              <T>Over budget</T>
+            </Badge>
+          ) : tone === "warning" ? (
+            <Badge size="sm" variant="warning">
+              <T>Near limit</T>
+            </Badge>
+          ) : null}
+        </div>
+        <span className="font-mono text-xs text-muted-foreground">
+          {gt`${{ used: formattedUsed }} / ${{ limit: formattedLimit }} chars`}
+        </span>
+      </div>
+
+      <div
+        role="meter"
+        aria-label={gt`Skill context budget`}
+        aria-valuemin={0}
+        aria-valuemax={budget.budgetThresholdChars}
+        aria-valuenow={budget.autoCharCount}
+        aria-valuetext={gt`${{ used: formattedUsed }} of ${{ limit: formattedLimit }} characters`}
+        className="h-2 w-full overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          className={
+            tone === "danger"
+              ? "h-full rounded-full bg-destructive transition-[width] duration-200"
+              : tone === "warning"
+                ? "h-full rounded-full bg-warning transition-[width] duration-200"
+                : "h-full rounded-full bg-primary transition-[width] duration-200"
+          }
+          style={{ width: `${fillPercent}%` }}
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            aria-hidden
+            className={
+              tone === "danger"
+                ? "size-1.5 shrink-0 rounded-full bg-destructive"
+                : tone === "warning"
+                  ? "size-1.5 shrink-0 rounded-full bg-warning"
+                  : "size-1.5 shrink-0 rounded-full bg-primary"
+            }
+          />
+          {gt`${plural(
+            { count: budget.autoSkillCount },
+            {
+              one: part`${{ count: budget.autoSkillCount }} Auto skill (${{ chars: formattedUsed }} chars)`,
+              other: part`${{ count: budget.autoSkillCount }} Auto skills (${{ chars: formattedUsed }} chars)`,
+            },
+          )}`}
+        </span>
+        <span>
+          {gt`${plural(
+            { count: budget.slashOnlySkillCount },
+            {
+              one: part`${{ count: budget.slashOnlySkillCount }} Slash only (0 context tokens)`,
+              other: part`${{ count: budget.slashOnlySkillCount }} Slash only (0 context tokens)`,
+            },
+          )}`}
+        </span>
+        <span>
+          {gt`${plural(
+            { count: budget.offSkillCount },
+            {
+              one: part`${{ count: budget.offSkillCount }} Off`,
+              other: part`${{ count: budget.offSkillCount }} Off`,
+            },
+          )}`}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function SkillModeToggleGroup({
+  skillName,
+  mode,
+  disabled,
+  onChange,
+}: {
+  readonly skillName: string;
+  readonly mode: SkillInvocationMode;
+  readonly disabled: boolean;
+  readonly onChange: (mode: SkillInvocationMode) => void;
+}) {
+  const gt = useGT();
+
+  return (
+    <ToggleGroup
+      variant="segmented"
+      size="segmented"
+      aria-label={gt`Invocation mode for ${{ skill: skillName }}`}
+      value={[mode]}
+      disabled={disabled}
+      onValueChange={(values) => {
+        const next = values[0];
+        if ((next === "auto" || next === "slash_only" || next === "off") && next !== mode) {
+          onChange(next);
+        }
+      }}
+    >
+      <ToggleGroupItem value="auto">
+        {gt({ context: "skill invocation mode, model invokes automatically" })`Auto`}
+      </ToggleGroupItem>
+      <ToggleGroupItem value="slash_only">
+        {gt({ context: "skill invocation mode, manual slash command only" })`Slash only`}
+      </ToggleGroupItem>
+      <ToggleGroupItem value="off">
+        {gt({ context: "skill invocation mode, disabled" })`Off`}
+      </ToggleGroupItem>
+    </ToggleGroup>
+  );
+}
+
+function BulkSkillModeActions({
+  disabled,
+  busy,
+  onSetMode,
+}: {
+  readonly disabled: boolean;
+  readonly busy: boolean;
+  readonly onSetMode: (mode: SkillInvocationModeUpdate) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={disabled}
+        aria-busy={busy}
+        onClick={() => onSetMode("slash_only")}
+      >
+        <T>Set all Slash-only</T>
+      </Button>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={disabled}
+        aria-busy={busy}
+        onClick={() => onSetMode("auto")}
+      >
+        <T>Set all Auto</T>
+      </Button>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={disabled}
+        aria-busy={busy}
+        onClick={() => onSetMode("default")}
+      >
+        <T>Reset to defaults</T>
+      </Button>
+    </div>
+  );
+}
+
 function repoTypeLabel(repoType: PluginRepoType) {
   switch (repoType) {
     case "marketplace":
@@ -908,6 +1219,9 @@ function PluginSourceCard({
   onInstallPlugin,
   onUninstallPlugin,
   onTogglePlugin,
+  onSetSkillMode,
+  onSetSourceSkillsMode,
+  onSetPluginSkillsMode,
   onToggleSkillsExpanded,
   onInspectSkill,
 }: {
@@ -925,6 +1239,12 @@ function PluginSourceCard({
   readonly onInstallPlugin: (plugin: PluginCatalogItem) => void;
   readonly onUninstallPlugin: (plugin: PluginCatalogItem) => void;
   readonly onTogglePlugin: (plugin: PluginCatalogItem, enabled: boolean) => void;
+  readonly onSetSkillMode: (skillName: string, mode: SkillInvocationMode) => void;
+  readonly onSetSourceSkillsMode: (mode: SkillInvocationModeUpdate) => void;
+  readonly onSetPluginSkillsMode: (
+    plugin: PluginCatalogItem,
+    mode: SkillInvocationModeUpdate,
+  ) => void;
   readonly onToggleSkillsExpanded: (pluginKey: string) => void;
   readonly onInspectSkill: (skill: PluginSkillBrief) => void;
 }) {
@@ -933,10 +1253,14 @@ function PluginSourceCard({
   const installingAll = busyKeys.has(`install-all:${source.id}`);
   const removing = busyKeys.has(`remove-source:${source.id}`);
   const addingSource = busyKeys.has(`add-source:${source.id}`);
-  const sourceBusy = syncing || installingAll || removing || addingSource;
+  const bulkUpdatingSource = busyKeys.has(`bulk-source:${source.id}`);
+  const sourceBusy = syncing || installingAll || removing || addingSource || bulkUpdatingSource;
   const removeArmed = armedRemoveKey === `source:${source.id}`;
   const activeCount = source.plugins.filter((plugin) => plugin.installed && plugin.enabled).length;
   const uninstalledCount = source.plugins.filter((plugin) => !plugin.installed).length;
+  const installedSkillsCount = source.plugins
+    .filter((plugin) => plugin.installed)
+    .reduce((sum, plugin) => sum + plugin.skills.length, 0);
   const totalSkills = source.plugins.reduce((sum, plugin) => sum + plugin.skills.length, 0);
   const shortSha = source.commitSha ? source.commitSha.slice(0, 7) : null;
 
@@ -1038,6 +1362,19 @@ function PluginSourceCard({
         ) : null}
       </div>
 
+      {canManage && installedSkillsCount > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/10 px-3 py-2 sm:px-4">
+          <span className="text-xs text-muted-foreground">
+            <T>Installed skills:</T>
+          </span>
+          <BulkSkillModeActions
+            disabled={sourceBusy}
+            busy={bulkUpdatingSource}
+            onSetMode={onSetSourceSkillsMode}
+          />
+        </div>
+      ) : null}
+
       {expanded ? (
         source.plugins.length === 0 ? (
           <div className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
@@ -1047,7 +1384,9 @@ function PluginSourceCard({
           <div className="divide-y divide-border/40 bg-muted/15">
             {source.plugins.map((plugin) => {
               const pluginKey = `${source.id}:${plugin.name}`;
-              const pluginBusy = busyKeys.has(`plugin:${source.id}:${plugin.name}`) || sourceBusy;
+              const bulkPluginBusy = busyKeys.has(`bulk-plugin:${source.id}:${plugin.name}`);
+              const pluginBusy =
+                busyKeys.has(`plugin:${source.id}:${plugin.name}`) || bulkPluginBusy || sourceBusy;
               const pluginExpanded = expandedPlugins.has(pluginKey);
               return (
                 <PluginCatalogRow
@@ -1055,10 +1394,14 @@ function PluginSourceCard({
                   plugin={plugin}
                   canManage={canManage}
                   busy={pluginBusy}
+                  bulkBusy={bulkPluginBusy}
+                  busyKeys={busyKeys}
                   expanded={pluginExpanded}
                   onInstall={() => onInstallPlugin(plugin)}
                   onUninstall={() => onUninstallPlugin(plugin)}
                   onToggle={(enabled) => onTogglePlugin(plugin, enabled)}
+                  onSetSkillMode={onSetSkillMode}
+                  onSetPluginSkillsMode={(mode) => onSetPluginSkillsMode(plugin, mode)}
                   onToggleExpanded={() => onToggleSkillsExpanded(pluginKey)}
                   onInspectSkill={onInspectSkill}
                 />
@@ -1075,20 +1418,28 @@ function PluginCatalogRow({
   plugin,
   canManage,
   busy,
+  bulkBusy,
+  busyKeys,
   expanded,
   onInstall,
   onUninstall,
   onToggle,
+  onSetSkillMode,
+  onSetPluginSkillsMode,
   onToggleExpanded,
   onInspectSkill,
 }: {
   readonly plugin: PluginCatalogItem;
   readonly canManage: boolean;
   readonly busy: boolean;
+  readonly bulkBusy: boolean;
+  readonly busyKeys: ReadonlySet<string>;
   readonly expanded: boolean;
   readonly onInstall: () => void;
   readonly onUninstall: () => void;
   readonly onToggle: (enabled: boolean) => void;
+  readonly onSetSkillMode: (skillName: string, mode: SkillInvocationMode) => void;
+  readonly onSetPluginSkillsMode: (mode: SkillInvocationModeUpdate) => void;
   readonly onToggleExpanded: () => void;
   readonly onInspectSkill: (skill: PluginSkillBrief) => void;
 }) {
@@ -1217,36 +1568,71 @@ function PluginCatalogRow({
         </div>
       </div>
 
+      {plugin.installed && canManage && plugin.skills.length > 0 ? (
+        <div className="mt-2">
+          <BulkSkillModeActions disabled={busy} busy={bulkBusy} onSetMode={onSetPluginSkillsMode} />
+        </div>
+      ) : null}
+
       {expanded && plugin.skills.length > 0 ? (
         <div className="mt-2.5 grid gap-1 border-s border-border/60 ps-3">
-          {plugin.skills.map((skill) => (
-            <button
-              key={skill.path}
-              type="button"
-              onClick={() => onInspectSkill(skill)}
-              className="flex w-full cursor-pointer items-start justify-between gap-2 rounded-md px-2 py-1.5 text-start transition-colors hover:bg-accent/50"
-            >
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-medium text-foreground">{skill.name}</span>
-                  {skill.hasScripts ? (
-                    <Badge size="sm" variant="outline">
-                      <T>scripts</T>
-                    </Badge>
+          {plugin.skills.map((skill) => {
+            const skillBusy = busy || busyKeys.has(`skill:${skill.name}`);
+            return (
+              <div
+                key={skill.path}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-accent/50"
+              >
+                <button
+                  type="button"
+                  onClick={() => onInspectSkill(skill)}
+                  className="min-w-0 flex-1 cursor-pointer space-y-0.5 text-start"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-medium text-foreground">{skill.name}</span>
+                    {skill.descriptionCharCount !== undefined ? (
+                      <Badge size="sm" variant="outline">
+                        {gt`${{ count: skill.descriptionCharCount }} chars`}
+                      </Badge>
+                    ) : null}
+                    {skill.hasScripts ? (
+                      <Badge size="sm" variant="outline">
+                        <T>scripts</T>
+                      </Badge>
+                    ) : null}
+                    {skill.hasReferences ? (
+                      <Badge size="sm" variant="outline">
+                        <T>references</T>
+                      </Badge>
+                    ) : null}
+                  </div>
+                  {skill.description ? (
+                    <p className="line-clamp-2 text-xs text-muted-foreground">
+                      {skill.description}
+                    </p>
                   ) : null}
-                  {skill.hasReferences ? (
-                    <Badge size="sm" variant="outline">
-                      <T>references</T>
-                    </Badge>
+                </button>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  {plugin.installed ? (
+                    <SkillModeToggleGroup
+                      skillName={skill.name}
+                      mode={resolveSkillInvocationMode(skill)}
+                      disabled={!canManage || skillBusy}
+                      onChange={(mode) => onSetSkillMode(skill.name, mode)}
+                    />
                   ) : null}
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt`Inspect ${{ skill: skill.name }}`}
+                    onClick={() => onInspectSkill(skill)}
+                  >
+                    <EyeIcon aria-hidden />
+                  </Button>
                 </div>
-                {skill.description ? (
-                  <p className="line-clamp-2 text-xs text-muted-foreground">{skill.description}</p>
-                ) : null}
               </div>
-              <EyeIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-            </button>
-          ))}
+            );
+          })}
         </div>
       ) : null}
     </div>
@@ -1259,7 +1645,7 @@ function SkillEntryRow({
   canManage,
   busy,
   removeArmed,
-  onToggle,
+  onSetMode,
   onView,
   onEdit,
   onArmRemove,
@@ -1270,7 +1656,7 @@ function SkillEntryRow({
   readonly canManage: boolean;
   readonly busy: boolean;
   readonly removeArmed: boolean;
-  readonly onToggle: (enabled: boolean) => void;
+  readonly onSetMode: (mode: SkillInvocationMode) => void;
   readonly onView: () => void;
   readonly onEdit?: () => void;
   readonly onArmRemove?: () => void;
@@ -1283,6 +1669,11 @@ function SkillEntryRow({
       title={
         <span className="flex flex-wrap items-center gap-1.5">
           <span>{skill.name}</span>
+          {skill.descriptionCharCount !== undefined ? (
+            <Badge size="sm" variant="outline">
+              {gt`${{ count: skill.descriptionCharCount }} chars`}
+            </Badge>
+          ) : null}
           {skill.hasScripts ? (
             <Badge size="sm" variant="outline">
               <T>scripts</T>
@@ -1302,13 +1693,12 @@ function SkillEntryRow({
       }
       description={skill.description}
       control={
-        <div className="flex items-center gap-2">
-          <Switch
-            size="sm"
-            checked={skill.enabled}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <SkillModeToggleGroup
+            skillName={skill.name}
+            mode={resolveSkillInvocationMode(skill)}
             disabled={!canManage || busy}
-            aria-label={gt`Enable ${{ skill: skill.name }}`}
-            onCheckedChange={(checked) => onToggle(checked)}
+            onChange={onSetMode}
           />
           {managed && canManage && onEdit ? (
             <Button size="xs" variant="outline" disabled={busy} onClick={onEdit}>

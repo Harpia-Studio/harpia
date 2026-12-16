@@ -184,6 +184,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
   ],
+  SettingsPluginsSkills: [
+    msg({ context: "settings search keyword" })`plugins`,
+    msg({ context: "settings search keyword" })`skills`,
+    msg({ context: "settings search keyword" })`slash only`,
+    msg({ context: "settings search keyword" })`invocation mode`,
+    msg({ context: "settings search keyword" })`context budget`,
+    msg({ context: "settings search keyword" })`auto load`,
+  ],
   SettingsVaultSso: [
     "vault",
     "cli",

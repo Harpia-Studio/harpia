@@ -111,6 +111,7 @@ import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppea
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
+import { SettingsPluginsSkillsRouteScreen } from "./features/settings/SettingsPluginsSkillsRouteScreen";
 import { VaultSsoSettingsScreen } from "./features/settings/VaultSsoSettingsScreen";
 import { VaultSsoGlobalBanner } from "./components/VaultSsoGlobalBanner";
 import type { EnvironmentId, ThreadId } from "@harpia/contracts";
@@ -195,6 +196,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
+  SettingsPluginsSkills: msg("Plugins & skills"),
   SettingsVaultSso: msg("Vault CLI & Passkeys"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
@@ -311,6 +313,11 @@ const SETTINGS_SCREENS = {
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,
     linking: "settings/provider-accounts",
+    options: settingsPage(),
+  }),
+  SettingsPluginsSkills: createNativeStackScreen({
+    screen: SettingsPluginsSkillsRouteScreen,
+    linking: "settings/plugins-skills",
     options: settingsPage(),
   }),
   SettingsVaultSso: createNativeStackScreen({

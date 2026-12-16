@@ -2,6 +2,11 @@ import { AgentScope } from "@harpia/shared/AgentScope";
 import * as KeyedLock from "@harpia/shared/KeyedLock";
 import { resolveProjectSettings } from "@harpia/shared/projectSettings";
 import {
+  applyThreadToolOverrides,
+  normalizeSkillKey,
+  resolveSlashOnlySkills,
+} from "@harpia/shared/agentTools";
+import {
   CommandId,
   isOrchestrationV2WorkActive,
   ModelSelection,
@@ -58,6 +63,8 @@ import {
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as PluginsService from "../plugins/PluginsService.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
@@ -526,7 +533,56 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+      const pluginsService = yield* Effect.serviceOption(PluginsService.PluginsService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+      const collectSkillPaths = Effect.fn("ProviderSessionManagerV2.collectSkillPaths")(function* (
+        cwd: string | null | undefined,
+      ) {
+        const paths = new Map<string, string>();
+        if (Option.isSome(providerRegistry)) {
+          const providers = yield* providerRegistry.value.getProviders.pipe(
+            Effect.orElseSucceed(() => []),
+          );
+          for (const provider of providers) {
+            const workspace =
+              cwd !== null && cwd !== undefined
+                ? provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd)
+                : undefined;
+            for (const skill of workspace?.skills ?? provider.skills) {
+              const key = normalizeSkillKey(skill.name);
+              if (key && skill.path && !paths.has(key)) {
+                paths.set(key, skill.path);
+              }
+            }
+          }
+        }
+        if (Option.isSome(pluginsService)) {
+          const overview = yield* pluginsService.value.overview.pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
+          if (overview !== undefined) {
+            for (const skill of overview.standaloneSkills) {
+              const key = normalizeSkillKey(skill.name);
+              if (key && skill.path && !paths.has(key)) paths.set(key, skill.path);
+            }
+            for (const source of overview.sources) {
+              for (const plugin of source.plugins) {
+                if (!plugin.installed) continue;
+                for (const skill of plugin.skills) {
+                  const key = normalizeSkillKey(skill.name);
+                  if (key && skill.path && !paths.has(key)) paths.set(key, skill.path);
+                }
+              }
+            }
+            for (const skill of overview.discoveredSkills) {
+              const key = normalizeSkillKey(skill.name);
+              if (key && skill.path && !paths.has(key)) paths.set(key, skill.path);
+            }
+          }
+        }
+        return paths;
+      });
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
       )(function* (threadId: ThreadId, tools: McpProviderSessionTools) {
@@ -551,7 +607,12 @@ export const layerWithOptions = (
             missing: expanded.missing,
           });
         }
-        return agentTools(expanded.servers, tools.disabledSkills, tools.disabledAgentMcpServers);
+        return agentTools(
+          expanded.servers,
+          tools.disabledSkills,
+          tools.disabledAgentMcpServers,
+          tools.slashOnlySkills,
+        );
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
@@ -635,6 +696,33 @@ export const layerWithOptions = (
             const deviceOverridden = entries.some(
               (entry) => entry.enableAgentDeviceAccess !== undefined,
             );
+            const resolveSessionTools = Effect.fn("ProviderSessionManagerV2.resolveSessionTools")(
+              function* (projectWorkspaceRoot?: string) {
+                const projected = resolveProjectSettings(settings, thread.projectId).settings;
+                const needsSkillPaths =
+                  resolveSlashOnlySkills(applyThreadToolOverrides(projected, thread.toolOverrides))
+                    .length > 0;
+                const skillCwd =
+                  thread.worktreePath ??
+                  projectWorkspaceRoot ??
+                  (needsSkillPaths && Option.isSome(projectService)
+                    ? yield* projectService.value.getById(thread.projectId).pipe(
+                        Effect.map(
+                          Option.match({
+                            onNone: () => undefined,
+                            onSome: (project) => project.workspaceRoot,
+                          }),
+                        ),
+                        Effect.orElseSucceed(() => undefined),
+                      )
+                    : undefined);
+                const skillPaths = needsSkillPaths ? yield* collectSkillPaths(skillCwd) : undefined;
+                return yield* withEnvironmentReferences(
+                  threadId,
+                  resolveAgentTools(settings, thread.projectId, thread.toolOverrides, skillPaths),
+                );
+              },
+            );
             if (browserOverridden || deviceOverridden) {
               const project = Option.isSome(projectService)
                 ? yield* projectService.value.getById(thread.projectId)
@@ -649,11 +737,16 @@ export const layerWithOptions = (
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
                   // Project tool settings are keyed by id, so they apply without the project.
-                  tools: yield* withEnvironmentReferences(
-                    threadId,
-                    resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
-                  ),
+                  tools: yield* resolveSessionTools(),
                 };
+              const effective = resolveProjectSettings(settings, thread.projectId).settings;
+              return {
+                mcpProject,
+                hubScope: { projectId: thread.projectId, toolOverrides: thread.toolOverrides },
+                browser: effective.enableAgentBrowserAccess,
+                device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
+                tools: yield* resolveSessionTools(project.value.workspaceRoot),
+              };
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
@@ -661,10 +754,7 @@ export const layerWithOptions = (
               hubScope: { projectId: thread.projectId, toolOverrides: thread.toolOverrides },
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
-              tools: yield* withEnvironmentReferences(
-                threadId,
-                resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
-              ),
+              tools: yield* resolveSessionTools(),
             };
           }).pipe(
             Effect.catch((cause) =>
@@ -677,6 +767,7 @@ export const layerWithOptions = (
                 // provider: every one still known to be off stays off.
                 const lastTools = (yield* mcpSessions.read(threadId))?.tools;
                 const lastKnown = lastTools?.disabledSkills ?? [];
+                const lastSlashOnly = lastTools?.slashOnlySkills;
                 // The agent's own servers turned off don't depend on the project or thread.
                 const serversOff =
                   settingsRead === undefined
@@ -695,7 +786,7 @@ export const layerWithOptions = (
                   device: false,
                   mcpProject: undefined,
                   hubScope: undefined,
-                  tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
+                  tools: agentTools([], [...lastKnown, ...threadOff], serversOff, lastSlashOnly),
                 };
               }),
             ),
