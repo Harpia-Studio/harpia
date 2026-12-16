@@ -6,6 +6,7 @@ import {
   suggestMcpServerName,
   type AgentMcpServer,
   type AgentMcpServerSource,
+  type EmailStatusSnapshot,
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
@@ -28,6 +29,7 @@ import {
   DownloadIcon,
   GitBranchIcon,
   LayersIcon,
+  MailIcon,
   PencilIcon,
   PlusIcon,
   Trash2Icon,
@@ -40,6 +42,7 @@ import { readThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
 import { useManagedPolicy } from "../../state/managedPolicy";
+import { emailEnvironment } from "../../state/email";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -70,6 +73,7 @@ import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
+import { useEmailSettingsDialog } from "./EmailSettingsDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -185,6 +189,13 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   });
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canReadOrchestration = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const emailStatusQuery = useEnvironmentQuery(
+    canReadOrchestration ? emailEnvironment.status({ environmentId, input: {} }) : null,
+  );
+  const emailDialog = useEmailSettingsDialog({
+    environmentId,
+    status: emailStatusQuery.data,
+  });
   const issuesEnabled = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.issues === true,
@@ -352,7 +363,10 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         environmentId={environmentId}
         progressiveDisclosure={settings === null ? null : settings.mcpProgressiveDisclosure}
         canEdit={canEditProgressive}
+        canManageEmail={canManage}
         canQueryIssueTrackers={issuesEnabled && canReadOrchestration}
+        emailStatus={emailStatusQuery.data}
+        onConfigureEmail={emailDialog.open}
         lockedReason={
           isManagedSettingPath(policy, "mcpProgressiveDisclosure") ? managed : undefined
         }
@@ -400,6 +414,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           probing={probing}
           onProbe={probeServer}
           onRemoved={clearProbeResult}
+          onConfigureEmail={emailDialog.open}
         />
       </SettingsSection>
       {canManage ? (
@@ -413,9 +428,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           addLockedReason={addLockedReason}
           editDisabledReason={editDisabledReason}
           onImport={servers.importServer}
+          onConfigureEmail={emailDialog.open}
         />
       ) : null}
       {servers.dialog}
+      {emailDialog.dialog}
     </SettingsPageContainer>
   );
 }
@@ -434,6 +451,7 @@ function McpServerRows({
   probing,
   onProbe,
   onRemoved,
+  onConfigureEmail,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
@@ -451,6 +469,7 @@ function McpServerRows({
   readonly probing: Readonly<Record<string, boolean>>;
   readonly onProbe: (name: string) => Promise<void>;
   readonly onRemoved: (name: string) => void;
+  readonly onConfigureEmail: () => void;
 }) {
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
@@ -584,6 +603,7 @@ function McpServerRows({
                   isProbing={probing[server.name] === true}
                   onProbe={() => void onProbe(server.name)}
                   onRemoved={() => onRemoved(server.name)}
+                  onConfigureEmail={onConfigureEmail}
                 />
               );
             }),
@@ -781,6 +801,7 @@ function McpGatewayServerRow({
   isProbing,
   onProbe,
   onRemoved,
+  onConfigureEmail,
 }: {
   readonly environmentId: EnvironmentId;
   readonly server: McpGatewayServer;
@@ -803,6 +824,7 @@ function McpGatewayServerRow({
   readonly isProbing: boolean;
   readonly onProbe: () => void;
   readonly onRemoved: () => void;
+  readonly onConfigureEmail: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1048,7 +1070,12 @@ function McpGatewayServerRow({
         ) : null}
       </div>
       {overlap === null ? null : (
-        <BuiltinOverlapBar environmentId={environmentId} overlap={overlap} />
+        <BuiltinOverlapBar
+          environmentId={environmentId}
+          overlap={overlap}
+          canManageEmail={canManage}
+          onConfigureEmail={onConfigureEmail}
+        />
       )}
       {probeResult === undefined ? null : (
         <McpProbeResultBar
@@ -1305,6 +1332,7 @@ function AgentMcpServerRows({
   addLockedReason,
   editDisabledReason,
   onImport,
+  onConfigureEmail,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
@@ -1316,6 +1344,7 @@ function AgentMcpServerRows({
   readonly addLockedReason: string | undefined;
   readonly editDisabledReason: string | undefined;
   readonly onImport: (server: AgentMcpServer, name: string) => void;
+  readonly onConfigureEmail: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1666,7 +1695,12 @@ function AgentMcpServerRows({
                 </div>
               </div>
               {overlap === null ? null : (
-                <BuiltinOverlapBar environmentId={environmentId} overlap={overlap} />
+                <BuiltinOverlapBar
+                  environmentId={environmentId}
+                  overlap={overlap}
+                  canManageEmail={true}
+                  onConfigureEmail={onConfigureEmail}
+                />
               )}
             </Fragment>
           );
@@ -1780,14 +1814,20 @@ function BuiltInHarpiaMcpSection({
   environmentId,
   progressiveDisclosure,
   canEdit,
+  canManageEmail,
   canQueryIssueTrackers,
+  emailStatus,
+  onConfigureEmail,
   lockedReason,
   editDisabledReason,
 }: {
   readonly environmentId: EnvironmentId;
   readonly progressiveDisclosure: boolean | null;
   readonly canEdit: boolean;
+  readonly canManageEmail: boolean;
   readonly canQueryIssueTrackers: boolean;
+  readonly emailStatus: EmailStatusSnapshot | null | undefined;
+  readonly onConfigureEmail: () => void;
   readonly lockedReason: string | undefined;
   readonly editDisabledReason: string | undefined;
 }) {
@@ -2017,6 +2057,51 @@ function BuiltInHarpiaMcpSection({
       />
       <SettingsRow
         title={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <MailIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <span>
+              <T>Email (Gmail, IMAP & SMTP)</T>
+            </span>
+            {emailStatus !== null && emailStatus !== undefined ? (
+              emailStatus.status === "connected" ? (
+                <>
+                  <Badge variant="success" size="sm">
+                    <T>Connected</T>
+                  </Badge>
+                  <Badge variant="secondary" size="sm">
+                    {emailStatus.sendMode === "allow_send" ? (
+                      <T>Send enabled</T>
+                    ) : (
+                      <T>Drafts only</T>
+                    )}
+                  </Badge>
+                </>
+              ) : emailStatus.status === "auth_failed" ? (
+                <Badge variant="error" size="sm">
+                  <T>Credential rejected</T>
+                </Badge>
+              ) : (
+                <Badge variant="secondary" size="sm">
+                  <T>Not connected</T>
+                </Badge>
+              )
+            ) : null}
+          </span>
+        }
+        description={
+          <T>
+            6 native tools to search, read, draft, and send emails via Gmail, iCloud, Fastmail,
+            Outlook, Yahoo, or custom IMAP/SMTP.
+          </T>
+        }
+        control={
+          <Button variant="outline" size="sm" disabled={!canManageEmail} onClick={onConfigureEmail}>
+            <T>Configure</T>
+          </Button>
+        }
+      />
+      <SettingsRow
+        title={
           <span className="inline-flex items-center gap-2">
             <UsersIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             <span>
@@ -2060,9 +2145,13 @@ function BuiltInHarpiaMcpSection({
 function BuiltinOverlapBar({
   environmentId,
   overlap,
+  canManageEmail,
+  onConfigureEmail,
 }: {
   readonly environmentId: EnvironmentId;
   readonly overlap: BuiltinMcpOverlap;
+  readonly canManageEmail: boolean;
+  readonly onConfigureEmail: () => void;
 }) {
   return (
     <div className="col-span-full flex flex-wrap items-center justify-between gap-2 bg-muted/15 px-4 py-1.5 text-xs last:rounded-b-xl">
@@ -2073,24 +2162,32 @@ function BuiltinOverlapBar({
         <span className="min-w-0 text-muted-foreground">
           {overlap.id === "linear" ? (
             <T>Harpia includes native Linear tools on demand. No external MCP needed.</T>
+          ) : overlap.id === "email" ? (
+            <T>Harpia includes native Email tools on demand. No external Gmail MCP needed.</T>
           ) : (
             <T>Harpia includes native GitHub pull request and CI tools on demand.</T>
           )}
         </span>
       </div>
-      <Button
-        variant="outline"
-        size="xs"
-        render={
-          <Link
-            to={overlap.to}
-            search={{ machine: environmentId }}
-            {...(overlap.hash === undefined ? {} : { hash: overlap.hash })}
-          />
-        }
-      >
-        <T>Configure built-in</T>
-      </Button>
+      {overlap.id === "email" ? (
+        <Button variant="outline" size="xs" disabled={!canManageEmail} onClick={onConfigureEmail}>
+          <T>Configure built-in</T>
+        </Button>
+      ) : (
+        <Button
+          variant="outline"
+          size="xs"
+          render={
+            <Link
+              to={overlap.to}
+              search={{ machine: environmentId }}
+              {...(overlap.hash === undefined ? {} : { hash: overlap.hash })}
+            />
+          }
+        >
+          <T>Configure built-in</T>
+        </Button>
+      )}
     </div>
   );
 }

@@ -34,6 +34,7 @@ export * from "./managedPolicy.ts";
 export * from "./projectPolicy.ts";
 export * from "./security.ts";
 export * from "./globalRules.ts";
+export * from "./hooksWorkflows.ts";
 export * from "./aiMemory.ts";
 export * from "./agentTools.ts";
 export * from "./plugins.ts";
@@ -88,6 +89,7 @@ export * from "./settingsSecretValue.ts";
 export * from "./vault.ts";
 export * from "./studio.ts";
 export * from "./collab.ts";
+export * from "./email.ts";
 export * from "./clientRpcPermissions.ts";
 
 export * from "./readAloud.ts";

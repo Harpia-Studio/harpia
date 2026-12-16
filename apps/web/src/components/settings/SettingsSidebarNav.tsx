@@ -40,6 +40,7 @@ import {
   ShieldCheckIcon,
   SmartphoneIcon,
   UsersIcon,
+  WebhookIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";
@@ -126,6 +127,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/providers": BotIcon,
   "/settings/tools": PlugIcon,
   "/settings/skills": PuzzleIcon,
+  "/settings/hooks": WebhookIcon,
   "/settings/threads": MessagesSquareIcon,
   "/settings/browser": GlobeIcon,
   "/settings/devices": SmartphoneIcon,

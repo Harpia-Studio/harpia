@@ -378,6 +378,10 @@
       "types": "./src/state/globalRules.ts",
       "default": "./src/state/globalRules.ts"
     },
+    "./state/hooks-workflows": {
+      "types": "./src/state/hooksWorkflows.ts",
+      "default": "./src/state/hooksWorkflows.ts"
+    },
     "./state/ai-memory": {
       "types": "./src/state/aiMemory.ts",
       "default": "./src/state/aiMemory.ts"
@@ -389,6 +393,10 @@
     "./state/collab": {
       "types": "./src/state/collab.ts",
       "default": "./src/state/collab.ts"
+    },
+    "./state/email": {
+      "types": "./src/state/email.ts",
+      "default": "./src/state/email.ts"
     },
     "./state/environmentHttpAuth": {
       "types": "./src/state/environmentHttpAuth.ts",

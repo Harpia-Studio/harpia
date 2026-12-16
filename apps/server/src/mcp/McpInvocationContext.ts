@@ -182,6 +182,10 @@ export interface McpInvocationScope {
   readonly linearConnected?: boolean;
   /** False when Harpia Collab has no connection saved on this server; `/mcp` reads it per request. */
   readonly collabConnected?: boolean;
+  /** False when Built-in Email has no connected account saved on this server; `/mcp` reads it per request. */
+  readonly emailConnected?: boolean;
+  /** False when Built-in Email is in draft_only mode; `/mcp` reads it per request. */
+  readonly emailSendAllowed?: boolean;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -330,6 +334,11 @@ export const isToolDiscoverableForScope = (
   }
   if (toolName.startsWith("harpia_collab_")) {
     return scope.collabConnected !== false;
+  }
+  if (toolName.startsWith("email_")) {
+    if (scope.emailConnected === false) return false;
+    if (toolName === "email_send_message" && scope.emailSendAllowed === false) return false;
+    return true;
   }
   if (toolName.startsWith("harpia_worktree_")) {
     return scope.capabilities.has("worktree");
