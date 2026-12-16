@@ -53,13 +53,18 @@ export const ProviderMcpSignInStartResult = Schema.Struct({
   authorizationUrl: Schema.NullOr(SignInUrl),
   /** The environment's time when it found the server already signed in. */
   signedInAt: Schema.NullOr(IsoDateTime),
+  /** True when the server is listening on the local loopback redirect URI to finish automatically. */
+  loopbackListening: Schema.optionalKey(Schema.Boolean),
 });
 export type ProviderMcpSignInStartResult = typeof ProviderMcpSignInStartResult.Type;
 
 export const ProviderMcpSignInCompleteInput = Schema.Struct({
   ...ProviderMcpSignInStartInput.fields,
-  /** The address the browser was sent to after approving, usually a localhost page. */
-  callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+  /**
+   * The address the browser was sent to after approving, usually a localhost page.
+   * Omit to wait for Harpia's local loopback callback listener.
+   */
+  callbackUrl: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(16_384))),
 });
 export type ProviderMcpSignInCompleteInput = typeof ProviderMcpSignInCompleteInput.Type;
 
@@ -138,13 +143,20 @@ export const McpGatewaySignOutInput = Schema.Struct({
 });
 export type McpGatewaySignOutInput = typeof McpGatewaySignOutInput.Type;
 
-export const McpGatewaySignInStartResult = Schema.Struct({ authorizationUrl: SignInUrl });
+export const McpGatewaySignInStartResult = Schema.Struct({
+  authorizationUrl: SignInUrl,
+  /** True when the server is listening on the local loopback redirect URI to finish automatically. */
+  loopbackListening: Schema.optionalKey(Schema.Boolean),
+});
 export type McpGatewaySignInStartResult = typeof McpGatewaySignInStartResult.Type;
 
 export const McpGatewaySignInCompleteInput = Schema.Struct({
   server: McpServerName,
-  /** The address the browser was sent to after approving, usually a localhost page. */
-  callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+  /**
+   * The address the browser was sent to after approving, usually a localhost page.
+   * Omit to wait for Harpia's local loopback callback listener.
+   */
+  callbackUrl: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(16_384))),
 });
 export type McpGatewaySignInCompleteInput = typeof McpGatewaySignInCompleteInput.Type;
 

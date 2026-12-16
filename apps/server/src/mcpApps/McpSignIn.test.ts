@@ -48,7 +48,7 @@ const harness = (options: {
   readonly othersWorking?: boolean;
 }) => {
   const calls = {
-    t3Completed: [] as Array<string>,
+    t3Completed: [] as Array<string | undefined>,
     native: [] as Array<string>,
     released: 0,
     reconnected: [] as Array<string>,
@@ -83,7 +83,10 @@ const harness = (options: {
                   ...(options.untrusted ? { untrusted: true } : {}),
                 }),
               )
-            : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
+            : Effect.succeed({
+                authorizationUrl: "https://logs.example/authorize",
+                loopbackListening: true,
+              }),
         complete: (_server, callbackUrl) =>
           Effect.sync(() => void calls.t3Completed.push(callbackUrl)),
       }),
@@ -631,5 +634,29 @@ it.effect("signs out a grant a project's server at the same address can't use", 
     yield* service.saveServer({ threadId: undefined, name, config: shared });
     const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
     assert.strictEqual(listed?.signIn, "signed-out");
+  }),
+);
+
+it.effect("completes a gateway sign-in via loopback without a pasted callback URL", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = harness({ enabled: true });
+    const service = yield* signIn;
+    const started = yield* service.start(input);
+    assert.isTrue(started.loopbackListening);
+    yield* service.complete(input);
+    assert.deepStrictEqual(calls.t3Completed, [undefined]);
+    assert.deepStrictEqual(calls.native, []);
+  }),
+);
+
+it.effect("requires a pasted callback URL when falling back to an agent's own sign-in", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = harness({ enabled: false });
+    const service = yield* signIn;
+    const started = yield* service.start(input);
+    assert.isUndefined(started.loopbackListening);
+    const error = yield* Effect.flip(service.complete(input));
+    assert.include(error.detail, "Paste the address");
+    assert.deepStrictEqual(calls.native, ["start"]);
   }),
 );

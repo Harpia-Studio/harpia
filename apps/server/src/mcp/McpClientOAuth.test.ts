@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -37,6 +37,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** Answer MCP `POST /mcp` initialize without OAuth (optional-OAuth server like Context7). */
+    readonly acceptsInitialize?: "sse" | "json" | "api-key";
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -81,6 +83,25 @@ const oauthServer = (
                   "www-authenticate": `Bearer resource_metadata="${base}/prm"`,
                 });
                 return response.end();
+              }
+              if (path === "/mcp" && request.method === "POST" && options.acceptsInitialize) {
+                if (
+                  options.acceptsInitialize === "api-key" &&
+                  request.headers["x-api-key"] !== "secret-key"
+                ) {
+                  return json(401, { error: "unauthorized" });
+                }
+                const payload = JSON.stringify({
+                  result: { protocolVersion: "2025-03-26", capabilities: {} },
+                  jsonrpc: "2.0",
+                  id: 1,
+                });
+                if (options.acceptsInitialize === "sse") {
+                  response.writeHead(200, { "content-type": "text/event-stream" });
+                  return response.end(`event: message\ndata: ${payload}\n\n`);
+                }
+                response.writeHead(200, { "content-type": "application/json" });
+                return response.end(payload);
               }
               const metadataPath =
                 discovery === "oidc-appended"
@@ -526,5 +547,99 @@ it.effect("authenticates a confidential client with Basic when the server lists 
     assert.deepStrictEqual(mock.tokenRequests, [
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("captures the OAuth callback automatically on its loopback listener and closes it", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const http = yield* HttpClient.HttpClient;
+    const server: ResolvedMcpServer = {
+      name: "apify",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const started = yield* oauth.start(server);
+    assert.isTrue(started.loopbackListening);
+
+    const callback = approve(started.authorizationUrl);
+    // A wrong state is refused with 400 and does not disturb the waiting listener.
+    const wrongState = new URL(callback);
+    wrongState.searchParams.set("state", "wrong");
+    const wrongRes = yield* http.get(wrongState.toString());
+    assert.strictEqual(wrongRes.status, 400);
+
+    // Waiting for loopback completion while the browser hits the real callback finishes automatically.
+    const completing = yield* oauth.complete(server).pipe(Effect.forkChild);
+    const okRes = yield* http.get(callback.toString());
+    assert.strictEqual(okRes.status, 200);
+    assert.strictEqual(okRes.headers["cache-control"], "no-store");
+    const html = yield* okRes.text;
+    assert.include(html, "Signed in to apify");
+    assert.include(html, "close this tab");
+
+    yield* Fiber.join(completing);
+    assert.strictEqual(yield* oauth.status(server), "signedIn");
+    assert.strictEqual(yield* oauth.accessToken(server), "second");
+
+    // Listener is closed once sign-in finishes.
+    const afterClose = yield* http.get(callback.toString()).pipe(Effect.result);
+    assert.strictEqual(afterClose._tag, "Failure");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("reports declined loopback sign-in in the browser page and closes the listener", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const http = yield* HttpClient.HttpClient;
+    const server: ResolvedMcpServer = {
+      name: "declined",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const started = yield* oauth.start(server);
+    const approved = new URL(started.authorizationUrl);
+    const callback = new URL(approved.searchParams.get("redirect_uri")!);
+    callback.searchParams.set("error", "access_denied");
+    callback.searchParams.set("state", approved.searchParams.get("state")!);
+
+    const completing = yield* Effect.flip(oauth.complete(server)).pipe(Effect.forkChild);
+    const res = yield* http.get(callback.toString());
+    assert.strictEqual(res.status, 400);
+    const html = yield* res.text;
+    assert.include(html, "was declined");
+
+    const error = yield* Fiber.join(completing);
+    assert.include(error.detail, "was declined");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("marks optional-OAuth and header-authenticated MCP servers as noSignIn", () =>
+  Effect.gen(function* () {
+    const sse = yield* oauthServer({ acceptsInitialize: "sse" });
+    const apiKey = yield* oauthServer({ acceptsInitialize: "api-key" });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+
+    const optionalServer: ResolvedMcpServer = {
+      name: "context7",
+      transport: { type: "http", url: sse.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(optionalServer), "noSignIn");
+
+    const missingKey: ResolvedMcpServer = {
+      name: "keyed",
+      transport: { type: "http", url: apiKey.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(missingKey), "signedOut");
+
+    const withKey: ResolvedMcpServer = {
+      name: "keyed",
+      transport: {
+        type: "http",
+        url: apiKey.url,
+        headers: [{ name: "X-Api-Key", value: "secret-key", sensitive: true }],
+      },
+    };
+    assert.strictEqual(yield* oauth.status(withKey), "noSignIn");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

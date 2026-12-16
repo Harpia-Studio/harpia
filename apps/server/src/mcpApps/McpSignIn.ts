@@ -329,7 +329,11 @@ const make = Effect.gen(function* () {
         const started = yield* target.oauth.start(target.server).pipe(Effect.result);
         if (started._tag === "Success") {
           owners.set(key, { owner: "t3" });
-          return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
+          return {
+            authorizationUrl: started.success.authorizationUrl,
+            signedInAt: null,
+            ...(started.success.loopbackListening ? { loopbackListening: true } : {}),
+          };
         }
         // T3 refused where the server sends its sign-in: nothing else may sign it in either.
         if (started.failure.untrusted === true) {
@@ -430,6 +434,12 @@ const make = Effect.gen(function* () {
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
+      if (input.callbackUrl === undefined) {
+        return yield* fail(
+          input.server,
+          "Paste the address your browser went to after you approved.",
+        );
+      }
       yield* mcpSignIn.complete({
         providerThread,
         server: input.server,
@@ -606,10 +616,13 @@ const make = Effect.gen(function* () {
     input: McpGatewayServerInput,
   ) {
     const { server, oauth: client } = yield* gatewayServer(input.server);
-    const { authorizationUrl } = yield* client
+    const { authorizationUrl, loopbackListening } = yield* client
       .start(server)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    return { authorizationUrl };
+    return {
+      authorizationUrl,
+      ...(loopbackListening ? { loopbackListening: true } : {}),
+    };
   });
 
   const gatewaySignInComplete = Effect.fn("McpSignIn.gatewaySignInComplete")(function* (

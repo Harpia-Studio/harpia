@@ -134,10 +134,22 @@ export function McpSessionSignIn({
             const result = await start({ environmentId, input });
             return result._tag === "Failure"
               ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
-              : { ok: true, value: result.value.authorizationUrl };
+              : {
+                  ok: true,
+                  value: {
+                    authorizationUrl: result.value.authorizationUrl,
+                    loopbackListening: result.value.loopbackListening,
+                  },
+                };
           },
-          complete: async (callbackUrl) => {
-            const result = await complete({ environmentId, input: { ...input, callbackUrl } });
+          complete: async (callbackUrl, signal) => {
+            const result = await complete(
+              {
+                environmentId,
+                input: callbackUrl === undefined ? input : { ...input, callbackUrl },
+              },
+              signal === undefined ? undefined : { signal },
+            );
             return result._tag === "Failure"
               ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
               : { ok: true, value: result.value };
