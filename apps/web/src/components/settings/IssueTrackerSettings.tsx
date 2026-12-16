@@ -35,7 +35,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { JiraIcon, LinearIcon } from "../Icons";
+import { GitHubProjectsIcon, JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 
 import { Badge } from "../ui/badge";
@@ -51,6 +51,7 @@ import { useSearchableSetting } from "./settingsSearch";
 type TrackerIcon = ElementType<{ className?: string }>;
 
 const TRACKER_ICONS: Partial<Record<string, TrackerIcon>> = {
+  "github-projects": GitHubProjectsIcon,
   jira: JiraIcon,
   linear: LinearIcon,
 };
@@ -216,7 +217,9 @@ function QuickConnectForm({
           placeholder={
             tracker.tracker === "linear"
               ? gt`Paste Linear API key (lin_api_…)`
-              : gt`Paste ${{ label: tracker.credential.label.toLowerCase() }}…`
+              : tracker.tracker === "github-projects"
+                ? gt`Paste GitHub personal access token (ghp_… or github_pat_…)`
+                : gt`Paste ${{ label: tracker.credential.label.toLowerCase() }}…`
           }
           value={token}
           onChange={(event) => setToken(event.target.value)}
@@ -280,7 +283,7 @@ function TrackerRow({
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(tracker.fields ?? {});
 
   const submit = async (token: string | null, values = drafts, addAccount = false) => {
-    const missing = fields.find((field) => !values[field.key]?.trim());
+    const missing = fields.find((field) => field.optional !== true && !values[field.key]?.trim());
     if (token !== null && missing !== undefined) {
       setFailure({
         adding: addAccount,
@@ -288,6 +291,12 @@ function TrackerRow({
       });
       return false;
     }
+    const submittedFields = Object.fromEntries(
+      fields.flatMap((field) => {
+        const value = values[field.key]?.trim();
+        return value ? [[field.key, value]] : [];
+      }),
+    );
     setBusy(true);
     setFailure(null);
     const result = await connect({
@@ -296,13 +305,9 @@ function TrackerRow({
         tracker: tracker.tracker,
         token,
         ...(addAccount ? { addAccount } : { accountId: tracker.accountId }),
-        ...(token === null || fields.length === 0
+        ...(token === null || Object.keys(submittedFields).length === 0
           ? {}
-          : {
-              fields: Object.fromEntries(
-                fields.map((field) => [field.key, values[field.key]!.trim()]),
-              ),
-            }),
+          : { fields: submittedFields }),
       },
     });
     setBusy(false);

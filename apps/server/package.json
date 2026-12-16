@@ -42,6 +42,7 @@
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",
     "@harpia/collab-server": "workspace:*",
+    "@harpia/issue-tracker-github-projects": "workspace:*",
     "@harpia/issue-tracker-jira": "workspace:*",
     "@harpia/issue-tracker-linear": "workspace:*",
     "@harpia/provider-acp": "workspace:*",

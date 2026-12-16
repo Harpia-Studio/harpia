@@ -3626,6 +3626,7 @@
   "12ebc88b678d7a97": "Ainda não é possível navegar pelas issues deste host.",
   "bee6095ec0820dd2": "Não conectado. Adicione sua chave de API pessoal para listar as issues.",
   "6c9e9697e0097edd": "Não conectado. Adicione seu token de API para listar as issues.",
+  "f6e8c8c6034681ac": "Não conectado. Adicione seu token de acesso pessoal para listar as issues.",
   "15054a99a0bf2e22": "A credencial salva foi recusada.",
   "d1b3f4aa69283c36": [
     "Conectado como ",
@@ -3636,6 +3637,11 @@
     "Conectado como ",
     ["account"],
     " · nenhum projeto vinculado ainda. Vincule um a um projeto do Jira para listar as issues dele."
+  ],
+  "47898535486d016e": [
+    "Conectado como ",
+    ["account"],
+    " · nenhum projeto vinculado ainda. Vincule um a um projeto do GitHub Projects para listar as issues dele."
   ],
   "38eeb45ad3f80152": [
     [
@@ -18459,6 +18465,7 @@
   "a7c420e54506ca34": "Rastreadores de issues",
   "6098c24bf1ab71d1": "Não foi possível carregar os rastreadores de issues",
   "ecd62995871ae604": "Paste Linear API key (lin_api_…)",
+  "b60ed5f92ec9946f": "Cole o token de acesso pessoal do GitHub (ghp_… ou github_pat_…)",
   "bf9ccce7278b11b7": ["Paste ", ["label"], "…"],
   "066d632afcce324d": "Hide key",
   "79e6794ce83503ea": "Show key",
@@ -22969,7 +22976,7 @@
   "c20dc0afc7217fec": "pull automático branch padrão checkout atual fast forward upstream",
   "28245cf117e2dba3": "Método de merge padrão",
   "05687ad16a38bd2d": "pull request merge mesclar squash rebase último selecionado",
-  "8741aa00df2aae1a": "linear jira issues rastreador equipe chave api conectar vincular projeto",
+  "b182369ff3785252": "linear jira github projects kanban issues rastreador equipe chave api conectar vincular projeto",
   "c3b53d05717c10dd": "Controle de versão",
   "21eb8942d936fa12": "Intervalo do git fetch",
   "ae890328c0aa7f00": "automático remoto branch atualização em segundo plano credenciais chaves de segurança segundos desativado",

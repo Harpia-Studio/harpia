@@ -678,6 +678,7 @@ export const StandaloneIssueTrackerDescriptor = Schema.Struct({
           key: TrimmedNonEmptyString,
           label: TrimmedNonEmptyString,
           placeholder: Schema.NullOr(TrimmedNonEmptyString),
+          optional: Schema.optional(Schema.Boolean),
         }),
       ),
     ),

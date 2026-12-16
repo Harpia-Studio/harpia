@@ -8490,6 +8490,7 @@
   "12ebc88b678d7a97": "Todavía no se pueden explorar las issues de este host.",
   "bee6095ec0820dd2": "Sin conexión. Añade tu clave de API personal para listar sus issues.",
   "6c9e9697e0097edd": "Sin conexión. Añade tu token de API para listar sus issues.",
+  "f6e8c8c6034681ac": "No conectado. Añade tu token de acceso personal para listar sus issues.",
   "15054a99a0bf2e22": "Se rechazó la credencial guardada.",
   "d1b3f4aa69283c36": [
     "Conectado como ",
@@ -8500,6 +8501,11 @@
     "Conectado como ",
     ["account"],
     " · aún no hay proyectos vinculados. Vincula uno a un proyecto de Jira para listar sus issues."
+  ],
+  "47898535486d016e": [
+    "Conectado como ",
+    ["account"],
+    " · aún no hay proyectos vinculados. Vincula uno a un proyecto de GitHub Projects para listar sus issues."
   ],
   "38eeb45ad3f80152": [
     [

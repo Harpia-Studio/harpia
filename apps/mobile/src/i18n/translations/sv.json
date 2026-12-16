@@ -8412,6 +8412,7 @@
   "12ebc88b678d7a97": "Det går inte att bläddra bland ärenden för den här värden än.",
   "bee6095ec0820dd2": "Inte ansluten. Lägg till din personliga API-nyckel för att lista dess ärenden.",
   "6c9e9697e0097edd": "Inte ansluten. Lägg till din API-token för att lista dess ärenden.",
+  "f6e8c8c6034681ac": "Inte ansluten. Lägg till din personliga åtkomsttoken för att lista dess ärenden.",
   "15054a99a0bf2e22": "Den sparade autentiseringsuppgiften avvisades.",
   "d1b3f4aa69283c36": [
     "Ansluten som ",
@@ -8422,6 +8423,11 @@
     "Ansluten som ",
     ["account"],
     " · inga projekt länkade än. Länka ett till ett Jira-projekt för att lista dess ärenden."
+  ],
+  "47898535486d016e": [
+    "Ansluten som ",
+    ["account"],
+    " · inga projekt länkade än. Länka ett till ett GitHub Projects-projekt för att lista dess ärenden."
   ],
   "38eeb45ad3f80152": [
     [

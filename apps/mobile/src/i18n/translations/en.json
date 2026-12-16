@@ -8340,6 +8340,7 @@
   "12ebc88b678d7a97": "Issues cannot be browsed for this host yet.",
   "bee6095ec0820dd2": "Not connected. Add your personal API key to list its issues.",
   "6c9e9697e0097edd": "Not connected. Add your API token to list its issues.",
+  "f6e8c8c6034681ac": "Not connected. Add your personal access token to list its issues.",
   "15054a99a0bf2e22": "The saved credential was rejected.",
   "d1b3f4aa69283c36": [
     "Connected as ",
@@ -8350,6 +8351,11 @@
     "Connected as ",
     ["account"],
     " · no projects linked yet. Link one to a Jira project to list its issues."
+  ],
+  "47898535486d016e": [
+    "Connected as ",
+    ["account"],
+    " · no projects linked yet. Link one to a GitHub Projects project to list its issues."
   ],
   "38eeb45ad3f80152": [
     [

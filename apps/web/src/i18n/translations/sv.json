@@ -3607,6 +3607,7 @@
   "12ebc88b678d7a97": "Det går inte att bläddra bland ärenden för den här värden än.",
   "bee6095ec0820dd2": "Inte ansluten. Lägg till din personliga API-nyckel för att lista dess ärenden.",
   "6c9e9697e0097edd": "Inte ansluten. Lägg till din API-token för att lista dess ärenden.",
+  "f6e8c8c6034681ac": "Inte ansluten. Lägg till din personliga åtkomsttoken för att lista dess ärenden.",
   "15054a99a0bf2e22": "Den sparade autentiseringsuppgiften avvisades.",
   "d1b3f4aa69283c36": [
     "Ansluten som ",
@@ -3617,6 +3618,11 @@
     "Ansluten som ",
     ["account"],
     " · inga projekt länkade än. Länka ett till ett Jira-projekt för att lista dess ärenden."
+  ],
+  "47898535486d016e": [
+    "Ansluten som ",
+    ["account"],
+    " · inga projekt länkade än. Länka ett till ett GitHub Projects-projekt för att lista dess ärenden."
   ],
   "38eeb45ad3f80152": [
     [
@@ -18343,6 +18349,7 @@
   "a7c420e54506ca34": "Ärendehanterare",
   "6098c24bf1ab71d1": "Kunde inte läsa in ärendehanterare",
   "ecd62995871ae604": "Paste Linear API key (lin_api_…)",
+  "b60ed5f92ec9946f": "Klistra in personlig åtkomsttoken för GitHub (ghp_… eller github_pat_…)",
   "bf9ccce7278b11b7": ["Paste ", ["label"], "…"],
   "066d632afcce324d": "Hide key",
   "79e6794ce83503ea": "Show key",
@@ -22848,7 +22855,7 @@
   "c20dc0afc7217fec": "automatisk pull standardgren aktuell utcheckning fast-forward upstream",
   "28245cf117e2dba3": "Standardmetod för merge",
   "05687ad16a38bd2d": "pull request merge squash rebase senast vald",
-  "8741aa00df2aae1a": "linear jira ärenden ärendehanterare team api-nyckel anslut koppla projekt issues",
+  "b182369ff3785252": "linear jira github projects kanban ärenden ärendehanterare team api-nyckel anslut koppla projekt issues",
   "c3b53d05717c10dd": "Versionshantering",
   "21eb8942d936fa12": "Intervall för Git-fetch",
   "ae890328c0aa7f00": "automatisk fjärrgren uppdatera bakgrund autentiseringsuppgifter säkerhetsnycklar sekunder av fetch",

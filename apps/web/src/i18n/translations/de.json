@@ -3666,6 +3666,7 @@
   "12ebc88b678d7a97": "Issues dieses Hosts können noch nicht angezeigt werden.",
   "bee6095ec0820dd2": "Nicht verbunden. Füge deinen persönlichen API-Schlüssel hinzu, um die Issues aufzulisten.",
   "6c9e9697e0097edd": "Nicht verbunden. Füge dein API-Token hinzu, um die Issues aufzulisten.",
+  "f6e8c8c6034681ac": "Nicht verbunden. Füge dein persönliches Zugriffstoken hinzu, um die Issues aufzulisten.",
   "15054a99a0bf2e22": "Die gespeicherten Anmeldedaten wurden abgelehnt.",
   "d1b3f4aa69283c36": [
     "Verbunden als ",
@@ -3676,6 +3677,11 @@
     "Verbunden als ",
     ["account"],
     " · noch keine Projekte verknüpft. Verknüpfe eines mit einem Jira-Projekt, um seine Issues aufzulisten."
+  ],
+  "47898535486d016e": [
+    "Verbunden als ",
+    ["account"],
+    " · noch keine Projekte verknüpft. Verknüpfe eines mit einem GitHub-Projects-Projekt, um seine Issues aufzulisten."
   ],
   "38eeb45ad3f80152": [
     [
@@ -18499,6 +18505,7 @@
   "a7c420e54506ca34": "Issue-Tracker",
   "6098c24bf1ab71d1": "Issue-Tracker konnten nicht geladen werden",
   "ecd62995871ae604": "Paste Linear API key (lin_api_…)",
+  "b60ed5f92ec9946f": "Persönliches GitHub-Zugriffstoken einfügen (ghp_… oder github_pat_…)",
   "bf9ccce7278b11b7": ["Paste ", ["label"], "…"],
   "066d632afcce324d": "Hide key",
   "79e6794ce83503ea": "Show key",
@@ -23012,7 +23019,7 @@
   "c20dc0afc7217fec": "automatisch pullen standard-branch aktueller checkout fast forward upstream",
   "28245cf117e2dba3": "Standard-Merge-Methode",
   "05687ad16a38bd2d": "pull request merge squash rebase zuletzt gewählt",
-  "8741aa00df2aae1a": "linear jira issues tracker team api-schlüssel verbinden zuordnen projekt",
+  "b182369ff3785252": "linear jira github projects kanban issues tracker team api-schlüssel verbinden zuordnen projekt",
   "c3b53d05717c10dd": "Versionskontrolle",
   "21eb8942d936fa12": "Git-Fetch-Intervall",
   "ae890328c0aa7f00": "automatisch remote branch aktualisieren hintergrund zugangsdaten sicherheitsschlüssel sekunden aus",

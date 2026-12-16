@@ -8537,6 +8537,7 @@
   "12ebc88b678d7a97": "Les tickets de cet hôte ne peuvent pas encore être consultés.",
   "bee6095ec0820dd2": "Non connecté. Ajoutez votre clé d’API personnelle pour lister ses tickets.",
   "6c9e9697e0097edd": "Non connecté. Ajoutez votre jeton d’API pour lister ses tickets.",
+  "f6e8c8c6034681ac": "Non connecté. Ajoutez votre jeton d’accès personnel pour lister ses tickets.",
   "15054a99a0bf2e22": "L’identifiant enregistré a été refusé.",
   "d1b3f4aa69283c36": [
     "Connecté en tant que ",
@@ -8547,6 +8548,11 @@
     "Connecté en tant que ",
     ["account"],
     " · aucun projet associé pour l’instant. Associez-en un à un projet Jira pour lister ses tickets."
+  ],
+  "47898535486d016e": [
+    "Connecté en tant que ",
+    ["account"],
+    " · aucun projet associé pour l’instant. Associez-en un à un projet GitHub Projects pour lister ses tickets."
   ],
   "38eeb45ad3f80152": [
     [

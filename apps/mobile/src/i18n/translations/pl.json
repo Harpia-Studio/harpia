@@ -9258,6 +9258,7 @@
   "12ebc88b678d7a97": "Zgłoszeń nie można jeszcze przeglądać dla tego hosta.",
   "bee6095ec0820dd2": "Nie połączono. Dodaj swój osobisty klucz API, aby wyświetlić jego zgłoszenia.",
   "6c9e9697e0097edd": "Nie połączono. Dodaj swój token API, aby wyświetlić jego zgłoszenia.",
+  "f6e8c8c6034681ac": "Niepołączono. Dodaj swój osobisty token dostępu, aby wyświetlić zgłoszenia.",
   "15054a99a0bf2e22": "Zapisane poświadczenie zostało odrzucone.",
   "d1b3f4aa69283c36": [
     "Połączono jako ",
@@ -9268,6 +9269,11 @@
     "Połączono jako ",
     ["account"],
     " · brak jeszcze podłączonych projektów. Powiąż jeden z projektem Jira, aby wyświetlić jego zgłoszenia."
+  ],
+  "47898535486d016e": [
+    "Połączono jako ",
+    ["account"],
+    " · brak powiązanych projektów. Powiąż jeden z projektem GitHub Projects, aby wyświetlić jego zgłoszenia."
   ],
   "38eeb45ad3f80152": [
     [

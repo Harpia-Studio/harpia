@@ -789,7 +789,7 @@ export function IssuesPage() {
     const key = `${item.environmentId}:${issueEntryKey(item.entry)}`;
     setOptimisticStages((prev) => ({ ...prev, [key]: targetStage }));
     const desiredState =
-      item.entry.tracker === "linear"
+      item.entry.tracker === "linear" || item.entry.tracker === "github-projects"
         ? stageToLinearStateType(targetStage)
         : targetStage === "completed" || targetStage === "canceled"
           ? "closed"
@@ -849,7 +849,8 @@ export function IssuesPage() {
         body: "",
         labels: search.label ?? [],
         assignees: search.assignee ? [search.assignee] : [],
-        ...(input.target.scope.tracker === "linear"
+        ...(input.target.scope.tracker === "linear" ||
+        input.target.scope.tracker === "github-projects"
           ? { state: stageToLinearStateType(input.stage) }
           : {}),
         ...(activePriority !== undefined ? { priority: activePriority } : {}),
@@ -877,7 +878,8 @@ export function IssuesPage() {
         body: input.body,
         labels: [...input.labels],
         assignees: search.assignee ? [search.assignee] : [],
-        ...(input.target.scope.tracker === "linear"
+        ...(input.target.scope.tracker === "linear" ||
+        input.target.scope.tracker === "github-projects"
           ? { state: stageToLinearStateType(input.stage) }
           : {}),
         priority: input.priority,

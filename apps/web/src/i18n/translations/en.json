@@ -3555,6 +3555,7 @@
   "12ebc88b678d7a97": "Issues cannot be browsed for this host yet.",
   "bee6095ec0820dd2": "Not connected. Add your personal API key to list its issues.",
   "6c9e9697e0097edd": "Not connected. Add your API token to list its issues.",
+  "f6e8c8c6034681ac": "Not connected. Add your personal access token to list its issues.",
   "15054a99a0bf2e22": "The saved credential was rejected.",
   "d1b3f4aa69283c36": [
     "Connected as ",
@@ -3565,6 +3566,11 @@
     "Connected as ",
     ["account"],
     " · no projects linked yet. Link one to a Jira project to list its issues."
+  ],
+  "47898535486d016e": [
+    "Connected as ",
+    ["account"],
+    " · no projects linked yet. Link one to a GitHub Projects project to list its issues."
   ],
   "38eeb45ad3f80152": [
     [
@@ -18228,6 +18234,7 @@
   "a7c420e54506ca34": "Issue trackers",
   "6098c24bf1ab71d1": "Could not load issue trackers",
   "ecd62995871ae604": "Paste Linear API key (lin_api_…)",
+  "b60ed5f92ec9946f": "Paste GitHub personal access token (ghp_… or github_pat_…)",
   "bf9ccce7278b11b7": ["Paste ", ["label"], "…"],
   "066d632afcce324d": "Hide key",
   "79e6794ce83503ea": "Show key",
@@ -22698,7 +22705,7 @@
   "c20dc0afc7217fec": "auto pull default branch current checkout fast forward upstream",
   "28245cf117e2dba3": "Default merge method",
   "05687ad16a38bd2d": "pull request merge squash rebase last selected",
-  "8741aa00df2aae1a": "linear jira issues tracker team api key connect bind project",
+  "b182369ff3785252": "linear jira github projects kanban issues tracker team api key connect bind project",
   "c3b53d05717c10dd": "Source control",
   "21eb8942d936fa12": "Git fetch interval",
   "ae890328c0aa7f00": "automatic remote branch refresh background credentials security keys seconds off",

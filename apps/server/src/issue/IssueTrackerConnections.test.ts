@@ -145,4 +145,78 @@ describe("IssueTrackerConnections", () => {
       expect(secrets.size).toBe(1);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("allows omitting optional credential fields while enforcing required ones", () => {
+    const KIND = IssueTrackerKind.make("github-projects");
+    const secrets = new Map<string, string>();
+    const seenFields: Array<Readonly<Record<string, string>>> = [];
+    const tracker = {
+      kind: KIND,
+      standalone: {
+        tracker: KIND,
+        displayName: "GitHub Projects",
+        host: "projects.github.com",
+        scopeNoun: "project",
+        credential: {
+          label: "Personal access token",
+          helpUrl: null,
+          fields: [
+            { key: "owner", label: "Organization or user", placeholder: null, optional: true },
+            { key: "tenant", label: "Tenant", placeholder: null },
+          ],
+        },
+      },
+      probeCredential: ({ fields }: { readonly fields: Readonly<Record<string, string>> }) => {
+        seenFields.push(fields);
+        return Effect.succeed({ account: "octocat", scopes: [] });
+      },
+    } as unknown as StandaloneIssueTrackerApi;
+    const layer = IssueTrackerConnections.layer.pipe(
+      Layer.provideMerge(IssueTrackerBindings.layer),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          Layer.succeed(
+            IssueTrackerRegistry.IssueTrackerRegistry,
+            IssueTrackerRegistry.fromTrackers([tracker]),
+          ),
+          Layer.mock(ServerSecretStore.ServerSecretStore)({
+            get: (name) =>
+              Effect.succeed(
+                Option.map(Option.fromNullishOr(secrets.get(name)), (value) =>
+                  new TextEncoder().encode(value),
+                ),
+              ),
+            set: (name, value) =>
+              Effect.sync(() => void secrets.set(name, new TextDecoder().decode(value))),
+            remove: (name) => Effect.sync(() => void secrets.delete(name)),
+          }),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size).fill(1)),
+          ),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      expect(
+        yield* Effect.flip(connections.connect({ tracker: KIND, token: "tok" })),
+      ).toMatchObject({
+        reason: "rejected",
+        detail: "GitHub Projects needs its tenant too.",
+      });
+      yield* connections.connect({
+        tracker: KIND,
+        token: "tok",
+        fields: { tenant: "acme" },
+      });
+      yield* connections.connect({
+        tracker: KIND,
+        token: "tok2",
+        fields: { tenant: "acme", owner: "Harpia-Studio" },
+      });
+      expect(seenFields).toEqual([{ tenant: "acme" }, { owner: "Harpia-Studio", tenant: "acme" }]);
+    }).pipe(Effect.provide(layer));
+  });
 });
