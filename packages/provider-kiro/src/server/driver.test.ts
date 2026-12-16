@@ -1,6 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import { parsePermissionRequest } from "@harpia/provider-acp/server/runtimeModel";
+import * as Effect from "effect/Effect";
 import { kiroApprovalPresentation } from "./acpSupport.ts";
+import { makeKiroAcpAdapterFlavor } from "./adapter.ts";
+import { KiroDriver } from "./driver.ts";
 import { kiroAuthFromWhoami } from "./status.ts";
 
 describe("KiroDriver", () => {
@@ -197,4 +200,29 @@ describe("KiroDriver", () => {
     );
     assert.isUndefined(commandSubjectPresentation);
   });
+
+  it.effect("opts into per-turn ACP prompt usage and registers a scan usage reader", () =>
+    Effect.gen(function* () {
+      const flavor = makeKiroAcpAdapterFlavor({
+        instanceId: "kiro" as never,
+        settings: KiroDriver.defaultConfig(),
+        environment: {},
+        selfInvocation: { command: "harpia", entrypoint: undefined },
+      });
+      assert.equal(flavor.reportsPerTurnPromptUsage, true);
+      assert.isDefined(KiroDriver.usage);
+      assert.equal(KiroDriver.usage.kind, "scan");
+      assert.equal(KiroDriver.usage.provider, "kiro");
+      if (KiroDriver.usage.kind === "scan") {
+        const scans = yield* KiroDriver.usage.scan({
+          instances: [],
+          settings: {} as never,
+          windowStartMs: 0,
+          retentionCutoffMs: 0,
+          awaitRefresh: false,
+        });
+        assert.deepEqual(scans, []);
+      }
+    }),
+  );
 });

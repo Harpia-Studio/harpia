@@ -128,6 +128,16 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverPrepareTriage]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",
   [WS_METHODS.serverRefreshUsageRates]: "server",
+  [WS_METHODS.serverTelemetryOverview]: "server",
+  [WS_METHODS.serverTelemetrySearchActions]: "server",
+  [WS_METHODS.serverTelemetryActionDetail]: "server",
+  [WS_METHODS.serverTelemetrySessionTimeline]: "server",
+  [WS_METHODS.serverTelemetryCost]: "server",
+  [WS_METHODS.serverTelemetryListScopes]: "server",
+  [WS_METHODS.serverTelemetryCreateScope]: "server",
+  [WS_METHODS.serverTelemetryScopeReport]: "server",
+  [WS_METHODS.serverTelemetryExportAtel]: "server",
+  [WS_METHODS.serverTelemetryExportAtelLocal]: "server",
   [WS_METHODS.serverSignalProcess]: "server",
   [WS_METHODS.serverReportClientActivity]: "server",
   [WS_METHODS.workflowsSubscribe]: "workflows",
@@ -379,6 +389,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.emailConfigure]: "email",
   [WS_METHODS.emailTest]: "email",
   [WS_METHODS.emailDisconnect]: "email",
+  [WS_METHODS.studioContextualDb]: "studio",
   [WS_METHODS.hooksWorkflowsGetSnapshot]: "hooksWorkflows",
   [WS_METHODS.hooksWorkflowsUpsertHook]: "hooksWorkflows",
   [WS_METHODS.hooksWorkflowsDeleteHook]: "hooksWorkflows",
@@ -386,7 +397,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.hooksWorkflowsReadWorkflow]: "hooksWorkflows",
   [WS_METHODS.hooksWorkflowsSaveWorkflow]: "hooksWorkflows",
   [WS_METHODS.hooksWorkflowsDeleteWorkflow]: "hooksWorkflows",
-  [WS_METHODS.studioContextualDb]: "studio",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

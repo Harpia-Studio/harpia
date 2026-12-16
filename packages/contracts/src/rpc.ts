@@ -559,6 +559,29 @@ import {
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import {
+  TelemetryActionDetailInput,
+  TelemetryActionDetailResult,
+  TelemetryActionsSearchInput,
+  TelemetryActionsSearchResult,
+  TelemetryCostInput,
+  TelemetryCostResult,
+  TelemetryExportAtelInput,
+  TelemetryExportAtelLocalInput,
+  TelemetryExportAtelLocalResult,
+  TelemetryExportAtelResult,
+  TelemetryOverviewInput,
+  TelemetryOverviewResult,
+  TelemetryRpcError,
+  TelemetryScopeCreateInput,
+  TelemetryScopeGetInput,
+  TelemetryScopeListInput,
+  TelemetryScopeListResult,
+  TelemetryScopeReportResult,
+  TelemetryScopeSummary,
+  TelemetrySessionTimelineInput,
+  TelemetrySessionTimelineResult,
+} from "./telemetry.ts";
+import {
   StorageCleanupReport,
   DatabaseReclaimError,
   DatabaseStorageStatus,
@@ -946,6 +969,16 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  serverTelemetryOverview: "server.telemetryOverview",
+  serverTelemetrySearchActions: "server.telemetrySearchActions",
+  serverTelemetryActionDetail: "server.telemetryActionDetail",
+  serverTelemetrySessionTimeline: "server.telemetrySessionTimeline",
+  serverTelemetryCost: "server.telemetryCost",
+  serverTelemetryListScopes: "server.telemetryListScopes",
+  serverTelemetryCreateScope: "server.telemetryCreateScope",
+  serverTelemetryScopeReport: "server.telemetryScopeReport",
+  serverTelemetryExportAtel: "server.telemetryExportAtel",
+  serverTelemetryExportAtelLocal: "server.telemetryExportAtelLocal",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -2187,6 +2220,68 @@ const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates
   payload: Schema.Struct({}),
   success: UsagePricing,
   error: EnvironmentAuthorizationError,
+});
+
+const TelemetryRpcFailure = Schema.Union([EnvironmentAuthorizationError, TelemetryRpcError]);
+
+const WsServerTelemetryOverviewRpc = Rpc.make(WS_METHODS.serverTelemetryOverview, {
+  payload: TelemetryOverviewInput,
+  success: TelemetryOverviewResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetrySearchActionsRpc = Rpc.make(WS_METHODS.serverTelemetrySearchActions, {
+  payload: TelemetryActionsSearchInput,
+  success: TelemetryActionsSearchResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryActionDetailRpc = Rpc.make(WS_METHODS.serverTelemetryActionDetail, {
+  payload: TelemetryActionDetailInput,
+  success: TelemetryActionDetailResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetrySessionTimelineRpc = Rpc.make(WS_METHODS.serverTelemetrySessionTimeline, {
+  payload: TelemetrySessionTimelineInput,
+  success: TelemetrySessionTimelineResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryCostRpc = Rpc.make(WS_METHODS.serverTelemetryCost, {
+  payload: TelemetryCostInput,
+  success: TelemetryCostResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryListScopesRpc = Rpc.make(WS_METHODS.serverTelemetryListScopes, {
+  payload: TelemetryScopeListInput,
+  success: TelemetryScopeListResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryCreateScopeRpc = Rpc.make(WS_METHODS.serverTelemetryCreateScope, {
+  payload: TelemetryScopeCreateInput,
+  success: TelemetryScopeSummary,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryScopeReportRpc = Rpc.make(WS_METHODS.serverTelemetryScopeReport, {
+  payload: TelemetryScopeGetInput,
+  success: TelemetryScopeReportResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryExportAtelRpc = Rpc.make(WS_METHODS.serverTelemetryExportAtel, {
+  payload: TelemetryExportAtelInput,
+  success: TelemetryExportAtelResult,
+  error: TelemetryRpcFailure,
+});
+
+const WsServerTelemetryExportAtelLocalRpc = Rpc.make(WS_METHODS.serverTelemetryExportAtelLocal, {
+  payload: TelemetryExportAtelLocalInput,
+  success: TelemetryExportAtelLocalResult,
+  error: TelemetryRpcFailure,
 });
 
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
@@ -3932,6 +4027,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
   WsSubscribeResourceTelemetryRpc,
+  WsServerTelemetryOverviewRpc,
+  WsServerTelemetrySearchActionsRpc,
+  WsServerTelemetryActionDetailRpc,
+  WsServerTelemetrySessionTimelineRpc,
+  WsServerTelemetryCostRpc,
+  WsServerTelemetryListScopesRpc,
+  WsServerTelemetryCreateScopeRpc,
+  WsServerTelemetryScopeReportRpc,
+  WsServerTelemetryExportAtelRpc,
+  WsServerTelemetryExportAtelLocalRpc,
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,
   WsOrchestrationV2GetNativeChildWorkRpc,

@@ -83,6 +83,13 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as DelegatedTaskAnalytics from "./telemetry/DelegatedTaskAnalytics.ts";
 import * as ProviderUsageAnalytics from "./telemetry/ProviderUsageAnalytics.ts";
+import * as TelemetryCostEngine from "./telemetry/TelemetryCostEngine.ts";
+import * as TelemetryExportService from "./telemetry/TelemetryExportService.ts";
+import * as TelemetryProjector from "./telemetry/TelemetryProjector.ts";
+import * as TelemetryQueryService from "./telemetry/TelemetryQueryService.ts";
+import * as TelemetryScopeService from "./telemetry/TelemetryScopeService.ts";
+import * as TelemetryScrubber from "./telemetry/TelemetryScrubber.ts";
+import * as EventStoreV2 from "./orchestration-v2/EventStore.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
 import * as EventNdjsonLogger from "./provider/EventNdjsonLogger.ts";
@@ -809,6 +816,18 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerTelemetryProjector = TelemetryProjector.layer.pipe(
+  Layer.provide(EventStoreV2.layerFromOrchestrationEventStore),
+);
+const layerTelemetryBase = Layer.mergeAll(layerTelemetryProjector, TelemetryCostEngine.layer);
+const layerTelemetryScope = TelemetryScopeService.layer.pipe(
+  Layer.provideMerge(layerTelemetryBase),
+);
+const layerTelemetryServices = Layer.mergeAll(
+  TelemetryQueryService.layer.pipe(Layer.provide(layerTelemetryBase)),
+  TelemetryExportService.layer.pipe(Layer.provide(layerTelemetryScope)),
+).pipe(Layer.provideMerge(layerTelemetryScope));
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -825,6 +844,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerThreadPullRequestWorker,
   KeepAwake.layer,
   DelegatedTaskAnalytics.layer,
+  layerTelemetryServices,
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -899,7 +919,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     ),
     Layer.provideMerge(SecretCheck.layer),
     Layer.provideMerge(SecretResolver.layer),
-    Layer.provideMerge(VaultService.layer),
+    Layer.provideMerge(TelemetryScrubber.layer.pipe(Layer.provideMerge(VaultService.layer))),
     Layer.provideMerge(ProjectPolicyService.layer),
     Layer.provideMerge(SealedAuditService.layer),
     Layer.provideMerge(KeyringService.layer),

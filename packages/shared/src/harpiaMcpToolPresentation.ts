@@ -343,6 +343,24 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "vault-run-secrets",
   ),
   harpia_vault_sudo: tool(["Run", "Running", "Ran", "a Managed Sudo command"], "vault-sudo"),
+  harpia_telemetry_overview: tool(
+    ["Read", "Reading", "Read", "telemetry overview"],
+    "environment-read",
+  ),
+  harpia_telemetry_search_actions: tool(
+    ["Search", "Searching", "Searched", "telemetry actions"],
+    "thread-search",
+  ),
+  harpia_telemetry_session: tool(["Read", "Reading", "Read", "telemetry session"], "thread-read"),
+  harpia_telemetry_cost: tool(["Read", "Reading", "Read", "telemetry cost"], "environment-read"),
+  harpia_telemetry_scopes: tool(
+    ["Manage", "Managing", "Managed", "telemetry scopes"],
+    "environment-update",
+  ),
+  harpia_telemetry_export: tool(
+    ["Export", "Exporting", "Exported", "a telemetry snapshot"],
+    "environment-update",
+  ),
   create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
   harpia_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
   harpia_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),

@@ -39,6 +39,7 @@ export type ToolCategory =
   | "collab"
   | "email"
   | "vault"
+  | "telemetry"
   | "orchestrator"
   | "files"
   | "environment"
@@ -57,6 +58,7 @@ export const BUILT_IN_TOOL_CATEGORIES: ReadonlySet<string> = new Set<ToolCategor
   "collab",
   "email",
   "vault",
+  "telemetry",
   "orchestrator",
   "files",
   "environment",
@@ -169,6 +171,7 @@ export function categorizeTool(name: string): ToolCategory {
   if (name.startsWith("harpia_collab_")) return "collab";
   if (name.startsWith("email_")) return "email";
   if (name.startsWith("harpia_vault_") || name === "request_secret") return "vault";
+  if (name.startsWith("harpia_telemetry_")) return "telemetry";
   if (
     name.startsWith("delegate_") ||
     name.startsWith("task_") ||
@@ -312,6 +315,18 @@ const SYNONYM_EXPANSIONS: Readonly<Record<string, ReadonlyArray<string>>> = {
   posttooluse: ["harpia_hooks_read", "harpia_hooks_update"],
   workflow: ["harpia_agent_workflows_read", "harpia_agent_workflows_update"],
   workflows: ["harpia_agent_workflows_read", "harpia_agent_workflows_update"],
+  atel: ["telemetry", "harpia_telemetry_export", "harpia_telemetry_overview"],
+  telemetry: [
+    "harpia_telemetry_overview",
+    "harpia_telemetry_search_actions",
+    "harpia_telemetry_cost",
+  ],
+  cost: ["telemetry", "harpia_telemetry_cost", "harpia_telemetry_overview"],
+  costs: ["telemetry", "harpia_telemetry_cost", "harpia_telemetry_overview"],
+  actions: ["telemetry", "harpia_telemetry_search_actions", "harpia_telemetry_session"],
+  scopes: ["telemetry", "harpia_telemetry_scopes"],
+  usage: ["telemetry", "harpia_telemetry_overview", "harpia_telemetry_cost"],
+  audit: ["telemetry", "harpia_telemetry_search_actions", "harpia_telemetry_export"],
 };
 
 function foldAscii(text: string): string {

@@ -1,8 +1,15 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@harpia/contracts";
+import {
+  EnvironmentId,
+  USAGE_CONTRACT_VERSION,
+  type TelemetryOverviewInput,
+  type TelemetryOverviewResult,
+  type UsageProviderKind,
+} from "@harpia/contracts";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
+import { isTelemetryMethodUnsupportedError } from "@harpia/client-runtime/state/server";
 import { toggleUsageProvider } from "@harpia/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
@@ -26,6 +33,8 @@ import {
   makeWindow,
 } from "@harpia/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@harpia/shared/usageFormatCopy";
+import * as Cause from "effect/Cause";
+import type { AsyncResult } from "effect/reactivity";
 import {
   msg,
   T,
@@ -52,7 +61,10 @@ import { cn } from "../../lib/cn";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { serverEnvironment } from "../../state/server";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
@@ -104,7 +116,35 @@ const WIDE_CHART_HEIGHT = 260;
 // Below this the page keeps the phone's single column.
 const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
+const EMPTY_TELEMETRY_OVERVIEW_INPUT: TelemetryOverviewInput = {};
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
+
+function resolveSupportedTelemetryOverview(
+  result: AsyncResult.AsyncResult<TelemetryOverviewResult, unknown>,
+): TelemetryOverviewResult | null {
+  if (result._tag === "Success") {
+    return result.value;
+  }
+  if (result._tag === "Failure" && isTelemetryMethodUnsupportedError(Cause.squash(result.cause))) {
+    return null;
+  }
+  return null;
+}
+
+function formatTelemetryUsd(usd: string | null | undefined, locale: string): string {
+  if (!usd) return "-";
+  const numeric = Number(usd);
+  if (!Number.isFinite(numeric)) return `$${usd}`;
+  if (numeric > 0 && numeric < 0.01) {
+    return new Intl.NumberFormat(locale === "en" ? "en-US" : locale, {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: 4,
+      maximumFractionDigits: 4,
+    }).format(numeric);
+  }
+  return formatUsd(numeric, locale);
+}
 
 export function UsageRouteScreen(props: {
   readonly workspace?: boolean;
@@ -180,6 +220,10 @@ function UsageScreen(props: {
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
+  const telemetryEnvironment =
+    selectedEnvironments.find(
+      (environment) => environment.isConnected && environment.canReadDiagnostics,
+    ) ?? null;
   const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
     environment.accessRequests.map((request) => ({
       ...request,
@@ -233,6 +277,14 @@ function UsageScreen(props: {
     }
     refreshingRef.current = true;
     setRefreshingUsage(true);
+    if (telemetryEnvironment !== null) {
+      appAtomRegistry.refresh(
+        serverEnvironment.telemetry.overview({
+          environmentId: telemetryEnvironment.environmentId,
+          input: EMPTY_TELEMETRY_OVERVIEW_INPUT,
+        }),
+      );
+    }
     void refresh(nextWindow).finally(() => {
       refreshingRef.current = false;
       setRefreshingUsage(false);
@@ -447,6 +499,15 @@ function UsageScreen(props: {
                           isPast24Hours={isPast24Hours}
                           columns={width >= 900 ? 6 : wide ? 3 : 2}
                         />
+                        {telemetryEnvironment ? (
+                          <TelemetryOverviewSection
+                            environmentId={telemetryEnvironment.environmentId}
+                            environmentLabel={
+                              selectedEnvironments.length > 1 ? telemetryEnvironment.label : null
+                            }
+                            columns={width >= 900 ? 4 : 2}
+                          />
+                        ) : null}
                         <BreakdownSection merged={merged} metric={metric} wide={wide} />
                         {merged.models.length > 0 ? (
                           <SettingsSection title={gt`By model`}>
@@ -804,6 +865,61 @@ function TotalsSection(props: {
           detail={gt({
             context: "detail under a percentage of usage records that have no known price",
           })`of records, excluded from cost`}
+        />
+      </View>
+    </SettingsSection>
+  );
+}
+
+function TelemetryOverviewSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string | null;
+  readonly columns: number;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const result = useAtomValueWhileVisible(
+    serverEnvironment.telemetry.overview({
+      environmentId: props.environmentId,
+      input: EMPTY_TELEMETRY_OVERVIEW_INPUT,
+    }),
+    use(NativeWorkspaceTabActivityContext)?.active ?? true,
+  );
+  const overview = resolveSupportedTelemetryOverview(result);
+  if (overview === null) return null;
+
+  const { actionCounts, cost, outcomes } = overview;
+  const title = props.environmentLabel
+    ? gt`Agent telemetry · ${{ environment: props.environmentLabel }}`
+    : gt`Agent telemetry`;
+
+  return (
+    <SettingsSection title={title}>
+      <View className="flex-row flex-wrap gap-y-5 px-2 py-4">
+        <MetricCell
+          columns={props.columns}
+          label={gt`Recorded actions`}
+          value={formatCount(actionCounts.total, locale)}
+          detail={gt`${{ completed: formatCount(actionCounts.completed, locale) }} ok · ${{ failed: formatCount(actionCounts.failed, locale) }} failed`}
+        />
+        <MetricCell
+          columns={props.columns}
+          label={gt`Cost per outcome`}
+          value={formatTelemetryUsd(outcomes.costPerAcceptedOutcomeUsd, locale)}
+          detail={gt`${{ accepted: formatCount(outcomes.acceptedOutcomes, locale) }} accepted · ${{ total: formatCount(outcomes.totalOutcomes, locale) }} total`}
+        />
+        <MetricCell
+          columns={props.columns}
+          label={gt`Ledger cost`}
+          value={formatTelemetryUsd(cost.totalUsd, locale)}
+          detail={gt`${{ priced: formatCount(cost.coverage.pricedCount, locale) }}/${{ total: formatCount(cost.coverage.totalRows, locale) }} priced rows`}
+        />
+        <MetricCell
+          columns={props.columns}
+          label={gt`Frozen scopes`}
+          value={formatCount(outcomes.totalScopes, locale)}
+          detail={sessionLabel(actionCounts.distinctSessions, locale, m)}
         />
       </View>
     </SettingsSection>

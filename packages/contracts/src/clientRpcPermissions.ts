@@ -3,6 +3,7 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -192,6 +193,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.collabSetVerdict]: AuthOrchestrationOperateScope,
   [WS_METHODS.collabHostStart]: AuthProvidersManageScope,
   [WS_METHODS.collabHostStop]: AuthProvidersManageScope,
+  // Creating a frozen telemetry scope writes persistent scope state; local export writes to disk.
+  [WS_METHODS.serverTelemetryCreateScope]: AuthSettingsWriteScope,
+  [WS_METHODS.serverTelemetryExportAtelLocal]: AuthFilesystemWriteScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

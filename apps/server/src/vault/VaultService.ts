@@ -75,7 +75,12 @@ import {
   VaultEncryptedEnvelope,
   zeroize,
 } from "./VaultCrypto.ts";
-import { sanitizeChildEnv, scrubText, type ScrubTarget } from "./VaultScrubber.ts";
+import {
+  sanitizeChildEnv,
+  scrubText,
+  type ScrubResult,
+  type ScrubTarget,
+} from "./VaultScrubber.ts";
 import { DEFAULT_VAULT_SHIELD_CONFIG, evaluateShieldPath } from "./VaultShield.ts";
 import { classifySudoCommand } from "./VaultSudoClassifier.ts";
 
@@ -591,6 +596,10 @@ export class VaultService extends Context.Service<
     ) => Effect.Effect<VaultRotateKeyResult, VaultOperationError>;
     /** Resolves a `vault://<name>` or `vault://<scope>/<name>` reference for SecretResolver. */
     readonly resolveReference: (reference: string) => Effect.Effect<string | undefined>;
+    /** Returns cached decrypted scrub targets for all stored vault secrets, API keys, and CLI credentials. */
+    readonly getScrubTargets: () => Effect.Effect<ReadonlyArray<ScrubTarget>, VaultOperationError>;
+    /** Scrubs text against all cached vault secret targets (raw, URL-encoded, base64, JSON-escaped). */
+    readonly scrubText: (text: string) => Effect.Effect<ScrubResult, VaultOperationError>;
   }
 >()("harpia/vault/VaultService") {}
 
@@ -616,6 +625,9 @@ const make = Effect.gen(function* () {
   const keyBackend = keyring.keyBackend;
 
   const lock = yield* Semaphore.make(1);
+
+  // Cached decrypted scrub targets, invalidated whenever vault state is written.
+  let cachedScrubTargets: ReadonlyArray<ScrubTarget> | null = null;
 
   // Ephemeral in-memory encrypted sudo session password (never persisted to disk).
   let sudoSession: {
@@ -671,6 +683,7 @@ const make = Effect.gen(function* () {
         vaultError("crypto_error", `Failed encoding vault state: ${String(cause)}`),
       ),
     );
+    cachedScrubTargets = null;
     yield* secretStore
       .set(STATE_STORE_NAME, new TextEncoder().encode(encoded))
       .pipe(
@@ -678,6 +691,7 @@ const make = Effect.gen(function* () {
           vaultError("crypto_error", `Failed saving vault state: ${cause.message}`),
         ),
       );
+    cachedScrubTargets = null;
   });
 
   const readAuditUnlocked = Effect.fn("VaultService.readAudit")(function* () {
@@ -2444,6 +2458,35 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const getScrubTargets: VaultService["Service"]["getScrubTargets"] = Effect.fn(
+    "VaultService.getScrubTargets",
+  )(function* () {
+    if (cachedScrubTargets !== null) {
+      return cachedScrubTargets;
+    }
+    return yield* lock.withPermit(
+      Effect.gen(function* () {
+        if (cachedScrubTargets !== null) {
+          return cachedScrubTargets;
+        }
+        const state = yield* readStateUnlocked();
+        const targets = yield* collectAllScrubTargets(state);
+        cachedScrubTargets = targets;
+        return targets;
+      }),
+    );
+  });
+
+  const scrubTextWithVault: VaultService["Service"]["scrubText"] = Effect.fn(
+    "VaultService.scrubText",
+  )(function* (text) {
+    if (text.length === 0) {
+      return { text, redactedCount: 0 } satisfies ScrubResult;
+    }
+    const targets = yield* getScrubTargets();
+    return scrubText(text, targets);
+  });
+
   return VaultService.of({
     keyBackend,
     getSnapshot,
@@ -2469,6 +2512,8 @@ const make = Effect.gen(function* () {
     listAudit,
     rotateKey,
     resolveReference,
+    getScrubTargets,
+    scrubText: scrubTextWithVault,
   });
 });
 

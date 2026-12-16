@@ -20,6 +20,7 @@ import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
+import { rebuildTelemetryActionSearch } from "./Migrations/138_AgentTelemetry.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -380,6 +381,7 @@ const make = Effect.gen(function* () {
           yield* sql`VACUUM`;
           yield* onStep("rebuild-search");
           yield* rebuildMessageSearch(sql);
+          yield* rebuildTelemetryActionSearch(sql);
           yield* onStep("checkpoint");
           yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
           return summary;

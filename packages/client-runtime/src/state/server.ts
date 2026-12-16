@@ -95,8 +95,16 @@ import {
 import { mFallback, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
+import { createTelemetryEnvironmentAtoms } from "./telemetry.ts";
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
+export {
+  createTelemetryEnvironmentAtoms,
+  isTelemetryMethodUnsupportedError,
+  withTelemetryUnsupportedFallback,
+  type TelemetryEnvironmentAtoms,
+  type TelemetryQueryAvailability,
+} from "./telemetry.ts";
 
 export function diagnosticsHistorySinceTimestamp(
   previous: Option.Option<{
@@ -2733,5 +2741,6 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    telemetry: createTelemetryEnvironmentAtoms(runtime),
   };
 }

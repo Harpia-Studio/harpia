@@ -120,6 +120,8 @@ import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 import * as VaultHandlers from "./toolkits/vault/handlers.ts";
 import { VaultToolkit } from "./toolkits/vault/tools.ts";
+import * as TelemetryHandlers from "./toolkits/telemetry/handlers.ts";
+import { TelemetryToolkit } from "./toolkits/telemetry/tools.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
 import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
@@ -1701,6 +1703,8 @@ const layerWorktreeToolkitRegistration = toolkitRegistration(
 
 const layerVaultToolkitRegistration = toolkitRegistration(VaultToolkit, VaultHandlers.layer);
 
+const layerTelemetryToolkit = toolkitRegistration(TelemetryToolkit, TelemetryHandlers.layer);
+
 const layerPreviewControlsRegistration = toolkitRegistration(
   PreviewControlsToolkit,
   PreviewControlsHandlers.layer,
@@ -1812,6 +1816,7 @@ export const layerTools = Layer.mergeAll(
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerVaultToolkitRegistration,
+  layerTelemetryToolkit,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerLinearToolkit,

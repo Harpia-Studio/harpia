@@ -72,6 +72,12 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
   },
   configSchema: KiroSettings,
   defaultConfig: (): KiroSettings => decodeKiroSettings({}),
+  // Kiro does not persist local CLI usage transcripts; live turn usage flows over ACP.
+  usage: {
+    kind: "scan",
+    provider: "kiro",
+    scan: () => Effect.succeed([]),
+  },
   create: Effect.fn("KiroDriver.create")(function* ({
     instanceId,
     displayName,

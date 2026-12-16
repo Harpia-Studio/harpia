@@ -2089,6 +2089,54 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  actionItems.push({
+    kind: "action",
+    value: "action:usage-actions",
+    searchTerms: ["usage", "telemetry", "actions", "search", "tools", "commands", "agent", "fts"],
+    title: gt`Usage: Search Agent Actions`,
+    icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "usage.actions",
+    run: async () => {
+      await router.navigate({ to: "/usage", search: { tab: "actions" } as never });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:usage-sessions",
+    searchTerms: ["usage", "telemetry", "sessions", "threads", "cost", "tokens", "runs"],
+    title: gt`Usage: Session Telemetry`,
+    icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "usage.sessions",
+    run: async () => {
+      await router.navigate({ to: "/usage", search: { tab: "sessions" } as never });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:usage-scopes",
+    searchTerms: ["usage", "telemetry", "scopes", "export", "atel", "cost", "outcomes", "freeze"],
+    title: gt`Usage: Telemetry Scopes & Export`,
+    icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "usage.scopes",
+    run: async () => {
+      await router.navigate({ to: "/usage", search: { tab: "scopes" } as never });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:usage-analyst",
+    searchTerms: ["usage", "telemetry", "analyst", "harness", "audit", "scopes", "agent", "report"],
+    title: gt`Usage: Launch Harness Analyst`,
+    icon: <BrainIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "usage.analyst",
+    run: async () => {
+      await router.navigate({ to: "/usage", search: { tab: "scopes" } as never });
+    },
+  });
+
   for (const direction of [1, -1] as const) {
     const title =
       direction === 1 ? gt`Focus Next Workspace Area` : gt`Focus Previous Workspace Area`;

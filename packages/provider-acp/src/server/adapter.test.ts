@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@harpia/contracts";
 
-import { acpMcpContext, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
+import { acpMcpContext, acpPerTurnPromptUsage, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
 
 describe("acpMcpContext", () => {
   it("reaches gateway-routed servers over the stdio bridge when the agent takes no HTTP", () => {
@@ -62,5 +62,62 @@ describe("acpUnnamedTextEndsInsideCode", () => {
     expect(acpUnnamedTextEndsInsideCode("I'll search **/*.ts for usages.")).toBe(false);
     expect(acpUnnamedTextEndsInsideCode("Checking")).toBe(false);
     expect(acpUnnamedTextEndsInsideCode("")).toBe(false);
+  });
+});
+
+describe("acpPerTurnPromptUsage", () => {
+  it("marks missing usage as unavailable and maps completed/partial per-turn counters", () => {
+    expect(acpPerTurnPromptUsage(undefined, false, "completed")).toEqual({
+      usageScope: "main_agent",
+      usageStatus: "unavailable",
+      hasSubagents: false,
+    });
+    expect(
+      acpPerTurnPromptUsage(
+        {
+          totalTokens: 150,
+          inputTokens: 100,
+          outputTokens: 50,
+          cachedReadTokens: 40,
+          cachedWriteTokens: 20,
+          thoughtTokens: 10,
+        },
+        true,
+        "completed",
+      ),
+    ).toEqual({
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      hasSubagents: true,
+      inputTokens: 100,
+      outputTokens: 50,
+      cachedInputTokens: 40,
+      cacheCreationTokens: 20,
+      reasoningTokens: 10,
+    });
+    expect(
+      acpPerTurnPromptUsage(
+        {
+          totalTokens: 100,
+          inputTokens: 60,
+          outputTokens: 40,
+          cachedReadTokens: 30,
+          cachedWriteTokens: 80,
+          thoughtTokens: 99,
+        },
+        false,
+        "interrupted",
+        true,
+      ),
+    ).toEqual({
+      usageScope: "main_agent",
+      usageStatus: "partial",
+      hasSubagents: false,
+      inputTokens: 90,
+      outputTokens: 40,
+      cachedInputTokens: 30,
+      cacheCreationTokens: 60,
+      reasoningTokens: 40,
+    });
   });
 });

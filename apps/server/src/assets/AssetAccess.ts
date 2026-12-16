@@ -72,6 +72,7 @@ import {
   type OpenMediaFile,
 } from "./MediaFile.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
+import { resolveStagedTelemetryExportPath } from "../telemetry/TelemetryExportService.ts";
 import * as HostProcess from "@harpia/shared/HostProcess";
 
 export const ASSET_ROUTE_PREFIX = "/api/assets";
@@ -208,6 +209,13 @@ const AssetClaimsSchema = Schema.Union([
     url: Schema.String,
     cwd: Schema.String,
     repository: Schema.optionalKey(Schema.String),
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("telemetry-export"),
+    exportId: Schema.String,
+    fileName: Schema.String,
     expiresAt: Schema.Number,
   }),
 ]);
@@ -1027,6 +1035,27 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   };
 });
 
+export const issueTelemetryExportAssetUrl = Effect.fn("AssetAccess.issueTelemetryExportAssetUrl")(
+  function* (input: { readonly exportId: string; readonly fileName: string }) {
+    const expiresAt = (yield* Clock.currentTimeMillis) + ASSET_TOKEN_TTL_MS;
+    const claims: AssetClaims = {
+      version: 1,
+      kind: "telemetry-export",
+      exportId: input.exportId,
+      fileName: input.fileName,
+      expiresAt,
+    };
+    const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
+    const signer = yield* AssetSigner.AssetSigner;
+    const signature = yield* signer.sign(encodedPayload);
+    const token = `${encodedPayload}.${signature}`;
+    return {
+      relativeUrl: `${ASSET_ROUTE_PREFIX}/${token}/${encodeURIComponent(input.fileName)}`,
+      expiresAt,
+    };
+  },
+);
+
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,
@@ -1145,6 +1174,40 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     const nativeAppIconResolver = yield* NativeAppIconResolver.NativeAppIconResolver;
     const iconPath = yield* nativeAppIconResolver.resolve(claims.app);
     return iconPath ? ({ kind: "file", path: iconPath } satisfies ResolvedAsset) : null;
+  }
+
+  if (claims.kind === "telemetry-export") {
+    const stagedPath = resolveStagedTelemetryExportPath(claims.exportId);
+    if (stagedPath === null) return null;
+    const canonicalFile = yield* resolveCanonicalFile(stagedPath).pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to resolve canonical telemetry export path.", {
+          exportId: claims.exportId,
+          cause,
+        }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    if (canonicalFile === null) return null;
+    const file = yield* openMediaFile(canonicalFile).pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to open staged telemetry export file.", {
+          exportId: claims.exportId,
+          cause,
+        }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    return file
+      ? ({
+          kind: "file",
+          path: canonicalFile,
+          mimeType: "application/vnd.sqlite3",
+          file,
+          download: true,
+          fileName: claims.fileName,
+        } satisfies ResolvedAsset)
+      : null;
   }
 
   const decodedPath = decodeRelativePath(relativePath);

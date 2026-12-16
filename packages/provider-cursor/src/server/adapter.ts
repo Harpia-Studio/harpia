@@ -2669,6 +2669,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     ? {}
                     : { reasoningTokens: input.context.usage.reasoningTokens }),
                   hasSubagents: input.context.subagents.size > 0,
+                  ...(input.context.input.modelSelection.model.trim().length > 0
+                    ? { models: [input.context.input.modelSelection.model.trim()] }
+                    : {}),
                 },
               }),
         });
@@ -2754,6 +2757,16 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             firstRunOrdinal:
               input.context.input.providerThread.firstRunOrdinal ?? input.context.input.runOrdinal,
             lastRunOrdinal: input.context.input.runOrdinal,
+            ...(contextUsage === undefined
+              ? {}
+              : {
+                  contextUsage: {
+                    usedTokens: contextUsage.usedTokens,
+                    ...(typeof contextUsage.maxTokens === "number" && contextUsage.maxTokens > 0
+                      ? { maxTokens: contextUsage.maxTokens }
+                      : {}),
+                  },
+                }),
             updatedAt: completedAt,
           });
           const threadDisposition = input.threadDisposition ?? "reusable";

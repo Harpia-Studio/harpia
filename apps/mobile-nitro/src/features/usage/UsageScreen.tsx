@@ -1,7 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isTelemetryMethodUnsupportedError } from "@harpia/client-runtime/state/server";
 import { toggleUsageProvider } from "@harpia/client-runtime/state/usage";
 import { usageProgress } from "@harpia/client-runtime/state/usage-progress";
-import { type EnvironmentId, type UsageProviderKind } from "@harpia/contracts";
+import {
+  type EnvironmentId,
+  type TelemetryOverviewInput,
+  type TelemetryOverviewResult,
+  type UsageProviderKind,
+} from "@harpia/contracts";
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -22,6 +28,8 @@ import {
   type DailyTotals,
   type MergedUsage,
 } from "@harpia/shared/usageMerge";
+import * as Cause from "effect/Cause";
+import type { AsyncResult } from "effect/reactivity";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
@@ -30,6 +38,8 @@ import { createListDataSource, List, type ListRenderers, Text, View } from "nitr
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -64,7 +74,35 @@ const WINDOW_OPTIONS = [
 ] as const;
 
 const CHART_HEIGHT = 156;
+const EMPTY_TELEMETRY_OVERVIEW_INPUT: TelemetryOverviewInput = {};
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
+
+function resolveSupportedTelemetryOverview(
+  result: AsyncResult.AsyncResult<TelemetryOverviewResult, unknown>,
+): TelemetryOverviewResult | null {
+  if (result._tag === "Success") {
+    return result.value;
+  }
+  if (result._tag === "Failure" && isTelemetryMethodUnsupportedError(Cause.squash(result.cause))) {
+    return null;
+  }
+  return null;
+}
+
+function formatTelemetryUsd(usd: string | null | undefined, locale: string): string {
+  if (!usd) return "-";
+  const numeric = Number(usd);
+  if (!Number.isFinite(numeric)) return `$${usd}`;
+  if (numeric > 0 && numeric < 0.01) {
+    return new Intl.NumberFormat(locale === "en" ? "en-US" : locale, {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: 4,
+      maximumFractionDigits: 4,
+    }).format(numeric);
+  }
+  return formatUsd(numeric, locale);
+}
 
 type Blocks = { block: { readonly node: ReactNode } };
 const renderers: ListRenderers<Blocks> = { block: ({ item }) => item.data.node };
@@ -117,6 +155,10 @@ export function UsageScreen() {
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
+  const telemetryEnvironment =
+    selectedEnvironments.find(
+      (environment) => environment.isConnected && environment.canReadDiagnostics,
+    ) ?? null;
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
@@ -145,6 +187,14 @@ export function UsageScreen() {
     }
     refreshingRef.current = true;
     setRefreshingUsage(true);
+    if (telemetryEnvironment !== null) {
+      appAtomRegistry.refresh(
+        serverEnvironment.telemetry.overview({
+          environmentId: telemetryEnvironment.environmentId,
+          input: EMPTY_TELEMETRY_OVERVIEW_INPUT,
+        }),
+      );
+    }
     void refresh(nextWindow).finally(() => {
       refreshingRef.current = false;
       setRefreshingUsage(false);
@@ -326,6 +376,17 @@ export function UsageScreen() {
         ),
       );
       add("totals", dim(<TotalsSection merged={merged} isPast24Hours={isPast24Hours} />));
+      if (telemetryEnvironment !== null) {
+        add(
+          "telemetry",
+          dim(
+            <TelemetryOverviewSection
+              environmentId={telemetryEnvironment.environmentId}
+              environmentLabel={selectedEnvironments.length > 1 ? telemetryEnvironment.label : null}
+            />,
+          ),
+        );
+      }
       if (metric === "cost" ? merged.costUsd > 0 : merged.totalTokens > 0) {
         add("breakdown", dim(<BreakdownSection merged={merged} metric={metric} />));
       }
@@ -738,6 +799,71 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
   const pairs = [cells.slice(0, 2), cells.slice(2, 4), cells.slice(4, 6)];
   return (
     <SectionCard title={m(msg("Totals"))}>
+      <View
+        layout={{ gap: 20, paddingTop: 16, paddingBottom: 16, paddingLeft: 8, paddingRight: 8 }}
+      >
+        {pairs.map((pair) => (
+          <View key={pair[0]!.label} layout={{ flexDirection: "row" }}>
+            {pair.map((cell) => (
+              <MetricCell key={cell.label} {...cell} />
+            ))}
+          </View>
+        ))}
+      </View>
+    </SectionCard>
+  );
+}
+
+function TelemetryOverviewSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string | null;
+}) {
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const result = useAtomValue(
+    serverEnvironment.telemetry.overview({
+      environmentId: props.environmentId,
+      input: EMPTY_TELEMETRY_OVERVIEW_INPUT,
+    }),
+  );
+  const overview = resolveSupportedTelemetryOverview(result);
+  if (overview === null) return null;
+
+  const { actionCounts, cost, outcomes } = overview;
+  const title = props.environmentLabel
+    ? m(msg`Agent telemetry · ${{ environment: props.environmentLabel }}`)
+    : m(msg("Agent telemetry"));
+  const cells = [
+    {
+      label: m(msg("Recorded actions")),
+      value: formatCount(actionCounts.total, locale),
+      detail: m(
+        msg`${{ completed: formatCount(actionCounts.completed, locale) }} ok · ${{ failed: formatCount(actionCounts.failed, locale) }} failed`,
+      ),
+    },
+    {
+      label: m(msg("Cost per outcome")),
+      value: formatTelemetryUsd(outcomes.costPerAcceptedOutcomeUsd, locale),
+      detail: m(
+        msg`${{ accepted: formatCount(outcomes.acceptedOutcomes, locale) }} accepted · ${{ total: formatCount(outcomes.totalOutcomes, locale) }} total`,
+      ),
+    },
+    {
+      label: m(msg("Ledger cost")),
+      value: formatTelemetryUsd(cost.totalUsd, locale),
+      detail: m(
+        msg`${{ priced: formatCount(cost.coverage.pricedCount, locale) }}/${{ total: formatCount(cost.coverage.totalRows, locale) }} priced rows`,
+      ),
+    },
+    {
+      label: m(msg("Frozen scopes")),
+      value: formatCount(outcomes.totalScopes, locale),
+      detail: sessionLabel(actionCounts.distinctSessions, locale, m),
+    },
+  ];
+  const pairs = [cells.slice(0, 2), cells.slice(2, 4)];
+  return (
+    <SectionCard title={title}>
       <View
         layout={{ gap: 20, paddingTop: 16, paddingBottom: 16, paddingLeft: 8, paddingRight: 8 }}
       >
