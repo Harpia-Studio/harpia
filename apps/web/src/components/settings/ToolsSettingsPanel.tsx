@@ -73,7 +73,7 @@ import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
-import { useEmailSettingsDialog } from "./EmailSettingsDialog";
+import { EmailFeatureInfo, useEmailSettingsDialog } from "./EmailSettingsDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -2062,6 +2062,7 @@ function BuiltInHarpiaMcpSection({
             <span>
               <T>Email (Gmail, IMAP & SMTP)</T>
             </span>
+            <EmailFeatureInfo />
             {emailStatus !== null && emailStatus !== undefined ? (
               emailStatus.status === "connected" ? (
                 <>

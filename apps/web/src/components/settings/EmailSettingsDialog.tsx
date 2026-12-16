@@ -16,6 +16,7 @@ import { emailEnvironment } from "../../state/email";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
+import { HarpiaFeatureInfo } from "../HarpiaFeature";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -39,6 +40,124 @@ import {
   validateEmailDraft,
   type EmailSettingsDraft,
 } from "./emailSettingsForm.logic";
+
+export function EmailFeatureInfo() {
+  const gt = useGT();
+  return (
+    <HarpiaFeatureInfo
+      feature="Built-in Email"
+      badge={
+        <Badge variant="success" size="sm">
+          <T>100% Local & Private</T>
+        </Badge>
+      }
+      tooltip={gt`How Built-in Email works and why it uses an App Password`}
+      ariaLabel={gt`Learn how Built-in Email works`}
+      tagline={
+        <T>
+          Direct IMAP & SMTP from your machine with zero cloud brokers and zero third-party OAuth
+          proxies.
+        </T>
+      }
+      comparison={{
+        before: {
+          label: <T>Cloud OAuth MCP brokers</T>,
+          metric: <T>3rd-party servers</T>,
+          barWidthClass: "w-11/12",
+          tone: "warning",
+          description: (
+            <T>Emails and OAuth tokens route through external servers you don't control.</T>
+          ),
+        },
+        after: {
+          label: <T>Harpia Built-in Email</T>,
+          metric: <T>100% local & private</T>,
+          barWidthClass: "w-2/12",
+          tone: "success",
+          description: (
+            <T>
+              Direct TLS connection from your machine to your mail provider. No middleman ever reads
+              your inbox.
+            </T>
+          ),
+        },
+      }}
+      steps={{
+        heading: <T>Why we use an App Password</T>,
+        items: [
+          {
+            id: "direct",
+            title: <T>100% local, zero cloud proxy</T>,
+            description: (
+              <T>
+                Public Gmail OAuth requires a centralized cloud app to hold client secrets and proxy
+                auth. An App Password lets Harpia talk straight from your machine to Gmail, iCloud,
+                Fastmail, Outlook, Yahoo, or corporate IMAP/SMTP servers.
+              </T>
+            ),
+          },
+          {
+            id: "secret-store",
+            title: <T>Stored only in your local secret store</T>,
+            description: (
+              <T>
+                Your App Password is saved locally with restricted file permissions and is never
+                exposed to settings files, logs, or agent prompts.
+              </T>
+            ),
+          },
+          {
+            id: "revocable",
+            title: <T>Revocable in one click</T>,
+            description: (
+              <T>
+                App Passwords are isolated from your main account password and can be revoked
+                anytime in your mail provider's security settings.
+              </T>
+            ),
+          },
+        ],
+      }}
+      sections={[
+        {
+          id: "safety",
+          heading: <T>Built-in agent safety</T>,
+          items: [
+            {
+              id: "draft-only",
+              title: <T>Drafts only by default</T>,
+              badge: (
+                <Badge variant="secondary" size="sm">
+                  <T>Recommended</T>
+                </Badge>
+              ),
+              description: (
+                <T>
+                  Agents can search, read, and save threaded drafts while SMTP sending stays hidden
+                  and blocked server-side until you explicitly opt in.
+                </T>
+              ),
+            },
+            {
+              id: "jit",
+              title: <T>Just-in-Time loading</T>,
+              badge: (
+                <Badge variant="success" size="sm">
+                  <T>6 native tools</T>
+                </Badge>
+              ),
+              description: (
+                <T>
+                  Tools stay hidden when disconnected and load only when an agent asks for them.
+                </T>
+              ),
+            },
+          ],
+        },
+      ]}
+    />
+  );
+}
 
 export function useEmailSettingsDialog(options: {
   readonly environmentId: EnvironmentId;
@@ -186,6 +305,7 @@ function EmailSettingsForm({
           <span className="inline-flex items-center gap-2">
             <MailIcon aria-hidden className="size-4 text-muted-foreground" />
             <T>Built-in Email (IMAP & SMTP)</T>
+            <EmailFeatureInfo />
           </span>
         </DialogTitle>
         <DialogDescription>
@@ -214,21 +334,6 @@ function EmailSettingsForm({
                 ))}
               </SelectPopup>
             </Select>
-            <div className="rounded-md border border-border/60 bg-muted/30 p-3 text-xs text-muted-foreground space-y-1.5">
-              <p>{presetMeta.setupHint}</p>
-              {presetMeta.note ? <p className="text-foreground/80">{presetMeta.note}</p> : null}
-              {presetMeta.appPasswordUrl ? (
-                <a
-                  href={presetMeta.appPasswordUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-                >
-                  <T>Open app password settings</T>
-                  <ExternalLinkIcon aria-hidden className="size-3" />
-                </a>
-              ) : null}
-            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -259,9 +364,22 @@ function EmailSettingsForm({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor={`${idPrefix}-password`}>
-              <T>App Password</T>
-            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor={`${idPrefix}-password`}>
+                <T>App Password</T>
+              </Label>
+              {presetMeta.appPasswordUrl ? (
+                <a
+                  href={presetMeta.appPasswordUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                  <T>Open app password settings</T>
+                  <ExternalLinkIcon aria-hidden className="size-3" />
+                </a>
+              ) : null}
+            </div>
             <Input
               id={`${idPrefix}-password`}
               type="password"
@@ -274,6 +392,10 @@ function EmailSettingsForm({
               }
               onChange={(e) => setDraft((prev) => ({ ...prev, password: e.target.value }))}
             />
+            <div className="rounded-md border border-border/60 bg-muted/30 p-3 text-xs text-muted-foreground space-y-1.5">
+              <p>{presetMeta.setupHint}</p>
+              {presetMeta.note ? <p className="text-foreground/80">{presetMeta.note}</p> : null}
+            </div>
           </div>
 
           <div className="space-y-1.5">
