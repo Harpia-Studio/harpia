@@ -1375,6 +1375,17 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/scheduled-tasks",
   },
   {
+    id: "harpia-builtin-mcp",
+    title: msg("Harpia MCP Just-in-Time"),
+    to: "/settings/tools",
+    scope: "environment",
+    searchTerms: [
+      msg(
+        "built-in harpia mcp just-in-time jit on-time on-demand progressive tool disclosure dynamic tool_search tool_call token context external mcp hub linear github collab browser studio",
+      ),
+    ],
+  },
+  {
     id: "mcp-servers",
     title: msg("MCP servers"),
     to: "/settings/tools",

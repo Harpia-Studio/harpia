@@ -72,7 +72,7 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
 );
 
 export const T3_CODE_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred Harpia tools: only core tools, `tool_search`, and `tool_call` are declared directly to save context. For any other Harpia tool (including `delegate_task` if omitted, `linear_*`, issues, pull requests, `preview_*`, `device_*`, `studio_*`, `harpia_collab_*`, `harpia_thread_*`, `harpia_project_*`, `harpia_worktree_*`, `harpia_vault_*`, `schedule_task`, etc.), call `tool_search({ query, category, names })` to discover/inspect schemas (empty query lists active categories; `names` fetches exact schemas from `moreMatches`) and `tool_call({ name, arguments })` to run it.";
+  "Deferred Harpia tools: only core tools, `tool_search`, and `tool_call` are declared directly to save context. For any other Harpia tool (including `delegate_task` if omitted, `linear_*`, issues, pull requests, `preview_*`, `device_*`, `studio_*`, `harpia_collab_*`, `harpia_thread_*`, `harpia_project_*`, `harpia_worktree_*`, `harpia_vault_*`, `schedule_task`) or configured external MCP server (`mcp:<server>`), call `tool_search({ query, category, names })` to discover/inspect schemas (empty query lists active categories; `names` fetches exact schemas from `moreMatches`) and `tool_call({ name, arguments })` to run it.";
 
 const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS = T3_CODE_DEFERRED_PROXY_INSTRUCTIONS;
 

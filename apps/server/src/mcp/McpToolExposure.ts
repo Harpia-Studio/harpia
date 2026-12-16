@@ -43,6 +43,24 @@ export type ToolCategory =
   | "environment"
   | "other";
 
+export const BUILT_IN_TOOL_CATEGORIES: ReadonlySet<string> = new Set<ToolCategory>([
+  "linear",
+  "issues",
+  "pull_requests",
+  "threads",
+  "projects",
+  "worktrees",
+  "browser",
+  "device",
+  "studio",
+  "collab",
+  "vault",
+  "orchestrator",
+  "files",
+  "environment",
+  "other",
+]);
+
 export interface ListedTool {
   readonly name: string;
   readonly description: string;
@@ -55,7 +73,7 @@ export interface CompactToolMatch {
 }
 
 export interface ToolCategorySummary {
-  readonly category: ToolCategory;
+  readonly category: string;
   readonly count: number;
   readonly sample: ReadonlyArray<string>;
 }
@@ -70,6 +88,7 @@ export interface SearchableTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: unknown;
+  readonly category?: string | undefined;
   readonly isEnabled?: () => boolean;
 }
 
@@ -77,6 +96,7 @@ export interface ToolSearchOptions {
   readonly mode?: McpToolExposureMode | undefined;
   readonly category?: string | undefined;
   readonly names?: ReadonlyArray<string> | undefined;
+  readonly extraTools?: ReadonlyArray<SearchableTool> | undefined;
 }
 
 export class McpToolExposure extends Context.Service<
@@ -326,7 +346,7 @@ function extractSchemaPropertyNames(inputSchema: unknown): string[] {
 
 interface IndexedTool {
   readonly tool: SearchableTool;
-  readonly category: ToolCategory;
+  readonly category: string;
   readonly lowerName: string;
   readonly nameSegments: ReadonlySet<string>;
   readonly nameTokens: ReadonlySet<string>;
@@ -366,6 +386,18 @@ function toolKindBias(lowerName: string): number {
   return 0;
 }
 
+function toolCategoryOf(tool: SearchableTool): string {
+  return tool.category ?? categorizeTool(tool.name);
+}
+
+function matchesCategory(tool: SearchableTool, requestedCategory: string): boolean {
+  const cat = toolCategoryOf(tool).toLowerCase();
+  if (cat === requestedCategory) return true;
+  // Allow querying external MCP server category by either `mcp:<server>` or bare `<server>`.
+  if (cat.startsWith("mcp:") && cat.slice(4) === requestedCategory) return true;
+  return false;
+}
+
 function indexTools(all: ReadonlyArray<SearchableTool>): {
   readonly docs: ReadonlyArray<IndexedTool>;
   readonly avgDescLen: number;
@@ -375,7 +407,7 @@ function indexTools(all: ReadonlyArray<SearchableTool>): {
   let totalDescLen = 0;
   const docs: IndexedTool[] = all.map((tool) => {
     const lowerName = tool.name.toLowerCase();
-    const category = categorizeTool(tool.name);
+    const category = toolCategoryOf(tool);
     const nameSegments = new Set(lowerName.split("_").filter(Boolean));
     const nameTokens = new Set([...tokenize(lowerName), ...tokenize(category), lowerName]);
     const schemaTokens = new Set(
@@ -492,9 +524,9 @@ function scoreIndexed(
 function buildCategorySummaries(
   enabled: ReadonlyArray<SearchableTool>,
 ): ReadonlyArray<ToolCategorySummary> {
-  const buckets = new Map<ToolCategory, string[]>();
+  const buckets = new Map<string, string[]>();
   for (const tool of enabled) {
-    const cat = categorizeTool(tool.name);
+    const cat = toolCategoryOf(tool);
     const list = buckets.get(cat) ?? [];
     list.push(tool.name);
     buckets.set(cat, list);
@@ -560,7 +592,12 @@ export const make = (
 
   return McpToolExposure.of({
     search: Effect.fn("McpToolExposure.search")(function* (providerSessionId, query, options) {
-      const enabled = tools().filter(
+      const baseTools = tools();
+      const allTools =
+        options?.extraTools && options.extraTools.length > 0
+          ? [...baseTools, ...options.extraTools]
+          : baseTools;
+      const enabled = allTools.filter(
         (tool) =>
           tool.name !== TOOL_SEARCH &&
           tool.name !== TOOL_CALL &&
@@ -596,7 +633,7 @@ export const make = (
       } else {
         // Mode 3: BM25 + category + synonym search
         const pool = requestedCategory
-          ? enabled.filter((tool) => categorizeTool(tool.name) === requestedCategory)
+          ? enabled.filter((tool) => matchesCategory(tool, requestedCategory))
           : enabled;
         if (isWildcardQuery && requestedCategory) {
           ranked = [...pool].sort(
@@ -666,7 +703,7 @@ export const make = (
                 name: tool.name,
                 description: `${safeTruncate(tool.description, 200)} (Truncated: exceeds response budget.)`,
               });
-              break;
+              continue;
             }
           }
           const spill: CompactToolMatch = {

@@ -19,7 +19,11 @@ import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@harpia/shared/orchestrationV2DedupedBodies";
-import { resolveT3McpToolId, unwrapT3McpToolCall } from "@harpia/shared/harpiaMcpToolPresentation";
+import {
+  resolveT3McpToolId,
+  unwrapExternalMcpToolCall,
+  unwrapT3McpToolCall,
+} from "@harpia/shared/harpiaMcpToolPresentation";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@harpia/shared/mcpApp";
 import {
   commandIndicatesFailure,
@@ -502,14 +506,19 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
     case "dynamic_tool": {
       const { output: rawOutput, ...projected } = item;
       const unwrapped = unwrapT3McpToolCall(item.toolName, item.input);
+      const externalCall = unwrapExternalMcpToolCall(item.toolName, item.input);
       const output = compactDynamicToolOutput(rawOutput, unwrapped.toolName ?? item.toolName);
       const summarizedInput = summarizeDynamicValue(item.input);
       const projectedInput =
-        resolveT3McpToolId(item.toolName) === "tool_call" &&
-        unwrapped.toolName !== null &&
-        unwrapped.toolName !== "tool_call" &&
-        summarizedInput !== item.input
-          ? { name: unwrapped.toolName, arguments: summarizeDynamicValue(unwrapped.input) }
+        summarizedInput !== item.input && resolveT3McpToolId(item.toolName) === "tool_call"
+          ? externalCall !== null
+            ? {
+                name: externalCall.targetName,
+                arguments: summarizeDynamicValue(externalCall.input),
+              }
+            : unwrapped.toolName !== null && unwrapped.toolName !== "tool_call"
+              ? { name: unwrapped.toolName, arguments: summarizeDynamicValue(unwrapped.input) }
+              : summarizedInput
           : summarizedInput;
       return {
         ...projected,

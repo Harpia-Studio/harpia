@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   isManagedSettingPath,
   mcpServerTransportSummary,
@@ -25,22 +26,28 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   DownloadIcon,
+  GitBranchIcon,
+  LayersIcon,
   PencilIcon,
   PlusIcon,
   Trash2Icon,
+  UsersIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { readThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
 import { useManagedPolicy } from "../../state/managedPolicy";
+import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
+import { HarpiaFeatureInfo, HarpiaFeatureLockup } from "../HarpiaFeature";
+import { LinearIcon } from "../Icons";
 import { McpSessionSignIn } from "../chat/McpSignInAction";
 import { useMcpSignInDialog } from "../chat/McpSignInDialog";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -68,6 +75,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import {
   classifyMcpServerGroup,
   configOf,
+  detectBuiltinMcpOverlap,
   formatAgentSourcesCompact,
   formatAgentSourcesDetail,
   gatewayOffImpact,
@@ -75,6 +83,7 @@ import {
   isAgentMcpServerInT3,
   mcpServerNote,
   sortAgentMcpServers,
+  type BuiltinMcpOverlap,
   type McpServerGroup,
   type McpServerNote,
   type McpServerNoteTone,
@@ -175,6 +184,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     },
   });
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canReadOrchestration = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const issuesEnabled = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.issues === true,
+  );
   // Environment servers can only be edited under All projects.
   const canEdit = canManage && canWriteSettings && settings !== null && !projectScoped;
   const editDisabledReason = !canManage
@@ -184,6 +198,12 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       : projectScoped
         ? gt`MCP servers apply to the whole environment. Select All projects to change them.`
         : undefined;
+  const canEditProgressive = canWriteSettings && settings !== null && !projectScoped;
+  const progressiveDisabledReason = !canWriteSettings
+    ? gt`This connection lacks permission to change settings on the selected environment.`
+    : projectScoped
+      ? gt`Environment-wide setting. Select All projects to change it.`
+      : undefined;
   const policy = useManagedPolicy(environmentId);
   // A locked server keeps its sign-in too: removing it would sign out, then fail to save.
   const managed = policy && gt`Managed by ${{ organization: policy.organization }}.`;
@@ -328,6 +348,16 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           )}
         </SettingsSection>
       ) : null}
+      <BuiltInHarpiaMcpSection
+        environmentId={environmentId}
+        progressiveDisclosure={settings === null ? null : settings.mcpProgressiveDisclosure}
+        canEdit={canEditProgressive}
+        canQueryIssueTrackers={issuesEnabled && canReadOrchestration}
+        lockedReason={
+          isManagedSettingPath(policy, "mcpProgressiveDisclosure") ? managed : undefined
+        }
+        editDisabledReason={progressiveDisabledReason}
+      />
       <SettingsSection
         id="mcp-servers"
         title={gt`MCP servers`}
@@ -842,6 +872,7 @@ function McpGatewayServerRow({
 
   const note = mcpServerNote(server, config);
   const turnedOff = server.unavailable === "turned-off";
+  const overlap = detectBuiltinMcpOverlap(server.name, config?.transport, server.summary);
 
   const signInControl =
     server.signIn === "signed-in" ? (
@@ -993,6 +1024,9 @@ function McpGatewayServerRow({
           </div>
         ) : null}
       </div>
+      {overlap === null ? null : (
+        <BuiltinOverlapBar environmentId={environmentId} overlap={overlap} />
+      )}
       {probeResult === undefined ? null : (
         <McpProbeResultBar
           result={probeResult}
@@ -1052,7 +1086,7 @@ function McpProbeResultBar({
   })();
 
   return (
-    <div className="col-span-full flex flex-col gap-2 bg-muted/15 px-4 pt-1 pb-2.5 text-xs">
+    <div className="col-span-full flex flex-col gap-2 bg-muted/15 px-4 pt-1 pb-2.5 text-xs last:rounded-b-xl">
       <div className="flex flex-wrap items-center gap-2">
         {badge}
         {result.latencyMs > 0 ? (
@@ -1513,91 +1547,98 @@ function AgentMcpServerRows({
             server.transport === undefined
               ? undefined
               : mcpServerTransportSummary(server.transport);
+          const overlap = detectBuiltinMcpOverlap(server.name, server.transport, summary);
           return (
-            <div
+            <Fragment
               key={`${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`}
-              className={cn(
-                "grid min-h-10.5 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-xl hover:bg-muted/25 @min-[42rem]/tools-table:py-1.5",
-                SUBGRID_ROW,
-                index > 0 ? "border-t border-border/50" : "@max-[42rem]/tools-table:rounded-t-xl",
-              )}
             >
-              <div className="min-w-0">
-                <McpServerTitle
-                  name={server.name}
-                  icon={server.icon}
-                  command={server.transport?.type === "stdio"}
-                  dimmed={quiet}
-                />
-              </div>
+              <div
+                className={cn(
+                  "grid min-h-10.5 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-xl hover:bg-muted/25 @min-[42rem]/tools-table:py-1.5",
+                  SUBGRID_ROW,
+                  index > 0 ? "border-t border-border/50" : "@max-[42rem]/tools-table:rounded-t-xl",
+                )}
+              >
+                <div className="min-w-0">
+                  <McpServerTitle
+                    name={server.name}
+                    icon={server.icon}
+                    command={server.transport?.type === "stdio"}
+                    dimmed={quiet}
+                  />
+                </div>
 
-              <div className="col-start-1 row-start-2 min-w-0 @min-[42rem]/tools-table:col-start-2 @min-[42rem]/tools-table:row-start-1">
-                {summary !== undefined ? (
-                  <ServerAddressText summary={summary} />
-                ) : server.unsupported === "sse" ? (
-                  <span className="block truncate text-xs leading-5 text-muted-foreground">
-                    <T>SSE transport</T>
-                  </span>
-                ) : null}
-              </div>
+                <div className="col-start-1 row-start-2 min-w-0 @min-[42rem]/tools-table:col-start-2 @min-[42rem]/tools-table:row-start-1">
+                  {summary !== undefined ? (
+                    <ServerAddressText summary={summary} />
+                  ) : server.unsupported === "sse" ? (
+                    <span className="block truncate text-xs leading-5 text-muted-foreground">
+                      <T>SSE transport</T>
+                    </span>
+                  ) : null}
+                </div>
 
-              <div className="col-start-1 row-start-3 min-w-0 @min-[42rem]/tools-table:col-start-3 @min-[42rem]/tools-table:row-start-1">
-                <SharedTooltipTrigger
-                  render={
-                    <span
-                      tabIndex={0}
-                      className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    />
-                  }
-                  label={detailSources}
-                  className="whitespace-pre-line"
-                >
-                  <AgentIcons sources={server.sources} dimmed={quiet} />
-                  <span className="truncate">{compactSources}</span>
-                </SharedTooltipTrigger>
-              </div>
-
-              <div className="col-start-2 row-span-3 row-start-1 flex items-center justify-end @min-[42rem]/tools-table:col-start-4 @min-[42rem]/tools-table:row-span-1">
-                {off ? (
-                  turnedOff(server.name)
-                ) : added ? (
-                  <SharedTooltipTrigger
-                    render={
-                      <span className="inline-flex cursor-default items-center gap-1 text-xs leading-5 text-muted-foreground" />
-                    }
-                    label={gt`Already in Harpia.`}
-                  >
-                    <CheckIcon aria-hidden className="size-3.5 shrink-0" />
-                    <T context="agent MCP server already added to Harpia">Added</T>
-                  </SharedTooltipTrigger>
-                ) : unsupported ? (
+                <div className="col-start-1 row-start-3 min-w-0 @min-[42rem]/tools-table:col-start-3 @min-[42rem]/tools-table:row-start-1">
                   <SharedTooltipTrigger
                     render={
                       <span
                         tabIndex={0}
-                        className="inline-flex cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       />
                     }
-                    label={gt`Uses SSE, which Harpia doesn't support.`}
+                    label={detailSources}
+                    className="whitespace-pre-line"
                   >
-                    <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-                    <T context="agent MCP server uses unsupported transport">Unsupported</T>
+                    <AgentIcons sources={server.sources} dimmed={quiet} />
+                    <span className="truncate">{compactSources}</span>
                   </SharedTooltipTrigger>
-                ) : (
-                  <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={gt`Add ${{ server: server.name }} to Harpia`}
-                      disabled={!canAdd}
-                      onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
+                </div>
+
+                <div className="col-start-2 row-span-3 row-start-1 flex items-center justify-end @min-[42rem]/tools-table:col-start-4 @min-[42rem]/tools-table:row-span-1">
+                  {off ? (
+                    turnedOff(server.name)
+                  ) : added ? (
+                    <SharedTooltipTrigger
+                      render={
+                        <span className="inline-flex cursor-default items-center gap-1 text-xs leading-5 text-muted-foreground" />
+                      }
+                      label={gt`Already in Harpia.`}
                     >
-                      <T context="verb, adds an agent's MCP server to Harpia">Add</T>
-                    </Button>
-                  </EditControl>
-                )}
+                      <CheckIcon aria-hidden className="size-3.5 shrink-0" />
+                      <T context="agent MCP server already added to Harpia">Added</T>
+                    </SharedTooltipTrigger>
+                  ) : unsupported ? (
+                    <SharedTooltipTrigger
+                      render={
+                        <span
+                          tabIndex={0}
+                          className="inline-flex cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        />
+                      }
+                      label={gt`Uses SSE, which Harpia doesn't support.`}
+                    >
+                      <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+                      <T context="agent MCP server uses unsupported transport">Unsupported</T>
+                    </SharedTooltipTrigger>
+                  ) : (
+                    <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={gt`Add ${{ server: server.name }} to Harpia`}
+                        disabled={!canAdd}
+                        onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
+                      >
+                        <T context="verb, adds an agent's MCP server to Harpia">Add</T>
+                      </Button>
+                    </EditControl>
+                  )}
+                </div>
               </div>
-            </div>
+              {overlap === null ? null : (
+                <BuiltinOverlapBar environmentId={environmentId} overlap={overlap} />
+              )}
+            </Fragment>
           );
         })}
         {unlisted.map((name, index) => (
@@ -1702,5 +1743,324 @@ function AgentOption({ source }: { readonly source: AgentMcpServerSource | undef
       />
       {source.agent}
     </span>
+  );
+}
+
+function BuiltInHarpiaMcpSection({
+  environmentId,
+  progressiveDisclosure,
+  canEdit,
+  canQueryIssueTrackers,
+  lockedReason,
+  editDisabledReason,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly progressiveDisclosure: boolean | null;
+  readonly canEdit: boolean;
+  readonly canQueryIssueTrackers: boolean;
+  readonly lockedReason: string | undefined;
+  readonly editDisabledReason: string | undefined;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const [pendingChecked, setPendingChecked] = useState<boolean | null>(null);
+  const trackerQuery = useEnvironmentQuery(
+    canQueryIssueTrackers
+      ? issueTrackerEnvironment.connections({ environmentId, input: {} })
+      : null,
+  );
+  const linearEntries = [
+    ...(trackerQuery.data?.trackers ?? []),
+    ...(trackerQuery.data?.accounts ?? []),
+  ].filter((entry) => entry.tracker === "linear");
+  const linearUsable = linearEntries.some((entry) => entry.connected && entry.account !== null);
+  const linearRejected =
+    !linearUsable && linearEntries.some((entry) => entry.connected && entry.account === null);
+  const displayedChecked = pendingChecked ?? progressiveDisclosure ?? true;
+
+  const toggleProgressiveDisclosure = async (checked: boolean) => {
+    if (pendingChecked !== null) return;
+    setPendingChecked(checked);
+    const result = await save({
+      environmentId,
+      input: { patch: { mcpProgressiveDisclosure: checked } },
+    });
+    setPendingChecked(null);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't update Harpia MCP Just-in-Time`,
+        description: formatEnvironmentQueryError(result.cause, m),
+      });
+    }
+  };
+
+  return (
+    <SettingsSection
+      id="harpia-builtin-mcp"
+      title={gt`Built-in Harpia MCP`}
+      description={<T>Built-in integrations that load only when an agent uses them.</T>}
+    >
+      <SettingsRow
+        title={
+          <HarpiaFeatureLockup
+            feature="MCP Just-in-Time"
+            badge={
+              progressiveDisclosure !== null ? (
+                <Badge variant={displayedChecked ? "success" : "secondary"} size="sm">
+                  {displayedChecked ? <T>Active</T> : <T>Off</T>}
+                </Badge>
+              ) : null
+            }
+            info={
+              <HarpiaFeatureInfo
+                feature="MCP Just-in-Time"
+                tooltip={gt`How Harpia MCP Just-in-Time works`}
+                ariaLabel={gt`Learn how Harpia MCP Just-in-Time works`}
+                tagline={<T>Loads each tool only when your agent needs it.</T>}
+                comparison={{
+                  before: {
+                    label: <T>Standard MCP</T>,
+                    metric: <T>~15k to 40k tokens</T>,
+                    barWidthClass: "w-11/12",
+                    tone: "warning",
+                    description: <T>Loads every tool schema on turn one.</T>,
+                  },
+                  after: {
+                    label: <HarpiaFeatureLockup feature="Just-in-Time" size="sm" />,
+                    metric: <T>~1.5k tokens</T>,
+                    barWidthClass: "w-1/12",
+                    tone: "success",
+                    description: <T>Loads only the schemas your agent asks for.</T>,
+                  },
+                }}
+                steps={{
+                  heading: <T>How it works</T>,
+                  items: [
+                    {
+                      id: "catalog",
+                      description: (
+                        <T>Harpia indexes your built-in and external MCP servers together.</T>
+                      ),
+                    },
+                    {
+                      id: "discovery",
+                      description: (
+                        <T>When an agent needs a tool, it searches and pulls just that schema.</T>
+                      ),
+                    },
+                    {
+                      id: "execution",
+                      description: (
+                        <T>
+                          Calls run per thread with pooled stdio servers and automatic OAuth
+                          refresh.
+                        </T>
+                      ),
+                    },
+                  ],
+                }}
+                sections={[
+                  {
+                    id: "agents",
+                    heading: <T>Agent support</T>,
+                    items: [
+                      {
+                        id: "hub",
+                        title: <HarpiaFeatureLockup feature="Just-in-Time Hub" size="sm" />,
+                        badge: (
+                          <Badge variant="success" size="sm">
+                            <T>Built-in + External</T>
+                          </Badge>
+                        ),
+                        description: (
+                          <T>Antigravity, Cursor, OpenCode, Kiro, Muse, fx, and ACP agents.</T>
+                        ),
+                      },
+                      {
+                        id: "native",
+                        title: <T>Native on-demand</T>,
+                        badge: (
+                          <Badge variant="secondary" size="sm">
+                            <T>Native MCP</T>
+                          </Badge>
+                        ),
+                        description: (
+                          <T>
+                            Claude Code, Codex, and Pi already load tools on demand natively,
+                            keeping per-tool approvals.
+                          </T>
+                        ),
+                      },
+                    ],
+                  },
+                ]}
+              />
+            }
+          />
+        }
+        description={
+          <T>
+            Loads MCP tools only when an agent asks for them, keeping up to 90% more context free.
+          </T>
+        }
+        control={
+          <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
+            <Switch
+              checked={displayedChecked}
+              disabled={!canEdit || lockedReason !== undefined || pendingChecked !== null}
+              aria-label={gt`Harpia MCP Just-in-Time`}
+              onCheckedChange={(checked) => void toggleProgressiveDisclosure(checked)}
+            />
+          </EditControl>
+        }
+      />
+      <div className="px-3 pt-3 pb-1.5 text-xs font-medium text-muted-foreground sm:px-4 [&+[data-slot=settings-row]]:border-t-0">
+        <T>Included native integrations</T>
+      </div>
+      <SettingsRow
+        title={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <LinearIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <span>
+              <T>Linear</T>
+            </span>
+            {trackerQuery.data !== null ? (
+              linearUsable ? (
+                <Badge variant="success" size="sm">
+                  <T>Connected</T>
+                </Badge>
+              ) : linearRejected ? (
+                <Badge variant="error" size="sm">
+                  <T>Credential rejected</T>
+                </Badge>
+              ) : (
+                <Badge variant="secondary" size="sm">
+                  <T>Not connected</T>
+                </Badge>
+              )
+            ) : null}
+          </span>
+        }
+        description={
+          <T>
+            28 native tools for issues, comments, projects, cycles, and thread links. No external
+            Linear MCP required.
+          </T>
+        }
+        control={
+          <Button
+            variant="outline"
+            size="sm"
+            render={
+              <Link
+                to="/settings/source-control"
+                search={{ machine: environmentId }}
+                hash="issue-trackers"
+              />
+            }
+          >
+            <T>Configure</T>
+          </Button>
+        }
+      />
+      <SettingsRow
+        title={
+          <span className="inline-flex items-center gap-2">
+            <GitBranchIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <span>
+              <T>GitHub, GitLab & Azure DevOps</T>
+            </span>
+          </span>
+        }
+        description={<T>Native pull request, CI log, review, and issue tools loaded on demand.</T>}
+        control={
+          <Button
+            variant="outline"
+            size="sm"
+            render={<Link to="/settings/source-control" search={{ machine: environmentId }} />}
+          >
+            <T>Configure</T>
+          </Button>
+        }
+      />
+      <SettingsRow
+        title={
+          <span className="inline-flex items-center gap-2">
+            <UsersIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <span>
+              <T>Harpia Collab</T>
+            </span>
+          </span>
+        }
+        description={<T>Publish UI Studio and database diagram revisions for team review.</T>}
+        control={
+          <Button
+            variant="outline"
+            size="sm"
+            render={<Link to="/settings/collab" search={{ machine: environmentId }} />}
+          >
+            <T>Configure</T>
+          </Button>
+        }
+      />
+      <SettingsRow
+        title={
+          <span className="inline-flex items-center gap-2">
+            <LayersIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <span>
+              <T>Browser, Devices & Studio</T>
+            </span>
+          </span>
+        }
+        description={
+          <T>Built-in browser automation, iOS/Android simulators, HTML previews, and diagrams.</T>
+        }
+        control={
+          <Badge variant="secondary" size="sm">
+            <T>Built-in</T>
+          </Badge>
+        }
+      />
+    </SettingsSection>
+  );
+}
+
+function BuiltinOverlapBar({
+  environmentId,
+  overlap,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly overlap: BuiltinMcpOverlap;
+}) {
+  return (
+    <div className="col-span-full flex flex-wrap items-center justify-between gap-2 bg-muted/15 px-4 py-1.5 text-xs last:rounded-b-xl">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Badge variant="info" size="sm">
+          <T>Built-in available</T>
+        </Badge>
+        <span className="min-w-0 text-muted-foreground">
+          {overlap.id === "linear" ? (
+            <T>Harpia includes native Linear tools on demand. No external MCP needed.</T>
+          ) : (
+            <T>Harpia includes native GitHub pull request and CI tools on demand.</T>
+          )}
+        </span>
+      </div>
+      <Button
+        variant="outline"
+        size="xs"
+        render={
+          <Link
+            to={overlap.to}
+            search={{ machine: environmentId }}
+            {...(overlap.hash === undefined ? {} : { hash: overlap.hash })}
+          />
+        }
+      >
+        <T>Configure built-in</T>
+      </Button>
+    </div>
   );
 }

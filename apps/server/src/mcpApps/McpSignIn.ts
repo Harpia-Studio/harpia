@@ -31,6 +31,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
+import * as ExternalMcpHub from "../mcp/ExternalMcpHub.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpServerIcons from "../mcp/McpServerIcons.ts";
 import {
@@ -105,6 +106,7 @@ const make = Effect.gen(function* () {
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
   const gateway = yield* Effect.serviceOption(McpGateway.McpGateway);
+  const externalHub = yield* Effect.serviceOption(ExternalMcpHub.ExternalMcpHub);
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
   const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
 
@@ -422,6 +424,9 @@ const make = Effect.gen(function* () {
         forget();
         yield* signedIn(input.server, input);
         yield* connectSignedIn(input);
+        if (Option.isSome(externalHub)) {
+          yield* externalHub.value.invalidateServer(input.server);
+        }
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
@@ -431,6 +436,9 @@ const make = Effect.gen(function* () {
         callbackUrl: input.callbackUrl,
       });
       yield* signedIn(input.server, input);
+      if (Option.isSome(externalHub)) {
+        yield* externalHub.value.invalidateServer(input.server);
+      }
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>
@@ -648,6 +656,9 @@ const make = Effect.gen(function* () {
         { discard: true },
       );
     }
+    if (Option.isSome(externalHub)) {
+      yield* externalHub.value.invalidateServer(input.server);
+    }
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });
 
@@ -705,6 +716,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
     // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
     if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
+    if (Option.isSome(externalHub)) yield* externalHub.value.invalidateServer(input.server);
   });
 
   /** Whether two configs of a server reach the same address once `${NAME}` references expand. */
@@ -765,6 +777,9 @@ const make = Effect.gen(function* () {
     readonly previous: McpServerConfig | undefined;
     readonly next: McpServerConfig | null;
   }) {
+    if (Option.isSome(externalHub)) {
+      yield* externalHub.value.invalidateServer(input.name);
+    }
     if (Option.isNone(oauth)) return;
     const before = input.previous?.transport;
     const after = input.next?.transport;

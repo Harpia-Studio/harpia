@@ -1901,6 +1901,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "external-tool": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Used an MCP tool ${{ count }} time`,
+                other: part`Used MCP tools ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to use an MCP tool ${{ count }} time`,
+                other: part`Tried to use MCP tools ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "capabilities": {
       const count = selected.length;
       label = done

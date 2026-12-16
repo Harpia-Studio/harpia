@@ -258,3 +258,69 @@ export function formatAgentSourcesDetail(sources: ReadonlyArray<AgentMcpServerSo
   }
   return lines.join("\n");
 }
+
+export type BuiltinMcpOverlapId = "linear" | "github";
+
+export interface BuiltinMcpOverlap {
+  readonly id: BuiltinMcpOverlapId;
+  readonly to: "/settings/source-control";
+  readonly hash?: string;
+}
+
+function parseUrlParts(value: string): { readonly host: string; readonly pathname: string } | null {
+  try {
+    const parsed = new URL(value);
+    return { host: parsed.hostname.toLowerCase(), pathname: parsed.pathname.toLowerCase() };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Flags external MCP servers that duplicate a native integration already shipped inside Harpia's
+ * built-in MCP (such as Linear or GitHub), so users can jump to the native settings page instead.
+ */
+export function detectBuiltinMcpOverlap(
+  name: string,
+  transport: McpServerTransport | undefined,
+  summary?: string,
+): BuiltinMcpOverlap | null {
+  const normalizedName = name.trim().toLowerCase();
+  const url =
+    transport?.type === "http"
+      ? transport.url
+      : summary !== undefined && /^https?:\/\//i.test(summary.trim())
+        ? summary.trim()
+        : undefined;
+  const parsedUrl = url === undefined ? null : parseUrlParts(url);
+  const host = parsedUrl?.host ?? null;
+  const pathname = parsedUrl?.pathname ?? "";
+  const commandLine =
+    transport?.type === "stdio"
+      ? [transport.command, ...transport.args].join(" ").toLowerCase()
+      : (summary ?? "").toLowerCase();
+
+  const isLinear =
+    /^(?:linear(?:[-_\s]mcp(?:[-_\s]server)?)?|mcp[-_\s]linear)(?:-\d+)?$/.test(normalizedName) ||
+    host === "linear.app" ||
+    (host !== null && host.endsWith(".linear.app")) ||
+    /(?:@linear\/mcp|mcp[-_]linear|linear[-_]mcp|mcp\.linear\.app(?![a-z0-9.-]))/.test(commandLine);
+
+  if (isLinear) {
+    return { id: "linear", to: "/settings/source-control", hash: "issue-trackers" };
+  }
+
+  const isGithub =
+    /^(?:github(?:[-_\s]mcp(?:[-_\s]server)?)?|mcp[-_\s]github)(?:-\d+)?$/.test(normalizedName) ||
+    host === "mcp.github.com" ||
+    (host === "api.githubcopilot.com" && (pathname === "/mcp" || pathname.startsWith("/mcp/"))) ||
+    /(?:@modelcontextprotocol\/server-github|github[-_]mcp[-_]server|mcp\.github\.com(?![a-z0-9.-])|api\.githubcopilot\.com\/mcp(?:\/|\b|$))/.test(
+      commandLine,
+    );
+
+  if (isGithub) {
+    return { id: "github", to: "/settings/source-control" };
+  }
+
+  return null;
+}

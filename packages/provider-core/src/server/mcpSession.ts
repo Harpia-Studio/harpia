@@ -43,6 +43,11 @@ export interface McpProviderSessionTools {
   /** Servers of the agent's own config the session skips, sorted; absent means none. */
   readonly disabledAgentMcpServers?: ReadonlyArray<string>;
   /**
+   * True when Harpia's `/mcp` ExternalMcpHub serves `servers` on demand via `tool_search` and
+   * `tool_call`, so `deferred-proxy` providers skip injecting them directly into agent configs.
+   */
+  readonly hubProxied?: boolean;
+  /**
    * Changes whenever `servers` or `disabledSkills` do, without exposing a
    * secret. Adapters compare it to decide when a live process is stale.
    */

@@ -60,6 +60,24 @@ describe("resolveT3McpToolPresentation", () => {
         arguments: '{"threadId":"t-1"}',
       }),
     ).toEqual({ toolName: "harpia_thread_read", input: { threadId: "t-1" } });
+    expect(
+      resolveT3McpToolPresentation("harpia.tool_call", {
+        name: "ext:context7/query-docs",
+        arguments: '{"query":"effect"}',
+      }),
+    ).toEqual({ displayName: "context7 / query-docs", logo: "harpia" });
+    expect(
+      resolveT3McpToolPresentation("harpia.tool_call", {
+        name: "ext:my__app/search__docs",
+        arguments: '{"query":"effect"}',
+      }),
+    ).toEqual({ displayName: "my__app / search__docs", logo: "harpia" });
+    expect(
+      resolveT3McpSummaryAction("mcp__harpia__tool_call", {
+        name: "ext:context7/query-docs",
+        arguments: "{}",
+      }),
+    ).toBe("external-tool");
   });
 });
 

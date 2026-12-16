@@ -6271,6 +6271,26 @@
       }
     ]
   ],
+  "bf194626746a1d31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used an MCP tool ", ["count"], " time"],
+        "other": ["Used MCP tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e98380b8ff5fc27d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use an MCP tool ", ["count"], " time"],
+        "other": ["Tried to use MCP tools ", ["count"], " times"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",

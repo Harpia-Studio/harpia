@@ -1342,20 +1342,26 @@ export function acpMcpContext(
   const exposure = mcpToolExposureMode(deferMcpTools);
   // Bridges cannot reliably relay mid-session `notifications/tools/list_changed`, so degrade `"deferred"` to `"deferred-proxy"` instead of dumping all tools.
   const bridgeToolExposure = exposure === undefined ? undefined : "deferred-proxy";
-  // Both lists carry them: an agent that takes T3's server over ACP or HTTP
-  // gets only that list, so the user's servers would otherwise be lost.
-  const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
+  const hubProxied = session.tools?.hubProxied === true;
+  // Both lists carry user servers so agents on either transport keep them.
+  // Omit direct user servers when `deferred-proxy` routes them through Harpia's hub.
+  const sourceServers = session.tools?.servers ?? [];
+  const directHttpUserServers =
+    hubProxied && exposure === "deferred-proxy"
+      ? []
+      : acpUserMcpServers(sourceServers, resolveCommand);
   // The MCP gateway serves servers T3 signed in to at `<endpoint>/up/<name>`, with the session's
   // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
-  const sourceServers = session.tools?.servers ?? [];
   const isRouted = (server: ResolvedMcpServer) =>
     isGatewayRoutedHttpMcpServer(server, session.endpoint);
+  const directBridgeSourceServers =
+    hubProxied && bridgeToolExposure === "deferred-proxy" ? [] : sourceServers;
   const bridgedUserServers: ReadonlyArray<EffectAcpSchema.McpServer> = [
     ...acpUserMcpServers(
-      sourceServers.filter((server) => !isRouted(server)),
+      directBridgeSourceServers.filter((server) => !isRouted(server)),
       resolveCommand,
     ),
-    ...sourceServers.filter(isRouted).map((server) => ({
+    ...directBridgeSourceServers.filter(isRouted).map((server) => ({
       name: server.name,
       command: self.command,
       args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
@@ -1402,7 +1408,7 @@ export function acpMcpContext(
                   : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: exposure }]),
               ],
             },
-            ...userServers,
+            ...directHttpUserServers,
           ]
         : [],
     endpoint: session.endpoint,
@@ -2783,8 +2789,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const hostEnvironment = yield* HostProcess.Environment;
   // Absolute paths for the user's stdio servers; one not found is sent as typed.
   // Each server's own env (a PATH of its own, say) applies to finding its command.
-  const resolveCommands = (session: McpProviderSession.McpProviderSessionConfig | undefined) =>
-    Effect.forEach(
+  const resolveCommands = (session: McpProviderSession.McpProviderSessionConfig | undefined) => {
+    const exposure = mcpToolExposureMode(flavor.deferMcpTools);
+    const bridgeExposure = exposure === undefined ? undefined : "deferred-proxy";
+    if (
+      session?.tools?.hubProxied === true &&
+      bridgeExposure === "deferred-proxy" &&
+      (flavor.mcpOverHttp !== true || exposure === "deferred-proxy")
+    ) {
+      return Effect.succeed(new Map<string, string>());
+    }
+    return Effect.forEach(
       (session?.tools?.servers ?? []).flatMap((server) =>
         server.transport.type === "stdio" ? [{ name: server.name, ...server.transport }] : [],
       ),
@@ -2801,6 +2816,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         }),
     ).pipe(Effect.map((pairs) => new Map(pairs)));
+  };
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
       ? Effect.succeed(
@@ -7192,8 +7208,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return;
           }
           const session = yield* mcpSessions.read(context.input.threadId);
+          const proxiedByHub =
+            session?.tools?.hubProxied === true &&
+            mcpToolExposureMode(flavor.deferMcpTools) !== undefined;
           const names =
-            session === undefined
+            session === undefined || proxiedByHub
               ? []
               : (session.tools?.servers ?? [])
                   .filter(

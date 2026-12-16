@@ -7,13 +7,13 @@ import * as McpToolExposure from "../../McpToolExposure.ts";
 
 const ToolSearchTool = Tool.make(McpToolExposure.TOOL_SEARCH, {
   description:
-    "Discover Harpia tools on demand (progressive disclosure). Pass query to search by intent/keyword, category (linear, issues, pull_requests, threads, projects, worktrees, browser, device, studio, collab, vault, orchestrator, files, environment) to browse a domain, names to fetch exact schemas for specific tools (e.g. from moreMatches), or empty query/'catalog' to list active tool categories. Call returned tools via tool_call (when available) or directly by name.",
+    "Discover Harpia built-in tools and configured external MCP server tools on demand (progressive disclosure). Pass query to search by intent/keyword, category (linear, issues, pull_requests, threads, projects, worktrees, browser, device, studio, collab, vault, orchestrator, files, environment, or mcp:<server>) to browse a domain, names to fetch exact schemas for specific tools (e.g. from moreMatches), or empty query/'catalog' to list active tool categories. Call returned tools via tool_call (when available) or directly by name.",
   parameters: Schema.Struct({
     query: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
     category: Schema.optional(
       Schema.String.check(Schema.isMaxLength(64)).annotate({
         description:
-          "Optional domain filter (e.g. linear, issues, pull_requests, browser, device, studio, vault, threads).",
+          "Optional domain or external MCP server filter (e.g. linear, pull_requests, browser, device, studio, or mcp:<server>).",
       }),
     ),
     names: Schema.optional(

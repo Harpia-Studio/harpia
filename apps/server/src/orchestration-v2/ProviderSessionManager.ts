@@ -65,6 +65,7 @@ import {
   type McpProviderSessionTools,
 } from "@harpia/provider-core/server/mcpSession";
 import * as HostProcess from "@harpia/shared/HostProcess";
+import * as ExternalMcpHub from "../mcp/ExternalMcpHub.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -602,6 +603,7 @@ export const layerWithOptions = (
           if (Option.isNone(serverSettings))
             return {
               mcpProject: undefined,
+              hubScope: undefined,
               browser: true,
               device: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
@@ -633,6 +635,7 @@ export const layerWithOptions = (
               if (Option.isNone(project))
                 return {
                   mcpProject,
+                  hubScope: { projectId: thread.projectId, toolOverrides: thread.toolOverrides },
                   browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
                   device:
                     settings.enableDeviceSupport &&
@@ -648,6 +651,7 @@ export const layerWithOptions = (
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
               mcpProject,
+              hubScope: { projectId: thread.projectId, toolOverrides: thread.toolOverrides },
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
               tools: yield* withEnvironmentReferences(
@@ -683,6 +687,7 @@ export const layerWithOptions = (
                   browser: false,
                   device: false,
                   mcpProject: undefined,
+                  hubScope: undefined,
                   tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
               }),
@@ -756,13 +761,24 @@ export const layerWithOptions = (
       const isMcpCredentialReserved = (threadId: ThreadId, mcpCredentialId: string) =>
         (mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId)) ?? 0) > 0;
       const mcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
+      const externalMcpHub = yield* Effect.serviceOption(ExternalMcpHub.ExternalMcpHub);
       const mcpGatewayEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
         : serverSettings.value.getSettings.pipe(
             Effect.map((settings) => settings.mcpGatewayEnabled),
             Effect.orElseSucceed(() => false),
           );
-      /** Labs: points servers T3 signed in to at /mcp/up/<name>; anything else is unchanged. */
+      const mcpProgressiveDisclosureEnabled = Option.isNone(serverSettings)
+        ? Effect.succeed(true)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => settings.mcpProgressiveDisclosure),
+            Effect.orElseSucceed(() => true),
+          );
+      /**
+       * Labs: points servers T3 signed in to at /mcp/up/<name>, and binds original upstream servers
+       * into ExternalMcpHub when progressive disclosure is enabled so deferred-proxy agents discover
+       * and call external MCP tools on demand without upfront schema bloat.
+       */
       const routeThroughGateway = Effect.fn("ProviderSessionManagerV2.routeThroughGateway")(
         function* (
           threadId: ThreadId,
@@ -773,17 +789,41 @@ export const layerWithOptions = (
             readonly authorizationHeader: string;
           },
           tools: McpProviderSessionTools,
+          hubScope: ExternalMcpHub.ThreadBindingScope | undefined,
         ) {
-          if (Option.isNone(mcpGateway)) return tools;
-          return yield* mcpGateway.value.route({
-            enabled: yield* mcpGatewayEnabled,
-            providerInstanceId,
-            threadId,
-            credentialId: credential.providerSessionId,
-            endpoint: credential.endpoint,
-            authorizationHeader: credential.authorizationHeader,
-            tools,
-          });
+          const progressiveDisclosure = yield* mcpProgressiveDisclosureEnabled;
+          const hubActive =
+            progressiveDisclosure && Option.isSome(externalMcpHub) && tools.servers.length > 0;
+          if (Option.isSome(externalMcpHub)) {
+            if (hubActive) {
+              yield* externalMcpHub.value.bindThread(
+                threadId,
+                credential.providerSessionId,
+                tools.servers,
+                hubScope,
+              );
+            } else {
+              yield* externalMcpHub.value.unbindThread(threadId);
+            }
+          }
+          const routed = Option.isNone(mcpGateway)
+            ? tools
+            : yield* mcpGateway.value.route({
+                enabled: yield* mcpGatewayEnabled,
+                providerInstanceId,
+                threadId,
+                credentialId: credential.providerSessionId,
+                endpoint: credential.endpoint,
+                authorizationHeader: credential.authorizationHeader,
+                tools,
+              });
+          return hubActive
+            ? {
+                ...routed,
+                hubProxied: true,
+                fingerprint: `${routed.fingerprint}:hub=1`,
+              }
+            : routed;
         },
       );
       const gatewaySignInRequiredFor = (threadId: ThreadId) =>
@@ -805,6 +845,7 @@ export const layerWithOptions = (
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
             const {
               mcpProject,
+              hubScope,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
               tools,
@@ -870,6 +911,7 @@ export const layerWithOptions = (
                       providerInstanceId,
                       existing,
                       tools,
+                      hubScope,
                     ),
                   });
                 }).pipe(
@@ -891,6 +933,11 @@ export const layerWithOptions = (
                 Effect.andThen(
                   Option.isSome(mcpGateway) ? mcpGateway.value.forgetThread(threadId) : Effect.void,
                 ),
+                Effect.andThen(
+                  Option.isSome(externalMcpHub)
+                    ? externalMcpHub.value.unbindThread(threadId)
+                    : Effect.void,
+                ),
                 Effect.uninterruptible,
               );
             const credential = yield* mcpSessionRegistry.issue({
@@ -909,6 +956,7 @@ export const layerWithOptions = (
                 providerInstanceId,
                 credential.config,
                 tools,
+                hubScope,
               ),
               hasPendingWake: projectionStore
                 .getThreadRecords(threadId, ["runs", "subagents"])
@@ -928,6 +976,11 @@ export const layerWithOptions = (
               Effect.tap(() =>
                 Option.isSome(mcpGateway) ? mcpGateway.value.forgetThread(threadId) : Effect.void,
               ),
+              Effect.tap(() =>
+                Option.isSome(externalMcpHub)
+                  ? externalMcpHub.value.unbindThread(threadId)
+                  : Effect.void,
+              ),
             )
           : mcpSessionRegistry.revokeProviderSession(mcpCredentialId).pipe(
               Effect.tap(() =>
@@ -939,6 +992,9 @@ export const layerWithOptions = (
                 Effect.gen(function* () {
                   if ((yield* mcpSessions.read(threadId))?.providerSessionId === mcpCredentialId) {
                     yield* mcpSessions.clear(threadId);
+                    if (Option.isSome(externalMcpHub)) {
+                      yield* externalMcpHub.value.unbindThread(threadId);
+                    }
                   }
                 }),
               ),
@@ -2227,8 +2283,13 @@ export const layerWithOptions = (
                   return [true, updated] as const;
                 });
                 // Detached while preparing: its detach found no credential to end, so this does.
-                if (!recorded && Option.isSome(mcpGateway)) {
-                  yield* mcpGateway.value.revokeCredential(mcpCredentialId);
+                if (!recorded) {
+                  if (Option.isSome(mcpGateway)) {
+                    yield* mcpGateway.value.revokeCredential(mcpCredentialId);
+                  }
+                  if (Option.isSome(externalMcpHub)) {
+                    yield* externalMcpHub.value.revokeCredential(mcpCredentialId);
+                  }
                 }
               }
               const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
@@ -2271,11 +2332,19 @@ export const layerWithOptions = (
                             if (heldElsewhere) return Effect.void;
                             if (issued) return clearMcpSession(input.threadId, mcpCredentialId);
                             // A reused credential stays for the processes holding it, but the
-                            // gateway route this attempt restored ends: the provider kept running
-                            // could otherwise reach upstream servers for a thread it no longer has.
-                            return mcpCredentialId !== undefined && Option.isSome(mcpGateway)
-                              ? mcpGateway.value.revokeCredential(mcpCredentialId)
-                              : Effect.void;
+                            // gateway route and hub binding this attempt restored end.
+                            if (mcpCredentialId === undefined) return Effect.void;
+                            return Effect.all(
+                              [
+                                Option.isSome(mcpGateway)
+                                  ? mcpGateway.value.revokeCredential(mcpCredentialId)
+                                  : Effect.void,
+                                Option.isSome(externalMcpHub)
+                                  ? externalMcpHub.value.revokeCredential(mcpCredentialId)
+                                  : Effect.void,
+                              ],
+                              { discard: true },
+                            );
                           }),
                         );
                       }),
@@ -3642,7 +3711,23 @@ export const layerWithOptions = (
                       Effect.andThen(
                         prepared.issued
                           ? clearMcpSession(input.threadId, mcpCredentialId)
-                          : Effect.void,
+                          : mcpCredentialId !== undefined && Option.isSome(externalMcpHub)
+                            ? Ref.get(sessions).pipe(
+                                Effect.flatMap((current) => {
+                                  const heldElsewhere =
+                                    isMcpCredentialReserved(input.threadId, mcpCredentialId) ||
+                                    Array.from(current.values()).some(
+                                      (other) =>
+                                        other.attachedThreadIds.has(input.threadId) ||
+                                        other.mcpCredentialIdByThread.get(input.threadId) ===
+                                          mcpCredentialId,
+                                    );
+                                  return heldElsewhere
+                                    ? Effect.void
+                                    : externalMcpHub.value.revokeCredential(mcpCredentialId);
+                                }),
+                              )
+                            : Effect.void,
                       ),
                       Effect.ensuring(
                         closeScopeWithin(sessionScope, {
@@ -3959,9 +4044,18 @@ export const layerWithOptions = (
               result: Option.Option<{ readonly mcpCredentialId: string | undefined }>,
             ) => {
               const credential = Option.getOrUndefined(result)?.mcpCredentialId;
-              return Option.isSome(mcpGateway) && credential !== undefined
-                ? mcpGateway.value.revokeCredential(credential)
-                : Effect.void;
+              if (credential === undefined) return Effect.void;
+              return Effect.all(
+                [
+                  Option.isSome(mcpGateway)
+                    ? mcpGateway.value.revokeCredential(credential)
+                    : Effect.void,
+                  Option.isSome(externalMcpHub)
+                    ? externalMcpHub.value.revokeCredential(credential)
+                    : Effect.void,
+                ],
+                { discard: true },
+              );
             };
             const detachResult = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);

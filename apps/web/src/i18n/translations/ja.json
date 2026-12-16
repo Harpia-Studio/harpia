@@ -1577,6 +1577,26 @@
       }
     ]
   ],
+  "bf194626746a1d31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used an MCP tool ", ["count"], " time"],
+        "other": ["Used MCP tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e98380b8ff5fc27d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use an MCP tool ", ["count"], " time"],
+        "other": ["Tried to use MCP tools ", ["count"], " times"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -7297,6 +7317,7 @@
   "99020a2649fd8ba8": "GitHub でスターを付けてお知らせください!",
   "0bd1b8f50cb4b363": "GitHub でスターを付ける",
   "a9c009ddc444e832": "閉じる",
+  "a28dff6e4d10f8e1": "Got it",
   "6df5a5badc04a75a": "このコンピューターは電源がオフです",
   "ae659281075cedc6": "コンピューターが接続されていません",
   "3ad17519c118edf8": "電源を入れ直すか、別のコンピューターを接続してください。",
@@ -21303,6 +21324,7 @@
   "4a1a459e284d0d3e": "タイトルは数語にしてください。主な話題を先頭にしてください。",
   "0c1ae8cab7b89b5c": "MCPs",
   "c5f83d20a9dc96d6": "MCP サーバーは環境全体に適用されます。変更するには「すべてのプロジェクト」を選択してください。",
+  "7baeba88b961ec4c": "Environment-wide setting. Select All projects to change it.",
   "969c6dfdfacd5f51": "対応が必要",
   "7acaee18e3a7470e": [["provider"], " でサインインが必要です"],
   "30a9a76e5bc07697": [["provider"], " で起動できませんでした"],
@@ -21345,6 +21367,11 @@
   "ac0e43322ffe0fa7": "表示するサーバーの取得元",
   "2839d37847ce6ccb": "Already in Harpia.",
   "a0cc397a7e77f56d": "Uses SSE, which Harpia doesn't support.",
+  "175d9cbc862010ad": "Couldn't update Harpia MCP Just-in-Time",
+  "e0708adf4e62e125": "Built-in Harpia MCP",
+  "d5fc22c2b30e5a50": "How Harpia MCP Just-in-Time works",
+  "5852d4dc39e03bd9": "Learn how Harpia MCP Just-in-Time works",
+  "34a6662944770653": "Harpia MCP Just-in-Time",
   "62f675cebd956a18": "オフ",
   "98ea42686a19883e": "Turned off in settings. Harpia still holds its sign-in.",
   "0462bb0803bc46c8": "ローカル",
@@ -21396,6 +21423,40 @@
   "d2ea390efbfb9eb3": "Added",
   "3b7f35692d960ae2": "非対応",
   "e388b3f09354bdd2": "Add",
+  "cd58f6abb3d7bfbf": "Built-in integrations that load only when an agent uses them.",
+  "2543655df54b5176": "Active",
+  "3387f30ac196a168": "Loads each tool only when your agent needs it.",
+  "579c9cbaf2c277b5": "Standard MCP",
+  "a468e27308755be8": "~15k to 40k tokens",
+  "320336e91466c3d9": "Loads every tool schema on turn one.",
+  "4cd72ad58bda98a9": "~1.5k tokens",
+  "45dcd675e8a149eb": "Loads only the schemas your agent asks for.",
+  "c7ea9f2de09ae99b": "How it works",
+  "6fffca093bd94f11": "Harpia indexes your built-in and external MCP servers together.",
+  "67957b84e2c26964": "When an agent needs a tool, it searches and pulls just that schema.",
+  "0ef2a99732566733": "Calls run per thread with pooled stdio servers and automatic OAuth refresh.",
+  "cf16e09813afc5ef": "Agent support",
+  "8eecf5d4419ca025": "Built-in + External",
+  "a72df87c7c621d12": "Antigravity, Cursor, OpenCode, Kiro, Muse, fx, and ACP agents.",
+  "5b13ac33d8e37506": "Native on-demand",
+  "a1d519c9c674ec78": "Native MCP",
+  "9c9b5623e1f5d7be": "Claude Code, Codex, and Pi already load tools on demand natively, keeping per-tool approvals.",
+  "5854dfa2aa3cfb5c": "Loads MCP tools only when an agent asks for them, keeping up to 90% more context free.",
+  "afdab7ce7b5307cf": "Included native integrations",
+  "a0482d6b86b07cee": "Linear",
+  "a6e23a6f540628c5": "28 native tools for issues, comments, projects, cycles, and thread links. No external Linear MCP required.",
+  "c86cbdf8889a91b9": "Configure",
+  "34acbf19a185065c": "GitHub, GitLab & Azure DevOps",
+  "bdba2ccd5a56197c": "Native pull request, CI log, review, and issue tools loaded on demand.",
+  "73a1f741dd79bf77": "Harpia Collab",
+  "b9b8f8529e1f0c22": "Publish UI Studio and database diagram revisions for team review.",
+  "b8895c0b32b682be": "Browser, Devices & Studio",
+  "06c94f4cd95f793f": "Built-in browser automation, iOS/Android simulators, HTML previews, and diagrams.",
+  "e69e34d4f44d4136": "組み込み",
+  "5891faa70e2a86d9": "Built-in available",
+  "ea3419926bc450de": "Harpia includes native Linear tools on demand. No external MCP needed.",
+  "790be769187e86b4": "Harpia includes native GitHub pull request and CI tools on demand.",
+  "0242cc5c1c90b35e": "Configure built-in",
   "885c3f0f158e54e3": "システムの等幅フォント",
   "fcb3d30a4941a9ff": "インターフェイスのフォントをデフォルトにリセット",
   "cd06083d34011f56": "コードブロックとターミナル以外のすべて。",
@@ -21591,7 +21652,6 @@
   "1119a2b45988a069": "この Mac",
   "625f25278bc683ba": "選択した環境 (利用不可)",
   "c613b9c5d54f3c91": "マイクを更新",
-  "e69e34d4f44d4136": "組み込み",
   "cddc988a3dec56bf": "ベースブランチが追跡しているリモートブランチの最新コミットを使用します (名前が異なる場合も含む)。それ以外の場合は origin 上の同名ブランチを使用します。そのリモートブランチがない場合はローカルブランチを使用します。",
   "16c4d5f3c37666d0": "「新しいワークツリーをリモートから開始」をデフォルトにリセット",
   "d013fecdabd3c75f": "デフォルトで新しいワークツリーをリモートから開始",
@@ -21921,6 +21981,7 @@
   "4789486105d5b4aa": "モデル API APIキー OpenAI OpenRouter Anthropic Ollama LM Studio カスタム エンドポイント ベース URL スレッドタイトル コミットメッセージ model api",
   "ba742ef27be1950e": "ヘルスチェックの間隔",
   "17705d2a5c2f4986": "更新 可用性 バージョン 認証状態 モデル バックグラウンド プローブ 秒 オフ refresh",
+  "1fd0ebf843e48982": "built-in harpia mcp just-in-time jit on-time on-demand progressive tool disclosure dynamic tool_search tool_call token context external mcp hub linear github collab browser studio",
   "8ff585c02a307f50": "mcps tools mcp server status health check probe test json import paste add edit remove enable disable sign in sign out oauth gateway connector token revoke",
   "152ac21fae301582": "インポート 取り込み mcp サーバー claude codex grok cursor kiro antigravity 設定",
   "c99a80ac41376647": "plugins skills github plugin repositories marketplace install sync update enable disable",
@@ -24168,6 +24229,5 @@
   "b878f50f785f2fc6": "Step 1: API key (send heartbeats)",
   "5a7d5f45bd3d84e5": "Step 2: Personal OAuth token (show today's hours)",
   "cb45f70242643982": "Get OAuth token",
-  "d95c0ec500affcbd": "Hide",
-  "c86cbdf8889a91b9": "Configure"
+  "d95c0ec500affcbd": "Hide"
 }

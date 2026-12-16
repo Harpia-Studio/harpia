@@ -57,6 +57,7 @@ import {
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import * as ExternalMcpHub from "./ExternalMcpHub.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -1841,6 +1842,7 @@ const isMcpInternalError = Schema.is(McpSchema.InternalError);
  */
 const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* () {
   const server = yield* McpServer.McpServer;
+  const externalHub = yield* Effect.serviceOption(ExternalMcpHub.ExternalMcpHub);
   const annotations = Context.make(
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
@@ -1849,7 +1851,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
     tool: new McpSchema.Tool({
       name: McpToolExposure.TOOL_CALL,
       description:
-        "Invoke any Harpia MCP tool by exact name (find schemas with tool_search first).",
+        "Invoke any Harpia built-in or external MCP hub tool by exact name (find schemas with tool_search first).",
       inputSchema: {
         type: "object",
         properties: {
@@ -1939,6 +1941,36 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
                 },
               }
             : requestContext;
+        if (ExternalMcpHub.isExternalToolName(name)) {
+          if (invocation.toolExposure !== "deferred-proxy") {
+            return Effect.fail(
+              new McpSchema.InvalidParams({
+                message: `External MCP tool '${name}' requires deferred-proxy mode.`,
+              }),
+            );
+          }
+          if (argsInvalid) {
+            return Effect.succeed(
+              new McpSchema.CallToolResult({
+                isError: true,
+                content: [{ type: "text", text: "arguments must be a JSON object." }],
+              }),
+            );
+          }
+          if (Option.isNone(externalHub)) {
+            return Effect.fail(
+              new McpSchema.InvalidParams({
+                message: `External MCP tool '${name}' is unavailable on this server.`,
+              }),
+            );
+          }
+          return externalHub.value.callTool(
+            invocation.thread.threadId,
+            invocation.thread.providerSessionId,
+            name,
+            parsedArgs ?? {},
+          );
+        }
         if (argsInvalid) {
           const entry = server.tools.find(
             (candidate) =>

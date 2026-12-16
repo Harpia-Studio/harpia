@@ -4335,7 +4335,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         appThreadId === null
           ? undefined
           : (yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools;
-      const servers = tools?.servers ?? [];
+      const servers = !connection.external && tools?.hubProxied ? [] : (tools?.servers ?? []);
       const prefix =
         appThreadId === null || servers.length === 0
           ? undefined
@@ -4720,7 +4720,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       // Unlike T3's own endpoint, the user's servers do not depend on reaching
       // T3, so an external OpenCode server gets them too.
-      const servers = mcpSession?.tools?.servers ?? [];
+      const servers =
+        !connection.external && mcpSession?.tools?.hubProxied
+          ? []
+          : (mcpSession?.tools?.servers ?? []);
       if (servers.length === 0 && state.userMcp.length === 0) return;
       const prefix = yield* userMcpPrefixFor(threadId);
       const wanted = new Set(servers.map((server) => `${prefix}-${server.name}`));

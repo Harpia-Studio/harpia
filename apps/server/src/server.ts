@@ -124,6 +124,7 @@ import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
+import * as ExternalMcpHub from "./mcp/ExternalMcpHub.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpHealthCheck from "./mcp/McpHealthCheck.ts";
@@ -1489,9 +1490,12 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(McpHealthCheck.layer),
       Layer.provideMerge(PluginsService.layer),
       Layer.provideMerge(layerRuntimeServices),
-      // One gateway for the sessions that route through it and the /mcp/up route that serves them.
+      // One gateway & external hub for sessions that route through them and the /mcp + /mcp/up routes.
       Layer.provideMerge(
-        McpGateway.layer.pipe(
+        Layer.merge(
+          McpGateway.layer,
+          ExternalMcpHub.layer.pipe(Layer.provide(layerServerSettings)),
+        ).pipe(
           Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
         ),
       ),

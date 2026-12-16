@@ -101,7 +101,8 @@ export type T3McpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
-  | "send-to-user";
+  | "send-to-user"
+  | "external-tool";
 
 export interface T3McpToolDefinition {
   readonly displayName: string;
@@ -765,11 +766,66 @@ const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefin
     })[action],
 };
 
+/** Parses an external hub tool target (`ext:<server>/<tool>` or legacy `ext__<server>__<tool>`). */
+export function parseExternalMcpToolTarget(
+  rawTarget: string | null | undefined,
+): { readonly server: string; readonly tool: string } | null {
+  if (typeof rawTarget !== "string") return null;
+  const trimmed = rawTarget.trim();
+  if (trimmed.startsWith("ext:")) {
+    const rest = trimmed.slice(4);
+    const slash = rest.indexOf("/");
+    if (slash > 0 && slash < rest.length - 1) {
+      return { server: rest.slice(0, slash), tool: rest.slice(slash + 1) };
+    }
+    return null;
+  }
+  const legacy = /^ext__(?<server>.+?)__(?<tool>.+)$/.exec(trimmed);
+  if (legacy?.groups?.server && legacy.groups.tool) {
+    return { server: legacy.groups.server, tool: legacy.groups.tool };
+  }
+  return null;
+}
+
+/** Extracts an external hub tool call from a `tool_call` invocation, if present. */
+export function unwrapExternalMcpToolCall(
+  toolName: string | null | undefined,
+  input?: unknown,
+): {
+  readonly targetName: string;
+  readonly server: string;
+  readonly tool: string;
+  readonly input: unknown;
+} | null {
+  const name = toolName == null ? null : resolveT3McpToolId(toolName);
+  if (name !== "tool_call") return null;
+  const outer = asSummaryInput(input);
+  const fields =
+    outer !== undefined && asSummaryInput(outer.args) !== undefined
+      ? asSummaryInput(outer.args)
+      : outer;
+  if (typeof fields?.name !== "string") return null;
+  const rawTarget = fields.name.trim();
+  const parsed = parseExternalMcpToolTarget(rawTarget);
+  if (parsed === null) return null;
+  return {
+    targetName: rawTarget,
+    server: parsed.server,
+    tool: parsed.tool,
+    input: asSummaryInput(fields.arguments) ?? {},
+  };
+}
+
 /** Pass the call's input so an action tool resolves to the labels and summary of its action. */
 export function resolveT3McpToolDefinition(
   toolName: string | null | undefined,
   input?: unknown,
 ): T3McpToolDefinition | null {
+  const externalCall = unwrapExternalMcpToolCall(toolName, input);
+  if (externalCall !== null) {
+    const detail = `${externalCall.server} / ${externalCall.tool}`;
+    return tool(["Run", "Running", "Ran", detail], "external-tool", "harpia", detail);
+  }
   const unwrapped = unwrapT3McpToolCall(toolName, input);
   const name = unwrapped.toolName;
   if (name === null || !Object.hasOwn(T3_MCP_TOOLS, name)) return null;
