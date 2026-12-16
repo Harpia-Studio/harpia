@@ -4299,6 +4299,7 @@
   "12ebc88b678d7a97": "Zgłoszeń tego hosta nie można jeszcze przeglądać.",
   "bee6095ec0820dd2": "Nie połączono. Dodaj swój osobisty klucz API, aby wyświetlić jego zgłoszenia.",
   "6c9e9697e0097edd": "Nie połączono. Dodaj swój token API, aby wyświetlić jego zgłoszenia.",
+  "f6e8c8c6034681ac": "Niepołączono. Dodaj swój osobisty token dostępu, aby wyświetlić zgłoszenia.",
   "15054a99a0bf2e22": "Zapisane poświadczenie zostało odrzucone.",
   "d1b3f4aa69283c36": [
     "Połączono jako ",
@@ -4309,6 +4310,11 @@
     "Połączono jako ",
     ["account"],
     " · brak powiązanych projektów. Powiąż jeden z projektem Jira, aby wyświetlić jego zgłoszenia."
+  ],
+  "47898535486d016e": [
+    "Połączono jako ",
+    ["account"],
+    " · brak powiązanych projektów. Powiąż jeden z projektem GitHub Projects, aby wyświetlić jego zgłoszenia."
   ],
   "38eeb45ad3f80152": [
     [
@@ -19881,6 +19887,7 @@
   "a7c420e54506ca34": "Trackery zgłoszeń",
   "6098c24bf1ab71d1": "Nie udało się wczytać trackerów zgłoszeń",
   "ecd62995871ae604": "Paste Linear API key (lin_api_…)",
+  "b60ed5f92ec9946f": "Wklej osobisty token dostępu GitHub (ghp_… lub github_pat_…)",
   "bf9ccce7278b11b7": ["Paste ", ["label"], "…"],
   "066d632afcce324d": "Hide key",
   "79e6794ce83503ea": "Show key",
@@ -24488,7 +24495,7 @@
   "c20dc0afc7217fec": "automatyczny pull domyślna gałąź bieżący checkout fast forward upstream",
   "28245cf117e2dba3": "Domyślna metoda scalania",
   "05687ad16a38bd2d": "pull request scalenie squash rebase ostatnio wybrane",
-  "8741aa00df2aae1a": "linear jira zgłoszenia tracker zespół klucz api połącz powiąż projekt",
+  "b182369ff3785252": "linear jira github projects kanban zgłoszenia tracker zespół klucz api połącz powiąż projekt",
   "c3b53d05717c10dd": "Kontrola wersji",
   "21eb8942d936fa12": "Interwał git fetch",
   "ae890328c0aa7f00": "automatyczne zdalne gałąź odświeżanie w tle poświadczenia bezpieczeństwo klucze sekundy wyłączone",

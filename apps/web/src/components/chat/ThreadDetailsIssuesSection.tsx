@@ -172,6 +172,24 @@ function parsePastedIssueUrl(raw: string): {
       };
     }
   }
+  if (parsed.hostname === "github.com" || parsed.hostname === "www.github.com") {
+    const projectMatch =
+      /^\/(orgs|users)\/([^/]+)\/projects\/([1-9]\d*)(?:\/views\/[1-9]\d*)?\/?$/i.exec(
+        parsed.pathname,
+      );
+    const itemId = parsed.searchParams.get("itemId")?.trim();
+    if (projectMatch && itemId) {
+      const scope = `${projectMatch[1]!.toLowerCase()}/${projectMatch[2]!}/projects/${projectMatch[3]!}`;
+      return {
+        tracker: IssueTrackerKind.make("github-projects"),
+        host: "projects.github.com",
+        scope,
+        key: itemId,
+        displayKey: itemId,
+        url: trimmed,
+      };
+    }
+  }
   const ghMatch = /^\/([^/]+\/[^/]+)\/issues\/(\d+)\/?$/.exec(parsed.pathname);
   if (ghMatch && (parsed.hostname === "github.com" || parsed.hostname.endsWith(".github.com"))) {
     return {

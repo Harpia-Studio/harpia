@@ -127,6 +127,7 @@ export function issueTrackerSummary(
       [
         msg("Not connected. Add your personal API key to list its issues."),
         msg("Not connected. Add your API token to list its issues."),
+        msg("Not connected. Add your personal access token to list its issues."),
       ],
       resolve,
     );
@@ -142,6 +143,7 @@ export function issueTrackerSummary(
         [
           msg`Connected as ${{ account: tracker.account }} · no projects linked yet. Link one to a Linear team to list its issues.`,
           msg`Connected as ${{ account: tracker.account }} · no projects linked yet. Link one to a Jira project to list its issues.`,
+          msg`Connected as ${{ account: tracker.account }} · no projects linked yet. Link one to a GitHub Projects project to list its issues.`,
         ],
         resolve,
       )

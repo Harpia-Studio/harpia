@@ -52,7 +52,9 @@ export function TaskCreateModal({
   const resolve = useMessages();
   const defaultScopeIdx = Math.max(
     0,
-    scopes.findIndex((item) => item.scope.tracker === "linear"),
+    scopes.findIndex(
+      (item) => item.scope.tracker === "linear" || item.scope.tracker === "github-projects",
+    ),
   );
   const [scopeIndex, setScopeIndex] = useState(defaultScopeIdx);
   const [title, setTitle] = useState("");

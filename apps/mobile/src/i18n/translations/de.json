@@ -8498,6 +8498,7 @@
   "12ebc88b678d7a97": "Issues dieses Hosts können noch nicht angezeigt werden.",
   "bee6095ec0820dd2": "Nicht verbunden. Füge deinen persönlichen API-Schlüssel hinzu, um die Issues aufzulisten.",
   "6c9e9697e0097edd": "Nicht verbunden. Füge dein API-Token hinzu, um die Issues aufzulisten.",
+  "f6e8c8c6034681ac": "Nicht verbunden. Füge dein persönliches Zugriffstoken hinzu, um die Issues aufzulisten.",
   "15054a99a0bf2e22": "Die gespeicherten Anmeldedaten wurden abgelehnt.",
   "d1b3f4aa69283c36": [
     "Verbunden als ",
@@ -8508,6 +8509,11 @@
     "Verbunden als ",
     ["account"],
     " · noch keine Projekte verknüpft. Verknüpfe eines mit einem Jira-Projekt, um seine Issues aufzulisten."
+  ],
+  "47898535486d016e": [
+    "Verbunden als ",
+    ["account"],
+    " · noch keine Projekte verknüpft. Verknüpfe eines mit einem GitHub-Projects-Projekt, um seine Issues aufzulisten."
   ],
   "38eeb45ad3f80152": [
     [

@@ -31,7 +31,9 @@ export function TaskBoardQuickAdd({
   const [submitting, setSubmitting] = useState(false);
   const defaultIndex = Math.max(
     0,
-    scopes.findIndex((item) => item.scope.tracker === "linear"),
+    scopes.findIndex(
+      (item) => item.scope.tracker === "linear" || item.scope.tracker === "github-projects",
+    ),
   );
   const [selectedIndex, setSelectedIndex] = useState(defaultIndex);
   const chosen = scopes[selectedIndex] ?? scopes[0];

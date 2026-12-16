@@ -8472,6 +8472,7 @@
   "12ebc88b678d7a97": "Ainda não é possível navegar pelas issues deste host.",
   "bee6095ec0820dd2": "Não conectado. Adicione sua chave de API pessoal para listar as issues.",
   "6c9e9697e0097edd": "Não conectado. Adicione seu token de API para listar as issues.",
+  "f6e8c8c6034681ac": "Não conectado. Adicione seu token de acesso pessoal para listar as issues.",
   "15054a99a0bf2e22": "A credencial salva foi recusada.",
   "d1b3f4aa69283c36": [
     "Conectado como ",
@@ -8482,6 +8483,11 @@
     "Conectado como ",
     ["account"],
     " · nenhum projeto vinculado ainda. Vincule um a um projeto do Jira para listar as issues dele."
+  ],
+  "47898535486d016e": [
+    "Conectado como ",
+    ["account"],
+    " · nenhum projeto vinculado ainda. Vincule um a um projeto do GitHub Projects para listar as issues dele."
   ],
   "38eeb45ad3f80152": [
     [
