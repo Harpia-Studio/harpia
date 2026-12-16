@@ -3987,7 +3987,7 @@ const make = Effect.gen(function* () {
       const projectThreads = yield* threadManagement
         .listProjectThreads({
           projectId: projectId ?? undefined,
-          includeSubagents: input.includeSubagents !== false,
+          includeSubagents: input.includeSubagents === true,
         })
         .pipe(Effect.mapError(listFailure));
       const nowMs = yield* Clock.currentTimeMillis;
