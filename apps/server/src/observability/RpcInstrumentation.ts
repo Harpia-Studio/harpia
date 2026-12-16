@@ -375,6 +375,17 @@ const RPC_AGGREGATES = {
   [WS_METHODS.collabHostStart]: "collab",
   [WS_METHODS.collabHostStop]: "collab",
   [WS_METHODS.collabSubscribe]: "collab",
+  [WS_METHODS.emailStatus]: "email",
+  [WS_METHODS.emailConfigure]: "email",
+  [WS_METHODS.emailTest]: "email",
+  [WS_METHODS.emailDisconnect]: "email",
+  [WS_METHODS.hooksWorkflowsGetSnapshot]: "hooksWorkflows",
+  [WS_METHODS.hooksWorkflowsUpsertHook]: "hooksWorkflows",
+  [WS_METHODS.hooksWorkflowsDeleteHook]: "hooksWorkflows",
+  [WS_METHODS.hooksWorkflowsToggleAntigravityGroup]: "hooksWorkflows",
+  [WS_METHODS.hooksWorkflowsReadWorkflow]: "hooksWorkflows",
+  [WS_METHODS.hooksWorkflowsSaveWorkflow]: "hooksWorkflows",
+  [WS_METHODS.hooksWorkflowsDeleteWorkflow]: "hooksWorkflows",
   [WS_METHODS.studioContextualDb]: "studio",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 

@@ -292,6 +292,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.collabGetThread]: AuthOrchestrationReadScope,
   [WS_METHODS.collabHostStatus]: AuthProvidersManageScope,
   [WS_METHODS.collabSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.emailStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.hooksWorkflowsGetSnapshot]: AuthProvidersManageScope,
+  [WS_METHODS.hooksWorkflowsReadWorkflow]: AuthProvidersManageScope,
   [WS_METHODS.studioContextualDb]: AuthOrchestrationReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 

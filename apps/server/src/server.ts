@@ -156,7 +156,9 @@ import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectPolicyService from "./policy/ProjectPolicyService.ts";
 import * as GlobalRulesService from "./rules/GlobalRulesService.ts";
+import * as HooksWorkflowsService from "./hooks/HooksWorkflowsService.ts";
 import * as CollabClientService from "./collab/CollabClientService.ts";
+import * as EmailService from "./email/EmailService.ts";
 import * as CollabHostService from "./collab/CollabHostService.ts";
 import * as AiMemoryService from "./memory/AiMemoryService.ts";
 import * as WakaTimeActivityWorker from "./wakatime/WakaTimeActivityWorker.ts";
@@ -993,10 +995,12 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // Layers memoize by reference, so this is the same policy the settings layer reads.
   Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(ManagedPolicy.layer))),
   Layer.provideMerge(GlobalRulesService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+  Layer.provideMerge(HooksWorkflowsService.layer),
   Layer.provideMerge(AiMemoryService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(
-    Layer.merge(
+    Layer.mergeAll(
       CollabClientService.CollabClientServiceLive.pipe(Layer.provide(ServerSecretStore.layer)),
+      EmailService.layer.pipe(Layer.provide(ServerSecretStore.layer)),
       CollabHostService.CollabHostService.layer,
     ),
   ),

@@ -27,8 +27,10 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ProjectPolicyService from "./policy/ProjectPolicyService.ts";
 import * as GlobalRulesService from "./rules/GlobalRulesService.ts";
-import { CollabRpcError } from "@harpia/contracts";
+import { CollabRpcError, EmailRpcError, HooksWorkflowsError } from "@harpia/contracts";
+import * as HooksWorkflowsService from "./hooks/HooksWorkflowsService.ts";
 import * as CollabClientService from "./collab/CollabClientService.ts";
+import * as EmailService from "./email/EmailService.ts";
 import * as CollabHostService from "./collab/CollabHostService.ts";
 import * as AiMemoryService from "./memory/AiMemoryService.ts";
 import { buildContextualDbDiagram } from "./studio/ContextualDbService.ts";
@@ -1236,7 +1238,7 @@ type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
-const COLLAB_WS_RPC_PREFIXES = ["collab", "studio"] as const;
+const COLLAB_WS_RPC_PREFIXES = ["collab", "studio", "email", "hooksWorkflows"] as const;
 type CollabWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof COLLAB_WS_RPC_PREFIXES)[number]}.${string}` }
@@ -2243,6 +2245,9 @@ export const layerWsRpc = (
           ),
         );
       const globalRulesOption = yield* Effect.serviceOption(GlobalRulesService.GlobalRulesService);
+      const hooksWorkflowsOption = yield* Effect.serviceOption(
+        HooksWorkflowsService.HooksWorkflowsService,
+      );
       const requireGlobalRules = () =>
         Effect.fromOption(globalRulesOption).pipe(
           Effect.tapError((cause) =>
@@ -2257,6 +2262,19 @@ export const layerWsRpc = (
           ),
         );
       const aiMemoryOption = yield* Effect.serviceOption(AiMemoryService.AiMemoryService);
+      const requireHooksWorkflows = () =>
+        Effect.fromOption(hooksWorkflowsOption).pipe(
+          Effect.tapError((cause) =>
+            Effect.logDebug("HooksWorkflowsService is not provided", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new HooksWorkflowsError({
+                code: "storage_error",
+                detail: "Hooks & workflows service is not available on this server.",
+              }),
+          ),
+        );
       const requireAiMemory = () =>
         Effect.fromOption(aiMemoryOption).pipe(
           Effect.tapError((cause) => Effect.logDebug("AiMemoryService is not provided", { cause })),
@@ -2295,6 +2313,18 @@ export const layerWsRpc = (
         eff: Effect.Effect<A, E>,
       ): Effect.Effect<A, CollabRpcError> =>
         eff.pipe(Effect.mapError((err) => new CollabRpcError({ message: err.message })));
+      const emailOption = yield* Effect.serviceOption(EmailService.EmailService);
+      const requireEmail = () =>
+        Effect.fromOption(emailOption).pipe(
+          Effect.tapError((cause) => Effect.logDebug("EmailService is not provided", { cause })),
+          Effect.mapError(
+            () => new EmailRpcError({ message: "Email service is not available on this server." }),
+          ),
+        );
+      const mapEmailErr = <A, E extends { readonly message: string }>(
+        eff: Effect.Effect<A, E>,
+      ): Effect.Effect<A, EmailRpcError> =>
+        eff.pipe(Effect.mapError((err) => new EmailRpcError({ message: err.message })));
       const requireWakaTime = () =>
         Effect.fromOption(wakatimeOption).pipe(
           Effect.tapError((cause) => Effect.logDebug("WakaTimeService is not provided", { cause })),
@@ -5110,6 +5140,28 @@ export const layerWsRpc = (
           Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.connect(input))),
         [WS_METHODS.collabDisconnect]: () =>
           Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.disconnect())),
+        [WS_METHODS.emailStatus]: () =>
+          Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.status())),
+        [WS_METHODS.emailConfigure]: (input) =>
+          Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.configure(input))),
+        [WS_METHODS.emailTest]: (input) =>
+          Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.test(input))),
+        [WS_METHODS.emailDisconnect]: () =>
+          Effect.flatMap(requireEmail(), (s) => mapEmailErr(s.disconnect())),
+        [WS_METHODS.hooksWorkflowsGetSnapshot]: () =>
+          Effect.flatMap(requireHooksWorkflows(), (s) => s.getSnapshot()),
+        [WS_METHODS.hooksWorkflowsUpsertHook]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (s) => s.upsertHook(input)),
+        [WS_METHODS.hooksWorkflowsDeleteHook]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (s) => s.deleteHook(input)),
+        [WS_METHODS.hooksWorkflowsToggleAntigravityGroup]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (s) => s.toggleAntigravityGroup(input)),
+        [WS_METHODS.hooksWorkflowsReadWorkflow]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (s) => s.readWorkflow(input)),
+        [WS_METHODS.hooksWorkflowsSaveWorkflow]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (s) => s.saveWorkflow(input)),
+        [WS_METHODS.hooksWorkflowsDeleteWorkflow]: (input) =>
+          Effect.flatMap(requireHooksWorkflows(), (s) => s.deleteWorkflow(input)),
         [WS_METHODS.collabListMembers]: () =>
           Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.listMembers())),
         [WS_METHODS.collabCreateInvite]: Effect.fn("Ws.collabCreateInvite")(function* (input) {
@@ -5265,9 +5317,13 @@ export const layer = Layer.unwrap(
       ProjectPolicyService.ProjectPolicyService,
     );
     const globalRulesOption = yield* Effect.serviceOption(GlobalRulesService.GlobalRulesService);
+    const hooksWorkflowsOption = yield* Effect.serviceOption(
+      HooksWorkflowsService.HooksWorkflowsService,
+    );
     const aiMemoryOption = yield* Effect.serviceOption(AiMemoryService.AiMemoryService);
     const wakatimeOption = yield* Effect.serviceOption(WakaTimeService.WakaTimeService);
     const collabOption = yield* Effect.serviceOption(CollabClientService.CollabClientService);
+    const emailOption = yield* Effect.serviceOption(EmailService.EmailService);
     const collabHostOption = yield* Effect.serviceOption(CollabHostService.CollabHostService);
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
@@ -5405,11 +5461,20 @@ export const layer = Layer.unwrap(
                   Option.isSome(aiMemoryOption)
                     ? Layer.succeed(AiMemoryService.AiMemoryService, aiMemoryOption.value)
                     : Layer.empty,
+                  Option.isSome(hooksWorkflowsOption)
+                    ? Layer.succeed(
+                        HooksWorkflowsService.HooksWorkflowsService,
+                        hooksWorkflowsOption.value,
+                      )
+                    : Layer.empty,
                   Option.isSome(wakatimeOption)
                     ? Layer.succeed(WakaTimeService.WakaTimeService, wakatimeOption.value)
                     : Layer.empty,
                   Option.isSome(collabOption)
                     ? Layer.succeed(CollabClientService.CollabClientService, collabOption.value)
+                    : Layer.empty,
+                  Option.isSome(emailOption)
+                    ? Layer.succeed(EmailService.EmailService, emailOption.value)
                     : Layer.empty,
                   Option.isSome(collabHostOption)
                     ? Layer.succeed(CollabHostService.CollabHostService, collabHostOption.value)

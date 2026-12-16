@@ -37,6 +37,7 @@ export type ToolCategory =
   | "device"
   | "studio"
   | "collab"
+  | "email"
   | "vault"
   | "orchestrator"
   | "files"
@@ -54,6 +55,7 @@ export const BUILT_IN_TOOL_CATEGORIES: ReadonlySet<string> = new Set<ToolCategor
   "device",
   "studio",
   "collab",
+  "email",
   "vault",
   "orchestrator",
   "files",
@@ -165,6 +167,7 @@ export function categorizeTool(name: string): ToolCategory {
     return "studio";
   }
   if (name.startsWith("harpia_collab_")) return "collab";
+  if (name.startsWith("email_")) return "email";
   if (name.startsWith("harpia_vault_") || name === "request_secret") return "vault";
   if (
     name.startsWith("delegate_") ||
@@ -186,6 +189,8 @@ export function categorizeTool(name: string): ToolCategory {
     name.startsWith("harpia_environment_") ||
     name.startsWith("harpia_theme_") ||
     name.startsWith("harpia_policy_") ||
+    name.startsWith("harpia_hooks_") ||
+    name.startsWith("harpia_agent_workflows_") ||
     name === "t3_feedback"
   ) {
     return "environment";
@@ -288,8 +293,25 @@ const SYNONYM_EXPANSIONS: Readonly<Record<string, ReadonlyArray<string>>> = {
   mockup: ["studio_ui_render"],
   chart: ["html_preview", "html_render"],
   graph: ["html_preview", "html_render"],
+  gmail: ["email"],
+  mail: ["email"],
+  inbox: ["email", "email_search_messages"],
+  mailbox: ["email", "email_list_mailboxes"],
+  draft: ["email_create_draft"],
+  rascunho: ["email_create_draft"],
+  rascunhos: ["email_create_draft"],
+  correio: ["email"],
+  imap: ["email"],
+  smtp: ["email"],
   subagent: ["delegate_task"],
   branch: ["worktree"],
+  hook: ["harpia_hooks_read", "harpia_hooks_update"],
+  hooks: ["harpia_hooks_read", "harpia_hooks_update"],
+  lifecycle: ["harpia_hooks_read", "harpia_hooks_update"],
+  pretooluse: ["harpia_hooks_read", "harpia_hooks_update"],
+  posttooluse: ["harpia_hooks_read", "harpia_hooks_update"],
+  workflow: ["harpia_agent_workflows_read", "harpia_agent_workflows_update"],
+  workflows: ["harpia_agent_workflows_read", "harpia_agent_workflows_update"],
 };
 
 function foldAscii(text: string): string {

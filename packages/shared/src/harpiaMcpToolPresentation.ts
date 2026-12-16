@@ -69,6 +69,10 @@ export type T3McpToolSummaryAction =
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
+  | "hooks-read"
+  | "hooks-update"
+  | "workflows-read"
+  | "workflows-update"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -584,6 +588,16 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
   ),
+  harpia_hooks_read: tool(["Read", "Reading", "Read", "agent hooks"], "hooks-read"),
+  harpia_hooks_update: tool(["Update", "Updating", "Updated", "agent hooks"], "hooks-update"),
+  harpia_agent_workflows_read: tool(
+    ["Read", "Reading", "Read", "agent workflows"],
+    "workflows-read",
+  ),
+  harpia_agent_workflows_update: tool(
+    ["Update", "Updating", "Updated", "an agent workflow"],
+    "workflows-update",
+  ),
   harpia_thread_launch: tool(
     ["Launch", "Launching", "Launched", "a project thread"],
     "thread-create",
@@ -630,6 +644,12 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "html-render",
   ),
   harpia_collab_get_feedback: tool(["Read", "Reading", "Read", "Collab feedback"], "thread-read"),
+  email_get_account: tool(["Check", "Checking", "Checked", "email account"], "capabilities"),
+  email_list_mailboxes: tool(["List", "Listing", "Listed", "email mailboxes"], "thread-list"),
+  email_search_messages: tool(["Search", "Searching", "Searched", "emails"], "thread-list"),
+  email_read_message: tool(["Read", "Reading", "Read", "an email"], "thread-read"),
+  email_create_draft: tool(["Draft", "Drafting", "Drafted", "an email"], "send-to-user"),
+  email_send_message: tool(["Send", "Sending", "Sent", "an email"], "send-to-user"),
   harpia_thread_force_stop: tool(
     ["Force stop", "Force stopping", "Force stopped", "a thread"],
     "thread-interrupt",
