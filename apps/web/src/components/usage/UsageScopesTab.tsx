@@ -2,10 +2,23 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@harpia/client-runtime/environment";
 import { thrownErrorMessage } from "@harpia/client-runtime/errors";
 import { squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
-import type { EnvironmentId, TelemetryScopeSummary } from "@harpia/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  TelemetryScopeSummary,
+} from "@harpia/contracts";
 import { formatCount } from "@harpia/shared/usageFormat";
+import { Atom } from "effect/reactivity";
 import { T, useGT, useLocale, useMessages } from "gt-react";
-import { AlertCircleIcon, BotIcon, DownloadIcon, LockIcon } from "lucide-react";
+import {
+  AlertCircleIcon,
+  BotIcon,
+  DownloadIcon,
+  FolderIcon,
+  LockIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import { useImperativeHandle, useState, type Ref } from "react";
 
 import { resolveAssetUrl } from "../../assets/assetUrls";
@@ -23,15 +36,29 @@ import {
   useTelemetryOverrides,
   useTelemetryScopeReport,
 } from "../../state/telemetry";
+import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import { TelemetryUnsupportedBanner, telemetryStatusVariant } from "./UsageActionsTab";
+import {
+  buildDefaultScopeName,
+  buildProjectNameMap,
+  buildTelemetrySessionList,
+  formatCompactRelativeTime,
+} from "./usageSessions.logic";
+
+const EMPTY_THREADS_ATOM = Atom.make<readonly OrchestrationV2ThreadShell[]>([]).pipe(
+  Atom.withLabel("web-telemetry:scopes-empty-threads"),
+);
+
+type ScopeSelectionMode = "all" | "active" | "project" | "pick";
 
 export function UsageScopesTab({
   environmentId,
@@ -52,37 +79,52 @@ export function UsageScopesTab({
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
   const handleNewThread = useNewThreadHandler();
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
+  const threads = useAtomValue(
+    environmentId !== null
+      ? environmentThreadShells.environmentThreadsAtom(environmentId)
+      : EMPTY_THREADS_ATOM,
+  );
 
   const [selectedScopeId, setSelectedScopeId] = useState<string | null>(null);
+  const [selectionMode, setSelectionMode] = useState<ScopeSelectionMode>("all");
+  const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [pickedSessionIds, setPickedSessionIds] = useState<readonly string[]>([]);
+  const [sessionSearchQuery, setSessionSearchQuery] = useState("");
   const [nameInput, setNameInput] = useState("");
   const [descriptionInput, setDescriptionInput] = useState("");
-  const [sessionFilterInput, setSessionFilterInput] = useState("");
   const [collectOutcomes, setCollectOutcomes] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isLaunchingAnalyst, setIsLaunchingAnalyst] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const scopes = scopesQuery.data?.scopes ?? [];
-  const activeScope: TelemetryScopeSummary | null =
-    scopes.find((scope) => scope.id === selectedScopeId) ?? scopes[0] ?? null;
+  const envProjects = allProjects.filter((project) => project.environmentId === environmentId);
+  const projectNames = buildProjectNameMap(allProjects, environmentId);
+  const allSessions = buildTelemetrySessionList(threads, projectNames, "");
+  const filteredSessions = buildTelemetrySessionList(threads, projectNames, sessionSearchQuery);
+  const effectiveProjectId = selectedProjectId || envProjects[0]?.id || "";
 
-  const scopeReport = useTelemetryScopeReport(
+  const scopes: readonly TelemetryScopeSummary[] = scopesQuery.data?.scopes ?? [];
+  const activeScope =
+    scopes.find((item) => item.id === selectedScopeId) ??
+    (selectedScopeId === null ? (scopes[0] ?? null) : null);
+
+  const reportQuery = useTelemetryScopeReport(
     environmentId,
-    activeScope !== null ? { nameOrId: activeScope.id } : null,
+    activeScope ? { nameOrId: activeScope.id } : null,
   );
 
   useImperativeHandle(refreshRef, () => ({
     refresh: () => {
       scopesQuery.refresh();
-      scopeReport.refresh();
+      reportQuery.refresh();
     },
   }));
 
   if (environmentId === null) {
     return (
       <p className="text-sm text-muted-foreground">
-        <T>Connect an environment to manage frozen telemetry scopes.</T>
+        <T>Connect an environment to save snapshots and run Harness Analyst.</T>
       </p>
     );
   }
@@ -91,41 +133,69 @@ export function UsageScopesTab({
     return <TelemetryUnsupportedBanner environmentLabel={environmentLabel} />;
   }
 
+  const resolveSelectedSessionIds = (): readonly string[] | undefined => {
+    if (selectionMode === "all") return undefined;
+    if (selectionMode === "active") {
+      return allSessions.active.map((item) => item.id);
+    }
+    if (selectionMode === "project") {
+      if (!effectiveProjectId) return [];
+      return allSessions.all
+        .filter((item) => item.projectId === effectiveProjectId)
+        .map((item) => item.id);
+    }
+    return pickedSessionIds;
+  };
+
+  const togglePickedSession = (id: string) => {
+    setPickedSessionIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
   const handleCreateScope = async (event: React.FormEvent) => {
     event.preventDefault();
-    const trimmedName = nameInput.trim();
-    if (!trimmedName) {
-      setFormError(gt`Scope name is required.`);
+    const resolvedSessionIds = resolveSelectedSessionIds();
+    if (selectionMode !== "all" && (!resolvedSessionIds || resolvedSessionIds.length === 0)) {
+      setFormError(gt`Select at least one session for this snapshot.`);
       return;
     }
+
+    const defaultPrefix =
+      selectionMode === "project" && effectiveProjectId
+        ? (projectNames.get(effectiveProjectId) ?? "project")
+        : selectionMode === "active"
+          ? "active"
+          : "snapshot";
+    const finalName = nameInput.trim() || buildDefaultScopeName(defaultPrefix);
+
     setFormError(null);
     setIsCreating(true);
-    const sessionIds = sessionFilterInput
-      .split(/[,\s]+/)
-      .map((value) => value.trim())
-      .filter((value) => value.length > 0);
     const result = await createScope({
       environmentId,
       input: {
-        name: trimmedName,
+        name: finalName,
         ...(descriptionInput.trim() ? { description: descriptionInput.trim() } : {}),
-        ...(sessionIds.length > 0 ? { sessionIds } : {}),
+        ...(resolvedSessionIds && resolvedSessionIds.length > 0
+          ? { sessionIds: resolvedSessionIds }
+          : {}),
         collectThreadOutcomes: collectOutcomes,
       },
     });
     setIsCreating(false);
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
-      setFormError(thrownErrorMessage(error, m) ?? gt`Could not create scope.`);
+      setFormError(thrownErrorMessage(error, m) ?? gt`Could not save snapshot.`);
       return;
     }
     setNameInput("");
     setDescriptionInput("");
-    setSessionFilterInput("");
+    setPickedSessionIds([]);
+    setSessionSearchQuery("");
     setSelectedScopeId(result.value.id);
     toastManager.add({
       type: "success",
-      title: gt`Scope "${{ name: result.value.name }}" frozen at sequence ${{ seq: result.value.throughSequence }}`,
+      title: gt`Snapshot "${{ name: result.value.name }}" saved`,
     });
   };
 
@@ -145,19 +215,12 @@ export function UsageScopesTab({
       });
       return;
     }
-    const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
-    const downloadUrl = httpBaseUrl
-      ? resolveAssetUrl(httpBaseUrl, result.value.relativeUrl)
-      : result.value.relativeUrl;
-    if (!downloadUrl) {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not export .atel file`,
-        description: gt`Reconnect to the environment and try again.`,
-      });
-      return;
+    const prepared = readPreparedConnection(environmentId);
+    const httpBaseUrl = prepared?.httpBaseUrl ?? window.location.origin;
+    const downloadUrl = resolveAssetUrl(result.value.relativeUrl, httpBaseUrl);
+    if (downloadUrl) {
+      downloadSignedAtelUrl(downloadUrl, result.value.filename);
     }
-    downloadSignedAtelUrl(downloadUrl, result.value.filename);
     toastManager.add({
       type: "success",
       title: gt`Exported ${{ filename: result.value.filename }}`,
@@ -170,12 +233,15 @@ export function UsageScopesTab({
     try {
       let targetScope = activeScope;
       if (targetScope === null) {
-        const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        const resolvedSessionIds = resolveSelectedSessionIds();
         const created = await createScope({
           environmentId,
           input: {
-            name: `harness-analysis-${stamp}`,
-            description: gt`Frozen automatically for Harness Analyst session.`,
+            name: buildDefaultScopeName("harness-analysis"),
+            description: gt`Saved automatically for Harness Analyst session.`,
+            ...(resolvedSessionIds && resolvedSessionIds.length > 0
+              ? { sessionIds: resolvedSessionIds }
+              : {}),
             collectThreadOutcomes: true,
           },
         });
@@ -183,8 +249,8 @@ export function UsageScopesTab({
           const error = squashAtomCommandFailure(created);
           toastManager.add({
             type: "error",
-            title: gt`Could not freeze scope for Harness Analyst`,
-            description: thrownErrorMessage(error, m) ?? gt`Scope creation failed.`,
+            title: gt`Could not prepare snapshot for Harness Analyst`,
+            description: thrownErrorMessage(error, m) ?? gt`Snapshot creation failed.`,
           });
           setIsLaunchingAnalyst(false);
           return;
@@ -240,284 +306,447 @@ export function UsageScopesTab({
     }
   };
 
+  const pickedSessionItems = pickedSessionIds
+    .map((id) => allSessions.all.find((item) => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => item !== undefined);
+
+  const selectionSummaryCount =
+    selectionMode === "all"
+      ? allSessions.all.length
+      : selectionMode === "active"
+        ? allSessions.active.length
+        : selectionMode === "project"
+          ? allSessions.all.filter((item) => item.projectId === effectiveProjectId).length
+          : pickedSessionIds.length;
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 p-4">
         <div className="flex flex-col gap-0.5">
           <h2 className="text-sm font-medium text-foreground">
-            <T>Immutable telemetry scopes</T>
+            <T>Telemetry snapshots</T>
           </h2>
           <p className="text-xs text-muted-foreground">
             <T>
-              Freeze a reproducible watermark over sessions and outcomes, export scrubbed .atel
-              archives, or launch a grounded Harness Analyst chat.
+              Save a snapshot of selected sessions to measure cost per PR or issue, export scrubbed
+              .atel archives, or launch an AI Harness Analyst.
             </T>
           </p>
         </div>
-
         <div className="flex flex-wrap items-center gap-2">
           <Button
+            type="button"
             size="sm"
             variant="outline"
             disabled={isExporting}
-            onClick={() => void handleExportAtel()}
+            onClick={handleExportAtel}
           >
             <DownloadIcon className="size-3.5" aria-hidden />
-            {isExporting ? <T>Exporting…</T> : <T>Export .atel</T>}
+            <T>Export .atel</T>
           </Button>
           <Button
+            type="button"
             size="sm"
-            variant="default"
             disabled={isLaunchingAnalyst}
-            onClick={() => void handleLaunchHarnessAnalyst()}
+            onClick={handleLaunchHarnessAnalyst}
           >
             <BotIcon className="size-3.5" aria-hidden />
-            {isLaunchingAnalyst ? <T>Launching…</T> : <T>Harness Analyst</T>}
+            <T>Harness Analyst</T>
           </Button>
         </div>
       </div>
 
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[22rem_minmax(0,1fr)]">
         <div className="flex flex-col gap-4">
           <form
-            onSubmit={(event) => void handleCreateScope(event)}
-            className="flex flex-col gap-3 rounded-xl border border-border/70 p-4"
+            onSubmit={handleCreateScope}
+            className="flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/15 p-3.5"
           >
-            <h3 className="text-xs font-medium text-foreground">
-              <T>Freeze new scope</T>
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">
+                <T>New snapshot</T>
+              </span>
+              <span className="text-2xs text-muted-foreground tabular-nums">
+                {gt`${{ count: selectionSummaryCount }} sessions`}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {(
+                [
+                  { value: "all", label: gt`All` },
+                  { value: "active", label: gt`Current` },
+                  { value: "project", label: gt`Project` },
+                  { value: "pick", label: gt`Pick` },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => {
+                    setSelectionMode(option.value);
+                    setFormError(null);
+                  }}
+                  className={cn(
+                    "rounded-md border px-2 py-1.5 text-xs font-medium transition-colors",
+                    selectionMode === option.value
+                      ? "border-primary/60 bg-primary/15 text-foreground"
+                      : "border-border/70 bg-background/50 text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+
+            {selectionMode === "project" ? (
+              envProjects.length > 0 ? (
+                <Select
+                  value={effectiveProjectId}
+                  onValueChange={(value) => {
+                    if (value) setSelectedProjectId(value);
+                  }}
+                >
+                  <SelectTrigger aria-label={gt`Project`} size="compact" className="w-full">
+                    <SelectValue>
+                      {projectNames.get(effectiveProjectId) ?? gt`Choose a project`}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="start">
+                    {envProjects.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>
+                        <span className="inline-flex items-center gap-1.5 text-xs">
+                          <FolderIcon className="size-3 text-muted-foreground" aria-hidden />
+                          {project.title}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              ) : (
+                <p className="text-2xs text-muted-foreground">
+                  <T>No projects available on this environment.</T>
+                </p>
+              )
+            ) : null}
+
+            {selectionMode === "pick" ? (
+              <div className="flex flex-col gap-2">
+                {pickedSessionItems.length > 0 ? (
+                  <div className="flex flex-wrap gap-1">
+                    {pickedSessionItems.map((item) => (
+                      <Badge key={item.id} variant="outline" size="sm" className="max-w-full">
+                        <span className="inline-flex min-w-0 items-center gap-1">
+                          <span className="truncate">{item.title}</span>
+                          <button
+                            type="button"
+                            onClick={() => togglePickedSession(item.id)}
+                            aria-label={gt`Remove ${{ title: item.title }}`}
+                            className="text-muted-foreground hover:text-foreground"
+                          >
+                            <XIcon className="size-3" aria-hidden />
+                          </button>
+                        </span>
+                      </Badge>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div className="flex items-center gap-1.5">
+                  <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  <Input
+                    size="compact"
+                    value={sessionSearchQuery}
+                    onChange={(event) => setSessionSearchQuery(event.target.value)}
+                    placeholder={gt`Search sessions by title…`}
+                    aria-label={gt`Search sessions to include`}
+                  />
+                </div>
+
+                <div className="flex max-h-44 flex-col gap-1 overflow-y-auto rounded-lg border border-border/60 bg-background/40 p-1.5">
+                  {filteredSessions.all.length === 0 ? (
+                    <p className="px-2 py-3 text-center text-2xs text-muted-foreground">
+                      <T>No matching sessions.</T>
+                    </p>
+                  ) : (
+                    filteredSessions.all.slice(0, 30).map((item) => {
+                      const checked = pickedSessionIds.includes(item.id);
+                      const relative = formatCompactRelativeTime(item.lastActivityMs);
+                      return (
+                        <label
+                          key={item.id}
+                          className={cn(
+                            "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors",
+                            checked ? "bg-primary/10 text-foreground" : "hover:bg-muted/50",
+                          )}
+                        >
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={() => togglePickedSession(item.id)}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium">{item.title}</span>
+                            {item.projectName ? (
+                              <span className="block truncate text-2xs text-muted-foreground">
+                                {item.projectName}
+                              </span>
+                            ) : null}
+                          </span>
+                          {relative ? (
+                            <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                              {relative}
+                            </span>
+                          ) : null}
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            ) : null}
+
             <Input
               size="compact"
               value={nameInput}
               onChange={(event) => setNameInput(event.target.value)}
-              placeholder={gt`Scope name (e.g. sprint-14-baseline)`}
+              placeholder={gt`Snapshot name (optional, auto-named if empty)`}
               aria-label={gt`Scope name`}
             />
             <Input
               size="compact"
               value={descriptionInput}
               onChange={(event) => setDescriptionInput(event.target.value)}
-              placeholder={gt`Optional description`}
+              placeholder={gt`Optional note`}
               aria-label={gt`Scope description`}
-            />
-            <Input
-              size="compact"
-              font="mono"
-              value={sessionFilterInput}
-              onChange={(event) => setSessionFilterInput(event.target.value)}
-              placeholder={gt`Optional session IDs (comma-separated)`}
-              aria-label={gt`Session IDs filter`}
             />
             <label className="flex items-center gap-2 text-xs text-muted-foreground">
               <Checkbox
                 checked={collectOutcomes}
                 onCheckedChange={(checked) => setCollectOutcomes(checked === true)}
               />
-              <span>
-                <T>Collect thread PR and issue outcomes</T>
-              </span>
+              <T>Include linked PR and issue outcomes</T>
             </label>
-            {formError ? <p className="text-xs text-destructive">{formError}</p> : null}
+            {formError ? <p className="text-xs text-destructive-foreground">{formError}</p> : null}
             <Button type="submit" size="sm" variant="outline" disabled={isCreating}>
               <LockIcon className="size-3.5" aria-hidden />
-              {isCreating ? <T>Freezing…</T> : <T>Freeze scope</T>}
+              <T>Save snapshot</T>
             </Button>
           </form>
 
           <div className="flex flex-col gap-2">
-            <h3 className="text-xs font-medium text-muted-foreground">
-              <T>Saved scopes</T>
+            <h3 className="text-xs font-medium text-foreground">
+              <T>Saved snapshots</T>
             </h3>
-            {scopesQuery.status === "loading" ? (
-              <div className="flex flex-col gap-2">
-                <Skeleton className="h-14 w-full" />
-                <Skeleton className="h-14 w-full" />
-              </div>
+            {scopesQuery.status === "loading" && !scopesQuery.data ? (
+              <Skeleton className="h-28 w-full" />
             ) : scopesQuery.status === "error" ? (
               <Alert variant="error">
                 <AlertCircleIcon className="size-4" aria-hidden />
                 <AlertTitle>
-                  <T>Could not list scopes</T>
+                  <T>Could not load snapshots</T>
                 </AlertTitle>
                 <AlertDescription>{scopesQuery.error}</AlertDescription>
               </Alert>
             ) : scopes.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-border p-4 text-xs text-muted-foreground">
+              <p className="rounded-xl border border-dashed border-border/70 p-4 text-xs text-muted-foreground">
                 <T>
-                  No frozen scopes yet. Create one above or click Harness Analyst to freeze now.
+                  No snapshots saved yet. Click Save snapshot above or click Harness Analyst to
+                  analyze right away.
                 </T>
               </p>
             ) : (
-              <ul className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-1.5">
                 {scopes.map((scope) => {
-                  const selected = activeScope?.id === scope.id;
+                  const selected = scope.id === activeScope?.id;
                   return (
-                    <li key={scope.id}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedScopeId(scope.id)}
-                        className={cn(
-                          "flex w-full flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors",
-                          selected
-                            ? "border-foreground/30 bg-accent/60"
-                            : "border-border/60 hover:bg-muted/50",
-                        )}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs font-medium text-foreground">
-                            {scope.name}
-                          </span>
-                          <Badge variant="outline" size="sm">
-                            seq {scope.throughSequence}
-                          </Badge>
-                        </div>
-                        <div className="flex items-center justify-between gap-2 font-mono text-2xs text-muted-foreground">
-                          <span className="truncate">{scope.id}</span>
-                          <span>{scope.manifestSha256.slice(0, 8)}</span>
-                        </div>
-                      </button>
-                    </li>
+                    <button
+                      key={scope.id}
+                      type="button"
+                      onClick={() => setSelectedScopeId(scope.id)}
+                      className={cn(
+                        "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
+                        selected
+                          ? "border-primary/60 bg-primary/10"
+                          : "border-border/70 hover:bg-muted/40",
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-medium text-foreground">
+                          {scope.name}
+                        </span>
+                        <Badge variant="outline" size="sm">
+                          {gt`seq ≤ ${{ seq: scope.throughSequence }}`}
+                        </Badge>
+                      </div>
+                      {scope.description ? (
+                        <p className="line-clamp-2 text-2xs text-muted-foreground">
+                          {scope.description}
+                        </p>
+                      ) : null}
+                      <span className="text-2xs text-muted-foreground tabular-nums">
+                        {scope.sessionIds.length > 0
+                          ? gt`${{ sessions: scope.sessionIds.length }} sessions`
+                          : gt`All sessions`}
+                      </span>
+                    </button>
                   );
                 })}
-              </ul>
+              </div>
             )}
           </div>
         </div>
 
         <div className="flex min-w-0 flex-col gap-4">
-          {activeScope === null ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
-              <p>
-                <T>Select a frozen scope to view its cost-per-outcome report.</T>
-              </p>
+          {!activeScope ? (
+            <div className="flex flex-col gap-4 rounded-xl border border-dashed border-border/70 bg-muted/10 p-6">
+              <div className="flex flex-col gap-1">
+                <h3 className="text-sm font-medium text-foreground">
+                  <T>How telemetry snapshots work</T>
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  <T>
+                    A snapshot locks a fixed set of sessions at the current event sequence so
+                    follow-up reviews never contaminate the numbers.
+                  </T>
+                </p>
+              </div>
+              <ol className="flex flex-col gap-2.5 text-xs text-muted-foreground">
+                <li className="flex items-start gap-2.5">
+                  <Badge variant="outline" size="sm">
+                    1
+                  </Badge>
+                  <span>
+                    <T>
+                      Choose All, Current sessions, a Project, or Pick specific sessions by title on
+                      the left.
+                    </T>
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Badge variant="outline" size="sm">
+                    2
+                  </Badge>
+                  <span>
+                    <T>
+                      Click Save snapshot to compute exact cost per accepted PR or issue and inspect
+                      outcomes here.
+                    </T>
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Badge variant="outline" size="sm">
+                    3
+                  </Badge>
+                  <span>
+                    <T>
+                      Click Harness Analyst to open an AI chat pre-loaded with your snapshot to find
+                      repeated failures, slow tools, and candidate skills.
+                    </T>
+                  </span>
+                </li>
+              </ol>
             </div>
-          ) : scopeReport.status === "loading" ? (
+          ) : reportQuery.status === "loading" && !reportQuery.data ? (
             <div className="flex flex-col gap-3">
               <Skeleton className="h-24 w-full" />
               <Skeleton className="h-44 w-full" />
             </div>
-          ) : scopeReport.status === "error" ? (
+          ) : reportQuery.status === "error" ? (
             <Alert variant="error">
               <AlertCircleIcon className="size-4" aria-hidden />
               <AlertTitle>
-                <T>Could not load scope report</T>
+                <T>Could not load snapshot report</T>
               </AlertTitle>
-              <AlertDescription>{scopeReport.error}</AlertDescription>
+              <AlertDescription>{reportQuery.error}</AlertDescription>
             </Alert>
-          ) : scopeReport.data ? (
+          ) : reportQuery.data ? (
             <>
-              <div className="flex flex-col gap-3 rounded-xl border border-border/70 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-semibold text-foreground">
-                      {scopeReport.data.scope.name}
-                    </h3>
-                    {scopeReport.data.scope.description ? (
-                      <p className="text-xs text-muted-foreground">
-                        {scopeReport.data.scope.description}
-                      </p>
-                    ) : null}
-                  </div>
-                  <Badge variant="outline" size="sm">
-                    <code className="font-mono">
-                      {scopeReport.data.scope.manifestSha256.slice(0, 12)}
-                    </code>
-                  </Badge>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground">
+                    {reportQuery.data.scope.name}
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    {gt`Locked at sequence ${{ seq: reportQuery.data.scope.throughSequence }}`}
+                  </p>
                 </div>
-
-                <dl className="grid grid-cols-2 gap-4 pt-2 sm:grid-cols-4">
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-xs text-muted-foreground">
-                      <T>Cost per outcome</T>
-                    </dt>
-                    <dd className="text-lg font-semibold text-foreground tabular-nums">
-                      {formatTelemetryUsd(scopeReport.data.report.costPerAcceptedOutcomeUsd)}
-                    </dd>
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-xs text-muted-foreground">
-                      <T>Total scope cost</T>
-                    </dt>
-                    <dd className="text-lg font-semibold text-foreground tabular-nums">
-                      {formatTelemetryUsd(scopeReport.data.report.cost.totalUsd)}
-                    </dd>
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-xs text-muted-foreground">
-                      <T>Accepted outcomes</T>
-                    </dt>
-                    <dd className="text-lg font-semibold text-foreground tabular-nums">
-                      {formatCount(scopeReport.data.report.acceptedCount, locale)} /{" "}
-                      {formatCount(scopeReport.data.report.totalOutcomes, locale)}
-                    </dd>
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-xs text-muted-foreground">
-                      <T>Watermark</T>
-                    </dt>
-                    <dd className="font-mono text-lg font-semibold text-foreground tabular-nums">
-                      {scopeReport.data.scope.throughSequence}
-                    </dd>
-                  </div>
-                </dl>
+                <Badge variant="outline" size="sm">
+                  {gt`Catalog ${{ version: reportQuery.data.report.cost.pricingCatalogVersion }}`}
+                </Badge>
               </div>
 
-              <div className="flex flex-col gap-2">
-                <h3 className="text-sm font-medium text-foreground">
-                  <T>Outcomes</T>
-                </h3>
-                {scopeReport.data.report.outcomes.length === 0 ? (
+              <section className="grid grid-cols-2 gap-4 rounded-xl border border-border/70 bg-muted/20 p-4 sm:grid-cols-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-xs text-muted-foreground">
+                    <T>Total cost</T>
+                  </span>
+                  <span className="text-lg font-semibold text-foreground tabular-nums">
+                    {formatTelemetryUsd(reportQuery.data.report.cost.totalUsd)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-xs text-muted-foreground">
+                    <T>Cost per outcome</T>
+                  </span>
+                  <span className="text-lg font-semibold text-foreground tabular-nums">
+                    {formatTelemetryUsd(reportQuery.data.report.costPerAcceptedOutcomeUsd)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-xs text-muted-foreground">
+                    <T>Accepted outcomes</T>
+                  </span>
+                  <span className="text-lg font-semibold text-foreground tabular-nums">
+                    {formatCount(reportQuery.data.report.acceptedCount, locale)}/
+                    {formatCount(reportQuery.data.report.totalOutcomes, locale)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-xs text-muted-foreground">
+                    <T>Coverage</T>
+                  </span>
+                  <span className="text-lg font-semibold text-foreground tabular-nums">
+                    {reportQuery.data.report.cost.coverage.pricedCount}/
+                    {reportQuery.data.report.cost.coverage.totalRows}
+                  </span>
+                </div>
+              </section>
+
+              <section className="flex flex-col gap-2">
+                <h4 className="text-xs font-medium text-foreground">
+                  <T>Linked outcomes</T>
+                </h4>
+                {reportQuery.data.scope.outcomes.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    <T>No pull request, issue, or custom outcomes recorded in this scope.</T>
+                    <T>No pull requests or issues recorded in this snapshot.</T>
                   </p>
                 ) : (
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                        <th className="py-2 pr-3 pl-2 font-normal">
-                          <T>Kind</T>
-                        </th>
-                        <th className="py-2 pr-3 font-normal">
-                          <T>Status</T>
-                        </th>
-                        <th className="py-2 pr-3 font-normal">
-                          <T>Reference</T>
-                        </th>
-                        <th className="py-2 pr-2 font-normal">
-                          <T>Thread</T>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {scopeReport.data.report.outcomes.map((outcome) => (
-                        <tr key={outcome.outcomeId} className="border-b border-border/50">
-                          <td className="py-2 pr-3 pl-2 text-xs text-foreground">
+                  <div className="divide-y divide-border/60 rounded-xl border border-border/70">
+                    {reportQuery.data.scope.outcomes.map((outcome) => (
+                      <div
+                        key={outcome.outcomeId}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2">
+                          <Badge variant={telemetryStatusVariant(outcome.acceptedStatus)} size="sm">
+                            {outcome.acceptedStatus}
+                          </Badge>
+                          <Badge variant="outline" size="sm">
                             {outcome.outcomeKind}
-                          </td>
-                          <td className="py-2 pr-3">
-                            <Badge
-                              variant={telemetryStatusVariant(outcome.acceptedStatus)}
-                              size="sm"
-                            >
-                              {outcome.acceptedStatus}
-                            </Badge>
-                          </td>
-                          <td className="py-2 pr-3 font-mono text-xs text-foreground">
+                          </Badge>
+                          <span className="text-foreground">
                             {outcome.externalRef ?? outcome.outcomeId}
-                          </td>
-                          <td className="py-2 pr-2 font-mono text-xs text-muted-foreground">
-                            {outcome.threadId}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
-              </div>
+              </section>
             </>
           ) : null}
         </div>
-      </section>
+      </div>
     </div>
   );
 }

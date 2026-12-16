@@ -7,10 +7,11 @@ import type {
 import { formatCount, formatTokens } from "@harpia/shared/usageFormat";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useLocale } from "gt-react";
-import { AlertCircleIcon, ChevronRightIcon } from "lucide-react";
+import { AlertCircleIcon, ChevronRightIcon, FolderIcon, SearchIcon, XIcon } from "lucide-react";
 import { useImperativeHandle, useState, type Ref } from "react";
 
 import { cn } from "../../lib/utils";
+import { environmentProjects } from "../../state/projects";
 import {
   formatTelemetryDuration,
   formatTelemetryUsd,
@@ -21,19 +22,66 @@ import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
 import {
   TelemetryActionDetailSheet,
   TelemetryUnsupportedBanner,
   telemetryStatusVariant,
 } from "./UsageActionsTab";
+import {
+  buildProjectNameMap,
+  buildTelemetrySessionList,
+  formatCompactRelativeTime,
+  type TelemetrySessionListItem,
+} from "./usageSessions.logic";
 
 const EMPTY_THREADS_ATOM = Atom.make<readonly OrchestrationV2ThreadShell[]>([]).pipe(
   Atom.withLabel("web-telemetry:empty-threads"),
 );
 
 const TIMELINE_PAGE_LIMIT = 50;
+
+function SessionListRow({
+  item,
+  selected,
+  onSelect,
+}: {
+  readonly item: TelemetrySessionListItem;
+  readonly selected: boolean;
+  readonly onSelect: (id: string) => void;
+}) {
+  const relative = formatCompactRelativeTime(item.lastActivityMs);
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(item.id)}
+      className={cn(
+        "flex w-full flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors",
+        selected
+          ? "border-primary/50 bg-primary/10 text-foreground"
+          : "border-transparent hover:bg-muted/50 text-foreground/90",
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-xs font-medium">{item.title}</span>
+        {item.isRunning ? (
+          <span className="inline-flex shrink-0 items-center gap-1 text-2xs font-medium text-primary">
+            <span className="size-1.5 rounded-full bg-primary" aria-hidden />
+            <T>Working</T>
+          </span>
+        ) : relative ? (
+          <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">{relative}</span>
+        ) : null}
+      </div>
+      {item.projectName ? (
+        <span className="inline-flex items-center gap-1 truncate text-2xs text-muted-foreground">
+          <FolderIcon className="size-3 shrink-0 opacity-65" aria-hidden />
+          <span className="truncate">{item.projectName}</span>
+        </span>
+      ) : null}
+    </button>
+  );
+}
 
 export function UsageSessionsTab({
   environmentId,
@@ -53,14 +101,14 @@ export function UsageSessionsTab({
       ? environmentThreadShells.environmentThreadsAtom(environmentId)
       : EMPTY_THREADS_ATOM,
   );
+  const allProjects = useAtomValue(environmentProjects.projectsAtom);
+  const [searchQuery, setSearchQuery] = useState("");
   const [threadSelection, setThreadSelection] = useState<{
     readonly fromInitial: string | null;
     readonly selected: string;
-    readonly manual: string;
   }>({
     fromInitial: initialThreadId,
     selected: initialThreadId ?? "",
-    manual: initialThreadId ?? "",
   });
   const [pagination, setPagination] = useState<{
     readonly scopeKey: string;
@@ -73,16 +121,16 @@ export function UsageSessionsTab({
   });
   const [selectedActionId, setSelectedActionId] = useState<string | null>(null);
 
+  const projectNames = buildProjectNameMap(allProjects, environmentId);
+  const grouped = buildTelemetrySessionList(threads, projectNames, searchQuery);
+  const fullList = buildTelemetrySessionList(threads, projectNames, "");
+
   const selectedThreadId =
     threadSelection.fromInitial === initialThreadId
       ? threadSelection.selected
       : (initialThreadId ?? "");
-  const manualThreadId =
-    threadSelection.fromInitial === initialThreadId
-      ? threadSelection.manual
-      : (initialThreadId ?? "");
 
-  const effectiveThreadId = selectedThreadId || threads[0]?.id || "";
+  const effectiveThreadId = selectedThreadId || grouped.all[0]?.id || fullList.all[0]?.id || "";
   const scopeKey = `${environmentId ?? ""}|${effectiveThreadId}`;
   const afterSequence = pagination.scopeKey === scopeKey ? pagination.afterSequence : undefined;
   const accumulated = pagination.scopeKey === scopeKey ? pagination.accumulated : [];
@@ -132,7 +180,14 @@ export function UsageSessionsTab({
     return <TelemetryUnsupportedBanner environmentLabel={environmentLabel} />;
   }
 
-  const activeThread = threads.find((thread) => thread.id === effectiveThreadId);
+  const activeSession = fullList.all.find((item) => item.id === effectiveThreadId) ?? null;
+
+  const handleSelectSession = (threadId: string) => {
+    setThreadSelection({
+      fromInitial: initialThreadId,
+      selected: threadId,
+    });
+  };
 
   const handleLoadMore = () => {
     if (!timeline.data?.hasMore || timeline.data.nextAfterSequence === null) return;
@@ -144,311 +199,333 @@ export function UsageSessionsTab({
   };
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center gap-2">
-        {threads.length > 0 ? (
-          <Select
-            value={effectiveThreadId}
-            onValueChange={(value) => {
-              if (value) {
-                setThreadSelection({
-                  fromInitial: initialThreadId,
-                  selected: value,
-                  manual: value,
-                });
-              }
-            }}
-          >
-            <SelectTrigger aria-label={gt`Recent sessions`} size="compact" className="w-72">
-              <SelectValue>
-                {activeThread?.title || effectiveThreadId || gt`Pick a session`}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="start">
-              {threads.slice(0, 40).map((thread) => (
-                <SelectItem key={thread.id} value={thread.id}>
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-xs">{thread.title || thread.id}</span>
-                    <span className="truncate font-mono text-2xs text-muted-foreground">
-                      {thread.id}
-                    </span>
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        ) : null}
-
-        <form
-          className="flex min-w-60 flex-1 items-center gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const trimmed = manualThreadId.trim();
-            if (trimmed) {
-              setThreadSelection({
-                fromInitial: initialThreadId,
-                selected: trimmed,
-                manual: trimmed,
-              });
-            }
-          }}
-        >
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-[19rem_minmax(0,1fr)]">
+      <aside className="flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/15 p-3">
+        <div className="flex items-center gap-1.5">
+          <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           <Input
             size="compact"
-            font="mono"
-            value={manualThreadId}
-            onChange={(event) =>
-              setThreadSelection({
-                fromInitial: initialThreadId,
-                selected: selectedThreadId,
-                manual: event.target.value,
-              })
-            }
-            placeholder={gt`Enter thread / session ID…`}
-            aria-label={gt`Session ID`}
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder={gt`Search sessions by title…`}
+            aria-label={gt`Search sessions`}
           />
-          <Button type="submit" size="sm" variant="outline">
-            <T>Inspect</T>
-          </Button>
-        </form>
-      </div>
-
-      {!effectiveThreadId ? (
-        <p className="text-sm text-muted-foreground">
-          <T>Select a recent session or enter a thread ID to load its telemetry timeline.</T>
-        </p>
-      ) : timeline.status === "loading" && !timeline.data ? (
-        <div className="flex flex-col gap-3">
-          <Skeleton className="h-20 w-full" />
-          <Skeleton className="h-40 w-full" />
+          {searchQuery.length > 0 ? (
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              onClick={() => setSearchQuery("")}
+              aria-label={gt`Clear session search`}
+            >
+              <XIcon className="size-3.5" aria-hidden />
+            </Button>
+          ) : null}
         </div>
-      ) : timeline.status === "error" ? (
-        <Alert variant="error">
-          <AlertCircleIcon className="size-4" aria-hidden />
-          <AlertTitle>
-            <T>Could not load session timeline</T>
-          </AlertTitle>
-          <AlertDescription>{timeline.error}</AlertDescription>
-        </Alert>
-      ) : timeline.data ? (
-        <>
-          <section className="grid grid-cols-2 gap-4 rounded-xl border border-border/70 bg-muted/20 p-4 md:grid-cols-5">
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs text-muted-foreground">
-                <T>Session cost</T>
-              </span>
-              <span className="text-lg font-semibold text-foreground tabular-nums">
-                {formatTelemetryUsd(timeline.data.cost.totalUsd)}
-              </span>
-              <span className="font-mono text-2xs text-muted-foreground tabular-nums">
-                {timeline.data.cost.totalNanoUsd} nUSD
-              </span>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs text-muted-foreground">
-                <T>Actions</T>
-              </span>
-              <span className="text-lg font-semibold text-foreground tabular-nums">
-                {formatCount(timeline.data.summary.actionCount, locale)}
-              </span>
-              <span className="text-2xs text-muted-foreground tabular-nums">
-                {gt`${{ failed: formatCount(timeline.data.summary.failedActionCount, locale) }} failed`}
-              </span>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs text-muted-foreground">
-                <T>Total duration</T>
-              </span>
-              <span className="text-lg font-semibold text-foreground tabular-nums">
-                {formatTelemetryDuration(timeline.data.summary.totalDurationMs)}
-              </span>
-              <span className="text-2xs text-muted-foreground tabular-nums">
-                {gt`${{ tools: formatCount(timeline.data.summary.tools.length, locale) }} distinct tools`}
-              </span>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs text-muted-foreground">
-                <T>Tokens</T>
-              </span>
-              <span className="text-lg font-semibold text-foreground tabular-nums">
-                {formatTokens(
-                  timeline.data.cost.tokens.inputTokens +
-                    timeline.data.cost.tokens.cachedInputTokens +
-                    timeline.data.cost.tokens.cacheCreationTokens +
-                    timeline.data.cost.tokens.outputTokens +
-                    timeline.data.cost.tokens.reasoningTokens,
-                  locale,
-                )}
-              </span>
-              <span className="text-2xs text-muted-foreground tabular-nums">
-                {gt`${{ cached: formatTokens(timeline.data.cost.tokens.cachedInputTokens, locale) }} cached`}
-              </span>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs text-muted-foreground">
-                <T>Coverage</T>
-              </span>
-              <span className="text-lg font-semibold text-foreground tabular-nums">
-                {timeline.data.cost.coverage.pricedCount}/{timeline.data.cost.coverage.totalRows}
-              </span>
-              <span className="text-2xs text-muted-foreground">
-                {timeline.data.cost.pricingCatalogVersion}
-              </span>
-            </div>
-          </section>
 
-          {timeline.data.cost.assumptions.length > 0 || timeline.data.cost.issues.length > 0 ? (
-            <section className="grid gap-4 md:grid-cols-2">
-              {timeline.data.cost.assumptions.length > 0 ? (
-                <div className="flex flex-col gap-2 rounded-xl border border-border/70 p-3.5">
-                  <h3 className="text-xs font-medium text-foreground">
-                    <T>Pricing assumptions</T>
-                  </h3>
-                  <ul className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                    {timeline.data.cost.assumptions.map((assumption) => (
-                      <li key={assumption.code} className="flex items-start justify-between gap-2">
-                        <span>{assumption.detail}</span>
-                        <Badge variant="info" size="sm">
-                          {assumption.count}
-                        </Badge>
-                      </li>
-                    ))}
-                  </ul>
+        <div className="flex max-h-[34rem] flex-col gap-3 overflow-y-auto pe-0.5">
+          {grouped.all.length === 0 ? (
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+              {searchQuery.trim().length > 0 ? (
+                <T>No sessions match your search.</T>
+              ) : (
+                <T>No sessions found on this environment.</T>
+              )}
+            </p>
+          ) : (
+            <>
+              {grouped.active.length > 0 ? (
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between px-2 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
+                    <span>
+                      <T>Current sessions</T>
+                    </span>
+                    <span className="tabular-nums">{grouped.active.length}</span>
+                  </div>
+                  {grouped.active.map((item) => (
+                    <SessionListRow
+                      key={item.id}
+                      item={item}
+                      selected={item.id === effectiveThreadId}
+                      onSelect={handleSelectSession}
+                    />
+                  ))}
                 </div>
               ) : null}
 
-              {timeline.data.cost.issues.length > 0 ? (
-                <div className="flex flex-col gap-2 rounded-xl border border-warning/40 bg-warning/5 p-3.5">
-                  <h3 className="text-xs font-medium text-foreground">
-                    <T>Pricing issues</T>
-                  </h3>
-                  <ul className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                    {timeline.data.cost.issues.slice(0, 10).map((issue) => (
-                      <li
-                        key={`${issue.code}-${issue.rowId}`}
-                        className="flex items-start justify-between gap-2"
-                      >
-                        <span className="min-w-0">
-                          <span className="font-mono text-foreground">{issue.modelId}</span>:{" "}
-                          {issue.detail}
+              {grouped.history.length > 0 ? (
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between px-2 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
+                    <span>
+                      <T>History</T>
+                    </span>
+                    <span className="tabular-nums">{grouped.history.length}</span>
+                  </div>
+                  {grouped.history.map((item) => (
+                    <SessionListRow
+                      key={item.id}
+                      item={item}
+                      selected={item.id === effectiveThreadId}
+                      onSelect={handleSelectSession}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-col gap-5">
+        {activeSession ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <h2 className="truncate text-sm font-semibold text-foreground">
+                {activeSession.title}
+              </h2>
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                {activeSession.projectName ? (
+                  <span className="inline-flex items-center gap-1">
+                    <FolderIcon className="size-3" aria-hidden />
+                    {activeSession.projectName}
+                  </span>
+                ) : null}
+                {activeSession.isRunning ? (
+                  <Badge variant="info" size="sm">
+                    <T>Working</T>
+                  </Badge>
+                ) : activeSession.lastActivityMs > 0 ? (
+                  <span>{formatCompactRelativeTime(activeSession.lastActivityMs)}</span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {!effectiveThreadId ? (
+          <p className="text-sm text-muted-foreground">
+            <T>Select a session on the left to inspect its telemetry timeline.</T>
+          </p>
+        ) : timeline.status === "loading" && !timeline.data ? (
+          <div className="flex flex-col gap-3">
+            <Skeleton className="h-20 w-full" />
+            <Skeleton className="h-40 w-full" />
+          </div>
+        ) : timeline.status === "error" ? (
+          <Alert variant="error">
+            <AlertCircleIcon className="size-4" aria-hidden />
+            <AlertTitle>
+              <T>Could not load session timeline</T>
+            </AlertTitle>
+            <AlertDescription>{timeline.error}</AlertDescription>
+          </Alert>
+        ) : timeline.data ? (
+          <>
+            <section className="grid grid-cols-2 gap-4 rounded-xl border border-border/70 bg-muted/20 p-4 md:grid-cols-5">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-xs text-muted-foreground">
+                  <T>Session cost</T>
+                </span>
+                <span className="text-lg font-semibold text-foreground tabular-nums">
+                  {formatTelemetryUsd(timeline.data.cost.totalUsd)}
+                </span>
+                <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+                  {timeline.data.cost.totalNanoUsd} nUSD
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-xs text-muted-foreground">
+                  <T>Actions</T>
+                </span>
+                <span className="text-lg font-semibold text-foreground tabular-nums">
+                  {formatCount(timeline.data.summary.actionCount, locale)}
+                </span>
+                <span className="text-2xs text-muted-foreground tabular-nums">
+                  {gt`${{ failed: formatCount(timeline.data.summary.failedActionCount, locale) }} failed`}
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-xs text-muted-foreground">
+                  <T>Total duration</T>
+                </span>
+                <span className="text-lg font-semibold text-foreground tabular-nums">
+                  {formatTelemetryDuration(timeline.data.summary.totalDurationMs)}
+                </span>
+                <span className="text-2xs text-muted-foreground tabular-nums">
+                  {gt`${{ tools: timeline.data.summary.tools.length }} distinct tools`}
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-xs text-muted-foreground">
+                  <T>Tokens</T>
+                </span>
+                <span className="text-lg font-semibold text-foreground tabular-nums">
+                  {formatTokens(
+                    timeline.data.cost.tokens.inputTokens +
+                      timeline.data.cost.tokens.cachedInputTokens +
+                      timeline.data.cost.tokens.cacheCreationTokens +
+                      timeline.data.cost.tokens.outputTokens +
+                      timeline.data.cost.tokens.reasoningTokens,
+                    locale,
+                  )}
+                </span>
+                <span className="text-2xs text-muted-foreground tabular-nums">
+                  {gt`${{ cached: formatTokens(timeline.data.cost.tokens.cachedInputTokens, locale) }} cached`}
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-xs text-muted-foreground">
+                  <T>Coverage</T>
+                </span>
+                <span className="text-lg font-semibold text-foreground tabular-nums">
+                  {timeline.data.cost.coverage.pricedCount}/{timeline.data.cost.coverage.totalRows}
+                </span>
+                <span className="text-2xs text-muted-foreground">
+                  {timeline.data.cost.pricingCatalogVersion}
+                </span>
+              </div>
+            </section>
+
+            {timeline.data.cost.assumptions.length > 0 || timeline.data.cost.issues.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {timeline.data.cost.assumptions.map((item) => (
+                  <Badge key={item.code} variant="outline" size="sm" title={item.detail}>
+                    {gt`Assumption: ${{ code: item.code }} (${{ count: item.count }})`}
+                  </Badge>
+                ))}
+                {timeline.data.cost.issues.map((item) => (
+                  <Badge
+                    key={`${item.code}-${item.rowId}`}
+                    variant="warning"
+                    size="sm"
+                    title={item.detail}
+                  >
+                    {gt`Issue: ${{ code: item.code }}`}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
+
+            {timeline.data.cost.groups.length > 0 ? (
+              <section className="flex flex-col gap-2">
+                <h3 className="text-xs font-medium text-foreground">
+                  <T>Cost breakdown by model</T>
+                </h3>
+                <div className="divide-y divide-border/60 rounded-xl border border-border/70">
+                  {timeline.data.cost.groups.map((group) => (
+                    <div
+                      key={group.key}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs"
+                    >
+                      <span className="font-mono text-foreground">{group.key}</span>
+                      <span className="flex items-center gap-3 text-muted-foreground tabular-nums">
+                        <span>{formatTelemetryUsd(group.totalUsd)}</span>
+                        <span>
+                          {formatTokens(
+                            group.tokens.inputTokens +
+                              group.tokens.cachedInputTokens +
+                              group.tokens.cacheCreationTokens +
+                              group.tokens.outputTokens +
+                              group.tokens.reasoningTokens,
+                            locale,
+                          )}
                         </span>
-                        <Badge variant="warning" size="sm">
-                          {issue.code}
-                        </Badge>
-                      </li>
+                        <span>
+                          {gt`${{ priced: group.pricedCount }}/${{ rows: group.pricedCount + group.unpricedCount }} priced`}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            <section className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-medium text-foreground">
+                  <T>Correlated action stages</T>
+                </h3>
+                {timeline.data.summary.providers.length > 0 ? (
+                  <div className="flex items-center gap-1">
+                    {timeline.data.summary.providers.map((provider) => (
+                      <Badge key={provider} variant="outline" size="sm">
+                        {provider}
+                      </Badge>
                     ))}
-                  </ul>
+                  </div>
+                ) : null}
+              </div>
+
+              {displayedActions.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  <T>No actions recorded for this session.</T>
+                </p>
+              ) : (
+                <div className="divide-y divide-border/60 rounded-xl border border-border/70">
+                  {displayedActions.map((action) => (
+                    <button
+                      key={action.id}
+                      type="button"
+                      onClick={() => setSelectedActionId(action.id)}
+                      className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/40"
+                    >
+                      <Badge variant={telemetryStatusVariant(action.status)} size="sm">
+                        {action.status}
+                      </Badge>
+                      <span className="w-36 shrink-0 truncate font-mono text-xs text-foreground">
+                        {action.toolName}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+                        {action.inputPreview ?? gt`(no input)`}
+                      </span>
+                      <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+                        {gt`seq ${{ start: action.startSequence }}-${{ end: action.endSequence }}`}
+                      </span>
+                      <span
+                        className={cn(
+                          "w-12 shrink-0 text-right font-mono text-xs tabular-nums",
+                          action.exitCode !== null && action.exitCode !== 0
+                            ? "text-destructive-foreground"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {action.exitCode !== null ? `exit ${action.exitCode}` : ""}
+                      </span>
+                      <span className="w-16 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums">
+                        {formatTelemetryDuration(action.durationMs)}
+                      </span>
+                      <ChevronRightIcon
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {timeline.data.hasMore ? (
+                <div className="flex justify-center pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={timeline.isPending}
+                    onClick={handleLoadMore}
+                  >
+                    <T>Load more actions</T>
+                  </Button>
                 </div>
               ) : null}
             </section>
-          ) : null}
+          </>
+        ) : null}
 
-          <section className="flex flex-col gap-2">
-            <h2 className="text-sm font-medium text-foreground">
-              <T>Correlated action stages</T>
-            </h2>
-            {displayedActions.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                <T>No actions recorded for this session.</T>
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                      <th className="py-2 pr-3 pl-2 font-normal">
-                        <T>Seq</T>
-                      </th>
-                      <th className="py-2 pr-3 font-normal">
-                        <T>Tool</T>
-                      </th>
-                      <th className="py-2 pr-3 font-normal">
-                        <T>Status</T>
-                      </th>
-                      <th className="py-2 pr-3 font-normal">
-                        <T>Preview</T>
-                      </th>
-                      <th className="py-2 pr-3 text-right font-normal">
-                        <T>Duration</T>
-                      </th>
-                      <th className="py-2 pr-2 text-right font-normal">
-                        <T>Exit</T>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {displayedActions.map((action) => (
-                      <tr
-                        key={action.id}
-                        className="border-b border-border/50 transition-colors hover:bg-muted/50"
-                      >
-                        <td className="py-2 pr-3 pl-2 font-mono text-2xs text-muted-foreground tabular-nums">
-                          {action.startSequence}-{action.endSequence}
-                        </td>
-                        <td className="py-2 pr-3">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedActionId(action.id)}
-                            className="flex items-center gap-1.5 font-mono text-xs font-medium text-foreground hover:underline"
-                          >
-                            <span>{action.toolName}</span>
-                            <ChevronRightIcon
-                              className="size-3 text-muted-foreground"
-                              aria-hidden
-                            />
-                          </button>
-                        </td>
-                        <td className="py-2 pr-3">
-                          <Badge variant={telemetryStatusVariant(action.status)} size="sm">
-                            {action.status}
-                          </Badge>
-                        </td>
-                        <td className="max-w-md py-2 pr-3">
-                          <p className="truncate font-mono text-xs text-muted-foreground">
-                            {action.inputPreview ?? action.outputPreview ?? "-"}
-                          </p>
-                        </td>
-                        <td className="py-2 pr-3 text-right font-mono text-xs text-muted-foreground tabular-nums">
-                          {formatTelemetryDuration(action.durationMs)}
-                        </td>
-                        <td
-                          className={cn(
-                            "py-2 pr-2 text-right font-mono text-xs tabular-nums",
-                            action.exitCode !== null && action.exitCode !== 0
-                              ? "text-destructive"
-                              : "text-muted-foreground",
-                          )}
-                        >
-                          {action.exitCode ?? "-"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {timeline.data.hasMore ? (
-              <div className="flex justify-center pt-1">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={timeline.isPending}
-                  onClick={handleLoadMore}
-                >
-                  {timeline.isPending ? <T>Loading…</T> : <T>Load more</T>}
-                </Button>
-              </div>
-            ) : null}
-          </section>
-        </>
-      ) : null}
-
-      <TelemetryActionDetailSheet
-        environmentId={environmentId}
-        actionId={selectedActionId}
-        onClose={() => setSelectedActionId(null)}
-      />
+        <TelemetryActionDetailSheet
+          environmentId={environmentId}
+          actionId={selectedActionId}
+          onClose={() => setSelectedActionId(null)}
+        />
+      </div>
     </div>
   );
 }

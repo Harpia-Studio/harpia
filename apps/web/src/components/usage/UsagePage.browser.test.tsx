@@ -214,10 +214,10 @@ describe("UsagePage", () => {
     await expect.element(page.getByText("shell.exec")).toBeVisible();
 
     await page.getByRole("tab", { name: "Sessions" }).click();
-    await expect.element(page.getByLabelText("Session ID")).toBeVisible();
+    await expect.element(page.getByLabelText("Search sessions")).toBeVisible();
 
     await page.getByRole("tab", { name: "Scopes" }).click();
-    await expect.element(page.getByText("Immutable telemetry scopes")).toBeVisible();
+    await expect.element(page.getByText("Telemetry snapshots")).toBeVisible();
     await expect.element(page.getByRole("heading", { name: "sprint-baseline" })).toBeVisible();
   });
 
