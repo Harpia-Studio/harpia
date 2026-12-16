@@ -101,11 +101,36 @@ function filterPrivateCheckpointRefs(stdout: string): string {
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** T3's record of the branch, named as on the host, that a branch was cut from. */
 const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
+const branchCreatedFromShaConfigKey = (branch: string) => `branch.${branch}.t3-created-from-sha`;
 /**
  * Where T3 kept that record before it had a key of its own, for every host alike: the GitHub
  * CLI's key, which branches cut before then still carry instead.
  */
 const legacyBranchBaseConfigKey = (branch: string) => `branch.${branch}.gh-merge-base`;
+
+function parseMergeTreeConflictDetail(stdout: string, stderr: string): string {
+  const lines = stdout.split(/\r?\n/);
+  const blankIndex = lines.indexOf("", 1);
+  const files = (blankIndex === -1 ? lines.slice(1) : lines.slice(1, blankIndex))
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (files.length > 0) {
+    const preview = files.slice(0, 5).join(", ");
+    const extra = files.length > 5 ? ` (+${files.length - 5} more)` : "";
+    return `Merge conflict in ${preview}${extra}.`;
+  }
+  const messageLines = (blankIndex === -1 ? [] : lines.slice(blankIndex + 1))
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (messageLines.length > 0) {
+    return messageLines[0]!;
+  }
+  const stderrLine = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  return stderrLine ?? "Merge would result in conflicts.";
+}
 // Differently named upstreams are bases, not publish targets; pushing HEAD there would write features to shared branches.
 const isAliasOfUpstreamHead = (branch: string, upstreamBranch: string, upstreamRef: string) =>
   branch === upstreamBranch ||
@@ -8159,6 +8184,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return base ?? (yield* readConfigValue(cwd, legacyBranchBaseConfigKey(branch)));
   });
 
+  const readBranchCreatedFromSha: GitVcsDriver.GitVcsDriver["Service"]["readBranchCreatedFromSha"] =
+    Effect.fn("GitVcsDriver.readBranchCreatedFromSha")(function* (cwd, branch) {
+      return yield* readConfigValue(cwd, branchCreatedFromShaConfigKey(branch));
+    });
+
   const resolveBranchBase = Effect.fn("GitVcsDriver.resolveBranchBase")(function* (
     cwd: string,
     refName: string,
@@ -9300,6 +9330,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
+    if (newRefName) {
+      yield* Effect.gen(function* () {
+        const { commitSha } = yield* resolveCommit({
+          cwd: worktreePath,
+          revision: "HEAD",
+        });
+        yield* writeConfigValue({
+          cwd: input.cwd,
+          key: branchCreatedFromShaConfigKey(newRefName),
+          value: commitSha,
+        });
+      }).pipe(
+        Effect.catchTags({
+          GitCommandError: () =>
+            Effect.logWarning(
+              "worktree created-from-sha configuration failed; local-merge cleanup will fail closed",
+            ),
+        }),
+      );
+    }
+
     if (newRefName && base) {
       yield* Effect.gen(function* () {
         yield* writeConfigValue({
@@ -9363,6 +9414,429 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     return { commitSha };
   });
+
+  const isCommitAncestor = Effect.fn("GitVcsDriver.isCommitAncestor")(function* (
+    operation: string,
+    cwd: string,
+    ancestorSha: string,
+    descendantSha: string,
+  ) {
+    const result = yield* executeGitWithStableDiagnostics(
+      operation,
+      cwd,
+      ["merge-base", "--is-ancestor", ancestorSha, descendantSha],
+      { allowNonZeroExit: true },
+    );
+    if (result.exitCode === 0) return true;
+    if (result.exitCode === 1) return false;
+    return yield* new GitCommandError({
+      operation,
+      command: "git merge-base --is-ancestor",
+      cwd,
+      argumentCount: 4,
+      ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+      stdoutLength: result.stdout.length,
+      stderrLength: result.stderr.length,
+      detail: trimAsciiWhitespace(result.stderr) || "git merge-base --is-ancestor failed",
+    });
+  });
+
+  const preflightMerge: GitVcsDriver.GitVcsDriver["Service"]["preflightMerge"] = Effect.fn(
+    "GitVcsDriver.preflightMerge",
+  )(function* (input) {
+    yield* refuseOptionLikeRefName("GitVcsDriver.preflightMerge", input.cwd, input.sourceRef);
+    yield* refuseOptionLikeRefName("GitVcsDriver.preflightMerge", input.cwd, input.targetRef);
+    const { commitSha: sourceHeadSha } = yield* resolveCommit({
+      cwd: input.cwd,
+      revision: input.sourceRef,
+    });
+    const { commitSha: targetHeadSha } = yield* resolveCommit({
+      cwd: input.cwd,
+      revision: input.targetRef,
+    });
+
+    if (input.strategy === "ff-only") {
+      const targetIsAncestor = yield* isCommitAncestor(
+        "GitVcsDriver.preflightMerge.isAncestor",
+        input.cwd,
+        targetHeadSha,
+        sourceHeadSha,
+      );
+      if (targetIsAncestor) {
+        return { canMerge: true, sourceHeadSha, targetHeadSha };
+      }
+      const sourceAlreadyIntegrated = yield* isCommitAncestor(
+        "GitVcsDriver.preflightMerge.alreadyIntegrated",
+        input.cwd,
+        sourceHeadSha,
+        targetHeadSha,
+      );
+      if (sourceAlreadyIntegrated) {
+        return { canMerge: true, sourceHeadSha, targetHeadSha };
+      }
+      return {
+        canMerge: false,
+        sourceHeadSha,
+        targetHeadSha,
+        conflictDetail:
+          "Target branch has diverged from source branch and cannot be fast-forwarded.",
+      };
+    }
+
+    const mergeTreeResult = yield* executeGitWithStableDiagnostics(
+      "GitVcsDriver.preflightMerge.mergeTree",
+      input.cwd,
+      ["merge-tree", "--write-tree", "--name-only", targetHeadSha, sourceHeadSha],
+      { allowNonZeroExit: true },
+    );
+    if (mergeTreeResult.exitCode === 0) {
+      return { canMerge: true, sourceHeadSha, targetHeadSha };
+    }
+    if (
+      mergeTreeResult.exitCode === 1 ||
+      mergeTreeResult.stderr.toLowerCase().includes("unrelated histories")
+    ) {
+      return {
+        canMerge: false,
+        sourceHeadSha,
+        targetHeadSha,
+        conflictDetail: parseMergeTreeConflictDetail(
+          mergeTreeResult.stdout,
+          mergeTreeResult.stderr,
+        ),
+      };
+    }
+    return yield* new GitCommandError({
+      operation: "GitVcsDriver.preflightMerge.mergeTree",
+      command: "git merge-tree --write-tree",
+      cwd: input.cwd,
+      argumentCount: 5,
+      ...(mergeTreeResult.exitCode === null ? {} : { exitCode: mergeTreeResult.exitCode }),
+      stdoutLength: mergeTreeResult.stdout.length,
+      stderrLength: mergeTreeResult.stderr.length,
+      detail: trimAsciiWhitespace(mergeTreeResult.stderr) || "git merge-tree --write-tree failed",
+    });
+  });
+
+  const removeSquashMsgIfPresent = Effect.fn("GitVcsDriver.removeSquashMsgIfPresent")(function* (
+    cwd: string,
+  ) {
+    const squashMsgPath = yield* executeGit(
+      "GitVcsDriver.removeSquashMsgIfPresent.path",
+      cwd,
+      ["rev-parse", "--path-format=absolute", "--git-path", "SQUASH_MSG"],
+      { allowNonZeroExit: true },
+    ).pipe(
+      Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() || null : null)),
+      Effect.orElseSucceed(() => null),
+    );
+    if (squashMsgPath !== null) {
+      yield* fileSystem.remove(squashMsgPath, { force: true }).pipe(Effect.ignore);
+    }
+  });
+
+  const landBranch: GitVcsDriver.GitVcsDriver["Service"]["landBranch"] = Effect.fn(
+    "GitVcsDriver.landBranch",
+  )(function* (input) {
+    yield* refuseOptionLikeRefName("GitVcsDriver.landBranch", input.cwd, input.sourceBranch);
+    yield* refuseOptionLikeRefName("GitVcsDriver.landBranch", input.cwd, input.targetBranch);
+
+    const currentBranch = yield* readCurrentBranch(
+      "GitVcsDriver.landBranch.currentBranch",
+      input.cwd,
+    );
+    if (currentBranch !== input.targetBranch) {
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.landBranch",
+        command: "git symbolic-ref",
+        cwd: input.cwd,
+        detail: `Target checkout must be on branch '${input.targetBranch}', but is currently on ${currentBranch === null ? "detached HEAD" : `'${currentBranch}'`}.`,
+      });
+    }
+
+    const porcelain = yield* runGitStdout("GitVcsDriver.landBranch.status", input.cwd, [
+      "status",
+      "--porcelain",
+    ]);
+    if (porcelain.trim().length > 0) {
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.landBranch",
+        command: "git status --porcelain",
+        cwd: input.cwd,
+        detail: "Target checkout has uncommitted changes.",
+      });
+    }
+
+    const { commitSha: preMergeHeadSha } = yield* resolveCommit({
+      cwd: input.cwd,
+      revision: "HEAD",
+    });
+    const sourceRef = `refs/heads/${input.sourceBranch}`;
+    const { commitSha: sourceHeadSha } = yield* resolveCommit({
+      cwd: input.cwd,
+      revision: sourceRef,
+    });
+
+    if (
+      yield* isCommitAncestor(
+        "GitVcsDriver.landBranch.alreadyIntegrated",
+        input.cwd,
+        sourceHeadSha,
+        preMergeHeadSha,
+      )
+    ) {
+      return {
+        preMergeHeadSha,
+        mergedHeadSha: preMergeHeadSha,
+        sourceHeadSha,
+        integratedByAncestor: true,
+        integratedBySquash: false,
+      };
+    }
+
+    const abortAndRestore = Effect.gen(function* () {
+      yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.landBranch.abort",
+        input.cwd,
+        ["merge", "--abort"],
+        { allowNonZeroExit: true },
+      ).pipe(Effect.ignore);
+      yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.landBranch.restore",
+        input.cwd,
+        ["reset", "--hard", preMergeHeadSha],
+        { allowNonZeroExit: true },
+      ).pipe(Effect.ignore);
+      // `git merge --squash` writes SQUASH_MSG without MERGE_HEAD.
+      yield* removeSquashMsgIfPresent(input.cwd);
+    });
+
+    const failMerge = (
+      operation: string,
+      command: string,
+      result: {
+        readonly exitCode: ChildProcessSpawner.ExitCode;
+        readonly stdout: string;
+        readonly stderr: string;
+      },
+      fallbackDetail: string,
+    ) =>
+      abortAndRestore.pipe(
+        Effect.andThen(
+          Effect.fail(
+            new GitCommandError({
+              operation,
+              command,
+              cwd: input.cwd,
+              ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+              stdoutLength: result.stdout.length,
+              stderrLength: result.stderr.length,
+              detail:
+                trimAsciiWhitespace(result.stderr) ||
+                trimAsciiWhitespace(result.stdout) ||
+                fallbackDetail,
+            }),
+          ),
+        ),
+      );
+
+    if (input.strategy === "ff-only") {
+      const mergeResult = yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.landBranch.ffOnly",
+        input.cwd,
+        ["merge", "--ff-only", sourceRef],
+        { allowNonZeroExit: true },
+      );
+      if (mergeResult.exitCode !== 0) {
+        return yield* failMerge(
+          "GitVcsDriver.landBranch.ffOnly",
+          "git merge --ff-only",
+          mergeResult,
+          `Fast-forward merge of '${input.sourceBranch}' into '${input.targetBranch}' failed.`,
+        );
+      }
+    } else if (input.strategy === "merge") {
+      const mergeResult = yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.landBranch.merge",
+        input.cwd,
+        ["merge", "--no-edit", sourceRef],
+        { allowNonZeroExit: true },
+      );
+      if (mergeResult.exitCode !== 0) {
+        return yield* failMerge(
+          "GitVcsDriver.landBranch.merge",
+          "git merge --no-edit",
+          mergeResult,
+          `Merge of '${input.sourceBranch}' into '${input.targetBranch}' failed.`,
+        );
+      }
+    } else {
+      const squashResult = yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.landBranch.squash",
+        input.cwd,
+        ["merge", "--squash", sourceRef],
+        { allowNonZeroExit: true },
+      );
+      if (squashResult.exitCode !== 0) {
+        return yield* failMerge(
+          "GitVcsDriver.landBranch.squash",
+          "git merge --squash",
+          squashResult,
+          `Squash merge of '${input.sourceBranch}' into '${input.targetBranch}' failed.`,
+        );
+      }
+      const stagedDiff = yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.landBranch.squashDiff",
+        input.cwd,
+        ["diff", "--cached", "--quiet"],
+        { allowNonZeroExit: true },
+      );
+      if (stagedDiff.exitCode === 1) {
+        const commitMessage =
+          input.commitMessage !== undefined && input.commitMessage.trim().length > 0
+            ? input.commitMessage.trim()
+            : `Squash merge '${input.sourceBranch}' into '${input.targetBranch}'`;
+        const commitResult = yield* executeGitWithStableDiagnostics(
+          "GitVcsDriver.landBranch.squashCommit",
+          input.cwd,
+          ["commit", "-m", commitMessage],
+          { allowNonZeroExit: true, env: { T3_ALLOW_PROTECTED_COMMIT: "1" } },
+        );
+        if (commitResult.exitCode !== 0) {
+          return yield* failMerge(
+            "GitVcsDriver.landBranch.squashCommit",
+            "git commit",
+            commitResult,
+            `Failed to commit squash merge of '${input.sourceBranch}' into '${input.targetBranch}'.`,
+          );
+        }
+      } else if (stagedDiff.exitCode === 0) {
+        yield* removeSquashMsgIfPresent(input.cwd);
+      } else {
+        return yield* failMerge(
+          "GitVcsDriver.landBranch.squashDiff",
+          "git diff --cached --quiet",
+          stagedDiff,
+          "Failed to inspect staged squash changes.",
+        );
+      }
+    }
+
+    const { commitSha: mergedHeadSha } = yield* resolveCommit({
+      cwd: input.cwd,
+      revision: "HEAD",
+    });
+
+    if (input.strategy === "ff-only" || input.strategy === "merge") {
+      const integrated = yield* isCommitAncestor(
+        "GitVcsDriver.landBranch.verifyAncestor",
+        input.cwd,
+        sourceHeadSha,
+        mergedHeadSha,
+      );
+      if (!integrated) {
+        yield* abortAndRestore;
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.landBranch.verifyAncestor",
+          command: "git merge-base --is-ancestor",
+          cwd: input.cwd,
+          detail: `Merge completed without integrating '${input.sourceBranch}' (${sourceHeadSha}) into '${input.targetBranch}'.`,
+        });
+      }
+      return {
+        preMergeHeadSha,
+        mergedHeadSha,
+        sourceHeadSha,
+        integratedByAncestor: true,
+        integratedBySquash: false,
+      };
+    }
+
+    // Re-applying sourceHeadSha onto mergedHeadSha must yield mergedHeadSha's exact tree, even if
+    // targetBranch advanced with unrelated commits before the squash.
+    const mergedTreeSha = yield* runGitStdout(
+      "GitVcsDriver.landBranch.verifySquashTree",
+      input.cwd,
+      ["rev-parse", "--verify", `${mergedHeadSha}^{tree}`],
+    ).pipe(Effect.map((stdout) => stdout.trim()));
+    const reapplyResult = yield* executeGitWithStableDiagnostics(
+      "GitVcsDriver.landBranch.verifySquashMergeTree",
+      input.cwd,
+      ["merge-tree", "--write-tree", "--no-messages", mergedHeadSha, sourceHeadSha],
+      { allowNonZeroExit: true },
+    );
+    const reappliedTreeSha =
+      reapplyResult.exitCode === 0 ? (reapplyResult.stdout.split(/\r?\n/)[0]?.trim() ?? "") : "";
+    if (reapplyResult.exitCode !== 0 || reappliedTreeSha !== mergedTreeSha) {
+      yield* abortAndRestore;
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.landBranch.verifySquashMergeTree",
+        command: "git merge-tree --write-tree",
+        cwd: input.cwd,
+        detail: `Squash merge of '${input.sourceBranch}' failed deterministic tree-equality verification.`,
+      });
+    }
+
+    return {
+      preMergeHeadSha,
+      mergedHeadSha,
+      sourceHeadSha,
+      integratedByAncestor: false,
+      integratedBySquash: true,
+    };
+  });
+
+  const resetBranchToCommit: GitVcsDriver.GitVcsDriver["Service"]["resetBranchToCommit"] =
+    Effect.fn("GitVcsDriver.resetBranchToCommit")(function* (input) {
+      yield* refuseOptionLikeRefName(
+        "GitVcsDriver.resetBranchToCommit",
+        input.cwd,
+        input.expectedBranch,
+      );
+      yield* refuseOptionLikeRefName(
+        "GitVcsDriver.resetBranchToCommit",
+        input.cwd,
+        input.targetSha,
+      );
+      const currentBranch = yield* readCurrentBranch(
+        "GitVcsDriver.resetBranchToCommit.currentBranch",
+        input.cwd,
+      );
+      if (currentBranch !== input.expectedBranch) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.resetBranchToCommit",
+          command: "git symbolic-ref",
+          cwd: input.cwd,
+          detail: `Cannot roll back '${input.cwd}': expected branch '${input.expectedBranch}', but found ${currentBranch === null ? "detached HEAD" : `'${currentBranch}'`}.`,
+        });
+      }
+      const { commitSha: resolvedTargetSha } = yield* resolveCommit({
+        cwd: input.cwd,
+        revision: input.targetSha,
+      });
+      yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.resetBranchToCommit.abort",
+        input.cwd,
+        ["merge", "--abort"],
+        { allowNonZeroExit: true },
+      ).pipe(Effect.ignore);
+      yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.resetBranchToCommit.reset",
+        input.cwd,
+        ["reset", "--hard", resolvedTargetSha],
+        { fallbackErrorDetail: `git reset --hard ${resolvedTargetSha} failed` },
+      );
+      yield* removeSquashMsgIfPresent(input.cwd);
+      const { commitSha: headSha } = yield* resolveCommit({ cwd: input.cwd, revision: "HEAD" });
+      if (headSha !== resolvedTargetSha) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.resetBranchToCommit",
+          command: "git reset --hard",
+          cwd: input.cwd,
+          detail: `Rollback left HEAD at ${headSha} instead of expected ${resolvedTargetSha}.`,
+        });
+      }
+    });
 
   const fetchRefCommit: GitVcsDriver.GitVcsDriver["Service"]["fetchRefCommit"] = Effect.fn(
     "GitVcsDriver.fetchRefCommit",
@@ -10352,6 +10826,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     getReviewDiffFileContents,
     readConfigValue,
     readBranchBase,
+    readBranchCreatedFromSha,
+    preflightMerge,
+    landBranch: Effect.fnUntraced(function* (input) {
+      return yield* withListRefsInvalidation(input.cwd, landBranch(input));
+    }),
+    resetBranchToCommit: Effect.fnUntraced(function* (input) {
+      return yield* withListRefsInvalidation(input.cwd, resetBranchToCommit(input));
+    }),
     resolveBranchName,
     listRefs,
     createWorktree: Effect.fnUntraced(function* (input, options) {

@@ -95,6 +95,7 @@ import {
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
+  isManagedSettingPath,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
@@ -278,6 +279,7 @@ import {
 import { useNowMinute } from "../hooks/useNowMinute";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useHarpiaProjectFileState } from "../hooks/useHarpiaProjectFileScripts";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
 import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
 import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
@@ -2715,7 +2717,7 @@ export default function ChatView(props: ChatViewProps) {
       setPendingServerThreadBranchEntry({ threadId: pendingBranchThreadId, branch });
     }
   };
-  const envMode: DraftThreadEnvMode = canOverrideServerThreadEnvMode
+  const requestedEnvMode: DraftThreadEnvMode = canOverrideServerThreadEnvMode
     ? (pendingServerThreadEnvMode ?? draftThread?.envMode ?? derivedEnvMode)
     : derivedEnvMode;
   const activeThreadBranch =
@@ -2736,6 +2738,46 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
+  const needsWorktreeIsolationProjectFile =
+    !activeProjectIsScratch &&
+    activeProject != null &&
+    activeProject.workspaceRoot !== "" &&
+    activeProjectSettings.settings.worktreeIsolation === null &&
+    (isLocalDraftThread || canOverrideServerThreadEnvMode);
+  const harpiaProjectFileState = useHarpiaProjectFileState(
+    environmentId,
+    needsWorktreeIsolationProjectFile ? activeProject.workspaceRoot : null,
+  );
+  const resolvedActiveProjectSettings = resolveProjectSettings(
+    settings,
+    activeProject?.id ?? null,
+    activeProject ?? undefined,
+    needsWorktreeIsolationProjectFile ? harpiaProjectFileState.file : null,
+  );
+  const worktreeIsolationRequired =
+    workspaceModesOffered &&
+    resolvedActiveProjectSettings.settings.worktreeIsolation === "required";
+  const worktreeRequiredManagedOrg = isManagedSettingPath(
+    serverConfig?.managedPolicy,
+    "worktreeIsolation",
+  )
+    ? serverConfig?.managedPolicy?.organization
+    : undefined;
+  const worktreeRequiredReason = !worktreeIsolationRequired
+    ? null
+    : worktreeRequiredManagedOrg !== undefined
+      ? gt`Worktrees are required by ${{ organization: worktreeRequiredManagedOrg }}'s policy.`
+      : resolvedActiveProjectSettings.sources.worktreeIsolation === "harpia.json"
+        ? gt`Worktrees are required by this project's harpia.json.`
+        : resolvedActiveProjectSettings.sources.worktreeIsolation === "project"
+          ? gt`Worktrees are required by this project's settings.`
+          : gt`Worktrees are required by this environment's settings.`;
+  const envMode: DraftThreadEnvMode =
+    worktreeIsolationRequired &&
+    activeWorktreePath === null &&
+    (!isServerThread || canOverrideServerThreadEnvMode)
+      ? "worktree"
+      : requestedEnvMode;
   const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(activeProject ?? null);
   const sendEnvMode = resolveSendEnvMode({
     requestedEnvMode: envMode,
@@ -3499,6 +3541,7 @@ export default function ChatView(props: ChatViewProps) {
     runtimeMode,
     isLocalDraftThread,
     canOverrideServerThreadEnvMode,
+    worktreeIsolationRequired,
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
@@ -3605,7 +3648,12 @@ export default function ChatView(props: ChatViewProps) {
   });
 
   const onWorktreeSetupWorkLocally = () => {
-    if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {
+    if (
+      worktreeIsolationRequired ||
+      !worktreeSetup ||
+      worktreeSetup.phase !== "running" ||
+      !draftId
+    ) {
       return;
     }
     void cancelWorktreeSetup().then((cancelled) => {
@@ -4203,7 +4251,7 @@ export default function ChatView(props: ChatViewProps) {
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
-                  {...(draftId
+                  {...(draftId && !worktreeIsolationRequired
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
@@ -4567,6 +4615,7 @@ export default function ChatView(props: ChatViewProps) {
                                       }
                                     : {})}
                                   envLocked={envLocked}
+                                  envModeLockReason={worktreeRequiredReason}
                                   onComposerFocusRequest={scheduleComposerFocusStable}
                                   {...(canCheckoutPullRequestIntoThread
                                     ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
@@ -4679,6 +4728,7 @@ export default function ChatView(props: ChatViewProps) {
                   isGitRepo={isGitRepo}
                   offersWorkspaceModes={workspaceModesOffered}
                   envLocked={envLocked}
+                  envModeLockReason={worktreeRequiredReason}
                   availableEnvironments={logicalProjectEnvironments}
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={

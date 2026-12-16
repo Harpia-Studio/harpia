@@ -4155,6 +4155,16 @@ const OrchestrationV2InternalCommand = Schema.Union([
     expectedProjectId: ProjectId,
     expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
   }),
+  /** Detaches live provider sessions and settles the thread after its worktree lands into targetBranch. */
+  Schema.Struct({
+    type: Schema.Literal("thread.worktree.landed"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    expectedWorktreePath: TrimmedNonEmptyString,
+    targetBranch: Schema.NullOr(GitRefName),
+    /** When false, keeps `worktreePath` and `branch` until worktree removal succeeds. Defaults to true. */
+    clearWorktree: Schema.optional(Schema.Boolean),
+  }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({
     type: Schema.Literal("thread.project.adopt-folder"),

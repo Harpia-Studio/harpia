@@ -12,10 +12,14 @@ import {
 } from "@harpia/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@harpia/provider-core/server/driver";
+import * as HarpiaProjectFileLoader from "../project/HarpiaProjectFileLoader.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -249,5 +253,158 @@ it.layer(
       assert.equal(allowed.runtimeMode, "auto-accept-edits");
       assert.equal(allowed.maxRuntimeMode, "auto-accept-edits");
     }),
+  );
+});
+
+it.layer(NodeServices.layer)("RuntimePolicyV2 worktree isolation", (it) => {
+  const makeIsolationLayer = (options: {
+    readonly workspaceRoot: string;
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly isGitRepo?: boolean;
+    readonly isScratch?: boolean;
+  }) =>
+    RuntimePolicy.layerFromProjectStore.pipe(
+      Layer.provide(ServerSettings.layerTest(options.settings ?? {})),
+      Layer.provide(layerWorkspaceFoldersTest),
+      Layer.provide(
+        Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+          getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
+          listInstances: Effect.succeed([]),
+          listUnavailable: Effect.succeed([]),
+          streamChanges: Stream.empty,
+          subscribeChanges: Effect.never,
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          get: () =>
+            Effect.succeedSome({
+              projectId,
+              title: "Project",
+              workspaceRoot: options.workspaceRoot,
+              defaultModelSelection: null,
+              defaultThreadEnvMode: null,
+              hasCustomTitle: false,
+              autoPull: false,
+              faviconPath: null,
+              projectIcon: null,
+              scripts: [],
+              trackedFolders: [],
+              pinnedAt: null,
+              archivedAt: null,
+              createdAt: "2026-06-21T00:00:00.000Z",
+              updatedAt: "2026-06-21T00:00:00.000Z",
+              deletedAt: null,
+            }),
+        }),
+      ),
+      Layer.provide(HarpiaProjectFileLoader.layer),
+      Layer.provide(
+        Layer.mock(GitVcsDriver.GitVcsDriver)({
+          execute: () =>
+            Effect.succeed({
+              exitCode: (options.isGitRepo ?? true) ? 0 : 128,
+              stdout: (options.isGitRepo ?? true) ? "true\n" : "",
+              stderr: "",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            } as never),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(options.isScratch ?? false),
+        }),
+      ),
+    );
+
+  it.effect(
+    "fails closed with RuntimePolicyWorktreeRequiredError on primary checkout and allows linked worktrees",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-runtime-policy-iso-" });
+        const repo = path.join(tmp, "repo");
+        const linked = path.join(tmp, "worktree-1");
+        const repoLink = path.join(tmp, "repo-symlink");
+        yield* fs.makeDirectory(repo);
+        yield* fs.makeDirectory(linked);
+        yield* fs.symlink(repo, repoLink);
+
+        const now = yield* DateTime.now;
+        yield* Effect.gen(function* () {
+          const policy = yield* RuntimePolicy.RuntimePolicyV2;
+
+          const rootRefused = yield* policy
+            .resolve({ thread: makeThread({ now, worktreePath: null }), modelSelection })
+            .pipe(Effect.flip);
+          assert.equal(rootRefused._tag, "RuntimePolicyWorktreeRequiredError");
+          assert.include(rootRefused.message, "harpia_worktree_handoff");
+
+          const symlinkRefused = yield* policy
+            .resolve({ thread: makeThread({ now, worktreePath: repoLink }), modelSelection })
+            .pipe(Effect.flip);
+          assert.equal(symlinkRefused._tag, "RuntimePolicyWorktreeRequiredError");
+          assert.include(symlinkRefused.message, "harpia_worktree_handoff");
+
+          const allowed = yield* policy.resolve({
+            thread: makeThread({ now, worktreePath: linked }),
+            modelSelection,
+          });
+          assert.equal(allowed.cwd, linked);
+        }).pipe(
+          Effect.provide(
+            makeIsolationLayer({
+              workspaceRoot: repo,
+              settings: { worktreeIsolation: "required" },
+              isGitRepo: true,
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "enforces worktreeIsolation from harpia.json and exempts non-git or Scratch projects",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "t3-runtime-policy-file-" });
+        yield* fs.writeFileString(
+          path.join(repo, "harpia.json"),
+          JSON.stringify({ worktreeIsolation: "required" }),
+        );
+        const now = yield* DateTime.now;
+
+        const refused = yield* Effect.flatMap(RuntimePolicy.RuntimePolicyV2, (policy) =>
+          policy.resolve({ thread: makeThread({ now, worktreePath: null }), modelSelection }),
+        ).pipe(
+          Effect.flip,
+          Effect.provide(makeIsolationLayer({ workspaceRoot: repo, isGitRepo: true })),
+        );
+        assert.equal(refused._tag, "RuntimePolicyWorktreeRequiredError");
+
+        const nonGitAllowed = yield* Effect.flatMap(RuntimePolicy.RuntimePolicyV2, (policy) =>
+          policy.resolve({ thread: makeThread({ now, worktreePath: null }), modelSelection }),
+        ).pipe(Effect.provide(makeIsolationLayer({ workspaceRoot: repo, isGitRepo: false })));
+        assert.equal(nonGitAllowed.cwd, repo);
+
+        const scratchAllowed = yield* Effect.flatMap(RuntimePolicy.RuntimePolicyV2, (policy) =>
+          policy.resolve({ thread: makeThread({ now, worktreePath: null }), modelSelection }),
+        ).pipe(
+          Effect.provide(
+            makeIsolationLayer({
+              workspaceRoot: repo,
+              settings: { worktreeIsolation: "required" },
+              isGitRepo: true,
+              isScratch: true,
+            }),
+          ),
+        );
+        assert.equal(scratchAllowed.cwd, repo);
+      }).pipe(Effect.scoped),
   );
 });

@@ -10,6 +10,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
   type ThreadEnvMode,
+  type WorktreeIsolation,
   type WorktreeSubmodules,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
@@ -58,6 +59,7 @@ const PAGE_TITLES: Record<SettingsPage, string | Msg> = {
 const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettingKey[]> = {
   threads: [
     "defaultThreadEnvMode",
+    "worktreeIsolation",
     "defaultRuntimeMode",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
@@ -121,6 +123,33 @@ const WORKSPACE_CHOICES: ReadonlyArray<{
     mode: "worktree",
     label: msg("New worktree"),
     description: msg("Give each new thread a separate checkout."),
+  },
+];
+
+const WORKTREE_ISOLATION_CHOICES: ReadonlyArray<{
+  readonly mode: WorktreeIsolation | null;
+  readonly label: string | Msg;
+  readonly description: string;
+}> = [
+  {
+    mode: null,
+    label: msg({ context: "use the inherited value" })`Inherit`,
+    description: msg("Use the repository's harpia.json, or leave worktrees optional."),
+  },
+  {
+    mode: "optional",
+    label: msg({ context: "worktree isolation policy" })`Optional`,
+    description: msg("Follow the default workspace setting."),
+  },
+  {
+    mode: "default",
+    label: msg({ context: "worktree isolation policy" })`Default to worktree`,
+    description: msg("Start new Git threads in worktrees unless local checkout is chosen."),
+  },
+  {
+    mode: "required",
+    label: msg({ context: "worktree isolation policy" })`Required`,
+    description: msg("Require linked worktrees for Git threads across launches, moves, and turns."),
   },
 ];
 
@@ -292,6 +321,16 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(
         key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
       ));
+  const worktreeIsolationRequired = displayTargets.some(
+    (target) => target.settings.worktreeIsolation === "required",
+  );
+  const allWorktreeIsolationRequired =
+    displayTargets.length > 0 &&
+    displayTargets.every((target) => target.settings.worktreeIsolation === "required");
+  const workspaceRequiredFooter = worktreeIsolationRequired
+    ? (managed("worktreeIsolation") ??
+      gt`Worktree isolation is set to Required, so new Git threads always start in a worktree.`)
+    : undefined;
 
   return (
     <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
@@ -326,9 +365,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
               <>
                 <SettingsSection
                   title={gt`Default workspace`}
-                  footer={managed("defaultThreadEnvMode")}
+                  footer={managed("defaultThreadEnvMode") ?? workspaceRequiredFooter}
                   trailing={
-                    pendingWrites === 0 && isMixed("defaultThreadEnvMode") ? (
+                    pendingWrites === 0 &&
+                    !allWorktreeIsolationRequired &&
+                    isMixed("defaultThreadEnvMode") ? (
                       <MixedValuesLabel projectSelected={projectSelected} />
                     ) : null
                   }
@@ -341,12 +382,40 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       label={m(choice.label)}
                       description={m(choice.description)}
                       selected={
-                        !isMixed("defaultThreadEnvMode") &&
-                        uniform("defaultThreadEnvMode") === choice.mode
+                        allWorktreeIsolationRequired
+                          ? choice.mode === "worktree"
+                          : !isMixed("defaultThreadEnvMode") &&
+                            uniform("defaultThreadEnvMode") === choice.mode
                       }
                       separated={index > 0}
-                      disabled={disabledFor("defaultThreadEnvMode")}
+                      disabled={disabledFor("defaultThreadEnvMode") || worktreeIsolationRequired}
                       onPress={() => write({ defaultThreadEnvMode: choice.mode })}
+                    />
+                  ))}
+                </SettingsSection>
+                <SettingsSection
+                  title={gt`Worktree isolation`}
+                  footer={managed("worktreeIsolation")}
+                  trailing={
+                    pendingWrites === 0 && isMixed("worktreeIsolation") ? (
+                      <MixedValuesLabel projectSelected={projectSelected} />
+                    ) : null
+                  }
+                >
+                  {WORKTREE_ISOLATION_CHOICES.filter(
+                    (choice) => choice.mode !== null || !projectSelected,
+                  ).map((choice, index) => (
+                    <SettingsChoiceRow
+                      key={choice.mode ?? "inherit"}
+                      label={m(choice.label)}
+                      description={m(choice.description)}
+                      selected={
+                        !isMixed("worktreeIsolation") &&
+                        uniform("worktreeIsolation") === choice.mode
+                      }
+                      separated={index > 0}
+                      disabled={disabledFor("worktreeIsolation")}
+                      onPress={() => write({ worktreeIsolation: choice.mode })}
                     />
                   ))}
                 </SettingsSection>

@@ -34,6 +34,7 @@ import {
   EnvironmentMachineKind,
   EnvironmentName,
   ThreadEnvMode,
+  WorktreeIsolation,
   WorktreeSubmodules,
 } from "./environment.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
@@ -1347,6 +1348,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "defaultModelSelection",
   "defaultRuntimeMode",
   "defaultThreadEnvMode",
+  "worktreeIsolation",
   "newWorktreesStartFromOrigin",
   "worktreeSubmodules",
   "defaultAutoPull",
@@ -1387,6 +1389,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   defaultThreadEnvMode: Schema.optionalKey(ThreadEnvMode),
+  worktreeIsolation: ForwardCompatibleOptional(WorktreeIsolation),
   newWorktreesStartFromOrigin: Schema.optionalKey(Schema.Boolean),
   worktreeSubmodules: ForwardCompatibleOptional(WorktreeSubmodules),
   defaultAutoPull: Schema.optionalKey(Schema.Boolean),
@@ -1745,6 +1748,8 @@ export const ServerSettings = Schema.Struct({
   environmentName: EnvironmentName.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Null inherits harpia.json, then local; omit it on the wire for older clients requiring a literal. */
   defaultThreadEnvMode: OmittedWhenNull(ThreadEnvMode),
+  /** Null inherits harpia.json, then optional; omit it on the wire for older clients. */
+  worktreeIsolation: OmittedWhenNull(WorktreeIsolation),
   newWorktreesStartFromOrigin: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
@@ -2473,6 +2478,7 @@ export const ServerSettingsPatch = Schema.Struct({
   environmentIcon: Schema.optionalKey(Schema.NullOr(EnvironmentMachineKind)),
   environmentName: Schema.optionalKey(EnvironmentName),
   defaultThreadEnvMode: Schema.optionalKey(Schema.NullOr(ThreadEnvMode)),
+  worktreeIsolation: Schema.optionalKey(Schema.NullOr(WorktreeIsolation)),
   newWorktreesStartFromOrigin: Schema.optionalKey(Schema.Boolean),
   worktreeSubmodules: Schema.optionalKey(Schema.NullOr(WorktreeSubmodules)),
   addProjectBaseDirectory: Schema.optionalKey(TrimmedString),

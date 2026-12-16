@@ -1,7 +1,9 @@
 import { managedRuntimeModeDenial } from "@harpia/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
+  isManagedSettingPath,
   type ModelSelection,
+  type WorktreeIsolation,
   type WorktreeSubmodules,
 } from "@harpia/contracts";
 import { createModelSelection, pickModelSelection } from "@harpia/shared/model";
@@ -18,7 +20,11 @@ import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { firstManagedDenial } from "../../state/managedPolicy";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
-import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
+import {
+  resolveEnvModeLabel,
+  WORKTREE_ISOLATION_LABELS,
+  WORKTREE_SUBMODULES_LABELS,
+} from "../BranchToolbar.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
@@ -43,6 +49,11 @@ import {
   useScopedSettingSource,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
+
+const WORKTREE_ISOLATION_OPTIONS = ["optional", "default", "required"] as const;
+function isWorktreeIsolation(value: string | null): value is WorktreeIsolation {
+  return value !== null && (WORKTREE_ISOLATION_OPTIONS as readonly string[]).includes(value);
+}
 
 const WORKTREE_SUBMODULES_OPTIONS = ["recursive", "top-level", "none"] as const;
 function isWorktreeSubmodules(value: string | null): value is WorktreeSubmodules {
@@ -108,6 +119,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
+  const mixedWorktreeIsolation = useScopedSettingsMixed(["worktreeIsolation"]);
   const mixedAutoPull = useScopedSettingsMixed(["defaultAutoPull"]);
   const mixedAgentCredits = useScopedSettingsMixed(["removeAgentCreditsOnMerge"]);
   const mixedMergeMethod = useScopedSettingsMixed(["pullRequestMergeMethod"]);
@@ -117,6 +129,30 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const effective = target
     ? resolveProjectSettings(target.settings, null, null, null).settings
     : null;
+  const worktreeIsolationRequired = targets.some(
+    (candidate) =>
+      resolveProjectSettings(candidate.settings, null, null, null).settings.worktreeIsolation ===
+      "required",
+  );
+  const allWorktreeIsolationRequired =
+    targets.length > 0 &&
+    targets.every(
+      (candidate) =>
+        resolveProjectSettings(candidate.settings, null, null, null).settings.worktreeIsolation ===
+        "required",
+    );
+  const defaultEnvManaged = connectedEnvironments.some((environment) =>
+    isManagedSettingPath(environment.serverConfig?.managedPolicy, "defaultThreadEnvMode"),
+  );
+  const worktreeIsolationManagedOrg = connectedEnvironments
+    .map((environment) => environment.serverConfig?.managedPolicy)
+    .find((policy) => isManagedSettingPath(policy, "worktreeIsolation"))?.organization;
+  const workspaceLockedByIsolationReason =
+    worktreeIsolationRequired && !defaultEnvManaged
+      ? worktreeIsolationManagedOrg !== undefined
+        ? gt`Required by ${{ organization: worktreeIsolationManagedOrg }}'s worktree isolation policy.`
+        : gt`Worktree isolation is set to Required, so new Git threads always start in a worktree.`
+      : undefined;
 
   const modelDisabledReason = useScopedModelDisabledReason(settings, entries);
   const effortDisabledReason = selection
@@ -223,7 +259,9 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     <SettingsRow
       serverScoped
       settingKeys={["defaultThreadEnvMode"]}
-      mixed={mixedWorkspace}
+      mixed={allWorktreeIsolationRequired ? false : mixedWorkspace}
+      managed={workspaceLockedByIsolationReason}
+      status={workspaceLockedByIsolationReason}
       id={searchableSetting("new-threads").id}
       title={gt`Workspace`}
       description={
@@ -232,7 +270,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           : gt`Where new threads start. Projects and their harpia.json can override it.`
       }
       resetAction={
-        !isProjectScope && settings.defaultThreadEnvMode !== null ? (
+        !isProjectScope && !worktreeIsolationRequired && settings.defaultThreadEnvMode !== null ? (
           <SettingResetButton
             ariaLabel={gt`Reset default workspace to default`}
             onClick={() => updateSettings({ defaultThreadEnvMode: null })}
@@ -241,9 +279,15 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       }
       control={
         <Select
-          value={mixedWorkspace ? null : (effective?.defaultThreadEnvMode ?? null)}
+          value={
+            allWorktreeIsolationRequired
+              ? "worktree"
+              : mixedWorkspace
+                ? null
+                : (effective?.defaultThreadEnvMode ?? null)
+          }
           onValueChange={(value) => {
-            if (value === "local" || value === "worktree")
+            if (!worktreeIsolationRequired && (value === "local" || value === "worktree"))
               updateSettings({ defaultThreadEnvMode: value });
           }}
         >
@@ -261,6 +305,55 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           <SelectPopup align="end" alignItemWithTrigger={false}>
             <SelectItem value="local">{resolveEnvModeLabel("local", m)}</SelectItem>
             <SelectItem value="worktree">{resolveEnvModeLabel("worktree", m)}</SelectItem>
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+
+  const worktreeIsolationRow = (
+    <SettingsRow
+      serverScoped
+      settingKeys={["worktreeIsolation"]}
+      mixed={mixedWorktreeIsolation}
+      {...searchableSetting("worktree-isolation")}
+      description={
+        isProjectScope
+          ? gt`Controls whether new Git threads in this project use linked worktrees. Required enforces worktrees across launches, moves, and turns.`
+          : gt`Controls whether new Git threads use linked worktrees. Projects and their harpia.json can override it.`
+      }
+      resetAction={
+        !isProjectScope && settings.worktreeIsolation !== null ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset worktree isolation to default`}
+            onClick={() => updateSettings({ worktreeIsolation: null })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={mixedWorktreeIsolation ? null : (effective?.worktreeIsolation ?? null)}
+          onValueChange={(value) => {
+            if (isWorktreeIsolation(value)) updateSettings({ worktreeIsolation: value });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Worktree isolation`}>
+            <SelectValue>
+              {(value: string | null) =>
+                isWorktreeIsolation(value)
+                  ? m(WORKTREE_ISOLATION_LABELS[value])
+                  : unavailable
+                    ? gt({ context: "setting value cannot be read" })`Unavailable`
+                    : gt({ context: "values differ across targets" })`Mixed`
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {WORKTREE_ISOLATION_OPTIONS.map((option) => (
+              <SelectItem key={option} value={option}>
+                {m(WORKTREE_ISOLATION_LABELS[option])}
+              </SelectItem>
+            ))}
           </SelectPopup>
         </Select>
       }
@@ -358,6 +451,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           {modelRow}
           {fallbackRow}
           {workspaceRow}
+          {worktreeIsolationRow}
         </>
       ) : category === "general" ? (
         <>
@@ -436,6 +530,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             }
           />
           {workspaceRow}
+          {worktreeIsolationRow}
         </>
       ) : (
         <>

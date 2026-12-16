@@ -8,6 +8,8 @@ import {
   VcsListRefsResult,
   WorktreeMcpHandoffInput,
   WorktreeMcpHandoffResult,
+  WorktreeMcpLandInput,
+  WorktreeMcpLandResult,
   WorktreeMcpRemoveRepositoryInput,
   WorktreeMcpRemoveRepositoryResult,
   WorktreeMcpRenameBranchInput,
@@ -114,6 +116,22 @@ const WorktreeRenameBranchTool = Tool.make("harpia_worktree_rename_branch", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const WorktreeLandTool = Tool.make("harpia_worktree_land", {
+  description:
+    "Atomically merge THIS thread's linked worktree branch into the target branch (default: repository default branch; supports merge, ff-only, or squash), run the settle script, close thread terminals, settle and detach this thread, remove the linked worktree, and delete the merged local branch. Preflights all attached repositories before mutating any of them and refuses dirty, conflicting, or shared worktrees. Call last in your turn.",
+  parameters: WorktreeMcpLandInput,
+  success: WorktreeMcpLandResult,
+  failure: WorktreeToolFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Land and clean up thread worktree")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const WorktreeListTool = Tool.make("harpia_worktree_list", {
   description:
     "List branch refs and checkout paths for a thread's workspace. Omit `threadId` for this thread. Detached worktrees with no branch are left out.",
@@ -144,5 +162,6 @@ export const WorktreeToolkit = Toolkit.make(
   WorktreeAddRepoTool,
   WorktreeRemoveRepoTool,
   WorktreeRenameBranchTool,
+  WorktreeLandTool,
   WorktreeListTool,
 );

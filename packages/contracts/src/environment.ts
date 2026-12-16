@@ -62,6 +62,9 @@ export const ExecutionEnvironmentPlatform = Schema.Struct({
 export const ThreadEnvMode = Schema.Literals(["local", "worktree"]);
 export type ThreadEnvMode = typeof ThreadEnvMode.Type;
 
+export const WorktreeIsolation = Schema.Literals(["optional", "default", "required"]);
+export type WorktreeIsolation = typeof WorktreeIsolation.Type;
+
 export const WorktreeSubmodules = Schema.Literals(["recursive", "top-level", "none"]);
 export type WorktreeSubmodules = typeof WorktreeSubmodules.Type;
 export type ExecutionEnvironmentPlatform = typeof ExecutionEnvironmentPlatform.Type;

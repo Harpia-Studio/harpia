@@ -191,6 +191,41 @@ describe("resolveProjectSettings with a harpia.json", () => {
         .defaultThreadEnvMode,
     ).toBe("environment");
   });
+
+  it("resolves worktreeIsolation across project, environment, harpia.json, and built-in optional", () => {
+    const file = { worktreeIsolation: "required" as const };
+    const fromOverride = resolveProjectSettings(
+      {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: { [projectId]: { worktreeIsolation: "default" } },
+      },
+      projectId,
+      null,
+      file,
+    );
+    expect(fromOverride.settings.worktreeIsolation).toBe("default");
+    expect(fromOverride.sources.worktreeIsolation).toBe("project");
+    expect(fromOverride.settings.defaultThreadEnvMode).toBe("worktree");
+
+    const fromEnvironment = resolveProjectSettings(
+      { ...DEFAULT_SERVER_SETTINGS, worktreeIsolation: "optional" },
+      projectId,
+      null,
+      file,
+    );
+    expect(fromEnvironment.settings.worktreeIsolation).toBe("optional");
+    expect(fromEnvironment.sources.worktreeIsolation).toBe("environment");
+    expect(fromEnvironment.settings.defaultThreadEnvMode).toBe("local");
+
+    const fromFile = resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, file);
+    expect(fromFile.settings.worktreeIsolation).toBe("required");
+    expect(fromFile.sources.worktreeIsolation).toBe("harpia.json");
+    expect(fromFile.settings.defaultThreadEnvMode).toBe("worktree");
+
+    const builtIn = resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, null);
+    expect(builtIn.settings.worktreeIsolation).toBe("optional");
+    expect(builtIn.sources.worktreeIsolation).toBe("environment");
+  });
 });
 
 describe("resolveNewThreadEnvMode", () => {
@@ -216,6 +251,52 @@ describe("resolveNewThreadEnvMode", () => {
         newProjectsRoot: "c:/data/projects",
       }),
     ).toBe("local");
+  });
+
+  it("enforces worktree when worktreeIsolation is required even over local override and first-thread fallback", () => {
+    const requiredWithLocal = resolveProjectSettings(
+      {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultThreadEnvMode: "local",
+        worktreeIsolation: "required",
+      },
+      projectId,
+      null,
+      null,
+    );
+    expect(
+      resolveNewThreadEnvMode({
+        ...newProject,
+        projectSettings: requiredWithLocal,
+      }),
+    ).toBe("worktree");
+
+    const defaultWithLocal = resolveProjectSettings(
+      {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultThreadEnvMode: "local",
+        worktreeIsolation: "default",
+      },
+      projectId,
+      null,
+      null,
+    );
+    expect(
+      resolveNewThreadEnvMode({
+        ...newProject,
+        projectSettings: defaultWithLocal,
+      }),
+    ).toBe("local");
+
+    const defaultFromFile = resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, {
+      worktreeIsolation: "default",
+    });
+    expect(
+      resolveNewThreadEnvMode({
+        ...newProject,
+        projectSettings: defaultFromFile,
+      }),
+    ).toBe("worktree");
   });
 
   it("keeps the configured default once the project has a thread or is not a new project", () => {

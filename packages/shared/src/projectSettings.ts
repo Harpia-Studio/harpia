@@ -92,6 +92,18 @@ function applyProjectFile(
     effective[key] = value;
     sources[key] = source;
   }
+  const effectiveIsolation = (effective?.worktreeIsolation ??
+    resolved.settings.worktreeIsolation) as ResolvedServerSettings["worktreeIsolation"];
+  if (
+    resolved.settings.defaultThreadEnvMode === null &&
+    projectFile?.defaultThreadEnvMode === undefined &&
+    (effectiveIsolation === "default" || effectiveIsolation === "required")
+  ) {
+    effective ??= { ...resolved.settings };
+    sources ??= { ...resolved.sources };
+    effective.defaultThreadEnvMode = "worktree";
+    sources.defaultThreadEnvMode = sources.worktreeIsolation ?? resolved.sources.worktreeIsolation;
+  }
   return effective === null || sources === null
     ? resolved
     : { ...resolved, settings: effective as ServerSettings, sources };
@@ -248,6 +260,9 @@ export function resolveNewThreadEnvMode(input: {
   readonly projectHasThreads: boolean;
   readonly localCheckoutBusy?: boolean;
 }): ThreadEnvMode {
+  if (input.projectSettings.settings.worktreeIsolation === "required") {
+    return "worktree";
+  }
   if (input.localCheckoutBusy === true) {
     return "worktree";
   }

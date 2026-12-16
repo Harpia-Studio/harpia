@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
   ModelSelection,
@@ -10,15 +11,21 @@ import {
 } from "@harpia/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as HarpiaProjectFileLoader from "../project/HarpiaProjectFileLoader.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { isSameCheckoutPath, isWorktreeIsolationRequired } from "./worktreeIsolation.ts";
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
   "RuntimePolicyResolveError",
@@ -54,9 +61,25 @@ export class RuntimePolicyAboveCeilingError extends Schema.TaggedError<RuntimePo
 
 export const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
+export class RuntimePolicyWorktreeRequiredError extends Schema.TaggedError<RuntimePolicyWorktreeRequiredError>()(
+  "RuntimePolicyWorktreeRequiredError",
+  {
+    threadId: ThreadId,
+    projectId: ProjectId,
+    workspaceRoot: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Worktree isolation is required for project ${this.projectId} (${this.workspaceRoot}). Move this thread to a linked worktree with harpia_worktree_handoff before running turns.`;
+  }
+}
+
+export const isRuntimePolicyWorktreeRequiredError = Schema.is(RuntimePolicyWorktreeRequiredError);
+
 export const RuntimePolicyV2Error = Schema.Union([
   RuntimePolicyResolveError,
   RuntimePolicyAboveCeilingError,
+  RuntimePolicyWorktreeRequiredError,
 ]);
 export type RuntimePolicyV2Error = typeof RuntimePolicyV2Error.Type;
 
@@ -141,9 +164,19 @@ export const layerFromProjectStore: Layer.Layer<
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const { managedPolicy } = serverSettings;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+    const isolationServices = {
+      projectFileLoader: yield* Effect.serviceOption(
+        HarpiaProjectFileLoader.HarpiaProjectFileLoader,
+      ),
+      fileSystem: yield* Effect.serviceOption(FileSystem.FileSystem),
+      path: yield* Effect.serviceOption(Path.Path),
+      gitVcsDriver: yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver),
+      managedFolders: yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders),
+    };
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
@@ -152,31 +185,54 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const cwd =
-          input.thread.worktreePath ??
-          (yield* projects.get(input.thread.projectId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new RuntimePolicyResolveError({
-                  projectId: input.thread.projectId,
-                  providerInstanceId: input.modelSelection.instanceId,
-                  cause,
-                }),
-            ),
-            Effect.flatMap(
-              Option.match({
-                onNone: () =>
-                  Effect.fail(
-                    new RuntimePolicyResolveError({
-                      projectId: input.thread.projectId,
-                      providerInstanceId: input.modelSelection.instanceId,
-                      cause: "Project not found.",
-                    }),
-                  ),
-                onSome: (project) => Effect.succeed(project.workspaceRoot),
-              }),
-            ),
-          ));
+        const projectResult = yield* projects.get(input.thread.projectId).pipe(Effect.result);
+        const project =
+          projectResult._tag === "Success"
+            ? Option.getOrUndefined(projectResult.success)
+            : undefined;
+        if (input.thread.worktreePath === null) {
+          if (projectResult._tag === "Failure") {
+            return yield* new RuntimePolicyResolveError({
+              projectId: input.thread.projectId,
+              providerInstanceId: input.modelSelection.instanceId,
+              cause: projectResult.failure,
+            });
+          }
+          if (project === undefined) {
+            return yield* new RuntimePolicyResolveError({
+              projectId: input.thread.projectId,
+              providerInstanceId: input.modelSelection.instanceId,
+              cause: "Project not found.",
+            });
+          }
+        }
+        const cwd = input.thread.worktreePath ?? project!.workspaceRoot;
+        if (project !== undefined) {
+          const onPrimaryCheckout =
+            input.thread.worktreePath === null ||
+            (yield* isSameCheckoutPath(cwd, project.workspaceRoot, isolationServices));
+          if (onPrimaryCheckout) {
+            const settings = yield* serverSettings.getSettings.pipe(
+              Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+            );
+            if (
+              yield* isWorktreeIsolationRequired({
+                settings,
+                projectId: input.thread.projectId,
+                workspaceRoot: project.workspaceRoot,
+                project,
+                trackedFolders: project.trackedFolders,
+                services: isolationServices,
+              })
+            ) {
+              return yield* new RuntimePolicyWorktreeRequiredError({
+                threadId: input.thread.id,
+                projectId: input.thread.projectId,
+                workspaceRoot: project.workspaceRoot,
+              });
+            }
+          }
+        }
         // The turn can still run in its own cwd, as a single-folder thread does.
         const workspace = yield* workspaceFolders
           .forThread({

@@ -145,6 +145,13 @@ export function projectSettingsOf(config: ServerConfig | null, project: Environm
   ).settings;
 }
 
+export function isWorktreeIsolationRequired(
+  config: ServerConfig | null,
+  project: EnvironmentProject | null,
+): boolean {
+  return projectSettingsOf(config, project).worktreeIsolation === "required";
+}
+
 /**
  * The model a new thread starts on when the composer has no pick, as apps/mobile resolves it:
  * the project's default, else the provider default, swapped for the fallback while its limit is
@@ -294,8 +301,11 @@ export async function startNewChat(input: {
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
+  const requireWorktree = canWorktree && isWorktreeIsolationRequired(config, project);
   const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+    ? requireWorktree
+      ? "worktree"
+      : (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
     : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;

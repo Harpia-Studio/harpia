@@ -16,6 +16,7 @@ import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import {
   defaultWorkspaceMode,
+  isWorktreeIsolationRequired,
   type NewChatDraft,
   projectHasThreadsAtomFor,
   projectLocalCheckoutBusyAtomFor,
@@ -180,9 +181,12 @@ export function useNewChatContext(draft: NewChatDraft) {
   const localCheckoutBusy = useAtomValue(
     projectLocalCheckoutBusyAtomFor(isScratchDraft ? null : project),
   );
+  const worktreeRequired = canWorktree && isWorktreeIsolationRequired(config, project);
   const workspaceMode = canWorktree
-    ? (draft.workspaceMode ??
-      defaultWorkspaceMode(config, project, { projectHasThreads, localCheckoutBusy }))
+    ? worktreeRequired
+      ? "worktree"
+      : (draft.workspaceMode ??
+        defaultWorkspaceMode(config, project, { projectHasThreads, localCheckoutBusy }))
     : "local";
   // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
   const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;
@@ -213,6 +217,7 @@ export function useNewChatContext(draft: NewChatDraft) {
     currentBranch,
     defaultBranch,
     canWorktree,
+    worktreeRequired,
     workspaceMode,
     baseBranch,
     startFromOrigin,

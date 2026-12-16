@@ -7,6 +7,7 @@ import {
   type ProjectFileBackedSettingKey,
   resolveEnvironmentMachineKind,
   type ServerSettings,
+  type WorktreeIsolation,
   type WorktreeSubmodules,
 } from "@harpia/contracts";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
@@ -17,7 +18,11 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
+import {
+  resolveEnvModeLabel,
+  WORKTREE_ISOLATION_LABELS,
+  WORKTREE_SUBMODULES_LABELS,
+} from "../BranchToolbar.logic";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -76,7 +81,9 @@ function formatValue(
             ? resolve(msg("Text generation model"))
             : key === "reviewGuideModelSelection"
               ? resolve(msg("Source control writer model"))
-              : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
+              : key === "defaultThreadEnvMode" ||
+                  key === "worktreeIsolation" ||
+                  key === "worktreeSubmodules"
                 ? resolve(msg("Inherit"))
                 : resolve(msg("Not set"));
   }
@@ -104,6 +111,9 @@ function formatValue(
   if (typeof value === "string") {
     if (key === "defaultThreadEnvMode" && (value === "local" || value === "worktree")) {
       return resolveEnvModeLabel(value, resolve);
+    }
+    if (key === "worktreeIsolation" && value in WORKTREE_ISOLATION_LABELS) {
+      return resolve(WORKTREE_ISOLATION_LABELS[value as WorktreeIsolation]);
     }
     if (key === "worktreeSubmodules" && value in WORKTREE_SUBMODULES_LABELS) {
       return resolve(WORKTREE_SUBMODULES_LABELS[value as WorktreeSubmodules]);

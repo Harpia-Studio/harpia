@@ -339,6 +339,12 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     if (existingThread === undefined) {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const settings = yield* serverSettings.getSettings;
+      const workspaceStrategy = yield* threadLaunch
+        .resolveClientWorkspaceStrategy({
+          projectId: project.id,
+          workspaceStrategy: { type: "root" },
+        })
+        .pipe(Effect.catchCause(() => Effect.succeed({ type: "root" as const })));
       const launched = yield* threadLaunch
         .launch({
           commandId: CommandId.make(yield* randomUUID),
@@ -350,7 +356,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
           interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
           runtimeMode: resolveProjectSettings(settings, project.id, project).settings
             .defaultRuntimeMode,
-          workspaceStrategy: { type: "root" },
+          workspaceStrategy,
           createdBy: "system",
           creationSource: "server",
         })

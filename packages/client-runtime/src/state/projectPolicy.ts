@@ -65,6 +65,14 @@ export function createProjectPolicyEnvironmentAtoms<R, E>(
               input: { repoPath: input.repoPath },
             }),
           );
+          if (input.hooks !== undefined) {
+            registry.refresh(
+              guardHookStatus({
+                environmentId,
+                input: { repoPath: input.repoPath, hooks: input.hooks },
+              }),
+            );
+          }
         }),
     }),
   };

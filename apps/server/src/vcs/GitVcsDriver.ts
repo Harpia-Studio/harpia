@@ -39,6 +39,7 @@ import {
   type VcsRemoveWorktreeInput,
   type VcsStatusInput,
   type VcsStatusResult,
+  type WorktreeMcpLandStrategy,
   type WorktreeSubmodules,
 } from "@harpia/contracts";
 import { isMissingExecutable } from "@harpia/source-control-core/server/discovery";
@@ -360,6 +361,42 @@ export interface GitRemoteStatusOptions {
   readonly includeAheadOfDefault?: boolean;
 }
 
+export interface GitPreflightMergeInput {
+  readonly cwd: string;
+  readonly sourceRef: string;
+  readonly targetRef: string;
+  readonly strategy: WorktreeMcpLandStrategy;
+}
+
+export interface GitPreflightMergeResult {
+  readonly canMerge: boolean;
+  readonly sourceHeadSha: string;
+  readonly targetHeadSha: string;
+  readonly conflictDetail?: string;
+}
+
+export interface GitLandBranchInput {
+  readonly cwd: string;
+  readonly sourceBranch: string;
+  readonly targetBranch: string;
+  readonly strategy: WorktreeMcpLandStrategy;
+  readonly commitMessage?: string;
+}
+
+export interface GitLandBranchResult {
+  readonly preMergeHeadSha: string;
+  readonly mergedHeadSha: string;
+  readonly sourceHeadSha: string;
+  readonly integratedByAncestor: boolean;
+  readonly integratedBySquash: boolean;
+}
+
+export interface GitResetBranchToCommitInput {
+  readonly cwd: string;
+  readonly expectedBranch: string;
+  readonly targetSha: string;
+}
+
 /**
  * Set by a one-time reader, such as the startup automatic pull, that has no later poll to see a
  * slow status fetch land. Its status read waits for a running fetch instead of using the last
@@ -511,6 +548,20 @@ export class GitVcsDriver extends Context.Service<
       cwd: string,
       branch: string,
     ) => Effect.Effect<string | null, GitCommandError>;
+    /** Commit SHA recorded when Harpia created `branch` for a worktree; null when unrecorded. */
+    readonly readBranchCreatedFromSha: (
+      cwd: string,
+      branch: string,
+    ) => Effect.Effect<string | null, GitCommandError>;
+    readonly preflightMerge: (
+      input: GitPreflightMergeInput,
+    ) => Effect.Effect<GitPreflightMergeResult, GitCommandError>;
+    readonly landBranch: (
+      input: GitLandBranchInput,
+    ) => Effect.Effect<GitLandBranchResult, GitCommandError>;
+    readonly resetBranchToCommit: (
+      input: GitResetBranchToCommitInput,
+    ) => Effect.Effect<void, GitCommandError>;
     readonly resolveBranchName: (
       cwd: string,
       refName: string,

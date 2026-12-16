@@ -644,6 +644,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         expect(agentLaunches).toHaveLength(2);
         expect(agentLaunches[1]?.environment).toMatchObject({
+          HARPIA_AGENT_SESSION: "1",
           HARPIA_THREAD_ID: threadId,
           T3_ACP_MCP_ENDPOINT: endpoint,
           T3_ACP_MCP_AUTHORIZATION: "Bearer antigravity-thread-token",
@@ -651,6 +652,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           T3_ACP_MCP_ENTRYPOINT: entrypoint,
         });
         // Model refresh and sign-in launches are not part of a thread and must not inherit ambient tokens.
+        expect(agentLaunches[0]?.environment?.HARPIA_AGENT_SESSION).toBe("1");
         expect(agentLaunches[0]?.environment?.HARPIA_THREAD_ID).toBeUndefined();
         expect(agentLaunches[0]?.environment?.T3_ACP_MCP_ENDPOINT).toBeUndefined();
         expect(agentLaunches[0]?.environment?.T3_ACP_MCP_AUTHORIZATION).toBeUndefined();

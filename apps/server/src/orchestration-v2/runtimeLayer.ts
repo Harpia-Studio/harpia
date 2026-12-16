@@ -17,6 +17,7 @@ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
+import * as HarpiaProjectFileLoader from "../project/HarpiaProjectFileLoader.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -83,8 +84,14 @@ const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
 );
 
 const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
-  Layer.provide(layerWorkspaceFoldersProvided),
-  Layer.provide(ProjectStore.layer),
+  Layer.provide(
+    Layer.mergeAll(
+      layerWorkspaceFoldersProvided,
+      ProjectStore.layer,
+      GitVcsDriver.layer,
+      HarpiaProjectFileLoader.layer,
+    ),
+  ),
 );
 
 const layerEventStoreProvided = EventStore.layerFromOrchestrationEventStore.pipe(
@@ -411,17 +418,36 @@ export const layerCore = Layer.mergeAll(
   layerThreadTitleRegenerationProvided,
 );
 
-const layerLeaves = Layer.mergeAll(
+const layerRuntimePolicyProduction = RuntimePolicy.layerFromProjectStore.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerWorkspaceFoldersProvided,
+      ProjectStore.layer,
+      HarpiaProjectFileLoader.layer,
+      layerManagedProjectFoldersProvided,
+    ).pipe(Layer.provideMerge(GitVcsDriver.layer)),
+  ),
+);
+
+const layerLeavesBase = Layer.mergeAll(
   ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
   // The adapters' drivers take this same layer, so memoization shares one queue.
   ProviderContinuationRequests.layer,
-  layerRuntimePolicyProvided,
   ProjectionStore.layer,
   CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer))),
   TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
   // Terminal launch restores through it, so turn start still runs setup.
   layerThreadWorktreeRestore,
 );
+
+const layerLeaves = Layer.mergeAll(layerLeavesBase, layerRuntimePolicyProvided);
+
+const layerLeavesProduction = Layer.mergeAll(
+  layerLeavesBase,
+  layerRuntimePolicyProduction,
+  HarpiaProjectFileLoader.layer,
+  layerManagedProjectFoldersProvided,
+).pipe(Layer.provideMerge(GitVcsDriver.layer));
 
 export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 
@@ -447,7 +473,7 @@ export const layerProduction = Layer.mergeAll(
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
-  Layer.provideMerge(layerLeaves),
+  Layer.provideMerge(layerLeavesProduction),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),

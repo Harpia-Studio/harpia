@@ -217,6 +217,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     }: AcpAdapterV2RuntimeInput) => {
       const mergedEnvironment = {
         ...McpProviderSession.stripInheritedAgentCliEnv(options.environment),
+        [McpProviderSession.AGENT_SESSION_ENV]: "1",
         ...processEnvironment,
       };
       return makeFxAcpRuntime({

@@ -1426,6 +1426,7 @@ export function acpMcpContext(
       // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
       // because this package cannot reach apps/server).
       HARPIA_THREAD_ID: session.threadId,
+      [McpProviderSession.AGENT_SESSION_ENV]: "1",
       [McpProviderSession.AGENT_CLI_ENDPOINT_ENV]: session.endpoint,
       [McpProviderSession.AGENT_CLI_TOKEN_ENV]:
         session.agentCliAuthorizationHeader ?? session.authorizationHeader,

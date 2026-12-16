@@ -41,6 +41,30 @@ const annexedAdminDir = Effect.fn("WorktreeRemoval.annexedAdminDir")(
   Effect.orElseSucceed(() => Option.none<string>()),
 );
 
+/**
+ * Windows paths ignore case. Elsewhere two repositories' paths can differ only in case,
+ * so the files themselves are compared.
+ */
+export const samePath = Effect.fn("WorktreeRemoval.samePath")(function* (
+  left: string,
+  right: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  if (yield* HostProcess.isWindows) {
+    return yield* Effect.all([fileSystem.realPath(left), fileSystem.realPath(right)]).pipe(
+      Effect.map(([a, b]) => a.toLowerCase() === b.toLowerCase()),
+      Effect.orElseSucceed(() => false),
+    );
+  }
+  return yield* Effect.all([fileSystem.stat(left), fileSystem.stat(right)]).pipe(
+    Effect.map(
+      ([a, b]) =>
+        a.dev === b.dev && Option.isSome(a.ino) && a.ino.value === Option.getOrUndefined(b.ino),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+});
+
 export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(function* (
   worktreePath: string,
 ) {
@@ -181,25 +205,6 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
         ...(env === undefined ? {} : { env }),
       })
       .pipe(Effect.map((result) => result.stdout));
-  // Windows paths ignore case. Elsewhere two repositories' paths can differ only in case,
-  // so the files themselves are compared.
-  const samePath = (yield* HostProcess.isWindows)
-    ? (left: string, right: string) =>
-        Effect.all([fileSystem.realPath(left), fileSystem.realPath(right)]).pipe(
-          Effect.map(([a, b]) => a.toLowerCase() === b.toLowerCase()),
-          Effect.orElseSucceed(() => false),
-        )
-    : (left: string, right: string) =>
-        Effect.all([fileSystem.stat(left), fileSystem.stat(right)]).pipe(
-          Effect.map(
-            ([a, b]) =>
-              a.dev === b.dev &&
-              Option.isSome(a.ino) &&
-              a.ino.value === Option.getOrUndefined(b.ino),
-          ),
-          Effect.orElseSucceed(() => false),
-        );
-
   // A registered worktree of this repository: its `.git` file names an admin
   // directory under the common `worktrees/`, whose `gitdir` points back.
   const notAWorktree = refuse(`'${worktreePath}' is not a working tree`);

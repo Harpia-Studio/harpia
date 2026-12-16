@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
-import { ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
+import { ThreadEnvMode, WorktreeIsolation, WorktreeSubmodules } from "./environment.ts";
 import { ProjectScriptIcon } from "./project.ts";
 import type { ProjectScopedServerSettingKey, ServerSettings } from "./settings.ts";
 
@@ -97,6 +97,12 @@ export const HarpiaProjectFile = Schema.Struct({
         'Where new threads start for this repository: "worktree" for a fresh git worktree, "local" for the current checkout. A per-project setting in Harpia overrides this; when neither is set, the global default applies.',
     }),
   ),
+  worktreeIsolation: Schema.optionalKey(
+    WorktreeIsolation.annotate({
+      description:
+        'Server-enforced worktree isolation policy for Git repositories in this project: "optional" (default) follows defaultThreadEnvMode, "default" starts new threads in worktrees unless local is chosen, and "required" enforces linked worktrees across launches, moves, and turns.',
+    }),
+  ),
   worktreeSubmodules: Schema.optionalKey(
     WorktreeSubmodules.annotate({
       description:
@@ -164,6 +170,7 @@ export type HarpiaProjectFile = typeof HarpiaProjectFile.Type;
 /** Keys must be nullable in ServerSettings so both environment and project overrides can inherit t3.json. */
 export const PROJECT_FILE_BACKED_SETTINGS = {
   defaultThreadEnvMode: { field: "defaultThreadEnvMode", builtIn: "local" },
+  worktreeIsolation: { field: "worktreeIsolation", builtIn: "optional" },
   worktreeSubmodules: { field: "worktreeSubmodules", builtIn: "recursive" },
 } as const satisfies {
   // providerInstances overrides individual fields, so it cannot use whole-setting file inheritance.

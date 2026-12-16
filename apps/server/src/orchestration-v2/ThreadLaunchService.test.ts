@@ -5,6 +5,7 @@ import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
 import {
   CommandId,
+  EventId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -48,6 +49,7 @@ import {
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -144,6 +146,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     Layer.provide(NodeCrypto.layer),
     Layer.provide(layerDb),
   );
+  const layerProjectStore = ProjectStore.layer.pipe(Layer.provide(layerDb));
   const layerThreadManagement = Layer.fresh(ThreadManagement.layer).pipe(
     Layer.provide(Layer.mergeAll(layerOrchestrator, layerServerSettings, layerReceipts)),
   );
@@ -229,6 +232,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
       layerThreadManagement,
       layerOutbox,
       layerOrchestrator,
+      layerProjectStore,
       layerExternal,
     ).pipe(Layer.provideMerge(layerNode)),
   };
@@ -820,4 +824,256 @@ it.live("leaves delegated tasks out of the top-level project list", () =>
       );
     }).pipe(Effect.provide(fixture.layer));
   }),
+);
+
+it.live(
+  "enforces worktreeIsolation required across launch, client auto-promote, deferred worktree create, raw thread.create, and thread.workspace.move",
+  () =>
+    withGitRepo("launch-worktree-isolation-", ({ tmp, repo, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const linkedWorktree = path.join(tmp, "linked-wt");
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: repo,
+          args: ["worktree", "add", "-b", "feature/existing", linkedWorktree, "main"],
+        });
+        const repoSymlink = path.join(tmp, "repo-link");
+        yield* fs.symlink(repo, repoSymlink);
+
+        const fixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          serverSettings: { worktreeIsolation: "required" },
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const projectStore = yield* ProjectStore.ProjectStoreV2;
+
+          yield* projectStore.apply({
+            sequence: 1,
+            eventId: EventId.make("event:project-created"),
+            aggregateKind: "project",
+            aggregateId: projectId,
+            commandId: CommandId.make("command:project-created"),
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            occurredAt: "2026-06-20T00:00:00.000Z",
+            payload: {
+              projectId,
+              title: "Project",
+              workspaceRoot: repo,
+              defaultModelSelection: modelSelection,
+              defaultThreadEnvMode: null,
+              scripts: [],
+              trackedFolders: [],
+              createdAt: "2026-06-20T00:00:00.000Z",
+              updatedAt: "2026-06-20T00:00:00.000Z",
+            },
+          });
+
+          // Interactive client "root" launch auto-promotes to a worktree strategy.
+          const promoted = yield* launches.resolveClientWorkspaceStrategy({
+            projectId,
+            workspaceStrategy: { type: "root" },
+          });
+          assert.equal(promoted.type, "worktree");
+          if (promoted.type === "worktree") {
+            assert.equal(promoted.baseRef, "main");
+          }
+
+          // Programmatic root and symlink-to-root checks fail closed naming harpia_worktree_handoff.
+          const checkRoot = yield* launches
+            .checkWorktreeBase({ projectId, workspaceStrategy: { type: "root" } })
+            .pipe(Effect.flip);
+          assert.equal(checkRoot._tag, "ThreadLaunchWorktreeRequiredError");
+          assert.include(checkRoot.message, "harpia_worktree_handoff");
+
+          const checkRootSymlink = yield* launches
+            .checkWorktreeBase({
+              projectId,
+              workspaceStrategy: { type: "existing_worktree", worktreePath: repoSymlink },
+            })
+            .pipe(Effect.flip);
+          assert.equal(checkRootSymlink._tag, "ThreadLaunchWorktreeRequiredError");
+
+          const launchRoot = yield* launches
+            .launch(
+              launchInput({
+                command: "command:iso:root",
+                thread: "thread:iso-root",
+                workspace: { type: "root" },
+                message: "Should fail",
+              }),
+            )
+            .pipe(Effect.flip);
+          assert.equal(launchRoot._tag, "ThreadLaunchError");
+          assert.include(launchRoot.message, "harpia_worktree_handoff");
+
+          // Deferred worktree launch still succeeds (regression: initial thread.create carries worktreePath: null).
+          const deferredLaunch = yield* launches.launch(
+            launchInput({
+              command: "command:iso:deferred-wt",
+              thread: "thread:iso-deferred-wt",
+              workspace: { type: "worktree", baseRef: "main" },
+              message: "Run in new worktree",
+            }),
+          );
+          assert.equal(deferredLaunch.threadId, ThreadId.make("thread:iso-deferred-wt"));
+
+          // Raw root thread.create without deferred worktree strategy is rejected by Orchestrator.
+          const rawRootCreate = yield* threads
+            .dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("command:iso:raw-root-create"),
+              threadId: ThreadId.make("thread:iso-raw-root"),
+              projectId,
+              title: "Raw root thread",
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: "main",
+              worktreePath: null,
+              createdBy: "agent",
+              creationSource: "mcp",
+            })
+            .pipe(Effect.flip);
+          assert.equal(rawRootCreate._tag, "OrchestratorWorktreeRequiredError");
+          assert.include(rawRootCreate.message, "harpia_worktree_handoff");
+
+          // Creating a thread on a real linked worktree succeeds, and moving it back to root is rejected.
+          const existingWtLaunch = yield* launches.launch(
+            launchInput({
+              command: "command:iso:existing-wt",
+              thread: "thread:iso-existing-wt",
+              workspace: {
+                type: "existing_worktree",
+                worktreePath: linkedWorktree,
+                branch: "feature/existing",
+              },
+            }),
+          );
+          const moveToRoot = yield* threads
+            .dispatch({
+              type: "thread.workspace.move",
+              commandId: CommandId.make("command:iso:move-to-root"),
+              threadId: existingWtLaunch.threadId,
+              expectedProjectId: projectId,
+              expectedWorktreePath: linkedWorktree,
+              projectId,
+              worktreePath: null,
+            })
+            .pipe(Effect.flip);
+          assert.equal(moveToRoot._tag, "OrchestratorWorktreeRequiredError");
+          assert.include(moveToRoot.message, "harpia_worktree_handoff");
+
+          const moveToSymlinkRoot = yield* threads
+            .dispatch({
+              type: "thread.workspace.move",
+              commandId: CommandId.make("command:iso:move-to-symlink-root"),
+              threadId: existingWtLaunch.threadId,
+              expectedProjectId: projectId,
+              expectedWorktreePath: linkedWorktree,
+              projectId,
+              worktreePath: repoSymlink,
+            })
+            .pipe(Effect.flip);
+          assert.equal(moveToSymlinkRoot._tag, "OrchestratorWorktreeRequiredError");
+
+          const metadataNullWorktree = yield* threads
+            .dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make("command:iso:metadata-to-null"),
+              threadId: existingWtLaunch.threadId,
+              worktreePath: null,
+            })
+            .pipe(Effect.flip);
+          assert.equal(metadataNullWorktree._tag, "OrchestratorWorktreeRequiredError");
+
+          const metadataSymlinkRoot = yield* threads
+            .dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make("command:iso:metadata-to-symlink-root"),
+              threadId: existingWtLaunch.threadId,
+              worktreePath: repoSymlink,
+            })
+            .pipe(Effect.flip);
+          assert.equal(metadataSymlinkRoot._tag, "OrchestratorWorktreeRequiredError");
+
+          // Adopting a thread into a project root when worktreeIsolation is required fails closed.
+          const adoptProjectId = ProjectId.make("project:iso-adopt-target");
+          yield* projectStore.apply({
+            sequence: 2,
+            eventId: EventId.make("event:iso-adopt-project-created"),
+            aggregateKind: "project",
+            aggregateId: adoptProjectId,
+            commandId: CommandId.make("command:iso-adopt-project-created"),
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            occurredAt: "2026-06-20T00:00:00.000Z",
+            payload: {
+              projectId: adoptProjectId,
+              title: "Adopt target",
+              workspaceRoot: linkedWorktree,
+              defaultModelSelection: modelSelection,
+              defaultThreadEnvMode: null,
+              scripts: [],
+              trackedFolders: [],
+              createdAt: "2026-06-20T00:00:00.000Z",
+              updatedAt: "2026-06-20T00:00:00.000Z",
+            },
+          });
+          const adoptToRoot = yield* threads
+            .dispatch({
+              type: "thread.project.adopt-folder",
+              commandId: CommandId.make("command:iso:adopt-to-root"),
+              threadId: existingWtLaunch.threadId,
+              projectId: adoptProjectId,
+            })
+            .pipe(Effect.flip);
+          assert.equal(adoptToRoot._tag, "OrchestratorWorktreeRequiredError");
+
+          // Forking a legacy root thread when worktreeIsolation is required fails closed.
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const legacyRootThreadId = ThreadId.make("thread:iso-legacy-root");
+          const existingThread = yield* projectionStore.getThread(existingWtLaunch.threadId);
+          yield* projectionStore.apply({
+            id: EventId.make("event:iso-legacy-root-created"),
+            type: "thread.created",
+            threadId: legacyRootThreadId,
+            occurredAt: existingThread.createdAt,
+            payload: {
+              ...existingThread,
+              id: legacyRootThreadId,
+              title: "Legacy root thread",
+              branch: "main",
+              worktreePath: null,
+              lineage: {
+                rootThreadId: legacyRootThreadId,
+                parentThreadId: null,
+                relationshipToParent: null,
+              },
+            },
+          });
+          const forkFromRoot = yield* threads
+            .dispatch({
+              type: "thread.fork",
+              commandId: CommandId.make("command:iso:fork-from-root"),
+              sourceThreadId: legacyRootThreadId,
+              targetThreadId: ThreadId.make("thread:iso-fork-target"),
+              sourcePoint: { type: "latest_stable" },
+              sideChat: true,
+              createdBy: "user",
+              creationSource: "web",
+            })
+            .pipe(Effect.flip);
+          assert.equal(forkFromRoot._tag, "OrchestratorWorktreeRequiredError");
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
 );

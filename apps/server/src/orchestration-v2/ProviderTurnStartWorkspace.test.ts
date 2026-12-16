@@ -452,3 +452,32 @@ it.effect.each([
         : retry.pipe(Effect.provide(Layer.fresh(layerRestore)));
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "recreates a worktree from default branch with fresh t3-created-from-sha after merged branch deletion",
+  () =>
+    Effect.gen(function* () {
+      const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+      yield* git(workspaceRoot, ["worktree", "add", "-b", thread.branch, worktreePath]);
+      yield* fs.writeFileString(path.join(worktreePath, "merged.txt"), "merged feature\n");
+      yield* git(worktreePath, ["add", "."]);
+      yield* git(worktreePath, ["commit", "-m", "merged feature"]);
+      yield* git(workspaceRoot, ["merge", "--no-ff", "-m", "merge feature", thread.branch]);
+      yield* git(workspaceRoot, ["worktree", "remove", worktreePath]);
+      yield* git(workspaceRoot, ["branch", "-d", thread.branch]);
+      const mainTip = yield* git(workspaceRoot, ["rev-parse", "main"]);
+
+      yield* restore.restore(thread);
+      assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+      assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), thread.branch);
+      assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), mainTip);
+      assert.equal(
+        yield* git(workspaceRoot, [
+          "config",
+          "--get",
+          `branch.${thread.branch}.t3-created-from-sha`,
+        ]),
+        mainTip,
+      );
+    }).pipe(Effect.provide(layerTest)),
+);

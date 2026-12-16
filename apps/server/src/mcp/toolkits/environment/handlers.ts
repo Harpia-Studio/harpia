@@ -13,6 +13,7 @@ import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
+import * as ProjectPolicyService from "../../../policy/ProjectPolicyService.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -44,6 +45,7 @@ function cutInstructions(text: string, limit: number) {
 export function preferences(settings: ServerSettings) {
   const {
     defaultThreadEnvMode,
+    worktreeIsolation,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
     backgroundActivity,
@@ -52,6 +54,7 @@ export function preferences(settings: ServerSettings) {
   const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
     defaultThreadEnvMode,
+    worktreeIsolation,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
     backgroundActivity: { profile: backgroundActivity.profile },
@@ -310,6 +313,29 @@ const machine = Effect.gen(function* () {
   };
 });
 
+function collectTouchedPreferencePaths(value: unknown, prefix = ""): string[] {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return prefix.length > 0 ? [prefix] : [];
+  }
+  const entries = Object.entries(value).filter(([, entryValue]) => entryValue !== undefined);
+  if (entries.length === 0) {
+    return prefix.length > 0 ? [prefix] : [];
+  }
+  const paths: string[] = [];
+  for (const [key, entryValue] of entries) {
+    const nextPath = prefix.length > 0 ? `${prefix}.${key}` : key;
+    if (typeof entryValue === "object" && entryValue !== null && !Array.isArray(entryValue)) {
+      const nestedEntries = Object.entries(entryValue).filter(([, nested]) => nested !== undefined);
+      if (nestedEntries.length > 0) {
+        paths.push(...collectTouchedPreferencePaths(entryValue, nextPath));
+        continue;
+      }
+    }
+    paths.push(nextPath);
+  }
+  return paths;
+}
+
 const access = Effect.gen(function* () {
   const context = yield* readCaller();
   const environment = yield* Environment.ServerEnvironment;
@@ -340,12 +366,42 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const policyOption = yield* Effect.serviceOption(ProjectPolicyService.ProjectPolicyService);
+      const { environmentId: _environmentId, ...settingsPatch } = patch;
       const update = Effect.gen(function* () {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.
         yield* check;
         const { settings } = yield* access;
+        if (Option.isSome(policyOption)) {
+          const touchedKeys = collectTouchedPreferencePaths(settingsPatch);
+          const actor = scope.thread ? "agent" : "mcp";
+          for (const key of touchedKeys) {
+            const evaluation = yield* policyOption.value
+              .evaluateAction({
+                actionKind: "critical_setting",
+                target: key,
+                actor,
+                queueApprovalOnAsk: true,
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestratorMcpFailure({
+                      code: "capability_denied",
+                      message: `Critical Settings Guard failed closed: ${cause.message}`,
+                    }),
+                ),
+              );
+            if (evaluation.decision !== "allow") {
+              return yield* new OrchestratorMcpFailure({
+                code: "capability_denied",
+                message: evaluation.reason,
+              });
+            }
+          }
+        }
         return preferences(
-          yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
+          yield* settings.updateSettings(settingsPatch).pipe(Effect.mapError(unavailable)),
         );
       });
       return yield* scope.thread === undefined

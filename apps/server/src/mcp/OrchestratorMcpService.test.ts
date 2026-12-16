@@ -5,6 +5,7 @@ import {
   CommandId,
   ContextTransferId,
   EnvironmentId,
+  EventId,
   GitCommandError,
   isLiveSubagentShell,
   MessageId,
@@ -26,6 +27,7 @@ import {
   ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@harpia/contracts";
@@ -5265,6 +5267,259 @@ describe("OrchestratorMcpService peer messaging, policy, and cross-model delegat
             .pipe(Effect.flip);
           assert.equal(depthError.code, "invalid_request");
           assert.include(depthError.message, "depth");
+        }).pipe(Effect.provide(testLayer));
+      }),
+  );
+
+  it.effect(
+    "enforces worktreeIsolation required in delegate_task and create_threads (shared-on-worktree allowed, shared-on-root blocked)",
+    () =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const codexInstanceId = ProviderInstanceId.make("codex");
+        const projectId = ProjectId.make("project:iso-mcp");
+        const rootThreadId = ThreadId.make("thread:iso-mcp-root");
+        const worktreeThreadId = ThreadId.make("thread:iso-mcp-wt");
+        const childThreadId = ThreadId.make("thread:iso-mcp-child");
+        const linkedWorktree = "/tmp/alpha-worktree-1";
+
+        const makeParentProjection = (
+          id: ThreadId,
+          worktreePath: string | null,
+        ): OrchestrationV2ThreadProjection => ({
+          thread: {
+            createdBy: "user",
+            creationSource: "web",
+            id,
+            projectId,
+            title: worktreePath === null ? "Root parent" : "Worktree parent",
+            providerInstanceId: codexInstanceId,
+            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: worktreePath === null ? "main" : "feature/wt",
+            worktreePath,
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: id,
+            },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+          messages: [],
+          runs: [
+            {
+              id: RunId.make(`run:${id}`),
+              threadId: id,
+              ordinal: 1,
+              providerInstanceId: codexInstanceId,
+              modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+              providerThreadId: ProviderThreadId.make(`pt:${id}`),
+              userMessageId: MessageId.make(`msg:${id}`),
+              rootNodeId: NodeId.make(`node:${id}`),
+              activeAttemptId: null,
+              status: "running",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ],
+          attempts: [],
+          nodes: [],
+          turnItems: [],
+          plans: [],
+          runtimeRequests: [],
+          checkpoints: [],
+          subagents: [],
+          providerThreads: [],
+          providerSessions: [],
+          providerTurns: [],
+          checkpointScopes: [],
+          contextHandoffs: [],
+          contextTransfers: [],
+          visibleTurnItems: [],
+          updatedAt: now,
+        });
+
+        const projections = new Map<ThreadId, OrchestrationV2ThreadProjection>([
+          [rootThreadId, makeParentProjection(rootThreadId, null)],
+          [worktreeThreadId, makeParentProjection(worktreeThreadId, linkedWorktree)],
+        ]);
+        const dispatchedCommands: Array<OrchestrationV2ServerCommand> = [];
+
+        const providers: ReadonlyArray<ServerProvider> = [
+          makeProvider(codexInstanceId, "codex", ["gpt-5.4"]),
+        ];
+
+        const testLayer = OrchestratorMcpService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(ThreadManagementService.ThreadManagementService)({
+                getThreadProjection: (id) =>
+                  Effect.succeed(projections.get(id) ?? makeParentProjection(id, linkedWorktree)),
+                getThreadRecords: (id) =>
+                  Effect.succeed(projections.get(id) ?? makeParentProjection(id, linkedWorktree)),
+                getThreadShell: (id) =>
+                  Effect.succeed(
+                    (projections.get(id)?.thread as unknown as OrchestrationV2ThreadShell) ?? null,
+                  ),
+                hasReceipt: () => Effect.succeed(false),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    dispatchedCommands.push(command);
+                    if (command.type === "delegated_task.request") {
+                      const taskNodeId = NodeId.make("node:delegated-shared-wt");
+                      const subagent: OrchestrationV2Subagent = {
+                        id: taskNodeId,
+                        threadId: command.parentThreadId,
+                        runId: command.parentRunId,
+                        parentNodeId: command.parentNodeId,
+                        origin: "app_owned",
+                        createdBy: "agent",
+                        driver: ProviderDriverKind.make("codex"),
+                        providerInstanceId: codexInstanceId,
+                        providerThreadId: null,
+                        childThreadId,
+                        nativeTaskRef: null,
+                        prompt: command.task,
+                        title: command.title ?? null,
+                        model: command.modelSelection.model,
+                        modelSelection: command.modelSelection,
+                        status: "running",
+                        result: null,
+                        startedAt: now,
+                        completedAt: null,
+                        updatedAt: now,
+                      };
+                      const parent = projections.get(command.parentThreadId);
+                      if (parent !== undefined) {
+                        projections.set(command.parentThreadId, {
+                          ...parent,
+                          subagents: [...parent.subagents, subagent],
+                        });
+                      }
+                      return {
+                        sequence: 1,
+                        storedEvents: [
+                          {
+                            sequence: 1,
+                            commandId: command.commandId,
+                            event: {
+                              id: EventId.make("event:subagent-iso"),
+                              type: "subagent.updated" as const,
+                              threadId: command.parentThreadId,
+                              runId: command.parentRunId,
+                              occurredAt: now,
+                              payload: subagent,
+                            },
+                          },
+                        ],
+                      };
+                    }
+                    return { sequence: 1, storedEvents: [] };
+                  }),
+              }),
+              Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+                isNonGitProject: () => Effect.succeed(false),
+              }),
+              Layer.mock(GitVcsDriver.GitVcsDriver)({
+                execute: () =>
+                  Effect.succeed({
+                    exitCode: 0,
+                    stdout: "true\n",
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  } as never),
+              }),
+              ServerSettings.layerTest({ worktreeIsolation: "required" }),
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.succeed(providers),
+                refreshInstance: () => Effect.succeed(providers),
+                refreshWorkspaceSnapshot: () => Effect.succeed(providers),
+              }),
+              Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+                list: () => Effect.succeed([codexInstanceId]),
+              }),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: (id) =>
+                  Effect.succeedSome({
+                    id,
+                    title: "Alpha",
+                    workspaceRoot: "/tmp/alpha",
+                    trackedFolders: [],
+                  } as unknown as Project),
+                workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+              }),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+              Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+              NodeCrypto.layer,
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const rootScope: McpInvocationScope = {
+            ...makeScope("native"),
+            requestNamespace: `thread:${rootThreadId}`,
+            thread: {
+              threadId: rootThreadId,
+              providerSessionId: "session:iso-root",
+              providerInstanceId: codexInstanceId,
+            },
+          };
+          const worktreeScope: McpInvocationScope = {
+            ...makeScope("native"),
+            requestNamespace: `thread:${worktreeThreadId}`,
+            thread: {
+              threadId: worktreeThreadId,
+              providerSessionId: "session:iso-wt",
+              providerInstanceId: codexInstanceId,
+            },
+          };
+
+          // Shared delegation from a root parent fails closed naming isolation: "worktree" and harpia_worktree_handoff.
+          const blockedShared = yield* mcp
+            .delegateTask(rootScope, {
+              task: "Inspect code on root",
+              isolation: "shared",
+              mode: "async",
+            })
+            .pipe(Effect.flip);
+          assert.equal(blockedShared.code, "invalid_request");
+          assert.include(blockedShared.message, 'isolation: "worktree"');
+          assert.include(blockedShared.message, "harpia_worktree_handoff");
+
+          // create_threads from a root parent fails closed naming harpia_thread_launch.
+          const blockedCreateThreads = yield* mcp
+            .createThreads(rootScope, {
+              threads: [{ title: "Sibling on root", prompt: "Do work" }],
+            })
+            .pipe(Effect.flip);
+          assert.equal(blockedCreateThreads.code, "invalid_request");
+          assert.include(blockedCreateThreads.message, "harpia_thread_launch");
+          assert.include(blockedCreateThreads.message, "harpia_worktree_handoff");
+
+          // Shared delegation from a parent already in a linked worktree is allowed.
+          const allowedShared = yield* mcp.delegateTask(worktreeScope, {
+            task: "Inspect code in linked worktree",
+            isolation: "shared",
+            mode: "async",
+          });
+          assert.equal(allowedShared.taskId, NodeId.make("node:delegated-shared-wt"));
+          assert.isTrue(dispatchedCommands.some((cmd) => cmd.type === "delegated_task.request"));
         }).pipe(Effect.provide(testLayer));
       }),
   );

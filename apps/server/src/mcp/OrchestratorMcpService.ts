@@ -1,5 +1,6 @@
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   type RunId,
   idleCompactionOf,
@@ -91,8 +92,10 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -128,7 +131,13 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
+import * as HarpiaProjectFileLoader from "../project/HarpiaProjectFileLoader.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import {
+  isSameCheckoutPath,
+  isWorktreeIsolationRequired,
+} from "../orchestration-v2/worktreeIsolation.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -1688,6 +1697,45 @@ const make = Effect.gen(function* () {
     ProjectPolicyService.ProjectPolicyService,
   );
   const defaultPeerGuard = yield* Effect.serviceOption(PeerMessagingGuard.PeerMessagingGuard);
+  const isolationServices = {
+    projectFileLoader: yield* Effect.serviceOption(HarpiaProjectFileLoader.HarpiaProjectFileLoader),
+    fileSystem: yield* Effect.serviceOption(FileSystem.FileSystem),
+    path: yield* Effect.serviceOption(Path.Path),
+    gitVcsDriver: Option.some(gitDriver),
+    managedFolders: yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders),
+  };
+
+  const parentBlockedByWorktreeIsolation = Effect.fn(
+    "OrchestratorMcpService.parentBlockedByWorktreeIsolation",
+  )(function* (
+    parentThread: Pick<OrchestrationV2ThreadProjection["thread"], "projectId" | "worktreePath">,
+  ) {
+    const projectOption = yield* projects
+      .getById(parentThread.projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(projectOption)) return null;
+    const project = projectOption.value;
+    const onPrimaryCheckout =
+      parentThread.worktreePath === null ||
+      (yield* isSameCheckoutPath(
+        parentThread.worktreePath,
+        project.workspaceRoot,
+        isolationServices,
+      ));
+    if (!onPrimaryCheckout) return null;
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+    );
+    const required = yield* isWorktreeIsolationRequired({
+      settings,
+      projectId: project.id,
+      workspaceRoot: project.workspaceRoot,
+      project,
+      trackedFolders: project.trackedFolders,
+      services: isolationServices,
+    });
+    return required ? project : null;
+  });
 
   const resolveProjectPolicy = Effect.map(
     Effect.serviceOption(ProjectPolicyService.ProjectPolicyService),
@@ -3624,6 +3672,15 @@ const make = Effect.gen(function* () {
         input.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+      if (input.isolation !== "worktree" && !isRetryOfAcceptedDelegation) {
+        const blockedProject = yield* parentBlockedByWorktreeIsolation(parent.thread);
+        if (blockedProject !== null) {
+          return yield* failure(
+            "invalid_request",
+            `Worktree isolation is required for project "${blockedProject.title}" (${blockedProject.workspaceRoot}), and the parent thread is on the primary checkout. Pass isolation: "worktree" or move the parent thread first with harpia_worktree_handoff.`,
+          );
+        }
+      }
       if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
@@ -4030,6 +4087,15 @@ const make = Effect.gen(function* () {
                 index,
               });
               const isRetryOfAcceptedCreation = yield* threadManagement.hasReceipt(commandId);
+              if (!isRetryOfAcceptedCreation) {
+                const blockedProject = yield* parentBlockedByWorktreeIsolation(parent.thread);
+                if (blockedProject !== null) {
+                  return yield* failure(
+                    "invalid_request",
+                    `Worktree isolation is required for project "${blockedProject.title}" (${blockedProject.workspaceRoot}), and the parent thread is on the primary checkout. Use harpia_thread_launch with workspaceStrategy: { type: "worktree" } or move this thread first with harpia_worktree_handoff.`,
+                  );
+                }
+              }
               const committedThread = isRetryOfAcceptedCreation
                 ? yield* threadManagement
                     .getThreadShell(threadId)

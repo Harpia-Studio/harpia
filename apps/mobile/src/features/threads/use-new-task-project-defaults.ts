@@ -31,7 +31,11 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
     project,
   );
   const needsProjectFile =
-    !isScratch && hasWorkspace && baseSettings.settings.defaultThreadEnvMode === null;
+    !isScratch &&
+    hasWorkspace &&
+    baseSettings.settings.worktreeIsolation !== "required" &&
+    (baseSettings.settings.defaultThreadEnvMode === null ||
+      baseSettings.settings.worktreeIsolation === null);
   const fileAccessSession = useEnvironmentQuery(
     needsProjectFile ? environmentSession.sessionStateAtom(project.environmentId) : null,
   );

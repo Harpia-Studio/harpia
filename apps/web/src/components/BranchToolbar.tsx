@@ -125,6 +125,7 @@ interface BranchToolbarProps {
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
+  envModeLockReason?: string | null;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
   /** Shown at the end of the composer strip, such as the new thread's permissions. */
@@ -178,6 +179,7 @@ interface RunContextSelectorProps {
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
   envModeLocked: boolean;
+  envModeLockReason?: string | null;
   environmentId: EnvironmentId;
   availableEnvironments: readonly EnvironmentOption[] | undefined;
   showEnvironmentPicker: boolean;
@@ -202,6 +204,7 @@ const RunContextSelector = memo(function RunContextSelector({
   onAutoEnvironment,
   envLocked,
   envModeLocked,
+  envModeLockReason = null,
   environmentId,
   availableEnvironments,
   showEnvironmentPicker,
@@ -251,7 +254,12 @@ const RunContextSelector = memo(function RunContextSelector({
   const showWorkspaceMenu =
     mode !== "machine" && offersWorkspaceModes && (mode === "toolbar" || !forceNewWorktree);
   const isLocked =
-    envLocked || (mode === "machine" ? !showMachineMenu : envModeLocked || !showWorkspaceMenu);
+    envLocked ||
+    (mode === "machine"
+      ? !showMachineMenu
+      : mode === "toolbar" && showMachineMenu
+        ? false
+        : envModeLocked || !showWorkspaceMenu);
   const showEnvironmentIndicator = mode === "machine" || (mode === "toolbar" && showToolbarMachine);
   const machineLabel = autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
   const context = showEnvironmentIndicator ? machineLabel : workspaceLabel;
@@ -272,8 +280,8 @@ const RunContextSelector = memo(function RunContextSelector({
         isPanel
           ? forceNewWorktree
             ? gt`Each model starts in its own worktree.`
-            : (workspacePath ?? workspaceLabel)
-          : workspaceLabel
+            : (envModeLockReason ?? workspacePath ?? workspaceLabel)
+          : (envModeLockReason ?? workspaceLabel)
       }
     >
       <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"} />
@@ -503,7 +511,7 @@ const RunContextSelector = memo(function RunContextSelector({
                 </MenuRadioItem>
               ) : null}
               <MenuRadioItem
-                disabled={envModeLocked || forceNewWorktree}
+                disabled={envModeLocked || forceNewWorktree || envModeLockReason !== null}
                 value="local"
                 closeOnClick
               >
@@ -714,6 +722,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   autoEnvironmentLabel,
   onAutoEnvironment,
   envLocked,
+  envModeLockReason = null,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
   availableEnvironments,
@@ -729,9 +738,14 @@ export const BranchToolbar = memo(function BranchToolbar({
   const activeProject = useProject(activeProjectRef);
   const activeWorktreePath = forceNewWorktree ? null : worktreePath;
   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
-  const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
-
-  const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
+  const envModeLockedByThread = envLocked || (isServerThread && activeWorktreePath !== null);
+  const canUsePreviousWorktree = !isServerThread && !envModeLockedByThread && !forceNewWorktree;
+  const envModeLocked =
+    envModeLockedByThread ||
+    (showGitControls &&
+      envModeLockReason !== null &&
+      activeWorktreePath === null &&
+      !canUsePreviousWorktree);
   const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
   const projectThreads = useThreadShellsForProjectRefs(projectRefsForWorktreeLookup);
   const previousWorktreeSeed = canUsePreviousWorktree
@@ -796,7 +810,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   const offersRepositoryChoice =
     startsNewWorktree &&
     !isServerThread &&
-    !envModeLocked &&
+    !envModeLockedByThread &&
     (activeProject.trackedFolders?.length ?? 0) > 0;
 
   const runContextProps = {
@@ -807,6 +821,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     onAutoEnvironment,
     envLocked,
     envModeLocked,
+    envModeLockReason,
     environmentId,
     availableEnvironments,
     showEnvironmentPicker,
@@ -903,6 +918,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             <BranchToolbarEnvModeSelector
               forceNewWorktree={forceNewWorktree}
               envLocked={envModeLocked}
+              envModeLockReason={envModeLockReason}
               effectiveEnvMode={effectiveEnvMode}
               activeWorktreePath={activeWorktreePath}
               onEnvModeChange={onEnvModeChange}

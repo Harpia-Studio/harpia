@@ -27,6 +27,10 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import * as Etag from "effect/http/Etag";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import {
   injectMcpAppCsp,
@@ -37,8 +41,12 @@ import {
 } from "@harpia/shared/mcpApp";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthSessionId,
+  AuthSettingsWriteScope,
+  EnvironmentHttpApi,
   ORCHESTRATION_PROTOCOL_HEADER,
+  type AuthEnvironmentScope,
 } from "@harpia/contracts";
 import { layerOtlpSerialization } from "@harpia/shared/observability";
 import {
@@ -48,9 +56,11 @@ import {
 import { FILE_PREVIEW_SCROLL_SCRIPT } from "@harpia/shared/htmlRender";
 
 import { openMediaFile } from "./assets/MediaFile.ts";
+import * as AuthHttp from "./auth/http.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as StorageCleanup from "./storageCleanup.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -1562,4 +1572,73 @@ describe("downloadContentDisposition", () => {
     expect(downloadContentDisposition("report.pdf")).toBe('attachment; filename="report.pdf"');
     expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');
   });
+});
+
+describe("storage cleanup sweep HTTP endpoint", () => {
+  class StorageCleanupTestApi extends HttpApi.make("environment").add(
+    EnvironmentHttpApi.groups.storageCleanup,
+  ) {}
+
+  it.effect("enforces authentication and settings:write scope and queues a sweep", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let mode: "unauthenticated" | "read-only" | "settings-write" = "unauthenticated";
+        let sweepsQueued = 0;
+        const routes = HttpApiBuilder.layer(StorageCleanupTestApi).pipe(
+          Layer.provide(ServerHttp.layerStorageCleanupHttpApi),
+          Layer.provide(AuthHttp.layerAuthenticatedAuth),
+          Layer.provide(
+            Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+              authenticateHttpRequest: () =>
+                Effect.suspend(() =>
+                  mode === "unauthenticated"
+                    ? Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError({}))
+                    : Effect.succeed({
+                        sessionId: AuthSessionId.make("cleanup-sweep-test"),
+                        subject: "cleanup-sweep-test",
+                        method: "bearer-access-token" as const,
+                        scopes:
+                          mode === "settings-write"
+                            ? ([AuthSettingsWriteScope] as ReadonlyArray<AuthEnvironmentScope>)
+                            : ([AuthOrchestrationReadScope] as ReadonlyArray<AuthEnvironmentScope>),
+                      }),
+                ),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(StorageCleanup.StorageCleanup, {
+              requestSweep: Effect.sync(() => {
+                sweepsQueued++;
+              }),
+            }),
+          ),
+          Layer.provide(HttpPlatform.layer),
+          Layer.provide(Etag.layerWeak),
+          Layer.provide(NodeServices.layer),
+        );
+        const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
+        const postSweep = () =>
+          Effect.promise(() =>
+            handler(new Request("http://localhost/api/storage-cleanup/sweep", { method: "POST" })),
+          );
+
+        const unauthenticated = yield* postSweep();
+        expect(unauthenticated.status).toBe(401);
+        expect(sweepsQueued).toBe(0);
+
+        mode = "read-only";
+        const forbidden = yield* postSweep();
+        expect(forbidden.status).toBe(403);
+        expect(sweepsQueued).toBe(0);
+
+        mode = "settings-write";
+        const allowed = yield* postSweep();
+        expect(allowed.status).toBe(200);
+        expect(yield* Effect.promise(() => allowed.json())).toEqual({ queued: true });
+        expect(sweepsQueued).toBe(1);
+      }),
+    ),
+  );
 });

@@ -1,5 +1,6 @@
 import {
   CommandId,
+  GitRefName,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
@@ -545,12 +546,35 @@ export const layer = Layer.effect(
     // repositories get worktrees whether or not the project folder is a repository.
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
       function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
-        return strategy.type === "worktree" &&
+        if (
+          strategy.type === "worktree" &&
           ((yield* managedFolders.isScratchProject(projectId)) ||
             ((strategy.repositories ?? []).length === 0 &&
               (yield* threadLaunch.isNonGitProject(projectId))))
-          ? ({ type: "root" } as const)
-          : strategy;
+        ) {
+          return { type: "root" } as const;
+        }
+        if (strategy.type === "root") {
+          const resolved = yield* threadLaunch
+            .resolveClientWorkspaceStrategy({ projectId, workspaceStrategy: strategy })
+            .pipe(Effect.catchCause(() => Effect.succeed(strategy)));
+          if (resolved.type === "worktree") {
+            return {
+              type: "worktree" as const,
+              baseRef: GitRefName.make(resolved.baseRef),
+              ...(resolved.branch === undefined
+                ? {}
+                : { branch: GitRefName.make(resolved.branch) }),
+              ...(resolved.startFromOrigin === undefined
+                ? {}
+                : { startFromOrigin: resolved.startFromOrigin }),
+              ...(resolved.repositories === undefined
+                ? {}
+                : { repositories: resolved.repositories }),
+            };
+          }
+        }
+        return strategy;
       },
     );
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");

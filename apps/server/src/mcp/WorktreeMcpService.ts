@@ -5,6 +5,7 @@ import {
   type TaskFolderError,
   MessageId,
   type ProjectId,
+  ProviderSessionId,
   WorktreeMcpFailure,
   type WorktreeMcpAddRepositoryInput,
   type WorktreeMcpAddRepositoryResult,
@@ -12,6 +13,9 @@ import {
   type WorktreeMcpContinuationStatus,
   type WorktreeMcpHandoffInput,
   type WorktreeMcpHandoffResult,
+  type WorktreeMcpLandInput,
+  type WorktreeMcpLandRepositoryResult,
+  type WorktreeMcpLandResult,
   type WorktreeMcpRemoveRepositoryInput,
   type WorktreeMcpRemoveRepositoryResult,
   type WorktreeMcpRenameBranchInput,
@@ -26,23 +30,35 @@ import { resolveProjectSettings } from "@harpia/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import { assertCheckoutIdle } from "../git/sharedCheckoutGuard.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { PendingWorktreeClear } from "../orchestration-v2/worktreeIsolation.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import { samePath } from "../vcs/worktreeRemoval.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
+
+const DETACH_AWAIT_TIMEOUT = Duration.seconds(15);
+const SETTLE_SCRIPT_TIMEOUT = Duration.seconds(60);
+const isWorktreeMcpFailure = Schema.is(WorktreeMcpFailure);
 
 export class WorktreeMcpService extends Context.Service<
   WorktreeMcpService,
@@ -66,6 +82,10 @@ export class WorktreeMcpService extends Context.Service<
       scope: McpInvocationScope,
       input: WorktreeMcpRenameBranchInput,
     ) => Effect.Effect<WorktreeMcpRenameBranchResult, WorktreeMcpFailure>;
+    readonly land: (
+      scope: McpInvocationScope,
+      input: WorktreeMcpLandInput,
+    ) => Effect.Effect<WorktreeMcpLandResult, WorktreeMcpFailure>;
     readonly listRefs: (
       input: Omit<VcsListRefsInput, "cwd"> & {
         readonly worktreePath: string | null;
@@ -122,8 +142,22 @@ const make = Effect.gen(function* () {
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
   const taskFolders = yield* TaskFolders.TaskFolders;
   const workspaceFolders = yield* Effect.serviceOption(WorkspaceFolders.WorkspaceFolders);
+  const providerSessions = yield* Effect.serviceOption(
+    ProviderSessionManager.ProviderSessionManagerV2,
+  );
+  const terminalManager = yield* Effect.serviceOption(TerminalManager.TerminalManager);
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
+
+  const assertRootCheckoutIdle = (cwd: string): Effect.Effect<void, GitCommandError> =>
+    assertCheckoutIdle("WorktreeMcpService.land", cwd).pipe(
+      Effect.provideService(GitWorkflowService.GitWorkflowService, gitWorkflow),
+      Effect.provideService(ProjectService.ProjectService, projects),
+      Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
+      Effect.provideService(TaskFolders.TaskFolders, taskFolders),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
 
   const listAvailableRepositories = (
     projectId: ProjectId,
@@ -218,8 +252,9 @@ const make = Effect.gen(function* () {
       worktreePath: repo.worktreePath,
     }));
 
-  // Serialize handoffs per thread to avoid creating two worktrees and orphaning one.
+  // Serialize handoffs and lands per thread to avoid racing workspace mutations.
   const handoffThreadsInFlight = new Set<string>();
+  const landThreadsInFlight = new Set<string>();
 
   const requireThreadScope = (scope: McpInvocationScope) =>
     scope.thread === undefined
@@ -702,6 +737,14 @@ const make = Effect.gen(function* () {
               ),
             );
           }
+          if (landThreadsInFlight.has(scope.thread.threadId)) {
+            return Effect.fail(
+              failure(
+                "land_in_progress",
+                `A worktree land is already in progress for thread '${scope.thread.threadId}'.`,
+              ),
+            );
+          }
           handoffThreadsInFlight.add(scope.thread.threadId);
           return restore(performHandoff(scope, input)).pipe(
             Effect.ensuring(
@@ -1058,6 +1101,611 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const mapLandGitError = (error: GitCommandError, repoLabel?: string): WorktreeMcpFailure => {
+    const prefix = repoLabel === undefined ? "" : `[${repoLabel}] `;
+    const detail = error.detail;
+    const lowered = detail.toLowerCase();
+    if (lowered.includes("uncommitted changes")) {
+      return failure("dirty_worktree", `${prefix}${detail}`);
+    }
+    if (
+      lowered.includes("conflict") ||
+      lowered.includes("fast-forward") ||
+      lowered.includes("diverged") ||
+      lowered.includes("unrelated histories")
+    ) {
+      return failure("merge_conflict", `${prefix}${detail}`);
+    }
+    if (
+      lowered.includes("must be on branch") ||
+      lowered.includes("must be on target branch") ||
+      lowered.includes("matches target branch") ||
+      lowered.includes("unable to resolve default target branch")
+    ) {
+      return failure("invalid_request", `${prefix}${detail}`);
+    }
+    return failure("operation_failed", `${prefix}${detail}`);
+  };
+
+  interface LandRepoTarget {
+    readonly name: string;
+    readonly repositoryPath: string;
+    readonly worktreePath: string;
+    readonly sourceBranch: string;
+  }
+
+  const performLand = Effect.fn("WorktreeMcpService.performLand")(function* (
+    scope: McpThreadInvocationScope,
+    input: WorktreeMcpLandInput,
+  ) {
+    const projection = yield* loadThread(scope);
+    if (projection.thread.archivedAt !== null) {
+      return yield* failure(
+        "invalid_request",
+        `Thread '${scope.thread.threadId}' is archived and cannot be landed.`,
+      );
+    }
+    const worktreePath = projection.thread.worktreePath;
+    if (worktreePath === null) {
+      return yield* failure(
+        "not_in_worktree",
+        `Thread '${scope.thread.threadId}' is not attached to a linked worktree.`,
+      );
+    }
+    const project = yield* loadProject(scope, projection.thread.projectId);
+    const isPrimaryCheckout =
+      path.resolve(worktreePath) === path.resolve(project.workspaceRoot) ||
+      (yield* samePath(worktreePath, project.workspaceRoot).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+      ));
+    if (isPrimaryCheckout) {
+      return yield* failure(
+        "not_in_worktree",
+        `Thread '${scope.thread.threadId}' is running in the project's primary checkout, not a linked worktree.`,
+      );
+    }
+
+    const siblingSnapshot = yield* threadManagement
+      .getShellSnapshot({ worktreePath })
+      .pipe(asOperationFailed("Unable to check sibling threads sharing this worktree"));
+    const blockingSiblings = siblingSnapshot.threads.filter((candidate) => {
+      if (candidate.id === scope.thread.threadId) return false;
+      if (candidate.deletedAt !== null || candidate.archivedAt !== null) return false;
+      const isCompletedOwnSubagent =
+        candidate.lineage?.parentThreadId === scope.thread.threadId &&
+        candidate.lineage?.relationshipToParent === "subagent" &&
+        (candidate.activityRunStatus ?? null) === null &&
+        (candidate.settledOverride === "settled" || candidate.settledAt !== null);
+      return !isCompletedOwnSubagent;
+    });
+    if (blockingSiblings.length > 0) {
+      return yield* failure(
+        "shared_worktree",
+        `Cannot land worktree '${worktreePath}' while ${
+          blockingSiblings.length === 1
+            ? "another live thread shares"
+            : `${blockingSiblings.length} other live threads share`
+        } it (${blockingSiblings.map((thread) => thread.id).join(", ")}).`,
+      );
+    }
+
+    const projectCommandsNow = loadThread(scope).pipe(
+      Effect.map(({ thread }) =>
+        TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode),
+      ),
+      Effect.orElseSucceed((): TaskFolders.ProjectCommands => "agent-below-full-access"),
+    );
+    const withRepositoryHooksNow = Effect.provideServiceEffect(
+      GitVcsDriver.RepositoryHooks,
+      projectCommandsNow.pipe(
+        Effect.map((policy): GitVcsDriver.RepositoryHooksPolicy =>
+          policy === "permitted" ? { _tag: "all" } : { _tag: "none" },
+        ),
+      ),
+    );
+
+    const taskFolder = yield* taskFolders
+      .find(worktreePath)
+      .pipe(asOperationFailed("Unable to read this thread's task folder"));
+
+    const rawTargets: Array<{
+      readonly name: string;
+      readonly repositoryPath: string;
+      readonly worktreePath: string;
+    }> = [];
+    if (taskFolder === null) {
+      rawTargets.push({
+        name: path.basename(project.workspaceRoot) || "repository",
+        repositoryPath: project.workspaceRoot,
+        worktreePath,
+      });
+    } else {
+      if (taskFolder.projectIsWorktree) {
+        rawTargets.push({
+          name: path.basename(taskFolder.projectRoot) || "project",
+          repositoryPath: taskFolder.projectRoot,
+          worktreePath: taskFolder.projectPath,
+        });
+      }
+      for (const repo of taskFolder.repositories) {
+        if (
+          rawTargets.some(
+            (existing) => path.resolve(existing.worktreePath) === path.resolve(repo.worktreePath),
+          )
+        ) {
+          continue;
+        }
+        rawTargets.push({
+          name: repo.name,
+          repositoryPath: repo.repositoryPath,
+          worktreePath: repo.worktreePath,
+        });
+      }
+    }
+    if (rawTargets.length === 0) {
+      return yield* failure(
+        "invalid_request",
+        "This task folder has no attached Git repositories to land.",
+      );
+    }
+
+    const targets: Array<LandRepoTarget> = [];
+    for (const raw of rawTargets) {
+      const checkedOutBranch = yield* gitWorkflow
+        .currentBranch(raw.worktreePath)
+        .pipe(Effect.orElseSucceed(() => null));
+      const sourceBranch = checkedOutBranch ?? projection.thread.branch;
+      if (sourceBranch === null) {
+        return yield* failure(
+          "invalid_request",
+          `Could not determine the checked-out branch for '${raw.name}' (detached HEAD?).`,
+        );
+      }
+      targets.push({ ...raw, sourceBranch });
+    }
+
+    const strategy = input.strategy ?? "merge";
+    const isMultiRepo = targets.length > 1;
+    const preflightPlan: Array<{
+      readonly target: LandRepoTarget;
+      readonly preflight: GitWorkflowService.GitWorkflowPreflightLandResult;
+    }> = [];
+    for (const target of targets) {
+      const repoLabel = isMultiRepo ? target.name : undefined;
+      const preflight = yield* gitWorkflow
+        .preflightLand({
+          repositoryRoot: target.repositoryPath,
+          worktreePath: target.worktreePath,
+          sourceBranch: target.sourceBranch,
+          ...(input.targetBranch === undefined ? {} : { targetBranch: input.targetBranch }),
+          strategy,
+          beforeCheckout: assertRootCheckoutIdle(target.repositoryPath),
+        })
+        .pipe(
+          withRepositoryHooksNow,
+          Effect.mapError((error) => mapLandGitError(error, repoLabel)),
+        );
+      if (!preflight.canMerge) {
+        const prefix = repoLabel === undefined ? "" : `[${repoLabel}] `;
+        return yield* failure(
+          "merge_conflict",
+          `${prefix}${
+            preflight.conflictDetail ??
+            `Merging '${target.sourceBranch}' into '${preflight.targetBranch}' with strategy '${strategy}' would conflict.`
+          }`,
+        );
+      }
+      preflightPlan.push({ target, preflight });
+    }
+
+    // Mask interruption across merge execution, rollback, settlement, and cleanup so detaching
+    // the calling provider session cannot abandon post-merge cleanup.
+    return yield* Effect.uninterruptibleMask(() =>
+      Effect.gen(function* () {
+        const mergedRepos: Array<{
+          readonly target: LandRepoTarget;
+          readonly result: GitWorkflowService.GitWorkflowLandBranchResult;
+        }> = [];
+        for (const { target, preflight } of preflightPlan) {
+          const repoLabel = isMultiRepo ? target.name : undefined;
+          const landExit = yield* Effect.exit(
+            gitWorkflow
+              .landBranch({
+                repositoryRoot: target.repositoryPath,
+                worktreePath: target.worktreePath,
+                sourceBranch: target.sourceBranch,
+                targetBranch: preflight.targetBranch,
+                strategy,
+                beforeCheckout: assertRootCheckoutIdle(target.repositoryPath),
+              })
+              .pipe(
+                withRepositoryHooksNow,
+                Effect.mapError((error) => mapLandGitError(error, repoLabel)),
+              ),
+          );
+          if (landExit._tag === "Success") {
+            mergedRepos.push({ target, result: landExit.value });
+            continue;
+          }
+          const triggerFailure = Cause.squash(landExit.cause);
+          const mappedTrigger = isWorktreeMcpFailure(triggerFailure)
+            ? triggerFailure
+            : failure(
+                "operation_failed",
+                `${repoLabel === undefined ? "" : `[${repoLabel}] `}Failed to land '${target.sourceBranch}': ${errorMessage(triggerFailure)}`,
+              );
+          if (mergedRepos.length === 0) {
+            return yield* mappedTrigger;
+          }
+
+          const rollbackSummaries: Array<string> = [];
+          let rollbackFailedCount = 0;
+          for (const merged of [...mergedRepos].reverse()) {
+            const rollbackExit = yield* Effect.exit(
+              gitWorkflow
+                .rollbackLand({
+                  repositoryRoot: merged.target.repositoryPath,
+                  expectedBranch: merged.result.targetBranch,
+                  targetSha: merged.result.preMergeHeadSha,
+                })
+                .pipe(withRepositoryHooksNow),
+            );
+            if (rollbackExit._tag === "Success") {
+              rollbackSummaries.push(
+                `${merged.target.name}: rolled back ${merged.result.mergedHeadSha} -> ${merged.result.preMergeHeadSha}`,
+              );
+            } else {
+              rollbackFailedCount += 1;
+              rollbackSummaries.push(
+                `${merged.target.name}: ROLLBACK FAILED (pre=${merged.result.preMergeHeadSha}, post=${merged.result.mergedHeadSha}, error=${errorMessage(Cause.squash(rollbackExit.cause))})`,
+              );
+            }
+          }
+          if (rollbackFailedCount > 0) {
+            return yield* failure(
+              "partial_land",
+              `Landing '${target.name}' failed (${mappedTrigger.message}) and rollback was incomplete. No worktrees or branches were deleted. Repositories: ${rollbackSummaries.join("; ")}.`,
+            );
+          }
+          return yield* failure(
+            mappedTrigger.code,
+            `${mappedTrigger.message} Previously merged repositories were rolled back (${rollbackSummaries.join("; ")}), and no worktrees or branches were deleted.`,
+          );
+        }
+
+        const settlePermission = yield* projectCommandsNow;
+        if (settlePermission === "permitted") {
+          const settleRun = yield* setupScriptRunner
+            .runForThread({
+              threadId: scope.thread.threadId,
+              projectId: projection.thread.projectId,
+              projectCwd: project.workspaceRoot,
+              worktreePath,
+              trigger: "settle",
+              observeCompletion: {},
+              canWriteCommand: projectCommandsNow.pipe(
+                Effect.map((policy) => policy === "permitted"),
+              ),
+              project: {
+                id: project.id,
+                workspaceRoot: project.workspaceRoot,
+                scripts: project.scripts,
+              },
+            })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("worktree land settle script failed to start", {
+                  threadId: scope.thread.threadId,
+                  worktreePath,
+                  detail: errorMessage(Cause.squash(cause)),
+                }).pipe(Effect.as(null)),
+              ),
+            );
+          if (settleRun !== null && settleRun.status === "started" && settleRun.completion) {
+            yield* settleRun.completion.pipe(
+              Effect.timeoutOption(SETTLE_SCRIPT_TIMEOUT),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("worktree land settle script failed", {
+                  threadId: scope.thread.threadId,
+                  worktreePath,
+                  detail: errorMessage(Cause.squash(cause)),
+                }),
+              ),
+            );
+          }
+        }
+
+        if (Option.isSome(terminalManager)) {
+          yield* terminalManager.value
+            .closeOnSettle({ threadId: scope.thread.threadId })
+            .pipe(Effect.ignoreCause({ log: true }));
+        }
+
+        const primaryMerged = mergedRepos[0]!;
+        const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+        const landCommandId = CommandId.make(
+          [
+            "command",
+            "mcp",
+            encodeURIComponent(scope.thread.providerSessionId),
+            "worktree-land",
+            uuid,
+          ].join(":"),
+        );
+        const warnings: Array<string> = [];
+        const landedDispatch = yield* threadManagement
+          .dispatch({
+            type: "thread.worktree.landed",
+            commandId: landCommandId,
+            threadId: scope.thread.threadId,
+            expectedWorktreePath: worktreePath,
+            targetBranch: primaryMerged.result.targetBranch,
+            clearWorktree: false,
+          })
+          .pipe(
+            Effect.catchCause((cause) => {
+              const detail = errorMessage(Cause.squash(cause));
+              warnings.push(
+                `Merge succeeded, but settling the thread failed (${detail}); leaving worktree intact for cleanup.`,
+              );
+              return Effect.logWarning("thread.worktree.landed dispatch failed after merge", {
+                threadId: scope.thread.threadId,
+                worktreePath,
+                detail,
+              }).pipe(Effect.as(null));
+            }),
+          );
+
+        if (landedDispatch !== null && Option.isSome(providerSessions)) {
+          const detachedSessionIds = [
+            ...new Set([
+              ...landedDispatch.storedEvents.flatMap(({ event }) =>
+                event.type === "provider-session.detached" ? [event.payload.providerSessionId] : [],
+              ),
+              ProviderSessionId.make(scope.thread.providerSessionId),
+            ]),
+          ];
+          yield* providerSessions.value
+            .awaitSessionsDetached({
+              threadId: scope.thread.threadId,
+              providerSessionIds: detachedSessionIds,
+            })
+            .pipe(Effect.timeoutOption(DETACH_AWAIT_TIMEOUT), Effect.ignoreCause({ log: true }));
+        }
+
+        let worktreeRemoved = false;
+        const keptWorktreePaths = new Set<string>();
+        if (landedDispatch !== null) {
+          yield* withWorkspaceLease(
+            worktreePath,
+            taskFolder === null
+              ? gitWorkflow
+                  .removeWorktree({
+                    cwd: project.workspaceRoot,
+                    path: worktreePath,
+                    force: false,
+                  })
+                  .pipe(
+                    withRepositoryHooksNow,
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        worktreeRemoved = true;
+                      }),
+                    ),
+                    Effect.catchCause((cause) => {
+                      const detail = errorMessage(Cause.squash(cause));
+                      keptWorktreePaths.add(path.resolve(worktreePath));
+                      warnings.push(
+                        `Worktree removal failed (${detail}). Storage cleanup will reap '${worktreePath}' once unlocked.`,
+                      );
+                      return Effect.logWarning(
+                        "worktree land could not remove worktree after merge",
+                        {
+                          threadId: scope.thread.threadId,
+                          worktreePath,
+                          detail,
+                        },
+                      );
+                    }),
+                  )
+              : taskFolders
+                  .remove({
+                    root: taskFolder.root,
+                    force: false,
+                    forget: true,
+                    projectCommands: projectCommandsNow,
+                  })
+                  .pipe(
+                    withRepositoryHooksNow,
+                    Effect.tap((removal) =>
+                      Effect.sync(() => {
+                        if (removal.kept.length === 0) {
+                          worktreeRemoved = true;
+                        } else {
+                          for (const kept of removal.kept) {
+                            keptWorktreePaths.add(path.resolve(kept.path));
+                          }
+                          warnings.push(
+                            `Some worktree paths could not be removed (${removal.kept.map((kept) => `${kept.path}: ${kept.reason}`).join("; ")}). Storage cleanup will reap them once unlocked.`,
+                          );
+                        }
+                      }),
+                    ),
+                    Effect.catchCause((cause) => {
+                      const detail = errorMessage(Cause.squash(cause));
+                      for (const merged of mergedRepos) {
+                        keptWorktreePaths.add(path.resolve(merged.target.worktreePath));
+                      }
+                      warnings.push(
+                        `Task folder removal failed (${detail}). Storage cleanup will reap '${taskFolder.root}' once unlocked.`,
+                      );
+                      return Effect.logWarning(
+                        "worktree land could not remove task folder after merge",
+                        {
+                          threadId: scope.thread.threadId,
+                          taskFolderRoot: taskFolder.root,
+                          detail,
+                        },
+                      );
+                    }),
+                  ),
+          );
+        }
+
+        if (landedDispatch !== null && worktreeRemoved) {
+          yield* threadManagement
+            .dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make(`${landCommandId}:clear-worktree`),
+              threadId: scope.thread.threadId,
+              expectedWorktreePath: worktreePath,
+              worktreePath: null,
+              branch: primaryMerged.result.targetBranch,
+            })
+            .pipe(
+              Effect.provideService(PendingWorktreeClear, true),
+              Effect.catchCause((cause) => {
+                const detail = errorMessage(Cause.squash(cause));
+                warnings.push(
+                  `Worktree removed, but clearing thread worktree metadata failed (${detail}).`,
+                );
+                return Effect.logWarning(
+                  "worktree land failed to clear thread worktree metadata after removal",
+                  {
+                    threadId: scope.thread.threadId,
+                    worktreePath,
+                    detail,
+                  },
+                );
+              }),
+            );
+        }
+
+        const repoResults: Array<WorktreeMcpLandRepositoryResult> = [];
+        for (const { target, result } of mergedRepos) {
+          const repoWorktreeRemoved =
+            landedDispatch !== null &&
+            (worktreeRemoved || !keptWorktreePaths.has(path.resolve(target.worktreePath)));
+          let branchDeleted = false;
+          let repoWarning: string | undefined;
+          if (repoWorktreeRemoved && target.sourceBranch !== result.targetBranch) {
+            const checkedOutElsewhere = yield* gitWorkflow
+              .listRefs({
+                cwd: target.repositoryPath,
+                query: target.sourceBranch,
+                refKind: "local",
+              })
+              .pipe(
+                Effect.map((refs) =>
+                  refs.refs.some(
+                    (ref) =>
+                      ref.name === target.sourceBranch &&
+                      ref.isRemote !== true &&
+                      ref.worktreePath != null,
+                  ),
+                ),
+                Effect.orElseSucceed(() => false),
+              );
+            if (checkedOutElsewhere) {
+              repoWarning = `Skipped deleting branch '${target.sourceBranch}' because it is still checked out in another worktree.`;
+              warnings.push(repoWarning);
+            } else {
+              const forceDelete =
+                strategy === "squash" && result.integratedBySquash && !result.integratedByAncestor;
+              const deleteExit = yield* Effect.exit(
+                gitWorkflow
+                  .deleteLocalBranch({
+                    cwd: target.repositoryPath,
+                    refName: target.sourceBranch,
+                    force: forceDelete,
+                  })
+                  .pipe(withRepositoryHooksNow),
+              );
+              if (deleteExit._tag === "Success") {
+                branchDeleted = true;
+              } else {
+                const detail = errorMessage(Cause.squash(deleteExit.cause));
+                repoWarning = `Failed to delete local branch '${target.sourceBranch}': ${detail}`;
+                warnings.push(repoWarning);
+              }
+            }
+          }
+          repoResults.push({
+            name: target.name,
+            repositoryPath: target.repositoryPath,
+            worktreePath: target.worktreePath,
+            branch: target.sourceBranch,
+            targetBranch: result.targetBranch,
+            strategy,
+            preMergeHeadSha: result.preMergeHeadSha,
+            mergedCommitSha: result.mergedHeadSha,
+            branchDeleted,
+            ...(repoWarning === undefined ? {} : { cleanupWarning: repoWarning }),
+          });
+        }
+
+        const refreshRoots = [...new Set(mergedRepos.map((entry) => entry.target.repositoryPath))];
+        yield* Effect.forEach(
+          refreshRoots,
+          (repoRoot) =>
+            vcsStatusBroadcaster
+              .refreshStatus(repoRoot)
+              .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach),
+          { discard: true },
+        );
+
+        const allBranchesDeleted = repoResults.every((repo) => repo.branchDeleted);
+        const cleanupWarning = warnings.length === 0 ? undefined : warnings.join(" ");
+        return {
+          landed: true,
+          branch: primaryMerged.target.sourceBranch,
+          targetBranch: primaryMerged.result.targetBranch,
+          strategy,
+          mergedCommitSha: primaryMerged.result.mergedHeadSha,
+          worktreeRemoved,
+          branchDeleted: allBranchesDeleted,
+          ...(cleanupWarning === undefined ? {} : { cleanupWarning }),
+          ...(taskFolder === null ? {} : { repositories: repoResults }),
+          note:
+            cleanupWarning === undefined
+              ? `Landed '${primaryMerged.target.sourceBranch}' into '${primaryMerged.result.targetBranch}' using '${strategy}', settled the thread, removed the linked worktree, and deleted the merged local branch.`
+              : `Landed '${primaryMerged.target.sourceBranch}' into '${primaryMerged.result.targetBranch}' using '${strategy}', with cleanup warnings: ${cleanupWarning}`,
+        } satisfies WorktreeMcpLandResult;
+      }),
+    );
+  });
+
+  const land: WorktreeMcpService["Service"]["land"] = Effect.fn("WorktreeMcpService.land")(
+    function* (callerScope, input) {
+      yield* requireCapability(callerScope);
+      const scope = yield* requireThreadScope(callerScope);
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.suspend(() => {
+          if (landThreadsInFlight.has(scope.thread.threadId)) {
+            return Effect.fail(
+              failure(
+                "land_in_progress",
+                `A worktree land is already in progress for thread '${scope.thread.threadId}'.`,
+              ),
+            );
+          }
+          if (handoffThreadsInFlight.has(scope.thread.threadId)) {
+            return Effect.fail(
+              failure(
+                "handoff_in_progress",
+                `A worktree handoff is already in progress for thread '${scope.thread.threadId}'.`,
+              ),
+            );
+          }
+          landThreadsInFlight.add(scope.thread.threadId);
+          return restore(performLand(scope, input)).pipe(
+            Effect.ensuring(Effect.sync(() => landThreadsInFlight.delete(scope.thread.threadId))),
+          );
+        }),
+      );
+    },
+  );
+
   const listRefs: WorktreeMcpService["Service"]["listRefs"] = Effect.fn(
     "WorktreeMcpService.listRefs",
   )(function* ({ worktreePath, workspaceRoot, ...refs }) {
@@ -1075,6 +1723,7 @@ const make = Effect.gen(function* () {
     addRepository,
     removeRepository,
     renameBranch,
+    land,
     listRefs,
   });
 });

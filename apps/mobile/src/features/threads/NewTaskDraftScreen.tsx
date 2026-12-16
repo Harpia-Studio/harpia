@@ -948,12 +948,17 @@ export function NewTaskDraftScreen(props: {
     <View className="flex-row flex-wrap items-center gap-x-1 px-2">
       <ComposerInlineControl
         accessibilityHint={
-          flow.workspaceMode === "local"
+          flow.workspaceModeLockReason ??
+          (flow.workspaceMode === "local"
             ? gt`Switches to a new worktree`
-            : gt`Switches to the current checkout`
+            : gt`Switches to the current checkout`)
         }
         accessibilityLabel={workspaceLabel}
-        disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
+        disabled={
+          isComposerInteractionLocked ||
+          flow.workspaceModeLocked ||
+          !(flow.isGitRepo || flow.tracksGitRepositories)
+        }
         renderIcon={(size) => (
           <NewTaskWorkspaceIcon
             workspaceMode={flow.workspaceMode}
@@ -963,7 +968,10 @@ export function NewTaskDraftScreen(props: {
         )}
         label={workspaceLabel}
         maxWidth="100%"
-        onPress={() => flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")}
+        onPress={() => {
+          if (flow.workspaceModeLocked) return;
+          flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local");
+        }}
         showChevron={false}
       />
 

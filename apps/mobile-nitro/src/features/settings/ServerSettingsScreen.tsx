@@ -14,6 +14,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
   type ThreadEnvMode,
+  type WorktreeIsolation,
   type WorktreeSubmodules,
 } from "@harpia/contracts";
 import { msg, part, plural, type Msg } from "gt-i18n";
@@ -61,6 +62,7 @@ export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = 
 const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServerSettingKey[]> = {
   threads: [
     "defaultThreadEnvMode",
+    "worktreeIsolation",
     "defaultRuntimeMode",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
@@ -99,6 +101,29 @@ const WORKSPACE_CHOICES: ReadonlyArray<Choice<ThreadEnvMode | null>> = [
     value: "worktree",
     title: msg("New worktree"),
     description: msg("Give each new thread a separate checkout."),
+  },
+];
+
+const WORKTREE_ISOLATION_CHOICES: ReadonlyArray<Choice<WorktreeIsolation | null>> = [
+  {
+    value: null,
+    title: msg({ context: "use the inherited value" })`Inherit`,
+    description: msg("Use the repository's harpia.json, or leave worktrees optional."),
+  },
+  {
+    value: "optional",
+    title: msg({ context: "worktree isolation policy" })`Optional`,
+    description: msg("Follow the default workspace setting."),
+  },
+  {
+    value: "default",
+    title: msg({ context: "worktree isolation policy" })`Default to worktree`,
+    description: msg("Start new Git threads in worktrees unless local checkout is chosen."),
+  },
+  {
+    value: "required",
+    title: msg({ context: "worktree isolation policy" })`Required`,
+    description: msg("Require linked worktrees for Git threads across launches, moves, and turns."),
   },
 ];
 
@@ -607,27 +632,52 @@ export function ServerSettingsScreen() {
           })),
         );
 
+  const worktreeIsolationRequired = displayTargets.some(
+    (target) => target.settings.worktreeIsolation === "required",
+  );
+  const allWorktreeIsolationRequired =
+    displayTargets.length > 0 &&
+    displayTargets.every((target) => target.settings.worktreeIsolation === "required");
+  const workspaceRequiredFooter = worktreeIsolationRequired
+    ? (managed("worktreeIsolation") ??
+      m(
+        msg(
+          "Worktree isolation is set to Required, so new Git threads always start in a worktree.",
+        ),
+      ))
+    : undefined;
+
   const choices = <K extends keyof ServerSettings>(
     key: K,
     title: string,
     options: ReadonlyArray<Choice<ServerSettings[K]>>,
     nullable = false,
+    overrides?: {
+      readonly disabled?: boolean;
+      readonly footer?: string | undefined;
+      readonly forcedValue?: ServerSettings[K];
+    },
   ) => {
-    const mixed = !pending && (nullable ? isMixed(key) : uniform(key) === null);
+    const hasForcedValue = overrides !== undefined && "forcedValue" in overrides;
+    const mixed = !pending && !hasForcedValue && (nullable ? isMixed(key) : uniform(key) === null);
     const filtered =
       nullable && projectSelected ? options.filter((o) => o.value !== null) : options;
     return (
       <GroupedSection
         title={mixed ? `${title} · ${m(msg("Mixed"))}` : title}
-        {...footerOf(managed(key))}
+        {...footerOf(managed(key) ?? overrides?.footer)}
       >
         {filtered.map((option) => (
           <ChoiceRow
             key={String(option.value)}
             title={m(option.title)}
             description={m(option.description)}
-            selected={!(nullable && isMixed(key)) && uniform(key) === option.value}
-            disabled={disabledFor(key)}
+            selected={
+              hasForcedValue
+                ? overrides.forcedValue === option.value
+                : !(nullable && isMixed(key)) && uniform(key) === option.value
+            }
+            disabled={disabledFor(key) || overrides?.disabled === true}
             onPress={() => write({ [key]: option.value } as ServerSettingsPatch)}
           />
         ))}
@@ -705,7 +755,17 @@ export function ServerSettingsScreen() {
 
         {page === "threads" ? (
           <>
-            {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
+            {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true, {
+              disabled: worktreeIsolationRequired,
+              footer: workspaceRequiredFooter,
+              ...(allWorktreeIsolationRequired ? { forcedValue: "worktree" as const } : {}),
+            })}
+            {choices(
+              "worktreeIsolation",
+              m(msg("Worktree isolation")),
+              WORKTREE_ISOLATION_CHOICES,
+              true,
+            )}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
             <GroupedSection title={m(msg("Preview browser"))}>

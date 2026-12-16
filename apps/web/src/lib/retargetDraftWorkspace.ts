@@ -23,10 +23,11 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
   let { project, serverConfig, settings } = readWorkspaceContext(projectRef);
   let projectFile: HarpiaProjectFile | null = null;
   const workspaceRoot = project?.workspaceRoot;
+  const baseSettings = resolveProjectSettings(settings, projectRef.projectId, project).settings;
   if (
     workspaceRoot &&
-    resolveProjectSettings(settings, projectRef.projectId, project).settings
-      .defaultThreadEnvMode === null
+    baseSettings.worktreeIsolation !== "required" &&
+    (baseSettings.defaultThreadEnvMode === null || baseSettings.worktreeIsolation === null)
   ) {
     const cached = peekHarpiaProjectFile(projectRef.environmentId, workspaceRoot);
     if (cached === undefined) {

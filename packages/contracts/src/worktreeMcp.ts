@@ -178,19 +178,75 @@ export const WorktreeMcpRenameBranchResult = Schema.Struct({
 });
 export type WorktreeMcpRenameBranchResult = typeof WorktreeMcpRenameBranchResult.Type;
 
+export const WorktreeMcpLandStrategy = Schema.Literals(["ff-only", "merge", "squash"]);
+export type WorktreeMcpLandStrategy = typeof WorktreeMcpLandStrategy.Type;
+
+export const WorktreeMcpLandInput = Schema.Struct({
+  strategy: Schema.optional(
+    WorktreeMcpLandStrategy.annotate({
+      description:
+        "Merge strategy into the target branch: 'merge' (default), 'ff-only', or 'squash'.",
+    }),
+  ),
+  targetBranch: Schema.optional(
+    GitRefName.annotate({
+      description:
+        "Target branch checked out in the primary repository root. Default: repository default branch.",
+    }),
+  ),
+});
+export type WorktreeMcpLandInput = typeof WorktreeMcpLandInput.Type;
+
+export const WorktreeMcpLandRepositoryResult = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  repositoryPath: TrimmedNonEmptyString,
+  worktreePath: TrimmedNonEmptyString,
+  branch: GitRefName,
+  targetBranch: GitRefName,
+  strategy: WorktreeMcpLandStrategy,
+  preMergeHeadSha: TrimmedNonEmptyString,
+  mergedCommitSha: TrimmedNonEmptyString,
+  branchDeleted: Schema.Boolean,
+  cleanupWarning: Schema.optional(Schema.String),
+});
+export type WorktreeMcpLandRepositoryResult = typeof WorktreeMcpLandRepositoryResult.Type;
+
+export const WorktreeMcpLandResult = Schema.Struct({
+  landed: Schema.Boolean,
+  branch: GitRefName,
+  targetBranch: GitRefName,
+  strategy: WorktreeMcpLandStrategy,
+  mergedCommitSha: TrimmedNonEmptyString,
+  worktreeRemoved: Schema.Boolean,
+  branchDeleted: Schema.Boolean,
+  cleanupWarning: Schema.optional(Schema.String),
+  repositories: Schema.optional(Schema.Array(WorktreeMcpLandRepositoryResult)),
+  note: Schema.String,
+});
+export type WorktreeMcpLandResult = typeof WorktreeMcpLandResult.Type;
+
+export const WorktreeMcpFailureCode = Schema.Literals([
+  "capability_denied",
+  "thread_not_found",
+  "project_not_found",
+  "already_in_worktree",
+  "not_in_worktree",
+  "handoff_in_progress",
+  "land_in_progress",
+  "dirty_worktree",
+  "shared_worktree",
+  "merge_conflict",
+  "partial_land",
+  "invalid_request",
+  "operation_failed",
+  "thread_credential_required",
+]);
+export type WorktreeMcpFailureCode = typeof WorktreeMcpFailureCode.Type;
+
 export class WorktreeMcpFailure extends Schema.TaggedError<WorktreeMcpFailure>()(
   "WorktreeMcpFailure",
   {
-    code: Schema.Literals([
-      "capability_denied",
-      "thread_not_found",
-      "project_not_found",
-      "already_in_worktree",
-      "handoff_in_progress",
-      "invalid_request",
-      "operation_failed",
-      "thread_credential_required",
-    ]),
+    code: WorktreeMcpFailureCode,
     message: Schema.String,
   },
 ) {}

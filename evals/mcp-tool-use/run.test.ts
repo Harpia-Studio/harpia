@@ -302,7 +302,11 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.equal(base.environment.cwd, "/home/user/app");
   assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
-  assert.includeMembers(deferred, ["Monitor", "mcp__harpia__delegate_task"]);
+  assert.includeMembers(deferred, [
+    "Monitor",
+    "mcp__harpia__delegate_task",
+    "mcp__harpia__harpia_worktree_land",
+  ]);
   assert.notInclude(deferred, "mcp__harpia__retired_tool");
   // A delegated child is never offered the tools T3 hides from subagents.
   assert.include(deferred, "mcp__harpia__watch_pull_request");

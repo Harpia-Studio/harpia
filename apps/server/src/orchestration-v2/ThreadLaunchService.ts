@@ -4,6 +4,7 @@ import * as TerminalManager from "../terminal/Manager.ts";
 import { resolveProjectSettings } from "@harpia/shared/projectSettings";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   WORKTREE_SETUP_STAGE_ORDER,
   type ChatAttachment,
   type MessageId,
@@ -20,6 +21,7 @@ import {
   type OrchestrationV2ThreadLaunchInput,
   type ProviderDriverKind,
   type ProviderInteractionMode,
+  type ThreadEnvMode,
   type ThreadGroup,
   type ThreadToolOverrides,
   ProjectId,
@@ -63,6 +65,7 @@ import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as HarpiaProjectFileLoader from "../project/HarpiaProjectFileLoader.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -77,6 +80,13 @@ import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import {
+  isSameCheckoutPath,
+  isWorktreeIsolationRequired,
+  PendingWorktreeClear,
+  PendingWorktreeCreate,
+  resolveEffectiveProjectSettings,
+} from "./worktreeIsolation.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
@@ -174,6 +184,21 @@ export interface ThreadLaunchResult {
   readonly sequence?: number;
 }
 
+export class ThreadLaunchWorktreeRequiredError extends Schema.TaggedError<ThreadLaunchWorktreeRequiredError>()(
+  "ThreadLaunchWorktreeRequiredError",
+  {
+    projectId: ProjectId,
+    projectTitle: Schema.String,
+    workspaceRoot: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Project "${this.projectTitle}" (${this.workspaceRoot}) requires worktree isolation. Launch with workspaceStrategy: { type: "worktree" } or move an existing thread with harpia_worktree_handoff.`;
+  }
+}
+
+export const isThreadLaunchWorktreeRequiredError = Schema.is(ThreadLaunchWorktreeRequiredError);
+
 export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
   "ThreadLaunchError",
   {
@@ -196,6 +221,9 @@ export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
   },
 ) {
   override get message(): string {
+    if (isThreadLaunchWorktreeRequiredError(this.cause)) {
+      return this.cause.message;
+    }
     return `Thread launch ${this.commandId} failed during ${this.operation}.`;
   }
 }
@@ -300,6 +328,7 @@ export class ThreadLaunchService extends Context.Service<
       | ThreadLaunchBranchConflictError
       | ThreadLaunchNotRepositoryError
       | ThreadLaunchRepositoryUnusableError
+      | ThreadLaunchWorktreeRequiredError
       | TaskFolderError
     >;
     /** True only when the project's folder is known not to be a Git repository. */
@@ -364,6 +393,12 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const isolationServices = {
+    projectFileLoader: yield* Effect.serviceOption(HarpiaProjectFileLoader.HarpiaProjectFileLoader),
+    fileSystem: Option.some(fileSystem),
+    path: Option.some(path),
+    managedFolders: Option.some(managedFolders),
+  };
   // A project-folder launch that names no branch records the folder's checkout, as the composer does.
   const launchBranch = (strategy: ThreadLaunchWorkspaceStrategy, workspaceRoot: string) =>
     strategy.type === "root" && strategy.branch === undefined
@@ -495,12 +530,80 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const requiresWorktreeIsolation = Effect.fn("ThreadLaunchService.requiresWorktreeIsolation")(
+    function* (project: {
+      readonly id: ProjectId;
+      readonly workspaceRoot: string;
+      readonly defaultModelSelection?: ModelSelection | null | undefined;
+      readonly defaultThreadEnvMode?: ThreadEnvMode | null | undefined;
+    }) {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+      );
+      return yield* isWorktreeIsolationRequired({
+        settings,
+        projectId: project.id,
+        workspaceRoot: project.workspaceRoot,
+        project,
+        isScratchProject: () => managedFolders.isScratchProject(project.id),
+        isNonGitProject: () => isNonGitProject(project.id),
+        tracksGitRepositories: () =>
+          taskFolders.plan({ projectId: project.id }).pipe(
+            Effect.map((plan) => plan !== null),
+            Effect.orElseSucceed(() => false),
+          ),
+        services: isolationServices,
+      });
+    },
+  );
+
+  const assertWorkspaceAllowedByIsolation = Effect.fn(
+    "ThreadLaunchService.assertWorkspaceAllowedByIsolation",
+  )(function* (
+    project: {
+      readonly id: ProjectId;
+      readonly title: string;
+      readonly workspaceRoot: string;
+      readonly defaultModelSelection?: ModelSelection | null | undefined;
+      readonly defaultThreadEnvMode?: ThreadEnvMode | null | undefined;
+    },
+    strategy: ThreadLaunchWorkspaceStrategy,
+  ) {
+    if (strategy.type === "worktree") return;
+    const targetsPrimaryCheckout =
+      strategy.type === "root" ||
+      (yield* isSameCheckoutPath(strategy.worktreePath, project.workspaceRoot, isolationServices));
+    if (!targetsPrimaryCheckout) return;
+    if (yield* requiresWorktreeIsolation(project)) {
+      return yield* new ThreadLaunchWorktreeRequiredError({
+        projectId: project.id,
+        projectTitle: project.title,
+        workspaceRoot: project.workspaceRoot,
+      });
+    }
+  });
+
   const checkWorktreeBase: ThreadLaunchService["Service"]["checkWorktreeBase"] = Effect.fn(
     "ThreadLaunchService.checkWorktreeBase",
   )(function* (input) {
     const strategy = input.workspaceStrategy;
-    if (strategy.type !== "worktree") return;
     const commandId = input.commandId;
+    if (strategy.type !== "worktree") {
+      const [receipt, projectOption] = yield* Effect.all(
+        [
+          commandId === undefined
+            ? Effect.succeedNone
+            : receipts.getByCommandId(commandId).pipe(Effect.orElseSucceed(() => Option.none())),
+          projects.getById(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
+        ],
+        { concurrency: "unbounded" },
+      );
+      if (Option.isSome(receipt) && receipt.value.status === "accepted") return;
+      const project = Option.getOrUndefined(projectOption);
+      if (project === undefined) return;
+      yield* assertWorkspaceAllowedByIsolation(project, strategy);
+      return;
+    }
     const [isScratch, receipt, projectOption] = yield* Effect.all(
       [
         managedFolders.isScratchProject(input.projectId),
@@ -1413,7 +1516,7 @@ const make = Effect.gen(function* () {
                   worktreePath: null,
                   branch: null,
                 })
-                .pipe(Effect.ignore);
+                .pipe(Effect.provideService(PendingWorktreeClear, true), Effect.ignore);
             }).pipe(
               Effect.catchCause((removeCause) =>
                 Effect.logWarning("Failed to remove an abandoned thread worktree", {
@@ -1683,6 +1786,11 @@ const make = Effect.gen(function* () {
               },
             )
           : input.workspaceStrategy;
+      if (Option.isNone(launchReceipt)) {
+        yield* assertWorkspaceAllowedByIsolation(project, workspaceStrategy).pipe(
+          Effect.mapError(mapError(input, "provision-worktree", candidateThreadId)),
+        );
+      }
       const initialBranch = yield* Effect.interruptible(
         launchBranch(workspaceStrategy, project.workspaceRoot),
       );
@@ -1755,6 +1863,11 @@ const make = Effect.gen(function* () {
                 : { initialMessage: { ...initialMessage, workspaceStrategy } }),
             });
       const claimed = yield* claimDispatch.pipe(
+        workspaceStrategy.type === "worktree" &&
+          input.reuseExistingThread !== true &&
+          initialMessage === undefined
+          ? Effect.provideService(PendingWorktreeCreate, true)
+          : (effect) => effect,
         Effect.mapError(
           mapError(
             input,
@@ -2074,6 +2187,49 @@ const make = Effect.gen(function* () {
   const resolveClientWorkspaceStrategy: ThreadLaunchService["Service"]["resolveClientWorkspaceStrategy"] =
     Effect.fn("ThreadLaunchService.resolveClientWorkspaceStrategy")(function* (input) {
       const strategy = input.workspaceStrategy;
+      if (strategy.type === "root") {
+        const projectOption = yield* projects
+          .getById(input.projectId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (
+          Option.isSome(projectOption) &&
+          (yield* requiresWorktreeIsolation(projectOption.value))
+        ) {
+          const project = projectOption.value;
+          const settings = yield* serverSettings.getSettings.pipe(
+            Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+          );
+          const resolvedSettings = yield* resolveEffectiveProjectSettings({
+            settings,
+            projectId: project.id,
+            workspaceRoot: project.workspaceRoot,
+            project,
+            services: isolationServices,
+          });
+          const currentBranch =
+            strategy.branch ??
+            (yield* git
+              .currentBranch(project.workspaceRoot)
+              .pipe(Effect.orElseSucceed(() => null)));
+          const remoteDefault =
+            currentBranch !== null
+              ? null
+              : yield* git.resolvePrimaryRemoteName(project.workspaceRoot).pipe(
+                  Effect.flatMap((remoteName) =>
+                    remoteName === null
+                      ? Effect.succeed(null)
+                      : git.resolveDefaultBranchName(project.workspaceRoot, remoteName),
+                  ),
+                  Effect.orElseSucceed(() => null),
+                );
+          return {
+            type: "worktree" as const,
+            baseRef: currentBranch ?? remoteDefault ?? "HEAD",
+            startFromOrigin: resolvedSettings.settings.newWorktreesStartFromOrigin,
+          };
+        }
+        return strategy;
+      }
       if (strategy.type !== "worktree") return strategy;
       const { baseRef, plainProjectBaseRef, ...worktree } = strategy;
       const hasSelectedRepositories = (worktree.repositories?.length ?? 0) > 0;

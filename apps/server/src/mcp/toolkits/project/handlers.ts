@@ -13,7 +13,6 @@ import {
   type Project as ProjectRecord,
   type RunId,
   type ServerProvider,
-  HARPIA_PROJECT_FILE_NAME,
 } from "@harpia/contracts";
 import type { Tool } from "effect/ai";
 import * as Digest from "effect/crypto/Digest";
@@ -23,7 +22,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorRuntimeModeAboveCeilingError,
+  OrchestratorWorktreeRequiredError,
+} from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  isGitNonScratchProject,
+  isSameCheckoutPath,
+  resolveEffectiveProjectSettings,
+} from "../../../orchestration-v2/worktreeIsolation.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
@@ -41,12 +48,8 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@harpia/shared/usageLimits";
-import {
-  resolveProjectFileBackedSetting,
-  resolveProjectSettings,
-} from "@harpia/shared/projectSettings";
+import { resolveProjectSettings } from "@harpia/shared/projectSettings";
 import { resolveProjectScripts } from "@harpia/shared/projectScripts";
-import { parseHarpiaProjectFile } from "@harpia/shared/harpiaProjectFile";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
@@ -69,6 +72,7 @@ import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+const isWorktreeRequiredError = Schema.is(OrchestratorWorktreeRequiredError);
 
 function projectFailure(error: Project.ProjectServiceError) {
   if (error._tag === "ProjectOperationError") return unavailable();
@@ -90,11 +94,14 @@ function worktreeCheckHint(
     | ThreadLaunch.ThreadLaunchBranchConflictError
     | ThreadLaunch.ThreadLaunchNotRepositoryError
     | ThreadLaunch.ThreadLaunchRepositoryUnusableError
+    | ThreadLaunch.ThreadLaunchWorktreeRequiredError
     | TaskFolderError,
   strategy: { readonly startFromOrigin?: boolean | undefined },
 ) {
   if (error._tag === "TaskFolderError")
     return "Pass `repositories` paths from the project's tracked Git folders.";
+  if (error._tag === "ThreadLaunchWorktreeRequiredError")
+    return 'Pass workspaceStrategy: { type: "worktree" } (or move an existing root thread with harpia_worktree_handoff).';
   if (error._tag === "ThreadLaunchRepositoryUnusableError")
     return `Fix the repository's Git configuration, or use workspaceStrategy: {type: "root"}.`;
   if (error._tag === "ThreadLaunchNotRepositoryError")
@@ -137,21 +144,6 @@ const projectWorktreePath = Effect.fn("mcp.assertProjectWorktree")(function* (
     message:
       "worktreePath must be one of the project's git worktrees. harpia_worktree_list shows them.",
   });
-});
-
-/** The composer falls back to the project's harpia.json when no setting picks the mode. */
-const projectFileThreadEnvMode = Effect.fn("mcp.projectFileThreadEnvMode")(function* (
-  workspaceRoot: string,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const contents = yield* fileSystem
-    .readFileString(`${workspaceRoot}/${HARPIA_PROJECT_FILE_NAME}`)
-    .pipe(Effect.orElseSucceed(() => null));
-  return resolveProjectFileBackedSetting(
-    "defaultThreadEnvMode",
-    null,
-    contents === null ? null : parseHarpiaProjectFile(contents),
-  ).value;
 });
 
 // Anchored to the fatal line: other diagnostics, such as a dubious-ownership refusal, quote the path.
@@ -543,21 +535,63 @@ const launchesThread = McpToolAccess.startsThreads(
           : yield* ServerSettings.ServerSettingsService.pipe(
               Effect.flatMap((settings) => settings.getSettings),
               Effect.mapError(unavailable),
-              Effect.map(
-                (settings) => resolveProjectSettings(settings, projectId, project).settings,
+              Effect.flatMap((settings) =>
+                resolveEffectiveProjectSettings({
+                  settings,
+                  projectId,
+                  workspaceRoot: project.workspaceRoot,
+                  project,
+                  includeDefaultThreadEnvMode: true,
+                }),
               ),
+              Effect.map((resolved) => resolved.settings),
             );
-      // An outside caller that names no workspace follows the new-threads-in-a-worktree
-      // default, as the composer does.
-      const requestedStrategy =
-        workspaceStrategy === undefined &&
-        caller === undefined &&
+      const isGitNonScratch =
+        replaying || project === undefined || projectSettings === undefined
+          ? false
+          : projectSettings.worktreeIsolation === "required" ||
+              projectSettings.worktreeIsolation === "default"
+            ? yield* isGitNonScratchProject({
+                projectId,
+                workspaceRoot: project.workspaceRoot,
+                trackedFolders: project.trackedFolders,
+              })
+            : false;
+      // Fail closed if the caller explicitly targets the primary checkout when worktree isolation is required.
+      if (
+        !replaying &&
         project !== undefined &&
-        projectSettings !== undefined &&
-        (projectSettings.defaultThreadEnvMode ??
-          (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
-          ? yield* defaultWorktreeStrategy(project.workspaceRoot)
-          : workspaceStrategy;
+        projectSettings?.worktreeIsolation === "required" &&
+        isGitNonScratch &&
+        workspaceStrategy !== undefined &&
+        (workspaceStrategy.type === "root" ||
+          (workspaceStrategy.type === "existing_worktree" &&
+            (yield* isSameCheckoutPath(workspaceStrategy.worktreePath, project.workspaceRoot))))
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Project "${project.title}" (${project.workspaceRoot}) requires worktree isolation. Pass workspaceStrategy: { type: "worktree" } or move an existing root thread with harpia_worktree_handoff.`,
+        });
+      }
+      // Default to a worktree when worktreeIsolation is "default" or "required", or when an outside caller omits workspaceStrategy on a worktree-default project.
+      let requestedStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined =
+        workspaceStrategy;
+      if (
+        requestedStrategy === undefined &&
+        project !== undefined &&
+        projectSettings !== undefined
+      ) {
+        if (projectSettings.worktreeIsolation === "required" && isGitNonScratch) {
+          requestedStrategy = (yield* defaultWorktreeStrategy(project.workspaceRoot)) ?? {
+            type: "worktree" as const,
+            baseRef: GitRefName.make("HEAD"),
+          };
+        } else if (projectSettings.worktreeIsolation === "default" && isGitNonScratch) {
+          requestedStrategy = yield* defaultWorktreeStrategy(project.workspaceRoot);
+        } else if (caller === undefined && projectSettings.defaultThreadEnvMode === "worktree") {
+          requestedStrategy = yield* defaultWorktreeStrategy(project.workspaceRoot);
+        }
+      }
       // An omitted startFromOrigin follows the new-worktree setting, as the composer and
       // harpia_worktree_handoff do. Otherwise a stale local branch silently becomes the base.
       const strategy =
@@ -569,8 +603,8 @@ const launchesThread = McpToolAccess.startsThreads(
               startFromOrigin: projectSettings.newWorktreesStartFromOrigin,
             }
           : requestedStrategy;
-      // Reject unresolved base refs and blocked branch names before accepting a launch; worktree provisioning happens later.
-      if (!replaying && strategy?.type === "worktree")
+      // Reject unresolved base refs, blocked branch names, and forbidden root checkouts before accepting a launch.
+      if (!replaying && strategy !== undefined)
         yield* ThreadLaunch.ThreadLaunchService.pipe(
           Effect.flatMap((launches) =>
             launches.checkWorktreeBase({ projectId, workspaceStrategy: strategy }),
@@ -579,7 +613,7 @@ const launchesThread = McpToolAccess.startsThreads(
             (error) =>
               new OrchestratorMcpFailure({
                 code: "invalid_request",
-                message: `${error.message} No thread was created. ${worktreeCheckHint(error, strategy)}`,
+                message: `${error.message} No thread was created. ${worktreeCheckHint(error, strategy.type === "worktree" ? strategy : {})}`,
               }),
           ),
         );
@@ -694,8 +728,13 @@ const launchesThread = McpToolAccess.startsThreads(
               message: error.message,
             });
           }
-          // The administrator's ceiling refuses the mode; say so rather than "unavailable".
-          if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
+          // Policy refusals surface their actionable explanation rather than "unavailable".
+          if (
+            error._tag === "ThreadLaunchError" &&
+            (isAboveCeilingError(error.cause) ||
+              isWorktreeRequiredError(error.cause) ||
+              ThreadLaunch.isThreadLaunchWorktreeRequiredError(error.cause))
+          ) {
             return new OrchestratorMcpFailure({
               code: "invalid_request",
               message: error.cause.message,

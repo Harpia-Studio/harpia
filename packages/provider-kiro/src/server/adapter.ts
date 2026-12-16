@@ -548,6 +548,7 @@ export function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdap
       } = input;
       const mergedEnvironment = {
         ...McpProviderSession.stripInheritedAgentCliEnv(options.environment),
+        [McpProviderSession.AGENT_SESSION_ENV]: "1",
         ...processEnvironment,
       };
       return makeKiroAcpRuntime({

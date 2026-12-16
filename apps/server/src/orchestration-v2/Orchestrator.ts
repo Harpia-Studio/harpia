@@ -4,7 +4,6 @@ import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
-  ProjectId,
   ServerSettings as ServerSettingsValue,
   ThreadGroup,
 } from "@harpia/contracts";
@@ -28,6 +27,7 @@ import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type ChatAttachment,
   CommandId,
+  ProjectId,
   type GuestMessageId,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
@@ -228,7 +228,20 @@ import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
-import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
+import {
+  isRuntimePolicyAboveCeilingError,
+  isRuntimePolicyWorktreeRequiredError,
+  RuntimePolicyV2,
+} from "./RuntimePolicy.ts";
+import * as HarpiaProjectFileLoader from "../project/HarpiaProjectFileLoader.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import {
+  isSameCheckoutPath,
+  isWorktreeIsolationRequired,
+  PendingWorktreeClear,
+  PendingWorktreeCreate,
+} from "./worktreeIsolation.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -393,6 +406,26 @@ function runtimePolicyCeilingCause(error: unknown) {
   return isRuntimePolicyAboveCeilingError(current) ? current : undefined;
 }
 
+function runtimePolicyWorktreeRequiredCause(error: unknown) {
+  let current = error;
+  while (isOrchestratorDispatchError(current)) current = current.cause;
+  return isRuntimePolicyWorktreeRequiredError(current) ? current : undefined;
+}
+
+export class OrchestratorWorktreeRequiredError extends Schema.TaggedError<OrchestratorWorktreeRequiredError>()(
+  "OrchestratorWorktreeRequiredError",
+  {
+    commandId: CommandId,
+    threadId: ThreadId,
+    projectId: ProjectId,
+    workspaceRoot: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Worktree isolation is required for project ${this.projectId} (${this.workspaceRoot}). Move this thread to a linked worktree with harpia_worktree_handoff before continuing.`;
+  }
+}
+
 export class OrchestratorRuntimeModeAboveCeilingError extends Schema.TaggedError<OrchestratorRuntimeModeAboveCeilingError>()(
   "OrchestratorRuntimeModeAboveCeilingError",
   {
@@ -451,6 +484,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
+  OrchestratorWorktreeRequiredError,
   OrchestratorSteerBlockedByQuestionError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
@@ -760,6 +794,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request.sync":
     case "thread.title.regeneration.complete":
     case "thread.workspace.move":
+    case "thread.worktree.landed":
     case "thread.project.adopt-folder":
     case "thread.runtime-mode.set":
     case "thread.interaction-mode.set":
@@ -1874,6 +1909,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const isolationServices = {
+    projectFileLoader: yield* Effect.serviceOption(HarpiaProjectFileLoader.HarpiaProjectFileLoader),
+    fileSystem: Option.some(fileSystem),
+    path: Option.some(path),
+    gitVcsDriver: yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver),
+    managedFolders: yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders),
+  };
   // Usage snapshots repeat the running turn. Once the queue is empty, only parking
   // another steer under the thread lock can give this attempt something to deliver.
   const checkedSteers = new Map<
@@ -4499,12 +4541,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
+    const currentSettings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+    const createsDeferredWorktree =
+      command.initialMessage?.workspaceStrategy?.type === "worktree" ||
+      (yield* PendingWorktreeCreate);
+    if (!createsDeferredWorktree) {
+      const targetProject = yield* projects
+        .get(command.projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(targetProject)) {
+        const project = targetProject.value;
+        const onPrimaryCheckout =
+          command.worktreePath === null ||
+          (yield* isSameCheckoutPath(
+            command.worktreePath,
+            project.workspaceRoot,
+            isolationServices,
+          ));
+        if (
+          onPrimaryCheckout &&
+          (yield* isWorktreeIsolationRequired({
+            settings: currentSettings,
+            projectId: command.projectId,
+            workspaceRoot: project.workspaceRoot,
+            project,
+            trackedFolders: project.trackedFolders,
+            services: isolationServices,
+          }))
+        ) {
+          return yield* new OrchestratorWorktreeRequiredError({
+            commandId: command.commandId,
+            threadId: command.threadId,
+            projectId: command.projectId,
+            workspaceRoot: project.workspaceRoot,
+          });
+        }
+      }
+    }
+
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
     const group =
-      command.group !== undefined &&
-      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
+      command.group !== undefined && currentSettings.threadGroupsEnabled
         ? command.group
         : undefined;
     const thread: OrchestrationV2AppThread = {
@@ -4875,6 +4954,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.mark-unread"
           | "thread.metadata.update"
           | "thread.workspace.move"
+          | "thread.worktree.landed"
           | "thread.pull-request.link"
           | "thread.pull-request.unlink"
           | "thread.pull-request-link.sync"
@@ -4996,6 +5076,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (
+      command.type === "thread.worktree.landed" &&
+      command.expectedWorktreePath !== thread.worktreePath
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} worktree changed before landing could be recorded.`,
+      });
+    }
+    if (
       command.type === "thread.metadata.update" &&
       command.expectedBranch !== undefined &&
       command.expectedBranch !== thread.branch
@@ -5028,7 +5118,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const archive =
-      command.type === "thread.archive"
+      command.type === "thread.archive" || command.type === "thread.worktree.landed"
         ? yield* loadProjectionForCommand(
             command,
             ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "turnItems"],
@@ -5041,7 +5131,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           )
         : undefined;
-    if (archive && hasRunningDelegatedTasks(archive.subagents)) {
+    if (
+      command.type === "thread.archive" &&
+      archive &&
+      hasRunningDelegatedTasks(archive.subagents)
+    ) {
       if (origin === "side-chat") return;
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -5294,14 +5388,77 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject(`The destination directory is unavailable: ${cwd}`);
       }
+      const movesToPrimaryCheckout =
+        command.worktreePath === null ||
+        (yield* isSameCheckoutPath(cwd, target.value.workspaceRoot, isolationServices));
+      if (movesToPrimaryCheckout) {
+        const currentSettings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+        if (
+          yield* isWorktreeIsolationRequired({
+            settings: currentSettings,
+            projectId: command.projectId,
+            workspaceRoot: target.value.workspaceRoot,
+            project: target.value,
+            trackedFolders: target.value.trackedFolders,
+            services: isolationServices,
+          })
+        ) {
+          return yield* new OrchestratorWorktreeRequiredError({
+            commandId: command.commandId,
+            threadId: command.threadId,
+            projectId: command.projectId,
+            workspaceRoot: target.value.workspaceRoot,
+          });
+        }
+      }
       workspaceChanged =
         command.projectId !== thread.projectId || command.worktreePath !== thread.worktreePath;
     } else if (command.type === "thread.metadata.update") {
+      if (command.worktreePath !== undefined && !(yield* PendingWorktreeClear)) {
+        const targetProject = yield* projects
+          .get(thread.projectId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(targetProject)) {
+          const project = targetProject.value;
+          const targetsPrimaryCheckout =
+            command.worktreePath === null ||
+            (yield* isSameCheckoutPath(
+              command.worktreePath,
+              project.workspaceRoot,
+              isolationServices,
+            ));
+          if (targetsPrimaryCheckout) {
+            const currentSettings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+            if (
+              yield* isWorktreeIsolationRequired({
+                settings: currentSettings,
+                projectId: thread.projectId,
+                workspaceRoot: project.workspaceRoot,
+                project,
+                trackedFolders: project.trackedFolders,
+                services: isolationServices,
+              })
+            ) {
+              return yield* new OrchestratorWorktreeRequiredError({
+                commandId: command.commandId,
+                threadId: command.threadId,
+                projectId: thread.projectId,
+                workspaceRoot: project.workspaceRoot,
+              });
+            }
+          }
+        }
+      }
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
+    } else if (command.type === "thread.worktree.landed") {
+      workspaceChanged = command.clearWorktree !== false && thread.worktreePath !== null;
     }
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
-    const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
+    const workspaceSessionsDetach =
+      workspaceChanged ||
+      command.type === "thread.workspace.move" ||
+      command.type === "thread.worktree.landed";
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
       !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
@@ -5381,6 +5538,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type !== "thread.archive" &&
       command.type !== "thread.settle" &&
+      command.type !== "thread.worktree.landed" &&
       liveSessions.length > 0
     ) {
       // Detaching ends a started turn, which may never report completion. Only a workspace
@@ -5749,6 +5907,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             worktreePath: command.worktreePath,
             ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
           };
+        case "thread.worktree.landed": {
+          const wasPinned = thread.pinnedAt != null;
+          const alreadySettled =
+            thread.settledOverride === "settled" && thread.settledAt !== null && !wasPinned;
+          const clearWorktree = command.clearWorktree !== false;
+          return {
+            ...thread,
+            ...(clearWorktree ? { worktreePath: null, branch: command.targetBranch } : {}),
+            branchPullRequest: null,
+            settledOverride: "settled",
+            settledAt: alreadySettled ? thread.settledAt : now,
+            limitRecovery: thread.limitRecovery
+              ? { ...thread.limitRecovery, autoResume: false, snooze: false }
+              : thread.limitRecovery,
+            pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
+            unsettledAt: null,
+            pinnedAt: null,
+            pinOrderKey: null,
+            activeOrderKey: null,
+            activeOrderAt: null,
+            snoozedUntil: null,
+            snoozedAt: null,
+            updatedAt: now,
+          };
+        }
         case "thread.metadata.update": {
           const previousRecovery =
             thread.limitRecovery?.runId === command.limitRecovery?.runId &&
@@ -6237,6 +6420,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.unarchive":
           return "thread.unarchived" as const;
         case "thread.settle":
+        case "thread.worktree.landed":
           return "thread.settled" as const;
         case "thread.unsettle":
           return "thread.unsettled" as const;
@@ -6366,7 +6550,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
     }
 
-    if (command.type === "thread.archive" && archive) {
+    if (
+      (command.type === "thread.archive" || command.type === "thread.worktree.landed") &&
+      archive
+    ) {
       const emitEvent = emit(events, command);
       const runsToCancel = archive.runs.filter(
         (run) => run.status === "queued" || run.status === "preparing",
@@ -6455,7 +6642,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: {
               ...request,
               status: "cancelled",
-              responseCapability: { type: "not_resumable", reason: "The thread was archived." },
+              responseCapability: {
+                type: "not_resumable",
+                reason:
+                  command.type === "thread.archive"
+                    ? "The thread was archived."
+                    : "The thread's worktree was landed.",
+              },
               resolvedAt: now,
             },
           });
@@ -6494,18 +6687,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       // Disposal emits whole runs. Reuse the cancellations so it cannot put a run back in the queue.
-      const runs = yield* holdRunAwaitingCapture(archive.runs);
-      yield* disposeAllDelegatedCompletionCohorts({
-        command,
-        events,
-        projection: {
-          runs: runs.map((run) => cancelledRuns.get(run.id) ?? run),
-          subagents: archive.subagents,
-        },
-        now,
-      });
+      if (command.type === "thread.archive") {
+        const runs = yield* holdRunAwaitingCapture(archive.runs);
+        yield* disposeAllDelegatedCompletionCohorts({
+          command,
+          events,
+          projection: {
+            runs: runs.map((run) => cancelledRuns.get(run.id) ?? run),
+            subagents: archive.subagents,
+          },
+          now,
+        });
+      }
     }
-    if (command.type === "thread.archive" || command.type === "thread.settle") {
+    if (
+      command.type === "thread.archive" ||
+      command.type === "thread.settle" ||
+      command.type === "thread.worktree.landed"
+    ) {
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
     }
 
@@ -6540,13 +6739,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ? "Thread archived."
                     : command.type === "thread.settle"
                       ? "Thread settled."
-                      : workspaceSessionsDetach
-                        ? "Workspace changed."
-                        : command.type === "thread.runtime-mode.set"
-                          ? "Runtime mode changed."
-                          : command.type === "thread.tool-overrides.set"
-                            ? "Tools changed."
-                            : "Provider or model selection changed.",
+                      : command.type === "thread.worktree.landed"
+                        ? "Worktree landed."
+                        : workspaceSessionsDetach
+                          ? "Workspace changed."
+                          : command.type === "thread.runtime-mode.set"
+                            ? "Runtime mode changed."
+                            : command.type === "thread.tool-overrides.set"
+                              ? "Tools changed."
+                              : "Provider or model selection changed.",
               },
             });
             const pendingEffect = {
@@ -6561,13 +6762,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ? "Thread archived."
                     : command.type === "thread.settle"
                       ? "Thread settled."
-                      : workspaceSessionsDetach
-                        ? "Workspace changed."
-                        : command.type === "thread.runtime-mode.set"
-                          ? "Runtime mode changed."
-                          : command.type === "thread.tool-overrides.set"
-                            ? "Tools changed."
-                            : "Provider or model selection changed.",
+                      : command.type === "thread.worktree.landed"
+                        ? "Worktree landed."
+                        : workspaceSessionsDetach
+                          ? "Workspace changed."
+                          : command.type === "thread.runtime-mode.set"
+                            ? "Runtime mode changed."
+                            : command.type === "thread.tool-overrides.set"
+                              ? "Tools changed."
+                              : "Provider or model selection changed.",
                 // Terminal detaches revoke MCP credentials; reattachments need other detach reasons to preserve them.
                 ...(command.type === "thread.archive" ? { revokeMcpCredential: true } : {}),
               },
@@ -6680,6 +6883,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const cwd = thread.worktreePath ?? Option.getOrUndefined(current)?.workspaceRoot;
     if (cwd !== target.value.workspaceRoot) {
       return yield* reject(`does not work in ${target.value.workspaceRoot}.`);
+    }
+    const currentSettings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+    if (
+      yield* isWorktreeIsolationRequired({
+        settings: currentSettings,
+        projectId: command.projectId,
+        workspaceRoot: target.value.workspaceRoot,
+        project: target.value,
+        trackedFolders: target.value.trackedFolders,
+        services: isolationServices,
+      })
+    ) {
+      return yield* new OrchestratorWorktreeRequiredError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+        projectId: command.projectId,
+        workspaceRoot: target.value.workspaceRoot,
+      });
     }
     const now = yield* DateTime.now;
     yield* emit(
@@ -6831,6 +7052,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.targetThreadId,
       });
     }
+    const currentSettings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+    const sourceProject = yield* projects
+      .get(sourceProjection.thread.projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isSome(sourceProject)) {
+      const project = sourceProject.value;
+      const onPrimaryCheckout =
+        sourceProjection.thread.worktreePath === null ||
+        (yield* isSameCheckoutPath(
+          sourceProjection.thread.worktreePath,
+          project.workspaceRoot,
+          isolationServices,
+        ));
+      if (
+        onPrimaryCheckout &&
+        (yield* isWorktreeIsolationRequired({
+          settings: currentSettings,
+          projectId: sourceProjection.thread.projectId,
+          workspaceRoot: project.workspaceRoot,
+          project,
+          trackedFolders: project.trackedFolders,
+          services: isolationServices,
+        }))
+      ) {
+        return yield* new OrchestratorWorktreeRequiredError({
+          commandId: command.commandId,
+          threadId: command.targetThreadId,
+          projectId: sourceProjection.thread.projectId,
+          workspaceRoot: project.workspaceRoot,
+        });
+      }
+    }
 
     const sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
 
@@ -6865,9 +7118,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     // A fork the user sees as its own thread stays with its source's group, and an ungrouped
     // source joins a new one with it. A side chat does not. The source's lock is held here.
-    const groupsFork =
-      command.sideChat !== true &&
-      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
+    const groupsFork = command.sideChat !== true && currentSettings.threadGroupsEnabled;
     const sourceGroup = sourceProjection.thread.group ?? undefined;
     const madeGroup =
       groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
@@ -18208,6 +18459,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
       case "thread.workspace.move":
+      case "thread.worktree.landed":
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
@@ -18718,6 +18970,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+            cause._tag === "OrchestratorWorktreeRequiredError" ||
             cause._tag === "OrchestratorSteerBlockedByQuestionError"
           ) {
             return yield* cause;
@@ -18733,6 +18986,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runtimeMode,
               maxRuntimeMode,
               organization,
+            });
+          }
+          const worktreeRequired = runtimePolicyWorktreeRequiredCause(cause);
+          if (worktreeRequired !== undefined) {
+            return yield* new OrchestratorWorktreeRequiredError({
+              commandId: command.commandId,
+              threadId: worktreeRequired.threadId,
+              projectId: worktreeRequired.projectId,
+              workspaceRoot: worktreeRequired.workspaceRoot,
             });
           }
           // The steer was already accepted. Its pending message drives recovery until

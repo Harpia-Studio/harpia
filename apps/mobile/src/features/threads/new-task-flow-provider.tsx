@@ -20,6 +20,7 @@ import type {
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  isManagedSettingPath,
   MessageId,
   repositoryGroupingKeyOf,
   ThreadId,
@@ -165,6 +166,8 @@ type NewTaskFlowContextValue = {
   readonly worktreeRepositorySelection: WorktreeRepositorySelection;
   readonly setWorktreeRepositories: (repositoryPaths: ReadonlyArray<string>) => void;
   readonly canChooseWorkspace: boolean;
+  readonly workspaceModeLocked: boolean;
+  readonly workspaceModeLockReason: string | null;
   readonly selectedBranchName: string | null;
   readonly selectedWorktreePath: string | null;
   /** Where the draft's agent will run: the selected worktree, else the project root. */
@@ -415,6 +418,10 @@ export function NewTaskFlowProvider(
   } = useWorktreeRepositoryChoices(props.active === false ? null : selectedProject);
   const projectSettings = projectDefaults.projectSettings;
   const canChooseWorkspace = !isScratchDraft;
+  const worktreeIsolationRequired =
+    canChooseWorkspace &&
+    (isGitRepo || tracksGitRepositories) &&
+    projectSettings.settings.worktreeIsolation === "required";
   const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;
   const branchState = usePaginatedBranches({
     environmentId: selectedProject?.environmentId ?? null,
@@ -435,6 +442,7 @@ export function NewTaskFlowProvider(
       defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
       isGitRepo,
       tracksGitRepositories,
+      requireWorktree: worktreeIsolationRequired,
       branches: allBranchRefs,
       projectCwd: selectedProject?.workspaceRoot ?? null,
     });
@@ -464,6 +472,17 @@ export function NewTaskFlowProvider(
     isGitRepo && (draftStartFromOrigin ?? projectSettings.settings.newWorktreesStartFromOrigin);
   const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
   const managedPolicy = selectedEnvironmentServerConfig?.managedPolicy;
+  const workspaceModeLockReason = !worktreeIsolationRequired
+    ? null
+    : managedPolicy !== undefined && isManagedSettingPath(managedPolicy, "worktreeIsolation")
+      ? messages(
+          msg`Worktrees are required by ${{ organization: managedPolicy.organization }}'s policy.`,
+        )
+      : projectSettings.sources.worktreeIsolation === "harpia.json"
+        ? messages(msg("Worktrees are required by this project's harpia.json."))
+        : projectSettings.sources.worktreeIsolation === "project"
+          ? messages(msg("Worktrees are required by this project's settings."))
+          : messages(msg("Worktrees are required by this environment's settings."));
   const runtimeMode = resolveNewThreadRuntimeMode(
     selectedProjectDraft.runtimeMode,
     defaultRuntimeMode,
@@ -728,6 +747,9 @@ export function NewTaskFlowProvider(
       return;
     }
     if (!selectedProject) {
+      return;
+    }
+    if (worktreeIsolationRequired && mode !== "worktree") {
       return;
     }
     const localSelection = resolveNewTaskLocalWorkspaceSelection({
@@ -1002,6 +1024,8 @@ export function NewTaskFlowProvider(
     worktreeRepositorySelection,
     setWorktreeRepositories,
     canChooseWorkspace,
+    workspaceModeLocked: worktreeIsolationRequired,
+    workspaceModeLockReason,
     selectedBranchName,
     selectedWorktreePath,
     workspaceCwd,

@@ -27,6 +27,7 @@ import {
   type VcsStatusLocalResult,
   type VcsStatusRemoteResult,
   type VcsStatusResult,
+  type WorktreeMcpLandStrategy,
 } from "@harpia/contracts";
 
 import { trimAsciiWhitespace } from "@harpia/contracts";
@@ -34,6 +35,51 @@ import * as GitManager from "./GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspaceLease.ts";
+
+export interface GitWorkflowPreflightLandInput {
+  readonly repositoryRoot: string;
+  readonly worktreePath: string;
+  readonly sourceBranch: string;
+  readonly targetBranch?: string;
+  readonly strategy: WorktreeMcpLandStrategy;
+  readonly beforeCheckout?: Effect.Effect<void, GitCommandError>;
+}
+
+export interface GitWorkflowPreflightLandResult {
+  readonly repositoryRoot: string;
+  readonly worktreePath: string;
+  readonly sourceBranch: string;
+  readonly targetBranch: string;
+  readonly strategy: WorktreeMcpLandStrategy;
+  readonly canMerge: boolean;
+  readonly preMergeHeadSha: string;
+  readonly sourceHeadSha: string;
+  readonly conflictDetail?: string;
+}
+
+export interface GitWorkflowLandBranchInput {
+  readonly repositoryRoot: string;
+  readonly worktreePath: string;
+  readonly sourceBranch: string;
+  readonly targetBranch?: string;
+  readonly strategy: WorktreeMcpLandStrategy;
+  readonly commitMessage?: string;
+  readonly beforeCheckout?: Effect.Effect<void, GitCommandError>;
+}
+
+export interface GitWorkflowLandBranchResult extends GitVcsDriver.GitLandBranchResult {
+  readonly repositoryRoot: string;
+  readonly worktreePath: string;
+  readonly sourceBranch: string;
+  readonly targetBranch: string;
+  readonly strategy: WorktreeMcpLandStrategy;
+}
+
+export interface GitWorkflowRollbackLandInput {
+  readonly repositoryRoot: string;
+  readonly expectedBranch: string;
+  readonly targetSha: string;
+}
 
 export class GitWorkflowService extends Context.Service<
   GitWorkflowService,
@@ -165,6 +211,19 @@ export class GitWorkflowService extends Context.Service<
       readonly oldBranch: string;
       readonly newBranch: string;
     }) => Effect.Effect<{ readonly branch: string }, GitManagerServiceError>;
+    readonly readBranchCreatedFromSha: (
+      cwd: string,
+      branch: string,
+    ) => Effect.Effect<string | null, GitCommandError>;
+    readonly preflightLand: (
+      input: GitWorkflowPreflightLandInput,
+    ) => Effect.Effect<GitWorkflowPreflightLandResult, GitCommandError>;
+    readonly landBranch: (
+      input: GitWorkflowLandBranchInput,
+    ) => Effect.Effect<GitWorkflowLandBranchResult, GitCommandError>;
+    readonly rollbackLand: (
+      input: GitWorkflowRollbackLandInput,
+    ) => Effect.Effect<void, GitCommandError>;
   }
 >()("harpia/git/GitWorkflowService") {}
 
@@ -331,6 +390,135 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     ) =>
     (input: Input) =>
       ensureGit(operation, input.cwd).pipe(Effect.andThen(run(input)));
+
+  const resolveLandTargetBranch = Effect.fn("GitWorkflowService.resolveLandTargetBranch")(
+    function* (
+      operation: string,
+      repositoryRoot: string,
+      sourceBranch: string,
+      requestedTargetBranch: string | undefined,
+      rootStatus: GitVcsDriver.GitStatusDetails,
+    ) {
+      if (requestedTargetBranch !== undefined) {
+        return requestedTargetBranch;
+      }
+      const remoteDefault = yield* git.resolvePrimaryRemoteName(repositoryRoot).pipe(
+        Effect.flatMap((remoteName) => git.resolveDefaultBranchName(repositoryRoot, remoteName)),
+        Effect.orElseSucceed(() => null),
+      );
+      if (remoteDefault !== null) {
+        return remoteDefault;
+      }
+      const recordedBase = yield* git
+        .readBranchBase(repositoryRoot, sourceBranch)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (recordedBase !== null) {
+        return recordedBase;
+      }
+      if (rootStatus.isDefaultBranch && rootStatus.branch !== null) {
+        return rootStatus.branch;
+      }
+      const localBranches = yield* git
+        .listLocalBranchNames(repositoryRoot)
+        .pipe(Effect.orElseSucceed(() => [] as string[]));
+      for (const candidate of ["main", "master"]) {
+        if (localBranches.includes(candidate)) {
+          return candidate;
+        }
+      }
+      return yield* new GitCommandError({
+        operation,
+        command: "resolve-target-branch",
+        cwd: repositoryRoot,
+        detail: "Unable to resolve default target branch; pass targetBranch explicitly.",
+      });
+    },
+  );
+
+  const validateLandPreconditions = Effect.fn("GitWorkflowService.validateLandPreconditions")(
+    function* (
+      operation: string,
+      input: Pick<
+        GitWorkflowPreflightLandInput,
+        "repositoryRoot" | "worktreePath" | "sourceBranch" | "targetBranch" | "beforeCheckout"
+      >,
+    ) {
+      const worktreeStatus = yield* git.statusDetailsLocal(input.worktreePath);
+      if (!worktreeStatus.isRepo) {
+        return yield* new GitCommandError({
+          operation,
+          command: "git status",
+          cwd: input.worktreePath,
+          reason: "not_a_repository",
+          detail: "Linked worktree is not a Git repository.",
+        });
+      }
+      if (worktreeStatus.hasWorkingTreeChanges) {
+        return yield* new GitCommandError({
+          operation,
+          command: "git status",
+          cwd: input.worktreePath,
+          detail: "Linked worktree has uncommitted changes. Commit or stash them before landing.",
+        });
+      }
+      if (worktreeStatus.branch !== input.sourceBranch) {
+        return yield* new GitCommandError({
+          operation,
+          command: "git symbolic-ref",
+          cwd: input.worktreePath,
+          detail: `Linked worktree must be on branch '${input.sourceBranch}', but is currently on ${worktreeStatus.branch === null ? "detached HEAD" : `'${worktreeStatus.branch}'`}.`,
+        });
+      }
+
+      if (input.beforeCheckout !== undefined) {
+        yield* input.beforeCheckout;
+      }
+
+      const rootStatus = yield* git.statusDetailsLocal(input.repositoryRoot);
+      if (!rootStatus.isRepo) {
+        return yield* new GitCommandError({
+          operation,
+          command: "git status",
+          cwd: input.repositoryRoot,
+          reason: "not_a_repository",
+          detail: "Primary checkout is not a Git repository.",
+        });
+      }
+      const targetBranch = yield* resolveLandTargetBranch(
+        operation,
+        input.repositoryRoot,
+        input.sourceBranch,
+        input.targetBranch,
+        rootStatus,
+      );
+      if (targetBranch === input.sourceBranch) {
+        return yield* new GitCommandError({
+          operation,
+          command: "git merge",
+          cwd: input.repositoryRoot,
+          detail: `Source branch '${input.sourceBranch}' matches target branch '${targetBranch}'.`,
+        });
+      }
+      if (rootStatus.branch !== targetBranch) {
+        return yield* new GitCommandError({
+          operation,
+          command: "git symbolic-ref",
+          cwd: input.repositoryRoot,
+          detail: `Primary checkout must be on target branch '${targetBranch}', but is currently on ${rootStatus.branch === null ? "detached HEAD" : `'${rootStatus.branch}'`}.`,
+        });
+      }
+      if (rootStatus.hasWorkingTreeChanges) {
+        return yield* new GitCommandError({
+          operation,
+          command: "git status",
+          cwd: input.repositoryRoot,
+          detail: "Primary checkout has uncommitted changes. Commit or stash them before landing.",
+        });
+      }
+
+      return { targetBranch };
+    },
+  );
 
   return GitWorkflowService.of({
     repositoryRoot: Effect.fn("GitWorkflowService.repositoryRoot")(function (cwd) {
@@ -630,6 +818,97 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     renameBranch: Effect.fn("GitWorkflowService.renameBranch")(function (input) {
       return ensureGit("GitWorkflowService.renameBranch", input.cwd).pipe(
         Effect.andThen(git.renameBranch(input)),
+      );
+    }),
+    readBranchCreatedFromSha: Effect.fn("GitWorkflowService.readBranchCreatedFromSha")(
+      function (cwd, branch) {
+        return ensureGitCommand("GitWorkflowService.readBranchCreatedFromSha", cwd).pipe(
+          Effect.andThen(git.readBranchCreatedFromSha(cwd, branch)),
+        );
+      },
+    ),
+    preflightLand: Effect.fn("GitWorkflowService.preflightLand")(function* (input) {
+      const rootHandle = yield* ensureGitCommand(
+        "GitWorkflowService.preflightLand",
+        input.repositoryRoot,
+      );
+      yield* ensureGitCommand("GitWorkflowService.preflightLand", input.worktreePath);
+      return yield* withCheckoutLease(
+        rootHandle.repository.rootPath,
+        Effect.gen(function* () {
+          const { targetBranch } = yield* validateLandPreconditions(
+            "GitWorkflowService.preflightLand",
+            input,
+          );
+          const preflight = yield* git.preflightMerge({
+            cwd: input.repositoryRoot,
+            sourceRef: `refs/heads/${input.sourceBranch}`,
+            targetRef: `refs/heads/${targetBranch}`,
+            strategy: input.strategy,
+          });
+          return {
+            repositoryRoot: input.repositoryRoot,
+            worktreePath: input.worktreePath,
+            sourceBranch: input.sourceBranch,
+            targetBranch,
+            strategy: input.strategy,
+            canMerge: preflight.canMerge,
+            preMergeHeadSha: preflight.targetHeadSha,
+            sourceHeadSha: preflight.sourceHeadSha,
+            ...(preflight.conflictDetail === undefined
+              ? {}
+              : { conflictDetail: preflight.conflictDetail }),
+          };
+        }),
+      );
+    }),
+    landBranch: Effect.fn("GitWorkflowService.landBranch")(function* (input) {
+      const rootHandle = yield* ensureGitCommand(
+        "GitWorkflowService.landBranch",
+        input.repositoryRoot,
+      );
+      yield* ensureGitCommand("GitWorkflowService.landBranch", input.worktreePath);
+      return yield* withCheckoutLease(
+        rootHandle.repository.rootPath,
+        Effect.gen(function* () {
+          const { targetBranch } = yield* validateLandPreconditions(
+            "GitWorkflowService.landBranch",
+            input,
+          );
+          const landed = yield* git.landBranch({
+            cwd: input.repositoryRoot,
+            sourceBranch: input.sourceBranch,
+            targetBranch,
+            strategy: input.strategy,
+            ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
+          });
+          yield* gitManager.invalidateStatus(input.repositoryRoot);
+          yield* gitManager.invalidateStatus(input.worktreePath);
+          return {
+            ...landed,
+            repositoryRoot: input.repositoryRoot,
+            worktreePath: input.worktreePath,
+            sourceBranch: input.sourceBranch,
+            targetBranch,
+            strategy: input.strategy,
+          };
+        }),
+      );
+    }),
+    rollbackLand: Effect.fn("GitWorkflowService.rollbackLand")(function* (input) {
+      const rootHandle = yield* ensureGitCommand(
+        "GitWorkflowService.rollbackLand",
+        input.repositoryRoot,
+      );
+      yield* withCheckoutLease(
+        rootHandle.repository.rootPath,
+        git
+          .resetBranchToCommit({
+            cwd: input.repositoryRoot,
+            expectedBranch: input.expectedBranch,
+            targetSha: input.targetSha,
+          })
+          .pipe(Effect.tap(() => gitManager.invalidateStatus(input.repositoryRoot))),
       );
     }),
   });

@@ -1300,7 +1300,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           ...(settingsSecretLiteral(options.settings.serverPassword)
             ? { serverPassword: settingsSecretLiteral(options.settings.serverPassword) }
             : {}),
-          environment: McpProviderSession.withAgentCliEnvironment(options.environment, mcpSession),
+          environment: {
+            ...McpProviderSession.withAgentCliEnvironment(options.environment, mcpSession),
+            [McpProviderSession.AGENT_SESSION_ENV]: "1",
+          },
         });
         const broken = brokenVersionDetail({
           name: "OpenCode",

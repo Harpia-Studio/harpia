@@ -6,12 +6,21 @@ import type {
   PolicyRule,
 } from "@harpia/contracts";
 
+export const BUILTIN_PROTECTED_SETTING_PREFIXES: readonly string[] = [
+  "policy.",
+  "vault.",
+  "security.",
+  "worktreeIsolation",
+  "worktreeCleanup",
+  "worktreeOnMerge",
+];
+
 export const DEFAULT_PEER_GUARD_CONFIG: PeerGuardConfig = {
   enabled: true,
   blockPrivilegeEscalation: true,
   blockDestructiveGitDelegation: true,
   requireApprovalForRemotePeer: true,
-  protectedSettingPrefixes: ["policy.", "vault.", "security."],
+  protectedSettingPrefixes: [...BUILTIN_PROTECTED_SETTING_PREFIXES],
 };
 
 export interface PolicyEvaluationContext {
@@ -23,6 +32,8 @@ export interface PolicyEvaluationContext {
   readonly callerRuntimeMode?: string | undefined;
   readonly requestedRuntimeMode?: string | undefined;
   readonly isRemotePeer?: boolean | undefined;
+  readonly isPrimaryCheckout?: boolean | undefined;
+  readonly currentBranch?: string | null | undefined;
 }
 
 export interface PolicyEngineDecision {
@@ -141,11 +152,36 @@ function detectDestructiveDelegation(target: string, detail?: string): string | 
   return null;
 }
 
+const UNMANAGED_WORKTREE_ADD_RE =
+  /(?:^|[\s;|&(/\\])git(?:\.exe)?(?:\s+(?:(?:-[Cc]|--git-dir|--work-tree|--namespace|--config-env|--super-prefix)(?:=\S+|\s+(?:"[^"]*"|'[^']*'|[^\s"']+))|--no-pager|--paginate|-p|--bare|--no-replace-objects|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-optional-locks))*\s+worktree\s+add(?:\s|$|[;|&)])/i;
+
+export function detectUnmanagedWorktreeAdd(target: string, detail?: string): boolean {
+  const combined = detail ? `${target} ${detail}` : target;
+  return UNMANAGED_WORKTREE_ADD_RE.test(combined);
+}
+
 function matchesProtectedSettingPrefix(target: string, prefixes: readonly string[]): string | null {
   const normalizedTarget = target.trim().toLowerCase();
   for (const prefix of prefixes) {
     const normalizedPrefix = prefix.trim().toLowerCase();
-    if (normalizedPrefix.length > 0 && normalizedTarget.startsWith(normalizedPrefix)) {
+    if (normalizedPrefix.length === 0) {
+      continue;
+    }
+    if (normalizedPrefix.endsWith(".")) {
+      if (
+        normalizedTarget.startsWith(normalizedPrefix) ||
+        normalizedTarget.includes(`.${normalizedPrefix}`)
+      ) {
+        return prefix;
+      }
+      continue;
+    }
+    if (
+      normalizedTarget === normalizedPrefix ||
+      normalizedTarget.startsWith(`${normalizedPrefix}.`) ||
+      normalizedTarget.endsWith(`.${normalizedPrefix}`) ||
+      normalizedTarget.includes(`.${normalizedPrefix}.`)
+    ) {
       return prefix;
     }
   }
@@ -219,10 +255,9 @@ export function evaluateProjectPolicy(input: {
 
   // Built-in Critical Settings Guard: non-user actors cannot mutate protected settings silently.
   if (context.actionKind === "critical_setting" && context.actor !== "user") {
-    const prefixes =
-      peerGuard.protectedSettingPrefixes.length > 0
-        ? peerGuard.protectedSettingPrefixes
-        : DEFAULT_PEER_GUARD_CONFIG.protectedSettingPrefixes;
+    const prefixes = Array.from(
+      new Set([...BUILTIN_PROTECTED_SETTING_PREFIXES, ...peerGuard.protectedSettingPrefixes]),
+    );
     const matchedPrefix = matchesProtectedSettingPrefix(context.target, prefixes);
     if (matchedPrefix !== null) {
       return {
@@ -232,6 +267,41 @@ export function evaluateProjectPolicy(input: {
         reason: `Changes to protected setting "${context.target}" (prefix "${matchedPrefix}") require explicit user approval.`,
       };
     }
+  }
+
+  // Built-in Worktree Guard: block raw `git worktree add` so worktrees stay managed by Harpia.
+  if (
+    context.actor !== "user" &&
+    (context.actionKind === "shell_exec" ||
+      context.actionKind === "git_mutation" ||
+      context.actionKind === "peer_delegation") &&
+    detectUnmanagedWorktreeAdd(context.target, context.detail)
+  ) {
+    return {
+      decision: "deny",
+      matchedRuleId: "builtin:unmanaged-worktree-add",
+      matchedRuleName: "Worktree Guard: Unmanaged Worktree Add",
+      reason:
+        'Blocked raw "git worktree add" command. Use harpia_worktree_handoff, harpia_worktree_add_repo, or harpia_thread_launch to create managed worktrees.',
+    };
+  }
+
+  // Built-in Worktree Guard: prevent non-user mutations directly on the primary checkout.
+  if (
+    context.actor !== "user" &&
+    (context.actionKind === "file_write" || context.actionKind === "git_mutation") &&
+    context.isPrimaryCheckout === true
+  ) {
+    const branchLabel =
+      context.currentBranch && context.currentBranch.trim().length > 0
+        ? ` (branch "${context.currentBranch.trim()}")`
+        : "";
+    return {
+      decision: "deny",
+      matchedRuleId: "builtin:main-checkout-mutation",
+      matchedRuleName: "Worktree Guard: Primary Checkout Mutation",
+      reason: `Blocked ${context.actionKind} on the primary checkout${branchLabel}. Move work into an isolated worktree using harpia_worktree_handoff, harpia_worktree_add_repo, or harpia_thread_launch.`,
+    };
   }
 
   // Built-in Peer Guard: prevents privilege escalation, destructive git delegation, and unapproved remote peer runs.

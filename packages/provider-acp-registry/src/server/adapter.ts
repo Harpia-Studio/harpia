@@ -159,7 +159,10 @@ function makeAcpRegistryRuntime(
               }),
           ),
         );
-      const baseSpawnEnv = McpProviderSession.stripInheritedAgentCliEnv(resolved.spawn.env ?? {});
+      const baseSpawnEnv = {
+        ...McpProviderSession.stripInheritedAgentCliEnv(resolved.spawn.env ?? {}),
+        [McpProviderSession.AGENT_SESSION_ENV]: "1",
+      };
       const mergedSpawnEnv =
         processEnvironment === undefined
           ? baseSpawnEnv

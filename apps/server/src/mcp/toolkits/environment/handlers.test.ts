@@ -19,6 +19,7 @@ import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
+import * as ProjectPolicyService from "../../../policy/ProjectPolicyService.ts";
 import * as Projects from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -290,3 +291,56 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
     truncated: true,
   });
 });
+
+it.effect(
+  "harpia_environment_preferences_update does not expose worktreeIsolation and enforces ProjectPolicyService",
+  () => {
+    const evaluatedTargets: string[] = [];
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      expect(
+        "worktreeIsolation" in
+          EnvironmentToolkit.tools.harpia_environment_preferences_update.parametersSchema.fields,
+      ).toBe(false);
+
+      const denied = yield* toolkit
+        .handle("harpia_environment_preferences_update", {
+          defaultThreadEnvMode: "local",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+
+      expect(evaluatedTargets).toEqual(["defaultThreadEnvMode"]);
+      expect(denied.at(-1)?.result).toMatchObject({
+        code: "capability_denied",
+        message: "Blocked by policy",
+      });
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              layerEnvironment({
+                getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+                updateSettings: () => Effect.die("must not save when policy denies"),
+              }),
+              Layer.mock(ProjectPolicyService.ProjectPolicyService)({
+                evaluateAction: (input) =>
+                  Effect.sync(() => {
+                    evaluatedTargets.push(input.target);
+                    return {
+                      decision: "ask",
+                      matchedRuleId: "builtin:critical-setting",
+                      matchedRuleName: "Critical Settings Guard",
+                      reason: "Blocked by policy",
+                      approvalId: null,
+                      approvedByGrant: false,
+                    };
+                  }),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  },
+);

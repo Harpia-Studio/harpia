@@ -1,10 +1,15 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthSettingsWriteScope,
   type ManagedPolicyDocument,
   PolicyActionKind,
   PolicyActor,
   PolicyApprovalId,
+  type PolicyGuardHookKind,
+  type PolicyGuardHookStatus,
 } from "@harpia/contracts";
 import * as Console from "effect/Console";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -14,7 +19,9 @@ import * as References from "effect/References";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -22,8 +29,13 @@ import { listManageableSettings } from "../policy/managedSettings.ts";
 import { macosProfile, windowsAdml, windowsAdmx } from "../policy/policyTemplates.ts";
 import * as ProjectPolicyService from "../policy/ProjectPolicyService.ts";
 import { expandHomePath } from "../os-jank.ts";
-import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import {
+  isProcessAlive,
+  readLiveServerRuntimeState,
+  readPersistedServerRuntimeState,
+} from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import * as RunningServer from "./runningServer.ts";
 
 const describePolicy = (
   policy: ManagedPolicy.ManagedPolicy["Service"],
@@ -206,6 +218,7 @@ const runWithProjectPolicy = <A, E>(
       const policyLayer = ProjectPolicyService.layer.pipe(
         Layer.provide(ServerSecretStore.layer),
         Layer.provide(Layer.succeed(ServerConfig.ServerConfig, config)),
+        Layer.provide(NodeServices.layer),
       );
       return effect.pipe(Effect.provide(policyLayer));
     }),
@@ -349,6 +362,51 @@ const denyCommand = Command.make("deny", {
   ),
 );
 
+const formatGuardHookStatus = (status: PolicyGuardHookStatus): string => {
+  if (!status.isGitRepo) {
+    return `${status.repoPath}: not a Git repository.`;
+  }
+  const hookOrder: readonly PolicyGuardHookKind[] = ["pre-push", "pre-commit", "post-merge"];
+  const lines = [`Repository: ${status.repoPath}`];
+  for (const kind of hookOrder) {
+    const entry = status.hooks?.[kind];
+    if (!entry) continue;
+    const state = entry.managedByT3
+      ? entry.upToDate
+        ? "active"
+        : "update available"
+      : entry.installed
+        ? "custom hook present"
+        : "not installed";
+    lines.push(`  ${kind}: ${state}${entry.hookPath ? ` (${entry.hookPath})` : ""}`);
+  }
+  return lines.join("\n");
+};
+
+const hookStatusCommand = Command.make("hook-status", {
+  ...projectLocationFlags,
+  repoPath: Argument.String("repoPath").pipe(
+    Argument.withDescription("Git repository path."),
+    Argument.withDefault("."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Check Harpia pre-push, pre-commit, and post-merge policy guard hooks in a Git repository.",
+  ),
+  Command.withHandler(
+    Effect.fn("cli.policy.hookStatus")(function* (flags) {
+      const targetPath = yield* expandHomePath(flags.repoPath);
+      const status = yield* runWithProjectPolicy(
+        flags,
+        Effect.flatMap(ProjectPolicyService.ProjectPolicyService, (service) =>
+          service.checkGuardHook({ repoPath: targetPath }),
+        ),
+      );
+      yield* Console.log(formatGuardHookStatus(status));
+    }),
+  ),
+);
+
 const hookInstallCommand = Command.make("hook-install", {
   ...projectLocationFlags,
   repoPath: Argument.String("repoPath").pipe(
@@ -356,11 +414,13 @@ const hookInstallCommand = Command.make("hook-install", {
     Argument.withDefault("."),
   ),
   force: Flag.Boolean("force").pipe(
-    Flag.withDescription("Overwrite an existing non-T3 pre-push hook."),
+    Flag.withDescription("Overwrite existing non-POSIX or binary hooks instead of failing."),
     Flag.withDefault(false),
   ),
 }).pipe(
-  Command.withDescription("Install the Harpia pre-push policy guard hook in a Git repository."),
+  Command.withDescription(
+    "Install Harpia pre-push, pre-commit, and post-merge policy guard hooks in a Git repository.",
+  ),
   Command.withHandler(
     Effect.fn("cli.policy.hookInstall")(function* (flags) {
       const targetPath = yield* expandHomePath(flags.repoPath);
@@ -370,7 +430,50 @@ const hookInstallCommand = Command.make("hook-install", {
           service.installGuardHook({ repoPath: targetPath, force: flags.force }),
         ),
       );
-      yield* Console.log(`Installed T3 pre-push policy guard hook at ${status.hookPath}.`);
+      yield* Console.log(`Installed Harpia policy guard hooks:\n${formatGuardHookStatus(status)}`);
+    }),
+  ),
+);
+
+const CLEANUP_SWEEP_TIMEOUT = Duration.seconds(10);
+
+export const triggerLiveCleanupSweep = Effect.fn("cli.policy.triggerLiveCleanupSweep")(function* (
+  config: ServerConfig.ServerConfig["Service"],
+) {
+  const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+  if (Option.isNone(runtimeState)) {
+    return false;
+  }
+  const authLayer = Layer.mergeAll(EnvironmentAuth.layerRuntime, FetchHttpClient.layer).pipe(
+    Layer.provide(ServerConfig.layer(config)),
+    Layer.provide(Layer.succeed(References.MinimumLogLevel, "Error")),
+  );
+  return yield* RunningServer.serverClient(runtimeState.value.origin, [
+    AuthSettingsWriteScope,
+  ]).pipe(
+    Effect.flatMap((client) => client.storageCleanup.sweep({ headers: {} })),
+    Effect.as(true),
+    Effect.timeout(CLEANUP_SWEEP_TIMEOUT),
+    Effect.scoped,
+    Effect.provide(authLayer),
+    Effect.orElseSucceed(() => false),
+  );
+});
+
+const cleanupSweepCommand = Command.make("cleanup-sweep", projectLocationFlags).pipe(
+  Command.withDescription(
+    "Trigger a non-blocking storage cleanup sweep on the running Harpia server (exits 0 when stopped).",
+  ),
+  Command.withHandler(
+    Effect.fn("cli.policy.cleanupSweep")(function* (flags) {
+      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
+        quietLogs: true,
+        prepareDirectories: false,
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (config === null) {
+        return;
+      }
+      yield* triggerLiveCleanupSweep(config).pipe(Effect.ignore);
     }),
   ),
 );
@@ -387,6 +490,8 @@ export const policyCommand = Command.make("policy").pipe(
     approvalsCommand,
     approveCommand,
     denyCommand,
+    hookStatusCommand,
     hookInstallCommand,
+    cleanupSweepCommand,
   ]),
 );

@@ -309,6 +309,11 @@ export interface ProviderSessionManagerV2Shape {
     readonly revokeMcpCredential?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
+  /** Deterministically awaits active detach and release completion for the given thread and sessions. */
+  readonly awaitSessionsDetached: (input: {
+    readonly threadId: ThreadId;
+    readonly providerSessionIds: ReadonlyArray<ProviderSessionId>;
+  }) => Effect.Effect<void>;
   /**
    * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
    * its checkpoint baseline is not released as idle.
@@ -728,6 +733,25 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
+      const detachingCountByKey = new Map<string, number>();
+      const releasingCountBySessionKey = new Map<string, number>();
+      let detachStateChanged = Deferred.makeUnsafe<void>();
+      const notifyDetachStateChanged = () => {
+        const current = detachStateChanged;
+        detachStateChanged = Deferred.makeUnsafe<void>();
+        Deferred.doneUnsafe(current, Effect.void);
+      };
+      const incrementCount = (counts: Map<string, number>, key: string) => {
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      };
+      const decrementCount = (counts: Map<string, number>, key: string) => {
+        const count = counts.get(key) ?? 0;
+        if (count <= 1) {
+          counts.delete(key);
+        } else {
+          counts.set(key, count - 1);
+        }
+      };
       const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
         Math.max(
           1,
@@ -1891,7 +1915,15 @@ export const layerWithOptions = (
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterV2Error>;
       }) =>
         Effect.acquireUseRelease(
-          removeLiveEntry(input),
+          removeLiveEntry(input).pipe(
+            Effect.tap(([entry]) =>
+              Option.isSome(entry)
+                ? Effect.sync(() =>
+                    incrementCount(releasingCountBySessionKey, sessionKey(input.providerSessionId)),
+                  )
+                : Effect.void,
+            ),
+          ),
           ([entry, releasedAt]) =>
             Option.match(entry, {
               onNone: () => Effect.void,
@@ -1986,6 +2018,15 @@ export const layerWithOptions = (
                       },
                       { discard: true },
                     ),
+                  ),
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      decrementCount(
+                        releasingCountBySessionKey,
+                        sessionKey(input.providerSessionId),
+                      );
+                      notifyDetachStateChanged();
+                    }),
                   ),
                 ),
             }),
@@ -4004,188 +4045,200 @@ export const layerWithOptions = (
         detach: Effect.fn("ProviderSessionManager.detach")(
           function* (input) {
             const key = sessionKey(input.providerSessionId);
-            const currentEntry = (yield* Ref.get(sessions)).get(key);
-            let detachedProviderThreads: ReadonlyArray<OrchestrationV2ProviderThread> = [];
-            if (currentEntry?.supportsMultipleProviderThreads === true) {
-              const projection = yield* Effect.option(
-                projectionStore.getThreadRecords(input.threadId, [
-                  "providerThreads",
-                  "providerTurns",
-                ]),
-              );
-              if (Option.isSome(projection)) {
-                const providerThreads = new Map(
-                  projection.value.providerThreads
-                    .filter((thread) => thread.providerSessionId === input.providerSessionId)
-                    .map((thread) => [thread.id, thread] as const),
+            const attachKey = threadAttachmentKey(input);
+            yield* Effect.sync(() => incrementCount(detachingCountByKey, attachKey));
+            return yield* Effect.gen(function* () {
+              const currentEntry = (yield* Ref.get(sessions)).get(key);
+              let detachedProviderThreads: ReadonlyArray<OrchestrationV2ProviderThread> = [];
+              if (currentEntry?.supportsMultipleProviderThreads === true) {
+                const projection = yield* Effect.option(
+                  projectionStore.getThreadRecords(input.threadId, [
+                    "providerThreads",
+                    "providerTurns",
+                  ]),
                 );
-                detachedProviderThreads = [...providerThreads.values()];
-                const activeTurns = projection.value.providerTurns.filter(
-                  (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
-                );
-                yield* Effect.forEach(
-                  activeTurns,
-                  (turn) =>
-                    currentEntry.exposedRuntime
-                      .interruptTurn({
-                        providerThread: providerThreads.get(turn.providerThreadId)!,
-                        providerTurnId: turn.id,
-                      })
-                      .pipe(
-                        Effect.catchCause((cause) =>
-                          Effect.logWarning(
-                            "orchestration-v2.driver-session.detach-interrupt-failed",
-                            {
-                              providerSessionId: input.providerSessionId,
-                              threadId: input.threadId,
-                              providerTurnId: turn.id,
-                              cause,
-                            },
+                if (Option.isSome(projection)) {
+                  const providerThreads = new Map(
+                    projection.value.providerThreads
+                      .filter((thread) => thread.providerSessionId === input.providerSessionId)
+                      .map((thread) => [thread.id, thread] as const),
+                  );
+                  detachedProviderThreads = [...providerThreads.values()];
+                  const activeTurns = projection.value.providerTurns.filter(
+                    (turn) =>
+                      turn.status === "running" && providerThreads.has(turn.providerThreadId),
+                  );
+                  yield* Effect.forEach(
+                    activeTurns,
+                    (turn) =>
+                      currentEntry.exposedRuntime
+                        .interruptTurn({
+                          providerThread: providerThreads.get(turn.providerThreadId)!,
+                          providerTurnId: turn.id,
+                        })
+                        .pipe(
+                          Effect.catchCause((cause) =>
+                            Effect.logWarning(
+                              "orchestration-v2.driver-session.detach-interrupt-failed",
+                              {
+                                providerSessionId: input.providerSessionId,
+                                threadId: input.threadId,
+                                providerTurnId: turn.id,
+                                cause,
+                              },
+                            ),
                           ),
                         ),
-                      ),
-                  { concurrency: 1, discard: true },
+                    { concurrency: 1, discard: true },
+                  );
+                }
+              }
+              const handoff = input.handoffProviderThread;
+              // Keep the source attached until it confirms release so a retry can still find it.
+              if (handoff?.nativeThreadRef != null) {
+                yield* threadAttachment.withLock(
+                  threadAttachmentKey(input),
+                  Effect.gen(function* () {
+                    const entry = (yield* Ref.get(sessions)).get(key);
+                    if (!entry?.supportsMultipleProviderThreads) return;
+                    const unloadThread = entry.exposedRuntime.unloadThread;
+                    if (unloadThread !== undefined) {
+                      yield* unloadThread({ providerThread: handoff, awaitClosed: true }).pipe(
+                        Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
+                      );
+                    }
+                  }),
                 );
               }
-            }
-            const handoff = input.handoffProviderThread;
-            // Keep the source attached until it confirms release so a retry can still find it.
-            if (handoff?.nativeThreadRef != null) {
-              yield* threadAttachment.withLock(
-                threadAttachmentKey(input),
-                Effect.gen(function* () {
-                  const entry = (yield* Ref.get(sessions)).get(key);
-                  if (!entry?.supportsMultipleProviderThreads) return;
-                  const unloadThread = entry.exposedRuntime.unloadThread;
-                  if (unloadThread !== undefined) {
-                    yield* unloadThread({ providerThread: handoff, awaitClosed: true }).pipe(
-                      Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
-                    );
-                  }
-                }),
-              );
-            }
-            // Detaching ends the gateway routes this attachment's credential holds, even when a
-            // shared provider keeps it. A detach of an attachment already gone touches nothing, so
-            // a replacement keeps its route. It runs with the removal, uninterruptibly, because a
-            // retry finds no attachment left to revoke.
-            const revokeDetached = (
-              result: Option.Option<{ readonly mcpCredentialId: string | undefined }>,
-            ) => {
-              const credential = Option.getOrUndefined(result)?.mcpCredentialId;
-              if (credential === undefined) return Effect.void;
-              return Effect.all(
-                [
-                  Option.isSome(mcpGateway)
-                    ? mcpGateway.value.revokeCredential(credential)
-                    : Effect.void,
-                  Option.isSome(externalMcpHub)
-                    ? externalMcpHub.value.revokeCredential(credential)
-                    : Effect.void,
-                ],
-                { discard: true },
-              );
-            };
-            const detachResult = yield* Ref.modify(sessions, (current) => {
-              const entry = current.get(key);
-              if (entry === undefined || !entry.attachedThreadIds.has(input.threadId)) {
-                return [
-                  Option.none<{
-                    readonly entry: LiveSessionEntry;
-                    readonly idleUnloadFibers: ReadonlyArray<Fiber.Fiber<void, never>>;
-                    readonly mcpCredentialId: string | undefined;
-                  }>(),
-                  current,
-                ] as const;
-              }
-              const attachedThreadIds = new Set(entry.attachedThreadIds);
-              attachedThreadIds.delete(input.threadId);
-              const loadedProviderThreadKeyByThread = new Map(
-                entry.loadedProviderThreadKeyByThread,
-              );
-              loadedProviderThreadKeyByThread.delete(input.threadId);
-              const mcpCredentialIdByThread =
-                input.revokeMcpCredential === true
-                  ? (() => {
-                      const pruned = new Map(entry.mcpCredentialIdByThread);
-                      pruned.delete(input.threadId);
-                      return pruned;
-                    })()
-                  : entry.mcpCredentialIdByThread;
-              const idleThreadUnloads = new Map(entry.idleThreadUnloads);
-              const idleUnloadFibers: Array<Fiber.Fiber<void, never>> = [];
-              for (const [providerThreadId, pending] of entry.idleThreadUnloads) {
-                if (pending.threadId !== input.threadId) continue;
-                idleThreadUnloads.delete(providerThreadId);
-                if (pending.fiber !== null) idleUnloadFibers.push(pending.fiber);
-              }
-              const updatedEntry = {
-                ...entry,
-                attachedThreadIds,
-                loadedProviderThreadKeyByThread,
-                mcpCredentialIdByThread,
-                idleThreadUnloads,
+              // Detaching ends the gateway routes this attachment's credential holds, even when a
+              // shared provider keeps it. A detach of an attachment already gone touches nothing, so
+              // a replacement keeps its route. It runs with the removal, uninterruptibly, because a
+              // retry finds no attachment left to revoke.
+              const revokeDetached = (
+                result: Option.Option<{ readonly mcpCredentialId: string | undefined }>,
+              ) => {
+                const credential = Option.getOrUndefined(result)?.mcpCredentialId;
+                if (credential === undefined) return Effect.void;
+                return Effect.all(
+                  [
+                    Option.isSome(mcpGateway)
+                      ? mcpGateway.value.revokeCredential(credential)
+                      : Effect.void,
+                    Option.isSome(externalMcpHub)
+                      ? externalMcpHub.value.revokeCredential(credential)
+                      : Effect.void,
+                  ],
+                  { discard: true },
+                );
               };
-              const updated = new Map(current);
-              updated.set(key, updatedEntry);
-              const detachedCredential = entry.mcpCredentialIdByThread.get(input.threadId);
-              // A replacement sharing the credential keeps its routes, as in releaseEntry.
-              const heldElsewhere =
-                detachedCredential !== undefined &&
-                (isMcpCredentialReserved(input.threadId, detachedCredential) ||
-                  Array.from(updated.entries()).some(
-                    ([otherKey, other]) =>
-                      otherKey !== key &&
-                      (other.attachedThreadIds.has(input.threadId) ||
-                        other.mcpCredentialIdByThread.get(input.threadId) === detachedCredential),
-                  ));
-              return [
-                Option.some({
-                  entry: updatedEntry,
-                  idleUnloadFibers,
-                  mcpCredentialId: heldElsewhere ? undefined : detachedCredential,
+              const detachResult = yield* Ref.modify(sessions, (current) => {
+                const entry = current.get(key);
+                if (entry === undefined || !entry.attachedThreadIds.has(input.threadId)) {
+                  return [
+                    Option.none<{
+                      readonly entry: LiveSessionEntry;
+                      readonly idleUnloadFibers: ReadonlyArray<Fiber.Fiber<void, never>>;
+                      readonly mcpCredentialId: string | undefined;
+                    }>(),
+                    current,
+                  ] as const;
+                }
+                const attachedThreadIds = new Set(entry.attachedThreadIds);
+                attachedThreadIds.delete(input.threadId);
+                const loadedProviderThreadKeyByThread = new Map(
+                  entry.loadedProviderThreadKeyByThread,
+                );
+                loadedProviderThreadKeyByThread.delete(input.threadId);
+                const mcpCredentialIdByThread =
+                  input.revokeMcpCredential === true
+                    ? (() => {
+                        const pruned = new Map(entry.mcpCredentialIdByThread);
+                        pruned.delete(input.threadId);
+                        return pruned;
+                      })()
+                    : entry.mcpCredentialIdByThread;
+                const idleThreadUnloads = new Map(entry.idleThreadUnloads);
+                const idleUnloadFibers: Array<Fiber.Fiber<void, never>> = [];
+                for (const [providerThreadId, pending] of entry.idleThreadUnloads) {
+                  if (pending.threadId !== input.threadId) continue;
+                  idleThreadUnloads.delete(providerThreadId);
+                  if (pending.fiber !== null) idleUnloadFibers.push(pending.fiber);
+                }
+                const updatedEntry = {
+                  ...entry,
+                  attachedThreadIds,
+                  loadedProviderThreadKeyByThread,
+                  mcpCredentialIdByThread,
+                  idleThreadUnloads,
+                };
+                const updated = new Map(current);
+                updated.set(key, updatedEntry);
+                const detachedCredential = entry.mcpCredentialIdByThread.get(input.threadId);
+                // A replacement sharing the credential keeps its routes, as in releaseEntry.
+                const heldElsewhere =
+                  detachedCredential !== undefined &&
+                  (isMcpCredentialReserved(input.threadId, detachedCredential) ||
+                    Array.from(updated.entries()).some(
+                      ([otherKey, other]) =>
+                        otherKey !== key &&
+                        (other.attachedThreadIds.has(input.threadId) ||
+                          other.mcpCredentialIdByThread.get(input.threadId) === detachedCredential),
+                    ));
+                return [
+                  Option.some({
+                    entry: updatedEntry,
+                    idleUnloadFibers,
+                    mcpCredentialId: heldElsewhere ? undefined : detachedCredential,
+                  }),
+                  updated,
+                ] as const;
+              }).pipe(Effect.tap(revokeDetached), Effect.uninterruptible);
+              if (Option.isSome(detachResult)) {
+                yield* Effect.forEach(detachResult.value.idleUnloadFibers, cancelIdleFiber, {
+                  discard: true,
+                });
+              }
+              // Plain detaches preserve credentials held by live shared providers across workspace handoffs.
+              if (input.revokeMcpCredential === true) {
+                yield* clearMcpSession(input.threadId);
+              }
+              if (Option.isNone(detachResult)) {
+                return;
+              }
+              const detached = detachResult.value.entry;
+              if (
+                detached.attachedThreadIds.size === 0 &&
+                !detached.supportsMultipleProviderThreads
+              ) {
+                yield* releaseEntry({
+                  providerSessionId: input.providerSessionId,
+                  reason: "manual_shutdown",
+                  ...(input.detail === undefined ? {} : { detail: input.detail }),
+                  detachedThreadId: input.threadId,
+                });
+                return;
+              }
+              if (detached.supportsMultipleProviderThreads) {
+                yield* unloadUnattachedProviderThreads({
+                  providerSessionId: input.providerSessionId,
+                  threadId: input.threadId,
+                  runtime: detached.runtime,
+                  unloadThread: detached.exposedRuntime.unloadThread,
+                  providerThreads: detachedProviderThreads.filter(
+                    (providerThread) => providerThread.id !== handoff?.id,
+                  ),
+                  keepWithPendingWork: handoff !== undefined,
+                });
+              }
+              yield* scheduleIdleRelease(input.providerSessionId);
+            }).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  decrementCount(detachingCountByKey, attachKey);
+                  notifyDetachStateChanged();
                 }),
-                updated,
-              ] as const;
-            }).pipe(Effect.tap(revokeDetached), Effect.uninterruptible);
-            if (Option.isSome(detachResult)) {
-              yield* Effect.forEach(detachResult.value.idleUnloadFibers, cancelIdleFiber, {
-                discard: true,
-              });
-            }
-            // Plain detaches preserve credentials held by live shared providers across workspace handoffs.
-            if (input.revokeMcpCredential === true) {
-              yield* clearMcpSession(input.threadId);
-            }
-            if (Option.isNone(detachResult)) {
-              return;
-            }
-            const detached = detachResult.value.entry;
-            if (
-              detached.attachedThreadIds.size === 0 &&
-              !detached.supportsMultipleProviderThreads
-            ) {
-              yield* releaseEntry({
-                providerSessionId: input.providerSessionId,
-                reason: "manual_shutdown",
-                ...(input.detail === undefined ? {} : { detail: input.detail }),
-                detachedThreadId: input.threadId,
-              });
-              return;
-            }
-            if (detached.supportsMultipleProviderThreads) {
-              yield* unloadUnattachedProviderThreads({
-                providerSessionId: input.providerSessionId,
-                threadId: input.threadId,
-                runtime: detached.runtime,
-                unloadThread: detached.exposedRuntime.unloadThread,
-                providerThreads: detachedProviderThreads.filter(
-                  (providerThread) => providerThread.id !== handoff?.id,
-                ),
-                keepWithPendingWork: handoff !== undefined,
-              });
-            }
-            yield* scheduleIdleRelease(input.providerSessionId);
+              ),
+            );
           },
           (effect, input) =>
             effect.pipe(
@@ -4199,6 +4252,43 @@ export const layerWithOptions = (
                 ),
               ),
             ),
+        ),
+        awaitSessionsDetached: Effect.fn("ProviderSessionManager.awaitSessionsDetached")(
+          function* (input) {
+            if (input.providerSessionIds.length === 0) return;
+            const checkDetached = Effect.gen(function* () {
+              const current = yield* Ref.get(sessions);
+              for (const providerSessionId of input.providerSessionIds) {
+                const key = sessionKey(providerSessionId);
+                const attachKey = threadAttachmentKey({
+                  providerSessionId,
+                  threadId: input.threadId,
+                });
+                const entry = current.get(key);
+                if (entry !== undefined && entry.attachedThreadIds.has(input.threadId)) {
+                  return false;
+                }
+                if ((detachingCountByKey.get(attachKey) ?? 0) > 0) {
+                  return false;
+                }
+                if ((releasingCountBySessionKey.get(key) ?? 0) > 0) {
+                  return false;
+                }
+              }
+              return true;
+            });
+            const waitUntilDetached: Effect.Effect<void> = Effect.suspend(() => {
+              const signal = detachStateChanged;
+              return checkDetached.pipe(
+                Effect.flatMap((done) =>
+                  done
+                    ? Effect.void
+                    : Deferred.await(signal).pipe(Effect.andThen(waitUntilDetached)),
+                ),
+              );
+            });
+            yield* waitUntilDetached;
+          },
         ),
         forgetLoadedProviderThread: (input) =>
           Ref.update(sessions, (current) => {

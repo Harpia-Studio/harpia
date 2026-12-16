@@ -138,6 +138,8 @@ export const PolicyEvaluateActionInput = Schema.Struct({
   callerRuntimeMode: Schema.optionalKey(Schema.String),
   requestedRuntimeMode: Schema.optionalKey(Schema.String),
   isRemotePeer: Schema.optionalKey(Schema.Boolean),
+  isPrimaryCheckout: Schema.optionalKey(Schema.Boolean),
+  currentBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
   queueApprovalOnAsk: Schema.optionalKey(Schema.Boolean),
 });
 export type PolicyEvaluateActionInput = typeof PolicyEvaluateActionInput.Type;
@@ -158,9 +160,21 @@ export const PolicyDecideApprovalInput = Schema.Struct({
 });
 export type PolicyDecideApprovalInput = typeof PolicyDecideApprovalInput.Type;
 
+export const PolicyGuardHookKind = Schema.Literals(["pre-push", "pre-commit", "post-merge"]);
+export type PolicyGuardHookKind = typeof PolicyGuardHookKind.Type;
+
+export const PolicyGuardHookEntry = Schema.Struct({
+  hookPath: Schema.NullOr(Schema.String),
+  installed: Schema.Boolean,
+  managedByT3: Schema.Boolean,
+  upToDate: Schema.Boolean,
+});
+export type PolicyGuardHookEntry = typeof PolicyGuardHookEntry.Type;
+
 export const PolicyGuardHookInput = Schema.Struct({
   repoPath: TrimmedNonEmptyString,
   force: Schema.optionalKey(Schema.Boolean),
+  hooks: Schema.optionalKey(Schema.Array(PolicyGuardHookKind)),
 });
 export type PolicyGuardHookInput = typeof PolicyGuardHookInput.Type;
 
@@ -171,6 +185,7 @@ export const PolicyGuardHookStatus = Schema.Struct({
   installed: Schema.Boolean,
   managedByT3: Schema.Boolean,
   upToDate: Schema.Boolean,
+  hooks: Schema.optionalKey(Schema.Record(PolicyGuardHookKind, PolicyGuardHookEntry)),
 });
 export type PolicyGuardHookStatus = typeof PolicyGuardHookStatus.Type;
 

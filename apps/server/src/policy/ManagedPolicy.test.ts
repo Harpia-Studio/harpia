@@ -4,7 +4,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { DEFAULT_SERVER_SETTINGS, ProviderDriverKind, ProviderInstanceId } from "@harpia/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@harpia/contracts";
 import * as HostProcess from "@harpia/shared/HostProcess";
 
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
@@ -414,6 +419,87 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             Effect.flip,
           );
         }
+      }),
+  );
+
+  it.effect(
+    "enforces worktreeIsolation lock pairing, rejects conflicting locks, and locks project overrides",
+    () =>
+      Effect.gen(function* () {
+        const base = { schemaVersion: 1, organization: "Example Corp" };
+        // Locking defaultThreadEnvMode alone would let worktreeIsolation override it.
+        const unpairedReason = yield* loadFrom(
+          JSON.stringify({
+            ...base,
+            settings: { defaultThreadEnvMode: { value: "local", locked: true } },
+          }),
+        ).pipe(
+          Effect.flip,
+          Effect.map((error) => error.reason),
+        );
+        assert.include(unpairedReason, 'lock "worktreeIsolation" too');
+
+        // Conflicting locks: worktreeIsolation "required" with defaultThreadEnvMode "local".
+        const conflictReason = yield* loadFrom(
+          JSON.stringify({
+            ...base,
+            settings: {
+              worktreeIsolation: { value: "required", locked: true },
+              defaultThreadEnvMode: { value: "local", locked: true },
+            },
+          }),
+        ).pipe(
+          Effect.flip,
+          Effect.map((error) => error.reason),
+        );
+        assert.include(conflictReason, '"defaultThreadEnvMode" cannot be "local"');
+        assert.include(conflictReason, '"worktreeIsolation" is locked to "required"');
+
+        // Locking worktreeIsolation to "required" is valid and overrides per-project overrides.
+        const policy = yield* loadFrom(
+          JSON.stringify({
+            ...base,
+            settings: {
+              worktreeIsolation: { value: "required", locked: true },
+            },
+          }),
+        );
+        assert.deepEqual(policy.summary?.lockedSettings, ["worktreeIsolation"]);
+
+        const projectId = ProjectId.make("project:managed-worktree");
+        const userSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          worktreeIsolation: "optional" as const,
+          projectSettingsOverrides: {
+            [projectId]: { worktreeIsolation: "optional" as const },
+          },
+        };
+        const locked = policy.settings.applyLocks(userSettings);
+        assert.equal(locked.worktreeIsolation, "required");
+        assert.equal(locked.projectSettingsOverrides[projectId]?.worktreeIsolation, "required");
+
+        const refusedTop = policy.settings.vetWrite(
+          userSettings,
+          { ...userSettings, worktreeIsolation: "optional" },
+          { worktreeIsolation: "optional" },
+        );
+        assert.equal(refusedTop._tag, "Locked");
+
+        const refusedProject = policy.settings.vetWrite(
+          userSettings,
+          {
+            ...userSettings,
+            projectSettingsOverrides: {
+              [projectId]: { worktreeIsolation: "default" },
+            },
+          },
+          {
+            projectSettingsOverrides: {
+              [projectId]: { worktreeIsolation: "default" },
+            },
+          },
+        );
+        assert.equal(refusedProject._tag, "Locked");
       }),
   );
 });

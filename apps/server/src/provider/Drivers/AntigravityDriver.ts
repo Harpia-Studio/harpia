@@ -1,5 +1,9 @@
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
-import { prependPathDir, stripInheritedAgentCliEnv } from "@harpia/provider-core/server/mcpSession";
+import {
+  AGENT_SESSION_ENV,
+  prependPathDir,
+  stripInheritedAgentCliEnv,
+} from "@harpia/provider-core/server/mcpSession";
 import {
   ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
   ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
@@ -885,7 +889,10 @@ export const AntigravityDriver: ProviderDriver<
         includeSessionSettings,
         ...runtimeInput
       } = input;
-      const cleanBaseEnvironment = stripInheritedAgentCliEnv(processEnvironment);
+      const cleanBaseEnvironment = {
+        ...stripInheritedAgentCliEnv(processEnvironment),
+        [AGENT_SESSION_ENV]: "1",
+      };
       const mergedEnvironment =
         threadEnvironment === undefined
           ? cleanBaseEnvironment

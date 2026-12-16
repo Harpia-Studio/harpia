@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   AGENT_CLI_ENDPOINT_ENV,
   AGENT_CLI_TOKEN_ENV,
+  AGENT_SESSION_ENV,
   ensureAgentCliShimDir,
   stripInheritedAgentCliEnv,
   withAgentCliEnvironment,
@@ -35,12 +36,14 @@ describe("device CLI environment", () => {
 });
 
 describe("agent CLI environment and shim", () => {
-  it("strips inherited HARPIA_AGENT_*, T3_ACP_MCP_*, and HARPIA_THREAD_ID keys case-insensitively", () => {
+  it("strips inherited HARPIA_AGENT_*, HARPIA_AGENT_SESSION, T3_ACP_MCP_*, and HARPIA_THREAD_ID keys case-insensitively", () => {
     const stripped = stripInheritedAgentCliEnv({
       PATH: "/usr/bin",
       KEEP_ME: "1",
       HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:1111/mcp",
       harpia_agent_token: "Bearer parent-cli",
+      [AGENT_SESSION_ENV]: "1",
+      harpia_agent_session: "1",
       T3_ACP_MCP_AUTHORIZATION: "Bearer parent-acp",
       t3_acp_mcp_endpoint: "http://127.0.0.1:1111/mcp",
       HARPIA_THREAD_ID: "parent-thread",
@@ -56,6 +59,7 @@ describe("agent CLI environment and shim", () => {
       {
         PATH: "/usr/bin",
         HARPIA_AGENT_TOKEN: "Bearer stale-parent",
+        [AGENT_SESSION_ENV]: "1",
         T3_ACP_MCP_AUTHORIZATION: "Bearer stale-acp",
         HARPIA_THREAD_ID: "stale-thread",
       },
@@ -80,6 +84,7 @@ describe("agent CLI environment and shim", () => {
       {
         PATH: "/usr/bin",
         HARPIA_AGENT_TOKEN: "Bearer stale-parent",
+        [AGENT_SESSION_ENV]: "1",
         T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1111/mcp",
         HARPIA_THREAD_ID: "stale-thread",
       },

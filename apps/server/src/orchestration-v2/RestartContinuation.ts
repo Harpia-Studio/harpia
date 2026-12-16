@@ -375,6 +375,11 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
               threadId: input.threadId,
               sourceRunId: input.sourceRunId,
             }),
+          OrchestratorWorktreeRequiredError: () =>
+            Effect.logInfo("orchestration-v2.restart-continuation.worktree-required", {
+              threadId: input.threadId,
+              sourceRunId: input.sourceRunId,
+            }),
         }),
       );
   },

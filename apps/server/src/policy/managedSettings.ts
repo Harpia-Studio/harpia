@@ -43,11 +43,12 @@ const DERIVED_FROM: ReadonlyMap<string, string> = new Map([
 
 /**
  * Settings another one overrides when it is set: `worktreeCleanup`, also per project, wins over
- * the worktree rules in `storageCleanup`. A lock on the first alone would look enforced without
- * being, so the second must be locked too.
+ * the worktree rules in `storageCleanup`, and `worktreeIsolation` wins over `defaultThreadEnvMode`.
+ * A lock on the first alone would look enforced without being, so the second must be locked too.
  */
 const OVERRIDDEN_BY: ReadonlyArray<readonly [overridden: string, by: string]> = [
   ["storageCleanup.worktree", "worktreeCleanup"],
+  ["defaultThreadEnvMode", "worktreeIsolation"],
 ];
 
 type Segments = ReadonlyArray<string>;
@@ -404,6 +405,18 @@ export function makeManagedSettings(
     return {
       _tag: "Invalid",
       reason: `"defaultRuntimeMode" is above "limits.maxRuntimeMode"`,
+    };
+  }
+  if (
+    locks.some((entry) => entry.path === "worktreeIsolation") &&
+    decoded.value.worktreeIsolation === "required" &&
+    all.some((entry) => entry.path === "defaultThreadEnvMode") &&
+    decoded.value.defaultThreadEnvMode === "local"
+  ) {
+    return {
+      _tag: "Invalid",
+      reason:
+        '"defaultThreadEnvMode" cannot be "local" while "worktreeIsolation" is locked to "required"',
     };
   }
 

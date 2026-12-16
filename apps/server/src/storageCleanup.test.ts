@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -28,6 +29,8 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
+import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -3113,7 +3116,7 @@ describe("storage cleanup reports and local file policies", () => {
     ["unchanged", "removed", "No commits beyond the project branch"],
     ["unmerged", "kept", "Has commits beyond the project branch"],
     ["detached", "kept", "Project branch is unavailable"],
-    ["merged-only", "kept", "No remote is configured for merged-worktree cleanup"],
+    ["merged-only", "kept", "Not merged"],
   ] as const)("cleans archived local-only worktrees: %s", ([state, outcome, reason]) =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -3593,6 +3596,363 @@ describe("settled worktree rechecks", () => {
             "Thread activity or shared worktree changed since check",
           );
           expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+        }),
+      ),
+  );
+});
+
+describe("local-merge cleanup, safe merged-branch deletion, and reactive triggers", () => {
+  const localMergeSettings: StorageCleanupSettings = {
+    ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+    worktreeAfterDays: null,
+    worktreeSettledAfterDays: null,
+    worktreeOnMerge: true,
+    worktreeOnDelete: false,
+    worktreeUnchanged: false,
+  };
+
+  const recordCreatedFromSha = <E>(
+    command: (cwd: string, args: string[]) => Effect.Effect<{ readonly stdout: string }, E>,
+    repo: string,
+    branch: string,
+    sha: string,
+  ) => command(repo, ["config", `branch.${branch}.t3-created-from-sha`, sha]);
+
+  const branchExists = (git: GitVcsDriver.GitVcsDriver["Service"], repo: string, branch: string) =>
+    git
+      .execute({
+        operation: "cleanup-test.branchExists",
+        cwd: repo,
+        args: ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`],
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.map((result) => result.exitCode === 0));
+
+  it.effect(
+    "removes a remote-less locally merged worktree and deletes its local branch on a settled thread",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const { service, fs, repo, worktree, command, setThreads } =
+            yield* cleanupFixture(localMergeSettings);
+          const baseSha = (yield* command(repo, ["rev-parse", "HEAD"])).stdout.trim();
+          yield* recordCreatedFromSha(command, repo, "feature", baseSha);
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "local merge work\n");
+          yield* command(worktree, ["commit", "-am", "local merge work"]);
+          yield* command(repo, ["merge", "--no-ff", "-m", "merge feature", "feature"]);
+          setThreads([
+            shell({
+              branch: "feature",
+              worktreePath: worktree,
+              status: "completed",
+              settledAt: at(-DAY_MS),
+            }),
+          ]);
+
+          const report = yield* service.runNow;
+          expect(report.entries[0]).toMatchObject({
+            outcome: "removed",
+            reason: "Merged into default branch",
+          });
+          expect(yield* fs.exists(worktree)).toBe(false);
+          expect(yield* branchExists(git, repo, "feature")).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect(
+    "removes a locally squash-merged worktree and deletes its local branch with proven force on a settled thread",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const { service, fs, repo, worktree, command, setThreads } =
+            yield* cleanupFixture(localMergeSettings);
+          const baseSha = (yield* command(repo, ["rev-parse", "HEAD"])).stdout.trim();
+          yield* recordCreatedFromSha(command, repo, "feature", baseSha);
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "squash step 1\n");
+          yield* command(worktree, ["commit", "-am", "squash step 1"]);
+          yield* fs.writeFileString(`${worktree}/extra.txt`, "squash step 2\n");
+          yield* command(worktree, ["add", "extra.txt"]);
+          yield* command(worktree, ["commit", "-m", "squash step 2"]);
+          yield* command(repo, ["merge", "--squash", "feature"]);
+          yield* command(repo, ["commit", "-m", "squash feature into main"]);
+          setThreads([
+            shell({
+              branch: "feature",
+              worktreePath: worktree,
+              status: "completed",
+              settledAt: at(-DAY_MS),
+            }),
+          ]);
+
+          const report = yield* service.runNow;
+          expect(report.entries[0]).toMatchObject({
+            outcome: "removed",
+            reason: "Merged into default branch",
+          });
+          expect(yield* fs.exists(worktree)).toBe(false);
+          expect(yield* branchExists(git, repo, "feature")).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect(
+    "detects local merge into refs/heads/<default> even when a remote exists and is behind",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const { service, fs, repo, worktree, command, setThreads } =
+            yield* cleanupFixture(localMergeSettings);
+          const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+          yield* command(remote, ["init", "--bare", "-b", "main"]);
+          yield* command(repo, ["remote", "add", "origin", remote]);
+          yield* command(repo, ["push", "origin", "main"]);
+          const baseSha = (yield* command(repo, ["rev-parse", "HEAD"])).stdout.trim();
+          yield* recordCreatedFromSha(command, repo, "feature", baseSha);
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "local only merge\n");
+          yield* command(worktree, ["commit", "-am", "local only merge"]);
+          yield* command(repo, ["merge", "--no-ff", "-m", "merge locally", "feature"]);
+          setThreads([
+            shell({
+              branch: "feature",
+              worktreePath: worktree,
+              status: "completed",
+              settledAt: at(-DAY_MS),
+            }),
+          ]);
+
+          const report = yield* service.runNow;
+          expect(report.entries[0]).toMatchObject({
+            outcome: "removed",
+            reason: "Merged into default branch",
+          });
+          expect(yield* fs.exists(worktree)).toBe(false);
+          expect(yield* branchExists(git, repo, "feature")).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect(
+    "detects local merge into refs/heads/<default> when configured remote is unreachable, but still fails unmerged branches",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const { service, fs, repo, worktree, command, setThreads } =
+            yield* cleanupFixture(localMergeSettings);
+          const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-offline-remote-" });
+          yield* command(remote, ["init", "--bare", "-b", "main"]);
+          yield* command(repo, ["remote", "add", "origin", remote]);
+          yield* command(repo, ["push", "origin", "main"]);
+          yield* command(repo, ["remote", "set-head", "origin", "main"]);
+          const baseSha = (yield* command(repo, ["rev-parse", "HEAD"])).stdout.trim();
+          yield* recordCreatedFromSha(command, repo, "feature", baseSha);
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "offline local merge\n");
+          yield* command(worktree, ["commit", "-am", "offline local merge"]);
+          yield* fs.remove(remote, { recursive: true });
+          setThreads([
+            shell({
+              branch: "feature",
+              worktreePath: worktree,
+              status: "completed",
+              settledAt: at(-DAY_MS),
+            }),
+          ]);
+
+          const unmergedReport = yield* service.runNow;
+          expect(unmergedReport.entries[0]?.outcome).toBe("failed");
+          expect(yield* fs.exists(worktree)).toBe(true);
+
+          yield* command(repo, ["merge", "--no-ff", "-m", "merge offline", "feature"]);
+          const mergedReport = yield* service.runNow;
+          expect(mergedReport.entries[0]).toMatchObject({
+            outcome: "removed",
+            reason: "Merged into default branch",
+          });
+          expect(yield* fs.exists(worktree)).toBe(false);
+          expect(yield* branchExists(git, repo, "feature")).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect("retains the local branch when an unsettled active thread's worktree is removed", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const { service, fs, repo, worktree, command, setThreads } =
+          yield* cleanupFixture(localMergeSettings);
+        const baseSha = (yield* command(repo, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* recordCreatedFromSha(command, repo, "feature", baseSha);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "merged unsettled\n");
+        yield* command(worktree, ["commit", "-am", "merged unsettled"]);
+        yield* command(repo, ["merge", "--no-ff", "-m", "merge feature", "feature"]);
+        setThreads([
+          shell({
+            branch: "feature",
+            worktreePath: worktree,
+            status: "completed",
+            settledAt: null,
+            settledOverride: null,
+            archivedAt: null,
+          }),
+        ]);
+
+        const report = yield* service.runNow;
+        expect(report.entries[0]).toMatchObject({
+          outcome: "removed",
+          reason: "Merged into default branch",
+        });
+        expect(yield* fs.exists(worktree)).toBe(false);
+        expect(yield* branchExists(git, repo, "feature")).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    "zero-commit",
+    "missing-created-from-sha",
+    "unmerged-empty-commit",
+    "dirty-worktree",
+    "unmerged-commit",
+    "active-run",
+  ] as const)("negative control keeps worktree and branch: %s", (scenario) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const { service, fs, repo, worktree, command, setThreads } =
+          yield* cleanupFixture(localMergeSettings);
+        const baseSha = (yield* command(repo, ["rev-parse", "HEAD"])).stdout.trim();
+        if (scenario !== "missing-created-from-sha") {
+          yield* recordCreatedFromSha(command, repo, "feature", baseSha);
+        }
+        if (scenario === "missing-created-from-sha") {
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "legacy merged work\n");
+          yield* command(worktree, ["commit", "-am", "legacy merged work"]);
+          yield* command(repo, ["merge", "--no-ff", "-m", "merge legacy", "feature"]);
+        } else if (scenario === "unmerged-empty-commit") {
+          yield* fs.writeFileString(`${repo}/other.txt`, "main moved\n");
+          yield* command(repo, ["add", "other.txt"]);
+          yield* command(repo, ["commit", "-m", "advance main"]);
+          yield* command(worktree, ["commit", "--allow-empty", "-m", "empty wip"]);
+        } else if (scenario === "dirty-worktree") {
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "merged then edited\n");
+          yield* command(worktree, ["commit", "-am", "merged commit"]);
+          yield* command(repo, ["merge", "--no-ff", "-m", "merge feature", "feature"]);
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "uncommitted local edit\n");
+        } else if (scenario === "unmerged-commit") {
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "unmerged work\n");
+          yield* command(worktree, ["commit", "-am", "unmerged work"]);
+        } else if (scenario === "active-run") {
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "running merge\n");
+          yield* command(worktree, ["commit", "-am", "running merge"]);
+          yield* command(repo, ["merge", "--no-ff", "-m", "merge feature", "feature"]);
+        }
+        setThreads([
+          shell({
+            branch: "feature",
+            worktreePath: worktree,
+            status: scenario === "active-run" ? "running" : "completed",
+            activeRunId: scenario === "active-run" ? RunId.make("run-active") : null,
+            settledAt: scenario === "active-run" ? null : at(-DAY_MS),
+          }),
+        ]);
+
+        const report = yield* service.runNow;
+        expect(report.entries[0]?.outcome).toBe("kept");
+        expect(yield* fs.exists(worktree)).toBe(true);
+        expect(yield* branchExists(git, repo, "feature")).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect(
+    "coalesces requestSweep and reacts to pull request merges, VCS branch changes, and terminal run events",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const mergeHub = yield* PubSub.unbounded<PullRequestService.PullRequestMergeEvent>();
+          const branchHub = yield* PubSub.unbounded<{
+            readonly cwd: string;
+            readonly refName: string | null;
+          }>();
+          const domainHub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+          const fixture = yield* cleanupFixture(localMergeSettings).pipe(
+            Effect.provideService(PullRequestService.PullRequestService, {
+              subscribeMerges: Effect.succeed(Stream.fromPubSub(mergeHub)),
+            } as unknown as PullRequestService.PullRequestService["Service"]),
+            Effect.provideService(VcsStatusBroadcaster.VcsStatusBroadcaster, {
+              streamBranchChanges: Stream.fromPubSub(branchHub),
+            } as unknown as VcsStatusBroadcaster.VcsStatusBroadcaster["Service"]),
+          );
+          yield* fixture.activate(Stream.fromPubSub(domainHub));
+          yield* fixture.service.reports.pipe(
+            Stream.filter((report) => report !== null),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+          yield* fixture.service.drain;
+
+          const waitForSweepAfter = (trigger: Effect.Effect<void>) =>
+            Effect.gen(function* () {
+              const before = fixture.snapshotReads();
+              yield* trigger;
+              yield* fixture.service.reports.pipe(
+                Stream.filter(() => fixture.snapshotReads() > before),
+                Stream.take(1),
+                Stream.runDrain,
+              );
+              yield* fixture.service.drain;
+              return fixture.snapshotReads() - before;
+            });
+
+          const prMergeReads = yield* waitForSweepAfter(
+            PubSub.publish(mergeHub, {
+              projectId: ProjectId.make("project-1"),
+              repository: "owner/repo",
+              number: 42,
+              mergedAt: "2026-06-10T12:00:00.000Z",
+            }).pipe(Effect.asVoid),
+          );
+          expect(prMergeReads).toBeGreaterThanOrEqual(1);
+
+          const branchReads = yield* waitForSweepAfter(
+            PubSub.publish(branchHub, { cwd: fixture.repo, refName: "main" }).pipe(Effect.asVoid),
+          );
+          expect(branchReads).toBeGreaterThanOrEqual(1);
+
+          const runReads = yield* waitForSweepAfter(
+            PubSub.publish(domainHub, {
+              id: EventId.make("event:run-completed"),
+              type: "run.updated",
+              threadId: ThreadId.make("thread-1"),
+              occurredAt: at(0),
+              payload: {
+                id: RunId.make("run-1"),
+                threadId: ThreadId.make("thread-1"),
+                status: "completed",
+                createdAt: at(-1_000),
+                updatedAt: at(0),
+              },
+            } as unknown as OrchestrationV2DomainEvent).pipe(Effect.asVoid),
+          );
+          expect(runReads).toBeGreaterThanOrEqual(1);
+
+          // Direct requestSweep calls coalesce cleanly without failing.
+          const beforeDirect = fixture.snapshotReads();
+          yield* fixture.service.requestSweep;
+          yield* fixture.service.requestSweep;
+          yield* fixture.service.drain;
+          expect(fixture.snapshotReads()).toBeGreaterThan(beforeDirect);
         }),
       ),
   );

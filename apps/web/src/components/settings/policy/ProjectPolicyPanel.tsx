@@ -4,6 +4,7 @@ import type {
   PolicyActionKind,
   PolicyApprovalId,
   PolicyDecision,
+  PolicyGuardHookKind,
   PolicyRule,
   PolicyScope,
 } from "@harpia/contracts";
@@ -66,6 +67,8 @@ const DEFAULT_RULE_DRAFT: RuleDraft = {
   enabled: true,
 };
 
+const GUARD_HOOK_KINDS: readonly PolicyGuardHookKind[] = ["pre-push", "pre-commit", "post-merge"];
+
 function ProjectGuardHookRow({
   environmentId,
   projectTitle,
@@ -101,31 +104,47 @@ function ProjectGuardHookRow({
       if (result._tag === "Success") {
         toastManager.add({
           type: "success",
-          title: gt`Policy guard hook installed`,
+          title: gt`Policy guard hooks installed`,
           description: workspaceRoot,
         });
       } else {
         toastManager.add({
           type: "error",
-          title: gt`Unable to install guard hook`,
+          title: gt`Unable to install guard hooks`,
           description: formatEnvironmentQueryError(result.cause),
         });
       }
     });
   };
 
+  const hookEntries = status?.hooks
+    ? GUARD_HOOK_KINDS.map((kind) => ({ kind, entry: status.hooks![kind] }))
+    : null;
+  const hasAnyManaged =
+    hookEntries !== null
+      ? hookEntries.some(({ entry }) => entry.managedByT3)
+      : (status?.managedByT3 ?? false);
+  const hasAnyCustom =
+    hookEntries !== null
+      ? hookEntries.some(({ entry }) => entry.installed && !entry.managedByT3)
+      : Boolean(status?.installed && !status.managedByT3);
+  const allUpToDate =
+    hookEntries !== null
+      ? hookEntries.every(({ entry }) => entry.managedByT3 && entry.upToDate)
+      : Boolean(status?.managedByT3 && status.upToDate);
+
   let statusLabel = gt`Checking...`;
   let statusVariant: "secondary" | "success" | "warning" = "secondary";
   if (status) {
     if (!status.isGitRepo) {
       statusLabel = gt`Not a Git repo`;
-    } else if (status.managedByT3 && status.upToDate) {
-      statusLabel = gt`Active (T3 pre-push)`;
+    } else if (allUpToDate) {
+      statusLabel = gt`Active`;
       statusVariant = "success";
-    } else if (status.managedByT3) {
+    } else if (hasAnyManaged) {
       statusLabel = gt`Update available`;
       statusVariant = "warning";
-    } else if (status.installed) {
+    } else if (hasAnyCustom) {
       statusLabel = gt`Custom hook present`;
       statusVariant = "warning";
     } else {
@@ -139,27 +158,52 @@ function ProjectGuardHookRow({
       description={workspaceRoot}
       control={
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={statusVariant}>{statusLabel}</Badge>
+          {hookEntries && status?.isGitRepo ? (
+            hookEntries.map(({ kind, entry }) => {
+              const variant: "secondary" | "success" | "warning" =
+                entry.managedByT3 && entry.upToDate
+                  ? "success"
+                  : entry.managedByT3 || entry.installed
+                    ? "warning"
+                    : "secondary";
+              const detail =
+                entry.managedByT3 && entry.upToDate
+                  ? gt`active`
+                  : entry.managedByT3
+                    ? gt`update`
+                    : entry.installed
+                      ? gt`custom`
+                      : gt`off`;
+              return (
+                <Badge key={kind} variant={variant}>
+                  {`${kind}: ${detail}`}
+                </Badge>
+              );
+            })
+          ) : (
+            <Badge variant={statusVariant}>{statusLabel}</Badge>
+          )}
           {status?.isGitRepo ? (
-            status.installed && !status.managedByT3 ? (
+            <>
               <Button
                 size="xs"
                 variant="outline"
-                disabled={!canEdit || installing}
-                onClick={() => handleInstall(true)}
-              >
-                <T>Replace hook</T>
-              </Button>
-            ) : (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!canEdit || installing || (status.managedByT3 && status.upToDate)}
+                disabled={!canEdit || installing || allUpToDate}
                 onClick={() => handleInstall(false)}
               >
-                {status.managedByT3 ? <T>Update hook</T> : <T>Install hook</T>}
+                {hasAnyManaged ? <T>Update hooks</T> : <T>Install hooks</T>}
               </Button>
-            )
+              {hasAnyCustom ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canEdit || installing}
+                  onClick={() => handleInstall(true)}
+                >
+                  <T>Replace hooks</T>
+                </Button>
+              ) : null}
+            </>
           ) : null}
         </div>
       }
@@ -440,7 +484,7 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
       <SettingsSection
         {...searchableSetting("policy-guardrails")}
         title={gt`Project policy & guardrails`}
-        description={gt`Enforce action rules, Peer Guard checks, approval gates, and Git pre-push hooks across agents.`}
+        description={gt`Enforce action rules, Peer Guard checks, approval gates, and Git guard hooks across agents.`}
         titleAction={
           <div className="flex items-center gap-2">
             {snapshot?.integrity ? (
@@ -691,8 +735,8 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
 
       <SettingsSection
         {...searchableSetting("policy-hooks")}
-        title={gt`Git pre-push guard hooks`}
-        description={gt`Install a T3-managed pre-push hook to block force pushes and direct pushes to main or master unless T3_ALLOW_PROTECTED_PUSH=1 is set.`}
+        title={gt`Git guard hooks`}
+        description={gt`Install Harpia-managed pre-push, pre-commit, and post-merge hooks to block unsafe pushes and primary-checkout agent commits, and sweep merged worktrees.`}
       >
         {projects.length > 0 ? (
           projects.map((project) => (
@@ -707,7 +751,7 @@ export function ProjectPolicyPanel({ environmentId }: { readonly environmentId: 
         ) : (
           <SettingsRow
             title={gt`No projects registered`}
-            description={gt`Add a Git project in this environment to install a pre-push guard hook.`}
+            description={gt`Add a Git project in this environment to install policy guard hooks.`}
           />
         )}
       </SettingsSection>

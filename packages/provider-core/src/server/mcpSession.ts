@@ -15,6 +15,7 @@ import type * as Effect from "effect/Effect";
 const AGENT_CLI_ENV_PREFIX = "HARPIA_AGENT_";
 export const AGENT_CLI_ENDPOINT_ENV = "HARPIA_AGENT_ENDPOINT";
 export const AGENT_CLI_TOKEN_ENV = "HARPIA_AGENT_TOKEN";
+export const AGENT_SESSION_ENV = "HARPIA_AGENT_SESSION";
 
 /**
  * Sent by MCP clients that cannot defer tools themselves. `"deferred"` lists a core set plus
@@ -116,6 +117,7 @@ function isInheritedAgentCliEnvKey(key: string): boolean {
   const normalized = key.toUpperCase();
   return (
     normalized.startsWith(AGENT_CLI_ENV_PREFIX) ||
+    normalized === AGENT_SESSION_ENV ||
     normalized.startsWith("T3_ACP_MCP_") ||
     normalized === "HARPIA_THREAD_ID"
   );

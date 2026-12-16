@@ -371,7 +371,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       <InlineControl
         icon={<WorkspaceIcon worktree={worktree} />}
         label={worktree ? m(msg("New worktree")) : m(msg("Current checkout"))}
-        {...(context.canWorktree
+        {...(context.canWorktree && !context.worktreeRequired
           ? {
               onPress: () => updateNewChat({ workspaceMode: worktree ? "local" : "worktree" }),
             }

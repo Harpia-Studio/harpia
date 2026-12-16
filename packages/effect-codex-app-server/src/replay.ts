@@ -286,7 +286,8 @@ function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<s
       ([key]) =>
         key !== "mcp_servers" &&
         !key.startsWith("mcp_servers.") &&
-        key !== "shell_environment_policy.set.HARPIA_THREAD_ID",
+        key !== "shell_environment_policy.set.HARPIA_THREAD_ID" &&
+        key !== "shell_environment_policy.set.HARPIA_AGENT_SESSION",
     ),
   );
   for (const key of ignoredConfigKeys) delete owned[key];

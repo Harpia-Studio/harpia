@@ -4,12 +4,13 @@ import {
   type EnvironmentMachineKind,
   type VcsRef,
   type ProjectId,
+  type WorktreeIsolation,
   type WorktreeSubmodules,
 } from "@harpia/contracts";
 import { thrownErrorMessage } from "@harpia/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@harpia/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import { refSearchMatches, sanitizeNewRefName } from "@harpia/shared/git";
 import { workspaceRelativeFilePath } from "@harpia/shared/path";
 import { toSortableTimestamp } from "@harpia/client-runtime/state/thread-sort";
@@ -125,6 +126,12 @@ export function resolveContextStripLabelsCompact(input: {
 export function resolveEnvModeLabel(mode: EnvMode, resolve: MessageResolver = m): string {
   return mode === "worktree" ? resolve(msg("New worktree")) : resolve(msg("Current checkout"));
 }
+
+export const WORKTREE_ISOLATION_LABELS: Record<WorktreeIsolation, string | Msg> = {
+  optional: msg({ context: "worktree isolation policy" })`Optional`,
+  default: msg({ context: "worktree isolation policy" })`Default to worktree`,
+  required: msg({ context: "worktree isolation policy" })`Required`,
+};
 
 export const WORKTREE_SUBMODULES_LABELS: Record<WorktreeSubmodules, string> = {
   recursive: msg("Recursive"),

@@ -31,6 +31,7 @@ const PREVIOUS_WORKTREE_SELECT_VALUE = "previous-worktree";
 interface BranchToolbarEnvModeSelectorProps {
   forceNewWorktree?: boolean;
   envLocked: boolean;
+  envModeLockReason?: string | null;
   effectiveEnvMode: EnvMode;
   activeWorktreePath: string | null;
   onEnvModeChange: (mode: EnvMode) => void;
@@ -42,6 +43,7 @@ interface BranchToolbarEnvModeSelectorProps {
 export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSelector({
   forceNewWorktree = false,
   envLocked,
+  envModeLockReason = null,
   effectiveEnvMode,
   activeWorktreePath,
   onEnvModeChange,
@@ -109,7 +111,8 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         label={
           forceNewWorktree
             ? gt`Each model starts in its own worktree.`
-            : (activeWorktreePath ??
+            : (envModeLockReason ??
+              activeWorktreePath ??
               resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m))
         }
       />
@@ -182,7 +185,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
               </span>
             </SelectItem>
           ) : null}
-          <SelectItem value="local">
+          <SelectItem value="local" disabled={envModeLockReason !== null}>
             <span className="inline-flex items-center gap-1.5">
               <FolderIcon className="size-3" />
               {resolveEnvModeLabel("local", m)}

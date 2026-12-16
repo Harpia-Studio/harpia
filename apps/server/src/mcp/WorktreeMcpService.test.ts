@@ -4,10 +4,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
+  GitCommandError,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type Project,
   ProjectId,
   ProviderInstanceId,
+  ProviderSessionId,
   ThreadId,
   WorktreeMcpHandoffInput,
 } from "@harpia/contracts";
@@ -27,10 +30,12 @@ import {
   OrchestratorDispatchError,
   OrchestratorProjectionError,
 } from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -97,6 +102,9 @@ interface HarnessOptions {
   readonly git?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
   readonly taskFolders?: Partial<TaskFolders.TaskFolders["Service"]>;
   readonly workspaceFolders?: Partial<WorkspaceFolders.WorkspaceFolders["Service"]>;
+  readonly providerSessions?: Partial<ProviderSessionManager.ProviderSessionManagerV2["Service"]>;
+  readonly terminalManager?: Partial<TerminalManager.TerminalManager["Service"]>;
+  readonly siblingThreads?: ReadonlyArray<Partial<OrchestrationV2ThreadShell>>;
   readonly thread?: ThreadFixture | null;
   readonly threadReadError?: "projection" | "dispatch";
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
@@ -259,6 +267,44 @@ const makeHarness = (options: HarnessOptions = {}) => {
   );
   const refreshStatus = vi.fn((_: string) => Effect.die("refreshStatus stub"));
   const refreshAfterCheckout = vi.fn((_: string) => Effect.void);
+  const preflightLand = vi.fn((input: GitWorkflowService.GitWorkflowPreflightLandInput) =>
+    Effect.gen(function* () {
+      if (input.beforeCheckout !== undefined) {
+        yield* input.beforeCheckout;
+      }
+      return {
+        repositoryRoot: input.repositoryRoot,
+        worktreePath: input.worktreePath,
+        sourceBranch: input.sourceBranch,
+        targetBranch: input.targetBranch ?? "main",
+        strategy: input.strategy,
+        canMerge: true,
+        preMergeHeadSha: "sha-pre-merge",
+        sourceHeadSha: "sha-source",
+      } satisfies GitWorkflowService.GitWorkflowPreflightLandResult;
+    }),
+  );
+  const landBranch = vi.fn((input: GitWorkflowService.GitWorkflowLandBranchInput) =>
+    Effect.gen(function* () {
+      if (input.beforeCheckout !== undefined) {
+        yield* input.beforeCheckout;
+      }
+      return {
+        repositoryRoot: input.repositoryRoot,
+        worktreePath: input.worktreePath,
+        sourceBranch: input.sourceBranch,
+        targetBranch: input.targetBranch ?? "main",
+        strategy: input.strategy,
+        preMergeHeadSha: "sha-pre-merge",
+        mergedHeadSha: "sha-merged",
+        sourceHeadSha: "sha-source",
+        integratedByAncestor: input.strategy !== "squash",
+        integratedBySquash: input.strategy === "squash",
+      } satisfies GitWorkflowService.GitWorkflowLandBranchResult;
+    }),
+  );
+  const rollbackLand = vi.fn((_: GitWorkflowService.GitWorkflowRollbackLandInput) => Effect.void);
+  const closeOnSettle = vi.fn((_: { readonly threadId: string }) => Effect.void);
   const runForThread = vi.fn((input: { readonly worktreePath: string }) => {
     switch (options.setupScript ?? "started") {
       case "no-script":
@@ -295,12 +341,15 @@ const makeHarness = (options: HarnessOptions = {}) => {
             Effect.succeed({
               schemaVersion: 1,
               snapshotSequence: 0,
-              threads: [],
+              threads: (options.siblingThreads ?? []) as ReadonlyArray<OrchestrationV2ThreadShell>,
               archivedThreads: [],
             }),
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         Layer.mock(ProjectService.ProjectService)({
           getById,
+          snapshot: Effect.succeed({
+            projects: [project],
+          }) as never,
         } satisfies Partial<ProjectService.ProjectService["Service"]>),
         ServerSettings.layerTest({
           newWorktreesStartFromOrigin: options.newWorktreesStartFromOrigin ?? false,
@@ -315,6 +364,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
               }),
         }),
         Layer.mock(GitWorkflowService.GitWorkflowService)({
+          repositoryRoot: (cwd) => Effect.succeed(cwd),
+          currentBranch: () =>
+            Effect.succeed(
+              options.currentBranch === undefined ? "feature/work" : options.currentBranch,
+            ),
           listRefs,
           listLocalBranchNames,
           localStatus,
@@ -322,6 +376,9 @@ const makeHarness = (options: HarnessOptions = {}) => {
           createWorktree,
           removeWorktree,
           deleteLocalBranch,
+          preflightLand,
+          landBranch,
+          rollbackLand,
           ...options.git,
         } satisfies Partial<GitWorkflowService.GitWorkflowService["Service"]>),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
@@ -330,11 +387,21 @@ const makeHarness = (options: HarnessOptions = {}) => {
         Layer.mock(TaskFolders.TaskFolders)({
           plan: () => Effect.succeed(null),
           find: () => Effect.succeed(null),
+          worktreeThreadIds: () => Effect.succeed([]),
           ...options.taskFolders,
         }),
         ...(options.workspaceFolders === undefined
           ? []
           : [Layer.mock(WorkspaceFolders.WorkspaceFolders)(options.workspaceFolders)]),
+        ...(options.providerSessions === undefined
+          ? []
+          : [
+              Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)(options.providerSessions),
+            ]),
+        Layer.mock(TerminalManager.TerminalManager)({
+          closeOnSettle,
+          ...options.terminalManager,
+        }),
         Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
           refreshStatus,
           refreshAfterCheckout,
@@ -370,6 +437,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
     deleteLocalBranch,
     localStatus,
     runForThread,
+    refreshStatus,
+    preflightLand,
+    landBranch,
+    rollbackLand,
+    closeOnSettle,
   };
 };
 
@@ -863,4 +935,534 @@ describe("harpia_worktree_add_repo and harpia_worktree_remove_repo", () => {
       expect(harness.removeWorktree).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(harness.layer));
   });
+});
+
+const runLand = (
+  harness: ReturnType<typeof makeHarness>,
+  input: Parameters<WorktreeMcpService.WorktreeMcpService["Service"]["land"]>[1] = {},
+) =>
+  Effect.gen(function* () {
+    const service = yield* WorktreeMcpService.WorktreeMcpService;
+    return yield* service.land(harness.scope, input);
+  }).pipe(Effect.provide(harness.layer));
+
+describe("harpia_worktree_land", () => {
+  it.effect("lands merge and ff-only strategies with force: false branch deletion", () =>
+    Effect.gen(function* () {
+      for (const strategy of ["merge", "ff-only"] as const) {
+        const harness = makeHarness({
+          thread: { branch: "feat/land-me", worktreePath: "/worktrees/project/feat-land-me" },
+          currentBranch: "feat/land-me",
+          setupScript: "no-script",
+        });
+        const result = yield* runLand(harness, { strategy });
+        expect(result).toMatchObject({
+          landed: true,
+          branch: "feat/land-me",
+          targetBranch: "main",
+          strategy,
+          mergedCommitSha: "sha-merged",
+          worktreeRemoved: true,
+          branchDeleted: true,
+        });
+        expect(harness.runForThread).toHaveBeenCalledWith(
+          expect.objectContaining({
+            threadId,
+            worktreePath: "/worktrees/project/feat-land-me",
+            trigger: "settle",
+          }),
+        );
+        expect(harness.closeOnSettle).toHaveBeenCalledWith({ threadId });
+        expect(harness.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "thread.worktree.landed",
+            threadId,
+            expectedWorktreePath: "/worktrees/project/feat-land-me",
+            targetBranch: "main",
+            clearWorktree: false,
+          }),
+        );
+        expect(harness.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "thread.metadata.update",
+            threadId,
+            expectedWorktreePath: "/worktrees/project/feat-land-me",
+            worktreePath: null,
+            branch: "main",
+          }),
+        );
+        expect(harness.removeWorktree).toHaveBeenCalledWith({
+          cwd: workspaceRoot,
+          path: "/worktrees/project/feat-land-me",
+          force: false,
+        });
+        expect(harness.deleteLocalBranch).toHaveBeenCalledWith({
+          cwd: workspaceRoot,
+          refName: "feat/land-me",
+          force: false,
+        });
+      }
+    }),
+  );
+
+  it.effect(
+    "deletes squash-merged local branch with force: true only after integration proof",
+    () =>
+      Effect.gen(function* () {
+        const harness = makeHarness({
+          thread: { branch: "feat/squash", worktreePath: "/worktrees/project/feat-squash" },
+          currentBranch: "feat/squash",
+          setupScript: "no-script",
+        });
+        const result = yield* runLand(harness, { strategy: "squash", targetBranch: "main" });
+        expect(result).toMatchObject({
+          landed: true,
+          branch: "feat/squash",
+          targetBranch: "main",
+          strategy: "squash",
+          worktreeRemoved: true,
+          branchDeleted: true,
+        });
+        expect(harness.deleteLocalBranch).toHaveBeenCalledWith({
+          cwd: workspaceRoot,
+          refName: "feat/squash",
+          force: true,
+        });
+      }),
+  );
+
+  it.effect("refuses not_in_worktree when unattached or on project primary checkout", () =>
+    Effect.gen(function* () {
+      const unattached = makeHarness({ thread: { worktreePath: null } });
+      expectTypedFailure(yield* Effect.exit(runLand(unattached)), {
+        _tag: "WorktreeMcpFailure",
+        code: "not_in_worktree",
+      });
+
+      const primary = makeHarness({ thread: { worktreePath: workspaceRoot } });
+      expectTypedFailure(yield* Effect.exit(runLand(primary)), {
+        _tag: "WorktreeMcpFailure",
+        code: "not_in_worktree",
+      });
+      expect(primary.preflightLand).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("refuses dirty_worktree and merge_conflict without mutating", () =>
+    Effect.gen(function* () {
+      const dirty = makeHarness({
+        thread: { branch: "feat/dirty", worktreePath: "/worktrees/project/feat-dirty" },
+        currentBranch: "feat/dirty",
+        git: {
+          preflightLand: () =>
+            Effect.fail(
+              new GitCommandError({
+                operation: "GitWorkflowService.preflightLand",
+                command: "git status",
+                cwd: "/worktrees/project/feat-dirty",
+                detail:
+                  "Linked worktree has uncommitted changes. Commit or stash them before landing.",
+              }),
+            ),
+        },
+      });
+      expectTypedFailure(yield* Effect.exit(runLand(dirty)), {
+        _tag: "WorktreeMcpFailure",
+        code: "dirty_worktree",
+      });
+      expect(dirty.landBranch).not.toHaveBeenCalled();
+
+      const conflict = makeHarness({
+        thread: { branch: "feat/conflict", worktreePath: "/worktrees/project/feat-conflict" },
+        currentBranch: "feat/conflict",
+        git: {
+          preflightLand: (input) =>
+            Effect.succeed({
+              repositoryRoot: input.repositoryRoot,
+              worktreePath: input.worktreePath,
+              sourceBranch: input.sourceBranch,
+              targetBranch: "main",
+              strategy: input.strategy,
+              canMerge: false,
+              preMergeHeadSha: "sha-pre",
+              sourceHeadSha: "sha-src",
+              conflictDetail: "Merge conflict in README.md",
+            }),
+        },
+      });
+      expectTypedFailure(yield* Effect.exit(runLand(conflict)), {
+        _tag: "WorktreeMcpFailure",
+        code: "merge_conflict",
+        message: expect.stringContaining("README.md"),
+      });
+      expect(conflict.landBranch).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect(
+    "refuses shared_worktree when another live thread shares the worktree, but ignores completed own subagents",
+    () =>
+      Effect.gen(function* () {
+        const shared = makeHarness({
+          thread: { branch: "feat/shared", worktreePath: "/worktrees/project/feat-shared" },
+          currentBranch: "feat/shared",
+          siblingThreads: [
+            {
+              id: ThreadId.make("thread-sibling"),
+              deletedAt: null,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              activityRunStatus: null,
+              lineage: {
+                rootThreadId: ThreadId.make("thread-sibling"),
+                parentThreadId: null,
+                relationshipToParent: null,
+              },
+            },
+          ],
+        });
+        expectTypedFailure(yield* Effect.exit(runLand(shared)), {
+          _tag: "WorktreeMcpFailure",
+          code: "shared_worktree",
+        });
+        expect(shared.preflightLand).not.toHaveBeenCalled();
+
+        const completedSubagent = makeHarness({
+          thread: { branch: "feat/subagent-ok", worktreePath: "/worktrees/project/feat-subagent" },
+          currentBranch: "feat/subagent-ok",
+          setupScript: "no-script",
+          siblingThreads: [
+            {
+              id: ThreadId.make("thread-child-done"),
+              deletedAt: null,
+              archivedAt: null,
+              settledOverride: "settled",
+              settledAt: null,
+              activityRunStatus: null,
+              lineage: {
+                rootThreadId: threadId,
+                parentThreadId: threadId,
+                relationshipToParent: "subagent",
+              },
+            },
+          ],
+        });
+        const landed = yield* runLand(completedSubagent);
+        expect(landed.landed).toBe(true);
+      }),
+  );
+
+  it.effect("multi-repo preflight rejects before mutating any repository", () => {
+    const taskFolder = {
+      root: "/worktrees/workspace/feat-multi",
+      projectId,
+      projectRoot: workspaceRoot,
+      anchor: workspaceRoot,
+      projectPath: "/worktrees/workspace/feat-multi",
+      projectIsWorktree: false,
+      repositories: [
+        {
+          name: "backend",
+          repositoryPath: "/repo/project/backend",
+          worktreePath: "/worktrees/workspace/feat-multi/backend",
+        },
+        {
+          name: "frontend",
+          repositoryPath: "/repo/project/frontend",
+          worktreePath: "/worktrees/workspace/feat-multi/frontend",
+        },
+      ],
+    };
+    const harness = makeHarness({
+      thread: { branch: "feat/multi", worktreePath: "/worktrees/workspace/feat-multi" },
+      currentBranch: "feat/multi",
+      taskFolders: { find: () => Effect.succeed(taskFolder) },
+      git: {
+        preflightLand: (input) =>
+          Effect.succeed({
+            repositoryRoot: input.repositoryRoot,
+            worktreePath: input.worktreePath,
+            sourceBranch: input.sourceBranch,
+            targetBranch: "main",
+            strategy: input.strategy,
+            canMerge: input.repositoryRoot !== "/repo/project/frontend",
+            preMergeHeadSha: `pre-${input.repositoryRoot}`,
+            sourceHeadSha: `src-${input.repositoryRoot}`,
+            ...(input.repositoryRoot === "/repo/project/frontend"
+              ? { conflictDetail: "Conflict in app.tsx" }
+              : {}),
+          }),
+      },
+    });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(runLand(harness));
+      expectTypedFailure(exit, {
+        _tag: "WorktreeMcpFailure",
+        code: "merge_conflict",
+        message: expect.stringContaining("[frontend]"),
+      });
+      expect(harness.landBranch).not.toHaveBeenCalled();
+      expect(harness.dispatch).not.toHaveBeenCalled();
+      expect(harness.removeWorktree).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect(
+    "multi-repo mid-flight failure rolls back earlier merged repos and deletes zero worktrees or branches",
+    () => {
+      const taskFolder = {
+        root: "/worktrees/workspace/feat-rollback",
+        projectId,
+        projectRoot: workspaceRoot,
+        anchor: workspaceRoot,
+        projectPath: "/worktrees/workspace/feat-rollback",
+        projectIsWorktree: false,
+        repositories: [
+          {
+            name: "backend",
+            repositoryPath: "/repo/project/backend",
+            worktreePath: "/worktrees/workspace/feat-rollback/backend",
+          },
+          {
+            name: "frontend",
+            repositoryPath: "/repo/project/frontend",
+            worktreePath: "/worktrees/workspace/feat-rollback/frontend",
+          },
+        ],
+      };
+      const removeTaskFolder = vi.fn(() => Effect.succeed({ removed: [], kept: [] }));
+      const harness = makeHarness({
+        thread: { branch: "feat/rollback", worktreePath: "/worktrees/workspace/feat-rollback" },
+        currentBranch: "feat/rollback",
+        taskFolders: {
+          find: () => Effect.succeed(taskFolder),
+          remove: removeTaskFolder,
+        },
+        git: {
+          landBranch: (input) =>
+            input.repositoryRoot === "/repo/project/backend"
+              ? Effect.succeed({
+                  repositoryRoot: input.repositoryRoot,
+                  worktreePath: input.worktreePath,
+                  sourceBranch: input.sourceBranch,
+                  targetBranch: "main",
+                  strategy: input.strategy,
+                  preMergeHeadSha: "sha-backend-before",
+                  mergedHeadSha: "sha-backend-after",
+                  sourceHeadSha: "sha-backend-src",
+                  integratedByAncestor: true,
+                  integratedBySquash: false,
+                })
+              : Effect.fail(
+                  new GitCommandError({
+                    operation: "GitVcsDriver.landBranch.merge",
+                    command: "git merge --no-edit",
+                    cwd: input.repositoryRoot,
+                    detail: "CONFLICT (content): Merge conflict in frontend/index.ts",
+                  }),
+                ),
+        },
+      });
+      return Effect.gen(function* () {
+        const exit = yield* Effect.exit(runLand(harness));
+        expectTypedFailure(exit, {
+          _tag: "WorktreeMcpFailure",
+          code: "merge_conflict",
+          message: expect.stringContaining("rolled back"),
+        });
+        expect(harness.rollbackLand).toHaveBeenCalledWith({
+          repositoryRoot: "/repo/project/backend",
+          expectedBranch: "main",
+          targetSha: "sha-backend-before",
+        });
+        expect(removeTaskFolder).not.toHaveBeenCalled();
+        expect(harness.deleteLocalBranch).not.toHaveBeenCalled();
+        expect(harness.dispatch).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  it.effect(
+    "multi-repo rollback failure returns partial_land with pre/post SHAs and deletes nothing",
+    () => {
+      const taskFolder = {
+        root: "/worktrees/workspace/feat-partial",
+        projectId,
+        projectRoot: workspaceRoot,
+        anchor: workspaceRoot,
+        projectPath: "/worktrees/workspace/feat-partial",
+        projectIsWorktree: false,
+        repositories: [
+          {
+            name: "backend",
+            repositoryPath: "/repo/project/backend",
+            worktreePath: "/worktrees/workspace/feat-partial/backend",
+          },
+          {
+            name: "frontend",
+            repositoryPath: "/repo/project/frontend",
+            worktreePath: "/worktrees/workspace/feat-partial/frontend",
+          },
+        ],
+      };
+      const harness = makeHarness({
+        thread: { branch: "feat/partial", worktreePath: "/worktrees/workspace/feat-partial" },
+        currentBranch: "feat/partial",
+        taskFolders: { find: () => Effect.succeed(taskFolder) },
+        git: {
+          landBranch: (input) =>
+            input.repositoryRoot === "/repo/project/backend"
+              ? Effect.succeed({
+                  repositoryRoot: input.repositoryRoot,
+                  worktreePath: input.worktreePath,
+                  sourceBranch: input.sourceBranch,
+                  targetBranch: "main",
+                  strategy: input.strategy,
+                  preMergeHeadSha: "sha-backend-pre",
+                  mergedHeadSha: "sha-backend-post",
+                  sourceHeadSha: "sha-backend-src",
+                  integratedByAncestor: true,
+                  integratedBySquash: false,
+                })
+              : Effect.fail(
+                  new GitCommandError({
+                    operation: "GitVcsDriver.landBranch.merge",
+                    command: "git merge --no-edit",
+                    cwd: input.repositoryRoot,
+                    detail: "Unexpected merge error",
+                  }),
+                ),
+          rollbackLand: () =>
+            Effect.fail(
+              new GitCommandError({
+                operation: "GitVcsDriver.resetBranchToCommit",
+                command: "git reset --hard",
+                cwd: "/repo/project/backend",
+                detail: "index.lock exists",
+              }),
+            ),
+        },
+      });
+      return Effect.gen(function* () {
+        const exit = yield* Effect.exit(runLand(harness));
+        expectTypedFailure(exit, {
+          _tag: "WorktreeMcpFailure",
+          code: "partial_land",
+          message: expect.stringContaining("sha-backend-pre"),
+        });
+        expectTypedFailure(exit, {
+          message: expect.stringContaining("sha-backend-post"),
+        });
+        expect(harness.removeWorktree).not.toHaveBeenCalled();
+        expect(harness.deleteLocalBranch).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  it.effect("deterministically awaits provider-session detach before removing the worktree", () =>
+    Effect.gen(function* () {
+      const detachEntered = yield* Deferred.make<void>();
+      const detachRelease = yield* Deferred.make<void>();
+      const events: Array<string> = [];
+      const harness = makeHarness({
+        thread: { branch: "feat/detach", worktreePath: "/worktrees/project/feat-detach" },
+        currentBranch: "feat/detach",
+        setupScript: "no-script",
+        providerSessions: {
+          awaitSessionsDetached: (input) =>
+            Effect.gen(function* () {
+              expect(input.threadId).toBe(threadId);
+              expect(input.providerSessionIds).toContain(
+                ProviderSessionId.make("provider-session-worktree-test"),
+              );
+              events.push("await-detach:start");
+              yield* Deferred.succeed(detachEntered, undefined);
+              yield* Deferred.await(detachRelease);
+              events.push("await-detach:done");
+            }),
+        },
+        git: {
+          removeWorktree: () =>
+            Effect.sync(() => {
+              events.push("remove-worktree");
+            }),
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* WorktreeMcpService.WorktreeMcpService;
+        const fiber = yield* Effect.forkChild(service.land(harness.scope, {}));
+        yield* Deferred.await(detachEntered);
+        expect(events).toEqual(["await-detach:start"]);
+
+        const concurrentHandoff = yield* Effect.exit(
+          service.handoff(harness.scope, { branch: "feat/raced-handoff" }),
+        );
+        expectTypedFailure(concurrentHandoff, {
+          _tag: "WorktreeMcpFailure",
+          code: "land_in_progress",
+        });
+
+        yield* Deferred.succeed(detachRelease, undefined);
+        const result = yield* Fiber.join(fiber);
+        expect(result.landed).toBe(true);
+        expect(result.worktreeRemoved).toBe(true);
+        expect(events).toEqual(["await-detach:start", "await-detach:done", "remove-worktree"]);
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(detachRelease, undefined)),
+        Effect.provide(harness.layer),
+      );
+    }),
+  );
+
+  it.effect(
+    "returns landed: true with cleanupWarning when worktree removal fails with an OS lock",
+    () => {
+      const harness = makeHarness({
+        thread: { branch: "feat/locked", worktreePath: "/worktrees/project/feat-locked" },
+        currentBranch: "feat/locked",
+        setupScript: "no-script",
+        git: {
+          removeWorktree: () =>
+            Effect.fail(
+              new GitCommandError({
+                operation: "GitVcsDriver.removeWorktree",
+                command: "git worktree remove",
+                cwd: workspaceRoot,
+                detail: "EBUSY: resource busy or locked, rmdir '/worktrees/project/feat-locked'",
+              }),
+            ),
+        },
+      });
+      return Effect.gen(function* () {
+        const result = yield* runLand(harness);
+        expect(result).toMatchObject({
+          landed: true,
+          branch: "feat/locked",
+          targetBranch: "main",
+          worktreeRemoved: false,
+          branchDeleted: false,
+          cleanupWarning: expect.stringContaining("EBUSY"),
+        });
+        expect(harness.rollbackLand).not.toHaveBeenCalled();
+        expect(harness.deleteLocalBranch).not.toHaveBeenCalled();
+        expect(harness.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "thread.worktree.landed",
+            threadId,
+            expectedWorktreePath: "/worktrees/project/feat-locked",
+            targetBranch: "main",
+            clearWorktree: false,
+          }),
+        );
+        expect(harness.dispatch).not.toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "thread.metadata.update",
+            worktreePath: null,
+          }),
+        );
+      });
+    },
+  );
 });

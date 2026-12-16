@@ -583,6 +583,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             environment: {
               ...McpProviderSession.withAgentCliEnvironment(options.environment, mcpSession),
               HARPIA_THREAD_ID: input.threadId,
+              [McpProviderSession.AGENT_SESSION_ENV]: "1",
             },
             mcpSession,
             extensionPath,

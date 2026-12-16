@@ -253,7 +253,9 @@ export function createNewThreadHandler(router: AnyRouter) {
       const consultProjectFile =
         project !== undefined &&
         !isLocalCheckoutBusy() &&
-        projectSettings.settings.defaultThreadEnvMode === null &&
+        projectSettings.settings.worktreeIsolation !== "required" &&
+        (projectSettings.settings.defaultThreadEnvMode === null ||
+          projectSettings.settings.worktreeIsolation === null) &&
         appAtomRegistry
           .get(environmentSummaries.connectedEnvironmentIdsAtom)
           .includes(project.environmentId);

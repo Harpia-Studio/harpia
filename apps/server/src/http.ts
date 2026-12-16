@@ -3,6 +3,7 @@ import * as Mime from "effect/http/Mime";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
   EnvironmentHttpApi,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@harpia/contracts";
@@ -72,8 +73,10 @@ import {
   failEnvironmentScopeRequired,
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
+  requireEnvironmentScope,
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as StorageCleanup from "./storageCleanup.ts";
 import {
   browserApiCorsAllowedHeaders,
   browserApiCorsAllowedMethods,
@@ -583,6 +586,23 @@ export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
         yield* annotateEnvironmentRequest(args.endpoint.identifier);
         return yield* serverEnvironment.getDescriptor;
       }, traceRelayRequest),
+    );
+  }),
+);
+
+export const layerStorageCleanupHttpApi = HttpApiBuilder.group(
+  EnvironmentHttpApi,
+  "storageCleanup",
+  Effect.fnUntraced(function* (handlers) {
+    const storageCleanup = yield* StorageCleanup.StorageCleanup;
+    return handlers.handle(
+      "sweep",
+      Effect.fn("environment.storageCleanup.sweep")(function* (args) {
+        yield* annotateEnvironmentRequest(args.endpoint.identifier);
+        yield* requireEnvironmentScope(AuthSettingsWriteScope);
+        yield* storageCleanup.requestSweep;
+        return { queued: true as const };
+      }),
     );
   }),
 );

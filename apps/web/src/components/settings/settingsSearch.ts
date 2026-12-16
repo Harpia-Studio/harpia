@@ -1080,6 +1080,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("default workspace mode draft local worktree")],
   },
   {
+    id: "worktree-isolation",
+    title: msg("Worktree isolation"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("worktree isolation optional default required checkout policy harpia.json")],
+  },
+  {
     id: "worktree-submodules",
     title: msg("Submodules"),
     to: "/settings/worktrees",

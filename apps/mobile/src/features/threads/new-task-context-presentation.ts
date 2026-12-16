@@ -15,8 +15,36 @@ export function resolveNewTaskWorkspaceSelection(input: {
   readonly isGitRepo: boolean;
   /** A project folder that is no repository can still take a worktree of one it tracks. */
   readonly tracksGitRepositories?: boolean | undefined;
+  readonly requireWorktree?: boolean | undefined;
 }): ComposerDraftWorkspaceSelection {
   const selection = input.selection ?? input.fallback;
+  const offersWorktree = input.isGitRepo || input.tracksGitRepositories === true;
+  if (input.requireWorktree === true && offersWorktree) {
+    if (selection.mode === "worktree" && selection.worktreePath === null) {
+      return input.isGitRepo
+        ? selection
+        : {
+            mode: "worktree",
+            branch: null,
+            worktreePath: null,
+            ...(selection.repositories !== undefined
+              ? { repositories: selection.repositories }
+              : {}),
+          };
+    }
+    return {
+      mode: "worktree",
+      branch: input.isGitRepo ? selection.branch : null,
+      worktreePath: null,
+      ...(selection.startFromOrigin !== undefined
+        ? { startFromOrigin: selection.startFromOrigin }
+        : {}),
+      ...(selection.repositories !== undefined ? { repositories: selection.repositories } : {}),
+      ...(selection.pullRequestReference !== undefined
+        ? { pullRequestReference: selection.pullRequestReference }
+        : {}),
+    };
+  }
   if (input.isGitRepo) return selection;
   const mode = resolveSendEnvMode({
     requestedEnvMode: selection.mode,
@@ -199,6 +227,7 @@ export function resolveNewTaskDraftWorkspace(input: {
   readonly defaultModeSettled: boolean;
   readonly isGitRepo: boolean;
   readonly tracksGitRepositories?: boolean | undefined;
+  readonly requireWorktree?: boolean | undefined;
   readonly branches: Parameters<typeof fillNewTaskWorkspaceBranch>[0]["branches"];
   readonly projectCwd: string | null;
 }): ComposerDraftWorkspaceSelection {
@@ -209,9 +238,11 @@ export function resolveNewTaskDraftWorkspace(input: {
       fallback: { mode: input.defaultMode, branch: null, worktreePath: null },
       isGitRepo: input.isGitRepo,
       tracksGitRepositories: input.tracksGitRepositories,
+      requireWorktree: input.requireWorktree,
     }),
     branches: input.branches,
     projectCwd: input.projectCwd,
-    worktreeDefaultSettled: selection?.mode !== undefined || input.defaultModeSettled,
+    worktreeDefaultSettled:
+      input.requireWorktree === true || selection?.mode !== undefined || input.defaultModeSettled,
   });
 }

@@ -249,9 +249,12 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
             );
           }
           // Thread credentials and identity must come from the requesting session.
-          const inheritedEnvironment = McpProviderSession.stripInheritedAgentCliEnv(
-            options.environment ?? (yield* HostProcess.Environment),
-          );
+          const inheritedEnvironment = {
+            ...McpProviderSession.stripInheritedAgentCliEnv(
+              options.environment ?? (yield* HostProcess.Environment),
+            ),
+            [McpProviderSession.AGENT_SESSION_ENV]: "1",
+          };
           const sessionEnvironment = options.environmentForSession?.(request.sessionId);
           const mergedEnvironment = mergeEnvironments(isWindows, [
             Object.entries(inheritedEnvironment),

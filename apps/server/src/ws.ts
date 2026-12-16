@@ -159,6 +159,7 @@ import {
   EnvironmentAuthorizationError,
   ThreadId,
   type TerminalMetadataStreamEvent,
+  type PolicyActor,
   type PullRequestRef,
   WS_METHODS,
   WsRpcGroup,
@@ -351,6 +352,7 @@ import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import { samePath } from "./vcs/worktreeRemoval.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
@@ -2082,6 +2084,60 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
   },
 );
 
+function collectTouchedSettingPaths(value: unknown, prefix = ""): string[] {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return prefix.length > 0 ? [prefix] : [];
+  }
+  const entries = Object.entries(value).filter(([, entryValue]) => entryValue !== undefined);
+  if (entries.length === 0) {
+    return prefix.length > 0 ? [prefix] : [];
+  }
+  const paths: string[] = [];
+  for (const [key, entryValue] of entries) {
+    const nextPath = prefix.length > 0 ? `${prefix}.${key}` : key;
+    if (typeof entryValue === "object" && entryValue !== null && !Array.isArray(entryValue)) {
+      const nestedEntries = Object.entries(entryValue).filter(([, nested]) => nested !== undefined);
+      if (nestedEntries.length > 0) {
+        paths.push(...collectTouchedSettingPaths(entryValue, nextPath));
+        continue;
+      }
+    }
+    paths.push(nextPath);
+  }
+  return paths;
+}
+
+function collectClearedProjectOverridePaths(
+  currentOverrides: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+  patchOverrides: Readonly<Record<string, Readonly<Record<string, unknown>> | null>>,
+): string[] {
+  const paths: string[] = [];
+  for (const [projectId, entry] of Object.entries(patchOverrides)) {
+    const existing = currentOverrides[projectId];
+    if (existing === undefined) {
+      continue;
+    }
+    const basePrefix = `projectSettingsOverrides.${projectId}`;
+    if (entry === null) {
+      paths.push(...collectTouchedSettingPaths(existing, basePrefix));
+      continue;
+    }
+    for (const [key, existingValue] of Object.entries(existing)) {
+      if (existingValue === undefined) {
+        continue;
+      }
+      // mergeProjectSettingsOverridesPatch preserves providerInstances when omitted from a replacement entry.
+      if (key === "providerInstances" && !Object.hasOwn(entry, key)) {
+        continue;
+      }
+      if (!Object.hasOwn(entry, key) || entry[key] === undefined) {
+        paths.push(...collectTouchedSettingPaths(existingValue, `${basePrefix}.${key}`));
+      }
+    }
+  }
+  return paths;
+}
+
 export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
@@ -2244,8 +2300,133 @@ export const layerWsRpc = (
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+      const fs = yield* FileSystem.FileSystem;
+      const pathService = yield* Path.Path;
       const projectPolicyOption = yield* Effect.serviceOption(
         ProjectPolicyService.ProjectPolicyService,
+      );
+      const isNonOwnerActor = !canManageProviders;
+      const sessionPolicyActor: PolicyActor = isNonOwnerActor
+        ? currentSession.subject === "cli"
+          ? "cli"
+          : currentSession.subject === "agent"
+            ? "agent"
+            : currentSession.subject === "mcp"
+              ? "mcp"
+              : "peer"
+        : "user";
+      const resolveCheckoutPolicyContext = Effect.fn("WsRpc.resolveCheckoutPolicyContext")(
+        function* (cwd: string) {
+          const resolvedCwd = pathService.resolve(cwd);
+          let currentDir = resolvedCwd;
+          let repoRoot: string | null = null;
+          let gitDir: string | null = null;
+          let isPrimaryCheckout = false;
+
+          for (;;) {
+            const dotGitPath = pathService.join(currentDir, ".git");
+            const stat = yield* fs.stat(dotGitPath).pipe(Effect.option);
+            if (Option.isSome(stat)) {
+              repoRoot = currentDir;
+              if (stat.value.type === "Directory") {
+                gitDir = dotGitPath;
+                isPrimaryCheckout = true;
+              } else {
+                const pointer = yield* fs
+                  .readFileString(dotGitPath)
+                  .pipe(Effect.orElseSucceed(() => ""));
+                const firstLine = pointer.split(/\r?\n/, 1)[0]?.trim() ?? "";
+                if (firstLine.startsWith("gitdir:")) {
+                  const targetGitDir = pathService.resolve(
+                    currentDir,
+                    firstLine.slice("gitdir:".length).trim(),
+                  );
+                  gitDir = targetGitDir;
+                  const hasCommonDir = yield* fs
+                    .exists(pathService.join(targetGitDir, "commondir"))
+                    .pipe(Effect.orElseSucceed(() => false));
+                  isPrimaryCheckout = !hasCommonDir;
+                }
+              }
+              break;
+            }
+            const parentDir = pathService.dirname(currentDir);
+            if (parentDir === currentDir) {
+              break;
+            }
+            currentDir = parentDir;
+          }
+
+          let currentBranch: string | null = null;
+          if (gitDir !== null) {
+            const headText = (yield* fs
+              .readFileString(pathService.join(gitDir, "HEAD"))
+              .pipe(Effect.orElseSucceed(() => ""))).trim();
+            if (headText.startsWith("ref: refs/heads/")) {
+              currentBranch = headText.slice("ref: refs/heads/".length).trim() || null;
+            }
+          }
+
+          const projectLookupPath = repoRoot ?? resolvedCwd;
+          const project = yield* projectStore
+            .findActiveByWorkspaceRoot(projectLookupPath)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          const projectId = Option.isSome(project) ? project.value.projectId : undefined;
+          if (!isPrimaryCheckout && Option.isSome(project) && repoRoot !== null) {
+            const matchesProjectRoot = yield* samePath(repoRoot, project.value.workspaceRoot);
+            if (matchesProjectRoot && gitDir !== null) {
+              const hasCommonDir = yield* fs
+                .exists(pathService.join(gitDir, "commondir"))
+                .pipe(Effect.orElseSucceed(() => false));
+              isPrimaryCheckout = !hasCommonDir;
+            }
+          }
+
+          return {
+            isPrimaryCheckout,
+            currentBranch,
+            projectId,
+          };
+        },
+      );
+      const enforceNonOwnerWorkspacePolicy = Effect.fn("WsRpc.enforceNonOwnerWorkspacePolicy")(
+        function* (input: {
+          readonly actionKind: "file_write" | "git_mutation";
+          readonly cwd: string;
+          readonly target: string;
+          readonly detail?: string;
+        }) {
+          if (!isNonOwnerActor || Option.isNone(projectPolicyOption)) {
+            return;
+          }
+          const checkout = yield* resolveCheckoutPolicyContext(input.cwd);
+          const evaluation = yield* projectPolicyOption.value
+            .evaluateAction({
+              actionKind: input.actionKind,
+              target: input.target,
+              ...(input.detail === undefined ? {} : { detail: input.detail }),
+              ...(checkout.projectId === undefined ? {} : { projectId: checkout.projectId }),
+              actor: sessionPolicyActor,
+              isPrimaryCheckout: checkout.isPrimaryCheckout,
+              currentBranch: checkout.currentBranch,
+              queueApprovalOnAsk: true,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new EnvironmentAuthorizationError({
+                    message: `Project Policy Guard failed closed: ${cause.message}`,
+                    requiredScope: AuthProvidersManageScope,
+                  }),
+              ),
+            );
+          if (evaluation.decision !== "allow") {
+            return yield* new EnvironmentAuthorizationError({
+              message: evaluation.reason,
+              requiredScope: AuthProvidersManageScope,
+            });
+          }
+        },
       );
       const requireProjectPolicy = () =>
         Effect.fromOption(projectPolicyOption).pipe(
@@ -4023,17 +4204,23 @@ export const layerWsRpc = (
             sparseResult,
             settingsDefaultsDigest,
           }) {
-            const touchedKeys = Object.entries(patch)
-              .filter(([, value]) => value !== undefined)
-              .map(([key]) => key);
-            const isNonOwnerActor = !currentSession.scopes.includes(AuthProvidersManageScope);
+            const clearedOverrideKeys =
+              patch.projectSettingsOverrides === undefined
+                ? []
+                : collectClearedProjectOverridePaths(
+                    (yield* serverSettings.getSettings).projectSettingsOverrides,
+                    patch.projectSettingsOverrides,
+                  );
+            const touchedKeys = Array.from(
+              new Set([...collectTouchedSettingPaths(patch), ...clearedOverrideKeys]),
+            );
             if (isNonOwnerActor && Option.isSome(projectPolicyOption) && touchedKeys.length > 0) {
               for (const key of touchedKeys) {
                 const evaluation = yield* projectPolicyOption.value
                   .evaluateAction({
                     actionKind: "critical_setting",
                     target: key,
-                    actor: "peer",
+                    actor: sessionPolicyActor,
                     queueApprovalOnAsk: true,
                   })
                   .pipe(
@@ -4485,18 +4672,29 @@ export const layerWsRpc = (
                 }),
             ),
           ),
-        [WS_METHODS.projectsWriteFile]: (input) =>
-          workspaceFileSystem.writeFile(input).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProjectWriteFileError({
-                  cwd: input.cwd,
-                  relativePath: input.relativePath,
-                  ...projectFileFailureContext(cause),
-                  cause,
-                }),
+        [WS_METHODS.projectsWriteFile]: (input) => {
+          const targetPath = pathService.resolve(input.cwd, input.relativePath);
+          return enforceNonOwnerWorkspacePolicy({
+            actionKind: "file_write",
+            cwd: pathService.dirname(targetPath),
+            target: targetPath,
+            detail: input.relativePath,
+          }).pipe(
+            Effect.andThen(
+              workspaceFileSystem.writeFile(input).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProjectWriteFileError({
+                      cwd: input.cwd,
+                      relativePath: input.relativePath,
+                      ...projectFileFailureContext(cause),
+                      cause,
+                    }),
+                ),
+              ),
             ),
-          ),
+          );
+        },
         [WS_METHODS.projectsMutate]: (mutation) =>
           startup.enqueueCommand(mutateProject(mutation)).pipe(
             Effect.mapError(
@@ -4675,71 +4873,114 @@ export const layerWsRpc = (
               ),
             ),
         [WS_METHODS.vcsPull]: (input) =>
-          gitWorkflow.pullCurrentBranch(input.cwd).pipe(
-            Effect.matchCauseEffect({
-              onFailure: (cause) => Effect.failCause(cause),
-              onSuccess: (result) =>
-                refreshGitStatus(input.cwd).pipe(Effect.ignore({ log: true }), Effect.as(result)),
-            }),
-          ),
-        [WS_METHODS.gitRunStackedAction]: (input) =>
-          Stream.callback<
-            GitActionProgressEvent,
-            GitManagerServiceError,
-            Effect.Services<ReturnType<typeof assertCheckoutIdle>>
-          >((queue) =>
-            Effect.context<Effect.Services<ReturnType<typeof assertCheckoutIdle>>>().pipe(
-              Effect.flatMap((services) =>
-                gitWorkflow.runStackedAction(input, {
-                  actionId: input.actionId,
-                  progressReporter: {
-                    publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),
-                  },
-                  // Checked once the branch name is ready: preparing it can take a while.
-                  beforeCheckout: assertCheckoutIdle(
-                    "GitWorkflowService.runStackedAction",
-                    input.cwd,
-                  ).pipe(Effect.provide(services)),
+          enforceNonOwnerWorkspacePolicy({
+            actionKind: "git_mutation",
+            cwd: input.cwd,
+            target: "git pull",
+            detail: input.cwd,
+          }).pipe(
+            Effect.andThen(
+              gitWorkflow.pullCurrentBranch(input.cwd).pipe(
+                Effect.matchCauseEffect({
+                  onFailure: (cause) => Effect.failCause(cause),
+                  onSuccess: (result) =>
+                    refreshGitStatus(input.cwd).pipe(
+                      Effect.ignore({ log: true }),
+                      Effect.as(result),
+                    ),
                 }),
               ),
-              Effect.matchCauseEffect({
-                // Earlier steps (branch, commit) may have landed before the failing one.
-                onFailure: (cause) =>
-                  refreshGitStatus(input.cwd).pipe(Effect.andThen(Queue.failCause(queue, cause))),
-                onSuccess: (result) =>
-                  (input.threadId === undefined
-                    ? Effect.void
-                    : linkCreatedPullRequest({
-                        threadId: input.threadId,
-                        cwd: input.cwd,
-                        result,
-                        commandId: serverCommandId("pr-created-link"),
-                      }).pipe(
-                        Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
-                        Effect.provideService(ProjectService.ProjectService, projectService),
-                        Effect.provideService(
-                          RepositoryIdentityResolver.RepositoryIdentityResolver,
-                          repositoryIdentityResolver,
-                        ),
-                      )
-                  ).pipe(
-                    Effect.andThen(
-                      refreshPushedPullRequests(input, result).pipe(
-                        Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
-                        Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
-                        Effect.provideService(PullRequestService.PullRequestService, pullRequests),
-                      ),
+            ),
+          ),
+        [WS_METHODS.gitRunStackedAction]: (input) =>
+          Stream.unwrap(
+            enforceNonOwnerWorkspacePolicy({
+              actionKind: "git_mutation",
+              cwd: input.cwd,
+              target: `git ${input.action}`,
+              detail: input.cwd,
+            }).pipe(
+              Effect.as(
+                Stream.callback<
+                  GitActionProgressEvent,
+                  GitManagerServiceError | EnvironmentAuthorizationError,
+                  Effect.Services<ReturnType<typeof assertCheckoutIdle>>
+                >((queue) =>
+                  Effect.context<Effect.Services<ReturnType<typeof assertCheckoutIdle>>>().pipe(
+                    Effect.flatMap((services) =>
+                      gitWorkflow.runStackedAction(input, {
+                        actionId: input.actionId,
+                        progressReporter: {
+                          publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),
+                        },
+                        // Checked once the branch name is ready: preparing it can take a while.
+                        beforeCheckout: assertCheckoutIdle(
+                          "GitWorkflowService.runStackedAction",
+                          input.cwd,
+                        ).pipe(Effect.provide(services)),
+                      }),
                     ),
-                    Effect.andThen(refreshGitStatus(input.cwd)),
-                    Effect.andThen(Queue.end(queue).pipe(Effect.asVoid)),
+                    Effect.matchCauseEffect({
+                      // Earlier steps (branch, commit) may have landed before the failing one.
+                      onFailure: (cause) =>
+                        refreshGitStatus(input.cwd).pipe(
+                          Effect.andThen(Queue.failCause(queue, cause)),
+                        ),
+                      onSuccess: (result) =>
+                        (input.threadId === undefined
+                          ? Effect.void
+                          : linkCreatedPullRequest({
+                              threadId: input.threadId,
+                              cwd: input.cwd,
+                              result,
+                              commandId: serverCommandId("pr-created-link"),
+                            }).pipe(
+                              Effect.provideService(
+                                Orchestrator.OrchestratorV2,
+                                orchestrationEngine,
+                              ),
+                              Effect.provideService(ProjectService.ProjectService, projectService),
+                              Effect.provideService(
+                                RepositoryIdentityResolver.RepositoryIdentityResolver,
+                                repositoryIdentityResolver,
+                              ),
+                            )
+                        ).pipe(
+                          Effect.andThen(
+                            refreshPushedPullRequests(input, result).pipe(
+                              Effect.provideService(
+                                Orchestrator.OrchestratorV2,
+                                orchestrationEngine,
+                              ),
+                              Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
+                              Effect.provideService(
+                                PullRequestService.PullRequestService,
+                                pullRequests,
+                              ),
+                            ),
+                          ),
+                          Effect.andThen(refreshGitStatus(input.cwd)),
+                          Effect.andThen(Queue.end(queue).pipe(Effect.asVoid)),
+                        ),
+                    }),
                   ),
-              }),
+                ),
+              ),
             ),
           ),
         [WS_METHODS.gitResolvePullRequest]: (input) => gitWorkflow.resolvePullRequest(input),
         [WS_METHODS.gitPreparePullRequestThread]: (input) =>
           (input.mode === "local"
-            ? assertCheckoutIdle("GitWorkflowService.preparePullRequestThread", input.cwd)
+            ? enforceNonOwnerWorkspacePolicy({
+                actionKind: "git_mutation",
+                cwd: input.cwd,
+                target: "git prepare-pr-thread local",
+                detail: input.cwd,
+              }).pipe(
+                Effect.andThen(
+                  assertCheckoutIdle("GitWorkflowService.preparePullRequestThread", input.cwd),
+                ),
+              )
             : Effect.void
           ).pipe(
             Effect.andThen(gitWorkflow.preparePullRequestThread(input)),
@@ -4806,7 +5047,12 @@ export const layerWsRpc = (
             ),
         [WS_METHODS.vcsCreateRef]: (input) =>
           (input.switchRef
-            ? assertCheckoutIdle("GitWorkflowService.createRef", input.cwd)
+            ? enforceNonOwnerWorkspacePolicy({
+                actionKind: "git_mutation",
+                cwd: input.cwd,
+                target: `git checkout -b ${input.refName}`,
+                detail: input.cwd,
+              }).pipe(Effect.andThen(assertCheckoutIdle("GitWorkflowService.createRef", input.cwd)))
             : Effect.void
           ).pipe(
             Effect.andThen(gitWorkflow.createRef(input)),
@@ -4817,7 +5063,13 @@ export const layerWsRpc = (
             ),
           ),
         [WS_METHODS.vcsSwitchRef]: (input) =>
-          assertCheckoutIdle("GitWorkflowService.switchRef", input.cwd).pipe(
+          enforceNonOwnerWorkspacePolicy({
+            actionKind: "git_mutation",
+            cwd: input.cwd,
+            target: `git checkout ${input.refName}`,
+            detail: input.cwd,
+          }).pipe(
+            Effect.andThen(assertCheckoutIdle("GitWorkflowService.switchRef", input.cwd)),
             Effect.andThen(gitWorkflow.switchRef(input)),
             Effect.tap(() => vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)),
           ),

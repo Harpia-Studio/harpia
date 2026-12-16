@@ -2832,6 +2832,169 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "thread.worktree.landed enforces expectedWorktreePath and settles + detaches mid-turn in one commit",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const events = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:worktree-landed");
+      const worktreePath = "/repo-worktrees/t3-landed";
+      const sessionId = ProviderSessionId.make("provider-session:worktree-landed");
+      const providerThreadId = ProviderThreadId.make("provider-thread:worktree-landed");
+      const runId = RunId.make("run:worktree-landed");
+      const nodeId = NodeId.make("node:worktree-landed");
+      const attemptId = RunAttemptId.make("attempt:worktree-landed");
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("worktree-landed:create"),
+        threadId,
+        projectId: ProjectId.make("project:worktree-landed"),
+        title: "Land worktree mid-turn",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feat/landed",
+        worktreePath,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* projections.apply({
+        id: EventId.make("worktree-landed:session"),
+        type: "provider-session.attached",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: sessionId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: worktreePath,
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilitiesV2,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make("worktree-landed:provider-thread"),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: providerThreadId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          providerSessionId: sessionId,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: {
+            driver: adapter.driver,
+            nativeId: "native:worktree-landed",
+            strength: "strong",
+          },
+          nativeConversationHeadRef: null,
+          status: "active",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make("worktree-landed:run"),
+        type: "run.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId,
+          userMessageId: MessageId.make("message:worktree-landed"),
+          rootNodeId: nodeId,
+          activeAttemptId: attemptId,
+          status: "running",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+
+      const mismatch = yield* orchestrator
+        .dispatch({
+          type: "thread.worktree.landed",
+          commandId: CommandId.make("worktree-landed:mismatch"),
+          threadId,
+          expectedWorktreePath: "/repo-worktrees/different",
+          targetBranch: "main",
+        })
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(mismatch));
+
+      const settleOnlyCommandId = CommandId.make("worktree-landed:settle-only");
+      yield* orchestrator.dispatch({
+        type: "thread.worktree.landed",
+        commandId: settleOnlyCommandId,
+        threadId,
+        expectedWorktreePath: worktreePath,
+        targetBranch: "main",
+        clearWorktree: false,
+      });
+
+      const committed = yield* events
+        .readByCommandId({ commandId: settleOnlyCommandId })
+        .pipe(Stream.runCollect);
+      assert.deepEqual(
+        committed.map((entry) => entry.event.type),
+        ["thread.settled", "provider-session.detached"],
+      );
+      const settled = yield* projections.getThread(threadId);
+      assert.equal(settled.worktreePath, worktreePath);
+      assert.equal(settled.branch, "feat/landed");
+      assert.equal(settled.settledOverride, "settled");
+      assert.isNotNull(settled.settledAt);
+      const detaches = (yield* outbox.listByCommandId(settleOnlyCommandId)).filter(
+        (effect) => effect.request.type === "provider-session.detach",
+      );
+      assert.deepEqual(
+        detaches.map((effect) => effect.request),
+        [
+          {
+            type: "provider-session.detach",
+            providerSessionId: sessionId,
+            detail: "Worktree landed.",
+          },
+        ],
+      );
+
+      const landCommandId = CommandId.make("worktree-landed:apply");
+      yield* orchestrator.dispatch({
+        type: "thread.worktree.landed",
+        commandId: landCommandId,
+        threadId,
+        expectedWorktreePath: worktreePath,
+        targetBranch: "main",
+      });
+      const updated = yield* projections.getThread(threadId);
+      assert.isNull(updated.worktreePath);
+      assert.equal(updated.branch, "main");
+      assert.equal(updated.settledOverride, "settled");
+      assert.deepEqual(updated.settledAt, settled.settledAt);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a message waits for the worktree a launch is still preparing", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

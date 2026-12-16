@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { triggerLiveCleanupSweep } from "../cli/policy.ts";
 import * as ServerConfig from "../config.ts";
 import {
   DEFAULT_PEER_GUARD_CONFIG,
@@ -75,6 +76,129 @@ describe("ProjectPolicyEngine", () => {
       },
     });
     expect(userResult.decision).toBe("allow");
+
+    // Legacy persisted PeerGuardConfig lacking worktree prefixes must still enforce them,
+    // including flattened nested override paths.
+    const legacyPeerGuard = {
+      ...DEFAULT_PEER_GUARD_CONFIG,
+      protectedSettingPrefixes: ["policy.", "vault."],
+    };
+    for (const target of [
+      "worktreeIsolation",
+      "worktreeCleanup",
+      "worktreeOnMerge",
+      "projectSettingsOverrides.proj-1.worktreeIsolation",
+      "storageCleanup.worktreeOnMerge",
+    ]) {
+      const legacyAgent = evaluateProjectPolicy({
+        rules: [],
+        peerGuard: legacyPeerGuard,
+        context: {
+          actionKind: "critical_setting",
+          target,
+          actor: "agent",
+        },
+      });
+      expect(legacyAgent.decision).toBe("ask");
+      expect(legacyAgent.matchedRuleId).toBe("builtin:critical-setting");
+
+      const legacyUser = evaluateProjectPolicy({
+        rules: [],
+        peerGuard: legacyPeerGuard,
+        context: {
+          actionKind: "critical_setting",
+          target,
+          actor: "user",
+        },
+      });
+      expect(legacyUser.decision).toBe("allow");
+    }
+  });
+
+  it("denies non-user primary checkout mutations while allowing linked worktrees and user actions", () => {
+    for (const actionKind of ["file_write", "git_mutation"] as const) {
+      const denied = evaluateProjectPolicy({
+        rules: [],
+        peerGuard: DEFAULT_PEER_GUARD_CONFIG,
+        context: {
+          actionKind,
+          target: actionKind === "file_write" ? "src/app.ts" : "vcsSwitchRef",
+          actor: "agent",
+          isPrimaryCheckout: true,
+          currentBranch: "main",
+        },
+      });
+      expect(denied.decision).toBe("deny");
+      expect(denied.matchedRuleId).toBe("builtin:main-checkout-mutation");
+      expect(denied.reason).toContain("harpia_worktree_handoff");
+      expect(denied.reason).toContain("harpia_worktree_add_repo");
+      expect(denied.reason).toContain("harpia_thread_launch");
+
+      const worktreeAllowed = evaluateProjectPolicy({
+        rules: [],
+        peerGuard: DEFAULT_PEER_GUARD_CONFIG,
+        context: {
+          actionKind,
+          target: actionKind === "file_write" ? "src/app.ts" : "vcsSwitchRef",
+          actor: "agent",
+          isPrimaryCheckout: false,
+          currentBranch: "feat/isolated",
+        },
+      });
+      expect(worktreeAllowed.decision).toBe("allow");
+
+      const userAllowed = evaluateProjectPolicy({
+        rules: [],
+        peerGuard: DEFAULT_PEER_GUARD_CONFIG,
+        context: {
+          actionKind,
+          target: actionKind === "file_write" ? "src/app.ts" : "vcsSwitchRef",
+          actor: "user",
+          isPrimaryCheckout: true,
+          currentBranch: "main",
+        },
+      });
+      expect(userAllowed.decision).toBe("allow");
+    }
+  });
+
+  it("denies unmanaged raw git worktree add across shell_exec, git_mutation, and peer_delegation", () => {
+    const blockedCommands = [
+      "git worktree add ../wt feat/a",
+      "git -C /repo worktree add ../wt feat/b",
+      "git -c core.autocrlf=false worktree add ../wt feat/c",
+    ];
+    for (const actionKind of ["shell_exec", "git_mutation", "peer_delegation"] as const) {
+      for (const command of blockedCommands) {
+        const denied = evaluateProjectPolicy({
+          rules: [],
+          peerGuard: DEFAULT_PEER_GUARD_CONFIG,
+          context: {
+            actionKind,
+            target: actionKind === "peer_delegation" ? "Create worktree" : command,
+            detail: actionKind === "peer_delegation" ? command : undefined,
+            actor: actionKind === "peer_delegation" ? "peer" : "agent",
+          },
+        });
+        expect(denied.decision).toBe("deny");
+        expect(denied.matchedRuleId).toBe("builtin:unmanaged-worktree-add");
+        expect(denied.reason).toContain("harpia_worktree_handoff");
+      }
+
+      for (const safeCommand of ["git worktree list", "git status"]) {
+        const allowed = evaluateProjectPolicy({
+          rules: [],
+          peerGuard: DEFAULT_PEER_GUARD_CONFIG,
+          context: {
+            actionKind,
+            target: actionKind === "peer_delegation" ? "Inspect repo" : safeCommand,
+            detail: actionKind === "peer_delegation" ? safeCommand : undefined,
+            actor: actionKind === "peer_delegation" ? "peer" : "agent",
+          },
+        });
+        expect(allowed.decision).toBe("allow");
+      }
+    }
   });
 
   it("enforces Peer Guard privilege escalation, destructive git, and remote peer checks", () => {
@@ -518,17 +642,57 @@ describe("ProjectPolicyService", () => {
             expect(foreignStatus.installed).toBe(true);
             expect(foreignStatus.managedByT3).toBe(false);
 
-            const conflictExit = yield* Effect.exit(
-              service.installGuardHook({ repoPath: repoDir, force: false }),
+            // POSIX shell hooks are chained in-place without force, preserving user commands idempotently.
+            const chained = yield* service.installGuardHook({ repoPath: repoDir, force: false });
+            expect(chained.managedByT3).toBe(true);
+            expect(chained.upToDate).toBe(true);
+            const chainedContent = yield* fs.readFileString(hookPath);
+            expect(chainedContent).toContain("echo custom");
+            expect(chainedContent).toContain(ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN);
+            expect(chainedContent).toContain(ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_END);
+
+            const reinstalled = yield* service.installGuardHook({
+              repoPath: repoDir,
+              force: false,
+            });
+            expect(reinstalled.managedByT3).toBe(true);
+            expect(reinstalled.upToDate).toBe(true);
+            const reinstalledContent = yield* fs.readFileString(hookPath);
+            expect(reinstalledContent).toBe(chainedContent);
+            expect(
+              reinstalledContent.split(ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN),
+            ).toHaveLength(2);
+
+            // Non-shell and binary foreign hooks fail with hook_conflict unless force=true.
+            const preCommitPath = path.join(repoDir, ".git", "hooks", "pre-commit");
+            yield* fs.writeFileString(preCommitPath, "#!/usr/bin/env python3\nprint('custom')\n");
+            const nonShellError = yield* service
+              .installGuardHook({ repoPath: repoDir, force: false })
+              .pipe(Effect.flip);
+            expect(nonShellError.code).toBe("hook_conflict");
+            expect(yield* fs.readFileString(preCommitPath)).toContain("print('custom')");
+
+            const postMergePath = path.join(repoDir, ".git", "hooks", "post-merge");
+            yield* fs.writeFile(
+              postMergePath,
+              new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01]),
             );
-            expect(conflictExit._tag).toBe("Failure");
-            expect(yield* fs.readFileString(hookPath)).toContain("echo custom");
+            const binaryError = yield* service
+              .installGuardHook({ repoPath: repoDir, force: false, hooks: ["post-merge"] })
+              .pipe(Effect.flip);
+            expect(binaryError.code).toBe("hook_conflict");
 
             const installed = yield* service.installGuardHook({ repoPath: repoDir, force: true });
             expect(installed.managedByT3).toBe(true);
             expect(installed.upToDate).toBe(true);
             expect(yield* fs.readFileString(hookPath)).toContain(
               ProjectPolicyService.T3_POLICY_GUARD_HOOK_MARKER,
+            );
+            expect(yield* fs.readFileString(preCommitPath)).toContain(
+              ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN,
+            );
+            expect(yield* fs.readFileString(postMergePath)).toContain(
+              ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN,
             );
 
             const wtStatus = yield* service.checkGuardHook({ repoPath: worktreeDir });
@@ -546,6 +710,95 @@ describe("ProjectPolicyService", () => {
           }).pipe(Effect.provide(makeTestLayer(tempDir)));
         }).pipe(Effect.provide(NodeServices.layer)),
       ),
+  );
+
+  it.effect(
+    "resolves relative and absolute core.hooksPath and updates delimited blocks idempotently",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-hookspath-" });
+          const relRepo = path.join(tempDir, "rel-repo");
+          const absRepo = path.join(tempDir, "abs-repo");
+          const absHooksDir = path.join(tempDir, "shared-hooks");
+
+          yield* fs.makeDirectory(path.join(relRepo, ".git"), { recursive: true });
+          yield* fs.writeFileString(path.join(relRepo, ".git", "HEAD"), "ref: refs/heads/main\n");
+          yield* fs.writeFileString(
+            path.join(relRepo, ".git", "config"),
+            "[core]\n\thooksPath = .githooks\n",
+          );
+
+          yield* fs.makeDirectory(path.join(absRepo, ".git"), { recursive: true });
+          yield* fs.writeFileString(path.join(absRepo, ".git", "HEAD"), "ref: refs/heads/main\n");
+          yield* fs.writeFileString(
+            path.join(absRepo, ".git", "config"),
+            `[core]\n\thooksPath = "${absHooksDir}"\n`,
+          );
+
+          yield* Effect.gen(function* () {
+            const service = yield* ProjectPolicyService.ProjectPolicyService;
+
+            const relInstalled = yield* service.installGuardHook({ repoPath: relRepo });
+            expect(relInstalled.managedByT3).toBe(true);
+            expect(relInstalled.upToDate).toBe(true);
+            expect(relInstalled.hooks?.["pre-commit"]?.hookPath).toBe(
+              path.join(relRepo, ".githooks", "pre-commit"),
+            );
+            expect(yield* fs.exists(path.join(relRepo, ".githooks", "pre-commit"))).toBe(true);
+
+            // Replace block body with stale text and verify reinstall updates only the delimited block.
+            const relPreCommit = path.join(relRepo, ".githooks", "pre-commit");
+            yield* fs.writeFileString(
+              relPreCommit,
+              [
+                "#!/bin/sh",
+                ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN,
+                "# stale block",
+                ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_END,
+                "echo trailing-custom",
+                "",
+              ].join("\n"),
+            );
+            const staleStatus = yield* service.checkGuardHook({ repoPath: relRepo });
+            expect(staleStatus.hooks?.["pre-commit"]?.managedByT3).toBe(true);
+            expect(staleStatus.hooks?.["pre-commit"]?.upToDate).toBe(false);
+
+            const refreshed = yield* service.installGuardHook({ repoPath: relRepo, force: false });
+            expect(refreshed.hooks?.["pre-commit"]?.upToDate).toBe(true);
+            const refreshedContent = yield* fs.readFileString(relPreCommit);
+            expect(refreshedContent).toContain("echo trailing-custom");
+            expect(refreshedContent).not.toContain("# stale block");
+            expect(
+              refreshedContent.split(ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN),
+            ).toHaveLength(2);
+
+            const absInstalled = yield* service.installGuardHook({ repoPath: absRepo });
+            expect(absInstalled.managedByT3).toBe(true);
+            expect(absInstalled.upToDate).toBe(true);
+            expect(absInstalled.hooks?.["post-merge"]?.hookPath).toBe(
+              path.join(absHooksDir, "post-merge"),
+            );
+            expect(yield* fs.exists(path.join(absHooksDir, "post-merge"))).toBe(true);
+          }).pipe(Effect.provide(makeTestLayer(tempDir)));
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
+
+  it.effect("triggerLiveCleanupSweep returns false cleanly when no server is running", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-sweep-stopped-" });
+        const triggered = yield* Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          return yield* triggerLiveCleanupSweep(config);
+        }).pipe(Effect.provide(makeTestLayer(tempDir)));
+        expect(triggered).toBe(false);
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    ),
   );
 
   it.effect("signs policy state with PQC hybrid signature and fails closed on disk tampering", () =>

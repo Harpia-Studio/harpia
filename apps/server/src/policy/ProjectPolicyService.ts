@@ -6,8 +6,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
   HybridSignature,
@@ -20,7 +23,9 @@ import {
   type PolicyDeleteRuleInput,
   type PolicyEvaluateActionInput,
   type PolicyEvaluationResult,
+  type PolicyGuardHookEntry,
   type PolicyGuardHookInput,
+  type PolicyGuardHookKind,
   type PolicyGuardHookStatus,
   type PolicyIntegrityStatus,
   PolicyRule,
@@ -33,6 +38,7 @@ import {
 } from "@harpia/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { expandHomePath } from "../os-jank.ts";
 import { KeyringService } from "../security/KeyringService.ts";
 import { SealedAuditService } from "../security/SealedAuditService.ts";
 import { DEFAULT_PEER_GUARD_CONFIG, evaluateProjectPolicy } from "./ProjectPolicyEngine.ts";
@@ -43,31 +49,199 @@ const MAX_APPROVALS = 100;
 const MAX_AUDIT_ENTRIES = 200;
 
 export const T3_POLICY_GUARD_HOOK_MARKER = "# HARPIA-POLICY-GUARD-HOOK-V1";
+export const HARPIA_POLICY_GUARD_BLOCK_BEGIN = "# BEGIN HARPIA-POLICY-GUARD-V1";
+export const HARPIA_POLICY_GUARD_BLOCK_END = "# END HARPIA-POLICY-GUARD-V1";
 
-const T3_PRE_PUSH_HOOK_SCRIPT = `#!/bin/sh
-${T3_POLICY_GUARD_HOOK_MARKER}
-# Managed by Harpia Project Policy & Guardrails.
-# Set T3_ALLOW_PROTECTED_PUSH=1 to intentionally bypass for a single push.
-if [ "\${T3_ALLOW_PROTECTED_PUSH:-0}" = "1" ]; then
-  exit 0
-fi
+export const ALL_GUARD_HOOK_KINDS: readonly PolicyGuardHookKind[] = [
+  "pre-push",
+  "pre-commit",
+  "post-merge",
+];
 
-while read -r local_ref local_sha remote_ref remote_sha; do
-  case "$remote_ref" in
-    refs/heads/main|refs/heads/master)
-      echo "T3 Policy Guard: direct push to protected branch $remote_ref is blocked. Set T3_ALLOW_PROTECTED_PUSH=1 to override." >&2
-      exit 1
-      ;;
-  esac
-  if [ "$remote_sha" != "0000000000000000000000000000000000000000" ] && [ -n "$remote_sha" ] && [ -n "$local_sha" ]; then
-    if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
-      echo "T3 Policy Guard: non-fast-forward (force) push to $remote_ref is blocked. Set T3_ALLOW_PROTECTED_PUSH=1 to override." >&2
-      exit 1
-    fi
-  fi
-done
-exit 0
-`;
+const POSIX_SHELL_SHEBANG_RE =
+  /^#!\s*(?:\/(?:usr\/)?bin\/(?:sh|bash)|\/usr\/bin\/env\s+(?:sh|bash))(?:\s+.*)?$/;
+
+const GUARD_HOOK_BLOCKS: Readonly<Record<PolicyGuardHookKind, string>> = {
+  "pre-push": [
+    HARPIA_POLICY_GUARD_BLOCK_BEGIN,
+    T3_POLICY_GUARD_HOOK_MARKER,
+    "# Managed by Harpia Project Policy & Guardrails.",
+    "# Set T3_ALLOW_PROTECTED_PUSH=1 to intentionally bypass for a single push.",
+    'if [ "${T3_ALLOW_PROTECTED_PUSH:-0}" != "1" ]; then',
+    '  _harpia_stdin="$(mktemp)"',
+    "  trap 'rm -f \"$_harpia_stdin\"' EXIT",
+    '  cat > "$_harpia_stdin"',
+    "  while read -r local_ref local_sha remote_ref remote_sha; do",
+    '    case "$remote_ref" in',
+    "      refs/heads/main|refs/heads/master)",
+    '        echo "Harpia Policy Guard: direct push to protected branch $remote_ref is blocked. Set T3_ALLOW_PROTECTED_PUSH=1 to override." >&2',
+    "        exit 1",
+    "        ;;",
+    "    esac",
+    '    if [ "$remote_sha" != "0000000000000000000000000000000000000000" ] && [ -n "$remote_sha" ] && [ -n "$local_sha" ]; then',
+    '      if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then',
+    '        echo "Harpia Policy Guard: non-fast-forward (force) push to $remote_ref is blocked. Set T3_ALLOW_PROTECTED_PUSH=1 to override." >&2',
+    "        exit 1",
+    "      fi",
+    "    fi",
+    '  done < "$_harpia_stdin"',
+    '  exec < "$_harpia_stdin"',
+    "fi",
+    HARPIA_POLICY_GUARD_BLOCK_END,
+  ].join("\n"),
+  "pre-commit": [
+    HARPIA_POLICY_GUARD_BLOCK_BEGIN,
+    T3_POLICY_GUARD_HOOK_MARKER,
+    "# Managed by Harpia Project Policy & Guardrails.",
+    "# Set T3_ALLOW_PROTECTED_COMMIT=1 to intentionally bypass for a single commit.",
+    'if [ "${T3_ALLOW_PROTECTED_COMMIT:-0}" != "1" ]; then',
+    '  _harpia_git_dir="$(git rev-parse --git-dir 2>/dev/null || true)"',
+    '  _harpia_common_dir="$(git rev-parse --git-common-dir 2>/dev/null || true)"',
+    "  _harpia_is_primary=0",
+    '  if [ -n "$_harpia_git_dir" ] && [ -n "$_harpia_common_dir" ]; then',
+    '    _harpia_git_abs="$(cd "$_harpia_git_dir" 2>/dev/null && pwd -P || true)"',
+    '    _harpia_common_abs="$(cd "$_harpia_common_dir" 2>/dev/null && pwd -P || true)"',
+    '    if [ -n "$_harpia_git_abs" ] && [ "$_harpia_git_abs" = "$_harpia_common_abs" ]; then',
+    "      _harpia_is_primary=1",
+    "    fi",
+    "  fi",
+    '  if [ "$_harpia_is_primary" = "1" ]; then',
+    '    _harpia_branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"',
+    '    case "$_harpia_branch" in',
+    "      main|master)",
+    '        echo "Harpia Policy Guard: direct commit to protected branch $_harpia_branch in the primary checkout is blocked. Use harpia_worktree_handoff and harpia_worktree_land, or set T3_ALLOW_PROTECTED_COMMIT=1 to override." >&2',
+    "        exit 1",
+    "        ;;",
+    "    esac",
+    '    if [ "${HARPIA_AGENT_SESSION:-0}" = "1" ]; then',
+    '      echo "Harpia Policy Guard: agent commits in the primary checkout are blocked. Move to an isolated worktree using harpia_worktree_handoff and land with harpia_worktree_land, or set T3_ALLOW_PROTECTED_COMMIT=1 to override." >&2',
+    "      exit 1",
+    "    fi",
+    "  fi",
+    "fi",
+    HARPIA_POLICY_GUARD_BLOCK_END,
+  ].join("\n"),
+  "post-merge": [
+    HARPIA_POLICY_GUARD_BLOCK_BEGIN,
+    T3_POLICY_GUARD_HOOK_MARKER,
+    "# Managed by Harpia Project Policy & Guardrails.",
+    "if command -v t3 >/dev/null 2>&1; then",
+    "  (t3 policy cleanup-sweep </dev/null >/dev/null 2>&1 &)",
+    "elif command -v harpia >/dev/null 2>&1; then",
+    "  (harpia policy cleanup-sweep </dev/null >/dev/null 2>&1 &)",
+    "fi",
+    ":",
+    HARPIA_POLICY_GUARD_BLOCK_END,
+  ].join("\n"),
+};
+
+function renderStandaloneHook(kind: PolicyGuardHookKind): string {
+  return `#!/bin/sh\n${GUARD_HOOK_BLOCKS[kind]}\nexit 0\n`;
+}
+
+function parseCoreHooksPathFromGitConfig(configText: string): string | null {
+  let inCoreSection = false;
+  for (const rawLine of configText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) {
+      continue;
+    }
+    if (line.startsWith("[")) {
+      inCoreSection = /^\[core\]$/i.test(line);
+      continue;
+    }
+    if (!inCoreSection) {
+      continue;
+    }
+    const match = /^hookspath\s*=\s*(.+)$/i.exec(line);
+    if (match?.[1]) {
+      const value = match[1]
+        .trim()
+        .replace(/^"(.*)"$/, "$1")
+        .trim();
+      if (value.length > 0) {
+        return value;
+      }
+    }
+  }
+  return null;
+}
+
+function inspectHookBytes(
+  rawBytes: Uint8Array,
+  kind: PolicyGuardHookKind,
+): { readonly managedByT3: boolean; readonly upToDate: boolean } {
+  if (rawBytes.includes(0)) {
+    return { managedByT3: false, upToDate: false };
+  }
+  const text = new TextDecoder().decode(rawBytes);
+  const expectedBlock = GUARD_HOOK_BLOCKS[kind];
+  const beginIdx = text.indexOf(HARPIA_POLICY_GUARD_BLOCK_BEGIN);
+  const endIdx = beginIdx >= 0 ? text.indexOf(HARPIA_POLICY_GUARD_BLOCK_END, beginIdx) : -1;
+  if (beginIdx >= 0 && endIdx > beginIdx) {
+    const existingBlock = text.slice(beginIdx, endIdx + HARPIA_POLICY_GUARD_BLOCK_END.length);
+    return {
+      managedByT3: true,
+      upToDate: existingBlock === expectedBlock && !text.includes("\r"),
+    };
+  }
+  if (text.includes(T3_POLICY_GUARD_HOOK_MARKER)) {
+    return { managedByT3: true, upToDate: false };
+  }
+  return { managedByT3: false, upToDate: false };
+}
+
+function buildInstalledHookContent(input: {
+  readonly kind: PolicyGuardHookKind;
+  readonly hookPath: string;
+  readonly existingBytes: Uint8Array | null;
+  readonly force: boolean;
+}):
+  | { readonly ok: true; readonly content: string }
+  | { readonly ok: false; readonly detail: string } {
+  const { kind, hookPath, existingBytes, force } = input;
+  if (existingBytes === null || force) {
+    return { ok: true, content: renderStandaloneHook(kind) };
+  }
+  if (existingBytes.includes(0)) {
+    return {
+      ok: false,
+      detail: `An existing binary ${kind} hook already exists at ${hookPath}. Pass force=true to overwrite it.`,
+    };
+  }
+  const normalizedText = new TextDecoder().decode(existingBytes).replaceAll("\r\n", "\n");
+  const expectedBlock = GUARD_HOOK_BLOCKS[kind];
+  const beginIdx = normalizedText.indexOf(HARPIA_POLICY_GUARD_BLOCK_BEGIN);
+  const endIdx =
+    beginIdx >= 0 ? normalizedText.indexOf(HARPIA_POLICY_GUARD_BLOCK_END, beginIdx) : -1;
+  if (beginIdx >= 0 && endIdx > beginIdx) {
+    const updated =
+      normalizedText.slice(0, beginIdx) +
+      expectedBlock +
+      normalizedText.slice(endIdx + HARPIA_POLICY_GUARD_BLOCK_END.length);
+    return {
+      ok: true,
+      content: updated.endsWith("\n") ? updated : `${updated}\n`,
+    };
+  }
+  if (normalizedText.includes(T3_POLICY_GUARD_HOOK_MARKER)) {
+    return { ok: true, content: renderStandaloneHook(kind) };
+  }
+  const newlineIdx = normalizedText.indexOf("\n");
+  const firstLine = (newlineIdx >= 0 ? normalizedText.slice(0, newlineIdx) : normalizedText).trim();
+  if (!POSIX_SHELL_SHEBANG_RE.test(firstLine)) {
+    return {
+      ok: false,
+      detail: `An existing non-POSIX ${kind} hook already exists at ${hookPath}. Pass force=true to overwrite it.`,
+    };
+  }
+  const rest = newlineIdx >= 0 ? normalizedText.slice(newlineIdx + 1) : "";
+  const chained = `${firstLine}\n${expectedBlock}\n${rest}`;
+  return {
+    ok: true,
+    content: chained.endsWith("\n") ? chained : `${chained}\n`,
+  };
+}
 
 const PersistedApproval = Schema.Struct({
   ...PolicyApprovalRequest.fields,
@@ -205,6 +379,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  const spawnerOption = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
   const lock = Semaphore.makeUnsafe(1);
 
   const ambientKeyring = yield* Effect.serviceOption(KeyringService);
@@ -389,6 +564,36 @@ const make = Effect.gen(function* () {
     } satisfies PolicyIntegrityStatus;
   });
 
+  const readConfiguredHooksPath = Effect.fn("ProjectPolicyService.readConfiguredHooksPath")(
+    function* (resolvedRepo: string, gitConfigDir: string) {
+      if (Option.isSome(spawnerOption)) {
+        const fromGit = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const child = yield* spawnerOption.value.spawn(
+              ChildProcess.make("git", ["-C", resolvedRepo, "config", "--get", "core.hooksPath"], {
+                stdin: "ignore",
+                stdout: "pipe",
+                stderr: "ignore",
+              }),
+            );
+            const [stdout, exitCode] = yield* Effect.all(
+              [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
+              { concurrency: 2 },
+            );
+            const trimmed = stdout.trim();
+            return exitCode === 0 && trimmed.length > 0 ? trimmed : null;
+          }),
+        ).pipe(Effect.orElseSucceed(() => null));
+        if (fromGit !== null) {
+          return fromGit;
+        }
+      }
+      const configPath = path.join(gitConfigDir, "config");
+      const configText = yield* fs.readFileString(configPath).pipe(Effect.orElseSucceed(() => ""));
+      return configText.length > 0 ? parseCoreHooksPathFromGitConfig(configText) : null;
+    },
+  );
+
   const resolveGitHooksDir = Effect.fn("ProjectPolicyService.resolveGitHooksDir")(function* (
     repoPath: string,
   ) {
@@ -410,54 +615,72 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    let defaultHooksDir: string;
+    let gitConfigDir: string;
     if (stat.type === "Directory") {
-      return path.join(dotGitPath, "hooks");
-    }
-    // Worktrees store a `.git` pointer file with `gitdir: <path>`.
-    const pointer = yield* fs.readFileString(dotGitPath).pipe(
-      Effect.tapError((cause) =>
-        Effect.logDebug("Failed to read .git pointer file", { dotGitPath, cause }),
-      ),
-      Effect.mapError(
-        (cause) =>
-          new ProjectPolicyError({
-            code: "storage_error",
-            detail: `Unable to read ${dotGitPath}: ${cause.message}`,
-          }),
-      ),
-    );
-    const firstLine = pointer.split(/\r?\n/, 1)[0]?.trim() ?? "";
-    if (!firstLine.startsWith("gitdir:")) {
-      return null;
-    }
-    const gitDirRaw = firstLine.slice("gitdir:".length).trim();
-    const gitDir = path.resolve(resolvedRepo, gitDirRaw);
-    const hasHead = yield* fs
-      .exists(path.join(gitDir, "HEAD"))
-      .pipe(Effect.orElseSucceed(() => false));
-    if (!hasHead) {
-      return null;
-    }
-    const commonDirFile = path.join(gitDir, "commondir");
-    if (yield* fs.exists(commonDirFile).pipe(Effect.orElseSucceed(() => false))) {
-      const commonRaw = (yield* fs
-        .readFileString(commonDirFile)
-        .pipe(Effect.orElseSucceed(() => ""))).trim();
-      if (commonRaw.length > 0) {
-        const commonDir = path.resolve(gitDir, commonRaw);
-        const commonHasHead = yield* fs
-          .exists(path.join(commonDir, "HEAD"))
-          .pipe(Effect.orElseSucceed(() => false));
-        const commonHasObjects = yield* fs
-          .exists(path.join(commonDir, "objects"))
-          .pipe(Effect.orElseSucceed(() => false));
-        if (!commonHasHead && !commonHasObjects) {
-          return null;
+      defaultHooksDir = path.join(dotGitPath, "hooks");
+      gitConfigDir = dotGitPath;
+    } else {
+      // Worktrees store a `.git` pointer file with `gitdir: <path>`.
+      const pointer = yield* fs.readFileString(dotGitPath).pipe(
+        Effect.tapError((cause) =>
+          Effect.logDebug("Failed to read .git pointer file", { dotGitPath, cause }),
+        ),
+        Effect.mapError(
+          (cause) =>
+            new ProjectPolicyError({
+              code: "storage_error",
+              detail: `Unable to read ${dotGitPath}: ${cause.message}`,
+            }),
+        ),
+      );
+      const firstLine = pointer.split(/\r?\n/, 1)[0]?.trim() ?? "";
+      if (!firstLine.startsWith("gitdir:")) {
+        return null;
+      }
+      const gitDirRaw = firstLine.slice("gitdir:".length).trim();
+      const gitDir = path.resolve(resolvedRepo, gitDirRaw);
+      const hasHead = yield* fs
+        .exists(path.join(gitDir, "HEAD"))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!hasHead) {
+        return null;
+      }
+      defaultHooksDir = path.join(gitDir, "hooks");
+      gitConfigDir = gitDir;
+      const commonDirFile = path.join(gitDir, "commondir");
+      if (yield* fs.exists(commonDirFile).pipe(Effect.orElseSucceed(() => false))) {
+        const commonRaw = (yield* fs
+          .readFileString(commonDirFile)
+          .pipe(Effect.orElseSucceed(() => ""))).trim();
+        if (commonRaw.length > 0) {
+          const commonDir = path.resolve(gitDir, commonRaw);
+          const commonHasHead = yield* fs
+            .exists(path.join(commonDir, "HEAD"))
+            .pipe(Effect.orElseSucceed(() => false));
+          const commonHasObjects = yield* fs
+            .exists(path.join(commonDir, "objects"))
+            .pipe(Effect.orElseSucceed(() => false));
+          if (!commonHasHead && !commonHasObjects) {
+            return null;
+          }
+          defaultHooksDir = path.join(commonDir, "hooks");
+          gitConfigDir = commonDir;
         }
-        return path.join(commonDir, "hooks");
       }
     }
-    return path.join(gitDir, "hooks");
+
+    const configuredHooksPath = yield* readConfiguredHooksPath(resolvedRepo, gitConfigDir);
+    if (configuredHooksPath !== null) {
+      const expanded = configuredHooksPath.startsWith("~")
+        ? yield* expandHomePath(configuredHooksPath).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.orElseSucceed(() => configuredHooksPath),
+          )
+        : configuredHooksPath;
+      return path.resolve(resolvedRepo, expanded);
+    }
+    return defaultHooksDir;
   });
 
   const getSnapshot = Effect.fn("ProjectPolicyService.getSnapshot")(function* () {
@@ -675,6 +898,8 @@ const make = Effect.gen(function* () {
             callerRuntimeMode: input.callerRuntimeMode,
             requestedRuntimeMode: input.requestedRuntimeMode,
             isRemotePeer: input.isRemotePeer,
+            isPrimaryCheckout: input.isPrimaryCheckout,
+            currentBranch: input.currentBranch,
           },
         });
 
@@ -870,6 +1095,60 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const inspectAllGuardHooks = Effect.fn("ProjectPolicyService.inspectAllGuardHooks")(function* (
+    hooksDir: string,
+  ) {
+    const entries = yield* Effect.forEach(ALL_GUARD_HOOK_KINDS, (kind) =>
+      Effect.gen(function* () {
+        const hookPath = path.join(hooksDir, kind);
+        const exists = yield* fs.exists(hookPath).pipe(Effect.orElseSucceed(() => false));
+        if (!exists) {
+          return [
+            kind,
+            {
+              hookPath,
+              installed: false,
+              managedByT3: false,
+              upToDate: false,
+            } satisfies PolicyGuardHookEntry,
+          ] as const;
+        }
+        const rawBytes = yield* fs
+          .readFile(hookPath)
+          .pipe(Effect.orElseSucceed(() => new Uint8Array()));
+        const inspection = inspectHookBytes(rawBytes, kind);
+        return [
+          kind,
+          {
+            hookPath,
+            installed: true,
+            managedByT3: inspection.managedByT3,
+            upToDate: inspection.upToDate,
+          } satisfies PolicyGuardHookEntry,
+        ] as const;
+      }),
+    );
+    return Object.fromEntries(entries) as Record<PolicyGuardHookKind, PolicyGuardHookEntry>;
+  });
+
+  const buildHookStatus = (
+    resolvedRepo: string,
+    hooks: Record<PolicyGuardHookKind, PolicyGuardHookEntry>,
+    targetHooks: readonly PolicyGuardHookKind[],
+  ): PolicyGuardHookStatus => {
+    const targetEntries = targetHooks.map((kind) => hooks[kind]);
+    const primaryKind = targetHooks.includes("pre-push") ? "pre-push" : targetHooks[0]!;
+    return {
+      repoPath: resolvedRepo,
+      isGitRepo: true,
+      hookPath: hooks[primaryKind].hookPath,
+      installed: targetEntries.some((entry) => entry.installed),
+      managedByT3: targetEntries.every((entry) => entry.managedByT3),
+      upToDate: targetEntries.every((entry) => entry.upToDate),
+      hooks,
+    };
+  };
+
   const checkGuardHook = Effect.fn("ProjectPolicyService.checkGuardHook")(function* (
     input: PolicyGuardHookInput,
   ) {
@@ -885,28 +1164,12 @@ const make = Effect.gen(function* () {
         upToDate: false,
       } satisfies PolicyGuardHookStatus;
     }
-    const hookPath = path.join(hooksDir, "pre-push");
-    const exists = yield* fs.exists(hookPath).pipe(Effect.orElseSucceed(() => false));
-    if (!exists) {
-      return {
-        repoPath: resolvedRepo,
-        isGitRepo: true,
-        hookPath,
-        installed: false,
-        managedByT3: false,
-        upToDate: false,
-      } satisfies PolicyGuardHookStatus;
-    }
-    const contents = yield* fs.readFileString(hookPath).pipe(Effect.orElseSucceed(() => ""));
-    const managedByT3 = contents.includes(T3_POLICY_GUARD_HOOK_MARKER);
-    return {
-      repoPath: resolvedRepo,
-      isGitRepo: true,
-      hookPath,
-      installed: true,
-      managedByT3,
-      upToDate: contents === T3_PRE_PUSH_HOOK_SCRIPT,
-    } satisfies PolicyGuardHookStatus;
+    const targetHooks =
+      input.hooks && input.hooks.length > 0
+        ? Array.from(new Set(input.hooks))
+        : ALL_GUARD_HOOK_KINDS;
+    const hooks = yield* inspectAllGuardHooks(hooksDir);
+    return buildHookStatus(resolvedRepo, hooks, targetHooks);
   });
 
   const installGuardHook = Effect.fn("ProjectPolicyService.installGuardHook")(function* (
@@ -920,19 +1183,35 @@ const make = Effect.gen(function* () {
         detail: `"${resolvedRepo}" is not a Git repository.`,
       });
     }
-    const hookPath = path.join(hooksDir, "pre-push");
-    const exists = yield* fs.exists(hookPath).pipe(Effect.orElseSucceed(() => false));
-    if (exists) {
-      const existingContents = yield* fs
-        .readFileString(hookPath)
-        .pipe(Effect.orElseSucceed(() => ""));
-      const managedByT3 = existingContents.includes(T3_POLICY_GUARD_HOOK_MARKER);
-      if (!managedByT3 && input.force !== true) {
+    const targetHooks =
+      input.hooks && input.hooks.length > 0
+        ? Array.from(new Set(input.hooks))
+        : ALL_GUARD_HOOK_KINDS;
+
+    const plannedWrites: Array<{
+      readonly kind: PolicyGuardHookKind;
+      readonly hookPath: string;
+      readonly content: string;
+    }> = [];
+    for (const kind of targetHooks) {
+      const hookPath = path.join(hooksDir, kind);
+      const exists = yield* fs.exists(hookPath).pipe(Effect.orElseSucceed(() => false));
+      const existingBytes = exists
+        ? yield* fs.readFile(hookPath).pipe(Effect.orElseSucceed(() => new Uint8Array()))
+        : null;
+      const rendered = buildInstalledHookContent({
+        kind,
+        hookPath,
+        existingBytes,
+        force: input.force === true,
+      });
+      if (!rendered.ok) {
         return yield* new ProjectPolicyError({
           code: "hook_conflict",
-          detail: `An existing pre-push hook already exists at ${hookPath}. Pass force=true to overwrite it.`,
+          detail: rendered.detail,
         });
       }
+      plannedWrites.push({ kind, hookPath, content: rendered.content });
     }
 
     yield* fs.makeDirectory(hooksDir, { recursive: true }).pipe(
@@ -947,19 +1226,25 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    yield* fs.writeFileString(hookPath, T3_PRE_PUSH_HOOK_SCRIPT).pipe(
-      Effect.tapError((cause) =>
-        Effect.logWarning("Failed to write pre-push guard hook", { hookPath, cause }),
-      ),
-      Effect.mapError(
-        (cause) =>
-          new ProjectPolicyError({
-            code: "storage_error",
-            detail: `Unable to write pre-push hook at ${hookPath}: ${cause.message}`,
+    for (const write of plannedWrites) {
+      yield* fs.writeFileString(write.hookPath, write.content).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to write policy guard hook", {
+            hookPath: write.hookPath,
+            kind: write.kind,
+            cause,
           }),
-      ),
-    );
-    yield* fs.chmod(hookPath, 0o755).pipe(Effect.ignore);
+        ),
+        Effect.mapError(
+          (cause) =>
+            new ProjectPolicyError({
+              code: "storage_error",
+              detail: `Unable to write ${write.kind} hook at ${write.hookPath}: ${cause.message}`,
+            }),
+        ),
+      );
+      yield* fs.chmod(write.hookPath, 0o755).pipe(Effect.ignore);
+    }
     yield* sealedAudit.appendBestEffort({
       domain: "policy",
       actor: "user",
@@ -967,17 +1252,11 @@ const make = Effect.gen(function* () {
       targetType: "git_hook",
       targetName: resolvedRepo,
       outcome: "allowed",
-      detail: `Installed pre-push guard hook at ${hookPath}`,
+      detail: `Installed ${targetHooks.join(", ")} guard hooks in ${hooksDir}`,
     });
 
-    return {
-      repoPath: resolvedRepo,
-      isGitRepo: true,
-      hookPath,
-      installed: true,
-      managedByT3: true,
-      upToDate: true,
-    } satisfies PolicyGuardHookStatus;
+    const hooks = yield* inspectAllGuardHooks(hooksDir);
+    return buildHookStatus(resolvedRepo, hooks, targetHooks);
   });
 
   return ProjectPolicyService.of({
