@@ -22432,6 +22432,8 @@
   "56f2dbd498ad43c7": "Impossible de le joindre pour vérifier s’il demande une connexion.",
   "6e26e63dc5feafca": "Utilise des en-têtes",
   "f32721eb9465ffc3": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
+  "edfab3aae1a63b0c": "Optional sign-in",
+  "9bb39e5408e11151": "Works without sign-in. Sign in for higher rate limits or private access.",
   "599789f783e8fee1": "Sans connexion",
   "9eac33b5dfe37339": "Aucune connexion requise. Chaque agent le reçoit.",
   "df44fd2648fe2216": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",

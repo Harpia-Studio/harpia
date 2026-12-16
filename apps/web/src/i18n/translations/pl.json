@@ -23859,6 +23859,8 @@
   "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
   "6e26e63dc5feafca": "Używa nagłówków",
   "f32721eb9465ffc3": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
+  "edfab3aae1a63b0c": "Optional sign-in",
+  "9bb39e5408e11151": "Works without sign-in. Sign in for higher rate limits or private access.",
   "599789f783e8fee1": "Bez logowania",
   "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
   "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",

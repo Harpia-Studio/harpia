@@ -20975,6 +20975,8 @@
   "56f2dbd498ad43c7": "无法连接到它以检查是否需要登录。",
   "6e26e63dc5feafca": "使用标头",
   "f32721eb9465ffc3": "使用此处设置的标头。每个智能体都会获取它。",
+  "edfab3aae1a63b0c": "Optional sign-in",
+  "9bb39e5408e11151": "Works without sign-in. Sign in for higher rate limits or private access.",
   "599789f783e8fee1": "无需登录",
   "9eac33b5dfe37339": "无需登录。每个智能体都会获取它。",
   "df44fd2648fe2216": "在本机运行，由智能体自行启动。",

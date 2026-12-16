@@ -21385,6 +21385,8 @@
   "56f2dbd498ad43c7": "サインインの有無を確認するために接続できませんでした。",
   "6e26e63dc5feafca": "ヘッダー使用",
   "f32721eb9465ffc3": "ここで設定したヘッダーを使います。すべてのエージェントが利用できます。",
+  "edfab3aae1a63b0c": "Optional sign-in",
+  "9bb39e5408e11151": "Works without sign-in. Sign in for higher rate limits or private access.",
   "599789f783e8fee1": "サインイン不要",
   "9eac33b5dfe37339": "サインインは不要です。すべてのエージェントが利用できます。",
   "df44fd2648fe2216": "このマシンで動作し、エージェントが自分で起動します。",

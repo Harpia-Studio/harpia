@@ -875,6 +875,8 @@ function McpGatewayServerRow({
   };
   const group = classifyMcpServerGroup(server);
   const offersSignIn = server.signIn === "signed-out" && server.unavailable === undefined;
+  const offersOptionalSignIn =
+    server.signIn === "optional-sign-in" && server.unavailable === undefined;
   // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- the sign-in a save asked for starts once the environment reports the new server's status
   useEffect(() => {
     if (!signInNext) return;
@@ -903,6 +905,15 @@ function McpGatewayServerRow({
         variant={offersSignIn ? "default" : "outline"}
         size="sm"
         disabled={!offersSignIn}
+        aria-label={gt`Sign in to ${{ server: server.name }}`}
+        onClick={() => void begin()}
+      >
+        <T>Sign in</T>
+      </Button>
+    ) : offersOptionalSignIn ? (
+      <Button
+        variant="outline"
+        size="sm"
         aria-label={gt`Sign in to ${{ server: server.name }}`}
         onClick={() => void begin()}
       >
@@ -1206,6 +1217,13 @@ function mcpServerNoteCopy(
       return {
         label: gt({ context: "MCP server authenticates via custom HTTP headers" })`Uses headers`,
         detail: gt`Uses the headers set here. Every agent gets it.`,
+      };
+    case "optional-sign-in":
+      return {
+        label: gt({
+          context: "MCP server works without sign-in, with optional OAuth",
+        })`Optional sign-in`,
+        detail: gt`Works without sign-in. Sign in for higher rate limits or private access.`,
       };
     case "no-sign-in":
       return {
