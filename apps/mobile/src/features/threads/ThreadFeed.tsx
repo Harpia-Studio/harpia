@@ -56,6 +56,7 @@ import { LinkRequestCard } from "./LinkRequestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
+import { VaultSsoNoticeCard } from "./VaultSsoChallengeCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import {
   WorktreePreparingHeader,
@@ -2477,6 +2478,26 @@ function renderFeedEntry(
         iconColor={iconSubtleColor}
       />
     );
+  }
+
+  if (
+    entry.type === "activity-group" &&
+    entry.activities.length === 1 &&
+    entry.activities[0]!.projectedItem.item.type === "system_notice" &&
+    entry.activities[0]!.projectedItem.item.vaultSsoChallenge !== undefined
+  ) {
+    const ssoActivity = entry.activities[0]!;
+    const ssoItem = ssoActivity.projectedItem.item;
+    if (ssoItem.type === "system_notice" && ssoItem.vaultSsoChallenge !== undefined) {
+      return (
+        <VaultSsoNoticeCard
+          environmentId={props.environmentId}
+          threadId={ssoItem.threadId}
+          noticeChallenge={ssoItem.vaultSsoChallenge}
+          createdAt={ssoActivity.createdAt}
+        />
+      );
+    }
   }
 
   if (entry.type === "activity-group" && isFeedbackRequestActivityGroup(entry)) {

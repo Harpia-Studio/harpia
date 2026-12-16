@@ -1,15 +1,32 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
   type VaultApprovalMode,
   type VaultCliProfileId,
   type VaultCliProfileMetadata,
   type VaultCliProvider,
+  type VaultCliSsoAuthMode,
+  type VaultCliSsoIdpAdapter,
+  type VaultPasskeyId,
+  type VaultPasskeyMetadata,
+  type VaultPasskeyRegistrationSession,
   VaultProfileSlug,
   type VaultScope,
+  type VaultWebCredentialMetadata,
 } from "@harpia/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, Var } from "gt-react";
-import { PlusIcon, Trash2Icon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  HelpCircleIcon,
+  KeyRoundIcon,
+  LogInIcon,
+  PlusIcon,
+  ShieldOffIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { useProjects } from "../../../state/entities";
@@ -38,44 +55,98 @@ import {
 import { Input } from "../../ui/input";
 import { Label } from "../../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../ui/select";
+import { Switch } from "../../ui/switch";
 import { Textarea } from "../../ui/textarea";
 import { toastManager } from "../../ui/toast";
 import { SettingsRow, SettingsSection } from "../settingsLayout";
 import { useSearchableSetting } from "../settingsSearch";
 import {
   findCliPreset,
+  findInvalidHttpsOrigin,
   formatKeyValueLines,
+  parseArgTokens,
   parseKeyValueLines,
+  parseOriginLines,
+  truncateCredentialId,
   VAULT_CLI_PRESETS,
 } from "./vaultPresets";
 
 interface VaultCliProfilesSectionProps {
   readonly environmentId: EnvironmentId;
   readonly cliProfiles: ReadonlyArray<VaultCliProfileMetadata>;
+  readonly webCredentials: ReadonlyArray<VaultWebCredentialMetadata>;
+  readonly passkeys: ReadonlyArray<VaultPasskeyMetadata>;
   readonly readOnly: boolean;
 }
 
 export function VaultCliProfilesSection({
   environmentId,
   cliProfiles,
+  webCredentials,
+  passkeys,
   readOnly,
 }: VaultCliProfilesSectionProps) {
   const gt = useGT();
   const setting = useSearchableSetting();
   const projects = useProjects().filter((p) => p.environmentId === environmentId);
   const deleteCmd = useAtomCommand(vaultAtoms.deleteCliProfile);
+  const startSsoCmd = useAtomCommand(vaultAtoms.startCliSsoLogin, { reportFailure: false });
+  const canUpsertProfilePerm = useAtomValue(
+    vaultAtoms.upsertCliProfile.permissionAtom(environmentId),
+  );
+  const canDeleteProfilePerm = useAtomValue(
+    vaultAtoms.deleteCliProfile.permissionAtom(environmentId),
+  );
+  const canStartSsoPerm = useAtomValue(vaultAtoms.startCliSsoLogin.permissionAtom(environmentId));
+
+  const canUpsertProfile = !readOnly && canUpsertProfilePerm;
+  const canDeleteProfile = !readOnly && canDeleteProfilePerm;
+  const canStartSso = !readOnly && canStartSsoPerm;
+
   const [dialog, setDialog] = useState<
     | null
     | { readonly mode: "add" }
     | { readonly mode: "edit"; readonly profile: VaultCliProfileMetadata }
   >(null);
+  const [webAuthProfileId, setWebAuthProfileId] = useState<VaultCliProfileId | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<VaultCliProfileMetadata | null>(null);
+  const [startingSsoProfileId, setStartingSsoProfileId] = useState<VaultCliProfileId | null>(null);
+
+  const webAuthProfile =
+    webAuthProfileId !== null
+      ? (cliProfiles.find((profile) => profile.id === webAuthProfileId) ?? null)
+      : null;
 
   const handleConfirmDelete = async () => {
-    if (deleteTarget === null) return;
+    if (deleteTarget === null || !canDeleteProfile) return;
     const target = deleteTarget;
     setDeleteTarget(null);
     await deleteCmd({ environmentId, input: { id: target.id } });
+  };
+
+  const handleStartSsoLogin = async (profile: VaultCliProfileMetadata) => {
+    if (!canStartSso) return;
+    setStartingSsoProfileId(profile.id);
+    const result = await startSsoCmd({
+      environmentId,
+      input: { profileId: profile.id },
+    });
+    setStartingSsoProfileId(null);
+    if (AsyncResult.isSuccess(result)) {
+      toastManager.add({
+        type: "success",
+        title: gt`SSO login started for ${{ name: profile.name }}`,
+        description: result.value.userCode
+          ? gt`Device code: ${{ code: result.value.userCode }}`
+          : gt`Follow the active SSO challenge banner to finish signing in.`,
+      });
+    } else {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not start SSO login`,
+        description: String(result.cause),
+      });
+    }
   };
 
   return (
@@ -83,7 +154,7 @@ export function VaultCliProfilesSection({
       <SettingsSection
         {...setting("vault-cli-profiles")}
         headerAction={
-          !readOnly ? (
+          canUpsertProfile ? (
             <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "add" })}>
               <PlusIcon className="size-3" aria-hidden />
               <T>Add CLI profile</T>
@@ -100,6 +171,17 @@ export function VaultCliProfilesSection({
           cliProfiles.map((profile) => {
             const envCount =
               Object.keys(profile.envMapping).length + profile.inlineSecretKeys.length;
+            const isSsoEnabled = profile.sso?.authMode === "sso_device_flow";
+            const profileWebCredential = webCredentials.find(
+              (credential) => credential.profileId === profile.id,
+            );
+            const profilePasskeys = passkeys.filter((passkey) => passkey.profileId === profile.id);
+            const activePasskeyCount = profilePasskeys.filter(
+              (passkey) => passkey.revokedAt === null,
+            ).length;
+            const showWebAuthButton =
+              isSsoEnabled || profileWebCredential !== undefined || profilePasskeys.length > 0;
+
             return (
               <SettingsRow
                 key={profile.id}
@@ -109,6 +191,23 @@ export function VaultCliProfilesSection({
                     <Badge size="sm" variant="secondary">
                       {profile.provider}
                     </Badge>
+                    {isSsoEnabled ? (
+                      <Badge size="sm" variant="secondary">
+                        <T>SSO Device Flow</T>
+                      </Badge>
+                    ) : null}
+                    {profileWebCredential !== undefined || profile.hasWebCredential ? (
+                      <Badge size="sm" variant="success">
+                        <T>Web credentials</T>
+                      </Badge>
+                    ) : null}
+                    {activePasskeyCount > 0 ? (
+                      <Badge size="sm" variant="success">
+                        <T>
+                          <Var>{activePasskeyCount}</Var> passkeys
+                        </T>
+                      </Badge>
+                    ) : null}
                     {profile.approvalMode === "ask" ? (
                       <Badge size="sm" variant="warning">
                         <T>Approval required</T>
@@ -128,11 +227,44 @@ export function VaultCliProfilesSection({
                         </T>
                       </span>
                     ) : null}
+                    {isSsoEnabled && (profile.sso?.allowedAuthOrigins.length ?? 0) > 0 ? (
+                      <span>
+                        <T>
+                          Allowed origins:{" "}
+                          <Var>{(profile.sso?.allowedAuthOrigins ?? []).join(", ")}</Var>
+                        </T>
+                      </span>
+                    ) : null}
                   </span>
                 }
                 control={
-                  !readOnly ? (
-                    <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {isSsoEnabled && canStartSso ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={startingSsoProfileId === profile.id}
+                        onClick={() => void handleStartSsoLogin(profile)}
+                      >
+                        <LogInIcon className="size-3" aria-hidden />
+                        {startingSsoProfileId === profile.id ? (
+                          <T>Starting...</T>
+                        ) : (
+                          <T>Start SSO Login</T>
+                        )}
+                      </Button>
+                    ) : null}
+                    {showWebAuthButton ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setWebAuthProfileId(profile.id)}
+                      >
+                        <KeyRoundIcon className="size-3" aria-hidden />
+                        <T>Auto-Login & Passkey</T>
+                      </Button>
+                    ) : null}
+                    {canUpsertProfile ? (
                       <Button
                         size="xs"
                         variant="ghost"
@@ -140,6 +272,8 @@ export function VaultCliProfilesSection({
                       >
                         <T>Edit</T>
                       </Button>
+                    ) : null}
+                    {canDeleteProfile ? (
                       <Button
                         size="xs"
                         variant="ghost"
@@ -148,8 +282,8 @@ export function VaultCliProfilesSection({
                       >
                         <Trash2Icon className="size-3.5" aria-hidden />
                       </Button>
-                    </div>
-                  ) : null
+                    ) : null}
+                  </div>
                 }
               />
             );
@@ -163,6 +297,19 @@ export function VaultCliProfilesSection({
           existing={dialog.mode === "edit" ? dialog.profile : undefined}
           projects={projects}
           onClose={() => setDialog(null)}
+        />
+      ) : null}
+
+      {webAuthProfile !== null ? (
+        <VaultWebAuthPasskeysDialog
+          environmentId={environmentId}
+          profile={webAuthProfile}
+          webCredential={webCredentials.find(
+            (credential) => credential.profileId === webAuthProfile.id,
+          )}
+          passkeys={passkeys.filter((passkey) => passkey.profileId === webAuthProfile.id)}
+          readOnly={readOnly}
+          onClose={() => setWebAuthProfileId(null)}
         />
       ) : null}
 
@@ -199,6 +346,53 @@ export function VaultCliProfilesSection({
   );
 }
 
+function extractAwsProfileFromArgs(args: ReadonlyArray<string>): string {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (arg === "--profile" && typeof args[i + 1] === "string") {
+      return args[i + 1]!;
+    }
+    if (arg.startsWith("--profile=")) {
+      return arg.slice("--profile=".length);
+    }
+  }
+  return "";
+}
+
+function buildAwsLoginArgs(awsProfileName: string): string {
+  const trimmed = awsProfileName.trim();
+  if (trimmed.length === 0) {
+    return "sso login --no-browser";
+  }
+  return `sso login --profile ${trimmed} --no-browser`;
+}
+
+function mergeOriginFromUrl(existingOrigins: ReadonlyArray<string>, rawUrl: string): Array<string> {
+  const merged = new Set(existingOrigins);
+  const trimmed = rawUrl.trim();
+  if (trimmed.length > 0) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:") {
+        merged.add(parsed.origin);
+      }
+    } catch {
+      // Validated separately before save.
+    }
+  }
+  return Array.from(merged);
+}
+
+function defaultSecurityPageUrl(
+  adapter: VaultCliSsoIdpAdapter | undefined,
+  portalUrl: string | undefined,
+): string | null {
+  if (portalUrl && portalUrl.trim().length > 0) return portalUrl.trim();
+  if (adapter === "github") return "https://github.com/settings/security";
+  if (adapter === "google") return "https://myaccount.google.com/security";
+  return null;
+}
+
 function VaultCliProfileDialog({
   environmentId,
   existing,
@@ -212,8 +406,14 @@ function VaultCliProfileDialog({
 }) {
   const gt = useGT();
   const upsertCmd = useAtomCommand(vaultAtoms.upsertCliProfile);
-  const initialPreset = findCliPreset(existing?.provider ?? "gh");
-  const [provider, setProvider] = useState<VaultCliProvider>(existing?.provider ?? "gh");
+  const canUpsert = useAtomValue(vaultAtoms.upsertCliProfile.permissionAtom(environmentId));
+  const initialProvider: VaultCliProvider = existing?.provider ?? "aws";
+  const initialPreset = findCliPreset(initialProvider);
+  const initialAuthMode: VaultCliSsoAuthMode =
+    existing?.sso?.authMode ??
+    (initialPreset.defaultSso !== undefined ? "sso_device_flow" : "none");
+
+  const [provider, setProvider] = useState<VaultCliProvider>(initialProvider);
   const [name, setName] = useState<string>(existing?.name ?? initialPreset.provider);
   const [binary, setBinary] = useState<string>(existing?.binary ?? initialPreset.binary);
   const [envMappingText, setEnvMappingText] = useState<string>(
@@ -231,6 +431,25 @@ function VaultCliProfileDialog({
     existing?.approvalMode ?? "auto",
   );
   const [description, setDescription] = useState<string>(existing?.description ?? "");
+
+  const [ssoAuthMode, setSsoAuthMode] = useState<VaultCliSsoAuthMode>(initialAuthMode);
+  const [ssoIdpAdapter, setSsoIdpAdapter] = useState<VaultCliSsoIdpAdapter>(
+    existing?.sso?.idpAdapter ?? initialPreset.defaultSso?.idpAdapter ?? "generic",
+  );
+  const [awsProfileName, setAwsProfileName] = useState<string>(
+    extractAwsProfileFromArgs(existing?.sso?.loginArgs ?? []),
+  );
+  const [ssoLoginArgsText, setSsoLoginArgsText] = useState<string>(
+    (existing?.sso?.loginArgs ?? initialPreset.defaultSso?.loginArgs ?? []).join(" "),
+  );
+  const [ssoAllowedOriginsText, setSsoAllowedOriginsText] = useState<string>(
+    (existing?.sso?.allowedAuthOrigins ?? initialPreset.defaultSso?.allowedAuthOrigins ?? []).join(
+      "\n",
+    ),
+  );
+  const [ssoPortalUrl, setSsoPortalUrl] = useState<string>(existing?.sso?.registrationUrl ?? "");
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -241,13 +460,45 @@ function VaultCliProfileDialog({
       setName(preset.provider === "custom" ? "" : preset.provider);
       setBinary(preset.binary);
       setEnvMappingText(preset.suggestedEnvVars.map((v) => `${v}=${v}`).join("\n"));
+      setAwsProfileName("");
+      if (preset.defaultSso !== undefined) {
+        setSsoAuthMode("sso_device_flow");
+        setSsoIdpAdapter(preset.defaultSso.idpAdapter ?? "generic");
+        setSsoLoginArgsText((preset.defaultSso.loginArgs ?? []).join(" "));
+        setSsoAllowedOriginsText(preset.defaultSso.allowedAuthOrigins.join("\n"));
+      } else {
+        setSsoAuthMode("none");
+        setSsoIdpAdapter("generic");
+        setSsoLoginArgsText("");
+        setSsoAllowedOriginsText("");
+      }
     }
   };
 
+  const handleSsoModeChange = (next: VaultCliSsoAuthMode) => {
+    setSsoAuthMode(next);
+    if (next === "sso_device_flow" && ssoAllowedOriginsText.trim().length === 0) {
+      const preset = findCliPreset(provider);
+      if (preset.defaultSso !== undefined) {
+        setSsoIdpAdapter(preset.defaultSso.idpAdapter ?? "generic");
+        if (ssoLoginArgsText.trim().length === 0) {
+          setSsoLoginArgsText((preset.defaultSso.loginArgs ?? []).join(" "));
+        }
+        setSsoAllowedOriginsText(preset.defaultSso.allowedAuthOrigins.join("\n"));
+      }
+    }
+  };
+
+  const handleAwsProfileChange = (nextAwsProfile: string) => {
+    setAwsProfileName(nextAwsProfile);
+    setSsoLoginArgsText(buildAwsLoginArgs(nextAwsProfile));
+  };
+
   const handleSave = async () => {
+    if (!canUpsert) return;
     const slug = name.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9._-]*$/.test(slug)) {
-      setError(gt`Profile slug must use lowercase letters, numbers, dots, dashes, or underscores.`);
+      setError(gt`Profile name must use lowercase letters, numbers, dots, dashes, or underscores.`);
       return;
     }
     if (binary.trim().length === 0) {
@@ -261,14 +512,50 @@ function VaultCliProfileDialog({
       return;
     }
 
+    const trimmedPortalUrl = ssoPortalUrl.trim();
+    const baseOrigins = parseOriginLines(ssoAllowedOriginsText);
+    const parsedOrigins =
+      ssoAuthMode === "sso_device_flow"
+        ? mergeOriginFromUrl(baseOrigins, trimmedPortalUrl)
+        : baseOrigins;
+    const parsedLoginArgs = parseArgTokens(ssoLoginArgsText);
+
+    if (ssoAuthMode === "sso_device_flow") {
+      const invalidOrigin = findInvalidHttpsOrigin(parsedOrigins);
+      if (invalidOrigin !== null) {
+        setError(
+          gt`Allowed auth domains must use https:// URLs (invalid: ${{ origin: invalidOrigin }}).`,
+        );
+        return;
+      }
+      if (trimmedPortalUrl.length > 0 && findInvalidHttpsOrigin([trimmedPortalUrl]) !== null) {
+        setError(gt`SSO Portal URL must be a valid https:// URL.`);
+        return;
+      }
+    }
+
     setError(null);
     setSaving(true);
-    const envMapping = parseKeyValueLines(envMappingText);
-    const inlineSecrets = parseKeyValueLines(inlineSecretsText);
+    const envMapping = ssoAuthMode === "none" ? parseKeyValueLines(envMappingText) : {};
+    const inlineSecrets = ssoAuthMode === "none" ? parseKeyValueLines(inlineSecretsText) : {};
     const subcommands = allowedSubcommands
       .split(",")
       .map((item) => item.trim())
       .filter((item) => item.length > 0);
+
+    const ssoConfig =
+      ssoAuthMode === "sso_device_flow"
+        ? {
+            authMode: ssoAuthMode,
+            allowedAuthOrigins: parsedOrigins,
+            idpAdapter: ssoIdpAdapter,
+            ...(parsedLoginArgs.length > 0 ? { loginArgs: parsedLoginArgs } : {}),
+            ...(trimmedPortalUrl.length > 0 ? { registrationUrl: trimmedPortalUrl } : {}),
+          }
+        : {
+            authMode: "none" as const,
+            allowedAuthOrigins: [],
+          };
 
     const res = await upsertCmd({
       environmentId,
@@ -280,6 +567,7 @@ function VaultCliProfileDialog({
         envMapping,
         ...(Object.keys(inlineSecrets).length > 0 ? { inlineSecrets } : {}),
         allowedSubcommands: subcommands,
+        sso: ssoConfig,
         scope,
         scopeKey: scope === "global" ? null : scopeKey.trim(),
         approvalMode,
@@ -303,22 +591,19 @@ function VaultCliProfileDialog({
         if (!open) onClose();
       }}
     >
-      <DialogPopup className="max-w-lg">
+      <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {existing ? gt`Edit ${{ name: existing.name }}` : gt`Add CLI Vault profile`}
+            {existing ? gt`Edit ${{ name: existing.name }}` : gt`Connect a CLI tool`}
           </DialogTitle>
           <DialogDescription>
-            <T>
-              Credentials are injected directly into the child process environment with shell
-              expansion disabled and stdout/stderr scrubbed.
-            </T>
+            <T>Let agents run this CLI securely without exposing your credentials.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <form
             id="vault-cli-profile-form"
-            className="grid gap-3.5"
+            className="grid gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               void handleSave();
@@ -327,7 +612,7 @@ function VaultCliProfileDialog({
             <div className="grid grid-cols-2 gap-3">
               <div className="grid gap-1.5">
                 <Label>
-                  <T>Provider preset</T>
+                  <T>CLI tool</T>
                 </Label>
                 <Select
                   value={provider}
@@ -351,187 +636,356 @@ function VaultCliProfileDialog({
               </div>
 
               <div className="grid gap-1.5">
-                <Label>
-                  <T>Approval</T>
-                </Label>
-                <Select
-                  value={approvalMode}
-                  onValueChange={(next) => {
-                    if (next === "auto" || next === "ask") setApprovalMode(next);
-                  }}
-                >
-                  <SelectTrigger>
-                    <SelectValue>
-                      {approvalMode === "auto" ? <T>Automatic</T> : <T>Require grant</T>}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    <SelectItem value="auto">
-                      <T>Automatic</T>
-                    </SelectItem>
-                    <SelectItem value="ask">
-                      <T>Require grant</T>
-                    </SelectItem>
-                  </SelectPopup>
-                </Select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
                 <Label htmlFor="vault-cli-name">
-                  <T>Profile slug</T>
+                  <T>Profile name</T>
                 </Label>
                 <Input
                   id="vault-cli-name"
-                  placeholder="aws-prod"
+                  placeholder="aws"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                 />
               </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="vault-cli-binary">
-                  <T>Binary</T>
-                </Label>
-                <Input
-                  id="vault-cli-binary"
-                  placeholder="aws"
-                  value={binary}
-                  onChange={(event) => setBinary(event.target.value)}
-                />
-              </div>
             </div>
 
             <div className="grid gap-1.5">
-              <Label htmlFor="vault-cli-mapping">
-                <T>Vault secret mappings (ENV_VAR=SECRET_NAME, one per line)</T>
+              <Label>
+                <T>Sign-in method</T>
               </Label>
-              <Textarea
-                id="vault-cli-mapping"
-                rows={3}
-                // oxlint-disable-next-line harpia/no-untranslated-copy -- Env mapping syntax example.
-                placeholder="GH_TOKEN=GH_TOKEN"
-                value={envMappingText}
-                onChange={(event) => setEnvMappingText(event.target.value)}
-              />
-            </div>
-
-            <div className="grid gap-1.5">
-              <Label htmlFor="vault-cli-inline">
-                <T>Inline sealed credentials (ENV_VAR=VALUE, optional)</T>
-              </Label>
-              <Textarea
-                id="vault-cli-inline"
-                rows={2}
-                placeholder={
-                  existing && existing.inlineSecretKeys.length > 0
-                    ? gt`Existing keys: ${{ keys: existing.inlineSecretKeys.join(", ") }}`
-                    : // oxlint-disable-next-line harpia/no-untranslated-copy -- Inline credential syntax example.
-                      "API_TOKEN=secret_value"
-                }
-                value={inlineSecretsText}
-                onChange={(event) => setInlineSecretsText(event.target.value)}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
-                <Label htmlFor="vault-cli-subcmds">
-                  <T>Allowed subcommands (optional)</T>
-                </Label>
-                <Input
-                  id="vault-cli-subcmds"
-                  // oxlint-disable-next-line harpia/no-untranslated-copy -- CLI subcommand names example.
-                  placeholder="s3, sts, ecs"
-                  value={allowedSubcommands}
-                  onChange={(event) => setAllowedSubcommands(event.target.value)}
-                />
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="vault-cli-desc">
-                  <T>Note (optional)</T>
-                </Label>
-                <Input
-                  id="vault-cli-desc"
-                  placeholder={gt`Read-only AWS account`}
-                  value={description}
-                  onChange={(event) => setDescription(event.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
-                <Label>
-                  <T>Scope</T>
-                </Label>
-                <Select
-                  value={scope}
-                  onValueChange={(next) => {
-                    if (next === "global" || next === "project" || next === "folder") {
-                      setScope(next);
-                      if (next === "global") setScopeKey("");
-                    }
-                  }}
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={ssoAuthMode === "sso_device_flow" ? "default" : "outline"}
+                  onClick={() => handleSsoModeChange("sso_device_flow")}
                 >
-                  <SelectTrigger>
-                    <SelectValue>
-                      {scope === "global" ? (
-                        <T>Global</T>
-                      ) : scope === "project" ? (
-                        <T>Project</T>
-                      ) : (
-                        <T>Folder</T>
-                      )}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    <SelectItem value="global">
-                      <T>Global</T>
-                    </SelectItem>
-                    <SelectItem value="project">
-                      <T>Project</T>
-                    </SelectItem>
-                    <SelectItem value="folder">
-                      <T>Folder</T>
-                    </SelectItem>
-                  </SelectPopup>
-                </Select>
+                  <T>Browser SSO</T>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={ssoAuthMode === "none" ? "default" : "outline"}
+                  onClick={() => handleSsoModeChange("none")}
+                >
+                  <T>API Keys / Env vars</T>
+                </Button>
               </div>
-              {scope === "project" ? (
+            </div>
+
+            {ssoAuthMode === "sso_device_flow" ? (
+              <div className="grid gap-3 rounded-md border border-border/70 p-3">
+                {provider === "aws" ? (
+                  <>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="vault-cli-aws-profile">
+                        <T>AWS profile name (from ~/.aws/config)</T>
+                      </Label>
+                      <Input
+                        id="vault-cli-aws-profile"
+                        placeholder="BidChexProduction"
+                        value={awsProfileName}
+                        onChange={(event) => handleAwsProfileChange(event.target.value)}
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="vault-cli-sso-portal">
+                        <T>AWS Access Portal URL (optional)</T>
+                      </Label>
+                      <Input
+                        id="vault-cli-sso-portal"
+                        placeholder="https://your-company.awsapps.com/start"
+                        value={ssoPortalUrl}
+                        onChange={(event) => setSsoPortalUrl(event.target.value)}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        <T>
+                          Needed only if you want 1-click Auto-Login or a Harpia Passkey. Allowed
+                          domains are configured automatically from this URL.
+                        </T>
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      When your session expires, Harpia will show an approval card with a sign-in
+                      link and one-time code. After saving, click Auto-Login &amp; Passkey to set up
+                      1-click sign-in.
+                    </T>
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="grid gap-3">
                 <div className="grid gap-1.5">
-                  <Label>
-                    <T>Project</T>
+                  <Label htmlFor="vault-cli-mapping">
+                    <T>Environment variable mappings</T>
                   </Label>
-                  <Select
-                    value={scopeKey}
-                    onValueChange={(next) => {
-                      if (typeof next === "string") setScopeKey(next);
-                    }}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder={gt`Choose a project`} />
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {projects.map((project) => (
-                        <SelectItem key={project.id} value={project.id}>
-                          {project.title}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-              ) : scope === "folder" ? (
-                <div className="grid gap-1.5">
-                  <Label htmlFor="vault-cli-folder">
-                    <T>Folder path</T>
-                  </Label>
-                  <Input
-                    id="vault-cli-folder"
-                    placeholder="/path/to/repository"
-                    value={scopeKey}
-                    onChange={(event) => setScopeKey(event.target.value)}
+                  <Textarea
+                    id="vault-cli-mapping"
+                    rows={3}
+                    // oxlint-disable-next-line harpia/no-untranslated-copy -- Env mapping syntax example.
+                    placeholder="GH_TOKEN=GH_TOKEN"
+                    value={envMappingText}
+                    onChange={(event) => setEnvMappingText(event.target.value)}
                   />
+                </div>
+
+                <div className="grid gap-1.5">
+                  <Label htmlFor="vault-cli-inline">
+                    <T>Inline secrets (optional, KEY=VALUE)</T>
+                  </Label>
+                  <Textarea
+                    id="vault-cli-inline"
+                    rows={2}
+                    placeholder={
+                      existing && existing.inlineSecretKeys.length > 0
+                        ? gt`Saved keys: ${{ keys: existing.inlineSecretKeys.join(", ") }}`
+                        : // oxlint-disable-next-line harpia/no-untranslated-copy -- Inline credential syntax example.
+                          "API_TOKEN=secret_value"
+                    }
+                    value={inlineSecretsText}
+                    onChange={(event) => setInlineSecretsText(event.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="border-t border-border/60 pt-2">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => setShowAdvanced((prev) => !prev)}
+              >
+                {showAdvanced ? (
+                  <ChevronDownIcon className="size-3.5" aria-hidden />
+                ) : (
+                  <ChevronRightIcon className="size-3.5" aria-hidden />
+                )}
+                <T>Advanced options</T>
+              </Button>
+
+              {showAdvanced ? (
+                <div className="mt-3 grid gap-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="vault-cli-binary">
+                        <T>Binary</T>
+                      </Label>
+                      <Input
+                        id="vault-cli-binary"
+                        placeholder="aws"
+                        value={binary}
+                        onChange={(event) => setBinary(event.target.value)}
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label>
+                        <T>Agent approval</T>
+                      </Label>
+                      <Select
+                        value={approvalMode}
+                        onValueChange={(next) => {
+                          if (next === "auto" || next === "ask") setApprovalMode(next);
+                        }}
+                      >
+                        <SelectTrigger>
+                          <SelectValue>
+                            {approvalMode === "auto" ? <T>Automatic</T> : <T>Ask before running</T>}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="auto">
+                            <T>Automatic</T>
+                          </SelectItem>
+                          <SelectItem value="ask">
+                            <T>Ask before running</T>
+                          </SelectItem>
+                        </SelectPopup>
+                      </Select>
+                    </div>
+                  </div>
+
+                  {ssoAuthMode === "sso_device_flow" ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="grid gap-1.5">
+                          <Label>
+                            <T>Identity provider</T>
+                          </Label>
+                          <Select
+                            value={ssoIdpAdapter}
+                            onValueChange={(next) => {
+                              if (
+                                next === "aws_sso" ||
+                                next === "github" ||
+                                next === "google" ||
+                                next === "generic"
+                              ) {
+                                setSsoIdpAdapter(next);
+                              }
+                            }}
+                          >
+                            <SelectTrigger>
+                              <SelectValue>
+                                {ssoIdpAdapter === "aws_sso" ? (
+                                  <T>AWS IAM Identity Center</T>
+                                ) : ssoIdpAdapter === "github" ? (
+                                  <T>GitHub</T>
+                                ) : ssoIdpAdapter === "google" ? (
+                                  <T>Google</T>
+                                ) : (
+                                  <T>Generic</T>
+                                )}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectPopup>
+                              <SelectItem value="aws_sso">
+                                <T>AWS IAM Identity Center</T>
+                              </SelectItem>
+                              <SelectItem value="github">
+                                <T>GitHub</T>
+                              </SelectItem>
+                              <SelectItem value="google">
+                                <T>Google</T>
+                              </SelectItem>
+                              <SelectItem value="generic">
+                                <T>Generic</T>
+                              </SelectItem>
+                            </SelectPopup>
+                          </Select>
+                        </div>
+                        <div className="grid gap-1.5">
+                          <Label htmlFor="vault-cli-sso-args">
+                            <T>Login command args</T>
+                          </Label>
+                          <Input
+                            id="vault-cli-sso-args"
+                            // oxlint-disable-next-line harpia/no-untranslated-copy -- CLI login args syntax example.
+                            placeholder="sso login --no-browser"
+                            value={ssoLoginArgsText}
+                            onChange={(event) => setSsoLoginArgsText(event.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="vault-cli-sso-origins">
+                          <T>Allowed HTTPS domains (one per line)</T>
+                        </Label>
+                        <Textarea
+                          id="vault-cli-sso-origins"
+                          rows={2}
+                          placeholder="https://device.sso.us-east-1.amazonaws.com"
+                          value={ssoAllowedOriginsText}
+                          onChange={(event) => setSsoAllowedOriginsText(event.target.value)}
+                        />
+                      </div>
+                    </>
+                  ) : null}
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="vault-cli-subcmds">
+                        <T>Allowed subcommands</T>
+                      </Label>
+                      <Input
+                        id="vault-cli-subcmds"
+                        // oxlint-disable-next-line harpia/no-untranslated-copy -- CLI subcommand names example.
+                        placeholder="s3, sts, ecs"
+                        value={allowedSubcommands}
+                        onChange={(event) => setAllowedSubcommands(event.target.value)}
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="vault-cli-desc">
+                        <T>Note</T>
+                      </Label>
+                      <Input
+                        id="vault-cli-desc"
+                        placeholder={gt`Production AWS`}
+                        value={description}
+                        onChange={(event) => setDescription(event.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="grid gap-1.5">
+                      <Label>
+                        <T>Scope</T>
+                      </Label>
+                      <Select
+                        value={scope}
+                        onValueChange={(next) => {
+                          if (next === "global" || next === "project" || next === "folder") {
+                            setScope(next);
+                            if (next === "global") setScopeKey("");
+                          }
+                        }}
+                      >
+                        <SelectTrigger>
+                          <SelectValue>
+                            {scope === "global" ? (
+                              <T>Global</T>
+                            ) : scope === "project" ? (
+                              <T>Project</T>
+                            ) : (
+                              <T>Folder</T>
+                            )}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="global">
+                            <T>Global</T>
+                          </SelectItem>
+                          <SelectItem value="project">
+                            <T>Project</T>
+                          </SelectItem>
+                          <SelectItem value="folder">
+                            <T>Folder</T>
+                          </SelectItem>
+                        </SelectPopup>
+                      </Select>
+                    </div>
+                    {scope === "project" ? (
+                      <div className="grid gap-1.5">
+                        <Label>
+                          <T>Project</T>
+                        </Label>
+                        <Select
+                          value={scopeKey}
+                          onValueChange={(next) => {
+                            if (typeof next === "string") setScopeKey(next);
+                          }}
+                        >
+                          <SelectTrigger>
+                            <SelectValue placeholder={gt`Choose a project`} />
+                          </SelectTrigger>
+                          <SelectPopup>
+                            {projects.map((project) => (
+                              <SelectItem key={project.id} value={project.id}>
+                                {project.title}
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                      </div>
+                    ) : scope === "folder" ? (
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="vault-cli-folder">
+                          <T>Folder path</T>
+                        </Label>
+                        <Input
+                          id="vault-cli-folder"
+                          placeholder="/path/to/repository"
+                          value={scopeKey}
+                          onChange={(event) => setScopeKey(event.target.value)}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -547,8 +1001,667 @@ function VaultCliProfileDialog({
           <Button variant="outline" onClick={onClose}>
             <T>Cancel</T>
           </Button>
-          <Button type="submit" form="vault-cli-profile-form" disabled={saving}>
+          <Button type="submit" form="vault-cli-profile-form" disabled={saving || !canUpsert}>
             {existing ? <T>Save changes</T> : <T>Save profile</T>}
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function VaultWebAuthPasskeysDialog({
+  environmentId,
+  profile,
+  webCredential,
+  passkeys,
+  readOnly,
+  onClose,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly profile: VaultCliProfileMetadata;
+  readonly webCredential?: VaultWebCredentialMetadata | undefined;
+  readonly passkeys: ReadonlyArray<VaultPasskeyMetadata>;
+  readonly readOnly: boolean;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const upsertWebCredCmd = useAtomCommand(vaultAtoms.upsertWebCredential, { reportFailure: false });
+  const deleteWebCredCmd = useAtomCommand(vaultAtoms.deleteWebCredential, { reportFailure: false });
+  const startPasskeyRegCmd = useAtomCommand(vaultAtoms.startPasskeyRegistration, {
+    reportFailure: false,
+  });
+  const cancelPasskeyRegCmd = useAtomCommand(vaultAtoms.cancelPasskeyRegistration, {
+    reportFailure: false,
+  });
+  const revokePasskeyCmd = useAtomCommand(vaultAtoms.revokePasskey, { reportFailure: false });
+  const deletePasskeyCmd = useAtomCommand(vaultAtoms.deletePasskey, { reportFailure: false });
+
+  const canUpsertWebCredPerm = useAtomValue(
+    vaultAtoms.upsertWebCredential.permissionAtom(environmentId),
+  );
+  const canDeleteWebCredPerm = useAtomValue(
+    vaultAtoms.deleteWebCredential.permissionAtom(environmentId),
+  );
+  const canStartPasskeyRegPerm = useAtomValue(
+    vaultAtoms.startPasskeyRegistration.permissionAtom(environmentId),
+  );
+  const canCancelPasskeyRegPerm = useAtomValue(
+    vaultAtoms.cancelPasskeyRegistration.permissionAtom(environmentId),
+  );
+  const canRevokePasskeyPerm = useAtomValue(vaultAtoms.revokePasskey.permissionAtom(environmentId));
+  const canDeletePasskeyPerm = useAtomValue(vaultAtoms.deletePasskey.permissionAtom(environmentId));
+
+  const canUpsertWebCred = !readOnly && canUpsertWebCredPerm;
+  const canDeleteWebCred = !readOnly && canDeleteWebCredPerm;
+  const canStartPasskeyReg = !readOnly && canStartPasskeyRegPerm;
+  const canCancelPasskeyReg = !readOnly && canCancelPasskeyRegPerm;
+  const canRevokePasskey = !readOnly && canRevokePasskeyPerm;
+  const canDeletePasskey = !readOnly && canDeletePasskeyPerm;
+
+  const adapter = profile.sso?.idpAdapter;
+  const securityPageUrl = defaultSecurityPageUrl(adapter, profile.sso?.registrationUrl);
+
+  const [username, setUsername] = useState(webCredential?.username ?? "");
+  const [password, setPassword] = useState("");
+  const [totpSecret, setTotpSecret] = useState("");
+  const [clearTotp, setClearTotp] = useState(false);
+  const [showTotpHelp, setShowTotpHelp] = useState(false);
+  const [showPasskeyHelp, setShowPasskeyHelp] = useState(false);
+  const [credError, setCredError] = useState<string | null>(null);
+  const [savingCred, setSavingCred] = useState(false);
+  const [deletingCred, setDeletingCred] = useState(false);
+
+  const [registrationUrl, setRegistrationUrl] = useState(securityPageUrl ?? "");
+  const [passkeyError, setPasskeyError] = useState<string | null>(null);
+  const [registeringPasskey, setRegisteringPasskey] = useState(false);
+  const [activeRegistration, setActiveRegistration] =
+    useState<VaultPasskeyRegistrationSession | null>(null);
+  const [cancellingRegistration, setCancellingRegistration] = useState(false);
+  const [busyPasskeyId, setBusyPasskeyId] = useState<VaultPasskeyId | null>(null);
+
+  const handleSaveWebCredential = async () => {
+    if (!canUpsertWebCred) return;
+    const trimmedUsername = username.trim();
+    if (trimmedUsername.length === 0) {
+      setCredError(gt`Enter your email or username.`);
+      return;
+    }
+    const inheritedOrigins = mergeOriginFromUrl(
+      webCredential?.allowedAuthOrigins ?? profile.sso?.allowedAuthOrigins ?? [],
+      registrationUrl,
+    );
+    const invalidOrigin = findInvalidHttpsOrigin(inheritedOrigins);
+    if (invalidOrigin !== null) {
+      setCredError(
+        gt`Allowed auth domains must use https:// URLs (invalid: ${{ origin: invalidOrigin }}).`,
+      );
+      return;
+    }
+
+    setCredError(null);
+    setSavingCred(true);
+    const trimmedPassword = password.trim();
+    const trimmedTotp = totpSecret.trim();
+    const res = await upsertWebCredCmd({
+      environmentId,
+      input: {
+        profileId: profile.id,
+        username: trimmedUsername,
+        ...(trimmedPassword.length > 0 ? { password: trimmedPassword } : {}),
+        ...(clearTotp
+          ? { totpSecret: null }
+          : trimmedTotp.length > 0
+            ? { totpSecret: trimmedTotp }
+            : {}),
+        allowedAuthOrigins: inheritedOrigins,
+      },
+    });
+    setSavingCred(false);
+    if (AsyncResult.isSuccess(res)) {
+      setPassword("");
+      setTotpSecret("");
+      setClearTotp(false);
+      toastManager.add({
+        type: "success",
+        title: gt`Sign-in credentials saved for ${{ name: profile.name }}`,
+      });
+    } else {
+      setCredError(String(res.cause));
+    }
+  };
+
+  const handleDeleteWebCredential = async () => {
+    if (!canDeleteWebCred) return;
+    setDeletingCred(true);
+    const res = await deleteWebCredCmd({
+      environmentId,
+      input: { profileId: profile.id },
+    });
+    setDeletingCred(false);
+    if (AsyncResult.isSuccess(res)) {
+      setUsername("");
+      setPassword("");
+      setTotpSecret("");
+      setClearTotp(false);
+      toastManager.add({
+        type: "success",
+        title: gt`Sign-in credentials removed for ${{ name: profile.name }}`,
+      });
+    } else {
+      setCredError(String(res.cause));
+    }
+  };
+
+  const handleStartPasskeyRegistration = async () => {
+    if (!canStartPasskeyReg) return;
+    const trimmedUrl = registrationUrl.trim();
+    if (trimmedUrl.length === 0 || findInvalidHttpsOrigin([trimmedUrl]) !== null) {
+      setPasskeyError(
+        gt`Enter your portal or security page https:// URL first (for example https://your-company.awsapps.com/start).`,
+      );
+      return;
+    }
+
+    setPasskeyError(null);
+    setRegisteringPasskey(true);
+    const res = await startPasskeyRegCmd({
+      environmentId,
+      input: {
+        profileId: profile.id,
+        registrationUrl: trimmedUrl,
+        label: gt`Harpia ${{ name: profile.name }} Passkey`,
+        useSealedCredentials: webCredential !== undefined,
+      },
+    });
+    setRegisteringPasskey(false);
+    if (AsyncResult.isSuccess(res)) {
+      const session = res.value;
+      setActiveRegistration(
+        session.status === "pending" || session.status === "awaiting_ceremony" ? session : null,
+      );
+      if (session.status === "completed") {
+        toastManager.add({
+          type: "success",
+          title: gt`Harpia Passkey enrolled for ${{ name: profile.name }}`,
+        });
+      } else if (session.status === "failed") {
+        setPasskeyError(session.errorMessage ?? gt`Passkey enrollment failed.`);
+      } else if (session.status === "cancelled") {
+        toastManager.add({
+          type: "info",
+          title: gt`Passkey enrollment cancelled`,
+        });
+      }
+    } else {
+      setPasskeyError(String(res.cause));
+    }
+  };
+
+  const handleCancelPasskeyRegistration = async () => {
+    if (!canCancelPasskeyReg || activeRegistration === null) return;
+    setCancellingRegistration(true);
+    const res = await cancelPasskeyRegCmd({
+      environmentId,
+      input: { id: activeRegistration.id },
+    });
+    setCancellingRegistration(false);
+    if (AsyncResult.isSuccess(res)) {
+      setActiveRegistration(null);
+      toastManager.add({
+        type: "info",
+        title: gt`Passkey enrollment cancelled`,
+      });
+    } else {
+      setPasskeyError(String(res.cause));
+    }
+  };
+
+  const handleRevokePasskey = async (passkey: VaultPasskeyMetadata) => {
+    if (!canRevokePasskey) return;
+    setBusyPasskeyId(passkey.id);
+    const res = await revokePasskeyCmd({
+      environmentId,
+      input: { id: passkey.id },
+    });
+    setBusyPasskeyId(null);
+    if (AsyncResult.isSuccess(res)) {
+      toastManager.add({
+        type: "success",
+        title: gt`Revoked passkey for ${{ rpId: passkey.rpId }}`,
+      });
+    } else {
+      setPasskeyError(String(res.cause));
+    }
+  };
+
+  const handleDeletePasskey = async (passkey: VaultPasskeyMetadata) => {
+    if (!canDeletePasskey) return;
+    setBusyPasskeyId(passkey.id);
+    const res = await deletePasskeyCmd({
+      environmentId,
+      input: { id: passkey.id },
+    });
+    setBusyPasskeyId(null);
+    if (AsyncResult.isSuccess(res)) {
+      toastManager.add({
+        type: "success",
+        title: gt`Deleted passkey for ${{ rpId: passkey.rpId }}`,
+      });
+    } else {
+      setPasskeyError(String(res.cause));
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            <T>
+              Auto-Login &amp; Passkey for <Var>{profile.name}</Var>
+            </T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>
+              Encrypted on this host and never visible to AI agents. Used only when you click
+              Approve on an SSO prompt.
+            </T>
+          </DialogDescription>
+        </DialogHeader>
+
+        <DialogPanel>
+          <div className="grid gap-4">
+            <section className="grid gap-3 rounded-md border border-border/70 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h3 className="text-sm font-medium">
+                    <T>1. Account sign-in</T>
+                  </h3>
+                  {webCredential?.hasPassword ? (
+                    <Badge size="sm" variant="success">
+                      <T>Saved</T>
+                    </Badge>
+                  ) : null}
+                  {webCredential?.hasTotp ? (
+                    <Badge size="sm" variant="success">
+                      <T>2FA key saved</T>
+                    </Badge>
+                  ) : null}
+                </div>
+                {webCredential !== undefined && canDeleteWebCred ? (
+                  <Button
+                    size="xs"
+                    variant="destructive-outline"
+                    disabled={deletingCred}
+                    onClick={() => void handleDeleteWebCredential()}
+                  >
+                    <Trash2Icon className="size-3" aria-hidden />
+                    {deletingCred ? <T>Removing...</T> : <T>Remove</T>}
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="vault-web-cred-username">
+                    <T>Email or username</T>
+                  </Label>
+                  <Input
+                    id="vault-web-cred-username"
+                    autoComplete="username"
+                    disabled={!canUpsertWebCred}
+                    placeholder={gt`you@company.com`}
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="vault-web-cred-password">
+                    <T>Password</T>
+                  </Label>
+                  <Input
+                    id="vault-web-cred-password"
+                    type="password"
+                    autoComplete="new-password"
+                    disabled={!canUpsertWebCred}
+                    placeholder={
+                      webCredential?.hasPassword
+                        ? gt`Leave blank to keep saved`
+                        : gt`Enter password`
+                    }
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="vault-web-cred-totp">
+                    <T>Authenticator app key (optional, for 6-digit 2FA codes)</T>
+                  </Label>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setShowTotpHelp((prev) => !prev)}
+                  >
+                    <HelpCircleIcon className="size-3" aria-hidden />
+                    <T>Where do I get this?</T>
+                  </Button>
+                </div>
+
+                {showTotpHelp ? (
+                  <div className="grid gap-1.5 rounded-md bg-muted/50 p-2.5 text-xs text-muted-foreground">
+                    {adapter === "aws_sso" ? (
+                      <>
+                        <p className="font-medium text-foreground">
+                          <T>How to get your AWS Authenticator setup key:</T>
+                        </p>
+                        <ol className="list-decimal space-y-1 pl-4">
+                          <li>
+                            <T>
+                              Open your AWS Access Portal and go to MFA devices -&gt; Register
+                              device.
+                            </T>
+                          </li>
+                          <li>
+                            <T>
+                              Choose Authenticator app (like Google Authenticator or 1Password).
+                            </T>
+                          </li>
+                          <li>
+                            <T>
+                              Click &quot;Show secret key&quot; under the QR code and paste that key
+                              below.
+                            </T>
+                          </li>
+                        </ol>
+                      </>
+                    ) : adapter === "github" ? (
+                      <>
+                        <p className="font-medium text-foreground">
+                          <T>How to get your GitHub Authenticator setup key:</T>
+                        </p>
+                        <ol className="list-decimal space-y-1 pl-4">
+                          <li>
+                            <T>
+                              Open GitHub Security Settings -&gt; Two-factor authentication -&gt;
+                              Authenticator app.
+                            </T>
+                          </li>
+                          <li>
+                            <T>Click &quot;setup key&quot; under the QR code and paste it below.</T>
+                          </li>
+                        </ol>
+                      </>
+                    ) : adapter === "google" ? (
+                      <>
+                        <p className="font-medium text-foreground">
+                          <T>How to get your Google Authenticator setup key:</T>
+                        </p>
+                        <ol className="list-decimal space-y-1 pl-4">
+                          <li>
+                            <T>
+                              Open Google Security Settings -&gt; 2-Step Verification -&gt;
+                              Authenticator.
+                            </T>
+                          </li>
+                          <li>
+                            <T>
+                              Click &quot;Can&apos;t scan it?&quot; and paste the setup key below.
+                            </T>
+                          </li>
+                        </ol>
+                      </>
+                    ) : (
+                      <p>
+                        <T>
+                          In your account&apos;s 2FA / Authenticator app setup, click &quot;Enter a
+                          setup key&quot; or &quot;Can&apos;t scan QR code&quot; and paste the key
+                          below.
+                        </T>
+                      </p>
+                    )}
+                    {securityPageUrl !== null ? (
+                      <a
+                        href={securityPageUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-primary underline underline-offset-2"
+                      >
+                        <ExternalLinkIcon className="size-3" aria-hidden />
+                        <span>{securityPageUrl}</span>
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <Input
+                  id="vault-web-cred-totp"
+                  type="password"
+                  autoComplete="off"
+                  disabled={!canUpsertWebCred || clearTotp}
+                  placeholder={
+                    webCredential?.hasTotp
+                      ? gt`Leave blank to keep saved key`
+                      : gt`Paste the setup key from "Show secret key"`
+                  }
+                  value={totpSecret}
+                  onChange={(event) => setTotpSecret(event.target.value)}
+                />
+                {webCredential?.hasTotp && canUpsertWebCred ? (
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Switch
+                      size="sm"
+                      checked={clearTotp}
+                      onCheckedChange={(checked) => {
+                        setClearTotp(checked);
+                        if (checked) setTotpSecret("");
+                      }}
+                    />
+                    <T>Remove saved 2FA key on save</T>
+                  </label>
+                ) : null}
+              </div>
+
+              {credError !== null ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {credError}
+                </p>
+              ) : null}
+
+              {canUpsertWebCred ? (
+                <div className="flex justify-end">
+                  <Button
+                    size="xs"
+                    disabled={savingCred}
+                    onClick={() => void handleSaveWebCredential()}
+                  >
+                    {savingCred ? <T>Saving...</T> : <T>Save credentials</T>}
+                  </Button>
+                </div>
+              ) : null}
+            </section>
+
+            <section className="grid gap-3 rounded-md border border-border/70 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <h3 className="text-sm font-medium">
+                    <T>2. Harpia Passkey (optional)</T>
+                  </h3>
+                  {passkeys.length > 0 ? (
+                    <Badge size="sm" variant="secondary">
+                      <T>
+                        <Var>{passkeys.length}</Var> enrolled
+                      </T>
+                    </Badge>
+                  ) : null}
+                </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setShowPasskeyHelp((prev) => !prev)}
+                >
+                  <HelpCircleIcon className="size-3" aria-hidden />
+                  <T>How it works</T>
+                </Button>
+              </div>
+
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Harpia acts as a software security key so clicking Approve signs you in without
+                  touching your phone or hardware key.
+                </T>
+              </p>
+
+              {showPasskeyHelp ? (
+                <div className="grid gap-1.5 rounded-md bg-muted/50 p-2.5 text-xs text-muted-foreground">
+                  <ol className="list-decimal space-y-1 pl-4">
+                    <li>
+                      <T>Save your email and password above (or sign in during enrollment).</T>
+                    </li>
+                    <li>
+                      <T>
+                        Enter your portal or MFA settings URL below and click Enroll Harpia Passkey.
+                      </T>
+                    </li>
+                    <li>
+                      <T>
+                        Harpia registers its own encrypted FIDO2 passkey with your provider so
+                        future SSO logins complete in 1 click.
+                      </T>
+                    </li>
+                  </ol>
+                </div>
+              ) : null}
+
+              {passkeys.length > 0 ? (
+                <div className="grid gap-2">
+                  {passkeys.map((passkey) => {
+                    const isRevoked = passkey.revokedAt !== null;
+                    const isBusy = busyPasskeyId === passkey.id;
+                    return (
+                      <div
+                        key={passkey.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 p-2.5"
+                      >
+                        <div className="grid min-w-0 gap-0.5 text-xs">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-medium">{passkey.rpId}</span>
+                            <Badge size="sm" variant={isRevoked ? "destructive" : "success"}>
+                              {isRevoked ? <T>Revoked</T> : <T>Active</T>}
+                            </Badge>
+                          </div>
+                          <span className="text-muted-foreground">
+                            <T>
+                              Key <Var>{truncateCredentialId(passkey.credentialIdB64Url)}</Var> ·
+                              used <Var>{passkey.signCounter}</Var> times
+                            </T>
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          {!isRevoked && canRevokePasskey ? (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={isBusy}
+                              onClick={() => void handleRevokePasskey(passkey)}
+                            >
+                              <ShieldOffIcon className="size-3" aria-hidden />
+                              <T>Revoke</T>
+                            </Button>
+                          ) : null}
+                          {canDeletePasskey ? (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              disabled={isBusy}
+                              onClick={() => void handleDeletePasskey(passkey)}
+                              aria-label={gt`Delete passkey ${{ rpId: passkey.rpId }}`}
+                            >
+                              <Trash2Icon className="size-3.5" aria-hidden />
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {canStartPasskeyReg ? (
+                <div className="grid gap-2.5">
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="vault-passkey-reg-url">
+                      <T>Portal or MFA settings URL</T>
+                    </Label>
+                    <Input
+                      id="vault-passkey-reg-url"
+                      placeholder="https://your-company.awsapps.com/start"
+                      value={registrationUrl}
+                      onChange={(event) => setRegistrationUrl(event.target.value)}
+                    />
+                  </div>
+
+                  {activeRegistration !== null ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 p-2 text-xs">
+                      <span>
+                        <T>
+                          Enrolling passkey (<Var>{activeRegistration.status}</Var>)...
+                        </T>
+                      </span>
+                      {canCancelPasskeyReg ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={cancellingRegistration}
+                          onClick={() => void handleCancelPasskeyRegistration()}
+                        >
+                          {cancellingRegistration ? <T>Cancelling...</T> : <T>Cancel</T>}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {passkeyError !== null ? (
+                    <p role="alert" className="text-xs text-destructive">
+                      {passkeyError}
+                    </p>
+                  ) : null}
+
+                  <div className="flex justify-end">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={registeringPasskey}
+                      onClick={() => void handleStartPasskeyRegistration()}
+                    >
+                      <KeyRoundIcon className="size-3" aria-hidden />
+                      {registeringPasskey ? (
+                        <T>Enrolling passkey...</T>
+                      ) : (
+                        <T>Enroll Harpia Passkey</T>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          </div>
+        </DialogPanel>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            <T>Done</T>
           </Button>
         </DialogFooter>
       </DialogPopup>

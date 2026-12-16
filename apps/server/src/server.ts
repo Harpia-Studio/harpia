@@ -112,7 +112,10 @@ import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { KeyringService } from "./security/KeyringService.ts";
 import { SealedAuditService } from "./security/SealedAuditService.ts";
+import * as VaultPasskeyEnrollment from "./vault/VaultPasskeyEnrollment.ts";
 import * as VaultService from "./vault/VaultService.ts";
+import * as VaultSsoBroker from "./vault/VaultSsoBroker.ts";
+import * as VaultWebAuthnRunner from "./vault/VaultWebAuthnRunner.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
@@ -1047,6 +1050,10 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+const layerHeadlessBrowserContextProvider = ServerBrowser.layerHeadlessBrowserContextProvider.pipe(
+  Layer.provide(PreviewBrowser.layer),
+);
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
@@ -1158,7 +1165,26 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(layerServerSettings),
-  Layer.provide(PreviewAutomationBroker.layer),
+  Layer.provide(
+    Layer.mergeAll(
+      PreviewAutomationBroker.layer,
+      VaultSsoBroker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ProjectionStoreV2.layer,
+            RuntimeLayer.layerEventSink,
+            IdAllocator.layer,
+            VaultWebAuthnRunner.layerAutoLogin.pipe(
+              Layer.provide(
+                VaultWebAuthnRunner.layer.pipe(Layer.provide(layerHeadlessBrowserContextProvider)),
+              ),
+            ),
+          ),
+        ),
+      ),
+      VaultPasskeyEnrollment.layer.pipe(Layer.provide(layerHeadlessBrowserContextProvider)),
+    ),
+  ),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
   Layer.provide(ProviderMaintenanceRunner.layer),
   Layer.provide(layerCommandReadiness),

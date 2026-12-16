@@ -58,6 +58,7 @@ import { normalizePreviewUrl } from "@harpia/shared/preview";
 import { resolvePreviewViewport } from "@harpia/shared/previewViewport";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as Context from "effect/Context";
@@ -76,6 +77,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type {
+  Browser,
   BrowserContext,
   CDPSession,
   Download,
@@ -314,6 +316,35 @@ export class ServerBrowserLaunchError extends Schema.TaggedError<ServerBrowserLa
     return "The server preview browser could not start.";
   }
 }
+
+export class HeadlessBrowserError extends Schema.TaggedError<HeadlessBrowserError>()(
+  "HeadlessBrowserError",
+  {
+    code: Schema.Literals(["binary_missing", "launch_failed"]),
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export interface EphemeralHeadlessBrowserLease {
+  readonly context: BrowserContext;
+  readonly page: Page;
+  readonly cdp: CDPSession;
+  readonly close: () => Promise<void>;
+}
+
+export class HeadlessBrowserContextProvider extends Context.Service<
+  HeadlessBrowserContextProvider,
+  {
+    readonly acquireEphemeralContext: () => Effect.Effect<
+      EphemeralHeadlessBrowserLease,
+      HeadlessBrowserError
+    >;
+  }
+>()("harpia/preview/ServerBrowser/HeadlessBrowserContextProvider") {}
 
 export type ServerBrowserViewerOutput =
   | {
@@ -4277,3 +4308,122 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ServerBrowser, make);
+
+const requirePlaywrightForEphemeral = NodeModule.createRequire(import.meta.url);
+const loadPlaywrightForEphemeral = () =>
+  requirePlaywrightForEphemeral("playwright-core") as typeof import("playwright-core");
+
+const isBinaryMissingCause = (cause: unknown): boolean => {
+  if (typeof cause === "object" && cause !== null && "code" in cause) {
+    const code = (cause as { readonly code?: unknown }).code;
+    if (code === "ENOENT") return true;
+  }
+  const text = cause instanceof Error ? cause.message : String(cause);
+  return /ENOENT|Executable doesn't exist|cannot find/i.test(text);
+};
+
+const makeHeadlessBrowserContextProvider = Effect.gen(function* () {
+  const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
+
+  const acquireEphemeralContext = Effect.fn(
+    "HeadlessBrowserContextProvider.acquireEphemeralContext",
+  )(function* () {
+    const installed = yield* previewBrowser.installed;
+    if (Option.isNone(installed)) {
+      return yield* new HeadlessBrowserError({
+        code: "binary_missing",
+        detail:
+          "Headless Chromium binary (chrome-headless-shell) is not installed. Run 't3 browser setup' or use Open in Browser.",
+      });
+    }
+
+    const executablePath = installed.value;
+    return yield* Effect.tryPromise({
+      try: async (signal): Promise<EphemeralHeadlessBrowserLease> => {
+        if (signal.aborted) {
+          throw new Error("Headless Chromium launch aborted before start.");
+        }
+        const { chromium } = loadPlaywrightForEphemeral();
+        const browser: Browser = await chromium.launch({
+          executablePath,
+          headless: true,
+          chromiumSandbox: !PreviewBrowserHost.sandboxDisabled(process.env),
+          args: ["--disable-gpu", "--disable-blink-features=AutomationControlled"],
+          ignoreDefaultArgs: ["--enable-automation"],
+        });
+
+        if (signal.aborted) {
+          await browser.close().catch(constVoid);
+          throw new Error("Headless Chromium launch aborted.");
+        }
+
+        let context: BrowserContext | undefined;
+        let page: Page | undefined;
+        let cdp: CDPSession | undefined;
+        const onAbort = () => {
+          void cdp?.detach().catch(constVoid);
+          void page?.close().catch(constVoid);
+          void context?.close().catch(constVoid);
+          void browser.close().catch(constVoid);
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        try {
+          context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+          if (signal.aborted) {
+            throw new Error("Headless Chromium launch aborted.");
+          }
+          page = await context.newPage();
+          if (signal.aborted) {
+            throw new Error("Headless Chromium launch aborted.");
+          }
+          cdp = await context.newCDPSession(page);
+          if (signal.aborted) {
+            throw new Error("Headless Chromium launch aborted.");
+          }
+        } catch (cause) {
+          signal.removeEventListener("abort", onAbort);
+          await cdp?.detach().catch(constVoid);
+          await page?.close().catch(constVoid);
+          await context?.close().catch(constVoid);
+          await browser.close().catch(constVoid);
+          throw cause;
+        }
+        signal.removeEventListener("abort", onAbort);
+
+        let closed = false;
+        const close = async (): Promise<void> => {
+          if (closed) return;
+          closed = true;
+          await cdp.detach().catch(constVoid);
+          await page.close().catch(constVoid);
+          await context.close().catch(constVoid);
+          await browser.close().catch(constVoid);
+        };
+
+        return { context, page, cdp, close };
+      },
+      catch: (cause) => {
+        const reason = cause instanceof Error ? cause.message : String(cause);
+        if (isBinaryMissingCause(cause)) {
+          return new HeadlessBrowserError({
+            code: "binary_missing",
+            detail: `Headless Chromium binary is missing (${reason}). Run 't3 browser setup' or use Open in Browser.`,
+          });
+        }
+        return new HeadlessBrowserError({
+          code: "launch_failed",
+          detail: `Failed to launch headless Chromium (${reason}). Run 't3 browser setup' or use Open in Browser.`,
+        });
+      },
+    });
+  });
+
+  return HeadlessBrowserContextProvider.of({
+    acquireEphemeralContext,
+  });
+});
+
+export const layerHeadlessBrowserContextProvider = Layer.effect(
+  HeadlessBrowserContextProvider,
+  makeHeadlessBrowserContextProvider,
+);

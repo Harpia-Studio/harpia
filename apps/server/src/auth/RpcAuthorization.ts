@@ -83,6 +83,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.mcpGatewayServers]: AuthOrchestrationReadScope,
   [WS_METHODS.vaultGetSnapshot]: AuthProvidersManageScope,
   [WS_METHODS.vaultListAudit]: AuthProvidersManageScope,
+  [WS_METHODS.vaultSubscribeSsoChallenges]: AuthProvidersManageScope,
   [WS_METHODS.mcpServerIcons]: AuthOrchestrationReadScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.chatGptReconnectProfile]: AuthProvidersManageScope,

@@ -1,9 +1,16 @@
-import { WS_METHODS, type EnvironmentId } from "@harpia/contracts";
+import { WS_METHODS, type EnvironmentId, type VaultSsoChallenge } from "@harpia/contracts";
 import * as Effect from "effect/Effect";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import * as Stream from "effect/Stream";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "./runtime.ts";
+
+const EMPTY_SSO_CHALLENGES: ReadonlyArray<VaultSsoChallenge> = Object.freeze([]);
 
 export function createVaultEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -15,6 +22,22 @@ export function createVaultEnvironmentAtoms<R, E>(
     idleTtlMs: 2 * 60_000,
   });
 
+  const ssoChallengesSubscription = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:vault:sso-challenges",
+    tag: WS_METHODS.vaultSubscribeSsoChallenges,
+    transform: (stream) => stream.pipe(Stream.map((event) => event.challenges)),
+  });
+
+  const ssoChallenges = Atom.family((environmentId: EnvironmentId) =>
+    ssoChallengesSubscription({ environmentId, input: {} }),
+  );
+
+  const ssoChallengesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlyArray<VaultSsoChallenge> =>
+      AsyncResult.getOrElse(get(ssoChallenges(environmentId)), () => EMPTY_SSO_CHALLENGES),
+    ).pipe(Atom.withLabel(`environment-data:vault:sso-challenges-value:${environmentId}`)),
+  );
+
   const refreshSnapshot = (
     target: { readonly environmentId: EnvironmentId },
     registry: AtomRegistry.AtomRegistry,
@@ -25,6 +48,8 @@ export function createVaultEnvironmentAtoms<R, E>(
 
   return {
     snapshot,
+    ssoChallenges,
+    ssoChallengesAtom,
     listAudit: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:vault:list-audit",
       tag: WS_METHODS.vaultListAudit,
@@ -103,6 +128,45 @@ export function createVaultEnvironmentAtoms<R, E>(
       label: "environment-command:vault:rotate-key",
       tag: WS_METHODS.vaultRotateKey,
       onSuccess: (target, registry) => refreshSnapshot(target, registry),
+    }),
+    upsertWebCredential: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:vault:upsert-web-credential",
+      tag: WS_METHODS.vaultUpsertWebCredential,
+      onSuccess: (target, registry) => refreshSnapshot(target, registry),
+    }),
+    deleteWebCredential: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:vault:delete-web-credential",
+      tag: WS_METHODS.vaultDeleteWebCredential,
+      onSuccess: (target, registry) => refreshSnapshot(target, registry),
+    }),
+    startPasskeyRegistration: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:vault:start-passkey-registration",
+      tag: WS_METHODS.vaultStartPasskeyRegistration,
+      onSuccess: (target, registry) => refreshSnapshot(target, registry),
+    }),
+    cancelPasskeyRegistration: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:vault:cancel-passkey-registration",
+      tag: WS_METHODS.vaultCancelPasskeyRegistration,
+      onSuccess: (target, registry) => refreshSnapshot(target, registry),
+    }),
+    revokePasskey: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:vault:revoke-passkey",
+      tag: WS_METHODS.vaultRevokePasskey,
+      onSuccess: (target, registry) => refreshSnapshot(target, registry),
+    }),
+    deletePasskey: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:vault:delete-passkey",
+      tag: WS_METHODS.vaultDeletePasskey,
+      onSuccess: (target, registry) => refreshSnapshot(target, registry),
+    }),
+    respondSsoChallenge: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:vault:respond-sso-challenge",
+      tag: WS_METHODS.vaultRespondSsoChallenge,
+      onSuccess: (target, registry) => refreshSnapshot(target, registry),
+    }),
+    startCliSsoLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:vault:start-cli-sso-login",
+      tag: WS_METHODS.vaultStartCliSsoLogin,
     }),
     getSealedAudit: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:security:get-audit-log",

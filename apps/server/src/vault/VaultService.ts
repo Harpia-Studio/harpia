@@ -11,10 +11,13 @@ import {
   type VaultCheckShieldPathResult,
   VaultCliProfileId,
   type VaultCliProfileMetadata,
+  VaultCliSsoConfig,
   type VaultCreateGrantInput,
   type VaultDeleteApiKeyInput,
   type VaultDeleteCliProfileInput,
+  type VaultDeletePasskeyInput,
   type VaultDeleteSecretInput,
+  type VaultDeleteWebCredentialInput,
   type VaultExecuteHttpInput,
   type VaultExecuteHttpResult,
   type VaultExecuteSudoInput,
@@ -29,9 +32,14 @@ import {
   type VaultMasterKeyBackend,
   type VaultMcpStatusResult,
   VaultOperationError,
+  VaultPasskeyEnrollmentSource,
+  VaultPasskeyId,
+  type VaultPasskeyMetadata,
+  type VaultProfileSlug,
   type VaultRevealSecretInput,
   type VaultRevealSecretResult,
   type VaultRevokeGrantInput,
+  type VaultRevokePasskeyInput,
   type VaultRotateKeyResult,
   type VaultRunCliInput,
   type VaultRunCommandResult,
@@ -48,6 +56,9 @@ import {
   type VaultUpsertApiKeyInput,
   type VaultUpsertCliProfileInput,
   type VaultUpsertSecretInput,
+  type VaultUpsertWebCredentialInput,
+  VaultWebCredentialId,
+  type VaultWebCredentialMetadata,
 } from "@harpia/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -85,6 +96,7 @@ import { DEFAULT_VAULT_SHIELD_CONFIG, evaluateShieldPath } from "./VaultShield.t
 import { classifySudoCommand } from "./VaultSudoClassifier.ts";
 
 const STATE_STORE_NAME = "vault-state-v1";
+const WEBAUTH_STORE_NAME = "vault-webauth-v1";
 const AUDIT_STORE_NAME = "vault-audit-v1";
 const AUDIT_GENESIS_HASH = "0".repeat(64);
 const MAX_AUDIT_ENTRIES = 2000;
@@ -150,6 +162,7 @@ const StoredCliProfileRecord = Schema.Struct({
   inlineEnvelopes: Schema.Record(Schema.String, VaultEncryptedEnvelope),
   allowedSubcommands: Schema.Array(Schema.String),
   extraArgs: Schema.Array(Schema.String),
+  sso: Schema.optionalKey(VaultCliSsoConfig),
   scope: Schema.Literals(["global", "project", "folder"]),
   scopeKey: Schema.NullOr(Schema.String),
   description: Schema.optionalKey(Schema.String),
@@ -218,9 +231,49 @@ const StoredAuditState = Schema.Struct({
 });
 type StoredAuditState = typeof StoredAuditState.Type;
 
+const StoredWebCredentialRecord = Schema.Struct({
+  id: VaultWebCredentialId,
+  profileId: VaultCliProfileId,
+  username: Schema.String,
+  passwordEnvelope: Schema.NullOr(VaultEncryptedEnvelope),
+  totpSecretEnvelope: Schema.NullOr(VaultEncryptedEnvelope),
+  allowedAuthOrigins: Schema.Array(Schema.String),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+type StoredWebCredentialRecord = typeof StoredWebCredentialRecord.Type;
+
+const StoredPasskeyRecord = Schema.Struct({
+  id: VaultPasskeyId,
+  profileId: VaultCliProfileId,
+  rpId: Schema.String,
+  rpName: Schema.optionalKey(Schema.String),
+  credentialIdB64Url: Schema.String,
+  userHandleB64Url: Schema.optionalKey(Schema.String),
+  label: Schema.optionalKey(Schema.String),
+  privateKeyEnvelope: VaultEncryptedEnvelope,
+  signCounter: Schema.Int,
+  enrollmentSource: VaultPasskeyEnrollmentSource,
+  createdAt: Schema.String,
+  lastUsedAt: Schema.NullOr(Schema.String),
+  revokedAt: Schema.NullOr(Schema.String),
+});
+type StoredPasskeyRecord = typeof StoredPasskeyRecord.Type;
+
+const StoredWebAuthState = Schema.Struct({
+  v: Schema.Literal(1),
+  webCredentials: Schema.Array(StoredWebCredentialRecord),
+  passkeys: Schema.Array(StoredPasskeyRecord),
+});
+type StoredWebAuthState = typeof StoredWebAuthState.Type;
+
 const VaultStateJson = Schema.fromJsonString(StoredVaultState);
 const encodeVaultState = Schema.encodeEffect(VaultStateJson);
 const decodeVaultState = Schema.decodeUnknownEffect(VaultStateJson);
+
+const WebAuthStateJson = Schema.fromJsonString(StoredWebAuthState);
+const encodeWebAuthState = Schema.encodeEffect(WebAuthStateJson);
+const decodeWebAuthState = Schema.decodeUnknownEffect(WebAuthStateJson);
 
 const AuditStateJson = Schema.fromJsonString(StoredAuditState);
 const encodeAuditState = Schema.encodeEffect(AuditStateJson);
@@ -242,6 +295,14 @@ function defaultState(): StoredVaultState {
     shield: { ...DEFAULT_VAULT_SHIELD_CONFIG },
     sudo: { ...DEFAULT_SUDO_SETTINGS },
     grants: [],
+  };
+}
+
+function defaultWebAuthState(): StoredWebAuthState {
+  return {
+    v: 1,
+    webCredentials: [],
+    passkeys: [],
   };
 }
 
@@ -335,6 +396,46 @@ function parseAndValidateBaseUrl(raw: string): URL {
   }
   return url;
 }
+
+function validateAndNormalizeHttpsOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.username.length > 0 || parsed.password.length > 0) return null;
+  if (parsed.pathname !== "/" || parsed.search.length > 0 || parsed.hash.length > 0) return null;
+  const afterScheme = trimmed.slice("https://".length);
+  if (afterScheme.includes("/") || afterScheme.includes("?") || afterScheme.includes("#")) {
+    return null;
+  }
+  return parsed.origin;
+}
+
+const validateHttpsOrigins = Effect.fn("VaultService.validateHttpsOrigins")(function* (
+  origins: ReadonlyArray<string>,
+) {
+  const normalized: Array<string> = [];
+  const seen = new Set<string>();
+  for (const raw of origins) {
+    const origin = validateAndNormalizeHttpsOrigin(raw);
+    if (origin === null) {
+      return yield* vaultError(
+        "origin_not_allowed",
+        `Allowed auth origin '${raw}' must be a valid https:// origin without path, query, or hash.`,
+      );
+    }
+    if (!seen.has(origin)) {
+      seen.add(origin);
+      normalized.push(origin);
+    }
+  }
+  return normalized;
+});
 
 function resolveGatewayUrl(
   baseUrlRaw: string,
@@ -552,6 +653,94 @@ export class VaultService extends Context.Service<
       input: VaultDeleteCliProfileInput,
       actor?: VaultActorContext,
     ) => Effect.Effect<{ readonly deleted: boolean }, VaultOperationError>;
+    readonly upsertWebCredential: (
+      input: VaultUpsertWebCredentialInput,
+      actor?: VaultActorContext,
+    ) => Effect.Effect<VaultWebCredentialMetadata, VaultOperationError>;
+    readonly deleteWebCredential: (
+      input: VaultDeleteWebCredentialInput,
+      actor?: VaultActorContext,
+    ) => Effect.Effect<void, VaultOperationError>;
+    readonly revokePasskey: (
+      input: VaultRevokePasskeyInput,
+      actor?: VaultActorContext,
+    ) => Effect.Effect<VaultPasskeyMetadata, VaultOperationError>;
+    readonly deletePasskey: (
+      input: VaultDeletePasskeyInput,
+      actor?: VaultActorContext,
+    ) => Effect.Effect<void, VaultOperationError>;
+    readonly resolveCliProfileForSso: (
+      input: {
+        readonly profileId?: VaultCliProfileId | undefined;
+        readonly profileName?: VaultProfileSlug | undefined;
+        readonly projectId?: string | undefined;
+        readonly folderPath?: string | undefined;
+        readonly cwd?: string | undefined;
+        readonly args?: ReadonlyArray<string> | undefined;
+      },
+      actor?: VaultActorContext,
+    ) => Effect.Effect<
+      {
+        readonly profile: VaultCliProfileMetadata;
+        readonly childEnv: Record<string, string>;
+        readonly scrubTargets: ReadonlyArray<ScrubTarget>;
+        readonly hasWebCredential: boolean;
+        readonly hasActivePasskey: boolean;
+        readonly allowedAuthOrigins: ReadonlyArray<string>;
+      },
+      VaultOperationError
+    >;
+    readonly resolveWebAuthMaterialInternal: (profileId: VaultCliProfileId) => Effect.Effect<
+      {
+        readonly webCredential: {
+          readonly id: VaultWebCredentialId;
+          readonly username: string;
+          readonly password: string | null;
+          readonly totpSecret: string | null;
+          readonly allowedAuthOrigins: ReadonlyArray<string>;
+        } | null;
+        readonly passkeys: ReadonlyArray<{
+          readonly id: VaultPasskeyId;
+          readonly rpId: string;
+          readonly rpName?: string;
+          readonly credentialIdB64Url: string;
+          readonly userHandleB64Url?: string;
+          readonly privateKeyPkcs8B64: string;
+          readonly signCounter: number;
+        }>;
+      },
+      VaultOperationError
+    >;
+    readonly saveRegisteredPasskeyInternal: (
+      input: {
+        readonly profileId: VaultCliProfileId;
+        readonly rpId: string;
+        readonly rpName?: string | undefined;
+        readonly credentialIdB64Url: string;
+        readonly userHandleB64Url?: string | undefined;
+        readonly label?: string | undefined;
+        readonly privateKeyPkcs8B64: string;
+        readonly signCounter: number;
+        readonly enrollmentSource: VaultPasskeyEnrollmentSource;
+      },
+      actor?: VaultActorContext,
+    ) => Effect.Effect<VaultPasskeyMetadata, VaultOperationError>;
+    readonly updatePasskeySignCounterInternal: (
+      input: {
+        readonly id: VaultPasskeyId;
+        readonly signCounter: number;
+      },
+      actor?: VaultActorContext,
+    ) => Effect.Effect<void, VaultOperationError>;
+    readonly recordSsoAuditInternal: (entry: {
+      readonly actor: VaultAuditActor;
+      readonly threadId?: string | undefined;
+      readonly action: string;
+      readonly targetName: string;
+      readonly scope: string;
+      readonly outcome: VaultAuditOutcome;
+      readonly detail?: string | undefined;
+    }) => Effect.Effect<void>;
     readonly runCli: (
       input: VaultRunCliInput,
       actor?: VaultActorContext,
@@ -689,6 +878,42 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((cause) =>
           vaultError("crypto_error", `Failed saving vault state: ${cause.message}`),
+        ),
+      );
+    cachedScrubTargets = null;
+  });
+
+  const readWebAuthUnlocked = Effect.fn("VaultService.readWebAuth")(function* () {
+    const raw = yield* secretStore
+      .get(WEBAUTH_STORE_NAME)
+      .pipe(
+        Effect.mapError((cause) =>
+          vaultError("crypto_error", `Failed reading vault webauth state: ${cause.message}`),
+        ),
+      );
+    if (Option.isNone(raw)) return defaultWebAuthState();
+    const text = new TextDecoder().decode(raw.value);
+    return yield* decodeWebAuthState(text).pipe(
+      Effect.mapError((cause) =>
+        vaultError("crypto_error", `Corrupted vault webauth state: ${String(cause)}`),
+      ),
+    );
+  });
+
+  const writeWebAuthUnlocked = Effect.fn("VaultService.writeWebAuth")(function* (
+    webAuth: StoredWebAuthState,
+  ) {
+    const encoded = yield* encodeWebAuthState(webAuth).pipe(
+      Effect.mapError((cause) =>
+        vaultError("crypto_error", `Failed encoding vault webauth state: ${String(cause)}`),
+      ),
+    );
+    cachedScrubTargets = null;
+    yield* secretStore
+      .set(WEBAUTH_STORE_NAME, new TextEncoder().encode(encoded))
+      .pipe(
+        Effect.mapError((cause) =>
+          vaultError("crypto_error", `Failed saving vault webauth state: ${cause.message}`),
         ),
       );
     cachedScrubTargets = null;
@@ -845,22 +1070,68 @@ const make = Effect.gen(function* () {
     updatedAt: record.updatedAt,
   });
 
-  const toCliProfileMetadata = (record: StoredCliProfileRecord): VaultCliProfileMetadata => ({
+  const toWebCredentialMetadata = (
+    record: StoredWebCredentialRecord,
+  ): VaultWebCredentialMetadata => ({
     id: record.id,
-    name: record.name as VaultCliProfileMetadata["name"],
-    provider: record.provider,
-    binary: record.binary,
-    envMapping: record.envMapping,
-    inlineSecretKeys: Object.keys(record.inlineEnvelopes).toSorted(),
-    allowedSubcommands: record.allowedSubcommands,
-    extraArgs: record.extraArgs,
-    scope: record.scope,
-    scopeKey: record.scopeKey,
-    ...(record.description === undefined ? {} : { description: record.description }),
-    approvalMode: record.approvalMode,
+    profileId: record.profileId,
+    username: record.username,
+    hasPassword: record.passwordEnvelope !== null,
+    hasTotp: record.totpSecretEnvelope !== null,
+    allowedAuthOrigins: record.allowedAuthOrigins,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   });
+
+  const toPasskeyMetadata = (record: StoredPasskeyRecord): VaultPasskeyMetadata => ({
+    id: record.id,
+    profileId: record.profileId,
+    rpId: record.rpId,
+    ...(record.rpName === undefined ? {} : { rpName: record.rpName }),
+    credentialIdB64Url: record.credentialIdB64Url,
+    ...(record.userHandleB64Url === undefined ? {} : { userHandleB64Url: record.userHandleB64Url }),
+    ...(record.label === undefined ? {} : { label: record.label }),
+    signCounter: record.signCounter,
+    enrollmentSource: record.enrollmentSource,
+    createdAt: record.createdAt,
+    lastUsedAt: record.lastUsedAt,
+    revokedAt: record.revokedAt,
+  });
+
+  const toCliProfileMetadata = (
+    record: StoredCliProfileRecord,
+    webAuth?: StoredWebAuthState,
+  ): VaultCliProfileMetadata => {
+    const hasWebCredential =
+      webAuth !== undefined
+        ? webAuth.webCredentials.some((entry) => entry.profileId === record.id)
+        : undefined;
+    const passkeyCount =
+      webAuth !== undefined
+        ? webAuth.passkeys.filter(
+            (entry) => entry.profileId === record.id && entry.revokedAt === null,
+          ).length
+        : undefined;
+    return {
+      id: record.id,
+      name: record.name as VaultCliProfileMetadata["name"],
+      provider: record.provider,
+      binary: record.binary,
+      envMapping: record.envMapping,
+      inlineSecretKeys: Object.keys(record.inlineEnvelopes).toSorted(),
+      allowedSubcommands: record.allowedSubcommands,
+      extraArgs: record.extraArgs,
+      ...(record.sso === undefined ? {} : { sso: record.sso }),
+      ...(hasWebCredential === undefined ? {} : { hasWebCredential }),
+      ...(passkeyCount === undefined ? {} : { passkeyCount }),
+      scope: record.scope,
+      scopeKey: record.scopeKey,
+      ...(record.description === undefined ? {} : { description: record.description }),
+      approvalMode: record.approvalMode,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    };
+  };
 
   const toSudoConfig = Effect.fn("VaultService.toSudoConfig")(function* (
     settings: StoredSudoSettings,
@@ -935,6 +1206,32 @@ const make = Effect.gen(function* () {
         if (value !== null) targets.push({ name: `${profile.name}.${key}`, value });
       }
     }
+    // Include static decrypted web credential passwords and static TOTP secrets.
+    // Rotating 6-digit TOTP codes and raw P-256 PKCS#8 private keys are intentionally excluded
+    // from cachedScrubTargets to prevent 30s staleness and false-positive telemetry redactions.
+    const webAuth = yield* readWebAuthUnlocked().pipe(Effect.orElseSucceed(defaultWebAuthState));
+    const profileNamesById = new Map(state.cliProfiles.map((p) => [p.id, p.name] as const));
+    for (const cred of webAuth.webCredentials) {
+      const label = profileNamesById.get(cred.profileId) ?? cred.profileId;
+      if (cred.passwordEnvelope !== null) {
+        const password = yield* decryptRecordValue(
+          cred.passwordEnvelope,
+          `t3-vault:v1:web_cred:${cred.id}:password`,
+        ).pipe(Effect.orElseSucceed(() => null));
+        if (password !== null) {
+          targets.push({ name: `${label}.web_password`, value: password });
+        }
+      }
+      if (cred.totpSecretEnvelope !== null) {
+        const totpSecret = yield* decryptRecordValue(
+          cred.totpSecretEnvelope,
+          `t3-vault:v1:web_cred:${cred.id}:totp`,
+        ).pipe(Effect.orElseSucceed(() => null));
+        if (totpSecret !== null) {
+          targets.push({ name: `${label}.totp_secret`, value: totpSecret });
+        }
+      }
+    }
     return targets;
   });
 
@@ -987,6 +1284,7 @@ const make = Effect.gen(function* () {
       return yield* lock.withPermit(
         Effect.gen(function* () {
           const state = yield* readStateUnlocked();
+          const webAuth = yield* readWebAuthUnlocked();
           const audit = yield* readAuditUnlocked();
           const nowMs = yield* Clock.currentTimeMillis;
           const activeGrants = state.grants.filter(
@@ -1010,7 +1308,9 @@ const make = Effect.gen(function* () {
             crypto: cryptoStatus,
             secrets: state.secrets.map(toSecretMetadata),
             apiKeys: state.apiKeys.map(toApiKeyMetadata),
-            cliProfiles: state.cliProfiles.map(toCliProfileMetadata),
+            cliProfiles: state.cliProfiles.map((record) => toCliProfileMetadata(record, webAuth)),
+            webCredentials: webAuth.webCredentials.map(toWebCredentialMetadata),
+            passkeys: webAuth.passkeys.map(toPasskeyMetadata),
             shield: state.shield,
             sudo,
             grants: activeGrants,
@@ -1669,9 +1969,17 @@ const make = Effect.gen(function* () {
         `Scope '${input.scope}' requires a non-empty scopeKey.`,
       );
     }
+    const normalizedSso =
+      input.sso !== undefined
+        ? {
+            ...input.sso,
+            allowedAuthOrigins: yield* validateHttpsOrigins(input.sso.allowedAuthOrigins),
+          }
+        : undefined;
     return yield* lock.withPermit(
       Effect.gen(function* () {
         const state = yield* readStateUnlocked();
+        const webAuth = yield* readWebAuthUnlocked();
         const now = yield* nowIso();
         const existing =
           input.id !== undefined
@@ -1692,6 +2000,7 @@ const make = Effect.gen(function* () {
         for (const [key, value] of Object.entries(input.inlineSecrets ?? {})) {
           inlineEnvelopes[key] = yield* encryptRecordValue(value, `t3-vault:v1:cli:${id}:${key}`);
         }
+        const effectiveSso = normalizedSso ?? existing?.sso;
         const nextRecord: StoredCliProfileRecord = {
           id,
           name: input.name,
@@ -1701,6 +2010,7 @@ const make = Effect.gen(function* () {
           inlineEnvelopes,
           allowedSubcommands: input.allowedSubcommands ?? existing?.allowedSubcommands ?? [],
           extraArgs: input.extraArgs ?? existing?.extraArgs ?? [],
+          ...(effectiveSso === undefined ? {} : { sso: effectiveSso }),
           scope: input.scope,
           scopeKey: normalizedScopeKey,
           ...(input.description !== undefined
@@ -1727,7 +2037,7 @@ const make = Effect.gen(function* () {
           scope: `${nextRecord.scope}${nextRecord.scopeKey ? `:${nextRecord.scopeKey}` : ""}`,
           outcome: "allowed",
         });
-        return toCliProfileMetadata(nextRecord);
+        return toCliProfileMetadata(nextRecord, webAuth);
       }),
     );
   });
@@ -1744,6 +2054,21 @@ const make = Effect.gen(function* () {
           ...state,
           cliProfiles: state.cliProfiles.filter((entry) => entry.id !== input.id),
         });
+        const webAuth = yield* readWebAuthUnlocked();
+        const nextWebCredentials = webAuth.webCredentials.filter(
+          (entry) => entry.profileId !== input.id,
+        );
+        const nextPasskeys = webAuth.passkeys.filter((entry) => entry.profileId !== input.id);
+        if (
+          nextWebCredentials.length !== webAuth.webCredentials.length ||
+          nextPasskeys.length !== webAuth.passkeys.length
+        ) {
+          yield* writeWebAuthUnlocked({
+            ...webAuth,
+            webCredentials: nextWebCredentials,
+            passkeys: nextPasskeys,
+          });
+        }
         yield* appendAuditUnlocked({
           actor: actorCtx.actor,
           threadId: actorCtx.threadId,
@@ -1756,6 +2081,492 @@ const make = Effect.gen(function* () {
         return { deleted: true };
       }),
     );
+  });
+
+  const upsertWebCredential: VaultService["Service"]["upsertWebCredential"] = Effect.fn(
+    "VaultService.upsertWebCredential",
+  )(function* (input, actorCtx = { actor: "user" }) {
+    const allowedAuthOrigins = yield* validateHttpsOrigins(input.allowedAuthOrigins);
+    return yield* lock.withPermit(
+      Effect.gen(function* () {
+        const state = yield* readStateUnlocked();
+        const profile = state.cliProfiles.find((entry) => entry.id === input.profileId);
+        if (profile === undefined) {
+          return yield* vaultError("not_found", `CLI profile '${input.profileId}' was not found.`);
+        }
+        const webAuth = yield* readWebAuthUnlocked();
+        const now = yield* nowIso();
+        const existing = webAuth.webCredentials.find(
+          (entry) => entry.profileId === input.profileId,
+        );
+        const id = existing?.id ?? VaultWebCredentialId.make(yield* newId("vwcr"));
+        const passwordAad = `t3-vault:v1:web_cred:${id}:password`;
+        const totpAad = `t3-vault:v1:web_cred:${id}:totp`;
+
+        const passwordEnvelope =
+          input.password !== undefined
+            ? input.password.length > 0
+              ? yield* encryptRecordValue(input.password, passwordAad)
+              : null
+            : (existing?.passwordEnvelope ?? null);
+
+        const totpSecretEnvelope =
+          input.totpSecret !== undefined
+            ? input.totpSecret !== null && input.totpSecret.trim().length > 0
+              ? yield* encryptRecordValue(input.totpSecret.trim(), totpAad)
+              : null
+            : (existing?.totpSecretEnvelope ?? null);
+
+        const nextRecord: StoredWebCredentialRecord = {
+          id,
+          profileId: input.profileId,
+          username: input.username,
+          passwordEnvelope,
+          totpSecretEnvelope,
+          allowedAuthOrigins,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        };
+        const webCredentials = existing
+          ? webAuth.webCredentials.map((entry) => (entry.id === id ? nextRecord : entry))
+          : [...webAuth.webCredentials, nextRecord];
+        yield* writeWebAuthUnlocked({ ...webAuth, webCredentials });
+        yield* appendAuditUnlocked({
+          actor: actorCtx.actor,
+          threadId: actorCtx.threadId,
+          action: "web_credential.upsert",
+          targetType: "web_credential",
+          targetName: profile.name,
+          scope: `${profile.scope}${profile.scopeKey ? `:${profile.scopeKey}` : ""}`,
+          outcome: "allowed",
+          detail: `origins=${allowedAuthOrigins.length} hasPassword=${passwordEnvelope !== null} hasTotp=${totpSecretEnvelope !== null}`,
+        });
+        return toWebCredentialMetadata(nextRecord);
+      }),
+    );
+  });
+
+  const deleteWebCredential: VaultService["Service"]["deleteWebCredential"] = Effect.fn(
+    "VaultService.deleteWebCredential",
+  )(function* (input, actorCtx = { actor: "user" }) {
+    return yield* lock.withPermit(
+      Effect.gen(function* () {
+        const state = yield* readStateUnlocked();
+        const webAuth = yield* readWebAuthUnlocked();
+        const existing = webAuth.webCredentials.find(
+          (entry) => entry.profileId === input.profileId,
+        );
+        if (existing === undefined) return;
+        const profile = state.cliProfiles.find((entry) => entry.id === input.profileId);
+        yield* writeWebAuthUnlocked({
+          ...webAuth,
+          webCredentials: webAuth.webCredentials.filter(
+            (entry) => entry.profileId !== input.profileId,
+          ),
+        });
+        yield* appendAuditUnlocked({
+          actor: actorCtx.actor,
+          threadId: actorCtx.threadId,
+          action: "web_credential.delete",
+          targetType: "web_credential",
+          targetName: profile?.name ?? input.profileId,
+          scope: profile
+            ? `${profile.scope}${profile.scopeKey ? `:${profile.scopeKey}` : ""}`
+            : "global",
+          outcome: "allowed",
+        });
+      }),
+    );
+  });
+
+  const revokePasskey: VaultService["Service"]["revokePasskey"] = Effect.fn(
+    "VaultService.revokePasskey",
+  )(function* (input, actorCtx = { actor: "user" }) {
+    return yield* lock.withPermit(
+      Effect.gen(function* () {
+        const state = yield* readStateUnlocked();
+        const webAuth = yield* readWebAuthUnlocked();
+        const existing = webAuth.passkeys.find((entry) => entry.id === input.id);
+        if (existing === undefined) {
+          return yield* vaultError("not_found", `Passkey '${input.id}' was not found.`);
+        }
+        const now = yield* nowIso();
+        const nextRecord: StoredPasskeyRecord = {
+          ...existing,
+          revokedAt: existing.revokedAt ?? now,
+        };
+        yield* writeWebAuthUnlocked({
+          ...webAuth,
+          passkeys: webAuth.passkeys.map((entry) => (entry.id === input.id ? nextRecord : entry)),
+        });
+        const profile = state.cliProfiles.find((entry) => entry.id === existing.profileId);
+        yield* appendAuditUnlocked({
+          actor: actorCtx.actor,
+          threadId: actorCtx.threadId,
+          action: "passkey.revoke",
+          targetType: "passkey",
+          targetName: existing.rpId,
+          scope: profile
+            ? `${profile.scope}${profile.scopeKey ? `:${profile.scopeKey}` : ""}`
+            : "global",
+          outcome: "allowed",
+          detail: `id=${existing.id}`,
+        });
+        return toPasskeyMetadata(nextRecord);
+      }),
+    );
+  });
+
+  const deletePasskey: VaultService["Service"]["deletePasskey"] = Effect.fn(
+    "VaultService.deletePasskey",
+  )(function* (input, actorCtx = { actor: "user" }) {
+    return yield* lock.withPermit(
+      Effect.gen(function* () {
+        const state = yield* readStateUnlocked();
+        const webAuth = yield* readWebAuthUnlocked();
+        const existing = webAuth.passkeys.find((entry) => entry.id === input.id);
+        if (existing === undefined) return;
+        yield* writeWebAuthUnlocked({
+          ...webAuth,
+          passkeys: webAuth.passkeys.filter((entry) => entry.id !== input.id),
+        });
+        const profile = state.cliProfiles.find((entry) => entry.id === existing.profileId);
+        yield* appendAuditUnlocked({
+          actor: actorCtx.actor,
+          threadId: actorCtx.threadId,
+          action: "passkey.delete",
+          targetType: "passkey",
+          targetName: existing.rpId,
+          scope: profile
+            ? `${profile.scope}${profile.scopeKey ? `:${profile.scopeKey}` : ""}`
+            : "global",
+          outcome: "allowed",
+          detail: `id=${existing.id}`,
+        });
+      }),
+    );
+  });
+
+  const resolveCliProfileForSso: VaultService["Service"]["resolveCliProfileForSso"] = Effect.fn(
+    "VaultService.resolveCliProfileForSso",
+  )(function* (input, actorCtx = { actor: "agent" }) {
+    if (input.profileId === undefined && input.profileName === undefined) {
+      return yield* vaultError(
+        "invalid_request",
+        "Either profileId or profileName is required to resolve a CLI profile for SSO.",
+      );
+    }
+    const normalizedFolder = yield* normalizeFolderContext(input.folderPath ?? input.cwd);
+    return yield* lock.withPermit(
+      Effect.gen(function* () {
+        const state = yield* readStateUnlocked();
+        const profile =
+          input.profileId !== undefined
+            ? (state.cliProfiles.find((entry) => entry.id === input.profileId) ?? null)
+            : resolveScopedByName(state.cliProfiles, input.profileName!, {
+                projectId: input.projectId,
+                folderPath: normalizedFolder,
+              });
+        if (profile === null) {
+          const targetLabel = input.profileName ?? input.profileId ?? "unknown";
+          yield* appendAuditUnlocked({
+            actor: actorCtx.actor,
+            threadId: actorCtx.threadId,
+            action: "cli.sso_resolve",
+            targetType: "cli_profile",
+            targetName: targetLabel,
+            scope: input.projectId ?? "global",
+            outcome: "denied",
+            detail: "CLI profile not found in scope.",
+          });
+          return yield* vaultError(
+            "not_found",
+            `CLI profile '${targetLabel}' was not found in scope.`,
+          );
+        }
+        if (input.args !== undefined && profile.allowedSubcommands.length > 0) {
+          const subcommand = input.args.find((arg) => !arg.startsWith("-"));
+          if (subcommand === undefined || !profile.allowedSubcommands.includes(subcommand)) {
+            yield* appendAuditUnlocked({
+              actor: actorCtx.actor,
+              threadId: actorCtx.threadId,
+              action: "cli.sso_resolve",
+              targetType: "cli_profile",
+              targetName: profile.name,
+              scope: profile.scope,
+              outcome: "denied",
+              detail: `Subcommand '${subcommand ?? "(none)"}' not in allowlist.`,
+            });
+            return yield* vaultError(
+              "invalid_request",
+              `Subcommand '${subcommand ?? "(none)"}' is not allowed for CLI profile '${profile.name}'. Allowed: ${profile.allowedSubcommands.join(", ")}.`,
+            );
+          }
+        }
+        if (profile.approvalMode === "ask" && actorCtx.actor !== "user") {
+          const grantCheck = yield* consumeGrantUnlocked(state, {
+            targetType: "cli_profile",
+            targetKey: profile.name,
+            action: "run",
+            threadId: actorCtx.threadId,
+          });
+          if (!grantCheck.granted) {
+            yield* appendAuditUnlocked({
+              actor: actorCtx.actor,
+              threadId: actorCtx.threadId,
+              action: "cli.sso_resolve",
+              targetType: "cli_profile",
+              targetName: profile.name,
+              scope: profile.scope,
+              outcome: "denied",
+              detail: "Approval grant required.",
+            });
+            return yield* vaultError(
+              "approval_required",
+              `CLI profile '${profile.name}' requires approval. Create a temporary grant in Settings -> Secrets.`,
+            );
+          }
+        }
+        const scopedSecrets = yield* resolveScopedSecrets(state, {
+          projectId: input.projectId,
+          folderPath: normalizedFolder,
+        });
+        const childEnv = sanitizeChildEnv(process.env, state.shield.envSanitizationTier);
+        const injectedTargets: Array<ScrubTarget> = [];
+
+        for (const [envVar, secretRef] of Object.entries(profile.envMapping)) {
+          const secretEntry = scopedSecrets.get(secretRef);
+          if (secretEntry !== undefined) {
+            const val = yield* decryptRecordValue(
+              secretEntry.record.envelope,
+              `t3-vault:v1:secret:${secretEntry.record.id}`,
+            );
+            childEnv[envVar] = val;
+            injectedTargets.push({ name: envVar, value: val });
+          }
+        }
+        for (const [envVar, envelope] of Object.entries(profile.inlineEnvelopes)) {
+          const val = yield* decryptRecordValue(
+            envelope,
+            `t3-vault:v1:cli:${profile.id}:${envVar}`,
+          );
+          childEnv[envVar] = val;
+          injectedTargets.push({ name: envVar, value: val });
+        }
+        const scrubTargets = yield* collectAllScrubTargets(state, injectedTargets);
+        const webAuth = yield* readWebAuthUnlocked();
+        const webCred =
+          webAuth.webCredentials.find((entry) => entry.profileId === profile.id) ?? null;
+        const hasActivePasskey = webAuth.passkeys.some(
+          (entry) => entry.profileId === profile.id && entry.revokedAt === null,
+        );
+        const originSet = new Set<string>([
+          ...(profile.sso?.allowedAuthOrigins ?? []),
+          ...(webCred?.allowedAuthOrigins ?? []),
+        ]);
+        return {
+          profile: toCliProfileMetadata(profile, webAuth),
+          childEnv,
+          scrubTargets,
+          hasWebCredential: webCred !== null,
+          hasActivePasskey,
+          allowedAuthOrigins: Array.from(originSet),
+        };
+      }),
+    );
+  });
+
+  const resolveWebAuthMaterialInternal: VaultService["Service"]["resolveWebAuthMaterialInternal"] =
+    Effect.fn("VaultService.resolveWebAuthMaterialInternal")(function* (profileId) {
+      return yield* lock.withPermit(
+        Effect.gen(function* () {
+          const webAuth = yield* readWebAuthUnlocked();
+          const cred = webAuth.webCredentials.find((entry) => entry.profileId === profileId);
+          let webCredential: {
+            readonly id: VaultWebCredentialId;
+            readonly username: string;
+            readonly password: string | null;
+            readonly totpSecret: string | null;
+            readonly allowedAuthOrigins: ReadonlyArray<string>;
+          } | null = null;
+          if (cred !== undefined) {
+            const password =
+              cred.passwordEnvelope !== null
+                ? yield* decryptRecordValue(
+                    cred.passwordEnvelope,
+                    `t3-vault:v1:web_cred:${cred.id}:password`,
+                  )
+                : null;
+            const totpSecret =
+              cred.totpSecretEnvelope !== null
+                ? yield* decryptRecordValue(
+                    cred.totpSecretEnvelope,
+                    `t3-vault:v1:web_cred:${cred.id}:totp`,
+                  )
+                : null;
+            webCredential = {
+              id: cred.id,
+              username: cred.username,
+              password,
+              totpSecret,
+              allowedAuthOrigins: cred.allowedAuthOrigins,
+            };
+          }
+          const passkeys: Array<{
+            readonly id: VaultPasskeyId;
+            readonly rpId: string;
+            readonly rpName?: string;
+            readonly credentialIdB64Url: string;
+            readonly userHandleB64Url?: string;
+            readonly privateKeyPkcs8B64: string;
+            readonly signCounter: number;
+          }> = [];
+          for (const entry of webAuth.passkeys) {
+            if (entry.profileId !== profileId || entry.revokedAt !== null) continue;
+            const privateKeyPkcs8B64 = yield* decryptRecordValue(
+              entry.privateKeyEnvelope,
+              `t3-vault:v1:passkey:${entry.id}`,
+            );
+            passkeys.push({
+              id: entry.id,
+              rpId: entry.rpId,
+              ...(entry.rpName === undefined ? {} : { rpName: entry.rpName }),
+              credentialIdB64Url: entry.credentialIdB64Url,
+              ...(entry.userHandleB64Url === undefined
+                ? {}
+                : { userHandleB64Url: entry.userHandleB64Url }),
+              privateKeyPkcs8B64,
+              signCounter: entry.signCounter,
+            });
+          }
+          return { webCredential, passkeys };
+        }),
+      );
+    });
+
+  const saveRegisteredPasskeyInternal: VaultService["Service"]["saveRegisteredPasskeyInternal"] =
+    Effect.fn("VaultService.saveRegisteredPasskeyInternal")(function* (
+      input,
+      actorCtx = { actor: "user" },
+    ) {
+      if (!Number.isInteger(input.signCounter) || input.signCounter < 0) {
+        return yield* vaultError(
+          "invalid_request",
+          "Passkey signCounter must be a non-negative integer.",
+        );
+      }
+      return yield* lock.withPermit(
+        Effect.gen(function* () {
+          const state = yield* readStateUnlocked();
+          const profile = state.cliProfiles.find((entry) => entry.id === input.profileId);
+          if (profile === undefined) {
+            return yield* vaultError(
+              "not_found",
+              `CLI profile '${input.profileId}' was not found.`,
+            );
+          }
+          const webAuth = yield* readWebAuthUnlocked();
+          const now = yield* nowIso();
+          const id = VaultPasskeyId.make(yield* newId("vpk"));
+          const privateKeyEnvelope = yield* encryptRecordValue(
+            input.privateKeyPkcs8B64,
+            `t3-vault:v1:passkey:${id}`,
+          );
+          const nextRecord: StoredPasskeyRecord = {
+            id,
+            profileId: input.profileId,
+            rpId: input.rpId,
+            ...(input.rpName === undefined ? {} : { rpName: input.rpName }),
+            credentialIdB64Url: input.credentialIdB64Url,
+            ...(input.userHandleB64Url === undefined
+              ? {}
+              : { userHandleB64Url: input.userHandleB64Url }),
+            ...(input.label === undefined ? {} : { label: input.label }),
+            privateKeyEnvelope,
+            signCounter: input.signCounter,
+            enrollmentSource: input.enrollmentSource,
+            createdAt: now,
+            lastUsedAt: null,
+            revokedAt: null,
+          };
+          yield* writeWebAuthUnlocked({
+            ...webAuth,
+            passkeys: [...webAuth.passkeys, nextRecord],
+          });
+          yield* appendAuditUnlocked({
+            actor: actorCtx.actor,
+            threadId: actorCtx.threadId,
+            action: "passkey.register_complete",
+            targetType: "passkey",
+            targetName: input.rpId,
+            scope: `${profile.scope}${profile.scopeKey ? `:${profile.scopeKey}` : ""}`,
+            outcome: "allowed",
+            detail: `id=${id} source=${input.enrollmentSource}`,
+          });
+          return toPasskeyMetadata(nextRecord);
+        }),
+      );
+    });
+
+  const updatePasskeySignCounterInternal: VaultService["Service"]["updatePasskeySignCounterInternal"] =
+    Effect.fn("VaultService.updatePasskeySignCounterInternal")(function* (
+      input,
+      actorCtx = { actor: "user" },
+    ) {
+      return yield* lock.withPermit(
+        Effect.gen(function* () {
+          const state = yield* readStateUnlocked();
+          const webAuth = yield* readWebAuthUnlocked();
+          const existing = webAuth.passkeys.find((entry) => entry.id === input.id);
+          if (existing === undefined) {
+            return yield* vaultError("not_found", `Passkey '${input.id}' was not found.`);
+          }
+          if (!Number.isInteger(input.signCounter) || input.signCounter <= existing.signCounter) {
+            return yield* vaultError(
+              "invalid_request",
+              `Passkey signCounter must increase monotonically (current=${existing.signCounter}, received=${input.signCounter}).`,
+            );
+          }
+          const now = yield* nowIso();
+          const nextRecord: StoredPasskeyRecord = {
+            ...existing,
+            signCounter: input.signCounter,
+            lastUsedAt: now,
+          };
+          yield* writeWebAuthUnlocked({
+            ...webAuth,
+            passkeys: webAuth.passkeys.map((entry) => (entry.id === input.id ? nextRecord : entry)),
+          });
+          const profile = state.cliProfiles.find((entry) => entry.id === existing.profileId);
+          yield* appendAuditUnlocked({
+            actor: actorCtx.actor,
+            threadId: actorCtx.threadId,
+            action: "passkey.use",
+            targetType: "passkey",
+            targetName: existing.rpId,
+            scope: profile
+              ? `${profile.scope}${profile.scopeKey ? `:${profile.scopeKey}` : ""}`
+              : "global",
+            outcome: "allowed",
+            detail: `id=${existing.id} signCounter=${input.signCounter}`,
+          });
+        }),
+      );
+    });
+
+  const recordSsoAuditInternal: VaultService["Service"]["recordSsoAuditInternal"] = Effect.fn(
+    "VaultService.recordSsoAuditInternal",
+  )(function* (entry) {
+    yield* appendAudit({
+      actor: entry.actor,
+      threadId: entry.threadId,
+      action: entry.action,
+      targetType: "sso",
+      targetName: entry.targetName,
+      scope: entry.scope,
+      outcome: entry.outcome,
+      detail: entry.detail,
+    });
   });
 
   const runCli: VaultService["Service"]["runCli"] = Effect.fn("VaultService.runCli")(function* (
@@ -2390,7 +3201,22 @@ const make = Effect.gen(function* () {
     function* (actor) {
       return yield* lock.withPermit(
         Effect.gen(function* () {
+          const previousStateRaw = yield* secretStore
+            .get(STATE_STORE_NAME)
+            .pipe(
+              Effect.mapError((cause) =>
+                vaultError("crypto_error", `Failed reading vault state: ${cause.message}`),
+              ),
+            );
+          const previousWebAuthRaw = yield* secretStore
+            .get(WEBAUTH_STORE_NAME)
+            .pipe(
+              Effect.mapError((cause) =>
+                vaultError("crypto_error", `Failed reading vault webauth state: ${cause.message}`),
+              ),
+            );
           const state = yield* readStateUnlocked();
+          const webAuth = yield* readWebAuthUnlocked();
           const rotated = yield* keyring.rotateKey();
           let reencryptedCount = 0;
 
@@ -2428,12 +3254,74 @@ const make = Effect.gen(function* () {
             });
           }
 
+          const nextWebCredentials: Array<StoredWebCredentialRecord> = [];
+          for (const cred of webAuth.webCredentials) {
+            const passwordAad = `t3-vault:v1:web_cred:${cred.id}:password`;
+            const totpAad = `t3-vault:v1:web_cred:${cred.id}:totp`;
+            let nextPasswordEnvelope = cred.passwordEnvelope;
+            if (cred.passwordEnvelope !== null) {
+              const plain = yield* decryptRecordValue(cred.passwordEnvelope, passwordAad);
+              nextPasswordEnvelope = yield* encryptRecordValue(plain, passwordAad);
+              reencryptedCount += 1;
+            }
+            let nextTotpEnvelope = cred.totpSecretEnvelope;
+            if (cred.totpSecretEnvelope !== null) {
+              const plain = yield* decryptRecordValue(cred.totpSecretEnvelope, totpAad);
+              nextTotpEnvelope = yield* encryptRecordValue(plain, totpAad);
+              reencryptedCount += 1;
+            }
+            nextWebCredentials.push({
+              ...cred,
+              passwordEnvelope: nextPasswordEnvelope,
+              totpSecretEnvelope: nextTotpEnvelope,
+              updatedAt: rotated.rotatedAt,
+            });
+          }
+
+          const nextPasskeys: Array<StoredPasskeyRecord> = [];
+          for (const pk of webAuth.passkeys) {
+            const aad = `t3-vault:v1:passkey:${pk.id}`;
+            const plain = yield* decryptRecordValue(pk.privateKeyEnvelope, aad);
+            const nextEnvelope = yield* encryptRecordValue(plain, aad);
+            nextPasskeys.push({
+              ...pk,
+              privateKeyEnvelope: nextEnvelope,
+            });
+            reencryptedCount += 1;
+          }
+
           yield* writeStateUnlocked({
             ...state,
             secrets: nextSecrets,
             apiKeys: nextApiKeys,
             cliProfiles: nextCliProfiles,
           });
+
+          const shouldWriteWebAuth =
+            Option.isSome(previousWebAuthRaw) ||
+            nextWebCredentials.length > 0 ||
+            nextPasskeys.length > 0;
+          if (shouldWriteWebAuth) {
+            yield* writeWebAuthUnlocked({
+              ...webAuth,
+              webCredentials: nextWebCredentials,
+              passkeys: nextPasskeys,
+            }).pipe(
+              Effect.catch((writeErr) =>
+                Effect.gen(function* () {
+                  if (Option.isSome(previousStateRaw)) {
+                    yield* secretStore
+                      .set(STATE_STORE_NAME, previousStateRaw.value)
+                      .pipe(Effect.ignore);
+                  } else {
+                    yield* secretStore.remove(STATE_STORE_NAME).pipe(Effect.ignore);
+                  }
+                  cachedScrubTargets = null;
+                  return yield* writeErr;
+                }),
+              ),
+            );
+          }
 
           yield* appendAuditUnlocked({
             actor: actor?.actor ?? "user",
@@ -2500,6 +3388,15 @@ const make = Effect.gen(function* () {
     executeHttp,
     upsertCliProfile,
     deleteCliProfile,
+    upsertWebCredential,
+    deleteWebCredential,
+    revokePasskey,
+    deletePasskey,
+    resolveCliProfileForSso,
+    resolveWebAuthMaterialInternal,
+    saveRegisteredPasskeyInternal,
+    updatePasskeySignCounterInternal,
+    recordSsoAuditInternal,
     runCli,
     runWithSecrets,
     updateShieldConfig,

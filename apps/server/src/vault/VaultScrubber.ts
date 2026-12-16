@@ -96,6 +96,58 @@ export function scrubText(input: string, targets: ReadonlyArray<ScrubTarget>): S
   return { text, redactedCount };
 }
 
+const PEM_PRIVATE_KEY_BLOCK_PATTERN =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+const PEM_PRIVATE_KEY_HEADER_PATTERN = /-----(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----/g;
+
+/**
+ * Runner-local scrubber for dynamic secrets (such as active 6-digit TOTP codes)
+ * and PEM PKCS#8 private key blocks that are intentionally excluded from cachedScrubTargets.
+ */
+export function scrubSensitiveMaterial(
+  input: string,
+  extraSecrets: ReadonlyArray<ScrubTarget | string> = [],
+): ScrubResult {
+  if (input.length === 0) {
+    return { text: input, redactedCount: 0 };
+  }
+
+  let redactedCount = 0;
+  let text = input.replace(PEM_PRIVATE_KEY_BLOCK_PATTERN, () => {
+    redactedCount += 1;
+    return "[REDACTED:PRIVATE_KEY]";
+  });
+  text = text.replace(PEM_PRIVATE_KEY_HEADER_PATTERN, () => {
+    redactedCount += 1;
+    return "[REDACTED:PRIVATE_KEY]";
+  });
+
+  if (extraSecrets.length === 0) {
+    return { text, redactedCount };
+  }
+
+  const normalizedTargets: Array<ScrubTarget> = [];
+  for (const entry of extraSecrets) {
+    if (typeof entry === "string") {
+      if (entry.length >= MIN_SCRUB_VALUE_LENGTH) {
+        normalizedTargets.push({ name: "SENSITIVE", value: entry });
+      }
+    } else if (entry.value.length >= MIN_SCRUB_VALUE_LENGTH) {
+      normalizedTargets.push(entry);
+    }
+  }
+
+  if (normalizedTargets.length === 0) {
+    return { text, redactedCount };
+  }
+
+  const scrubbed = scrubText(text, normalizedTargets);
+  return {
+    text: scrubbed.text,
+    redactedCount: redactedCount + scrubbed.redactedCount,
+  };
+}
+
 export function sanitizeChildEnv(
   baseEnv: Readonly<Record<string, string | undefined>>,
   tier: EnvSanitizationTier,

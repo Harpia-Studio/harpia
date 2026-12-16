@@ -227,6 +227,8 @@ export function VaultSettingsPanel({
       <VaultCliProfilesSection
         environmentId={environmentId}
         cliProfiles={snapshot.cliProfiles}
+        webCredentials={snapshot.webCredentials ?? []}
+        passkeys={snapshot.passkeys ?? []}
         readOnly={readOnly}
       />
 

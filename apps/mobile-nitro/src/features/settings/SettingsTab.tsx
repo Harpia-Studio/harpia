@@ -35,6 +35,7 @@ import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
+import { VaultSsoSettingsScreen } from "./VaultSsoSettingsScreen.tsx";
 import { CollabScreen } from "../collab/CollabScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
@@ -79,6 +80,7 @@ const StandardVoiceAdvancedScreen = standardSettings(VoiceAdvancedScreen);
 const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
 const StandardProvidersScreen = standardSettings(ProvidersScreen);
+const StandardVaultSsoSettingsScreen = standardSettings(VaultSsoSettingsScreen);
 const StandardCollabScreen = standardSettings(CollabScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
@@ -198,6 +200,12 @@ export function SettingsTab() {
         component={StandardProvidersScreen}
         getId={() => "Providers"}
         options={{ title: m(msg("Providers")) }}
+      />
+      <SettingsStack.Screen
+        name="VaultSso"
+        component={StandardVaultSsoSettingsScreen}
+        getId={() => "VaultSso"}
+        options={{ title: m(msg("Vault CLI & Passkeys")) }}
       />
       <SettingsStack.Screen
         name="Collab"

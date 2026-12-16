@@ -160,6 +160,14 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.vaultCreateGrant]: AuthProvidersManageScope,
   [WS_METHODS.vaultRevokeGrant]: AuthProvidersManageScope,
   [WS_METHODS.vaultRotateKey]: AuthProvidersManageScope,
+  [WS_METHODS.vaultUpsertWebCredential]: AuthProvidersManageScope,
+  [WS_METHODS.vaultDeleteWebCredential]: AuthProvidersManageScope,
+  [WS_METHODS.vaultStartPasskeyRegistration]: AuthProvidersManageScope,
+  [WS_METHODS.vaultCancelPasskeyRegistration]: AuthProvidersManageScope,
+  [WS_METHODS.vaultRevokePasskey]: AuthProvidersManageScope,
+  [WS_METHODS.vaultDeletePasskey]: AuthProvidersManageScope,
+  [WS_METHODS.vaultRespondSsoChallenge]: AuthProvidersManageScope,
+  [WS_METHODS.vaultStartCliSsoLogin]: AuthProvidersManageScope,
   [WS_METHODS.securityGetAuditLog]: AuthProvidersManageScope,
   [WS_METHODS.securityVerifyAuditLog]: AuthProvidersManageScope,
   [WS_METHODS.securityExportAuditLog]: AuthProvidersManageScope,
@@ -256,6 +264,14 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.vaultCreateGrant ||
     method === WS_METHODS.vaultRevokeGrant ||
     method === WS_METHODS.vaultRotateKey ||
+    method === WS_METHODS.vaultUpsertWebCredential ||
+    method === WS_METHODS.vaultDeleteWebCredential ||
+    method === WS_METHODS.vaultStartPasskeyRegistration ||
+    method === WS_METHODS.vaultCancelPasskeyRegistration ||
+    method === WS_METHODS.vaultRevokePasskey ||
+    method === WS_METHODS.vaultDeletePasskey ||
+    method === WS_METHODS.vaultRespondSsoChallenge ||
+    method === WS_METHODS.vaultStartCliSsoLogin ||
     method === WS_METHODS.policyUpsertRule ||
     method === WS_METHODS.policyDeleteRule ||
     method === WS_METHODS.policyUpdatePeerGuard ||

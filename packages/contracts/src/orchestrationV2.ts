@@ -98,6 +98,13 @@ import {
   ToolActivityIcon,
   ToolActivitySource,
 } from "./providerRuntime.ts";
+import {
+  VaultCliProfileId,
+  VaultCliProvider,
+  VaultProfileSlug,
+  VaultSsoChallengeId,
+  VaultSsoChallengeStatus,
+} from "./vault.ts";
 import { ThreadTokenUsageSnapshot } from "./providerRuntime.ts";
 
 export const OrchestrationV2Actor = Schema.Literals(["user", "agent", "system"]);
@@ -2032,6 +2039,19 @@ const OrchestrationV2McpSignIn = Schema.Struct({
   requested: Schema.optionalKey(Schema.Literal(true)),
 });
 
+/** A notice about a CLI Vault SSO device-flow challenge awaiting user action. */
+export const OrchestrationV2VaultSsoChallenge = Schema.Struct({
+  challengeId: VaultSsoChallengeId,
+  profileId: VaultCliProfileId,
+  profileName: VaultProfileSlug,
+  provider: VaultCliProvider,
+  verificationUrl: Schema.NullOr(Schema.String),
+  userCode: Schema.NullOr(Schema.String),
+  expiresAt: Schema.String,
+  status: VaultSsoChallengeStatus,
+});
+export type OrchestrationV2VaultSsoChallenge = typeof OrchestrationV2VaultSsoChallenge.Type;
+
 /** A same-harness model or effort change that took effect with this message. */
 export const OrchestrationV2ModelSwitch = Schema.Struct({
   from: ModelSelection,
@@ -2355,6 +2375,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       message: Schema.String,
       level: Schema.optional(OrchestrationV2SystemNoticeLevel),
       mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+      vaultSsoChallenge: Schema.optional(OrchestrationV2VaultSsoChallenge),
     }),
     Schema.Struct({
       ...base,

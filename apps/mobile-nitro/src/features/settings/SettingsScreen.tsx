@@ -104,6 +104,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "voice";
     case "Providers":
       return "providers";
+    case "VaultSso":
+      return "vault-sso";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
     case "ScheduledTasks":
@@ -378,6 +380,24 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`auth`,
           ],
           open: openPage("Providers"),
+        },
+        {
+          id: "vault-sso",
+          icon: "key.fill",
+          title: m(msg("Vault CLI & Passkeys")),
+          disabled: noServer,
+          terms: [
+            msg({ context: "settings search keyword" })`vault`,
+            msg({ context: "settings search keyword" })`sso`,
+            msg({ context: "settings search keyword" })`passkey`,
+            msg({ context: "settings search keyword" })`passkeys`,
+            msg({ context: "settings search keyword" })`cli`,
+            msg({ context: "settings search keyword" })`credentials`,
+            "aws",
+            "gh",
+            "gcloud",
+          ],
+          open: openPage("VaultSso"),
         },
         {
           id: "threads",

@@ -1922,7 +1922,22 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "vault-cli-profiles",
     title: msg("CLI Vault"),
     to: "/settings/vault",
-    searchTerms: [msg("aws gh gcloud sentry twilio stripe eas vercel supabase kubectl docker cli")],
+    searchTerms: [
+      msg(
+        "aws gh gcloud sentry twilio stripe eas vercel supabase kubectl docker cli sso device flow passkey passkeys webauthn fido2 totp web credentials allowed origins",
+      ),
+    ],
+  },
+  {
+    id: "vault-cli-sso-passkeys",
+    title: msg("CLI SSO & Passkeys"),
+    to: "/settings/vault",
+    targetId: "vault-cli-profiles",
+    searchTerms: [
+      msg(
+        "sso device flow passkey passkeys webauthn fido2 p256 idp registration ceremony revoke web credentials totp allowed auth origins aws iam identity center github google",
+      ),
+    ],
   },
   {
     id: "vault-shield",

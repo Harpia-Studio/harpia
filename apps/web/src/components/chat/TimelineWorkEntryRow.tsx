@@ -8,7 +8,9 @@ import {
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type OrchestrationV2VaultSsoChallenge,
   type ThreadId,
+  type VaultSsoChallenge,
 } from "@harpia/contracts";
 import { scopeThreadRef } from "@harpia/client-runtime/environment";
 import { useSyncLayout } from "@legendapp/list/react";
@@ -41,6 +43,8 @@ import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
+import { VaultSsoChallengeCard } from "./VaultSsoChallengeCard";
+import { vaultAtoms } from "../../state/vault";
 import * as DateTime from "effect/DateTime";
 import {
   ChevronRightIcon,
@@ -92,6 +96,42 @@ import {
 import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 
 const NO_TARGET_ENVIRONMENT = Atom.make(null);
+
+function VaultSsoNoticeCard({
+  environmentId,
+  threadId,
+  noticeChallenge,
+  createdAt,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly noticeChallenge: OrchestrationV2VaultSsoChallenge;
+  readonly createdAt: string;
+}) {
+  const liveChallenges = useAtomValue(vaultAtoms.ssoChallengesAtom(environmentId));
+  const liveChallenge = liveChallenges.find(
+    (candidate) => candidate.id === noticeChallenge.challengeId,
+  );
+  const challenge: VaultSsoChallenge = liveChallenge ?? {
+    id: noticeChallenge.challengeId,
+    profileId: noticeChallenge.profileId,
+    profileName: noticeChallenge.profileName,
+    provider: noticeChallenge.provider,
+    scope: "global",
+    projectId: null,
+    threadId,
+    verificationUrl: noticeChallenge.verificationUrl,
+    userCode: noticeChallenge.userCode,
+    createdAt,
+    expiresAt: noticeChallenge.expiresAt,
+    status: noticeChallenge.status,
+    hasAutoLoginCredentials: false,
+    hasPasskey: false,
+    originAllowed: false,
+    captchaDetected: noticeChallenge.status === "captcha_fallback",
+  };
+  return <VaultSsoChallengeCard environmentId={environmentId} challenge={challenge} />;
+}
 const readThreadTitles = (result: AsyncResult.AsyncResult<Record<ThreadId, string>, unknown>) =>
   AsyncResult.getOrElse(result, () => null);
 
@@ -477,6 +517,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         providerThreadId={notice.providerThreadId}
         server={notice.mcpSignIn.server}
         noticeAt={DateTime.toEpochMillis(notice.updatedAt)}
+      />
+    );
+  }
+  if (notice?.type === "system_notice" && notice.vaultSsoChallenge !== undefined) {
+    return (
+      <VaultSsoNoticeCard
+        environmentId={ctx.activeThreadEnvironmentId}
+        threadId={notice.threadId}
+        noticeChallenge={notice.vaultSsoChallenge}
+        createdAt={workEntry.createdAt}
       />
     );
   }

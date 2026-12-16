@@ -67,17 +67,25 @@ import {
   RequestOutcome,
   RequestTitle,
 } from "./RequestCards.tsx";
+import { VaultSsoNoticeCard } from "./VaultSsoChallengeCard.tsx";
 
 type ActivityGroup = Extract<ThreadFeedEntry, { type: "activity-group" }>;
+
+export function isVaultSsoNoticeActivityGroup(entry: ActivityGroup): boolean {
+  if (entry.activities.length !== 1) return false;
+  const item = entry.activities[0]?.projectedItem.item;
+  return item?.type === "system_notice" && item.vaultSsoChallenge !== undefined;
+}
 
 /** The feed entries apps/mobile draws as an agent's request card instead of work rows. */
 export const isAgentRequestActivityGroup = (entry: ActivityGroup) =>
   isSecretRequestActivityGroup(entry) ||
   isFeedbackRequestActivityGroup(entry) ||
   isHandoffRequestActivityGroup(entry) ||
-  isLinkRequestActivityGroup(entry);
+  isLinkRequestActivityGroup(entry) ||
+  isVaultSsoNoticeActivityGroup(entry);
 
-/** apps/mobile's SecretRequestCard, FeedbackRequestCard, HandoffRequestCard and LinkRequestCard. */
+/** apps/mobile's SecretRequestCard, FeedbackRequestCard, HandoffRequestCard, LinkRequestCard and VaultSsoChallengeCard. */
 export function AgentRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
@@ -92,6 +100,14 @@ export function AgentRequestCard(props: {
       <HandoffRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
     ) : projectedItem.item.type === "link_request" ? (
       <LinkRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
+    ) : projectedItem.item.type === "system_notice" &&
+      projectedItem.item.vaultSsoChallenge !== undefined ? (
+      <VaultSsoNoticeCard
+        environmentId={props.environmentId}
+        threadId={projectedItem.item.threadId}
+        noticeChallenge={projectedItem.item.vaultSsoChallenge}
+        startedAt={projectedItem.item.startedAt}
+      />
     ) : null;
   return <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>{content}</View>;
 }

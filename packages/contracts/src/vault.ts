@@ -28,6 +28,26 @@ export const VaultAuditEntryId = TrimmedNonEmptyString.check(Schema.isMaxLength(
 );
 export type VaultAuditEntryId = typeof VaultAuditEntryId.Type;
 
+export const VaultWebCredentialId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
+  Schema.brand("VaultWebCredentialId"),
+);
+export type VaultWebCredentialId = typeof VaultWebCredentialId.Type;
+
+export const VaultPasskeyId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
+  Schema.brand("VaultPasskeyId"),
+);
+export type VaultPasskeyId = typeof VaultPasskeyId.Type;
+
+export const VaultSsoChallengeId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
+  Schema.brand("VaultSsoChallengeId"),
+);
+export type VaultSsoChallengeId = typeof VaultSsoChallengeId.Type;
+
+export const VaultPasskeyRegistrationId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
+  Schema.brand("VaultPasskeyRegistrationId"),
+);
+export type VaultPasskeyRegistrationId = typeof VaultPasskeyRegistrationId.Type;
+
 export const VaultScope = Schema.Literals(["global", "project", "folder"]);
 export type VaultScope = typeof VaultScope.Type;
 
@@ -135,6 +155,21 @@ export const VaultApiKeyMetadata = Schema.Struct({
 });
 export type VaultApiKeyMetadata = typeof VaultApiKeyMetadata.Type;
 
+export const VaultCliSsoAuthMode = Schema.Literals(["none", "sso_device_flow"]);
+export type VaultCliSsoAuthMode = typeof VaultCliSsoAuthMode.Type;
+
+export const VaultCliSsoIdpAdapter = Schema.Literals(["aws_sso", "github", "google", "generic"]);
+export type VaultCliSsoIdpAdapter = typeof VaultCliSsoIdpAdapter.Type;
+
+export const VaultCliSsoConfig = Schema.Struct({
+  authMode: VaultCliSsoAuthMode,
+  loginArgs: Schema.optionalKey(Schema.Array(Schema.String)),
+  allowedAuthOrigins: Schema.Array(TrimmedNonEmptyString),
+  idpAdapter: Schema.optionalKey(VaultCliSsoIdpAdapter),
+  registrationUrl: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type VaultCliSsoConfig = typeof VaultCliSsoConfig.Type;
+
 export const VaultCliProfileMetadata = Schema.Struct({
   id: VaultCliProfileId,
   name: VaultProfileSlug,
@@ -144,6 +179,9 @@ export const VaultCliProfileMetadata = Schema.Struct({
   inlineSecretKeys: Schema.Array(Schema.String),
   allowedSubcommands: Schema.Array(TrimmedNonEmptyString),
   extraArgs: Schema.Array(Schema.String),
+  sso: Schema.optionalKey(VaultCliSsoConfig),
+  hasWebCredential: Schema.optionalKey(Schema.Boolean),
+  passkeyCount: Schema.optionalKey(Schema.Int),
   scope: VaultScope,
   scopeKey: Schema.NullOr(Schema.String),
   description: Schema.optionalKey(Schema.String),
@@ -152,6 +190,95 @@ export const VaultCliProfileMetadata = Schema.Struct({
   updatedAt: Schema.String,
 });
 export type VaultCliProfileMetadata = typeof VaultCliProfileMetadata.Type;
+
+export const VaultWebCredentialMetadata = Schema.Struct({
+  id: VaultWebCredentialId,
+  profileId: VaultCliProfileId,
+  username: TrimmedNonEmptyString,
+  hasPassword: Schema.Boolean,
+  hasTotp: Schema.Boolean,
+  allowedAuthOrigins: Schema.Array(TrimmedNonEmptyString),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+export type VaultWebCredentialMetadata = typeof VaultWebCredentialMetadata.Type;
+
+export const VaultPasskeyEnrollmentSource = Schema.Literals(["idp_ceremony", "test_fixture"]);
+export type VaultPasskeyEnrollmentSource = typeof VaultPasskeyEnrollmentSource.Type;
+
+export const VaultPasskeyMetadata = Schema.Struct({
+  id: VaultPasskeyId,
+  profileId: VaultCliProfileId,
+  rpId: TrimmedNonEmptyString,
+  rpName: Schema.optionalKey(Schema.String),
+  credentialIdB64Url: TrimmedNonEmptyString,
+  userHandleB64Url: Schema.optionalKey(Schema.String),
+  label: Schema.optionalKey(Schema.String),
+  signCounter: Schema.Int,
+  enrollmentSource: VaultPasskeyEnrollmentSource,
+  createdAt: Schema.String,
+  lastUsedAt: Schema.NullOr(Schema.String),
+  revokedAt: Schema.NullOr(Schema.String),
+});
+export type VaultPasskeyMetadata = typeof VaultPasskeyMetadata.Type;
+
+export const VaultPasskeyRegistrationStatus = Schema.Literals([
+  "pending",
+  "awaiting_ceremony",
+  "completed",
+  "cancelled",
+  "failed",
+]);
+export type VaultPasskeyRegistrationStatus = typeof VaultPasskeyRegistrationStatus.Type;
+
+export const VaultPasskeyRegistrationSession = Schema.Struct({
+  id: VaultPasskeyRegistrationId,
+  profileId: VaultCliProfileId,
+  registrationUrl: TrimmedNonEmptyString,
+  status: VaultPasskeyRegistrationStatus,
+  passkey: Schema.optionalKey(VaultPasskeyMetadata),
+  errorMessage: Schema.optionalKey(Schema.String),
+  createdAt: Schema.String,
+  expiresAt: Schema.String,
+});
+export type VaultPasskeyRegistrationSession = typeof VaultPasskeyRegistrationSession.Type;
+
+export const VaultSsoChallengeStatus = Schema.Literals([
+  "pending",
+  "authenticating",
+  "captcha_fallback",
+  "approved",
+  "cancelled",
+  "expired",
+  "failed",
+]);
+export type VaultSsoChallengeStatus = typeof VaultSsoChallengeStatus.Type;
+
+export const VaultSsoChallenge = Schema.Struct({
+  id: VaultSsoChallengeId,
+  profileId: VaultCliProfileId,
+  profileName: VaultProfileSlug,
+  provider: VaultCliProvider,
+  scope: VaultScope,
+  projectId: Schema.NullOr(Schema.String),
+  threadId: Schema.NullOr(Schema.String),
+  verificationUrl: Schema.NullOr(Schema.String),
+  userCode: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
+  expiresAt: Schema.String,
+  status: VaultSsoChallengeStatus,
+  hasAutoLoginCredentials: Schema.Boolean,
+  hasPasskey: Schema.Boolean,
+  originAllowed: Schema.Boolean,
+  errorMessage: Schema.optionalKey(Schema.String),
+  captchaDetected: Schema.Boolean,
+});
+export type VaultSsoChallenge = typeof VaultSsoChallenge.Type;
+
+export const VaultSsoChallengeStreamEvent = Schema.Struct({
+  challenges: Schema.Array(VaultSsoChallenge),
+});
+export type VaultSsoChallengeStreamEvent = typeof VaultSsoChallengeStreamEvent.Type;
 
 export const VaultShieldConfig = Schema.Struct({
   mode: VaultShieldMode,
@@ -214,6 +341,8 @@ export const VaultSnapshot = Schema.Struct({
   secrets: Schema.Array(VaultSecretMetadata),
   apiKeys: Schema.Array(VaultApiKeyMetadata),
   cliProfiles: Schema.Array(VaultCliProfileMetadata),
+  webCredentials: Schema.optionalKey(Schema.Array(VaultWebCredentialMetadata)),
+  passkeys: Schema.optionalKey(Schema.Array(VaultPasskeyMetadata)),
   shield: VaultShieldConfig,
   sudo: VaultSudoConfig,
   grants: Schema.Array(VaultGrant),
@@ -339,6 +468,7 @@ export const VaultUpsertCliProfileInput = Schema.Struct({
   removeInlineSecretKeys: Schema.optionalKey(Schema.Array(Schema.String)),
   allowedSubcommands: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   extraArgs: Schema.optionalKey(Schema.Array(Schema.String)),
+  sso: Schema.optionalKey(VaultCliSsoConfig),
   scope: VaultScope,
   scopeKey: Schema.optionalKey(Schema.NullOr(Schema.String)),
   description: Schema.optionalKey(Schema.String),
@@ -350,6 +480,67 @@ export const VaultDeleteCliProfileInput = Schema.Struct({
   id: VaultCliProfileId,
 });
 export type VaultDeleteCliProfileInput = typeof VaultDeleteCliProfileInput.Type;
+
+export const VaultUpsertWebCredentialInput = Schema.Struct({
+  profileId: VaultCliProfileId,
+  username: TrimmedNonEmptyString,
+  password: Schema.optionalKey(Schema.String),
+  totpSecret: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  allowedAuthOrigins: Schema.Array(TrimmedNonEmptyString),
+});
+export type VaultUpsertWebCredentialInput = typeof VaultUpsertWebCredentialInput.Type;
+
+export const VaultDeleteWebCredentialInput = Schema.Struct({
+  profileId: VaultCliProfileId,
+});
+export type VaultDeleteWebCredentialInput = typeof VaultDeleteWebCredentialInput.Type;
+
+export const VaultStartPasskeyRegistrationInput = Schema.Struct({
+  profileId: VaultCliProfileId,
+  registrationUrl: TrimmedNonEmptyString,
+  label: Schema.optionalKey(Schema.String),
+  useSealedCredentials: Schema.optionalKey(Schema.Boolean),
+});
+export type VaultStartPasskeyRegistrationInput = typeof VaultStartPasskeyRegistrationInput.Type;
+
+export const VaultCancelPasskeyRegistrationInput = Schema.Struct({
+  id: VaultPasskeyRegistrationId,
+});
+export type VaultCancelPasskeyRegistrationInput = typeof VaultCancelPasskeyRegistrationInput.Type;
+
+export const VaultRevokePasskeyInput = Schema.Struct({
+  id: VaultPasskeyId,
+});
+export type VaultRevokePasskeyInput = typeof VaultRevokePasskeyInput.Type;
+
+export const VaultDeletePasskeyInput = Schema.Struct({
+  id: VaultPasskeyId,
+});
+export type VaultDeletePasskeyInput = typeof VaultDeletePasskeyInput.Type;
+
+export const VaultSubscribeSsoChallengesInput = Schema.Struct({});
+export type VaultSubscribeSsoChallengesInput = typeof VaultSubscribeSsoChallengesInput.Type;
+
+export const VaultRespondSsoChallengeAction = Schema.Literals([
+  "approve_auto_login",
+  "cancel",
+  "mark_manual_opened",
+]);
+export type VaultRespondSsoChallengeAction = typeof VaultRespondSsoChallengeAction.Type;
+
+export const VaultRespondSsoChallengeInput = Schema.Struct({
+  challengeId: VaultSsoChallengeId,
+  action: VaultRespondSsoChallengeAction,
+});
+export type VaultRespondSsoChallengeInput = typeof VaultRespondSsoChallengeInput.Type;
+
+export const VaultStartCliSsoLoginInput = Schema.Struct({
+  profileId: VaultCliProfileId,
+  projectId: Schema.optionalKey(Schema.String),
+  folderPath: Schema.optionalKey(Schema.String),
+  threadId: Schema.optionalKey(Schema.String),
+});
+export type VaultStartCliSsoLoginInput = typeof VaultStartCliSsoLoginInput.Type;
 
 export const VaultRunCliInput = Schema.Struct({
   profileName: VaultProfileSlug,
@@ -363,12 +554,21 @@ export const VaultRunCliInput = Schema.Struct({
 });
 export type VaultRunCliInput = typeof VaultRunCliInput.Type;
 
+export const VaultRunCommandSsoPending = Schema.Struct({
+  challengeId: VaultSsoChallengeId,
+  verificationUrl: Schema.NullOr(Schema.String),
+  userCode: Schema.NullOr(Schema.String),
+  expiresAt: Schema.String,
+});
+export type VaultRunCommandSsoPending = typeof VaultRunCommandSsoPending.Type;
+
 export const VaultRunCommandResult = Schema.Struct({
   exitCode: Schema.Int,
   stdout: Schema.String,
   stderr: Schema.String,
   timedOut: Schema.Boolean,
   redactedCount: Schema.Int,
+  ssoPending: Schema.optionalKey(VaultRunCommandSsoPending),
 });
 export type VaultRunCommandResult = typeof VaultRunCommandResult.Type;
 
@@ -482,6 +682,8 @@ export const VaultErrorCode = Schema.Literals([
   "approval_required",
   "shield_blocked",
   "host_denied",
+  "origin_not_allowed",
+  "captcha_required",
   "sudo_locked",
   "sudo_blocked",
   "crypto_error",
