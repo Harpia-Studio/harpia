@@ -701,6 +701,8 @@ import {
   VaultSnapshot,
   VaultSsoChallenge,
   VaultSsoChallengeStreamEvent,
+  VaultDiscoverLocalClisInput,
+  VaultDiscoverLocalClisResult,
   VaultStartCliSsoLoginInput,
   VaultStartPasskeyRegistrationInput,
   VaultSubscribeSsoChallengesInput,
@@ -912,6 +914,7 @@ export const WS_METHODS = {
   vaultSubscribeSsoChallenges: "vault.subscribeSsoChallenges",
   vaultRespondSsoChallenge: "vault.respondSsoChallenge",
   vaultStartCliSsoLogin: "vault.startCliSsoLogin",
+  vaultDiscoverLocalClis: "vault.discoverLocalClis",
   securityGetAuditLog: "security.getAuditLog",
   securityVerifyAuditLog: "security.verifyAuditLog",
   securityExportAuditLog: "security.exportAuditLog",
@@ -1785,6 +1788,12 @@ const WsVaultRespondSsoChallengeRpc = Rpc.make(WS_METHODS.vaultRespondSsoChallen
 const WsVaultStartCliSsoLoginRpc = Rpc.make(WS_METHODS.vaultStartCliSsoLogin, {
   payload: VaultStartCliSsoLoginInput,
   success: VaultSsoChallenge,
+  error: VaultRpcError,
+});
+
+const WsVaultDiscoverLocalClisRpc = Rpc.make(WS_METHODS.vaultDiscoverLocalClis, {
+  payload: VaultDiscoverLocalClisInput,
+  success: VaultDiscoverLocalClisResult,
   error: VaultRpcError,
 });
 
@@ -3886,6 +3895,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsVaultSubscribeSsoChallengesRpc,
   WsVaultRespondSsoChallengeRpc,
   WsVaultStartCliSsoLoginRpc,
+  WsVaultDiscoverLocalClisRpc,
   WsSecurityGetAuditLogRpc,
   WsSecurityVerifyAuditLogRpc,
   WsSecurityExportAuditLogRpc,

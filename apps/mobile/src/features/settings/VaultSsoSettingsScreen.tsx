@@ -8,9 +8,11 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type VaultCliProfileMetadata,
+  type VaultDiscoveredLocalCli,
   type VaultPasskeyId,
   type VaultPasskeyMetadata,
   type VaultPasskeyRegistrationSession,
+  VaultProfileSlug,
   type VaultWebCredentialMetadata,
 } from "@harpia/contracts";
 import { T, useGT, Var } from "gt-react-native";
@@ -111,6 +113,76 @@ function EnvironmentVaultSsoSection(props: { readonly environment: SettingsTarge
   const snapshotQuery = useEnvironmentQuery(
     vaultEnvironment.snapshot({ environmentId, input: {} }),
   );
+  const canDiscoverLocal = useAtomValue(
+    vaultEnvironment.discoverLocalClis.permissionAtom(environmentId),
+  );
+  const canUpsertProfile = useAtomValue(
+    vaultEnvironment.upsertCliProfile.permissionAtom(environmentId),
+  );
+  const canImportLocal = canDiscoverLocal && canUpsertProfile;
+  const discoverCmd = useAtomCommand(vaultEnvironment.discoverLocalClis, {
+    label: "discover local CLIs",
+    reportFailure: false,
+  });
+  const upsertProfileCmd = useAtomCommand(vaultEnvironment.upsertCliProfile, {
+    label: "import local CLI profile",
+    reportFailure: false,
+  });
+
+  const [importOpen, setImportOpen] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [discovered, setDiscovered] = useState<ReadonlyArray<VaultDiscoveredLocalCli>>([]);
+  const [importingId, setImportingId] = useState<string | null>(null);
+  const [importFeedback, setImportFeedback] = useState<string | null>(null);
+
+  const handleOpenImport = async () => {
+    if (!canImportLocal || scanning || importingId !== null) return;
+    setImportOpen(true);
+    setScanning(true);
+    setDiscovered([]);
+    setScanError(null);
+    setImportFeedback(null);
+    const result = await discoverCmd({ environmentId, input: {} });
+    setScanning(false);
+    if (result._tag === "Success") {
+      setDiscovered(result.value.clis);
+    } else if (!isAtomCommandInterrupted(result)) {
+      setScanError(errorDisplayMessage(squashAtomCommandFailure(result)));
+    }
+  };
+
+  const handleImportOne = async (cli: VaultDiscoveredLocalCli) => {
+    if (!canImportLocal || importingId !== null) return;
+    setImportingId(cli.id);
+    setScanError(null);
+    setImportFeedback(null);
+    const result = await upsertProfileCmd({
+      environmentId,
+      input: {
+        name: VaultProfileSlug.make(cli.suggestedName),
+        provider: cli.provider,
+        binary: cli.binary,
+        envMapping: {},
+        allowedSubcommands: [],
+        extraArgs: [...cli.extraArgs],
+        ...(cli.sso !== undefined ? { sso: cli.sso } : {}),
+        scope: "global",
+        scopeKey: null,
+        approvalMode: "auto",
+        ...(cli.description ? { description: cli.description } : {}),
+      },
+    });
+    setImportingId(null);
+    if (result._tag === "Success") {
+      setImportFeedback(gt`Imported ${{ name: result.value.name }}.`);
+      setDiscovered((prev) =>
+        prev.map((item) => (item.id === cli.id ? { ...item, alreadyImported: true } : item)),
+      );
+    } else if (!isAtomCommandInterrupted(result)) {
+      setScanError(errorDisplayMessage(squashAtomCommandFailure(result)));
+    }
+  };
 
   if (snapshotQuery.data === null && snapshotQuery.isPending) {
     return (
@@ -134,34 +206,109 @@ function EnvironmentVaultSsoSection(props: { readonly environment: SettingsTarge
   const webCredentials = snapshot?.webCredentials ?? [];
   const passkeys = snapshot?.passkeys ?? [];
 
-  if (profiles.length === 0) {
-    return (
-      <View className="gap-1 p-4">
-        <Text className="font-t3-medium text-sm text-foreground">
-          <T>No CLI Vault profiles configured.</T>
-        </Text>
-        <Text className="text-xs text-foreground-muted">
-          <T>
-            Create CLI profiles in web or desktop Vault Settings, then manage SSO logins, web
-            credentials, and passkeys here.
-          </T>
-        </Text>
-      </View>
-    );
-  }
-
   return (
     <View>
-      {profiles.map((profile, index) => (
-        <VaultCliProfileCard
-          key={profile.id}
-          environmentId={environmentId}
-          profile={profile}
-          webCredential={webCredentials.find((credential) => credential.profileId === profile.id)}
-          passkeys={passkeys.filter((passkey) => passkey.profileId === profile.id)}
-          divider={index > 0}
-        />
-      ))}
+      {canImportLocal ? (
+        <View className="flex-row items-center justify-end px-4 pt-3 pb-1">
+          <Button
+            label={gt`Import local CLIs`}
+            tone="secondary"
+            size="compact"
+            disabled={scanning || importingId !== null}
+            onPress={() => void handleOpenImport()}
+          />
+        </View>
+      ) : null}
+
+      {importOpen ? (
+        <View className="mx-4 mb-3 gap-3 rounded-xl border border-border bg-card p-3.5">
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="flex-1 gap-0.5">
+              <Text className="font-t3-medium text-sm text-foreground">
+                <T>Import local CLIs</T>
+              </Text>
+              <Text className="text-xs text-foreground-muted">
+                <T>Import CLIs already logged in on this host with SSO settings pre-filled.</T>
+              </Text>
+            </View>
+            <Button
+              label={gt`Done`}
+              tone="secondary"
+              size="compact"
+              disabled={importingId !== null}
+              onPress={() => setImportOpen(false)}
+            />
+          </View>
+
+          {scanning ? (
+            <View className="items-center py-4">
+              <AppActivityIndicator />
+            </View>
+          ) : discovered.length === 0 && scanError === null ? (
+            <Text className="text-xs text-foreground-muted">
+              <T>No local CLI configurations found on this host.</T>
+            </Text>
+          ) : (
+            discovered.map((cli) => (
+              <View
+                key={cli.id}
+                className="flex-row items-center justify-between gap-2 rounded-lg border border-border p-3"
+              >
+                <View className="flex-1 gap-0.5">
+                  <Text className="font-t3-medium text-sm text-foreground">{cli.displayLabel}</Text>
+                  {cli.accountLabel ? (
+                    <Text className="text-xs text-foreground-muted">{cli.accountLabel}</Text>
+                  ) : null}
+                </View>
+                <Button
+                  label={
+                    cli.alreadyImported
+                      ? gt`Imported`
+                      : importingId === cli.id
+                        ? gt`Importing...`
+                        : gt`Import`
+                  }
+                  tone={cli.alreadyImported ? "secondary" : "primary"}
+                  size="compact"
+                  disabled={cli.alreadyImported || importingId !== null}
+                  onPress={() => void handleImportOne(cli)}
+                />
+              </View>
+            ))
+          )}
+          {importFeedback !== null ? (
+            <Notice tone="default" icon="checkmark.circle" message={importFeedback} />
+          ) : null}
+          {scanError !== null ? (
+            <Notice tone="danger" icon="exclamationmark.circle" message={scanError} />
+          ) : null}
+        </View>
+      ) : null}
+
+      {profiles.length === 0 ? (
+        <View className="gap-2 p-4">
+          <Text className="font-t3-medium text-sm text-foreground">
+            <T>No CLI Vault profiles configured.</T>
+          </Text>
+          <Text className="text-xs text-foreground-muted">
+            <T>
+              Import CLIs already configured on this host (such as AWS SSO, GitHub, or Google Cloud)
+              or create one in web or desktop Vault Settings.
+            </T>
+          </Text>
+        </View>
+      ) : (
+        profiles.map((profile, index) => (
+          <VaultCliProfileCard
+            key={profile.id}
+            environmentId={environmentId}
+            profile={profile}
+            webCredential={webCredentials.find((credential) => credential.profileId === profile.id)}
+            passkeys={passkeys.filter((passkey) => passkey.profileId === profile.id)}
+            divider={index > 0}
+          />
+        ))
+      )}
     </View>
   );
 }

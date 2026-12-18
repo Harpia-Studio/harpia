@@ -7,6 +7,7 @@ import {
   type VaultCliProvider,
   type VaultCliSsoAuthMode,
   type VaultCliSsoIdpAdapter,
+  type VaultDiscoveredLocalCli,
   type VaultPasskeyId,
   type VaultPasskeyMetadata,
   type VaultPasskeyRegistrationSession,
@@ -17,17 +18,21 @@ import {
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, Var } from "gt-react";
 import {
+  CheckCircle2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
+  DownloadIcon,
   ExternalLinkIcon,
   HelpCircleIcon,
   KeyRoundIcon,
+  Loader2Icon,
   LogInIcon,
   PlusIcon,
+  RefreshCwIcon,
   ShieldOffIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useProjects } from "../../../state/entities";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -43,6 +48,7 @@ import {
 } from "../../ui/alert-dialog";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
+import { Checkbox } from "../../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -91,6 +97,9 @@ export function VaultCliProfilesSection({
   const projects = useProjects().filter((p) => p.environmentId === environmentId);
   const deleteCmd = useAtomCommand(vaultAtoms.deleteCliProfile);
   const startSsoCmd = useAtomCommand(vaultAtoms.startCliSsoLogin, { reportFailure: false });
+  const discoverLocalClisCmd = useAtomCommand(vaultAtoms.discoverLocalClis, {
+    reportFailure: false,
+  });
   const canUpsertProfilePerm = useAtomValue(
     vaultAtoms.upsertCliProfile.permissionAtom(environmentId),
   );
@@ -98,23 +107,56 @@ export function VaultCliProfilesSection({
     vaultAtoms.deleteCliProfile.permissionAtom(environmentId),
   );
   const canStartSsoPerm = useAtomValue(vaultAtoms.startCliSsoLogin.permissionAtom(environmentId));
+  const canDiscoverLocalPerm = useAtomValue(
+    vaultAtoms.discoverLocalClis.permissionAtom(environmentId),
+  );
 
   const canUpsertProfile = !readOnly && canUpsertProfilePerm;
   const canDeleteProfile = !readOnly && canDeleteProfilePerm;
   const canStartSso = !readOnly && canStartSsoPerm;
+  const canImportLocal = canUpsertProfile && canDiscoverLocalPerm;
 
   const [dialog, setDialog] = useState<
     | null
     | { readonly mode: "add" }
     | { readonly mode: "edit"; readonly profile: VaultCliProfileMetadata }
   >(null);
-  const [webAuthProfileId, setWebAuthProfileId] = useState<VaultCliProfileId | null>(null);
+  const [importScan, setImportScan] = useState<
+    | null
+    | { readonly status: "loading" }
+    | { readonly status: "error"; readonly message: string }
+    | { readonly status: "ready"; readonly clis: ReadonlyArray<VaultDiscoveredLocalCli> }
+  >(null);
+  const [webAuthTarget, setWebAuthTarget] = useState<VaultCliProfileMetadata | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<VaultCliProfileMetadata | null>(null);
   const [startingSsoProfileId, setStartingSsoProfileId] = useState<VaultCliProfileId | null>(null);
+  const importScanRequestRef = useRef(0);
+
+  const runLocalCliScan = async () => {
+    const requestId = ++importScanRequestRef.current;
+    setImportScan({ status: "loading" });
+    const result = await discoverLocalClisCmd({ environmentId, input: {} });
+    if (importScanRequestRef.current !== requestId) return;
+    if (AsyncResult.isSuccess(result)) {
+      setImportScan({ status: "ready", clis: result.value.clis });
+    } else {
+      setImportScan({ status: "error", message: String(result.cause) });
+    }
+  };
+
+  const closeImportDialog = () => {
+    importScanRequestRef.current += 1;
+    setImportScan(null);
+  };
+
+  const handleOpenImportDialog = () => {
+    if (!canImportLocal) return;
+    void runLocalCliScan();
+  };
 
   const webAuthProfile =
-    webAuthProfileId !== null
-      ? (cliProfiles.find((profile) => profile.id === webAuthProfileId) ?? null)
+    webAuthTarget !== null
+      ? (cliProfiles.find((profile) => profile.id === webAuthTarget.id) ?? webAuthTarget)
       : null;
 
   const handleConfirmDelete = async () => {
@@ -155,17 +197,33 @@ export function VaultCliProfilesSection({
         {...setting("vault-cli-profiles")}
         headerAction={
           canUpsertProfile ? (
-            <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "add" })}>
-              <PlusIcon className="size-3" aria-hidden />
-              <T>Add CLI profile</T>
-            </Button>
+            <div className="flex items-center gap-1.5">
+              {canImportLocal ? (
+                <Button size="xs" variant="outline" onClick={handleOpenImportDialog}>
+                  <DownloadIcon className="size-3" aria-hidden />
+                  <T>Import local CLIs</T>
+                </Button>
+              ) : null}
+              <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "add" })}>
+                <PlusIcon className="size-3" aria-hidden />
+                <T>Add CLI profile</T>
+              </Button>
+            </div>
           ) : null
         }
       >
         {cliProfiles.length === 0 ? (
           <SettingsRow
             title={gt`No CLI Vault profiles configured.`}
-            description={gt`Connect AWS, GitHub, Google Cloud, Stripe, Sentry, Twilio, EAS, Vercel, Supabase, kubectl, Docker, or custom CLIs with sealed credentials.`}
+            description={gt`Import CLIs already logged in on this host (AWS SSO, GitHub, Google Cloud, and more) or add one manually.`}
+            control={
+              canImportLocal ? (
+                <Button size="xs" variant="default" onClick={handleOpenImportDialog}>
+                  <DownloadIcon className="size-3" aria-hidden />
+                  <T>Import local CLIs</T>
+                </Button>
+              ) : null
+            }
           />
         ) : (
           cliProfiles.map((profile) => {
@@ -255,11 +313,7 @@ export function VaultCliProfilesSection({
                       </Button>
                     ) : null}
                     {showWebAuthButton ? (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => setWebAuthProfileId(profile.id)}
-                      >
+                      <Button size="xs" variant="outline" onClick={() => setWebAuthTarget(profile)}>
                         <KeyRoundIcon className="size-3" aria-hidden />
                         <T>Auto-Login & Passkey</T>
                       </Button>
@@ -300,6 +354,23 @@ export function VaultCliProfilesSection({
         />
       ) : null}
 
+      {importScan !== null ? (
+        <VaultImportLocalClisDialog
+          environmentId={environmentId}
+          scanState={importScan}
+          onRescan={() => void runLocalCliScan()}
+          onOpenManualAdd={() => {
+            closeImportDialog();
+            setDialog({ mode: "add" });
+          }}
+          onConfigureAutoLogin={(profile) => {
+            closeImportDialog();
+            setWebAuthTarget(profile);
+          }}
+          onClose={closeImportDialog}
+        />
+      ) : null}
+
       {webAuthProfile !== null ? (
         <VaultWebAuthPasskeysDialog
           environmentId={environmentId}
@@ -308,8 +379,11 @@ export function VaultCliProfilesSection({
             (credential) => credential.profileId === webAuthProfile.id,
           )}
           passkeys={passkeys.filter((passkey) => passkey.profileId === webAuthProfile.id)}
+          canStartSso={canStartSso}
+          startingSso={startingSsoProfileId === webAuthProfile.id}
+          onStartSsoLogin={() => void handleStartSsoLogin(webAuthProfile)}
           readOnly={readOnly}
-          onClose={() => setWebAuthProfileId(null)}
+          onClose={() => setWebAuthTarget(null)}
         />
       ) : null}
 
@@ -359,12 +433,18 @@ function extractAwsProfileFromArgs(args: ReadonlyArray<string>): string {
   return "";
 }
 
-function buildAwsLoginArgs(awsProfileName: string): string {
-  const trimmed = awsProfileName.trim();
-  if (trimmed.length === 0) {
-    return "sso login --no-browser";
+function stripAwsProfileFromArgs(args: ReadonlyArray<string>): Array<string> {
+  const out: Array<string> = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (arg === "--profile") {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--profile=")) continue;
+    out.push(arg);
   }
-  return `sso login --profile ${trimmed} --no-browser`;
+  return out;
 }
 
 function mergeOriginFromUrl(existingOrigins: ReadonlyArray<string>, rawUrl: string): Array<string> {
@@ -437,10 +517,13 @@ function VaultCliProfileDialog({
     existing?.sso?.idpAdapter ?? initialPreset.defaultSso?.idpAdapter ?? "generic",
   );
   const [awsProfileName, setAwsProfileName] = useState<string>(
-    extractAwsProfileFromArgs(existing?.sso?.loginArgs ?? []),
+    extractAwsProfileFromArgs(existing?.extraArgs ?? []) ||
+      extractAwsProfileFromArgs(existing?.sso?.loginArgs ?? []),
   );
   const [ssoLoginArgsText, setSsoLoginArgsText] = useState<string>(
-    (existing?.sso?.loginArgs ?? initialPreset.defaultSso?.loginArgs ?? []).join(" "),
+    stripAwsProfileFromArgs(
+      existing?.sso?.loginArgs ?? initialPreset.defaultSso?.loginArgs ?? [],
+    ).join(" "),
   );
   const [ssoAllowedOriginsText, setSsoAllowedOriginsText] = useState<string>(
     (existing?.sso?.allowedAuthOrigins ?? initialPreset.defaultSso?.allowedAuthOrigins ?? []).join(
@@ -491,7 +574,6 @@ function VaultCliProfileDialog({
 
   const handleAwsProfileChange = (nextAwsProfile: string) => {
     setAwsProfileName(nextAwsProfile);
-    setSsoLoginArgsText(buildAwsLoginArgs(nextAwsProfile));
   };
 
   const handleSave = async () => {
@@ -543,13 +625,22 @@ function VaultCliProfileDialog({
       .map((item) => item.trim())
       .filter((item) => item.length > 0);
 
+    const awsExtraArgs =
+      provider === "aws"
+        ? awsProfileName.trim().length > 0
+          ? ["--profile", awsProfileName.trim()]
+          : []
+        : existing?.extraArgs;
+    const normalizedLoginArgs =
+      provider === "aws" ? stripAwsProfileFromArgs(parsedLoginArgs) : parsedLoginArgs;
+
     const ssoConfig =
       ssoAuthMode === "sso_device_flow"
         ? {
             authMode: ssoAuthMode,
             allowedAuthOrigins: parsedOrigins,
             idpAdapter: ssoIdpAdapter,
-            ...(parsedLoginArgs.length > 0 ? { loginArgs: parsedLoginArgs } : {}),
+            ...(normalizedLoginArgs.length > 0 ? { loginArgs: normalizedLoginArgs } : {}),
             ...(trimmedPortalUrl.length > 0 ? { registrationUrl: trimmedPortalUrl } : {}),
           }
         : {
@@ -567,6 +658,7 @@ function VaultCliProfileDialog({
         envMapping,
         ...(Object.keys(inlineSecrets).length > 0 ? { inlineSecrets } : {}),
         allowedSubcommands: subcommands,
+        ...(awsExtraArgs !== undefined ? { extraArgs: awsExtraArgs } : {}),
         sso: ssoConfig,
         scope,
         scopeKey: scope === "global" ? null : scopeKey.trim(),
@@ -1010,11 +1102,439 @@ function VaultCliProfileDialog({
   );
 }
 
+type LocalCliScanState =
+  | { readonly status: "loading" }
+  | { readonly status: "error"; readonly message: string }
+  | { readonly status: "ready"; readonly clis: ReadonlyArray<VaultDiscoveredLocalCli> };
+
+function VaultImportLocalClisDialog({
+  environmentId,
+  scanState,
+  onRescan,
+  onOpenManualAdd,
+  onConfigureAutoLogin,
+  onClose,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly scanState: LocalCliScanState;
+  readonly onRescan: () => void;
+  readonly onOpenManualAdd: () => void;
+  readonly onConfigureAutoLogin: (profile: VaultCliProfileMetadata) => void;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const upsertCmd = useAtomCommand(vaultAtoms.upsertCliProfile, { reportFailure: false });
+  const canUpsert = useAtomValue(vaultAtoms.upsertCliProfile.permissionAtom(environmentId));
+
+  const [selectionOverrides, setSelectionOverrides] = useState<Readonly<Record<string, boolean>>>(
+    {},
+  );
+  const [slugOverrides, setSlugOverrides] = useState<Readonly<Record<string, string>>>({});
+  const [importing, setImporting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [importedProfiles, setImportedProfiles] =
+    useState<ReadonlyArray<VaultCliProfileMetadata> | null>(null);
+
+  const discovered = scanState.status === "ready" ? scanState.clis : [];
+  const isSelected = (cli: VaultDiscoveredLocalCli): boolean =>
+    selectionOverrides[cli.id] ?? !cli.alreadyImported;
+  const slugFor = (cli: VaultDiscoveredLocalCli): string =>
+    slugOverrides[cli.id] ?? cli.suggestedName;
+
+  const selectedClis = discovered.filter((cli) => isSelected(cli));
+  const firstSsoImported =
+    importedProfiles?.find((profile) => profile.sso?.authMode === "sso_device_flow") ?? null;
+
+  const handleToggle = (id: string, checked: boolean) => {
+    setError(null);
+    setSelectionOverrides((prev) => ({ ...prev, [id]: checked }));
+  };
+
+  const handleImport = async () => {
+    if (!canUpsert || importing) return;
+    if (selectedClis.length === 0) {
+      setError(gt`Select at least one local CLI to import.`);
+      return;
+    }
+
+    const prepared: Array<{ cli: VaultDiscoveredLocalCli; slug: string }> = [];
+    const seenSlugs = new Set<string>();
+    for (const cli of selectedClis) {
+      const slug = slugFor(cli).trim().toLowerCase();
+      if (slug.length > 64 || !/^[a-z0-9][a-z0-9._-]*$/.test(slug)) {
+        setError(
+          gt`Invalid profile name for ${{ label: cli.displayLabel }}. Use up to 64 lowercase letters, numbers, dots, dashes, or underscores.`,
+        );
+        return;
+      }
+      if (seenSlugs.has(slug)) {
+        setError(gt`Duplicate profile name "${{ slug }}". Give each selected CLI a unique name.`);
+        return;
+      }
+      seenSlugs.add(slug);
+      prepared.push({ cli, slug });
+    }
+
+    setError(null);
+    setImporting(true);
+    const saved: Array<VaultCliProfileMetadata> = [];
+    const savedCliIds = new Set<string>();
+    const failed: Array<string> = [];
+
+    try {
+      for (const { cli, slug } of prepared) {
+        const res = await upsertCmd({
+          environmentId,
+          input: {
+            name: VaultProfileSlug.make(slug),
+            provider: cli.provider,
+            binary: cli.binary,
+            envMapping: {},
+            allowedSubcommands: [],
+            extraArgs: [...cli.extraArgs],
+            ...(cli.sso !== undefined ? { sso: cli.sso } : {}),
+            scope: "global",
+            scopeKey: null,
+            approvalMode: "auto",
+            ...(cli.description ? { description: cli.description } : {}),
+          },
+        });
+        if (AsyncResult.isSuccess(res)) {
+          saved.push(res.value);
+          savedCliIds.add(cli.id);
+        } else {
+          failed.push(`${slug}: ${String(res.cause)}`);
+        }
+      }
+    } finally {
+      setImporting(false);
+    }
+
+    if (savedCliIds.size > 0) {
+      setSelectionOverrides((prev) => {
+        const next = { ...prev };
+        for (const id of savedCliIds) {
+          next[id] = false;
+        }
+        return next;
+      });
+    }
+
+    if (failed.length > 0 && saved.length === 0) {
+      setError(failed[0] ?? gt`Could not import selected CLIs.`);
+      return;
+    }
+
+    toastManager.add({
+      type: "success",
+      title:
+        saved.length === 1
+          ? gt`Imported ${{ name: saved[0]!.name }}`
+          : gt`Imported ${{ count: saved.length }} CLI profiles`,
+    });
+
+    if (failed.length > 0) {
+      setError(gt`Some profiles failed to import: ${{ detail: failed.join("; ") }}`);
+    }
+
+    const hasSsoImported = saved.some((profile) => profile.sso?.authMode === "sso_device_flow");
+    if (hasSsoImported) {
+      setImportedProfiles(saved);
+    } else if (failed.length === 0) {
+      onClose();
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !importing) onClose();
+      }}
+    >
+      <DialogPopup className="max-w-lg">
+        <DialogHeader>
+          <div className="flex items-start justify-between gap-2 pr-6">
+            <div className="grid gap-1">
+              <DialogTitle>
+                {importedProfiles !== null ? (
+                  <T>Ready for 1-click Auto-Login</T>
+                ) : (
+                  <T>Import local CLIs</T>
+                )}
+              </DialogTitle>
+              <DialogDescription>
+                {importedProfiles !== null ? (
+                  <T>
+                    Your CLI profiles are saved with portal URLs and domains pre-filled. Set up
+                    Auto-Login &amp; Passkey next so expired sessions renew in 1 click.
+                  </T>
+                ) : (
+                  <T>
+                    Import CLIs already configured on this host. AWS SSO profiles auto-fill their
+                    profile flag, Access Portal URL, and allowed domains.
+                  </T>
+                )}
+              </DialogDescription>
+            </div>
+            {importedProfiles === null ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={scanState.status === "loading" || importing}
+                onClick={() => {
+                  setSelectionOverrides({});
+                  setSlugOverrides({});
+                  setError(null);
+                  onRescan();
+                }}
+                aria-label={gt`Rescan local CLIs`}
+              >
+                <RefreshCwIcon
+                  className={`size-3.5 ${scanState.status === "loading" ? "animate-spin motion-reduce:animate-none" : ""}`}
+                  aria-hidden
+                />
+              </Button>
+            ) : null}
+          </div>
+        </DialogHeader>
+
+        <DialogPanel>
+          {importedProfiles !== null ? (
+            <div className="grid gap-4">
+              <div className="grid gap-2 rounded-md border border-border/70 p-3">
+                {importedProfiles.map((profile) => (
+                  <div
+                    key={profile.id}
+                    className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="flex items-center gap-2 font-medium">
+                      <CheckCircle2Icon className="size-4 text-success-foreground" aria-hidden />
+                      <code className="font-mono">{profile.name}</code>
+                      <Badge size="sm" variant="secondary">
+                        {profile.provider}
+                      </Badge>
+                    </span>
+                    {profile.sso?.authMode === "sso_device_flow" ? (
+                      <Badge size="sm" variant="success">
+                        <T>SSO ready</T>
+                      </Badge>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid gap-2 rounded-md bg-muted/40 p-3 text-xs">
+                <p className="font-medium text-foreground">
+                  <T>Next steps for 1-click sign-in</T>
+                </p>
+                <ol className="grid gap-1.5 text-muted-foreground">
+                  <li className="flex items-center gap-2 text-foreground">
+                    <CheckCircle2Icon
+                      className="size-3.5 shrink-0 text-success-foreground"
+                      aria-hidden
+                    />
+                    <span>
+                      <T>1. Local CLI imported with SSO portal and profile settings</T>
+                    </span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <KeyRoundIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
+                    <span>
+                      <T>2. Save sign-in credentials and enroll a Harpia Passkey</T>
+                    </span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <LogInIcon className="size-3.5 shrink-0" aria-hidden />
+                    <span>
+                      <T>3. Run a live SSO test login to verify 1-click renewal</T>
+                    </span>
+                  </li>
+                </ol>
+              </div>
+              {error !== null ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {error}
+                </p>
+              ) : null}
+            </div>
+          ) : scanState.status === "loading" ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+              <Loader2Icon className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />
+              <T>Scanning local CLI configurations...</T>
+            </div>
+          ) : scanState.status === "error" ? (
+            <div className="grid gap-3 py-4 text-xs">
+              <p role="alert" className="text-destructive">
+                {scanState.message}
+              </p>
+              <div className="flex items-center gap-2">
+                <Button size="xs" variant="outline" onClick={onRescan}>
+                  <T>Retry scan</T>
+                </Button>
+                <Button size="xs" variant="ghost" onClick={onOpenManualAdd}>
+                  <T>Add manually</T>
+                </Button>
+              </div>
+            </div>
+          ) : discovered.length === 0 ? (
+            <div className="grid gap-3 py-4 text-xs text-muted-foreground">
+              <p>
+                <T>
+                  No local CLI configurations were found in this host&apos;s home directory (checked
+                  AWS, GitHub, Google Cloud, kubectl, Docker, Stripe, Vercel, EAS, Sentry, Twilio,
+                  and Supabase).
+                </T>
+              </p>
+              <div>
+                <Button size="xs" variant="outline" onClick={onOpenManualAdd}>
+                  <PlusIcon className="size-3" aria-hidden />
+                  <T>Add CLI profile manually</T>
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid gap-2.5">
+              {discovered.map((cli) => {
+                const checked = isSelected(cli);
+                const slugValue = slugFor(cli);
+                const isSso = cli.sso?.authMode === "sso_device_flow";
+                return (
+                  <div key={cli.id} className="grid gap-2 rounded-md border border-border/70 p-3">
+                    <div className="flex items-start gap-2.5">
+                      <Checkbox
+                        id={`import-cli-${cli.id}`}
+                        checked={checked}
+                        disabled={importing}
+                        onCheckedChange={(next) => handleToggle(cli.id, next === true)}
+                        className="mt-0.5"
+                      />
+                      <div className="grid min-w-0 flex-1 gap-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Label htmlFor={`import-cli-${cli.id}`} className="cursor-pointer">
+                            {cli.displayLabel}
+                          </Label>
+                          <Badge size="sm" variant="secondary">
+                            {cli.provider}
+                          </Badge>
+                          {cli.authStatus === "logged_in" ? (
+                            <Badge size="sm" variant="success">
+                              <T>Logged in</T>
+                            </Badge>
+                          ) : cli.authStatus === "expired" ? (
+                            <Badge size="sm" variant="warning">
+                              <T>Session expired</T>
+                            </Badge>
+                          ) : (
+                            <Badge size="sm" variant="secondary">
+                              <T>Configured</T>
+                            </Badge>
+                          )}
+                          {isSso ? (
+                            <Badge size="sm" variant="secondary">
+                              <T>SSO ready</T>
+                            </Badge>
+                          ) : null}
+                          {cli.alreadyImported ? (
+                            <Badge size="sm" variant="outline">
+                              <T>Already imported</T>
+                            </Badge>
+                          ) : null}
+                        </div>
+
+                        {cli.accountLabel ? (
+                          <p className="truncate font-mono text-xs text-muted-foreground">
+                            {cli.accountLabel}
+                          </p>
+                        ) : null}
+                        {cli.sso?.registrationUrl ? (
+                          <p className="truncate font-mono text-xs text-muted-foreground">
+                            {cli.sso.registrationUrl}
+                          </p>
+                        ) : null}
+
+                        {checked ? (
+                          <div className="mt-1 flex items-center gap-2">
+                            <Label htmlFor={`import-cli-slug-${cli.id}`} className="shrink-0">
+                              <T>Profile name</T>
+                            </Label>
+                            <Input
+                              id={`import-cli-slug-${cli.id}`}
+                              maxLength={64}
+                              value={slugValue}
+                              disabled={importing}
+                              onChange={(event) => {
+                                setError(null);
+                                setSlugOverrides((prev) => ({
+                                  ...prev,
+                                  [cli.id]: event.target.value,
+                                }));
+                              }}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {error !== null ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {error}
+                </p>
+              ) : null}
+            </div>
+          )}
+        </DialogPanel>
+
+        <DialogFooter>
+          {importedProfiles !== null ? (
+            <>
+              <Button variant="outline" onClick={onClose}>
+                <T>Done</T>
+              </Button>
+              {firstSsoImported !== null ? (
+                <Button onClick={() => onConfigureAutoLogin(firstSsoImported)}>
+                  <KeyRoundIcon className="size-3.5" aria-hidden />
+                  <T>Set up Auto-Login &amp; Passkey</T>
+                </Button>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <Button variant="outline" disabled={importing} onClick={onClose}>
+                <T>Cancel</T>
+              </Button>
+              {scanState.status === "ready" && discovered.length > 0 ? (
+                <Button disabled={importing || !canUpsert} onClick={() => void handleImport()}>
+                  <DownloadIcon className="size-3.5" aria-hidden />
+                  {importing ? (
+                    <T>Importing...</T>
+                  ) : (
+                    <T>
+                      Import selected (<Var>{selectedClis.length}</Var>)
+                    </T>
+                  )}
+                </Button>
+              ) : null}
+            </>
+          )}
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 function VaultWebAuthPasskeysDialog({
   environmentId,
   profile,
   webCredential,
   passkeys,
+  canStartSso,
+  startingSso,
+  onStartSsoLogin,
   readOnly,
   onClose,
 }: {
@@ -1022,6 +1542,9 @@ function VaultWebAuthPasskeysDialog({
   readonly profile: VaultCliProfileMetadata;
   readonly webCredential?: VaultWebCredentialMetadata | undefined;
   readonly passkeys: ReadonlyArray<VaultPasskeyMetadata>;
+  readonly canStartSso: boolean;
+  readonly startingSso: boolean;
+  readonly onStartSsoLogin: () => void;
   readonly readOnly: boolean;
   readonly onClose: () => void;
 }) {
@@ -1060,6 +1583,8 @@ function VaultWebAuthPasskeysDialog({
   const canDeletePasskey = !readOnly && canDeletePasskeyPerm;
 
   const adapter = profile.sso?.idpAdapter;
+  const isSsoEnabled = profile.sso?.authMode === "sso_device_flow";
+  const activePasskeyCount = passkeys.filter((passkey) => passkey.revokedAt === null).length;
   const securityPageUrl = defaultSecurityPageUrl(adapter, profile.sso?.registrationUrl);
 
   const [username, setUsername] = useState(webCredential?.username ?? "");
@@ -1067,7 +1592,7 @@ function VaultWebAuthPasskeysDialog({
   const [totpSecret, setTotpSecret] = useState("");
   const [clearTotp, setClearTotp] = useState(false);
   const [showTotpHelp, setShowTotpHelp] = useState(false);
-  const [showPasskeyHelp, setShowPasskeyHelp] = useState(false);
+  const [showPasskeyHelp, setShowPasskeyHelp] = useState(activePasskeyCount === 0);
   const [credError, setCredError] = useState<string | null>(null);
   const [savingCred, setSavingCred] = useState(false);
   const [deletingCred, setDeletingCred] = useState(false);
@@ -1277,6 +1802,38 @@ function VaultWebAuthPasskeysDialog({
 
         <DialogPanel>
           <div className="grid gap-4">
+            <div className="grid grid-cols-3 gap-2 rounded-md bg-muted/40 p-2.5 text-xs">
+              <div className="flex items-center gap-1.5">
+                <CheckCircle2Icon
+                  className={`size-3.5 shrink-0 ${webCredential?.hasPassword ? "text-success-foreground" : "text-muted-foreground"}`}
+                  aria-hidden
+                />
+                <span
+                  className={webCredential?.hasPassword ? "font-medium" : "text-muted-foreground"}
+                >
+                  <T>1. Sign-in</T>
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <CheckCircle2Icon
+                  className={`size-3.5 shrink-0 ${activePasskeyCount > 0 ? "text-success-foreground" : "text-muted-foreground"}`}
+                  aria-hidden
+                />
+                <span className={activePasskeyCount > 0 ? "font-medium" : "text-muted-foreground"}>
+                  <T>2. Passkey</T>
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <LogInIcon
+                  className={`size-3.5 shrink-0 ${isSsoEnabled ? "text-foreground" : "text-muted-foreground"}`}
+                  aria-hidden
+                />
+                <span className={isSsoEnabled ? "font-medium" : "text-muted-foreground"}>
+                  <T>3. Test login</T>
+                </span>
+              </div>
+            </div>
+
             <section className="grid gap-3 rounded-md border border-border/70 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1524,14 +2081,32 @@ function VaultWebAuthPasskeysDialog({
 
               {showPasskeyHelp ? (
                 <div className="grid gap-1.5 rounded-md bg-muted/50 p-2.5 text-xs text-muted-foreground">
+                  <p className="font-medium text-foreground">
+                    {adapter === "aws_sso" ? (
+                      <T>Step-by-step for AWS IAM Identity Center:</T>
+                    ) : (
+                      <T>Step-by-step Passkey setup:</T>
+                    )}
+                  </p>
                   <ol className="list-decimal space-y-1 pl-4">
                     <li>
-                      <T>Save your email and password above (or sign in during enrollment).</T>
+                      <T>
+                        Save your email and password in Step 1 above (or sign in manually when the
+                        enrollment browser opens).
+                      </T>
                     </li>
                     <li>
-                      <T>
-                        Enter your portal or MFA settings URL below and click Enroll Harpia Passkey.
-                      </T>
+                      {adapter === "aws_sso" ? (
+                        <T>
+                          Confirm your AWS Access Portal URL below (auto-filled from ~/.aws/config)
+                          and click Enroll Harpia Passkey.
+                        </T>
+                      ) : (
+                        <T>
+                          Enter your portal or MFA settings URL below and click Enroll Harpia
+                          Passkey.
+                        </T>
+                      )}
                     </li>
                     <li>
                       <T>
@@ -1656,6 +2231,31 @@ function VaultWebAuthPasskeysDialog({
                 </div>
               ) : null}
             </section>
+
+            {isSsoEnabled && canStartSso ? (
+              <section className="grid gap-2.5 rounded-md border border-border/70 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">
+                    <T>3. Test 1-click SSO login</T>
+                  </h3>
+                  <Button
+                    size="xs"
+                    variant="default"
+                    disabled={startingSso}
+                    onClick={onStartSsoLogin}
+                  >
+                    <LogInIcon className="size-3" aria-hidden />
+                    {startingSso ? <T>Starting...</T> : <T>Test SSO login</T>}
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  <T>
+                    Runs a live SSO login for this profile and opens the Harpia approval banner so
+                    you can test 1-click auto-login right now.
+                  </T>
+                </p>
+              </section>
+            ) : null}
           </div>
         </DialogPanel>
 
