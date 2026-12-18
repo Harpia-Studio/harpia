@@ -1374,7 +1374,7 @@ const make = Effect.gen(function* () {
         }
 
         // Detaching the calling provider session drops its /mcp HTTP socket (`ClientAbort`);
-        // keep post-merge settlement, worktree removal, metadata clear, and branch deletion atomic.
+        // keep post-merge teardown, worktree removal, metadata clear, and branch deletion atomic.
         return yield* Effect.uninterruptible(
           Effect.gen(function* () {
             const settlePermission = yield* projectCommandsNow;
@@ -1450,7 +1450,7 @@ const make = Effect.gen(function* () {
                 Effect.catchCause((cause) => {
                   const detail = errorMessage(Cause.squash(cause));
                   warnings.push(
-                    `Merge succeeded, but settling the thread failed (${detail}); leaving worktree intact for cleanup.`,
+                    `Merge succeeded, but detaching the thread session failed (${detail}); leaving worktree intact for cleanup.`,
                   );
                   return Effect.logWarning("thread.worktree.landed dispatch failed after merge", {
                     threadId: scope.thread.threadId,
@@ -1681,7 +1681,7 @@ const make = Effect.gen(function* () {
               ...(taskFolder === null ? {} : { repositories: repoResults }),
               note:
                 cleanupWarning === undefined
-                  ? `Landed '${primaryMerged.target.sourceBranch}' into '${primaryMerged.result.targetBranch}' using '${strategy}', settled the thread, removed the linked worktree, and deleted the merged local branch.`
+                  ? `Landed '${primaryMerged.target.sourceBranch}' into '${primaryMerged.result.targetBranch}' using '${strategy}', detached the thread session, removed the linked worktree, and deleted the merged local branch.`
                   : `Landed '${primaryMerged.target.sourceBranch}' into '${primaryMerged.result.targetBranch}' using '${strategy}', with cleanup warnings: ${cleanupWarning}`,
             } satisfies WorktreeMcpLandResult;
           }),

@@ -118,7 +118,7 @@ const WorktreeRenameBranchTool = Tool.make("harpia_worktree_rename_branch", {
 
 const WorktreeLandTool = Tool.make("harpia_worktree_land", {
   description:
-    "Atomically merge THIS thread's linked worktree branch into the target branch (default: repository default branch; supports merge, ff-only, or squash), run the settle script, close thread terminals, settle and detach this thread, remove the linked worktree, and delete the merged local branch. Preflights all attached repositories before mutating any of them and refuses dirty, conflicting, or shared worktrees. Call last in your turn.",
+    "Atomically merge THIS thread's linked worktree branch into the target branch (default: repository default branch; supports merge, ff-only, or squash), run the settle script, close thread terminals, detach this thread's provider session (without settling the thread), remove the linked worktree, and delete the merged local branch. Preflights all attached repositories before mutating any of them and refuses dirty, conflicting, or shared worktrees. Call last in your turn.",
   parameters: WorktreeMcpLandInput,
   success: WorktreeMcpLandResult,
   failure: WorktreeToolFailure,

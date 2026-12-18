@@ -152,7 +152,7 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
               ]
             : []),
 
-          // Landing settles the thread and detaches the live provider session while keeping
+          // Landing detaches the live provider session without settling the thread while keeping
           // `worktreePath` populated until the directory removal completes.
           Story.when(
             Thread.worktreeLanded(t1, {
@@ -173,8 +173,8 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
 
           Story.runs(t1, ["completed"]),
           Story.projection(t1, (p) => {
-            assert.equal(p.thread.settledOverride, "settled");
-            assert.isNotNull(p.thread.settledAt);
+            assert.isNull(p.thread.settledOverride);
+            assert.isNull(p.thread.settledAt);
             assert.isFalse(
               p.turnItems.some(
                 (item) => item.type === "run_interrupt_result" || item.type === "error",

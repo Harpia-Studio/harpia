@@ -5908,27 +5908,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
           };
         case "thread.worktree.landed": {
-          const wasPinned = thread.pinnedAt != null;
-          const alreadySettled =
-            thread.settledOverride === "settled" && thread.settledAt !== null && !wasPinned;
           const clearWorktree = command.clearWorktree !== false;
           return {
             ...thread,
             ...(clearWorktree ? { worktreePath: null, branch: command.targetBranch } : {}),
             branchPullRequest: null,
-            settledOverride: "settled",
-            settledAt: alreadySettled ? thread.settledAt : now,
-            limitRecovery: thread.limitRecovery
-              ? { ...thread.limitRecovery, autoResume: false, snooze: false }
-              : thread.limitRecovery,
-            pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
-            unsettledAt: null,
-            pinnedAt: null,
-            pinOrderKey: null,
-            activeOrderKey: null,
-            activeOrderAt: null,
-            snoozedUntil: null,
-            snoozedAt: null,
             updatedAt: now,
           };
         }
@@ -6420,7 +6404,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.unarchive":
           return "thread.unarchived" as const;
         case "thread.settle":
-        case "thread.worktree.landed":
           return "thread.settled" as const;
         case "thread.unsettle":
           return "thread.unsettled" as const;
@@ -6448,6 +6431,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
         case "thread.workspace.move":
+        case "thread.worktree.landed":
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
           return "thread.metadata-updated" as const;
@@ -6555,9 +6539,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       archive
     ) {
       const emitEvent = emit(events, command);
-      const runsToCancel = archive.runs.filter(
-        (run) => run.status === "queued" || run.status === "preparing",
-      );
+      const runsToCancel =
+        command.type === "thread.archive"
+          ? archive.runs.filter((run) => run.status === "queued" || run.status === "preparing")
+          : [];
       const cancelledRuns = new Map<RunId, OrchestrationV2Run>();
       for (const run of runsToCancel) {
         const cancelled = {
@@ -6700,11 +6685,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
-    if (
-      command.type === "thread.archive" ||
-      command.type === "thread.settle" ||
-      command.type === "thread.worktree.landed"
-    ) {
+    if (command.type === "thread.archive" || command.type === "thread.settle") {
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
     }
 

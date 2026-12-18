@@ -19,6 +19,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type ProviderSessionId,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   parseGoalCommand,
@@ -38,6 +39,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
@@ -493,6 +495,8 @@ export const layer: Layer.Layer<
       readonly runId: RunId;
       readonly attemptId: OrchestrationV2RunAttempt["id"];
       readonly providerThreadId: OrchestrationV2ProviderThread["id"];
+      readonly providerSessionId: ProviderSessionId;
+      readonly runStartedAfterSequence: number;
       readonly runOrdinal: number;
       readonly worktreePath: string | null;
       readonly inheritedBackgroundTurnItems: ReturnType<
@@ -555,19 +559,38 @@ export const layer: Layer.Layer<
               }),
             )
             .pipe(Effect.catchCause(() => Effect.succeed(false))),
-        hasWorkspaceMoved: () =>
-          projectionStore.getThread(input.threadId).pipe(
-            Effect.map(
-              (current) =>
-                current.worktreePath !== input.worktreePath ||
-                // `thread.worktree.landed` settles the thread and detaches the live session
-                // before clearing `worktreePath` once directory removal completes.
-                (input.worktreePath !== null &&
-                  current.settledOverride === "settled" &&
-                  current.settledAt !== null),
-            ),
-            Effect.catchCause(() => Effect.succeed(false)),
-          ),
+        hasWorkspaceMoved: Effect.fn("ProviderTurnStartService.hasWorkspaceMoved")(
+          function* () {
+            const current = yield* projectionStore.getThread(input.threadId);
+            if (current.worktreePath !== input.worktreePath) {
+              return true;
+            }
+            if (input.worktreePath === null) {
+              return false;
+            }
+            // `thread.worktree.landed` with `clearWorktree: false` detaches the live session
+            // before clearing `worktreePath` once directory removal completes.
+            const latestSequence = yield* eventSink.latestSequence({ threadId: input.threadId });
+            if (latestSequence <= input.runStartedAfterSequence) {
+              return false;
+            }
+            const detachedEvents = yield* eventSink
+              .stream({
+                threadId: input.threadId,
+                afterSequence: input.runStartedAfterSequence,
+                throughSequence: latestSequence,
+                eventType: "provider-session.detached",
+              })
+              .pipe(Stream.runCollect);
+            return detachedEvents.some(
+              ({ event }) =>
+                event.type === "provider-session.detached" &&
+                event.payload.providerSessionId === input.providerSessionId &&
+                event.payload.reason === "Worktree landed.",
+            );
+          },
+          Effect.catchCause(() => Effect.succeed(false)),
+        ),
         loadUnsettledWork: (threadId: ThreadId, nodeIds: ReadonlyArray<NodeId>) =>
           projectionStore
             .getThreadRecords(threadId, ["subagents", "nodes", "turnItems"], {
@@ -1402,11 +1425,16 @@ export const layer: Layer.Layer<
       }
       const inheritedBackgroundTurnItems = inheritedBackgroundResult.success;
       const providerSessionId = providerThread.providerSessionId;
+      const runStartedAfterSequence = yield* eventSink
+        .latestSequence({ threadId: projection.thread.id })
+        .pipe(Effect.catchCause(() => Effect.succeed(0)));
       const runControls = makeRunControls({
         threadId: projection.thread.id,
         runId: run.id,
         attemptId: attempt.id,
         providerThreadId: providerThread.id,
+        providerSessionId,
+        runStartedAfterSequence,
         runOrdinal: run.ordinal,
         worktreePath: projection.thread.worktreePath,
         inheritedBackgroundTurnItems,

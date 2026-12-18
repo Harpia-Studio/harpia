@@ -2833,7 +2833,7 @@ it.effect(
 );
 
 it.effect(
-  "thread.worktree.landed enforces expectedWorktreePath and settles + detaches mid-turn in one commit",
+  "thread.worktree.landed enforces expectedWorktreePath and detaches mid-turn without settling",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2943,10 +2943,10 @@ it.effect(
         .pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(mismatch));
 
-      const settleOnlyCommandId = CommandId.make("worktree-landed:settle-only");
+      const detachOnlyCommandId = CommandId.make("worktree-landed:detach-only");
       yield* orchestrator.dispatch({
         type: "thread.worktree.landed",
-        commandId: settleOnlyCommandId,
+        commandId: detachOnlyCommandId,
         threadId,
         expectedWorktreePath: worktreePath,
         targetBranch: "main",
@@ -2954,18 +2954,18 @@ it.effect(
       });
 
       const committed = yield* events
-        .readByCommandId({ commandId: settleOnlyCommandId })
+        .readByCommandId({ commandId: detachOnlyCommandId })
         .pipe(Stream.runCollect);
       assert.deepEqual(
         committed.map((entry) => entry.event.type),
-        ["thread.settled", "provider-session.detached"],
+        ["thread.metadata-updated", "provider-session.detached"],
       );
-      const settled = yield* projections.getThread(threadId);
-      assert.equal(settled.worktreePath, worktreePath);
-      assert.equal(settled.branch, "feat/landed");
-      assert.equal(settled.settledOverride, "settled");
-      assert.isNotNull(settled.settledAt);
-      const detaches = (yield* outbox.listByCommandId(settleOnlyCommandId)).filter(
+      const detached = yield* projections.getThread(threadId);
+      assert.equal(detached.worktreePath, worktreePath);
+      assert.equal(detached.branch, "feat/landed");
+      assert.isNull(detached.settledOverride);
+      assert.isNull(detached.settledAt);
+      const detaches = (yield* outbox.listByCommandId(detachOnlyCommandId)).filter(
         (effect) => effect.request.type === "provider-session.detach",
       );
       assert.deepEqual(
@@ -2990,8 +2990,8 @@ it.effect(
       const updated = yield* projections.getThread(threadId);
       assert.isNull(updated.worktreePath);
       assert.equal(updated.branch, "main");
-      assert.equal(updated.settledOverride, "settled");
-      assert.deepEqual(updated.settledAt, settled.settledAt);
+      assert.isNull(updated.settledOverride);
+      assert.isNull(updated.settledAt);
     }).pipe(Effect.provide(layerTest)),
 );
 

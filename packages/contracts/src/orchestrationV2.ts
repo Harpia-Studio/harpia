@@ -4176,7 +4176,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     expectedProjectId: ProjectId,
     expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
   }),
-  /** Detaches live provider sessions and settles the thread after its worktree lands into targetBranch. */
+  /** Detaches live provider sessions and updates workspace metadata after a thread's worktree lands into targetBranch. */
   Schema.Struct({
     type: Schema.Literal("thread.worktree.landed"),
     commandId: CommandId,
