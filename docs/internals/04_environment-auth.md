@@ -2,7 +2,7 @@
 
 The environment issues its own sessions and enforces their capabilities. Cloud identity and relay
 credentials belong to a separate trust boundary, described in [Harpia Connect](./06_t3-connect.md). A relay
-token is never an environment login. See [SECURITY.md](../../SECURITY.md) for the overall threat
+token is never an environment login. See [SECURITY.md](../../.github/SECURITY.md) for the overall threat
 model.
 
 ## Scoped sessions and delegation

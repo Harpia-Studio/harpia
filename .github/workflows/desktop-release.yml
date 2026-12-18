@@ -11,7 +11,7 @@ on:
       - "apps/mobile/**"
       - "apps/mobile-nitro/**"
       - "LICENSE"
-      - "TRADEMARK.md"
+      - "docs/TRADEMARK.md"
   workflow_dispatch:
     inputs:
       version:

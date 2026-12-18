@@ -14,7 +14,7 @@ Run multiple coding agents in parallel with post-quantum secret isolation, polic
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-D9531E?style=flat-square&labelColor=0F1115)](./LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Web%20%7C%20Mobile-E2E8F0?style=flat-square&labelColor=0F1115)](#repository-layout)
-[![Install](https://img.shields.io/badge/Install-macOS%20%7C%20Linux%20%7C%20Windows-22C55E?style=flat-square&labelColor=0F1115)](./HOW-TO-INSTALL.md)
+[![Install](https://img.shields.io/badge/Install-macOS%20%7C%20Linux%20%7C%20Windows-22C55E?style=flat-square&labelColor=0F1115)](./docs/HOW-TO-INSTALL.md)
 </div>
 
 ---
@@ -52,7 +52,7 @@ Harpia is an open-source, local-first Agent Development Environment (ADE) that r
 
 ## Getting started
 
-For prebuilt desktop installers (Apple Silicon macOS, Linux x64 `.deb` / `.AppImage`, Windows x64), see [HOW-TO-INSTALL.md](./HOW-TO-INSTALL.md).
+For prebuilt desktop installers (Apple Silicon macOS, Linux x64 `.deb` / `.AppImage`, Windows x64), see [HOW-TO-INSTALL.md](./docs/HOW-TO-INSTALL.md).
 
 To run from source, install [Vite+](https://viteplus.dev/guide/) (`vp`):
 
@@ -64,4 +64,4 @@ vp run dev:desktop  # Electron desktop app
 
 ## Contributing, security, and license
 
-Read [CONTRIBUTING.md](./CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) before opening a PR, and report vulnerabilities privately via [SECURITY.md](./SECURITY.md). Licensed under [Apache-2.0](./LICENSE) (see [NOTICE](./NOTICE) and [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)).
+Read [CONTRIBUTING.md](./.github/CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](./.github/CODE_OF_CONDUCT.md) before opening a PR, and report vulnerabilities privately via [SECURITY.md](./.github/SECURITY.md). Licensed under [Apache-2.0](./LICENSE) (see [NOTICE](./NOTICE) and [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)).

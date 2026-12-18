@@ -34,7 +34,7 @@ Closes #
 
 ## Checklist
 
-- [ ] My code follows the project's [Contributing Guide](./CONTRIBUTING.md).
+- [ ] My code follows the project's [Contributing Guide](./.github/CONTRIBUTING.md).
 - [ ] I have performed a self-review of my changes.
 - [ ] I have added or updated tests where appropriate.
 - [ ] I have updated documentation if needed.

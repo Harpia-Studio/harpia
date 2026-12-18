@@ -43,11 +43,11 @@ const DOC_RULES = [
     instructions: "Hold relay and Harpia Connect changes to docs/internals/06_t3-connect.md.",
   },
   {
-    files: "SECURITY.md",
+    files: ".github/SECURITY.md",
     applyTo:
       "{apps/server/src/auth,apps/server/src/mcp,apps/server/src/guest,apps/server/src/assets,apps/server/src/peer,apps/server/src/cloud,apps/server/src/policy,infra/relay/src}/**/*.ts",
     instructions:
-      "Check security boundary changes against the trust model and real-finding criteria in SECURITY.md.",
+      "Check security boundary changes against the trust model and real-finding criteria in .github/SECURITY.md.",
   },
   {
     files: "docs/internals/07_server-updates.md",

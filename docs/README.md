@@ -34,7 +34,7 @@ New to Harpia? Start with the **[User Guide & Index](./user/README.md)** for how
 ## Working on Harpia
 
 Start with the [development runbook](./operations/00_development.md),
-[contribution policy](../CONTRIBUTING.md), and [trademark policy](../TRADEMARK.md).
+[contribution policy](../.github/CONTRIBUTING.md), and [trademark policy](./TRADEMARK.md).
 
 Internal docs preserve architectural decisions, trust boundaries, conventions, and cross-cutting
 traps that the source alone does not explain. Most code changes do not need an internal
