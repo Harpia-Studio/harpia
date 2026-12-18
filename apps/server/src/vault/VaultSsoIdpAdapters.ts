@@ -154,6 +154,8 @@ const AWS_SSO_ADAPTER: IdpAdapter = {
       'button[data-testid="passkey-signin-button"]',
       'button[data-testid="webauthn-trigger"]',
       "button#passkey_button",
+      'button:has-text("Use a passkey")',
+      'button:has-text("Sign in with a passkey")',
     ],
     confirmAllowButton: [
       "button#cli_login_button",
