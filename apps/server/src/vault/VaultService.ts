@@ -63,6 +63,7 @@ import {
   VaultWebCredentialId,
   type VaultWebCredentialMetadata,
 } from "@harpia/contracts";
+import { stripAgentCliShimDirs, syncVaultCliShims } from "@harpia/provider-core/server/mcpSession";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -802,6 +803,8 @@ export class VaultService extends Context.Service<
     readonly getScrubTargets: () => Effect.Effect<ReadonlyArray<ScrubTarget>, VaultOperationError>;
     /** Scrubs text against all cached vault secret targets (raw, URL-encoded, base64, JSON-escaped). */
     readonly scrubText: (text: string) => Effect.Effect<ScrubResult, VaultOperationError>;
+    /** Registers the agent CLI shim directory and syncs Vault CLI PATH shims for all configured profiles. */
+    readonly syncCliShims: (shimDir: string) => Effect.Effect<ReadonlyArray<string>>;
   }
 >()("harpia/vault/VaultService") {}
 
@@ -830,6 +833,35 @@ const make = Effect.gen(function* () {
 
   // Cached decrypted scrub targets, invalidated whenever vault state is written.
   let cachedScrubTargets: ReadonlyArray<ScrubTarget> | null = null;
+  let registeredShimDir: string | null = null;
+
+  const stripVaultShimsFromEnv = (env: Record<string, string>): Record<string, string> => {
+    const isWindows = path.sep === "\\";
+    const next = stripAgentCliShimDirs(
+      env,
+      registeredShimDir ?? undefined,
+      isWindows ? "win32" : "linux",
+    );
+    const clean: Record<string, string> = {};
+    for (const [key, value] of Object.entries(next)) {
+      if (value !== undefined) clean[key] = value;
+    }
+    return clean;
+  };
+
+  const syncCliShimsBestEffort = (
+    cliProfiles: ReadonlyArray<StoredCliProfileRecord>,
+  ): ReadonlyArray<string> => {
+    if (registeredShimDir === null) return [];
+    try {
+      return syncVaultCliShims({
+        shimDir: registeredShimDir,
+        binaries: cliProfiles.map((entry) => entry.binary),
+      });
+    } catch {
+      return [];
+    }
+  };
 
   // Ephemeral in-memory encrypted sudo session password (never persisted to disk).
   let sudoSession: {
@@ -2041,6 +2073,7 @@ const make = Effect.gen(function* () {
           ? state.cliProfiles.map((entry) => (entry.id === id ? nextRecord : entry))
           : [...state.cliProfiles, nextRecord];
         yield* writeStateUnlocked({ ...state, cliProfiles });
+        syncCliShimsBestEffort(cliProfiles);
         yield* appendAuditUnlocked({
           actor: actorCtx.actor,
           threadId: actorCtx.threadId,
@@ -2063,10 +2096,12 @@ const make = Effect.gen(function* () {
         const state = yield* readStateUnlocked();
         const target = state.cliProfiles.find((entry) => entry.id === input.id);
         if (target === undefined) return { deleted: false };
+        const remainingCliProfiles = state.cliProfiles.filter((entry) => entry.id !== input.id);
         yield* writeStateUnlocked({
           ...state,
-          cliProfiles: state.cliProfiles.filter((entry) => entry.id !== input.id),
+          cliProfiles: remainingCliProfiles,
         });
+        syncCliShimsBestEffort(remainingCliProfiles);
         const webAuth = yield* readWebAuthUnlocked();
         const nextWebCredentials = webAuth.webCredentials.filter(
           (entry) => entry.profileId !== input.id,
@@ -2344,7 +2379,9 @@ const make = Effect.gen(function* () {
           projectId: input.projectId,
           folderPath: normalizedFolder,
         });
-        const childEnv = sanitizeChildEnv(process.env, state.shield.envSanitizationTier);
+        const childEnv = stripVaultShimsFromEnv(
+          sanitizeChildEnv(process.env, state.shield.envSanitizationTier),
+        );
         const injectedTargets: Array<ScrubTarget> = [];
 
         for (const [envVar, secretRef] of Object.entries(profile.envMapping)) {
@@ -2657,7 +2694,9 @@ const make = Effect.gen(function* () {
           projectId: input.projectId,
           folderPath: normalizedFolder,
         });
-        const childEnv = sanitizeChildEnv(process.env, state.shield.envSanitizationTier);
+        const childEnv = stripVaultShimsFromEnv(
+          sanitizeChildEnv(process.env, state.shield.envSanitizationTier),
+        );
         const injectedTargets: Array<ScrubTarget> = [];
 
         for (const [envVar, secretRef] of Object.entries(profile.envMapping)) {
@@ -2766,7 +2805,9 @@ const make = Effect.gen(function* () {
           }
         }
 
-        const childEnv = sanitizeChildEnv(process.env, state.shield.envSanitizationTier);
+        const childEnv = stripVaultShimsFromEnv(
+          sanitizeChildEnv(process.env, state.shield.envSanitizationTier),
+        );
         const injectedTargets: Array<ScrubTarget> = [];
         for (const record of selectedEntries) {
           const val = yield* decryptRecordValue(record.envelope, `t3-vault:v1:secret:${record.id}`);
@@ -3044,7 +3085,9 @@ const make = Effect.gen(function* () {
             );
           }
           const password = yield* decryptRecordValue(session.envelope, "t3-vault:v1:sudo:session");
-          const childEnv = sanitizeChildEnv(process.env, state.shield.envSanitizationTier);
+          const childEnv = stripVaultShimsFromEnv(
+            sanitizeChildEnv(process.env, state.shield.envSanitizationTier),
+          );
           const scrubTargets = yield* collectAllScrubTargets(state, [
             { name: "SUDO_PASSWORD", value: password },
           ]);
@@ -3491,6 +3534,17 @@ const make = Effect.gen(function* () {
     resolveReference,
     getScrubTargets,
     scrubText: scrubTextWithVault,
+    syncCliShims: Effect.fn("VaultService.syncCliShims")(function* (shimDir: string) {
+      return yield* lock
+        .withPermit(
+          Effect.gen(function* () {
+            registeredShimDir = shimDir;
+            const state = yield* readStateUnlocked();
+            return syncCliShimsBestEffort(state.cliProfiles);
+          }),
+        )
+        .pipe(Effect.orElseSucceed(() => []));
+    }),
   });
 });
 

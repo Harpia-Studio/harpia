@@ -547,6 +547,11 @@ it.effect("restricts agent-cli tokens strictly to the orchestration tool allowli
     const CliScopeToolkit = Toolkit.make(
       Tool.make("harpia_thread_send", probe),
       Tool.make("delegate_task", probe),
+      Tool.make("harpia_vault_status", probe),
+      Tool.make("harpia_vault_run_cli", probe),
+      Tool.make("harpia_vault_http", probe),
+      Tool.make("harpia_vault_run_with_secrets", probe),
+      Tool.make("harpia_vault_sudo", probe),
       Tool.make("vault_get_secret", probe),
       Tool.make("preview_navigate", probe),
     );
@@ -555,6 +560,11 @@ it.effect("restricts agent-cli tokens strictly to the orchestration tool allowli
       McpToolAccess.toLayer(CliScopeToolkit, {
         harpia_thread_send: McpToolAccess.reads(() => ran),
         delegate_task: McpToolAccess.reads(() => ran),
+        harpia_vault_status: McpToolAccess.reads(() => ran),
+        harpia_vault_run_cli: McpToolAccess.reads(() => ran),
+        harpia_vault_http: McpToolAccess.reads(() => ran),
+        harpia_vault_run_with_secrets: McpToolAccess.reads(() => ran),
+        harpia_vault_sudo: McpToolAccess.reads(() => ran),
         vault_get_secret: McpToolAccess.reads(() => ran),
         preview_navigate: McpToolAccess.reads(() => ran),
       }),
@@ -580,6 +590,21 @@ it.effect("restricts agent-cli tokens strictly to the orchestration tool allowli
       true,
     );
     expect(McpInvocationContext.isToolDiscoverableForScope("delegate_task", cliScope)).toBe(true);
+    expect(McpInvocationContext.isToolDiscoverableForScope("harpia_vault_status", cliScope)).toBe(
+      true,
+    );
+    expect(McpInvocationContext.isToolDiscoverableForScope("harpia_vault_run_cli", cliScope)).toBe(
+      true,
+    );
+    expect(McpInvocationContext.isToolDiscoverableForScope("harpia_vault_http", cliScope)).toBe(
+      false,
+    );
+    expect(
+      McpInvocationContext.isToolDiscoverableForScope("harpia_vault_run_with_secrets", cliScope),
+    ).toBe(false);
+    expect(McpInvocationContext.isToolDiscoverableForScope("harpia_vault_sudo", cliScope)).toBe(
+      false,
+    );
     expect(McpInvocationContext.isToolDiscoverableForScope("vault_get_secret", cliScope)).toBe(
       false,
     );
@@ -591,8 +616,16 @@ it.effect("restricts agent-cli tokens strictly to the orchestration tool allowli
     yield* Effect.gen(function* () {
       expect(yield* call("harpia_thread_send", cliScope)).toBe("ran");
       expect(yield* call("delegate_task", cliScope)).toBe("ran");
+      expect(yield* call("harpia_vault_status", cliScope)).toBe("ran");
+      expect(yield* call("harpia_vault_run_cli", cliScope)).toBe("ran");
+      expect(yield* call("harpia_vault_http", cliScope)).toBe("capability_denied");
+      expect(yield* call("harpia_vault_run_with_secrets", cliScope)).toBe("capability_denied");
+      expect(yield* call("harpia_vault_sudo", cliScope)).toBe("capability_denied");
       expect(yield* call("vault_get_secret", cliScope)).toBe("capability_denied");
       expect(yield* call("preview_navigate", cliScope)).toBe("capability_denied");
+      expect(yield* call("harpia_vault_http", nativeScope)).toBe("ran");
+      expect(yield* call("harpia_vault_run_with_secrets", nativeScope)).toBe("ran");
+      expect(yield* call("harpia_vault_sudo", nativeScope)).toBe("ran");
       expect(yield* call("vault_get_secret", nativeScope)).toBe("ran");
     }).pipe(Effect.provide(cliScopeServer));
   }),

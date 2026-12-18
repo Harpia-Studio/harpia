@@ -1,3 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- vault-shim passthrough spawns the real binary directly when no Vault profile matches in scope.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import { stripAgentCliShimDirs } from "@harpia/provider-core/server/mcpSession";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -18,6 +23,7 @@ export interface ResolvedAgentAuth {
 
 export interface AgentCliRuntime {
   readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly cwd?: string;
   readonly readStdin?: () => Promise<string>;
   readonly stdout?: { write(chunk: string): unknown };
   readonly stderr?: { write(chunk: string): unknown };
@@ -26,6 +32,11 @@ export interface AgentCliRuntime {
     auth: ResolvedAgentAuth,
     use: (session: McpToolSession) => Effect.Effect<A, E>,
   ) => Effect.Effect<A, E | AcpMcpBridgeError>;
+  readonly passthrough?: (input: {
+    readonly binary: string;
+    readonly args: ReadonlyArray<string>;
+    readonly env: NodeJS.ProcessEnv;
+  }) => Promise<number>;
 }
 
 const SPOOFING_FLAGS: ReadonlySet<string> = new Set([
@@ -343,7 +354,13 @@ function extractToolErrorMessage(result: CallToolResultShape): string {
         part.text.trim().length > 0
       ) {
         try {
-          const parsed = JSON.parse(part.text) as { readonly message?: unknown };
+          const parsed = JSON.parse(part.text) as {
+            readonly message?: unknown;
+            readonly detail?: unknown;
+          };
+          if (typeof parsed?.detail === "string" && parsed.detail.trim().length > 0) {
+            return parsed.detail.trim();
+          }
           if (typeof parsed?.message === "string" && parsed.message.trim().length > 0) {
             return parsed.message.trim();
           }
@@ -929,6 +946,477 @@ async function parseCommand(
   });
 }
 
+interface ParsedVaultShimArgs {
+  readonly binary: string;
+  readonly shimDir: string | undefined;
+  readonly cliArgs: ReadonlyArray<string>;
+}
+
+function parseVaultShimArgs(args: ReadonlyArray<string>): ParsedVaultShimArgs {
+  let binary: string | undefined;
+  let shimDir: string | undefined;
+  let cliArgs: ReadonlyArray<string> = [];
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i]!;
+    if (token === "--") {
+      cliArgs = args.slice(i + 1);
+      break;
+    }
+    if (token === "--binary") {
+      binary = args[i + 1];
+      i += 1;
+      continue;
+    }
+    if (token === "--shim-dir") {
+      shimDir = args[i + 1];
+      i += 1;
+      continue;
+    }
+    throw new AgentUsageError({ message: `Unknown vault-shim option: ${token}` });
+  }
+
+  const normalized = trimNonEmpty(binary);
+  if (normalized === undefined || normalized.includes("/") || normalized.includes("\\")) {
+    throw new AgentUsageError({ message: "vault-shim requires --binary <name>." });
+  }
+  return {
+    binary: normalized,
+    shimDir: trimNonEmpty(shimDir),
+    cliArgs,
+  };
+}
+
+const WINDOWS_SHELL_META_CHARS = /([()\][%!^"`<>&|;, *?])/g;
+const VAULT_SHIM_PASSTHROUGH_GUARD_ENV = "HARPIA_VAULT_SHIM_PASSTHROUGH";
+
+function normalizeBinaryForComparison(binary: string): string {
+  const trimmed = binary.trim().replace(/[/\\]+$/, "");
+  const base = (trimmed.split(/[/\\]/).at(-1) ?? "").toLowerCase();
+  return base.replace(/\.(?:exe|cmd|bat)$/, "");
+}
+
+function escapeWindowsShellCommand(command: string): string {
+  return NodePath.win32.normalize(command).replace(WINDOWS_SHELL_META_CHARS, "^$1");
+}
+
+function escapeWindowsShellArg(arg: string): string {
+  let escaped = arg.replace(/(\\*)"/g, '$1$1\\"');
+  // Double up trailing backslashes so the closing quote is not escaped away.
+  escaped = escaped.replace(/(\\*)$/, "$1$1");
+  escaped = `"${escaped}"`;
+  return escaped.replace(WINDOWS_SHELL_META_CHARS, "^$1");
+}
+
+function readWindowsPathDirs(env: NodeJS.ProcessEnv): ReadonlyArray<string> {
+  const dirs: Array<string> = [];
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() !== "PATH" || typeof value !== "string") continue;
+    for (const raw of value.split(";")) {
+      const trimmed = raw
+        .trim()
+        .replace(/^"(.*)"$/, "$1")
+        .trim();
+      if (trimmed.length > 0) dirs.push(trimmed);
+    }
+  }
+  return dirs;
+}
+
+function readWindowsPathExts(env: NodeJS.ProcessEnv): ReadonlyArray<string> {
+  const rawValue = Object.entries(env).find(
+    ([key, value]) =>
+      key.toUpperCase() === "PATHEXT" && typeof value === "string" && value.trim().length > 0,
+  )?.[1];
+  const fallback = [".COM", ".EXE", ".BAT", ".CMD"];
+  if (!rawValue) return fallback;
+  const parsed: Array<string> = [];
+  for (const entry of rawValue.split(";")) {
+    const trimmed = entry.trim();
+    if (trimmed.length === 0) continue;
+    parsed.push(trimmed.startsWith(".") ? trimmed.toUpperCase() : `.${trimmed.toUpperCase()}`);
+  }
+  return parsed.length > 0 ? Array.from(new Set(parsed)) : fallback;
+}
+
+function defaultIsRegularFile(filePath: string): boolean {
+  try {
+    return NodeFS.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function joinCandidatePath(dir: string, filename: string): string {
+  if (dir.includes("\\") || /^[a-zA-Z]:/.test(dir)) {
+    return NodePath.win32.join(dir, filename);
+  }
+  return NodePath.join(dir, filename);
+}
+
+function findInPathDirs(
+  dirs: ReadonlyArray<string>,
+  candidateNames: ReadonlyArray<string>,
+  isFile: (filePath: string) => boolean,
+): string | undefined {
+  for (const dir of dirs) {
+    for (const name of candidateNames) {
+      const candidate = joinCandidatePath(dir, name);
+      if (isFile(candidate)) return candidate;
+    }
+  }
+  return undefined;
+}
+
+function buildWindowsExtCandidates(
+  stem: string,
+  pathExts: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const candidates: Array<string> = [];
+  for (const ext of pathExts) {
+    candidates.push(`${stem}${ext.toLowerCase()}`);
+    candidates.push(`${stem}${ext}`);
+  }
+  return Array.from(new Set(candidates));
+}
+
+function resolveWindowsComSpec(env: NodeJS.ProcessEnv): string {
+  const comSpec = Object.entries(env)
+    .find(
+      ([key, value]) =>
+        key.toUpperCase() === "COMSPEC" && typeof value === "string" && value.trim().length > 0,
+    )?.[1]
+    ?.trim();
+  if (comSpec) return comSpec;
+  const systemRoot = Object.entries(env)
+    .find(
+      ([key, value]) =>
+        key.toUpperCase() === "SYSTEMROOT" && typeof value === "string" && value.trim().length > 0,
+    )?.[1]
+    ?.trim();
+  return systemRoot ? NodePath.win32.join(systemRoot, "System32", "cmd.exe") : "cmd.exe";
+}
+
+export interface PassthroughSpawnSpec {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly shell: boolean;
+  readonly windowsVerbatimArguments?: boolean;
+}
+
+export function resolvePassthroughSpawnSpec(input: {
+  readonly binary: string;
+  readonly args: ReadonlyArray<string>;
+  readonly env: NodeJS.ProcessEnv;
+  readonly platform?: NodeJS.Platform;
+  readonly isFile?: (filePath: string) => boolean;
+}): PassthroughSpawnSpec {
+  const platform = input.platform ?? (NodePath.sep === "\\" ? "win32" : "linux");
+  if (platform !== "win32") {
+    return { command: input.binary, args: [...input.args], shell: false };
+  }
+
+  const dirs = readWindowsPathDirs(input.env);
+  const pathExts = readWindowsPathExts(input.env);
+  const isFile = input.isFile ?? defaultIsRegularFile;
+  const ext = NodePath.win32.extname(input.binary);
+  const upperExt = ext.toUpperCase();
+  const hasExecutableExt =
+    ext.length > 0 && (pathExts.includes(upperExt) || /^\.(?:EXE|CMD|BAT)$/.test(upperExt));
+
+  let resolvedExecutable: string | undefined;
+  if (hasExecutableExt) {
+    const stem = input.binary.slice(0, -ext.length);
+    const exactCandidates = Array.from(
+      new Set([input.binary, `${stem}${ext.toLowerCase()}`, `${stem}${upperExt}`]),
+    );
+    resolvedExecutable = findInPathDirs(dirs, exactCandidates, isFile);
+    if (
+      resolvedExecutable === undefined &&
+      stem.length > 0 &&
+      /^\.(?:EXE|CMD|BAT)$/.test(upperExt)
+    ) {
+      resolvedExecutable = findInPathDirs(dirs, buildWindowsExtCandidates(stem, pathExts), isFile);
+    }
+  } else {
+    resolvedExecutable = findInPathDirs(
+      dirs,
+      buildWindowsExtCandidates(input.binary, pathExts),
+      isFile,
+    );
+  }
+
+  const resolvedCommand = resolvedExecutable ?? input.binary;
+  const resolvedExt = NodePath.win32.extname(resolvedCommand).toLowerCase();
+  if (resolvedExt === ".cmd" || resolvedExt === ".bat") {
+    const commandLine = [
+      escapeWindowsShellCommand(resolvedCommand),
+      ...input.args.map(escapeWindowsShellArg),
+    ].join(" ");
+    return {
+      command: resolveWindowsComSpec(input.env),
+      args: ["/d", "/s", "/c", `"${commandLine}"`],
+      shell: false,
+      windowsVerbatimArguments: true,
+    };
+  }
+
+  return {
+    command: resolvedCommand,
+    args: [...input.args],
+    shell: false,
+  };
+}
+
+function readPassthroughGuardBinaries(
+  env: Readonly<Record<string, string | undefined>>,
+): ReadonlySet<string> {
+  const entries = new Set<string>();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() !== VAULT_SHIM_PASSTHROUGH_GUARD_ENV || typeof value !== "string") {
+      continue;
+    }
+    for (const item of value.split(",")) {
+      const normalized = normalizeBinaryForComparison(item);
+      if (normalized.length > 0) entries.add(normalized);
+    }
+  }
+  return entries;
+}
+
+function withPassthroughGuard(
+  env: NodeJS.ProcessEnv,
+  activeBinaries: ReadonlySet<string>,
+  targetBinary: string,
+): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === VAULT_SHIM_PASSTHROUGH_GUARD_ENV) continue;
+    next[key] = value;
+  }
+  next[VAULT_SHIM_PASSTHROUGH_GUARD_ENV] = [...activeBinaries, targetBinary].join(",");
+  return next;
+}
+
+function defaultPassthroughSpawn(input: {
+  readonly binary: string;
+  readonly args: ReadonlyArray<string>;
+  readonly env: NodeJS.ProcessEnv;
+  readonly stderr: { write(chunk: string): unknown };
+}): Promise<number> {
+  const spec = resolvePassthroughSpawnSpec({
+    binary: input.binary,
+    args: input.args,
+    env: input.env,
+  });
+  return new Promise((resolve) => {
+    const child = NodeChildProcess.spawn(spec.command, [...spec.args], {
+      env: input.env,
+      stdio: "inherit",
+      shell: spec.shell,
+      ...(spec.windowsVerbatimArguments === undefined
+        ? {}
+        : { windowsVerbatimArguments: spec.windowsVerbatimArguments }),
+    });
+    child.on("error", (err) => {
+      const code = (err as NodeJS.ErrnoException).code;
+      input.stderr.write(
+        code === "ENOENT"
+          ? `${input.binary}: command not found\n`
+          : `Failed to execute '${input.binary}': ${err.message}\n`,
+      );
+      resolve(code === "ENOENT" ? 127 : 1);
+    });
+    child.on("close", (code, signal) => {
+      if (typeof code === "number") {
+        resolve(code);
+        return;
+      }
+      resolve(signal ? 128 : 1);
+    });
+  });
+}
+
+async function runVaultShimCommand(
+  args: ReadonlyArray<string>,
+  runtime: AgentCliRuntime,
+  env: Readonly<Record<string, string | undefined>>,
+  stdout: { write(chunk: string): unknown },
+  stderr: { write(chunk: string): unknown },
+): Promise<number> {
+  let parsed: ParsedVaultShimArgs;
+  try {
+    parsed = parseVaultShimArgs(args);
+  } catch (error) {
+    stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 2;
+  }
+
+  const targetBinary = normalizeBinaryForComparison(parsed.binary);
+  const activePassthroughBinaries = readPassthroughGuardBinaries(env);
+  if (activePassthroughBinaries.has(targetBinary)) {
+    stderr.write(
+      `Harpia CLI Vault: blocked recursive passthrough for '${parsed.binary}' (no real executable found outside shim PATH).\n`,
+    );
+    return 127;
+  }
+
+  const baseEnv: NodeJS.ProcessEnv = { ...env };
+  const strippedEnv = stripAgentCliShimDirs(
+    baseEnv,
+    parsed.shimDir,
+    NodePath.sep === "\\" ? "win32" : "linux",
+  );
+  const passthroughEnv = withPassthroughGuard(strippedEnv, activePassthroughBinaries, targetBinary);
+  const runPassthrough = () =>
+    runtime.passthrough !== undefined
+      ? runtime.passthrough({
+          binary: parsed.binary,
+          args: parsed.cliArgs,
+          env: passthroughEnv,
+        })
+      : defaultPassthroughSpawn({
+          binary: parsed.binary,
+          args: parsed.cliArgs,
+          env: passthroughEnv,
+          stderr,
+        });
+
+  const auth = resolveAgentAuth(env);
+  if ("error" in auth) {
+    return runPassthrough();
+  }
+
+  const runInSession =
+    runtime.withSession ??
+    ((resolvedAuth, use) =>
+      mcpToolSession({
+        endpoint: resolvedAuth.endpoint,
+        authorization: resolvedAuth.authorization,
+        clientName: "harpia-vault-shim",
+        ...(runtime.fetchImplementation === undefined
+          ? {}
+          : { fetchImplementation: runtime.fetchImplementation }),
+      }).pipe(Effect.flatMap(use), Effect.scoped));
+
+  type ShimResolution =
+    | { readonly kind: "passthrough" }
+    | { readonly kind: "error"; readonly exitCode: number; readonly message: string }
+    | { readonly kind: "ran"; readonly result: unknown };
+
+  const shimOutcome = await Effect.runPromise(
+    Effect.result(
+      runInSession(auth, (session) =>
+        Effect.gen(function* () {
+          const status = yield* callStructuredTool(session, "harpia_vault_status", {});
+          const statusRecord =
+            typeof status === "object" && status !== null
+              ? (status as { readonly cliProfiles?: unknown })
+              : {};
+          const rawProfiles = Array.isArray(statusRecord.cliProfiles)
+            ? statusRecord.cliProfiles
+            : [];
+          const matchingProfiles: Array<{ readonly name: string; readonly binary: string }> = [];
+          for (const item of rawProfiles) {
+            if (typeof item !== "object" || item === null) continue;
+            const entry = item as { readonly name?: unknown; readonly binary?: unknown };
+            if (typeof entry.name !== "string" || typeof entry.binary !== "string") continue;
+            if (normalizeBinaryForComparison(entry.binary) === targetBinary) {
+              matchingProfiles.push({ name: entry.name, binary: entry.binary });
+            }
+          }
+
+          const explicitProfile = trimNonEmpty(env.HARPIA_VAULT_PROFILE);
+          if (explicitProfile !== undefined) {
+            const exact = matchingProfiles.find((p) => p.name === explicitProfile);
+            if (exact === undefined) {
+              const available =
+                matchingProfiles.length > 0
+                  ? ` Available for '${parsed.binary}': ${matchingProfiles.map((p) => p.name).join(", ")}.`
+                  : "";
+              return {
+                kind: "error",
+                exitCode: 2,
+                message: `Harpia CLI Vault: HARPIA_VAULT_PROFILE='${explicitProfile}' did not match any profile for '${parsed.binary}'.${available}`,
+              } satisfies ShimResolution;
+            }
+            matchingProfiles.length = 0;
+            matchingProfiles.push(exact);
+          }
+
+          if (matchingProfiles.length === 0) {
+            return { kind: "passthrough" } satisfies ShimResolution;
+          }
+
+          if (matchingProfiles.length > 1) {
+            const names = matchingProfiles.map((p) => p.name).join(", ");
+            return {
+              kind: "error",
+              exitCode: 2,
+              message:
+                `Harpia CLI Vault: multiple profiles match '${parsed.binary}' in this scope: ${names}.\n` +
+                `Call harpia_vault_run_cli({ profileName: "<profile>", args: [...] }) or set HARPIA_VAULT_PROFILE=<profile>.`,
+            } satisfies ShimResolution;
+          }
+
+          const selectedProfile = matchingProfiles[0]!;
+          const result = yield* callStructuredTool(session, "harpia_vault_run_cli", {
+            profileName: selectedProfile.name,
+            args: [...parsed.cliArgs],
+            cwd: runtime.cwd ?? process.cwd(),
+          }).pipe(
+            Effect.mapError(
+              (err) =>
+                new AgentToolError({
+                  message: `Harpia CLI Vault (${selectedProfile.name}): ${err.message.replaceAll(/\s*\n\s*/g, " ")}`,
+                }),
+            ),
+          );
+          return { kind: "ran", result } satisfies ShimResolution;
+        }),
+      ),
+    ),
+  );
+
+  if (Result.isFailure(shimOutcome)) {
+    const failure = shimOutcome.failure;
+    const message = isAgentToolError(failure)
+      ? failure.message
+      : `Harpia CLI Vault failed: ${failure.message.replaceAll(/\s*\n\s*/g, " ")}`;
+    stderr.write(`${message}\n`);
+    return 1;
+  }
+
+  const resolved = shimOutcome.success;
+  if (resolved.kind === "passthrough") {
+    return runPassthrough();
+  }
+  if (resolved.kind === "error") {
+    stderr.write(`${resolved.message}\n`);
+    return resolved.exitCode;
+  }
+
+  const runResult =
+    typeof resolved.result === "object" && resolved.result !== null
+      ? (resolved.result as {
+          readonly exitCode?: unknown;
+          readonly stdout?: unknown;
+          readonly stderr?: unknown;
+          readonly timedOut?: unknown;
+        })
+      : {};
+  if (typeof runResult.stdout === "string" && runResult.stdout.length > 0) {
+    stdout.write(runResult.stdout);
+  }
+  if (typeof runResult.stderr === "string" && runResult.stderr.length > 0) {
+    stderr.write(runResult.stderr);
+  }
+  if (runResult.timedOut === true) {
+    return 124;
+  }
+  return typeof runResult.exitCode === "number" ? runResult.exitCode : 0;
+}
+
 export async function runAgentCli(
   args: ReadonlyArray<string>,
   runtime: AgentCliRuntime = {},
@@ -937,6 +1425,10 @@ export async function runAgentCli(
   const readStdin = runtime.readStdin ?? defaultReadStdin;
   const stdout = runtime.stdout ?? process.stdout;
   const stderr = runtime.stderr ?? process.stderr;
+
+  if (args[0] === "vault-shim") {
+    return runVaultShimCommand(args.slice(1), runtime, env, stdout, stderr);
+  }
 
   if (args.length === 0 || hasHelpFlag(args)) {
     stdout.write(`${USAGE_TEXT}\n`);

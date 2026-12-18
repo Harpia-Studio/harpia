@@ -149,6 +149,7 @@ import {
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
+import * as VaultService from "../../vault/VaultService.ts";
 import { expandHomePath } from "@harpia/provider-core/server/pathExpansion";
 import { codexAudioExtensions, isCodexAudio } from "../../provider/CodexAudio.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
@@ -1898,6 +1899,7 @@ export interface CodexAppServerClientFactoryShape {
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly settings: CodexSettings;
     readonly environment: NodeJS.ProcessEnv;
+    readonly agentCliShimDir?: string | undefined;
   }) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"],
     ProviderAdapter.ProviderAdapterOpenSessionError,
@@ -2346,31 +2348,56 @@ export const layerAppServerClientFactory: Layer.Layer<
     const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
     const agentScope = yield* AgentScope;
     const portDiscovery = yield* PortScanner.PortDiscovery;
+    const layerPathService = yield* Effect.serviceOption(Path.Path);
+    const layerServerConfig = yield* Effect.serviceOption(ServerConfig);
+    const layerVaultService = yield* Effect.serviceOption(VaultService.VaultService);
 
     return CodexAppServerClientFactory.of({
       open: Effect.fn("CodexAdapterV2.open")(function* (input) {
         const scope = yield* Scope.Scope;
         const platform = yield* HostProcess.Platform;
-        const pathService = yield* Effect.serviceOption(Path.Path);
-        const shimDir = yield* Effect.gen(function* () {
-          const executablePath = yield* HostProcess.ExecutablePath;
-          const isExecutable = yield* HostProcess.IsExecutable;
-          const hostArgs = yield* HostProcess.Arguments;
-          const rawEntry = isExecutable ? undefined : hostArgs[1];
-          const entrypoint =
-            rawEntry === undefined
-              ? undefined
-              : Option.isSome(pathService)
-                ? pathService.value.resolve(rawEntry)
-                : rawEntry;
-          return yield* Effect.sync(() =>
-            McpProviderSession.ensureAgentCliShimDir({
-              nodePath: executablePath,
-              entrypoint,
-              platform,
-            }),
-          );
-        }).pipe(Effect.orElseSucceed(() => undefined));
+        const pathService = Option.orElse(
+          yield* Effect.serviceOption(Path.Path),
+          () => layerPathService,
+        );
+        const serverConfigOption = Option.orElse(
+          yield* Effect.serviceOption(ServerConfig),
+          () => layerServerConfig,
+        );
+        const vaultServiceOption = Option.orElse(
+          yield* Effect.serviceOption(VaultService.VaultService),
+          () => layerVaultService,
+        );
+        const shimDir =
+          input.agentCliShimDir ??
+          (yield* Effect.gen(function* () {
+            const executablePath = yield* HostProcess.ExecutablePath;
+            const isExecutable = yield* HostProcess.IsExecutable;
+            const hostArgs = yield* HostProcess.Arguments;
+            const rawEntry = isExecutable ? undefined : hostArgs[1];
+            const entrypoint =
+              rawEntry === undefined
+                ? undefined
+                : Option.isSome(pathService)
+                  ? pathService.value.resolve(rawEntry)
+                  : rawEntry;
+            const baseDir =
+              Option.isSome(serverConfigOption) && Option.isSome(pathService)
+                ? pathService.value.join(serverConfigOption.value.stateDir, "agent-cli-shims")
+                : undefined;
+            const dir = yield* Effect.sync(() =>
+              McpProviderSession.ensureAgentCliShimDir({
+                nodePath: executablePath,
+                entrypoint,
+                platform,
+                ...(baseDir === undefined ? {} : { baseDir }),
+              }),
+            );
+            if (Option.isSome(vaultServiceOption)) {
+              yield* vaultServiceOption.value.syncCliShims(dir);
+            }
+            return dir;
+          }).pipe(Effect.orElseSucceed(() => undefined)));
         const baseEnvironment = McpProviderSession.stripInheritedAgentCliEnv({
           ...codexAppServerEnvironment(input.environment),
           ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
@@ -2570,6 +2597,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
+        const mcpSession = yield* readMcpSession(input.threadId);
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
@@ -2577,6 +2605,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           runtimePolicy: input.runtimePolicy,
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+          ...(mcpSession?.agentCliShimDir === undefined
+            ? {}
+            : { agentCliShimDir: mcpSession.agentCliShimDir }),
         });
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const autoCompactPolicy =
