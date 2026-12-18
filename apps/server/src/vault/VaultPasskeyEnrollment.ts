@@ -112,6 +112,28 @@ async function tryClickFirstVisible(
   return false;
 }
 
+async function tryWaitForHostSuffix(
+  page: Page,
+  hostSuffix: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  const maxAttempts = Math.max(1, Math.ceil(timeoutMs / 250));
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      const current = new URL(page.url());
+      if (current.hostname.toLowerCase().endsWith(hostSuffix)) {
+        return true;
+      }
+    } catch {
+      // Keep polling.
+    }
+    if (attempt + 1 < maxAttempts && typeof page.waitForTimeout === "function") {
+      await page.waitForTimeout(250);
+    }
+  }
+  return false;
+}
+
 async function tryWaitForAnySelector(
   page: Page,
   selectors: ReadonlyArray<string>,
@@ -715,13 +737,21 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
                   }
                 }
 
-                // For AWS IAM Identity Center, navigate from the Access Portal to MFA devices -> Register device -> Passkey/Security key.
+                // For AWS IAM Identity Center, wait for the redirect back to the Access Portal (*.awsapps.com)
+                // before clicking MFA devices -> Register device -> Passkey/Security key.
                 if (idpAdapter === "aws_sso") {
-                  lastStep = "waiting_for_aws_portal";
+                  lastStep = "waiting_for_aws_portal_redirect";
+                  const reachedPortal = await tryWaitForHostSuffix(
+                    page,
+                    ".awsapps.com",
+                    Math.min(stepTimeoutMs, 15_000),
+                  );
+                  if (!reachedPortal) return;
+
+                  lastStep = "waiting_for_aws_mfa_devices_link";
                   const mfaLinkSelectors = [
                     'a:has-text("MFA devices")',
                     'button:has-text("MFA devices")',
-                    '[data-testid*="mfa"]',
                   ];
                   const foundMfa = await tryWaitForAnySelector(
                     page,
@@ -739,7 +769,7 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
                       'button:has-text("Register device")',
                       'a:has-text("Register device")',
                     ];
-                    if (await tryWaitForAnySelector(page, registerSelectors, 6_000)) {
+                    if (await tryWaitForAnySelector(page, registerSelectors, 8_000)) {
                       lastStep = "clicked_register_device";
                       await tryClickFirstVisible(page, registerSelectors, 5_000);
                       const passkeyOptionSelectors = [
@@ -749,7 +779,7 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
                         'input[value*="WEBAUTHN" i]',
                         'input[value*="FIDO" i]',
                       ];
-                      if (await tryWaitForAnySelector(page, passkeyOptionSelectors, 6_000)) {
+                      if (await tryWaitForAnySelector(page, passkeyOptionSelectors, 8_000)) {
                         lastStep = "selected_passkey_option";
                         await tryClickFirstVisible(page, passkeyOptionSelectors, 5_000);
                         await tryClickFirstVisible(

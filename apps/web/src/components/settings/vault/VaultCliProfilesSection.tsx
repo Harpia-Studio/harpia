@@ -33,7 +33,7 @@ import {
   ShieldOffIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useProjects } from "../../../state/entities";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -437,6 +437,21 @@ export function VaultCliProfilesSection({
       </AlertDialog>
     </>
   );
+}
+
+function formatVaultErrorMessage(cause: unknown): string {
+  const raw = String(cause);
+  const match = /VaultOperationError:\s*([^\n]+?)\)\]\)\s*$/.exec(raw);
+  if (match?.[1]) return match[1].trim();
+  const inner = /Fail\((?:Error:\s*)?([^\n]+?)\)\]\)\s*$/.exec(raw);
+  if (inner?.[1]) return inner[1].trim();
+  return raw;
+}
+
+function formatElapsedSeconds(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
 function extractAwsProfileFromArgs(args: ReadonlyArray<string>): string {
@@ -1661,10 +1676,20 @@ function VaultWebAuthPasskeysDialog({
   const [registrationUrl, setRegistrationUrl] = useState(securityPageUrl ?? "");
   const [passkeyError, setPasskeyError] = useState<string | null>(null);
   const [registeringPasskey, setRegisteringPasskey] = useState(false);
+  const [enrollElapsedSec, setEnrollElapsedSec] = useState(0);
   const [activeRegistration, setActiveRegistration] =
     useState<VaultPasskeyRegistrationSession | null>(null);
   const [cancellingRegistration, setCancellingRegistration] = useState(false);
   const [busyPasskeyId, setBusyPasskeyId] = useState<VaultPasskeyId | null>(null);
+
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- 1s elapsed timer while passkey enrollment runs in background
+  useEffect(() => {
+    if (!registeringPasskey) return;
+    const timer = window.setInterval(() => {
+      setEnrollElapsedSec((prev) => prev + 1);
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [registeringPasskey]);
 
   const handleSaveWebCredential = async () => {
     if (!canUpsertWebCred) return;
@@ -1757,6 +1782,7 @@ function VaultWebAuthPasskeysDialog({
     }
 
     setPasskeyError(null);
+    setEnrollElapsedSec(0);
     setRegisteringPasskey(true);
     const res = await startPasskeyRegCmd({
       environmentId,
@@ -1787,7 +1813,7 @@ function VaultWebAuthPasskeysDialog({
         });
       }
     } else {
-      setPasskeyError(String(res.cause));
+      setPasskeyError(formatVaultErrorMessage(res.cause));
     }
   };
 
@@ -2311,6 +2337,33 @@ function VaultWebAuthPasskeysDialog({
                     />
                   </div>
 
+                  {registeringPasskey ? (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="grid gap-1.5 rounded-md border border-border/70 bg-muted/40 p-2.5 text-xs transition-opacity duration-200 ease-out motion-reduce:transition-none"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 font-medium text-foreground">
+                          <Loader2Icon
+                            className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none"
+                            aria-hidden
+                          />
+                          <T>Enrolling Harpia Passkey in background...</T>
+                        </span>
+                        <span className="font-mono text-muted-foreground tabular-nums">
+                          {formatElapsedSeconds(enrollElapsedSec)}
+                        </span>
+                      </div>
+                      <p className="text-muted-foreground">
+                        <T>
+                          Signing into your portal in an isolated headless browser, opening MFA
+                          devices, and registering a sealed FIDO2 passkey. Usually takes 10–35s.
+                        </T>
+                      </p>
+                    </div>
+                  ) : null}
+
                   {activeRegistration !== null ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 p-2 text-xs">
                       <span>
@@ -2332,9 +2385,12 @@ function VaultWebAuthPasskeysDialog({
                   ) : null}
 
                   {passkeyError !== null ? (
-                    <p role="alert" className="text-xs text-destructive">
+                    <div
+                      role="alert"
+                      className="rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive"
+                    >
                       {passkeyError}
-                    </p>
+                    </div>
                   ) : null}
 
                   <div className="flex justify-end">

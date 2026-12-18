@@ -12228,6 +12228,8 @@
   "91d9a07bc55eb55c": "Approve Auto-Login",
   "dc634d8a4725cea7": "URL",
   "f1a1d5bbe0c78854": "Code",
+  "37b259eb0ee90d64": "Signing in automatically in the background...",
+  "8d51dcad7681625f": "Using your sealed credentials and 2FA key. No browser window needed. Usually finishes in 5-15 seconds.",
   "a577ce5cf3fd2cb7": "CAPTCHA detected",
   "cb16577a8cdc9cd3": "Automation aborted safely. Click Open in Browser to finish signing in manually.",
   "7ea577074766295f": "Open in Browser",
@@ -25914,6 +25916,8 @@
     " times"
   ],
   "b9b2b3943e6e712a": "Portal or MFA settings URL",
+  "e4c5439fcb5b9a3f": "Enrolling Harpia Passkey in background...",
+  "b3702aabe02ef922": "Signing into your portal in an isolated headless browser, opening MFA devices, and registering a sealed FIDO2 passkey. Usually takes 10–35s.",
   "d279867b48638d3f": [
     "Enrolling passkey (",
     {
