@@ -148,7 +148,7 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            runner: macos-15
+            runner: macos-26
             platform: mac
             target: dmg
             arch: arm64
@@ -178,6 +178,17 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@harpia/desktop... --filter=harpia... --filter=@harpia/scripts...
+
+      - name: Select Xcode 26+
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          xcode_app="$(ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)"
+          if [[ -n "$xcode_app" ]]; then
+            echo "Selecting Xcode: $xcode_app"
+            sudo xcode-select -s "$xcode_app/Contents/Developer"
+          fi
+          xcodebuild -version
 
       - name: Install Linux build dependencies
         if: matrix.platform == 'linux'
